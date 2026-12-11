@@ -50,13 +50,20 @@ pub(crate) fn render_pause_menu_shell<R>(
     destination: &wgpu::Texture,
     buttons: [PauseMenuButtonState; 8],
 ) -> anyhow::Result<()> {
+    let rules = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
     let (layout, page_layout) = crate::app::input::pause_menu::sync(
         platform,
         renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
+        &frontend.screen,
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation,
+        match_state.live_network.as_ref(),
+        &mut match_state.menus,
+        rules,
         settings,
         &buttons,
     )
@@ -86,8 +93,11 @@ pub(crate) fn render_pause_menu_shell<R>(
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
         let ui = match_state.match_presentation.dialog_ui();
         let pause = match_state.menus.internet_pause();
-        let shared_pause = crate::app::input::pause_menu::multiplayer_control(match_state)
-            .map(|control| control.caption);
+        let shared_pause = crate::app::input::pause_menu::multiplayer_control(
+            &match_state.sim_runtime,
+            match_state.live_network.as_ref(),
+        )
+        .map(|control| control.caption);
         let slot = |ids: [u16; 2], id: u16| -> Option<InternetSlider> {
             let index = ids.iter().position(|of| *of == id)?;
             Some(InternetSlider::ALL[index])

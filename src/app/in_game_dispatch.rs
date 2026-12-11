@@ -1711,7 +1711,7 @@ fn apply_sidebar_action_inner(
             persistence,
             settings,
         ),
-        SidebarAction::OpenDiplomacy => crate::app::input::diplomacy::open(
+        SidebarAction::OpenDiplomacy => crate::app::menus_driver::open_diplomacy(
             platform,
             config,
             renderer,

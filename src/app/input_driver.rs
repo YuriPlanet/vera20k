@@ -95,17 +95,34 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::pause_menu::chat_command(
+        let match_ending = state.match_state.scenario_exit.is_some()
+            || state.match_state.scenario_outcome.is_some();
+        let scroll_text = state
+            .frontend
+            .multiplayer_shell_runtime
+            .scroll_text(state.match_state.session_mode());
+        let ctx = crate::app::input::messages::MessageEnv::from_parts(
             &state.platform,
             &state.renderer,
             &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            &state.frontend.screen,
+            scroll_text,
+            state.match_state.match_presentation.sidebar_layout_spec(),
+            &state.match_state.match_diagnostics,
+            &state.match_state.sim_runtime,
+            state.match_state.match_presentation.house_color_map(),
             rules_source,
             &state.shell_rules,
-            &state.strings,
-            &mut sounds,
             &state.settings,
+        )
+        .ctx(&state.match_state.sim_runtime, &mut state.match_state.messages);
+        crate::app::input::pause_menu::chat_command(
+            &state.platform.window,
+            &state.match_state.sim_runtime,
+            &mut state.match_state.live_network,
+            match_ending,
+            ctx,
+            &mut sounds,
             want,
         );
         play_ui_sounds(
@@ -1324,9 +1341,12 @@ pub(crate) fn handle_mouse_input(
         crate::app::match_runtime::network_failure::mouse(
             &state.platform,
             &state.renderer,
-            &state.frontend,
+            &state.frontend.screen,
             &mut state.dialogs,
-            &mut state.match_state,
+            &state.match_state.sim_runtime,
+            &mut state.match_state.input,
+            &mut state.match_state.match_presentation,
+            &mut state.match_state.network_failure,
             &mut sounds,
             button,
             btn_state.is_pressed(),
@@ -1390,17 +1410,17 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
             }
             let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
             crate::app::input::connection::mouse(
                 &state.platform,
                 &state.renderer,
-                &state.frontend,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
+                &state.frontend.screen,
+                &state.match_state.sim_runtime,
+                &state.match_state.input,
+                &state.match_state.match_presentation,
+                &mut state.match_state.session,
+                &mut state.match_state.network_wait,
+                &mut state.match_state.menus,
+                rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -1423,7 +1443,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::input::keyboard::mouse(state, button, pressed);
+            crate::app::menus_driver::keyboard_mouse(state, button, pressed);
             return;
         }
         // The shell error card is main-menu only.
@@ -1480,7 +1500,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::dialog_page::in_game_pointer(
+                crate::app::menus_driver::in_game_pointer(
                     &mut state.platform,
                     &state.config,
                     &mut state.renderer,
@@ -1833,9 +1853,12 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             crate::app::match_runtime::network_failure::cursor_moved(
                 &state.platform,
                 &state.renderer,
-                &state.frontend,
+                &state.frontend.screen,
                 &mut state.dialogs,
-                &mut state.match_state,
+                &state.match_state.sim_runtime,
+                &mut state.match_state.input,
+                &mut state.match_state.match_presentation,
+                &mut state.match_state.network_failure,
                 &mut sounds,
             );
             play_ui_sounds(
@@ -1855,17 +1878,17 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         }
         Some(ModalPage::NetworkWait) => {
             let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
             crate::app::input::connection::cursor_moved(
                 &state.platform,
                 &state.renderer,
-                &state.frontend,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
+                &state.frontend.screen,
+                &state.match_state.sim_runtime,
+                &state.match_state.input,
+                &state.match_state.match_presentation,
+                &mut state.match_state.session,
+                &mut state.match_state.network_wait,
+                &mut state.match_state.menus,
+                rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -1886,7 +1909,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::input::keyboard::cursor_moved(state);
+            crate::app::menus_driver::keyboard_cursor_moved(state);
             return;
         }
         Some(ModalPage::ShellError | ModalPage::ShellMessageBox) | None => {}
@@ -1971,7 +1994,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::dialog_page::in_game_pointer(
+                crate::app::menus_driver::in_game_pointer(
                     &mut state.platform,
                     &state.config,
                     &mut state.renderer,

@@ -1483,5 +1483,24 @@ fn admit_network_start_roster(launch: &SkirmishLaunchSession) -> anyhow::Result<
     Ok(())
 }
 
+/// Resolve the display name for the network setup's selected scenario,
+/// preferring accepted host metadata before falling back to the local catalog.
+pub fn map_display_name<'a>(
+    scenario_catalog: &'a crate::app::scenario_catalog::ScenarioCatalog,
+    session: &'a MatchSession,
+) -> Option<&'a str> {
+    let file = session.network_setup()?.selected_map_file.as_deref()?;
+    session
+        .network_map_metadata()
+        .map(|metadata| metadata.display_name.as_str())
+        .or_else(|| {
+            scenario_catalog
+                .shell_maps()
+                .iter()
+                .find(|map| map.file_name.eq_ignore_ascii_case(file))
+                .map(|map| map.display_name.as_str())
+        })
+}
+
 #[cfg(all(test, tests_app_match))]
 mod tests;

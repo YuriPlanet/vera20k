@@ -559,7 +559,11 @@ pub(crate) fn service_wait(
     if !match_state.sim_runtime.is_installed()
         || !match_state.session_mode().is_network()
         || match_state.live_network.is_none()
-        || super::network_failure::pending(&frontend.screen, match_state)
+        || super::network_failure::pending(
+            &frontend.screen,
+            match_state.frame_stopped,
+            &match_state.sim_runtime,
+        )
     {
         match_state.network_wait.clear_wait();
         return WaitPass::Running;
@@ -671,7 +675,14 @@ pub(crate) fn service_wait(
                     false
                 };
             if interrupted {
-                super::network_failure::show(platform, dialogs, match_state);
+                super::network_failure::show(
+                    platform,
+                    dialogs,
+                    &match_state.sim_runtime,
+                    &mut match_state.input,
+                    &mut match_state.match_presentation,
+                    &mut match_state.network_failure,
+                );
             }
             return WaitPass::Running;
         }

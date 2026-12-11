@@ -86,7 +86,8 @@ impl Layers {
                 && frontend.main_menu_shell_error.is_some(),
             network_failure: crate::app::match_runtime::network_failure::pending(
                 &frontend.screen,
-                match_state,
+                match_state.frame_stopped,
+                &match_state.sim_runtime,
             ),
             network_wait: frontend.screen == GameScreen::InGame
                 && match_state.network_wait.dialog_open(),

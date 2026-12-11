@@ -459,8 +459,27 @@ impl App {
             .keyboard_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.parent == KeyboardParent::Launcher)
+            && crate::app::input::keyboard::commit_close(
+                &state.platform.window,
+                &state.config,
+                &mut state.frontend.keyboard_dialog,
+                &mut state.match_state.input,
+                &mut state.match_state.ui_modules,
+                &state.process_assets,
+                crate::app::input::keyboard::KeyboardExit::PumpTerminated,
+            ) == Some(KeyboardParent::Launcher)
         {
-            crate::app::input::keyboard::prepare_terminal_exit(state);
+            Self::open_launcher_options_dialog(
+                &mut state.platform,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &mut state.settings,
+            );
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,

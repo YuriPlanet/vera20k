@@ -116,6 +116,7 @@ pub use vera20k_app_match::app::match_bootstrap;
 pub(crate) use vera20k_app_match::app::match_diagnostics;
 pub(crate) use vera20k_app_match::app::match_protocol;
 pub(crate) mod match_runtime;
+pub(crate) mod menus_driver;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
 pub(crate) use vera20k_app_leaf::app::mod_files;
 #[cfg(any(
@@ -177,7 +178,7 @@ pub(crate) mod shell_network_setup;
 mod shell_random_map;
 pub(crate) use vera20k_app_leaf::app::shell_route;
 pub(crate) use vera20k_app_leaf::app::shell_rules;
-mod shell_saved_games;
+pub(crate) use vera20k_app_menus::app::shell_saved_games;
 mod shell_saved_seeds;
 mod shell_skirmish;
 mod shell_skirmish_setups;

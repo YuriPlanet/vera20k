@@ -1,43 +1,27 @@
-//! B6 physical input. Shared capture owns the pointer; app modal outcomes
-//! retain pause/clock, queued EXIT (native48CAA8→6471A0), DESTRUCT
-//! (48CA34/48CAB2) and the campaign restart request (native48CB2E→8B41C0)
-//! authority.
+//! Abort-mission confirmation dialog input and layout (`Layer::Menus`).
+//!
+//! Resolves the mode-dependent secondary button (Restart in campaign, Observe
+//! in multiplayer with live peers while the local house is undefeated and has
+//! no shared-control teammate, or hidden) and returns plain `ModalOutcome`
+//! values for the host shell to apply.
 
 use super::dialog_page::InGameDialog;
-use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
+use crate::app::input::menus_state::MatchMenusState;
+use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::session::SessionMode;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-use crate::ui::pause_menu::{AbortConfirmAction, resolve_abort_action};
+use crate::rules::ruleset::RuleSet;
+use crate::ui::game_screen::GameScreen;
+use crate::ui::pause_menu::{AbortConfirmAction, ModalOutcome, resolve_abort_action};
 use crate::ui::shell::abort::{self, AbortButton, AbortLayout, AbortSecondary, abort_layout};
-use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::PageEvent;
-
-/// B6 init `0x004F1938..0x004F1A0E` keys control712 on GameMode: 0 shows
-/// Restart, 5 hides it, LAN/WOL show Observe with two or more live humans
-/// while the local House is not defeated. Saved campaigns recover their
-/// continuation inputs at successful load and also offer Restart.
-fn select_abort_secondary(match_state: &MatchState) -> AbortSecondary {
-    secondary_for(
-        match_state.session_mode(),
-        match_state.startup.installed_campaign().is_some(),
-        match_state
-            .sim_runtime
-            .runtime()
-            .map(|runtime| &runtime.simulation),
-    )
-}
 
 fn secondary_for(
     mode: SessionMode,
@@ -57,8 +41,8 @@ fn secondary_for(
         live_humans,
         local_defeated,
     );
-    // VERA shared control: Observe would leave this player controlling the
-    // House their teammate still plays, so B6 offers a plain Leave (EXIT).
+    // Shared control: Observe would leave this player controlling the house
+    // their teammate still plays, so offer a plain Leave instead.
     if secondary == AbortSecondary::Observe
         && sim.is_some_and(crate::sim::world::Simulation::local_house_has_teammate)
     {
@@ -68,15 +52,19 @@ fn secondary_for(
     }
 }
 
-/// B6 init runs once per dialog: its stored results and control712 stay
-/// fixed until the dialog closes, whatever the match does meanwhile.
-pub(crate) fn on_open(match_state: &mut MatchState) {
-    let secondary = select_abort_secondary(match_state);
-    match_state.menus.set_abort_secondary(secondary);
+/// Latch the abort dialog's secondary option once on open; it remains fixed
+/// until the dialog closes regardless of background match updates.
+pub fn on_open(
+    menus: &mut MatchMenusState,
+    mode: SessionMode,
+    campaign_installed: bool,
+    sim: Option<&crate::sim::world::Simulation>,
+) {
+    menus.set_abort_secondary(secondary_for(mode, campaign_installed, sim));
 }
 
-/// B6: no title, Resume 0x686 as the lower right-panel button.
-pub(crate) const DIALOG: InGameDialog = InGameDialog {
+/// Abort dialog descriptor: no title, Resume Mission as the lower right button.
+pub const DIALOG: InGameDialog = InGameDialog {
     id: abort::DIALOG,
     title: None,
     lower: (0x686, ("GUI:ResumeMission", "Resume Mission")),
@@ -87,51 +75,57 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     help_fallback: |_| "",
 };
 
-/// The open B6's geometry.
-pub(crate) fn current_abort_layout(
+/// Resolve the open abort dialog's geometry.
+pub fn current_abort_layout(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
-    let secondary = match_state.menus.abort_secondary();
+    let secondary = menus.abort_secondary();
     super::dialog_page::layout(
         platform,
         renderer,
-        frontend,
-        match_state,
+        screen,
+        sim_runtime,
+        presentation,
+        menus,
         rules,
         settings,
         |w, h, shell, size| abort_layout(w, h, shell, size, secondary),
     )
 }
 
-/// Makes B6's nodes current without input (rects, the hidden 712): its
-/// renderer's call every drawn frame before it paints from them.
-pub(crate) fn sync(
+/// Synchronize the abort dialog's GUI nodes before painting.
+pub fn sync(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    presentation: &mut MatchPresentationState,
+    menus: &mut MatchMenusState,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
     let layout = current_abort_layout(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        screen,
+        sim_runtime,
+        presentation,
+        menus,
+        rules,
         settings,
     )?;
     let nodes = || abort::spec(layout.secondary_kind);
     let rect_of = |id| layout.rect(id);
     DIALOG.sync(
-        &mut match_state.match_presentation,
-        &mut match_state.menus,
+        presentation,
+        menus,
         nodes,
         rect_of,
         super::dialog_page::no_sync,
@@ -139,43 +133,81 @@ pub(crate) fn sync(
     Some(layout)
 }
 
-/// One pointer message on B6 (`down`: `None` moves).
-pub(super) fn pointer(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
+/// Resolve an abort-dialog button press against its current secondary mode.
+pub fn resolve_button(secondary_kind: AbortSecondary, button: AbortButton) -> Option<ModalOutcome> {
+    let action = match (button, secondary_kind) {
+        (AbortButton::Leave, AbortSecondary::Observe) => AbortConfirmAction::LeaveDestruct,
+        (AbortButton::Leave, _) => AbortConfirmAction::Leave,
+        (AbortButton::Secondary, AbortSecondary::Restart) => AbortConfirmAction::Restart,
+        (AbortButton::Secondary, AbortSecondary::Observe) => AbortConfirmAction::Observe,
+        (AbortButton::Secondary, AbortSecondary::Hidden) => return None,
+        (AbortButton::Resume, _) => AbortConfirmAction::Cancel,
+    };
+    Some(resolve_abort_action(action))
+}
+
+/// Resolve a direct abort-dialog button activation (e.g. keyboard or harness).
+pub fn activate(
+    platform: &PlatformState,
     renderer: &RendererState,
-    diag: &DiagnosticsState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&RuleSet>,
+    settings: &RetailOptionsProfile,
+    button: AbortButton,
+) -> Option<ModalOutcome> {
+    let layout = current_abort_layout(
+        platform,
+        renderer,
+        screen,
+        sim_runtime,
+        presentation,
+        menus,
+        rules,
+        settings,
+    )?;
+    resolve_button(layout.secondary_kind, button)
+}
+
+/// Route one pointer message (`down`: `None` for move) on the abort dialog and
+/// return any modal outcomes to apply.
+pub fn pointer(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    input: &MatchInputState,
+    presentation: &mut MatchPresentationState,
+    menus: &mut MatchMenusState,
+    rules: Option<&RuleSet>,
     process_assets: &ProcessAssets,
-    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
+    settings: &RetailOptionsProfile,
     down: Option<bool>,
-) {
+) -> Vec<ModalOutcome> {
     let Some(layout) = current_abort_layout(
         platform,
         renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        screen,
+        sim_runtime,
+        presentation,
+        menus,
+        rules,
         settings,
     ) else {
-        return;
+        return Vec::new();
     };
     let nodes = || abort::spec(layout.secondary_kind);
     let mut sounds = UiSounds::default();
     let events = DIALOG.route(
         platform,
         renderer,
-        frontend,
-        match_state,
+        screen,
+        input,
+        presentation,
+        menus,
         &mut sounds,
         settings,
         down,
@@ -183,100 +215,20 @@ pub(super) fn pointer(
         |id| layout.rect(id),
         super::dialog_page::no_sync,
     );
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets.audio_catalog(),
-        &mut audio.sfx_player,
-        sounds,
-    );
+    play_ui_sounds(rules, process_assets.audio_catalog(), &mut audio.sfx_player, sounds);
+    let mut outcomes = Vec::new();
     for event in events {
         if let PageEvent::Activated(id) = event
             && let Some(button) = AbortButton::from_id(id)
+            && let Some(outcome) = resolve_button(layout.secondary_kind, button)
         {
-            activate(
-                platform,
-                config,
-                renderer,
-                diag,
-                shell_art,
-                frontend,
-                dialogs,
-                shell_layout,
-                match_state,
-                rules_source,
-                shell_rules,
-                process_assets,
-                strings,
-                audio,
-                persistence,
-                settings,
-                button,
-            );
+            outcomes.push(outcome);
         }
     }
+    outcomes
 }
 
-/// Callback4F18B0 writes the result B6 init stored for the pressed button:
-/// Leave6C9 `[0xA8EE7C]` (2, or 3 beside Observe), 712 `[0xA8EE80]`.
-pub(crate) fn activate(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
-    button: AbortButton,
-) {
-    let Some(layout) = current_abort_layout(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        settings,
-    ) else {
-        return;
-    };
-    let action = match (button, layout.secondary_kind) {
-        (AbortButton::Leave, AbortSecondary::Observe) => AbortConfirmAction::LeaveDestruct,
-        (AbortButton::Leave, _) => AbortConfirmAction::Leave,
-        (AbortButton::Secondary, AbortSecondary::Restart) => AbortConfirmAction::Restart,
-        (AbortButton::Secondary, AbortSecondary::Observe) => AbortConfirmAction::Observe,
-        (AbortButton::Secondary, AbortSecondary::Hidden) => return,
-        (AbortButton::Resume, _) => AbortConfirmAction::Cancel,
-    };
-    App::apply_in_game_modal_outcome(
-        platform,
-        config,
-        renderer,
-        diag,
-        shell_art,
-        frontend,
-        dialogs,
-        shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
-        strings,
-        audio,
-        persistence,
-        settings,
-        resolve_abort_action(action),
-    );
-}
-
-#[cfg(all(test, tests_app_input_a_c))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
     use crate::sim::house_state::HouseState;

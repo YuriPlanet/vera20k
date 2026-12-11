@@ -3081,17 +3081,13 @@ impl LanCapture {
                 }
                 if self.target == LanTarget::HostDiplomacy {
                     super::super::skirmish::press_diplomacy_tab(state)?;
-                    let view = crate::app::input::diplomacy::view(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state,
-                        active_rules(
-                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.strings,
-                    );
+                    let view = diplomacy_view_of(
+    &state.frontend,
+    &state.maps,
+    &state.match_state,
+    &state.shell_rules,
+    &state.strings,
+);
                     let names: Vec<String> = view
                         .rows
                         .iter()
@@ -3144,8 +3140,10 @@ impl LanCapture {
                             let layout = crate::app::input::abort::current_abort_layout(
                                 &state.platform,
                                 &state.renderer,
-                                &state.frontend,
-                                &state.match_state,
+                                &state.frontend.screen,
+                                &state.match_state.sim_runtime,
+                                &state.match_state.match_presentation,
+                                &state.match_state.menus,
                                 rules,
                                 &state.settings,
                             )
@@ -3232,8 +3230,10 @@ impl LanCapture {
                     let layout = crate::app::input::abort::current_abort_layout(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
+                        &state.frontend.screen,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.match_presentation,
+                        &state.match_state.menus,
                         rules,
                         &state.settings,
                     )
@@ -3297,18 +3297,13 @@ impl LanCapture {
                 );
                 let ticked = sim.session().tick();
                 super::super::skirmish::press_diplomacy_tab(state)?;
-                let rules = active_rules(
-                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
-                let view = crate::app::input::diplomacy::view(
-                    &state.frontend,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.strings,
-                );
+                let view = diplomacy_view_of(
+    &state.frontend,
+    &state.maps,
+    &state.match_state,
+    &state.shell_rules,
+    &state.strings,
+);
                 let peer_row = view
                     .rows
                     .iter()
@@ -3665,19 +3660,13 @@ impl LanCapture {
             ))
         };
         let row = |state: &AppState| {
-            let rules = active_rules(
-                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            diplomacy::view(
-                &state.frontend,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.strings,
-            )
-            .rows[1]
+            diplomacy_view_of(
+    &state.frontend,
+    &state.maps,
+    &state.match_state,
+    &state.shell_rules,
+    &state.strings,
+).rows[1]
                 .as_ref()
                 .and_then(|row| row.allies)
         };
@@ -3695,8 +3684,10 @@ impl LanCapture {
                 let layout = diplomacy::layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -3878,26 +3869,22 @@ impl LanCapture {
                 let layout = diplomacy::layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
                 .context("0x73 has no hit geometry")?;
                 let checked = |state: &AppState| {
-                    let rules = active_rules(
-                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
-                    diplomacy::view(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state,
-                        rules,
-                        &state.strings,
-                    )
-                    .rows[1]
+                    diplomacy_view_of(
+    &state.frontend,
+    &state.maps,
+    &state.match_state,
+    &state.shell_rules,
+    &state.strings,
+).rows[1]
                         .as_ref()
                         .and_then(|row| row.chat)
                         .map(|chat| chat.checked)
@@ -4086,21 +4073,14 @@ impl LanCapture {
                 self.phase = LanPhase::Taunt(2);
             }
             2 => {
-                let rules = active_rules(
-                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 ensure!(
-                    diplomacy::view(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state,
-                        rules,
-                        &state.strings
-                    )
-                    .taunts
-                        == Some(true),
+                    diplomacy_view_of(
+    &state.frontend,
+    &state.maps,
+    &state.match_state,
+    &state.shell_rules,
+    &state.strings,
+).taunts == Some(true),
                     "TauntsOn is not shown checked"
                 );
                 let rules = active_rules(
@@ -4111,8 +4091,10 @@ impl LanCapture {
                 let layout = diplomacy::layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -4120,21 +4102,14 @@ impl LanCapture {
                 // A press on the caption is outside the 18x18 icon.
                 let rect = layout.control_rect(DiplomacyControl::Taunts);
                 click_in_game(state, RectPx::new(rect.x + 40, rect.y, rect.w - 40, rect.h));
-                let rules = active_rules(
-                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 ensure!(
-                    diplomacy::view(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state,
-                        rules,
-                        &state.strings
-                    )
-                    .taunts
-                        == Some(true),
+                    diplomacy_view_of(
+    &state.frontend,
+    &state.maps,
+    &state.match_state,
+    &state.shell_rules,
+    &state.strings,
+).taunts == Some(true),
                     "a caption press toggled TauntsOn"
                 );
                 let point = click_in_game(
@@ -4144,20 +4119,14 @@ impl LanCapture {
                         crate::ui::shell::geom::RETAIL_SCALE,
                     ),
                 );
-                let rules = active_rules(
-                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
                 ensure!(
-                    diplomacy::view(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state,
-                        rules,
-                        &state.strings
-                    )
-                    .taunts
+                    diplomacy_view_of(
+    &state.frontend,
+    &state.maps,
+    &state.match_state,
+    &state.shell_rules,
+    &state.strings,
+).taunts
                         == Some(false),
                     "the TauntsOn icon press left it checked"
                 );
@@ -4887,6 +4856,36 @@ fn chat_key(
             false,
         );
     }
+}
+
+fn diplomacy_view_of(
+    frontend: &crate::app::frontend::state::FrontendState,
+    maps: &crate::app::maps::Maps,
+    match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &crate::app::strings::Strings,
+) -> crate::ui::shell::diplomacy::DiplomacyView {
+    let rules = active_rules(
+        RulesSource::of(frontend.shell_route, &frontend.screen),
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    );
+    let mode = match_state.session_mode();
+    let taunts_on = frontend.multiplayer_shell_runtime.taunts_on(mode);
+    let skirmish_map =
+        crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(frontend, maps);
+    crate::app::input::diplomacy::view(
+        &match_state.session,
+        &match_state.sim_runtime,
+        &match_state.messages,
+        &match_state.match_presentation,
+        &match_state.menus,
+        maps,
+        rules,
+        strings,
+        taunts_on,
+        skirmish_map,
+    )
 }
 
 fn sim_tick(sim_runtime: &SimHost) -> Result<u64> {

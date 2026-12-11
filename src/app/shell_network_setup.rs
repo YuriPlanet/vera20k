@@ -1161,26 +1161,8 @@ fn persist_setup_preferences(
     }
 }
 
-/// The network setup's scenario description, Session+0xEA (`0x00A8B322`).
-/// It can come from the host when no local scenario record qualifies. It
-/// belongs to the accepted session, not a phantom entry in the discovery
-/// catalog (ParsePacket5E51C4..5E5409).
-pub(crate) fn map_display_name<'a>(
-    scenario_catalog: &'a ScenarioCatalog,
-    session: &'a MatchSession,
-) -> Option<&'a str> {
-    let file = session.network_setup()?.selected_map_file.as_deref()?;
-    session
-        .network_map_metadata()
-        .map(|metadata| metadata.display_name.as_str())
-        .or_else(|| {
-            scenario_catalog
-                .shell_maps()
-                .iter()
-                .find(|map| map.file_name.eq_ignore_ascii_case(file))
-                .map(|map| map.display_name.as_str())
-        })
-}
+/// The network setup's scenario description, preferring host metadata over the local catalog.
+pub(crate) use crate::app::match_runtime::session::map_display_name;
 
 pub(crate) fn local_map_metadata(
     game_config: Option<&GameConfig>,

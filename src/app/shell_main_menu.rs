@@ -107,7 +107,7 @@ pub(crate) fn refresh_string_key_labels(
         shell_rules,
         strings,
     );
-    crate::app::input::keyboard::refresh_title(frontend, strings);
+    crate::app::input::keyboard::refresh_title(&mut frontend.keyboard_dialog, strings);
     // The login form keeps its status line as resolved text; the rest of
     // that page resolves every frame.
     if let Some(visit) = frontend.wol.as_mut()
@@ -1143,30 +1143,14 @@ impl App {
         launcher_audio_available: bool,
         options_profile: &RetailOptionsProfile,
     ) -> crate::ui::main_menu_dialogs::OptionsDialogState {
-        use crate::app::persistence::options::launcher::launcher_dialog_from_profile;
-
-        let labels = Self::launcher_options_labels(shell_route, strings);
-        // The Display list is VERA's own: it reads the screens attached now, so
-        // a screen plugged in or removed since the last launch shows correctly.
-        let displays = crate::app::display_target::current_displays(&platform.window)
-            .iter()
-            .map(|display| display.choice().clone())
-            .collect();
-        let mut dialog = launcher_dialog_from_profile(
-            options_profile,
-            labels,
-            platform.window.fullscreen().is_some(),
-            performance_overlay.is_visible(),
+        crate::app::persistence::options::launcher::launcher_options_from_state(
+            platform,
+            performance_overlay,
+            shell_route,
+            strings,
             launcher_audio_available,
-            displays,
-        );
-        dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
-        // VERA's Output Device list reads the devices plugged in now.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        read_audio_outputs(&mut dialog, options_profile.audio_output().to_owned());
-        let launch = platform.launch_window.size();
-        dialog.set_launch_window_size((launch.width, launch.height));
-        dialog
+            options_profile,
+        )
     }
 
     /// The Options captions the string table names, in the language in use.
@@ -1174,16 +1158,7 @@ impl App {
         shell_route: ShellRoute,
         strings: &Strings,
     ) -> crate::ui::main_menu_dialogs::options::LauncherOptionsLabels {
-        let mut labels =
-            crate::ui::main_menu_dialogs::options::LauncherOptionsLabels::resolve(&|key| {
-                // The labels' own fallbacks stand in while no table is loaded.
-                strings.table().is_some().then(|| strings.text(key))
-            });
-        // VERA's Esc menu opens Options over a page: the button returns there.
-        if shell_route != ShellRoute::MainMenu {
-            labels.set("GUI:MainMenu", strings.label("GUI:Back", "Back"));
-        }
-        labels
+        crate::app::persistence::options::launcher::launcher_options_labels(shell_route, strings)
     }
 
     pub(crate) fn native_launcher_options_active(
@@ -2260,7 +2235,28 @@ impl App {
         // Active YR treats a terminated launcher Options pump as an
         // always-apply final result: Apply -> destroy -> one write.
         // Complete that transaction before unrelated shell teardown.
-        crate::app::input::keyboard::prepare_terminal_exit(state);
+        if crate::app::input::keyboard::commit_close(
+            &state.platform.window,
+            &state.config,
+            &mut state.frontend.keyboard_dialog,
+            &mut state.match_state.input,
+            &mut state.match_state.ui_modules,
+            &state.process_assets,
+            crate::app::input::keyboard::KeyboardExit::PumpTerminated,
+        ) == Some(crate::ui::shell::keyboard::KeyboardParent::Launcher)
+        {
+            Self::open_launcher_options_dialog(
+                &mut state.platform,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &mut state.settings,
+            );
+        }
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
             &state.frontend.screen,
@@ -2286,23 +2282,34 @@ impl App {
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::pause_menu::on_match_end(
-            &mut state.platform,
-            &state.config,
-            &state.renderer,
-            &mut state.shell_art,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.persistence,
+        if let Some((dialog, opened)) = crate::app::input::pause_menu::on_match_end(
+            &mut state.match_state.sim_runtime,
+            &state.match_state.match_diagnostics,
+            &mut state.match_state.live_network,
+            &mut state.match_state.match_presentation,
+            &mut state.match_state.menus,
             &mut state.settings,
-        );
+        ) {
+            Self::commit_in_game_options_page(
+                &mut state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.persistence,
+                &mut state.settings,
+                dialog,
+                opened,
+            );
+        }
         if crate::app::input::precedence::route_page(
             &state.frontend,
             &state.saved_games,
@@ -2743,7 +2750,7 @@ impl App {
                     .single_player_shell_state
                     .load_saved_game_enabled =>
             {
-                let results = Self::open_load_saved_game_page(
+                let sounds = Self::open_load_saved_game_page(
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend,
@@ -2756,7 +2763,19 @@ impl App {
                     &state.persistence.repository,
                     &mut state.saved_games,
                 );
-                Self::apply_saved_game_input(state, results);
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             }
             Action::LoadSavedGame => {}
             Action::NewCampaign => Self::open_campaign_page(
@@ -3256,23 +3275,7 @@ mod status_error_tests {
 /// Fill `dialog`'s Output Device list with the playback devices the system has
 /// now, `saved` being the pick it shows.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn read_audio_outputs(
-    dialog: &mut crate::ui::main_menu_dialogs::OptionsDialogState,
-    saved: String,
-) {
-    use crate::ui::main_menu_dialogs::options::AudioOutputChoice;
-    let (outputs, default) = crate::audio::output_health::list_outputs();
-    let choice = |output: crate::audio::output_health::OutputDevice| AudioOutputChoice {
-        id: output.id,
-        name: output.name,
-        short: output.short,
-    };
-    dialog.set_audio_outputs(
-        outputs.into_iter().map(choice).collect(),
-        default.map(choice),
-        saved,
-    );
-}
+use crate::app::persistence::options::launcher::read_audio_outputs;
 
 /// Every open Options page (the main menu's and the in-game menu's) reads the
 /// playback devices again once a second, so its Output Device list follows a

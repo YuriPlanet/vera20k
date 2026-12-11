@@ -1,44 +1,72 @@
-//! The init of gamemd's Game Controls (BBB, 4E1FE0 message 0x497) for the
-//! in-game menu's Game Controls page (`app::input::pause_menu`), which shows
-//! BBB's settings: which way the Game Speed slider runs, whether its row
-//! shows and the speed it stands at.
+//! Game Controls page initialization and live speed mirroring for the in-game
+//! menu (`Layer::Menus`): determines Game Speed slider orientation, visibility,
+//! and current value.
 
+use crate::app::match_diagnostics::MatchDiagnosticsState;
 use crate::app::match_runtime::session::SessionMode;
-use crate::app::match_runtime::state::MatchState;
-use crate::net::live_commands::MatchSpeedStatus;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::net::live_commands::{LiveCommandSession, MatchSpeedStatus};
 use crate::sim::world::Simulation;
 use crate::ui::shell::game_speed::{MAX_POSITION, SpeedContext};
 use crate::ui::shell::in_game_options_state::InGameOptionsState;
 
-/// Every opening of the menu's page runs BBB's init ([`init`]).
-pub(crate) fn on_open(match_state: &mut MatchState) {
-    let relay_speed = match_state
-        .live_network
-        .as_ref()
-        .and_then(|live| live.match_speed());
-    let mode = match_state.session_mode();
-    let world = match_state
-        .sim_runtime
-        .runtime()
-        .map(|runtime| &runtime.simulation);
-    init(
-        match_state.match_presentation.in_game_options_mut(),
-        world,
-        mode,
-        relay_speed,
-    );
+/// Mirror the simulation's projected game speed into `options`, when available.
+pub fn mirror_world_speed(options: &mut InGameOptionsState, world: Option<&Simulation>) {
+    if let Some(game_speed) = world.and_then(Simulation::projected_in_game_options_speed) {
+        options.game_speed = u32::from(game_speed);
+    }
 }
 
-/// BBB's init: the GameSpeed row hides after the local defeat (below). The
-/// slider stands at the speed in effect: BBB reads `[0xA8EB60]`
-/// (`0x004E209E`), which every player's GAMESPEED event writes
-/// (`0x004C794E`), so here the world's speed.
+/// Schedule the accepted in-game `GameSpeed` command on the local house and
+/// re-mirror the simulation's speed back into `options`.
+pub fn apply_in_game_speed(
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
+    options: &mut InGameOptionsState,
+) {
+    if sim_runtime.is_installed() {
+        let owner = crate::app::input::commands::preferred_local_owner_name(sim_runtime);
+        let speed = u8::try_from(options.game_speed).ok();
+        let command = speed.and_then(|speed| {
+            crate::app::persistence::options::in_game_speed_command(
+                &sim_runtime.runtime().unwrap().simulation,
+                speed,
+            )
+        });
+        if let Some(command) = command
+            && owner
+                .as_deref()
+                .and_then(|owner| {
+                    crate::app::input::commands::try_schedule_command(
+                        sim_runtime,
+                        match_diagnostics,
+                        live_network,
+                        owner,
+                        command,
+                    )
+                })
+                .is_none()
+        {
+            log::warn!(
+                target: "vera20k::app::persistence::commands",
+                "In-game Options could not queue GameSpeed={} for the local house",
+                options.game_speed
+            );
+        }
+        // Retain the accepted speed when scheduling fails in a network match.
+        let world = sim_runtime.runtime().map(|rt| &rt.simulation);
+        mirror_world_speed(options, world);
+    }
+}
+
+/// Initialize the in-game Game Controls speed row on menu open.
 ///
-/// VERA: under the relay's clock (`relay_speed`) the row sets the match's
-/// speed for every player instead (relay README "Speed"). It shows while the
-/// relay takes speed changes, stands at the speed players last set, and runs
-/// from Slowest to the lobby's speed.
-fn init(
+/// Under the relay clock (`relay_speed`), the slider controls the shared match
+/// speed up to the lobby's configured ceiling and hides while the relay does
+/// not accept speed changes. Offline observers keep speed control because they
+/// are alone in the match.
+pub fn on_open(
     options: &mut InGameOptionsState,
     world: Option<&Simulation>,
     mode: SessionMode,
@@ -54,20 +82,12 @@ fn init(
             .map(|speed| (speed, context.visual_position(speed)))
             .filter(|&(_, position)| position >= 0)
     };
-    // Under the relay's clock: the speed set and the fastest position, or
-    // None while the relay takes no speed change.
     let relay = relay_speed.map(|speed| {
         speed
             .available
             .then(|| position(speed.frames_per_second).zip(position(speed.fastest)))
             .flatten()
     });
-    // BBB init hides the row in GameMode 0 without `-SPEEDCONTROL`
-    // ([0xA8EDDC], read at 4E2036..4E2079), or with Session+0x300, which
-    // MPlayer_Defeated (4FC205) sets only for the local House. VERA shows it
-    // in every campaign mission (`docs/en/campaign-game-speed.md`), and to
-    // the player who picked Skirmish's Observer, whose House falls at once
-    // while the computers play on: the speed is theirs alone offline.
     let offline_observer = |world: &Simulation| {
         context == SpeedContext::Offline
             && world
@@ -84,16 +104,15 @@ fn init(
             options.game_speed = speed as u32;
             options.game_speed_fastest = fastest as u32;
         }
-        None => crate::app::loading::transitions::mirror_world_speed(options, world),
+        None => mirror_world_speed(options, world),
     }
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
 
-    /// VERA shows the Game Speed row in every campaign mission, where BBB's
-    /// init hides it without `-SPEEDCONTROL` (`docs/en/campaign-game-speed.md`).
+    /// VERA shows the Game Speed row in every campaign mission.
     #[test]
     fn gamespeed_row_shows_in_a_campaign_too() {
         for mode in [
@@ -104,14 +123,13 @@ mod tests {
         ] {
             let mut options = InGameOptionsState::default();
             options.game_speed_hidden = true;
-            init(&mut options, None, mode, None);
+            on_open(&mut options, None, mode, None);
             assert!(!options.game_speed_hidden, "{mode:?}");
         }
     }
 
-    /// VERA (relay README "Speed"): under the relay's clock the row stands
-    /// at the speed players set and ends at the lobby's, and hides while the
-    /// relay takes no change.
+    /// Under the relay clock, the row stands at the active speed, caps at the
+    /// lobby ceiling, and hides when relay speed changes are unavailable.
     #[test]
     fn the_relay_speed_row_stands_at_the_speed_set_and_ends_at_the_lobbys() {
         let mut options = InGameOptionsState::default();
@@ -120,17 +138,16 @@ mod tests {
             frames_per_second: 30,
             fastest: 45,
         };
-        init(&mut options, None, SessionMode::Wol, Some(relay(true)));
+        on_open(&mut options, None, SessionMode::Wol, Some(relay(true)));
         assert!(!options.game_speed_hidden);
         assert_eq!(options.game_speed_position(), 4, "Fast, 30 a second");
         assert_eq!(options.game_speed_fastest, 5, "Faster, 45 a second");
-        init(&mut options, None, SessionMode::Wol, Some(relay(false)));
+        on_open(&mut options, None, SessionMode::Wol, Some(relay(false)));
         assert!(options.game_speed_hidden);
     }
 
-    /// Another player's speed event changes the world, not the app's copy:
-    /// the slider opens at the speed it set, so the player can choose the
-    /// one before it again.
+    /// Another player's speed event updates the world, so opening Game Controls
+    /// reflects the live world speed.
     #[test]
     fn game_speed_opens_at_the_speed_another_player_set() {
         use crate::sim::command::{Command, CommandEnvelope};
@@ -156,9 +173,8 @@ mod tests {
             .session_mut_for_test()
             .game_options_mut_for_test()
             .game_speed = 4;
-        // Installing the world copied its speed.
         let mut options = InGameOptionsState::default();
-        crate::app::loading::transitions::mirror_world_speed(&mut options, Some(&world));
+        mirror_world_speed(&mut options, Some(&world));
 
         world.queue_command(CommandEnvelope::new(
             other,
@@ -168,7 +184,7 @@ mod tests {
         let due = world.take_due_commands();
         world.advance_tick(&due, None, None, None, 33);
         assert_eq!(world.session().game_options().game_speed, 1);
-        init(&mut options, Some(&world), SessionMode::Lan, None);
+        on_open(&mut options, Some(&world), SessionMode::Lan, None);
         assert_eq!(options.game_speed_position(), 5, "Faster, which Other set");
     }
 }

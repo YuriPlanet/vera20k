@@ -404,7 +404,11 @@ impl App {
                 || state.match_state.scenario_exit.is_some()
                 || state.match_state.scenario_outcome.is_some()
                 || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
-                || crate::app::match_runtime::network_failure::pending(&state.frontend.screen, &state.match_state)
+                || crate::app::match_runtime::network_failure::pending(
+                    &state.frontend.screen,
+                    state.match_state.frame_stopped,
+                    &state.match_state.sim_runtime,
+                )
                 || !crate::app::match_runtime::frame_pacer::LocalFramePacer::permits_catch_up(
                     attempts,
                     started.elapsed(),
@@ -943,7 +947,8 @@ impl App {
             .sync_multiplayer_pause_clock(scenario_now_ms);
         if crate::app::match_runtime::network_failure::pending(
             &state.frontend.screen,
-            &state.match_state,
+            state.match_state.frame_stopped,
+            &state.match_state.sim_runtime,
         ) {
             // ExecuteDoList64CD0C blocks inside ShellMessageBox5D3490. Its
             // message pump still reaches Network_ServiceLoop48D080/audio,
@@ -951,7 +956,10 @@ impl App {
             crate::app::match_runtime::network_failure::show(
                 &state.platform,
                 &mut state.dialogs,
-                &mut state.match_state,
+                &state.match_state.sim_runtime,
+                &mut state.match_state.input,
+                &mut state.match_state.match_presentation,
+                &mut state.match_state.network_failure,
             );
             crate::app::match_runtime::sim_tick_driver::pump_audio_service(
                 &state.platform,
@@ -968,14 +976,23 @@ impl App {
                 None,
             );
             let frame_stopped = state.match_state.frame_stopped;
-            if crate::app::match_runtime::network_failure::take_acknowledged(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &mut state.match_state,
-                &state.process_assets,
-                &state.strings,
-                state.external_launch.is_external(),
-            ) {
+            let session_mode = state.match_state.session_mode();
+            if let Some(problem_line) =
+                crate::app::match_runtime::network_failure::take_acknowledged(
+                    &state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.match_state.sim_runtime,
+                    session_mode,
+                    frame_stopped,
+                    &mut state.match_state.network_failure,
+                    &state.process_assets,
+                    &state.strings,
+                    state.external_launch.is_external(),
+                )
+            {
+                if let Some(line) = problem_line {
+                    crate::app::shell_wol::hold_problem_line(state.frontend.wol.as_mut(), line);
+                }
                 // A stopped frame has no suspended native frame to finish and
                 // its world must not run again: Stop goes straight to the shell.
                 if !frame_stopped {
@@ -1054,7 +1071,8 @@ impl App {
             if !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 && !crate::app::match_runtime::network_failure::pending(
                     &state.frontend.screen,
-                    &state.match_state,
+                    state.match_state.frame_stopped,
+                    &state.match_state.sim_runtime,
                 )
             {
                 Self::consume_scenario_restart_request(state);
@@ -1331,7 +1349,8 @@ impl App {
             if Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 || crate::app::match_runtime::network_failure::pending(
                     &state.frontend.screen,
-                    &state.match_state,
+                    state.match_state.frame_stopped,
+                    &state.match_state.sim_runtime,
                 )
             {
                 return RuntimeServiceResult {
@@ -1410,7 +1429,11 @@ impl App {
             || match_state.scenario_exit.is_some()
             || match_state.scenario_outcome.is_some()
             || Self::house_outcome_wait_pending(&match_state.sim_runtime)
-            || crate::app::match_runtime::network_failure::pending(&frontend.screen, match_state)
+            || crate::app::match_runtime::network_failure::pending(
+                &frontend.screen,
+                match_state.frame_stopped,
+                &match_state.sim_runtime,
+            )
             || match_state.network_wait.dialog_open()
             || match_state.match_diagnostics.is_replay_playback()
         {
@@ -1511,7 +1534,12 @@ impl App {
         use crate::ui::pause_menu::InGameMenuState;
         match page {
             ScreenPage::InGameShell(InGameMenuState::Menu) => {
-                let buttons = crate::app::input::pause_menu::button_states(match_state);
+                let buttons = crate::app::input::pause_menu::button_states(
+                    &match_state.sim_runtime,
+                    &match_state.match_presentation,
+                    match_state.live_network.as_ref(),
+                    &match_state.menus,
+                );
                 shell::render_pause_menu_shell(
                     platform,
                     renderer,
@@ -2010,8 +2038,11 @@ impl App {
             let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
             let pass_lapsed =
                 crate::app::shell_wol::relay_pass_lapsed(state.frontend.wol.as_ref(), now_u32);
-            let pause_status = crate::app::input::pause_menu::multiplayer_control(&state.match_state)
-                .and_then(|control| control.status);
+            let pause_status = crate::app::input::pause_menu::multiplayer_control(
+                &state.match_state.sim_runtime,
+                state.match_state.live_network.as_ref(),
+            )
+            .and_then(|control| control.status);
             let main_tick_frozen = state.match_state.main_tick_frozen();
             let scroll_text = state
                 .frontend
@@ -2316,7 +2347,8 @@ impl App {
             || state.match_state.network_wait.dialog_open()
             || crate::app::match_runtime::network_failure::pending(
                 &state.frontend.screen,
-                &state.match_state,
+                state.match_state.frame_stopped,
+                &state.match_state.sim_runtime,
             )
         {
             Self::ensure_skirmish_shell_chrome(

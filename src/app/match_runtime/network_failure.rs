@@ -1,10 +1,23 @@
-//! ExecuteDoList64CCEB..64CD21's blocking checksum-error message box.
-//! Simulation owns the suspended frame; this owner keeps only its local input
-//! result. The shared shell controller owns button capture and keyboard routing.
+//! Blocking network-interruption / checksum-error message box (`Layer::Menus`).
+//!
+//! Simulation owns the suspended frame; this module owns only the modal's
+//! acknowledgment state and input routing, returning any online chat problem
+//! line for the host shell to hold when returning to the lobby.
 
+use crate::app::PlatformState;
 use crate::app::input::dialog_page;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::session::SessionMode;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::mods::Mods;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
+use crate::net::live_commands::LiveCommandSession;
 use crate::sim::world::NetworkInterruption;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::RectPx;
@@ -14,28 +27,22 @@ use vera20k_gui::{InputEvent, NodeKind, NodeSpec, Prop, Value};
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::PhysicalKey;
 
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0xCE);
-pub(crate) const BODY: (&str, &str) = ("TXT_OUT_OF_SYNC", "Reconnection Error!");
-pub(crate) const STOP: (&str, &str) = ("TXT_STOP", "Stop");
+pub const DIALOG: DialogResourceId = DialogResourceId(0xCE);
+pub const BODY: (&str, &str) = ("TXT_OUT_OF_SYNC", "Reconnection Error!");
+pub const STOP: (&str, &str) = ("TXT_STOP", "Stop");
 
-fn interruption(
-    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
-) -> Option<NetworkInterruption> {
+fn interruption(sim_runtime: &SimHost) -> Option<NetworkInterruption> {
     sim_runtime
         .runtime()
         .and_then(|rt| rt.simulation.pending_network_interruption())
 }
 
-pub(crate) fn labels(
-    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
-) -> ((&'static str, &'static str), (&'static str, &'static str)) {
+pub fn labels(sim_runtime: &SimHost) -> ((&'static str, &'static str), (&'static str, &'static str)) {
     let body = match interruption(sim_runtime) {
         Some(NetworkInterruption::ScenariosDiffer) => {
             ("TXT_SCENARIOS_DO_NOT_MATCH", "Scenarios do not match.")
         }
         Some(NetworkInterruption::QueueFull) => ("TXT_QUEUE_FULL", "Network event queue is full."),
-        // A newer relay's record and a refused start end the match in the
-        // same box; vera_body replaces its body.
         Some(
             NetworkInterruption::ConnectionFailed
             | NetworkInterruption::NewerClientRequired
@@ -48,33 +55,28 @@ pub(crate) fn labels(
         ),
         None => return (BODY, STOP),
     };
-    //6480A7..64818A reads these body keys and825FB0=TXT_OK. The
-    //checksum branch64CCEB uses TXT_STOP instead.
     (body, ("TXT_OK", "OK"))
 }
 
-/// VERA relay adaptation: no CSF string says that the relay sent records
-/// this build cannot read, so the box names the cause and the download page.
-/// An online match's connection failure is the relay's ordered stream, not
-/// another player (their silence removes only their House), so it names the
-/// game server rather than "the other system". A start the relay refused says
-/// why, so the players can do something about it.
-///
-/// VERA-only: a frame that failed (`frame_stopped`, in any match) is an
-/// error, not a desync, so the box says so and points at the log instead of
-/// the checksum box's own out-of-sync text.
-///
-/// `external_launch`: this process runs an external launch (docs/en/spawn.md).
-pub(crate) fn vera_body(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+/// Optional VERA-specific body text overriding the stock CSF interruption text
+/// (e.g., internal frame error with log path, relay mismatch/cancel reasons).
+pub fn vera_body(
+    mods: &Mods,
+    sim_runtime: &SimHost,
+    session_mode: SessionMode,
+    frame_stopped: bool,
+    process_assets: &ProcessAssets,
     external_launch: bool,
 ) -> Option<String> {
-    let mut body = reason(frontend, match_state, process_assets, external_launch)?;
-    if match_state.frame_stopped
-        && let Some(path) = crate::util::logging::log_file()
-    {
+    let mut body = reason(
+        mods,
+        sim_runtime,
+        session_mode,
+        frame_stopped,
+        process_assets,
+        external_launch,
+    )?;
+    if frame_stopped && let Some(path) = crate::util::logging::log_file() {
         body.push_str("\n\n");
         body.push_str(&crate::i18n::tr_fill(
             "VERA:LogFileDetails",
@@ -85,26 +87,28 @@ pub(crate) fn vera_body(
 }
 
 fn reason(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    mods: &Mods,
+    sim_runtime: &SimHost,
+    session_mode: SessionMode,
+    frame_stopped: bool,
+    process_assets: &ProcessAssets,
     external_launch: bool,
 ) -> Option<String> {
-    if match_state.frame_stopped {
+    if frame_stopped {
         return Some(crate::i18n::tr("VERA:MatchInternalError"));
     }
-    match interruption(&match_state.sim_runtime)? {
+    match interruption(sim_runtime)? {
         NetworkInterruption::NewerClientRequired => Some(crate::i18n::tr_fill(
             "VERA:MatchNeedsNewerVera",
             &[("url", &crate::app::web_link::DOWNLOAD_PAGE)],
         )),
-        NetworkInterruption::ConnectionFailed if online(match_state) => {
+        NetworkInterruption::ConnectionFailed if session_mode == SessionMode::Wol => {
             Some(crate::i18n::tr("VERA:GameServerConnectionFailed"))
         }
         NetworkInterruption::FederationLost => Some(crate::i18n::tr("VERA:FederationLost")),
         NetworkInterruption::StartMismatch => Some(start_mismatch_text(
-            frontend,
-            match_state,
+            mods,
+            sim_runtime,
             process_assets,
             external_launch,
         )),
@@ -113,18 +117,10 @@ fn reason(
     }
 }
 
-/// VERA: a refused start also names what this game changes from the
-/// original game, the terrain and picture or model files this match read and
-/// the Ares setting Off where it kept Ares from playing among them, or says
-/// it plays the original (`agreement::start_changes_text`), and a launcher's
-/// match points at the launcher, which compares every player's rules parts
-/// (docs/en/spawn.md). Those parts leave the terrain files, the picture and
-/// model files and that Ares answer out, so a match that read such files or
-/// has that answer does not point there.
 fn start_mismatch_text(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    mods: &Mods,
+    sim_runtime: &SimHost,
+    process_assets: &ProcessAssets,
     external_launch: bool,
 ) -> String {
     use crate::app::shell_network_setup::agreement::{
@@ -133,13 +129,13 @@ fn start_mismatch_text(
     let mut text = crate::i18n::tr("VERA:MatchStartMismatch");
     text.push_str("\n\n");
     text.push_str(
-        &start_changes_text(&frontend.mods, &match_state.sim_runtime, process_assets)
+        &start_changes_text(mods, sim_runtime, process_assets)
             .unwrap_or_else(|| crate::i18n::tr("VERA:RulesDifferOriginal")),
     );
     if external_launch
         && !process_assets.match_reads_folder_terrain()
-        && !match_keeps_ares_off(&match_state.sim_runtime)
-        && match_picture_files(&match_state.sim_runtime, process_assets).is_empty()
+        && !match_keeps_ares_off(sim_runtime)
+        && match_picture_files(sim_runtime, process_assets).is_empty()
     {
         text.push('\n');
         text.push_str(&crate::i18n::tr("VERA:LauncherShowsMismatch"));
@@ -147,51 +143,46 @@ fn start_mismatch_text(
     text
 }
 
-fn online(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
-    match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol
-}
-
-/// VERA: the box closes with the match, so its reason also waits for the
-/// chat the player lands in.
-fn hold_chat_line(
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    strings: &crate::app::strings::Strings,
+fn chat_problem_line(
+    mods: &Mods,
+    sim_runtime: &SimHost,
+    session_mode: SessionMode,
+    frame_stopped: bool,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
     external_launch: bool,
-) {
-    if !online(match_state) {
-        return;
+) -> Option<String> {
+    if session_mode != SessionMode::Wol {
+        return None;
     }
-    let line = reason(frontend, match_state, process_assets, external_launch).or_else(|| {
-        let ((key, _), _) = labels(&match_state.sim_runtime);
+    reason(
+        mods,
+        sim_runtime,
+        session_mode,
+        frame_stopped,
+        process_assets,
+        external_launch,
+    )
+    .or_else(|| {
+        let ((key, _), _) = labels(sim_runtime);
         let csf = strings.table()?;
         Some(csf.get(key)?.to_string())
-    });
-    if let Some(line) = line {
-        crate::app::shell_wol::hold_problem_line(frontend.wol.as_mut(), line);
-    }
+    })
 }
 
-/// VERA: Quit on the wait of a match the relay never started shows no box.
-pub(crate) fn hold_quit_line(
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-) {
-    let never_started = match_state
-        .live_network
-        .as_ref()
+/// When quitting the wait screen of an online match the relay never started,
+/// return the problem line to hold for lobby chat.
+pub fn quit_problem_line(
+    session_mode: SessionMode,
+    live_network: Option<&LiveCommandSession>,
+) -> Option<String> {
+    let never_started = live_network
         .and_then(|live| live.delivery_counters())
         .is_some_and(|counters| !counters.started);
-    if online(match_state) && never_started {
-        crate::app::shell_wol::hold_problem_line(
-            frontend.wol.as_mut(),
-            crate::i18n::tr("VERA:MatchStartCancelled"),
-        );
-    }
+    (session_mode == SessionMode::Wol && never_started)
+        .then(|| crate::i18n::tr("VERA:MatchStartCancelled"))
 }
 
-/// The box's widgets: OK, its default and cancel button.
 fn nodes() -> NodeSpec {
     NodeSpec::new(NodeKind::Dialog).child(
         NodeSpec::new(NodeKind::Button)
@@ -201,9 +192,8 @@ fn nodes() -> NodeSpec {
     )
 }
 
-/// `shell_box` on `parts` in the widgets its input routes to, before it
-/// paints ([`crate::ui::shell::modal::ShellBox::sync`]).
-pub(crate) fn sync_box(
+/// Synchronize the single-button failure message box before painting.
+pub fn sync_box(
     shell_controller: &mut DialogController,
     shell_box: &crate::ui::shell::modal::ShellBox,
     parts: &crate::ui::shell::modal::BoxParts,
@@ -214,15 +204,11 @@ pub(crate) fn sync_box(
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct NetworkFailureModal {
+pub struct NetworkFailureModal {
     acknowledged: bool,
 }
 
 impl NetworkFailureModal {
-    /// One input on the box: OK acknowledges once released over its own
-    /// press. ShellMessageBox5D3490 ignores the returned result at64CD11:
-    /// Enter and Escape both finish its single-button CE dialog, so OK is
-    /// its default and cancel button.
     fn input(
         &mut self,
         controller: &mut DialogController,
@@ -237,117 +223,118 @@ impl NetworkFailureModal {
     }
 }
 
-pub(crate) fn pending(
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> bool {
-    super::sim_tick::network_failure_pending(
-        screen,
-        match_state.frame_stopped,
-        &match_state.sim_runtime,
-    )
+pub fn pending(screen: &GameScreen, frame_stopped: bool, sim_runtime: &SimHost) -> bool {
+    crate::app::match_runtime::sim_tick::network_failure_pending(screen, frame_stopped, sim_runtime)
 }
 
-/// BACK on Android: its single button finishes the box, so the press
-/// acknowledges it as that button does.
+/// Android BACK acknowledges the single-button failure dialog.
 #[cfg(target_os = "android")]
-pub(crate) fn acknowledge(match_state: &mut crate::app::match_runtime::state::MatchState) {
-    if let Some(modal) = match_state.network_failure.as_mut() {
+pub fn acknowledge(network_failure: &mut Option<NetworkFailureModal>) {
+    if let Some(modal) = network_failure.as_mut() {
         modal.acknowledged = true;
     }
 }
 
-/// Also used for a restored suspended frame: no second mismatch record or
-/// independent simulation gate is kept in the app.
-pub(crate) fn show(
-    platform: &crate::app::PlatformState,
+/// Ensure the failure modal is active and cancel any in-flight tactical input.
+pub fn show(
+    platform: &PlatformState,
     shell_controller: &mut DialogController,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    presentation: &mut MatchPresentationState,
+    network_failure: &mut Option<NetworkFailureModal>,
 ) {
-    if match_state.network_failure.is_none() {
-        if let Some(failure) = match_state
-            .sim_runtime
+    if network_failure.is_none() {
+        if let Some(failure) = sim_runtime
             .runtime()
             .and_then(|rt| rt.simulation.pending_network_failure())
         {
             log::error!("{failure}");
         }
-        if let Some(failure) = match_state
-            .sim_runtime
+        if let Some(failure) = sim_runtime
             .runtime()
             .and_then(|rt| rt.simulation.pending_network_interruption())
         {
             log::error!("{failure}");
         }
-        match_state.network_failure = Some(NetworkFailureModal::default());
-        match_state.input.cancel_tactical_drag();
-        match_state.input.clear_held_keys();
-        crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
+        *network_failure = Some(NetworkFailureModal::default());
+        input.cancel_tactical_drag();
+        input.clear_held_keys();
+        crate::app::input::chrome_input::cancel(presentation);
     }
     shell_controller.ensure_active(DIALOG);
     platform.window.request_redraw();
 }
 
-pub(crate) fn take_acknowledged(
-    frontend: &mut crate::app::frontend::state::FrontendState,
+/// Take an acknowledged failure dialog, returning `Some(wol_problem_line)` when
+/// dismissed (with `Some(line)` if the host should hold a chat notice for WOL)
+/// or `None` while still unacknowledged.
+pub fn take_acknowledged(
+    mods: &Mods,
     dialogs: &mut DialogController,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    strings: &crate::app::strings::Strings,
+    sim_runtime: &SimHost,
+    session_mode: SessionMode,
+    frame_stopped: bool,
+    network_failure: &mut Option<NetworkFailureModal>,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
     external_launch: bool,
-) -> bool {
-    if !match_state
-        .network_failure
+) -> Option<Option<String>> {
+    if !network_failure
         .as_ref()
         .is_some_and(|modal| modal.acknowledged)
     {
-        return false;
+        return None;
     }
-    hold_chat_line(
-        frontend,
-        match_state,
+    let problem_line = chat_problem_line(
+        mods,
+        sim_runtime,
+        session_mode,
+        frame_stopped,
         process_assets,
         strings,
         external_launch,
     );
-    match_state.network_failure = None;
+    *network_failure = None;
     if dialogs.top_id() == Some(DIALOG) {
         dialogs.pop();
     }
-    true
+    Some(problem_line)
 }
 
-/// The box keeps gamemd's centring on the match's frame.
 fn ok_rect(width: i32, height: i32) -> RectPx {
     message_box_parts(1, RectPx::new(0, 0, width, height)).button(0)
 }
 
-/// Whether OK shows pushed.
-pub(crate) fn ok_pressed(shell_controller: &DialogController) -> bool {
+/// Whether OK currently shows pushed.
+pub fn ok_pressed(shell_controller: &DialogController) -> bool {
     shell_controller.top_id() == Some(DIALOG) && dialog_page::pressed(shell_controller, control::OK)
 }
 
-pub(crate) fn key(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
+pub fn key(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
     dialogs: &mut DialogController,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    presentation: &mut MatchPresentationState,
+    network_failure: &mut Option<NetworkFailureModal>,
     sounds: &mut UiSounds,
     event: &KeyEvent,
 ) {
-    show(platform, dialogs, match_state);
+    show(platform, dialogs, sim_runtime, input, presentation, network_failure);
     if let PhysicalKey::Code(code) = event.physical_key {
         if !event.state.is_pressed() {
-            match_state.input.release_held_key(code);
+            input.release_held_key(code);
         } else if !event.repeat
             && let Some(key) = crate::ui::shell::controller::gui_key(code, false)
         {
             route(
                 renderer,
-                frontend,
+                screen,
                 dialogs,
-                match_state,
+                network_failure,
                 sounds,
                 InputEvent::Key(key),
             );
@@ -356,72 +343,82 @@ pub(crate) fn key(
 }
 
 fn pointer(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
     dialogs: &mut DialogController,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    presentation: &mut MatchPresentationState,
+    network_failure: &mut Option<NetworkFailureModal>,
     sounds: &mut UiSounds,
     down: Option<bool>,
 ) {
-    show(platform, dialogs, match_state);
-    let (x, y) = match_state.input.cursor_px();
+    show(platform, dialogs, sim_runtime, input, presentation, network_failure);
+    let (x, y) = input.cursor_px();
     route(
         renderer,
-        frontend,
+        screen,
         dialogs,
-        match_state,
+        network_failure,
         sounds,
         dialog_page::event_at(x, y, down),
     );
 }
 
 fn route(
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
+    renderer: &RendererState,
+    screen: &GameScreen,
     dialogs: &mut DialogController,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    network_failure: &mut Option<NetworkFailureModal>,
     sounds: &mut UiSounds,
     event: InputEvent,
 ) {
     let ok = ok_rect(
-        renderer.render_width(&frontend.screen) as i32,
-        renderer.render_height(&frontend.screen) as i32,
+        renderer.render_width(screen) as i32,
+        renderer.render_height(screen) as i32,
     );
-    let events = match_state
-        .network_failure
+    let events = network_failure
         .as_mut()
         .expect("shown modal")
         .input(dialogs, event, ok);
-    // The box's owner-draw OK plays GUIMainButtonSound (0x0061376B).
     dialog_page::take_cues(sounds, events);
 }
 
-pub(crate) fn cursor_moved(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
+pub fn cursor_moved(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
     dialogs: &mut DialogController,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    presentation: &mut MatchPresentationState,
+    network_failure: &mut Option<NetworkFailureModal>,
     sounds: &mut UiSounds,
 ) {
     pointer(
         platform,
         renderer,
-        frontend,
+        screen,
         dialogs,
-        match_state,
+        sim_runtime,
+        input,
+        presentation,
+        network_failure,
         sounds,
         None,
     );
 }
 
-pub(crate) fn mouse(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
+pub fn mouse(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
     dialogs: &mut DialogController,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    presentation: &mut MatchPresentationState,
+    network_failure: &mut Option<NetworkFailureModal>,
     sounds: &mut UiSounds,
     button: MouseButton,
     pressed: bool,
@@ -430,18 +427,21 @@ pub(crate) fn mouse(
         pointer(
             platform,
             renderer,
-            frontend,
+            screen,
             dialogs,
-            match_state,
+            sim_runtime,
+            input,
+            presentation,
+            network_failure,
             sounds,
             Some(pressed),
         );
     } else {
-        show(platform, dialogs, match_state);
+        show(platform, dialogs, sim_runtime, input, presentation, network_failure);
     }
 }
 
-#[cfg(all(test, tests_app_match_host))]
+#[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
 

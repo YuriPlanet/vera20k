@@ -2160,7 +2160,7 @@ impl SkirmishCapture {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::abort::activate(
+                    crate::app::menus_driver::activate_abort(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
@@ -2582,8 +2582,11 @@ impl SkirmishCapture {
                 let rect = *crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    state.match_state.live_network.as_ref(),
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -2614,8 +2617,11 @@ impl SkirmishCapture {
                 let rect = crate::app::input::pause_menu::options_page_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    state.match_state.live_network.as_ref(),
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -2641,8 +2647,11 @@ impl SkirmishCapture {
                 let rect = match crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
+                    &state.frontend.screen,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    state.match_state.live_network.as_ref(),
+                    &state.match_state.menus,
                     rules,
                     &state.settings,
                 )
@@ -2652,8 +2661,11 @@ impl SkirmishCapture {
                     None => crate::app::input::pause_menu::options_page_layout(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &state.match_state,
+                        &state.frontend.screen,
+                        &state.match_state.sim_runtime,
+                        &state.match_state.match_presentation,
+                        state.match_state.live_network.as_ref(),
+                        &state.match_state.menus,
                         rules,
                         &state.settings,
                     )

@@ -12,6 +12,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_shell::{MainMenuShellLayout, compute_layout, compute_wide_layout};
@@ -21,8 +22,9 @@ use crate::ui::shell::menu_page::{self, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::saved_games;
 use crate::ui::skirmish_shell::{
     self as skirmish, ChooseMapModalLayout, RandomMapSetupLayout, SavedSeedLayout, SavedSeedMode,
-    SkirmishShellLayout, SkirmishShellState,
+    SavedSeedPrompt, SavedSeedPromptPurpose, SkirmishShellLayout, SkirmishShellState,
 };
+use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 /// The shell's layout switches as this frame and the input up to the next
 /// one have them: `[VERA] WideMainMenu=`, which the frame loop latches once
@@ -417,6 +419,52 @@ pub fn load_saved_game_layout_for_mode(
         |w, h| saved_games::wide_main_menu_saved_game_layout(mode, w, h),
         |w, h| saved_games::main_menu_saved_game_layout(mode, w, h),
     )
+}
+
+/// Country flag PCX asset name for a retail country/side combo item value
+/// (`-3` observer, `-2` random, `0..=9` playable countries).
+pub fn flag_pcx_for_side_item_data(item_data: i32) -> Option<&'static str> {
+    match item_data {
+        -3 => Some("obsi.pcx"),
+        -2 => Some("rani.pcx"),
+        0 => Some("usai.pcx"),
+        1 => Some("japi.pcx"),
+        2 => Some("frai.pcx"),
+        3 => Some("geri.pcx"),
+        4 => Some("gbri.pcx"),
+        5 => Some("djbi.pcx"),
+        6 => Some("arbi.pcx"),
+        7 => Some("lati.pcx"),
+        8 => Some("rusi.pcx"),
+        9 => Some("yrii.pcx"),
+        _ => None,
+    }
+}
+
+/// Number of visible rows in a saved-file browser list for `layout`.
+pub fn saved_browser_rows(layout: &SavedSeedLayout) -> usize {
+    ShellListGeometry::new(layout.list, 0, 0, ListMetrics::scaled(layout.scale)).visible_rows
+}
+
+/// Build a saved-file browser message box prompt: Yes/No for confirmation, else OK.
+pub fn saved_browser_prompt<I>(
+    strings: &Strings,
+    purpose: SavedSeedPromptPurpose<I>,
+    body: String,
+    confirm: bool,
+) -> SavedSeedPrompt<I> {
+    let affirmative = if confirm {
+        strings.label("TXT_YES", "Yes")
+    } else {
+        strings.label("TXT_OK", "OK")
+    };
+    let negative = confirm.then(|| strings.label("TXT_NO", "No"));
+    SavedSeedPrompt {
+        purpose,
+        body,
+        affirmative,
+        negative,
+    }
 }
 
 /// Movie list `0x129`, the page behind Movies & Credits' Play Movies, for
