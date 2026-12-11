@@ -3,7 +3,8 @@
 This Phobos extension is in every build and switches on from the game's data
 through the Phobos switch. It lets computer-controlled GI-like infantry deploy
 when they engage, as they did in Red Alert 2. With retail rules, where neither
-key is set, the deploy arm stays dead as it does in Yuri's Revenge.
+key is set, the post-Foot auto-deploy re-entry stays dead as it does in Yuri's
+Revenge; the arm itself still serves the deployed Doing 27..30 entry.
 
 ```ini
 [General]
@@ -50,8 +51,7 @@ Source: `src/Ext/Infantry/Hooks.cpp`, `src/Ext/InfantryType/Body.cpp` and
 
 - The deploy request itself belongs to the existing `Do_Action(27)` owner; the
   arm only decides when to ask.
-- A retail-rules test drives a still computer GI's deployment; the moving
-  arm (Stop, pending deploy, RandomRanged) follows the cited instructions
-  without a test.
+- Retail-rules tests drive a still computer GI's deployment and the moving arm
+  (Stop, pending deploy, one RandomRanged(0, 2) draw).
 - `Get_MissionControl` at `0x005224A8` only supplies a pointer the arm
   discards, so it has no port.

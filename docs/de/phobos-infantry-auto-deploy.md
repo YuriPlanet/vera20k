@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Diese Phobos-Erweiterung ist in jedem Build enthalten und wird aus den Spieldaten über den Phobos-Schalter aktiviert. Sie lässt computergesteuerte GI-ähnliche Infanterie bei einem Angriff den Einsatz ausführen, wie in Alarmstufe Rot 2. Mit Retail-Regeln, in denen keiner der Schlüssel gesetzt ist, bleibt der Einsatz-Zweig wie in Yuri's Revenge tot.
+Diese Phobos-Erweiterung ist in jedem Build enthalten und wird aus den Spieldaten über den Phobos-Schalter aktiviert. Sie lässt computergesteuerte GI-ähnliche Infanterie bei einem Angriff den Einsatz ausführen, wie in Alarmstufe Rot 2. Mit Retail-Regeln, in denen keiner der Schlüssel gesetzt ist, bleibt der automatische Wiedereintritt nach dem Fußkörper wie in Yuri's Revenge tot; der Zweig selbst bedient weiterhin den eingesetzten Doing-27..30-Eintrag.
 
 ```ini
 [General]
@@ -33,5 +33,5 @@ Quelle: `src/Ext/Infantry/Hooks.cpp`, `src/Ext/InfantryType/Body.cpp` und `src/E
 ## Reste
 
 - Die Bereitstellungsanforderung selbst gehört dem vorhandenen `Do_Action(27)`-Eigentümer. Der Zweig entscheidet nur, wann er fragt.
-- Ein Test der Retail-Regeln treibt den Einsatz eines stillen Computer-GI voran; der bewegliche Zweig (Stop, Pending Deploy, RandomRanged) folgt den genannten Anweisungen ohne Test.
+- Tests der Retail-Regeln treiben den Einsatz eines stillen Computer-GI und den beweglichen Zweig (Stop, Pending Deploy, ein RandomRanged(0,2)-Zug) voran.
 - `Get_MissionControl` bei `0x005224A8` liefert nur einen Zeiger, den der Zweig verwirft, hat also keinen Port.
