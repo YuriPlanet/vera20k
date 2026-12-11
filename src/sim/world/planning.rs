@@ -1378,13 +1378,16 @@ fn build_planning_draw_graph(
     }
     let custom = session.has_custom_control_grants();
     let control = control_projection(session, houses);
+    let entity_visible = |actor: u64, entity: &crate::sim::game_entity::GameEntity| {
+        alliances.is_allied(interner, entity.owner(), viewer)
+            || (custom
+                && control.can_order(entity.owner())
+                && techno_select_admits(entities, session, houses, actor))
+    };
     let visible = |actor: u64| {
-        entities.get(actor).is_some_and(|entity| {
-            alliances.is_allied(interner, entity.owner(), viewer)
-                || (custom
-                    && control.can_order(entity.owner())
-                    && techno_select_admits(entities, session, houses, actor))
-        })
+        entities
+            .get(actor)
+            .is_some_and(|entity| entity_visible(actor, entity))
     };
     let record_coord = |record: &CommandRecord| {
         planning_record_target(record).and_then(|target| {
@@ -1498,36 +1501,64 @@ fn build_planning_draw_graph(
         });
     }
     let mut actors = Vec::new();
-    for (&actor_id, path) in &planning.paths {
-        if !visible(actor_id) {
+    use crate::sim::mission::MissionType;
+    for (actor_id, entity) in entities.iter_sorted() {
+        let path = (!planning.paths.is_empty())
+            .then(|| planning.paths.get(&actor_id))
+            .flatten();
+        let has_nodes = path.is_some_and(|path| !path.nodes.is_empty());
+        let is_deliberate = entity.mission.current().known() == Some(MissionType::Deliberate)
+            || entity.mission.queued().known() == Some(MissionType::Deliberate);
+        let selected = entity.seldom.selection.is_selected();
+        if !has_nodes && !selected && !is_deliberate {
             continue;
         }
-        let Some(&node_id) = path.nodes.first() else {
+        if !entity_visible(actor_id, entity) {
             continue;
-        };
-        let Some(record) = planning.nodes[&node_id].order(actor_id) else {
-            continue;
-        };
-        let Some(target) = record_coord(record) else {
-            continue;
-        };
-        let Some(owner) = planning_actor_house(entities, session, houses, actor_id) else {
-            continue;
-        };
-        // `visible` above admitted only a live actor.
-        let Some(entity) = entities.get(actor_id) else {
-            continue;
-        };
+        }
+        let owner = planning_owner_house(session, houses, entity.owner());
         let actor_coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-        use crate::sim::mission::MissionType;
+        // While a unit with a planning token waits for a popped planned order
+        // to begin, show that pending leg alone (even if it was the last node
+        // or the unit is unselected).
+        if is_deliberate
+            && (path.is_some() || planning.token_positions.contains_key(&actor_id))
+        {
+            let popped = path.and_then(|path| path.current.as_ref());
+            let target = popped.and_then(record_coord).unwrap_or(actor_coord);
+            actors.push(PlanningDrawActor {
+                actor_id,
+                owner,
+                connection: None,
+                badge: None,
+                current_leg: Some(PlanningDrawSegment {
+                    source: actor_coord,
+                    target,
+                    owner,
+                    bright: false,
+                }),
+                current_badge: popped.and_then(planning_badge),
+                mega_leg: None,
+                mega_badge: None,
+                marker_only: None,
+            });
+            continue;
+        }
         let mission = entity.mission.effective().known();
-        // 63BE10/63BF68 suppress Guard and an idle AreaGuard. These
-        // paths already have a plan, satisfying63BF7E's route gate.
+        // Suppress idle Guard and idle AreaGuard. Active missions draw their
+        // current leg for both planned units and selected units with no
+        // queued waypoints so Planning Mode shows where selected units are
+        // headed.
         let area_guard_idle = mission == Some(MissionType::AreaGuard)
-            && (entity.category() == crate::map::entities::EntityCategory::Structure
+            && (entity.category() == EntityCategory::Structure
                 || (entity.navigation.nav_com().is_none()
                     && entity.attack_target.target().is_none()));
-        let current_leg = (mission != Some(MissionType::Guard) && !area_guard_idle)
+        let draw_action =
+            mission != Some(MissionType::Guard) && !area_guard_idle && (has_nodes || selected);
+        if !draw_action && !has_nodes {
+            continue;
+        }
+        let current_leg = draw_action
             .then(|| {
                 crate::sim::movement::ground_pose::current_destination_coords(
                     entity,
@@ -1551,9 +1582,23 @@ fn build_planning_draw_graph(
         } else {
             None
         };
+        if let Some(coord) = marker_only {
+            actors.push(PlanningDrawActor {
+                actor_id,
+                owner,
+                connection: None,
+                badge: None,
+                current_leg: None,
+                current_badge: None,
+                mega_leg: None,
+                mega_badge: None,
+                marker_only: Some(coord),
+            });
+            continue;
+        }
         let mega_leg = current_leg
             .as_ref()
-            .filter(|_| !in_limbo && has_mega_target)
+            .filter(|_| has_mega_target)
             .and_then(|leg| {
                 let target = planning_mega_target_coords(
                     entities,
@@ -1569,35 +1614,55 @@ fn build_planning_draw_graph(
                     bright: false,
                 })
             });
-        let planned_source = current_leg.as_ref().map_or(actor_coord, |leg| leg.target);
-        let current_badge = if entity.seldom.mega_mission.is_attack_move() && !has_mega_target {
-            Some(PlanningBadgeKind::AttackMove)
-        } else if mission == Some(MissionType::AreaGuard) {
-            Some(PlanningBadgeKind::AreaGuard)
+        let current_badge = if current_leg.is_some() {
+            if entity.seldom.mega_mission.is_attack_move() && !has_mega_target {
+                Some(PlanningBadgeKind::AttackMove)
+            } else if mission == Some(MissionType::AreaGuard) {
+                Some(PlanningBadgeKind::AreaGuard)
+            } else {
+                None
+            }
         } else {
             None
         };
+        let mega_badge = (mega_leg.is_some() && entity.seldom.mega_mission.is_attack_move())
+            .then_some(PlanningBadgeKind::AttackMove);
+        let (connection, badge) = if has_nodes
+            && (!has_mega_target || current_leg.is_none())
+            && let Some(path) = path
+            && let Some(&node_id) = path.nodes.first()
+            && let Some(record) = planning
+                .nodes
+                .get(&node_id)
+                .and_then(|node| node.order(actor_id))
+            && let Some(target) = record_coord(record)
+        {
+            let planned_source = current_leg.as_ref().map_or(actor_coord, |leg| leg.target);
+            (
+                Some(PlanningDrawSegment {
+                    source: planned_source,
+                    target,
+                    owner,
+                    bright: path.pending == 0,
+                }),
+                planning_badge(record),
+            )
+        } else {
+            (None, None)
+        };
+        if current_leg.is_none() && mega_leg.is_none() && connection.is_none() {
+            continue;
+        }
         actors.push(PlanningDrawActor {
             actor_id,
             owner,
-            connection: (!(in_limbo && current_leg.is_some())
-                && (!has_mega_target || current_leg.is_none()))
-            .then_some(PlanningDrawSegment {
-                source: planned_source,
-                target,
-                owner,
-                bright: path.pending == 0,
-            }),
-            badge: planning_badge(record),
-            current_leg: if marker_only.is_some() {
-                None
-            } else {
-                current_leg
-            },
+            connection,
+            badge,
+            current_leg,
             current_badge,
             mega_leg,
-            mega_badge: has_mega_target.then_some(PlanningBadgeKind::AttackMove),
-            marker_only,
+            mega_badge,
+            marker_only: None,
         });
     }
     //63B2F0 draws retained/hover rectangles independently of the allied
@@ -2271,6 +2336,18 @@ fn planning_node_house(
     planning_actor_house(entities, session, houses, actor)
 }
 
+fn planning_owner_house(
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+) -> InternedId {
+    if house_is_human_player(session, houses, owner) {
+        session.current_house().unwrap_or(owner)
+    } else {
+        owner
+    }
+}
+
 // Plan6339B0 supplies the same effective house to node grouping and
 // commit637E37; controlled campaign houses map to the current player.
 fn planning_actor_house(
@@ -2279,12 +2356,11 @@ fn planning_actor_house(
     houses: &Houses,
     actor: u64,
 ) -> Option<InternedId> {
-    let owner = entities.get(actor)?.owner();
-    if house_is_human_player(session, houses, owner) {
-        session.current_house().or(Some(owner))
-    } else {
-        Some(owner)
-    }
+    Some(planning_owner_house(
+        session,
+        houses,
+        entities.get(actor)?.owner(),
+    ))
 }
 
 fn planning_target_coords(

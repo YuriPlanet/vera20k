@@ -178,6 +178,17 @@ pub(super) fn push_picture(
     center: [f32; 2],
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
+    // Cached unclipped voxel bodies carry their native (top, height) rect in
+    // `zshape_origin` without the view-clip bit; tag the SHP shader so it keeps
+    // that rect instead of falling back to the HD picture's padded quad.
+    let z_gradient = if voxel.zshape_origin[1] > 0.0
+        && voxel.z_gradient & crate::render::native_z::Z_GRADIENT_LINEAR_SHAPE_FLAG == 0
+        && !crate::render::native_z::unit_composite(voxel.z_gradient)
+    {
+        voxel.z_gradient | crate::render::native_z::Z_GRADIENT_COMPOSITE_RECT_FLAG
+    } else {
+        voxel.z_gradient
+    };
     pieces.push(ObjectPieceInstance {
         target: ObjectTexture::ShpPage(usize::from(picture.page)),
         render_z: RenderZPolicy::ReadOnly,
@@ -187,6 +198,7 @@ pub(super) fn push_picture(
             uv_origin: picture.uv_origin,
             uv_size: picture.uv_size,
             source_palette: picture.source_palette,
+            z_gradient,
             ..voxel
         },
     });
@@ -234,6 +246,40 @@ mod tests {
         assert_eq!((drawn.depth, drawn.z_adjust), (voxel.depth, voxel.z_adjust));
         assert_eq!(drawn.z_gradient, voxel.z_gradient);
         assert_eq!(drawn.zshape_origin, voxel.zshape_origin);
+    }
+
+    #[test]
+    fn a_cached_aircraft_picture_keeps_native_rect_without_view_clip() {
+        use crate::render::native_z::{
+            Z_GRADIENT_COMPOSITE_RECT_FLAG, Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG, pack_z_gradient,
+            unit_composite,
+        };
+        let picture = ShpSpriteEntry {
+            uv_origin: [0.0; 2],
+            uv_size: [1.0; 2],
+            pixel_size: [60.0, 50.0],
+            offset_x: -30.0,
+            offset_y: -25.0,
+            canvas_rect: [0.0; 4],
+            extended: false,
+            page: 3,
+            source_palette: 0,
+        };
+        let voxel = SpriteInstance {
+            z_gradient: pack_z_gradient(ZGradient::Vertical, false),
+            zshape_origin: [180.0, 34.0],
+            ..Default::default()
+        };
+        let mut pieces = Vec::new();
+        push_picture(picture, voxel, [100.0, 200.0], &mut pieces);
+        let drawn = pieces[0].instance;
+        assert_eq!(drawn.zshape_origin, [180.0, 34.0]);
+        assert_eq!(
+            drawn.z_gradient & Z_GRADIENT_COMPOSITE_RECT_FLAG,
+            Z_GRADIENT_COMPOSITE_RECT_FLAG
+        );
+        assert_eq!(drawn.z_gradient & Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG, 0);
+        assert!(!unit_composite(drawn.z_gradient));
     }
 
     #[test]

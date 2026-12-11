@@ -47,7 +47,7 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
 /// Facts checked to decide whether offline cheats are admitted in this match.
 #[derive(Clone, Copy)]
-pub(crate) struct AdmissionFacts {
+pub struct AdmissionFacts {
     pub session_mode: SessionMode,
     pub live_network_active: bool,
     pub replay_playback: bool,
@@ -72,7 +72,7 @@ struct CheatApplyContext<'a> {
 }
 
 /// Whether the floating Cheat Panel is allowed in this match right now.
-pub(crate) fn admitted(
+pub fn admitted(
     screen: &GameScreen,
     facts: AdmissionFacts,
     settings: &RetailOptionsProfile,
@@ -93,7 +93,7 @@ pub(crate) fn admitted(
 /// Authoritative [`DebugSessionContext`] for the installed simulation, owned
 /// solely by this module (used by both the offline Cheat Panel and
 /// `debug-tools` telemetry).
-pub(crate) fn session_context(
+pub fn session_context(
     screen: &GameScreen,
     facts: AdmissionFacts,
     panel_admitted: bool,
@@ -235,7 +235,7 @@ fn sync_sim_and_drain(
 /// frames where neither the session context nor queued actions changed, so
 /// `world_generation` and `PresentationFrameCache` remain untouched.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn service(
+pub fn service(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -546,7 +546,7 @@ fn build_spawn_houses(
 }
 
 /// Window-pixel cursor coordinate matching the panel's draw space.
-pub(crate) fn window_cursor(
+pub fn window_cursor(
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,
@@ -554,7 +554,7 @@ pub(crate) fn window_cursor(
     input.window_cursor_position(renderer.tactical_zoom(screen))
 }
 
-pub(crate) fn pointer_over_panel(
+pub fn pointer_over_panel(
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,
@@ -572,7 +572,7 @@ pub(crate) fn pointer_over_panel(
 }
 
 /// Focused text box bounds in window pixels for OS/Android IME positioning.
-pub(crate) fn ime_edit_rect(
+pub fn ime_edit_rect(
     screen: &GameScreen,
     panel: &CheatPanelState,
     menu_open: bool,
@@ -592,7 +592,7 @@ pub(crate) fn ime_edit_rect(
 }
 
 /// Returns `true` only while actively dragging the Cheat Panel title bar.
-pub(crate) fn pointer_moved(
+pub fn pointer_moved(
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,
@@ -606,7 +606,7 @@ pub(crate) fn pointer_moved(
     panel.pointer_moved(wx, wy)
 }
 
-pub(crate) fn pointer_button(
+pub fn pointer_button(
     renderer: &RendererState,
     screen: &GameScreen,
     sim_runtime: &SimHost,
@@ -627,7 +627,7 @@ pub(crate) fn pointer_button(
     consumed
 }
 
-pub(crate) fn mouse_wheel(
+pub fn mouse_wheel(
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,
@@ -642,14 +642,14 @@ pub(crate) fn mouse_wheel(
     panel.mouse_wheel(wx, wy, lines)
 }
 
-pub(crate) fn key_escape(panel: &mut CheatPanelState, menu_open: bool) -> bool {
+pub fn key_escape(panel: &mut CheatPanelState, menu_open: bool) -> bool {
     if menu_open {
         return false;
     }
     panel.key_escape()
 }
 
-pub(crate) fn key_press_while_typing(
+pub fn key_press_while_typing(
     sim_runtime: &SimHost,
     input: &mut MatchInputState,
     panel: &mut CheatPanelState,
@@ -668,7 +668,7 @@ pub(crate) fn key_press_while_typing(
     consumed
 }
 
-pub(crate) fn toggle_open(
+pub fn toggle_open(
     screen: &GameScreen,
     facts: AdmissionFacts,
     panel: &mut CheatPanelState,
@@ -1311,7 +1311,7 @@ fn summarize_flags(flags: CheatFlags) -> String {
     }
 }
 
-pub(crate) fn format_spawn_result(result: Result<CheatEffect, &'static str>) -> String {
+pub fn format_spawn_result(result: Result<CheatEffect, &'static str>) -> String {
     match result {
         Ok(CheatEffect::Spawned {
             placed,
@@ -1327,7 +1327,7 @@ pub(crate) fn format_spawn_result(result: Result<CheatEffect, &'static str>) -> 
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
 

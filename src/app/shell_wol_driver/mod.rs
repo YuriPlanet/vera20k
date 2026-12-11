@@ -21,6 +21,80 @@ pub(crate) use test_service::{
     matchbot_options as test_service_matchbot_options,
 };
 
+/// Offline capture and test-service harness state for Westwood Online.
+pub(crate) struct WolTestHarnessOwner {
+    capture_provider: Option<crate::app::shell_wol::WolProvider>,
+    buddies: Vec<String>,
+    credentials: Vec<crate::ui::wol_login::WolCredential>,
+    guest: WolTestGuest,
+}
+
+impl Default for WolTestHarnessOwner {
+    fn default() -> Self {
+        Self {
+            capture_provider: None,
+            buddies: test_service_buddies(),
+            credentials: Vec::new(),
+            guest: WolTestGuest::default(),
+        }
+    }
+}
+
+impl WolTestHarnessOwner {
+    pub(crate) fn capture_provider(&self) -> Option<crate::app::shell_wol::WolProvider> {
+        self.capture_provider
+    }
+
+    pub(crate) fn set_capture_provider(
+        &mut self,
+        provider: Option<crate::app::shell_wol::WolProvider>,
+    ) {
+        self.capture_provider = provider;
+    }
+
+    pub(crate) fn buddies(&self) -> &[String] {
+        &self.buddies
+    }
+
+    pub(crate) fn add_buddy(&mut self, name: String) {
+        if !self
+            .buddies
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&name))
+        {
+            self.buddies.push(name);
+        }
+    }
+
+    pub(crate) fn remove_buddy(&mut self, name: &str) {
+        self.buddies.retain(|known| known != name);
+    }
+
+    pub(crate) fn credentials(&self) -> &[crate::ui::wol_login::WolCredential] {
+        &self.credentials
+    }
+
+    pub(crate) fn store_credential(&mut self, nickname: String, password: String) {
+        test_service::store_credential(&mut self.credentials, nickname, password);
+    }
+
+    pub(crate) fn forget_credential(&mut self, slot: u32) {
+        self.credentials.retain(|stored| stored.slot != slot);
+    }
+
+    pub(crate) fn set_credentials(&mut self, credentials: Vec<crate::ui::wol_login::WolCredential>) {
+        self.credentials = credentials;
+    }
+
+    pub(crate) fn guest(&self) -> WolTestGuest {
+        self.guest
+    }
+
+    pub(crate) fn set_guest(&mut self, guest: WolTestGuest) {
+        self.guest = guest;
+    }
+}
+
 /// Both existing cleanup owners must finish before another online admission.
 /// HTTP logout may complete while the same socket still retries its explicit
 /// relay departure; this observation owns no retry or membership state.
@@ -40,7 +114,7 @@ pub(crate) fn online_cleanup_pending(frontend: &FrontendState, match_state: &Mat
 /// deadline with the other shell timers.
 pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     [
-        crate::app::shell_wol::poll_ui(state),
+        crate::app::online_driver::wol::poll_ui(state),
         live_service::poll(state),
         test_service::poll(state),
     ]

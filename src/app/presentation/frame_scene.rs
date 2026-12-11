@@ -70,9 +70,9 @@ impl SceneFrame {
             spotlights: spotlights(at),
             psi_warnings_detected: psi_warnings_detected(at),
             planning: at
-                .sim
-                .session()
-                .current_house()
+                .capture_planning
+                .then(|| at.sim.session().current_house())
+                .flatten()
                 .map(|viewer| PlanningGraph {
                     viewer,
                     graph: at.sim.planning_draw_graph(viewer, None, None),

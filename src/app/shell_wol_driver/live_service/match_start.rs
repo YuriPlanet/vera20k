@@ -64,12 +64,12 @@ pub(super) fn enter_timed_start(
         .humans
         .len();
     for node in 1..count {
-        crate::app::shell_network_setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::PeerConnected { node },
         )?;
     }
-    crate::app::shell_network_setup::service_event(
+    crate::app::online_driver::setup::service_event(
         state,
         NetworkSetupEvent::Negotiated { result: 0 },
     )?;
@@ -212,11 +212,8 @@ pub(super) fn prepare_watch(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -247,9 +244,10 @@ pub(super) fn prepare_watch(
     let options = started.options.into_options(&followed)?;
     let speed = options.launch.options.game_speed;
     crate::app::shell_network_setup::install_watch_setup(
-        frontend,
+        frontend.wol.as_ref(),
+        &mut frontend.network_setup_protocol,
         shell_layout,
-        match_state,
+        &mut match_state.session,
         options,
         crate::app::match_runtime::session::NetworkRoom {
             tournament: started.tournament != 0,
@@ -264,16 +262,18 @@ pub(super) fn prepare_watch(
         match_state
             .session
             .accept_campaign_room(Some(room), speed)?;
+        let route = frontend.chrome.shell_route();
+        let session_mode = match_state.session_mode();
         campaign_room::report_local_files(
             renderer,
-            frontend,
+            route,
+            &mut frontend.multiplayer_setup,
+            &mut frontend.network_setup_protocol,
+            &mut frontend.wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
+            &mut match_state.session,
+            session_mode,
             strings,
             true,
         )?;
@@ -377,7 +377,7 @@ pub(super) fn fail_watch(
         match_state,
         service,
     );
-    lobby::watch_failed(frontend, dialogs, strings, key);
+    lobby::watch_failed(frontend.wol.as_mut(), dialogs, strings, key);
 }
 
 pub(super) fn cancel_watch_start(
@@ -392,12 +392,19 @@ pub(super) fn cancel_watch_start(
     service.stop_watching();
     end_room(frontend, window, match_state, service);
     if match_state.session.network_setup().is_some() || frontend.network_setup_protocol.is_some() {
+        let session_mode = match_state.session_mode();
         crate::app::shell_network_setup::abandon_for_wol_runner(
             shell_art,
-            frontend,
+            frontend.wol.as_ref(),
+            &mut frontend.multiplayer_shell_runtime,
+            &mut frontend.multiplayer_setup,
+            &mut frontend.network_setup_protocol,
+            &mut frontend.skirmish_shell_state,
             shell_layout,
             maps,
-            match_state,
+            &mut match_state.lan_service,
+            &mut match_state.session,
+            session_mode,
         );
     }
 }
@@ -438,7 +445,7 @@ fn admit_relay_start(
     // Unknown startup latency uses the native sentinel while the verify dialog
     // is open. Real peer ACK measurements replace it before Negotiated.
     let pings = vec![-1; start.users.len()];
-    crate::app::shell_network_setup::service_event(
+    crate::app::online_driver::setup::service_event(
         state,
         NetworkSetupEvent::GameStarted {
             users: start
@@ -449,7 +456,7 @@ fn admit_relay_start(
             pings,
         },
     )?;
-    crate::app::shell_network_setup::service_event(
+    crate::app::online_driver::setup::service_event(
         state,
         NetworkSetupEvent::VerifyStarted { pairs: true },
     )?;
@@ -484,9 +491,10 @@ pub(crate) fn begin_spawned_match(
     let host_name = users[0].0.clone();
     crate::app::shell_network_setup::install_external_setup(
         state.config.game_config(),
-        &mut state.frontend,
+        state.frontend.wol.as_ref(),
+        &mut state.frontend.network_setup_protocol,
         &state.shell_layout,
-        &mut state.match_state,
+        &mut state.match_state.session,
         &state.process_assets,
         launch,
         crate::app::match_runtime::session::NetworkReturnContext::Wol,
@@ -642,7 +650,7 @@ fn enter_restored_start(
     match start {
         Ok(()) => {
             lobby::watch_admitted(
-                &mut state.frontend,
+                state.frontend.wol.as_mut(),
                 &mut state.dialogs,
                 &mut state.match_state.session,
             );

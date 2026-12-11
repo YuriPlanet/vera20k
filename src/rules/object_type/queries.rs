@@ -1111,20 +1111,25 @@ impl ObjectType {
     }
 
     /// Phobos registers a building as a power plant enhancer only when its
-    /// `PowerPlantEnhancer.PowerPlants` list is non-empty and its `Amount` or
+    /// `PowerPlantEnhancer.AffectTypes` list is non-empty and its `Amount` or
     /// `Factor` actually changes the output (`src/Ext/Building/Hooks.cpp`:
     /// Unlimbo `0x441553`, SetOwningHouse `0x449197`).
     pub fn is_power_plant_enhancer(&self) -> bool {
-        !self.power_plant_enhancer_power_plants.is_empty()
+        !self.power_plant_enhancer_affect_types.is_empty()
             && (self.power_plant_enhancer_amount != 0 || self.power_plant_enhancer_factor != 1.0)
     }
 
-    /// Whether this enhancer's `PowerPlantEnhancer.PowerPlants` list names
-    /// `building_type` (case-insensitive, like `BuildingTypeClass::Find`).
-    pub fn power_plant_enhancer_enhances(&self, building_type: &str) -> bool {
-        self.power_plant_enhancer_power_plants
+    /// Whether this enhancer's `PowerPlantEnhancer.AffectTypes` list names
+    /// `target_type` (case-insensitive, like `BuildingTypeClass::Find`).
+    pub fn power_plant_enhancer_enhances(&self, target_type: &str) -> bool {
+        self.power_plant_enhancer_affect_types
             .iter()
-            .any(|name| name.eq_ignore_ascii_case(building_type))
+            .any(|name| name.eq_ignore_ascii_case(target_type))
+    }
+
+    /// The retained `PowerPlantEnhancer.AffectTypes` names, in INI order.
+    pub fn power_plant_enhancer_affect_types(&self) -> &[String] {
+        &self.power_plant_enhancer_affect_types
     }
 
     /// `PowerPlantEnhancer.Range` in leptons (`Valueable<Leptons>`); 0

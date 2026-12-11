@@ -3,24 +3,53 @@
 
 mod start;
 use super::*;
+use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
+use crate::app::frontend::online_owners::{
+    MultiplayerSetupOwner, OnlineRoomPrefsOwner, WolArtOwner,
+};
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
+use crate::app::lan_service::LanService;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::session::MatchSession;
-use crate::app::match_runtime::session::{NetworkRowKind, PeerChoicesChange};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::session::{
+    MatchSession, NetworkRowKind, PeerChoicesChange, SessionMode,
+};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::shell_lan::ChatTargets;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::shell_network_setup::view::SetupViewContext;
+use crate::app::shell_route::ShellRoute;
+use crate::app::shell_wol::WolVisit;
+use crate::app::shell_wol::lobby::WolLobbyGlobals;
 use crate::app::strings::Strings;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
+use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use anyhow::Context;
-pub(crate) use start::begin_external_lan_go;
+pub use start::begin_external_lan_go;
 pub(super) use start::request_campaign_start;
+
+/// Plain-data transition requested by [`apply_action`] for `online_driver::setup`
+/// (`Layer::Entry`) to perform.
+#[must_use = "a setup action outcome runs only when online_driver::setup applies it"]
+pub enum SetupActionOutcome {
+    None,
+    LeaveBack(SetupDialog),
+    ChooseMap(SetupDialog),
+    OpenPageDialog,
+}
+
+/// Frozen network match start payload ready for `loading::pump::begin_loading`.
+pub struct PreparedNetworkStart {
+    pub startup: crate::app::match_bootstrap::LoadingStartup,
+    pub accepted_random_map: Option<crate::app::shell_random_map::AcceptedRandomMapLaunch>,
+    pub guest_staging: Option<crate::app::shell_random_map::AcceptedRmgStartStaging>,
+}
 
 /// While C2's StartGame request is pending (`00B77E28`), its proc skips
 /// checkboxes and sliders (`0x78F823`), and Back, ChooseMap and every
@@ -49,11 +78,10 @@ fn held_while_starting(phase: StartPhase, action: &SetupAction, kick: bool) -> b
 /// guest's row, which kicks the guest (`select`).
 fn kicks_guest(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    ctx: &SetupViewContext<'_>,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -67,17 +95,16 @@ fn kicks_guest(
         && matches!(SetupColumn::decode(control), Some((SetupColumn::Player, _)))
         && super::view(
             renderer,
-            frontend,
+            ctx,
             dialogs,
             shell_layout,
             maps,
-            match_state,
             rules,
             process_assets,
             strings,
         )
         .and_then(|view| view.combo(control).map(|combo| combo.row))
-        .is_some_and(|row| guest_on_row(&match_state.session, row).is_some())
+        .is_some_and(|row| guest_on_row(ctx.session, row).is_some())
 }
 
 /// The guest, not the host itself, on a host's row, with its team.
@@ -93,374 +120,362 @@ fn guest_on_row(session: &MatchSession, row: u8) -> Option<(usize, LaunchTeam)> 
         .map(|(index, human)| (index, human.slot.team))
 }
 
-pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
-    let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
-    let phase = super::start_phase(state.frontend.network_setup_protocol.as_ref());
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
-    let kick = phase.in_progress()
-        && kicks_guest(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+fn back_action(
+    wol: Option<&WolVisit>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    lan_service: &mut Option<LanService>,
+    session: &MatchSession,
+    session_mode: SessionMode,
+    dialog: SetupDialog,
+) -> SetupActionOutcome {
+    if protocol.as_ref().is_some_and(|protocol| !protocol.locked) {
+        if !dialog.wol() && lan_service.is_some() {
+            //5E09CD..5E0AC6 services the direct Type10 drain before
+            // leaving. The visit owner bounds VERA's larger FIFO;
+            // its completion resumes this ordinary Back transition.
+            if let Err(error) =
+                crate::app::lan_service::begin_setup_back(lan_service.as_mut(), session)
+            {
+                log::error!("LAN setup departure failed: {error:#}");
+            } else {
+                // LAN host Back (BC WndProc 005DE520, original 5DE733..5DE742)
+                // calls Snapshot 5ED400 before publishing result 2. Preserve
+                // that same profile before VERA's asynchronous departure lock
+                // makes teardown read-only.
+                if protocol.as_ref().is_some_and(|protocol| protocol.editable()) {
+                    super::remember_setup(
+                        wol,
+                        multiplayer_shell_runtime,
+                        shell_layout,
+                        maps,
+                        session,
+                        session_mode,
+                    );
+                }
+                super::lock_lan_departure(protocol);
+            }
+        } else {
+            // WOL C2 Back's leave (0x7900B8) goes to the lobby's
+            // service once C2 has closed (commit_back).
+            if !(dialog.wol() && dialog.host) {
+                queue(protocol, NetworkSetupRequest::Leave);
+            }
+            // C9 Back (0x791E4A..5F) closes only when the leave call
+            // fails; otherwise the channel-left event closes it.
+            if !(dialog.wol() && !dialog.host) {
+                return SetupActionOutcome::LeaveBack(dialog);
+            }
+        }
+    }
+    SetupActionOutcome::None
+}
+
+pub fn apply_action(
+    game_config: Option<&GameConfig>,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    route: ShellRoute,
+    rules_source: crate::app::shell_rules::RulesSource,
+    skirmish_shell_state: &mut SkirmishShellState,
+    skirmish_aux: &SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    room_prefs: &mut OnlineRoomPrefsOwner,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
+    wol_lobby_globals: &WolLobbyGlobals,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    lan_service: &mut Option<LanService>,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
+    sim_runtime_rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &mut ProcessAssets,
+    strings: &Strings,
+    action: SetupAction,
+) -> SetupActionOutcome {
+    let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
+    let phase = super::start_phase(protocol.as_ref());
+    let rules = crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime_rules);
+    let kick = phase.in_progress() && {
+        let ctx = SetupViewContext {
+            wol: wol.as_ref(),
+            wol_lobby_globals,
+            protocol: protocol.as_ref(),
+            multiplayer_setup: multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            session,
+            session_mode,
+        };
+        kicks_guest(
+            renderer,
+            &ctx,
+            dialogs,
+            shell_layout,
+            maps,
             rules,
-            &state.process_assets,
-            &state.strings,
+            process_assets,
+            strings,
             &action,
-        );
+        )
+    };
     if held_while_starting(phase, &action, kick) {
-        return;
+        return SetupActionOutcome::None;
     }
     let refusal_notice = refused_action_notice(
         &action,
-        state.match_state.session.host(),
-        state
-            .frontend
-            .network_setup_protocol
-            .as_ref()
-            .is_some_and(|protocol| !protocol.locked),
+        session.host(),
+        protocol.as_ref().is_some_and(|protocol| !protocol.locked),
     );
+    let mut outcome = SetupActionOutcome::None;
     let result = match action {
-        SetupAction::Start => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            start::request_start(
-                state.config.game_config(),
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &mut state.shell_rules,
-                &mut state.process_assets,
-                &state.strings,
-            )
-        }
-        SetupAction::Accept => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            accept(
-                &state.renderer,
-                &mut state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-            )
-        }
+        SetupAction::Start => start::request_start(
+            game_config,
+            renderer,
+            shell_art,
+            route,
+            skirmish_shell_state,
+            skirmish_aux,
+            multiplayer_shell_runtime,
+            multiplayer_setup,
+            protocol,
+            wol,
+            dialogs,
+            shell_layout,
+            maps,
+            lan_service,
+            session,
+            session_mode,
+            rules_source,
+            shell_rules,
+            sim_runtime_rules,
+            process_assets,
+            strings,
+        ),
+        SetupAction::Accept => accept(
+            renderer,
+            wol.as_ref(),
+            wol_lobby_globals,
+            protocol,
+            multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            dialogs,
+            shell_layout,
+            maps,
+            session,
+            session_mode,
+            rules,
+            process_assets,
+            strings,
+        ),
         SetupAction::Back => {
-            if state
-                .frontend
-                .network_setup_protocol
-                .as_ref()
-                .is_some_and(|protocol| !protocol.locked)
-            {
-                if !dialog.wol() && state.match_state.lan_service.is_some() {
-                    //5E09CD..5E0AC6 services the direct Type10 drain before
-                    // leaving. The visit owner bounds VERA's larger FIFO;
-                    // its completion resumes this ordinary Back transition.
-                    if let Err(error) = crate::app::lan_service::begin_setup_back(
-                        state.match_state.lan_service.as_mut(),
-                        &state.match_state.session,
-                    ) {
-                        log::error!("LAN setup departure failed: {error:#}");
-                    } else {
-                        // LAN host Back (BC WndProc 005DE520, original 5DE733..5DE742)
-                        // calls Snapshot 5ED400 before publishing result 2. Preserve
-                        // that same profile before VERA's asynchronous departure lock
-                        // makes teardown read-only.
-                        if state
-                            .frontend
-                            .network_setup_protocol
-                            .as_ref()
-                            .is_some_and(|protocol| protocol.editable())
-                        {
-                            super::remember_setup(
-                                &mut state.frontend,
-                                &state.shell_layout,
-                                &state.maps,
-                                &mut state.match_state,
-                            );
-                        }
-                        super::lock_lan_departure(&mut state.frontend.network_setup_protocol);
-                    }
-                } else {
-                    // WOL C2 Back's leave (0x7900B8) goes to the lobby's
-                    // service once C2 has closed (commit_back).
-                    if !(dialog.wol() && dialog.host) {
-                        queue(
-                            &mut state.frontend.network_setup_protocol,
-                            NetworkSetupRequest::Leave,
-                        );
-                    }
-                    // C9 Back (0x791E4A..5F) closes only when the leave call
-                    // fails; otherwise the channel-left event closes it.
-                    if !(dialog.wol() && !dialog.host) {
-                        App::leave_shell_dialog(
-                            state,
-                            crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(
-                                dialog,
-                            ),
-                            crate::app::shell_network_setup::commit_back,
-                        );
-                    }
-                }
-            }
+            outcome = back_action(
+                wol.as_ref(),
+                multiplayer_shell_runtime,
+                protocol,
+                shell_layout,
+                maps,
+                lan_service,
+                session,
+                session_mode,
+                dialog,
+            );
             Ok(())
         }
         SetupAction::ChooseMap => {
-            if state.match_state.session.campaign_room().is_none()
-                && state.match_state.session.host()
-                && state
-                    .frontend
-                    .network_setup_protocol
-                    .as_ref()
-                    .is_some_and(|protocol| !protocol.locked)
+            if session.campaign_room().is_none()
+                && session.host()
+                && protocol.as_ref().is_some_and(|protocol| !protocol.locked)
             {
-                App::leave_shell_dialog(
-                    state,
-                    crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
-                    |state| {
-                        crate::app::shell_network_setup::open_choose_map(
-                            &state.config,
-                            &state.renderer,
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &mut state.maps,
-                            &state.match_state,
-                            &mut state.process_assets,
-                            &state.strings,
-                        )
-                    },
-                );
+                outcome = SetupActionOutcome::ChooseMap(dialog);
             }
             Ok(())
         }
-        SetupAction::Toggle { control } => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            toggle(
-                &state.renderer,
-                &mut state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                control,
-            )
-        }
-        SetupAction::Trackbar { control, value } => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            trackbar(
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                control,
-                value,
-            )
-        }
-        SetupAction::Select { control, value } => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            select(
-                state.config.game_config(),
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &mut state.process_assets,
-                &state.strings,
-                control,
-                value,
-            )
-        }
-        SetupAction::Join { control } => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            join(
-                &state.renderer,
-                &mut state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                control,
-            )
-        }
-        SetupAction::DropRow { row, group } => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            drop_row(
-                &state.renderer,
-                &mut state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                row,
-                group,
-            )
-        }
+        SetupAction::Toggle { control } => toggle(
+            renderer,
+            wol.as_ref(),
+            wol_lobby_globals,
+            protocol,
+            multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            dialogs,
+            shell_layout,
+            maps,
+            session,
+            session_mode,
+            rules,
+            process_assets,
+            strings,
+            control,
+        ),
+        SetupAction::Trackbar { control, value } => trackbar(
+            renderer,
+            route,
+            wol,
+            wol_lobby_globals,
+            protocol,
+            multiplayer_setup,
+            multiplayer_shell_runtime,
+            room_prefs,
+            skirmish_shell_state,
+            dialogs,
+            shell_layout,
+            maps,
+            session,
+            session_mode,
+            rules,
+            process_assets,
+            strings,
+            control,
+            value,
+        ),
+        SetupAction::Select { control, value } => select(
+            game_config,
+            renderer,
+            route,
+            wol,
+            wol_lobby_globals,
+            protocol,
+            multiplayer_setup,
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            skirmish_aux,
+            dialogs,
+            shell_layout,
+            maps,
+            session,
+            session_mode,
+            rules,
+            process_assets,
+            strings,
+            control,
+            value,
+        ),
+        SetupAction::Join { control } => join(
+            renderer,
+            wol.as_ref(),
+            wol_lobby_globals,
+            protocol,
+            multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            dialogs,
+            shell_layout,
+            maps,
+            session,
+            session_mode,
+            rules,
+            process_assets,
+            strings,
+            control,
+        ),
+        SetupAction::DropRow { row, group } => drop_row(
+            renderer,
+            wol.as_ref(),
+            wol_lobby_globals,
+            protocol,
+            multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            dialogs,
+            shell_layout,
+            maps,
+            session,
+            session_mode,
+            rules,
+            process_assets,
+            strings,
+            row,
+            group,
+        ),
         SetupAction::Chat(text) if dialog.wol() => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             super::wol::chat(
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
+                renderer,
+                route,
+                multiplayer_setup,
+                protocol,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
+                strings,
                 text,
             );
             Ok(())
         }
         SetupAction::Emote => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             super::wol::emote(
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
+                renderer,
+                route,
+                multiplayer_setup,
+                protocol,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
+                strings,
             );
             Ok(())
         }
         // 0x00790C8D (C2) and 0x0079235F (C9): the modal page dialog 0xCF.
         SetupAction::RosterPage { forward } => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            if let Some(view) = super::view(
-                &state.renderer,
-                &state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-            ) && !view.locked
-                && let Some(ui) = state.frontend.multiplayer_setup.as_mut()
+            let pages = {
+                let ctx = SetupViewContext {
+                    wol: wol.as_ref(),
+                    wol_lobby_globals,
+                    protocol: protocol.as_ref(),
+                    multiplayer_setup: multiplayer_setup.as_ref(),
+                    multiplayer_shell_runtime,
+                    skirmish_shell_state,
+                    session,
+                    session_mode,
+                };
+                super::view(
+                    renderer,
+                    &ctx,
+                    dialogs,
+                    shell_layout,
+                    maps,
+                    rules,
+                    process_assets,
+                    strings,
+                )
+                .filter(|view| !view.locked)
+                .map(|view| view.pages)
+            };
+            if let Some(pages) = pages
+                && let Some(ui) = multiplayer_setup.as_mut()
             {
-                ui.page_rows(&view.pages, forward);
-                crate::app::input::multiplayer_setup::drop_pointer(
-                    &state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state,
-                    true,
-                );
+                ui.page_rows(&pages, forward);
+                crate::app::input::multiplayer_setup::drop_pointer(dialog, dialogs, true);
             }
             Ok(())
         }
         SetupAction::GameOptions(open) => {
-            crate::app::input::multiplayer_setup::drop_pointer(
-                &state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.match_state,
-                true,
-            );
-            if let Some(ui) = state.frontend.multiplayer_setup.as_mut() {
+            crate::app::input::multiplayer_setup::drop_pointer(dialog, dialogs, true);
+            if let Some(ui) = multiplayer_setup.as_mut() {
                 ui.show_game_options(open);
             }
             Ok(())
         }
         SetupAction::Lobby => {
-            crate::app::shell_wol::lobby::visit_lobby(&mut state.frontend);
+            crate::app::shell_wol::lobby::visit_lobby(route, protocol.as_ref(), wol.as_mut());
             Ok(())
         }
         SetupAction::MapOffer { download } => {
-            crate::app::input::multiplayer_setup::drop_pointer(
-                &state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.match_state,
-                false,
-            );
-            let Some(ui) = state.frontend.multiplayer_setup.as_mut() else {
-                return;
+            crate::app::input::multiplayer_setup::drop_pointer(dialog, dialogs, false);
+            let Some(ui) = multiplayer_setup.as_mut() else {
+                return SetupActionOutcome::None;
             };
             if download {
                 if let Some(offer) = ui.map_offer.as_mut() {
@@ -469,87 +484,67 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             } else {
                 // Without the map the player cannot play here.
                 ui.map_offer = None;
-                apply_action(state, SetupAction::Back);
+                outcome = back_action(
+                    wol.as_ref(),
+                    multiplayer_shell_runtime,
+                    protocol,
+                    shell_layout,
+                    maps,
+                    lan_service,
+                    session,
+                    session_mode,
+                    dialog,
+                );
             }
             Ok(())
         }
         SetupAction::Page => {
-            crate::app::shell_wol::page::open_page_dialog(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &mut state.platform,
-                &mut state.match_state,
-                &state.strings,
-                &state.renderer,
-                None,
-            );
+            outcome = SetupActionOutcome::OpenPageDialog;
             Ok(())
         }
         SetupAction::Chat(text) => {
             // Original BC/BD chat is admitted even during its GO input lock.
-            let name = state
-                .match_state
-                .session
-                .local_player_name()
-                .unwrap_or_default()
-                .to_owned();
+            let name = session.local_player_name().unwrap_or_default().to_owned();
             let display = format!("[{name}] {}", String::from_utf16_lossy(&text));
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
+            let mut targets = ChatTargets {
+                route,
+                lan: None,
+                multiplayer_setup,
+                wol,
+            };
             crate::app::shell_lan::append_room_chat(
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
+                renderer,
+                &mut targets,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
                 crate::ui::lan_shell::LanChatLine {
                     text: display.encode_utf16().collect(),
                     color: 0x40ffff,
                 },
             );
-            queue(
-                &mut state.frontend.network_setup_protocol,
-                NetworkSetupRequest::Chat(text),
-            );
+            queue(protocol, NetworkSetupRequest::Chat(text));
             Ok(())
         }
     };
     if let Err(error) = result {
         log::warn!("network setup command refused: {error:#}");
         if let Some(key) = refusal_notice {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            let rules = crate::app::shell_rules::active_rules(
-                rules_source,
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             super::room_notice(
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
+                renderer,
+                route,
+                multiplayer_setup,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
                 &crate::i18n::tr(key),
             );
         }
     }
+    outcome
 }
 
 fn refused_action_notice(
@@ -568,32 +563,47 @@ pub(super) fn queue(protocol: &mut Option<NetworkSetupProtocol>, request: Networ
 
 fn toggle(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    wol_lobby_globals: &WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: Option<&MultiplayerSetupState>,
+    multiplayer_shell_runtime: &MultiplayerShellRuntime,
+    skirmish_shell_state: &SkirmishShellState,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
 ) -> anyhow::Result<()> {
-    let current = super::view(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-        strings,
-    )
-    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = {
+        let ctx = SetupViewContext {
+            wol,
+            wol_lobby_globals,
+            protocol: protocol.as_ref(),
+            multiplayer_setup,
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            session,
+            session_mode,
+        };
+        super::view(
+            renderer,
+            &ctx,
+            dialogs,
+            shell_layout,
+            maps,
+            rules,
+            process_assets,
+            strings,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no setup"))?
+    };
     anyhow::ensure!(current.enabled(control), "disabled checkbox");
-    let mut options = match_state
-        .session
+    let mut options = session
         .network_setup()
         .expect("view has setup")
         .options
@@ -637,58 +647,72 @@ fn toggle(
         }
         _ => anyhow::bail!("unknown setup checkbox"),
     }
-    match_state.session.set_network_options(options)?;
-    super::bans::clear_banned_rows(match_state, rules_source, shell_rules)?;
-    host_option_edited(frontend, shell_layout, match_state)?;
-    queue(
-        &mut frontend.network_setup_protocol,
-        NetworkSetupRequest::PublishOptions,
-    );
+    session.set_network_options(options)?;
+    super::bans::clear_banned_rows(session, rules)?;
+    host_option_edited(wol, protocol, shell_layout, session, session_mode)?;
+    queue(protocol, NetworkSetupRequest::PublishOptions);
     Ok(())
 }
 
 /// C2 checkbox and slider handlers (`0x78F9C1`, `0x78FA97`) clear every
 /// remote acceptance at once (`005E9850`); BC leaves that to peers' A0.
 pub(super) fn host_option_edited(
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    protocol: &mut Option<NetworkSetupProtocol>,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
 ) -> anyhow::Result<()> {
-    if super::dialog(frontend, shell_layout, match_state).wol() {
-        super::wol::clear_guest_acceptance(
-            &mut frontend.network_setup_protocol,
-            &mut match_state.session,
-        )?;
+    if super::dialog(wol, shell_layout, session, session_mode).wol() {
+        super::wol::clear_guest_acceptance(protocol, session)?;
     }
     Ok(())
 }
 
 fn trackbar(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    wol: &mut Option<WolVisit>,
+    wol_lobby_globals: &WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    room_prefs: &mut OnlineRoomPrefsOwner,
+    skirmish_shell_state: &SkirmishShellState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
     value: i32,
 ) -> anyhow::Result<()> {
-    let current = super::view(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-        strings,
-    )
-    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = {
+        let ctx = SetupViewContext {
+            wol: wol.as_ref(),
+            wol_lobby_globals,
+            protocol: protocol.as_ref(),
+            multiplayer_setup: multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            session,
+            session_mode,
+        };
+        super::view(
+            renderer,
+            &ctx,
+            dialogs,
+            shell_layout,
+            maps,
+            rules,
+            process_assets,
+            strings,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no setup"))?
+    };
     anyhow::ensure!(current.enabled(control), "disabled slider");
     let range = current
         .trackbars
@@ -697,61 +721,50 @@ fn trackbar(
         .ok_or_else(|| anyhow::anyhow!("unknown setup slider"))?
         .range;
     let value = range.stepped(range.set_up(value));
-    if control == DIFFICULTY && match_state.session.campaign_room().is_some() {
+    if control == DIFFICULTY && session.campaign_room().is_some() {
         return super::campaign_room::set_difficulty(
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
+            session,
+            session_mode,
             strings,
             value,
         );
     }
     if control == DIFFICULTY {
-        frontend
-            .multiplayer_shell_runtime
-            .set_cooperative_difficulty(value);
+        multiplayer_shell_runtime.set_cooperative_difficulty(value);
     } else if control == TEAM_COUNT {
         // 1 is Off.
         let teams = u8::try_from(value).ok().filter(|teams| *teams >= 2);
-        if match_state
-            .session
+        if session
             .network_setup()
             .is_some_and(|launch| launch.options.teams == teams)
         {
             return Ok(());
         }
-        return super::teams::set_teams(
-            &mut frontend.network_setup_protocol,
-            &mut match_state.session,
-            teams,
-        )
-        .and_then(|()| host_option_edited(frontend, shell_layout, match_state));
+        return super::teams::set_teams(protocol, session, teams).and_then(|()| {
+            host_option_edited(wol.as_ref(), protocol, shell_layout, session, session_mode)
+        });
     } else if control == ROOM_SIZE {
         // The room's Max players, which the online lobby lists; the next
         // Create Game starts from it.
         let people = u8::try_from(value).unwrap_or(u8::MAX);
-        let session = &mut match_state.session;
         if session.network_people_limit() == Some(people) {
             return Ok(());
         }
         session.set_network_people_limit(people)?;
-        frontend.room_limits.players = session.network_people_limit().unwrap_or(people);
-        if super::dialog(frontend, shell_layout, match_state).wol() {
-            queue(
-                &mut frontend.network_setup_protocol,
-                NetworkSetupRequest::Advertise,
-            );
+        room_prefs.set_room_players(session.network_people_limit().unwrap_or(people));
+        if super::dialog(wol.as_ref(), shell_layout, session, session_mode).wol() {
+            queue(protocol, NetworkSetupRequest::Advertise);
         }
         return Ok(());
     } else {
-        let mut options = match_state
-            .session
+        let mut options = session
             .network_setup()
             .expect("view has setup")
             .options
@@ -763,8 +776,7 @@ fn trackbar(
                     crate::ui::shell::game_speed::SpeedContext::Network.stored_speed(value)
             }
             CREDITS => {
-                let credits = frontend
-                    .skirmish_shell_state
+                let credits = skirmish_shell_state
                     .trackbar_bounds()
                     .credits_from_visual_position(value);
                 if options.starting_credits == credits {
@@ -788,43 +800,58 @@ fn trackbar(
         if options == before {
             return Ok(());
         }
-        match_state.session.set_network_options(options)?;
+        session.set_network_options(options)?;
     }
-    host_option_edited(frontend, shell_layout, match_state)?;
-    queue(
-        &mut frontend.network_setup_protocol,
-        NetworkSetupRequest::PublishOptions,
-    );
+    host_option_edited(wol.as_ref(), protocol, shell_layout, session, session_mode)?;
+    queue(protocol, NetworkSetupRequest::PublishOptions);
     Ok(())
 }
 
 fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    wol: &mut Option<WolVisit>,
+    wol_lobby_globals: &WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    skirmish_shell_state: &SkirmishShellState,
+    skirmish_aux: &SkirmishAuxOwner,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
     control: u16,
     value: i32,
 ) -> anyhow::Result<()> {
-    let current = super::view(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-        strings,
-    )
-    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = {
+        let ctx = SetupViewContext {
+            wol: wol.as_ref(),
+            wol_lobby_globals,
+            protocol: protocol.as_ref(),
+            multiplayer_setup: multiplayer_setup.as_ref(),
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            session,
+            session_mode,
+        };
+        super::view(
+            renderer,
+            &ctx,
+            dialogs,
+            shell_layout,
+            maps,
+            rules,
+            process_assets,
+            strings,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no setup"))?
+    };
     let combo = current
         .combo(control)
         .filter(|combo| combo.visible && combo.enabled && !current.locked)
@@ -833,7 +860,7 @@ fn select(
         combo.choices.iter().any(|choice| choice.value == value),
         "selection no longer belongs to this popup"
     );
-    let room_role = match_state.session.campaign_room().is_some()
+    let room_role = session.campaign_room().is_some()
         && matches!(
             SetupColumn::decode(control),
             Some((SetupColumn::Country, _))
@@ -842,13 +869,14 @@ fn select(
         return super::campaign_room::select(
             game_config,
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
+            session,
+            session_mode,
             process_assets,
             strings,
             control,
@@ -865,12 +893,15 @@ fn select(
         {
             return super::team_menus::select(
                 game_config,
-                frontend,
+                wol.as_ref(),
+                protocol,
+                multiplayer_shell_runtime,
+                skirmish_aux,
                 shell_layout,
                 maps,
-                match_state,
-                rules_source,
-                shell_rules,
+                session,
+                session_mode,
+                rules,
                 process_assets,
                 control,
                 value,
@@ -882,7 +913,16 @@ fn select(
         let group = current.headers[page_row]
             .as_ref()
             .map(|header| header.group);
-        return add_ai(frontend, shell_layout, match_state, group, combo.row, value);
+        return add_ai(
+            wol.as_ref(),
+            protocol,
+            shell_layout,
+            session,
+            session_mode,
+            group,
+            combo.row,
+            value,
+        );
     }
     let (column, _) =
         SetupColumn::decode(control).ok_or_else(|| anyhow::anyhow!("unknown setup combo"))?;
@@ -890,7 +930,7 @@ fn select(
     // VERA's host moves a guest as the guest's own choices would: into a
     // seat or to the spectators from its Player list; its side, colour,
     // start and team from the rest of its row, below.
-    let guest = guest_on_row(&match_state.session, combo.row);
+    let guest = guest_on_row(session, combo.row);
     if let Some((index, team)) = guest {
         let observer = match value {
             MOVE_TO_SPECTATORS => Some(true),
@@ -899,16 +939,24 @@ fn select(
         };
         if let Some(observer) = observer.filter(|_| column == SetupColumn::Player) {
             let change = super::service::move_player(
-                frontend,
+                wol.as_ref(),
+                multiplayer_shell_runtime,
                 shell_layout,
-                match_state,
-                rules_source,
-                shell_rules,
+                session,
+                session_mode,
+                rules,
                 index,
                 team,
                 observer,
             )?;
-            super::service::publish_choices(frontend, shell_layout, match_state, change);
+            super::service::publish_choices(
+                wol.as_ref(),
+                protocol,
+                shell_layout,
+                session,
+                session_mode,
+                change,
+            );
             return Ok(());
         }
     }
@@ -926,13 +974,10 @@ fn select(
             7 => NetworkRowKind::OpenObserver,
             _ => anyhow::bail!("unknown setup row type"),
         };
-        if let Some(peer) = match_state
-            .session
-            .choose_network_row_kind(row as u8, kind)?
-        {
-            let keep_out = match_state.session.network_several_observers();
+        if let Some(peer) = session.choose_network_row_kind(row as u8, kind)? {
+            let keep_out = session.network_several_observers();
             queue(
-                &mut frontend.network_setup_protocol,
+                protocol,
                 NetworkSetupRequest::Kick {
                     name: peer.name,
                     keep_out,
@@ -941,26 +986,16 @@ fn select(
         }
         // Then online ([0xAC116C]) the advertisement 0x78F000: the game
         // record and user limit count Open Observer rows.
-        if super::dialog(frontend, shell_layout, match_state).wol() {
-            queue(
-                &mut frontend.network_setup_protocol,
-                NetworkSetupRequest::Advertise,
-            );
+        if super::dialog(wol.as_ref(), shell_layout, session, session_mode).wol() {
+            queue(protocol, NetworkSetupRequest::Advertise);
         }
-        queue(
-            &mut frontend.network_setup_protocol,
-            NetworkSetupRequest::PublishOptions,
-        );
+        queue(protocol, NetworkSetupRequest::PublishOptions);
         //5EC9F0 ->5DAF30 publishes the changed row bindings independently
         //of the options' participant array, including kicked/unbound nodes.
-        queue(
-            &mut frontend.network_setup_protocol,
-            NetworkSetupRequest::PublishRoster,
-        );
+        queue(protocol, NetworkSetupRequest::PublishRoster);
         return Ok(());
     }
-    let mut slot = match_state
-        .session
+    let mut slot = session
         .network_row_choices(row as u8)
         .ok_or_else(|| anyhow::anyhow!("setup row has no choices"))?;
     match column {
@@ -995,8 +1030,7 @@ fn select(
     } else if guest.is_some() {
         false
     } else {
-        match_state
-            .session
+        session
             .network_setup()
             .expect("view has setup")
             .local_player()
@@ -1004,24 +1038,34 @@ fn select(
     };
     if let Some((index, _)) = guest {
         let change = super::service::place_player(
-            frontend,
+            wol.as_ref(),
+            multiplayer_shell_runtime,
             shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
+            session,
+            session_mode,
+            rules,
             index,
             slot,
             observer,
         )?;
-        super::service::publish_choices(frontend, shell_layout, match_state, change);
+        super::service::publish_choices(
+            wol.as_ref(),
+            protocol,
+            shell_layout,
+            session,
+            session_mode,
+            change,
+        );
         return Ok(());
     }
     commit_row(
-        frontend,
+        wol.as_ref(),
+        protocol,
+        multiplayer_shell_runtime,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        session,
+        session_mode,
+        rules,
         row as u8,
         slot,
         observer,
@@ -1032,48 +1076,51 @@ fn select(
 /// guest's own to the host, which answers with its options; the host's in
 /// its options.
 fn commit_row(
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     row: u8,
     slot: crate::skirmish_launch::SkirmishLocalSlot,
     observer: bool,
 ) -> anyhow::Result<()> {
-    match_state
-        .session
-        .set_network_row_choices(row, slot.clone())?;
-    let launch = match_state.session.network_setup().expect("editable setup");
+    session.set_network_row_choices(row, slot.clone())?;
+    let launch = session.network_setup().expect("editable setup");
     if launch.local_player().raw_slot_index == Some(row) {
-        frontend
-            .multiplayer_shell_runtime
-            .update_local_preferences(launch.local_player(), launch.mode.id);
+        multiplayer_shell_runtime.update_local_preferences(launch.local_player(), launch.mode.id);
     }
-    if match_state.session.host() {
+    if session.host() {
         // The host's own Watch, or Join from the spectators.
         if launch.local_player().is_observer() != observer {
             let index = launch.local_player_index;
             let change = super::service::place_player(
-                frontend,
+                wol,
+                multiplayer_shell_runtime,
                 shell_layout,
-                match_state,
-                rules_source,
-                shell_rules,
+                session,
+                session_mode,
+                rules,
                 index,
                 slot,
                 observer,
             )?;
-            super::service::publish_choices(frontend, shell_layout, match_state, change);
+            super::service::publish_choices(
+                wol,
+                protocol,
+                shell_layout,
+                session,
+                session_mode,
+                change,
+            );
             return Ok(());
         }
-        queue(
-            &mut frontend.network_setup_protocol,
-            NetworkSetupRequest::PublishOptions,
-        );
+        queue(protocol, NetworkSetupRequest::PublishOptions);
         return Ok(());
     }
-    if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
+    if let Some(protocol) = protocol.as_mut() {
         // The host's answer may put the guest here (`service::tell_moved`).
         protocol.asked_place = Some((slot.team, observer));
         protocol.requests.push(NetworkSetupRequest::PlayerChoices {
@@ -1090,36 +1137,51 @@ fn commit_row(
 /// does; the spectators' Watch asks to watch as Observer there does.
 fn join(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    wol_lobby_globals: &WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: Option<&MultiplayerSetupState>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    skirmish_shell_state: &SkirmishShellState,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
 ) -> anyhow::Result<()> {
-    let current = super::view(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-        strings,
-    )
-    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = {
+        let ctx = SetupViewContext {
+            wol,
+            wol_lobby_globals,
+            protocol: protocol.as_ref(),
+            multiplayer_setup,
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            session,
+            session_mode,
+        };
+        super::view(
+            renderer,
+            &ctx,
+            dialogs,
+            shell_layout,
+            maps,
+            rules,
+            process_assets,
+            strings,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no setup"))?
+    };
     anyhow::ensure!(current.enabled(control), "Join is not offered");
     let group = current
         .header_button(control)
         .ok_or_else(|| anyhow::anyhow!("no header Join"))?
         .group;
-    let local = match_state
-        .session
+    let local = session
         .network_setup()
         .expect("view has setup")
         .local_player();
@@ -1133,7 +1195,7 @@ fn join(
             false
         }
         SetupGroup::Players => {
-            slot.team = match_state.session.network_default_team();
+            slot.team = session.network_default_team();
             false
         }
         SetupGroup::NoTeam => anyhow::bail!("no team has no Join"),
@@ -1141,11 +1203,13 @@ fn join(
         SetupGroup::Spectators => true,
     };
     commit_row(
-        frontend,
+        wol,
+        protocol,
+        multiplayer_shell_runtime,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        session,
+        session_mode,
+        rules,
         row,
         slot,
         observer,
@@ -1155,30 +1219,46 @@ fn join(
 /// The host drops a dragged roster row on another box ([`put_on_team`]).
 fn drop_row(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    wol_lobby_globals: &WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: Option<&MultiplayerSetupState>,
+    multiplayer_shell_runtime: &MultiplayerShellRuntime,
+    skirmish_shell_state: &SkirmishShellState,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     row: u8,
     group: SetupGroup,
 ) -> anyhow::Result<()> {
-    let current = super::view(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-        strings,
-    )
-    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = {
+        let ctx = SetupViewContext {
+            wol,
+            wol_lobby_globals,
+            protocol: protocol.as_ref(),
+            multiplayer_setup,
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            session,
+            session_mode,
+        };
+        super::view(
+            renderer,
+            &ctx,
+            dialogs,
+            shell_layout,
+            maps,
+            rules,
+            process_assets,
+            strings,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no setup"))?
+    };
     let page_row = current
         .headers
         .iter()
@@ -1187,7 +1267,6 @@ fn drop_row(
         page_row.is_some_and(|header| current.drop_group(row, header) == Some(group)),
         "the row does not drop there"
     );
-    let session = &match_state.session;
     let team = match group {
         SetupGroup::Team(team) => LaunchTeam::Team(team),
         SetupGroup::Players => session.network_default_team(),
@@ -1195,16 +1274,17 @@ fn drop_row(
     };
     let observer = group == SetupGroup::Spectators;
     let change = put_on_team(
-        frontend,
+        wol,
+        multiplayer_shell_runtime,
         shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
+        session,
+        session_mode,
+        rules,
         row,
         team,
         observer,
     )?;
-    super::service::publish_choices(frontend, shell_layout, match_state, change);
+    super::service::publish_choices(wol, protocol, shell_layout, session, session_mode, change);
     Ok(())
 }
 
@@ -1213,16 +1293,16 @@ fn drop_row(
 /// move them (`service::move_player`), an AI as its Team list would. The
 /// caller publishes the change.
 pub(super) fn put_on_team(
-    frontend: &FrontendState,
+    wol: Option<&WolVisit>,
+    multiplayer_shell_runtime: &MultiplayerShellRuntime,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     row: u8,
     team: LaunchTeam,
     observer: bool,
 ) -> anyhow::Result<PeerChoicesChange> {
-    let session = &match_state.session;
     let launch = session.network_setup().context("no setup")?;
     if let Some(index) = launch
         .humans
@@ -1235,11 +1315,12 @@ pub(super) fn put_on_team(
             team
         };
         return super::service::move_player(
-            frontend,
+            wol,
+            multiplayer_shell_runtime,
             shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
+            session,
+            session_mode,
+            rules,
             index,
             team,
             observer,
@@ -1249,7 +1330,7 @@ pub(super) fn put_on_team(
         .network_row_choices(row)
         .ok_or_else(|| anyhow::anyhow!("the AI's row has no choices"))?;
     slot.team = team;
-    match_state.session.set_network_row_choices(row, slot)?;
+    session.set_network_row_choices(row, slot)?;
     Ok(PeerChoicesChange {
         roster: false,
         options: true,
@@ -1262,16 +1343,18 @@ pub(super) fn put_on_team(
 /// header's team (with Teams Off, the mode's default). It publishes as the
 /// Player list's AI does.
 fn add_ai(
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    protocol: &mut Option<NetworkSetupProtocol>,
     shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     group: Option<SetupGroup>,
     row: u8,
     value: i32,
 ) -> anyhow::Result<()> {
     let team = match group {
         Some(SetupGroup::Team(team)) => LaunchTeam::Team(team),
-        Some(SetupGroup::Players) => match_state.session.network_default_team(),
+        Some(SetupGroup::Players) => session.network_default_team(),
         _ => anyhow::bail!("Add AI belongs to a box header"),
     };
     let difficulty = match value {
@@ -1282,87 +1365,74 @@ fn add_ai(
         _ => anyhow::bail!("unknown AI difficulty"),
     };
     anyhow::ensure!(
-        match_state.session.network_ai_seat() == Some(row),
+        session.network_ai_seat() == Some(row),
         "Add AI's seat is no longer free"
     );
-    match_state
-        .session
-        .choose_network_row_kind(row, NetworkRowKind::Ai(difficulty))?;
-    let mut slot = match_state
-        .session
+    session.choose_network_row_kind(row, NetworkRowKind::Ai(difficulty))?;
+    let mut slot = session
         .network_row_choices(row)
         .ok_or_else(|| anyhow::anyhow!("the AI's row has no choices"))?;
     slot.team = team;
-    match_state.session.set_network_row_choices(row, slot)?;
-    if super::dialog(frontend, shell_layout, match_state).wol() {
-        queue(
-            &mut frontend.network_setup_protocol,
-            NetworkSetupRequest::Advertise,
-        );
+    session.set_network_row_choices(row, slot)?;
+    if super::dialog(wol, shell_layout, session, session_mode).wol() {
+        queue(protocol, NetworkSetupRequest::Advertise);
     }
-    queue(
-        &mut frontend.network_setup_protocol,
-        NetworkSetupRequest::PublishOptions,
-    );
-    queue(
-        &mut frontend.network_setup_protocol,
-        NetworkSetupRequest::PublishRoster,
-    );
+    queue(protocol, NetworkSetupRequest::PublishOptions);
+    queue(protocol, NetworkSetupRequest::PublishRoster);
     Ok(())
 }
 
 pub(super) fn accept(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    wol_lobby_globals: &WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: Option<&MultiplayerSetupState>,
+    multiplayer_shell_runtime: &MultiplayerShellRuntime,
+    skirmish_shell_state: &SkirmishShellState,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
-    let current = super::view(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-        strings,
-    )
-    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = {
+        let ctx = SetupViewContext {
+            wol,
+            wol_lobby_globals,
+            protocol: protocol.as_ref(),
+            multiplayer_setup,
+            multiplayer_shell_runtime,
+            skirmish_shell_state,
+            session,
+            session_mode,
+        };
+        super::view(
+            renderer,
+            &ctx,
+            dialogs,
+            shell_layout,
+            maps,
+            rules,
+            process_assets,
+            strings,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no setup"))?
+    };
     anyhow::ensure!(current.enabled(ACCEPT), "Accept is not eligible");
-    let index = match_state
-        .session
+    let index = session
         .network_setup()
         .expect("view has setup")
         .local_player_index;
-    match_state.session.set_network_player_ready(index, true)?;
-    if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
+    session.set_network_player_ready(index, true)?;
+    if let Some(protocol) = protocol.as_mut() {
         protocol.start_requested = false;
     }
-    queue(
-        &mut frontend.network_setup_protocol,
-        NetworkSetupRequest::Ready(true),
-    );
+    queue(protocol, NetworkSetupRequest::Ready(true));
     Ok(())
-}
-
-pub(crate) fn commit_start(state: &mut AppState, agreed_seed: u32) {
-    if let Err(error) = try_commit_start(state, agreed_seed) {
-        log::error!("Could not start the network match: {error:#}");
-        if state.external_launch.is_external() {
-            App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
-        } else if super::quick_match(state.frontend.network_setup_protocol.as_ref()) {
-            crate::app::shell_wol::start_aborted(state);
-        } else {
-            super::commit_back(state);
-        }
-    }
 }
 
 fn validate_commit_countries(
@@ -1387,28 +1457,42 @@ fn validate_commit_countries(
 }
 
 /// The lobby's watch admission and playable starts freeze the same world.
-/// Each caller owns the return from a refusal.
-pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow::Result<()> {
-    let campaign = super::campaign_room::prepared_start(
-        state.config.game_config(),
-        &state.match_state.session,
-        &state.process_assets,
-    )?;
+/// Each caller owns the return from a refusal and passing the prepared start
+/// to `loading::pump::begin_loading`.
+pub fn prepare_commit_start(
+    game_config: Option<&GameConfig>,
+    shell_art: &mut ShellArt,
+    skirmish_shell_state: &mut SkirmishShellState,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
+    wol_art: &mut WolArtOwner,
+    shell_layout: &ShellLayout,
+    lan_service: Option<&LanService>,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
+    process_assets: &mut ProcessAssets,
+    agreed_seed: u32,
+) -> anyhow::Result<PreparedNetworkStart> {
+    let campaign = super::campaign_room::prepared_start(game_config, session, process_assets)?;
     validate_commit_countries(
-        &state.match_state.session,
-        &mut state.process_assets,
-        &mut state.shell_rules,
-        &mut state.frontend.skirmish_shell_state,
-        &mut state.frontend.multiplayer_shell_runtime,
+        session,
+        process_assets,
+        shell_rules,
+        skirmish_shell_state,
+        multiplayer_shell_runtime,
         campaign.is_some(),
     )?;
-    if !super::quick_match(state.frontend.network_setup_protocol.as_ref())
-        && !super::external(state.frontend.network_setup_protocol.as_ref())
-    {
+    if !super::quick_match(protocol.as_ref()) && !super::external(protocol.as_ref()) {
         super::persist_setup_preferences(
-            &mut state.frontend,
-            &state.shell_layout,
-            &state.match_state,
+            wol.as_ref(),
+            multiplayer_shell_runtime,
+            shell_layout,
+            session,
+            session_mode,
         );
     }
     // The host's random map keeps the start staging its generator wrote
@@ -1417,18 +1501,15 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
     // one it has none, and the load is refused.
     // RESIDUAL: a native guest without a 'W' assigns starts from whatever
     // Scenario +0x11C0 last held.
-    let selected = state
-        .match_state
-        .session
+    let selected = session
         .network_setup()
         .and_then(|launch| launch.selected_map_file.clone());
     let (accepted_random_map, mut guest_staging) = if campaign.is_some() {
         (None, None)
-    } else if state.match_state.session.host() {
+    } else if session.host() {
         (
-            state
-                .frontend
-                .skirmish_aux.random_map_retention_mut()
+            skirmish_aux
+                .random_map_retention_mut()
                 .take_acceptance_for_loading(selected.as_deref()),
             None,
         )
@@ -1436,7 +1517,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
         (
             None,
             crate::app::shell_random_map::AcceptedRmgStartStaging::from_retained_staging(
-                &state.frontend.multiplayer_shell_runtime.start_staging(),
+                &multiplayer_shell_runtime.start_staging(),
                 selected.as_deref(),
             ),
         )
@@ -1444,10 +1525,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
     if campaign.is_none()
         && accepted_random_map.is_none()
         && guest_staging.is_none()
-        && matches!(
-            state.match_state.session_mode(),
-            SessionMode::Lan | SessionMode::Wol
-        )
+        && matches!(session_mode, SessionMode::Lan | SessionMode::Wol)
         && selected.as_deref().is_some_and(|file| {
             file.eq_ignore_ascii_case(crate::map::skirmish_scenarios::RANDMAP_SED)
         })
@@ -1455,75 +1533,71 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
         // A network rematch reuses the accepted W table after the first match
         // consumed its presentation preview. Full_Init6873E6 copies these
         // same Scenario+11C0 cells; it does not require regenerating a preview.
-        let staging = state.frontend.multiplayer_shell_runtime.start_staging();
+        let staging = multiplayer_shell_runtime.start_staging();
         guest_staging = Some(
             crate::app::shell_random_map::AcceptedRmgStartStaging::from_scenario_staging(&staging),
         );
     }
     // VERA's LAN room comes back after the match; the original one does not.
     use crate::app::match_runtime::session::NetworkRoomReturn;
-    let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
-    let room_return =
-        if !dialog.modern || super::external(state.frontend.network_setup_protocol.as_ref()) {
+    let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
+    let room_return = if !dialog.modern || super::external(protocol.as_ref()) {
+        NetworkRoomReturn::Lobby
+    } else if dialog.wol() {
+        if super::quick_match(protocol.as_ref()) {
             NetworkRoomReturn::Lobby
-        } else if dialog.wol() {
-            if super::quick_match(state.frontend.network_setup_protocol.as_ref()) {
-                NetworkRoomReturn::Lobby
-            } else {
-                NetworkRoomReturn::Wol {
-                    cooperative: None,
-                    campaign: None,
-                }
-            }
-        } else if dialog.host {
-            NetworkRoomReturn::LanHost
         } else {
-            crate::app::lan_service::admitted_host_room(state.match_state.lan_service.as_ref())
-                .map(|(host, game_id)| NetworkRoomReturn::LanGuest {
-                    host,
-                    game_id,
-                    until: None,
-                })
-                .unwrap_or_default()
-        };
-    let startup = state
-        .match_state
-        .session
+            NetworkRoomReturn::Wol {
+                cooperative: None,
+                campaign: None,
+            }
+        }
+    } else if dialog.host {
+        NetworkRoomReturn::LanHost
+    } else {
+        crate::app::lan_service::admitted_host_room(lan_service)
+            .map(|(host, game_id)| NetworkRoomReturn::LanGuest {
+                host,
+                game_id,
+                until: None,
+            })
+            .unwrap_or_default()
+    };
+    let startup = session
         .freeze_network_start(agreed_seed, campaign)
         .context("network start")?;
-    state
-        .match_state
-        .session
-        .set_network_room_return(room_return);
-    if state.match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol {
-        crate::app::shell_wol::match_started(&mut state.frontend);
+    session.set_network_room_return(room_return);
+    if session_mode == SessionMode::Wol {
+        crate::app::shell_wol::match_started(wol.as_mut(), wol_art);
     }
-    state.frontend.multiplayer_setup = None;
-    state.frontend.network_setup_protocol = None;
-    state.shell_art.clear_map_preview();
-    crate::app::loading::pump::begin_loading(
-        state,
-        crate::app::loading::pump::LoadingRequest::network(startup)
-            .with_accepted_random_map(accepted_random_map)
-            .with_start_staging(guest_staging),
-    );
-    Ok(())
+    multiplayer_setup.set(None);
+    *protocol = None;
+    shell_art.clear_map_preview();
+    Ok(PreparedNetworkStart {
+        startup,
+        accepted_random_map,
+        guest_staging,
+    })
 }
 
-pub(crate) fn open_choose_map(
+pub fn open_choose_map(
     config: &crate::app::config::Config,
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell_state: &mut SkirmishShellState,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: Option<&NetworkSetupProtocol>,
     dialogs: &mut DialogController,
     maps: &mut Maps,
-    match_state: &MatchState,
+    session: &MatchSession,
+    session_mode: SessionMode,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
 ) {
     // The shared chooser remains a transaction over the selected map. The
     // admitted setup is not edited until Use Map commits its result, and the
     // offline Skirmish dialog's retained selection is never touched.
-    let Some(launch) = match_state.session.network_setup() else {
+    let Some(launch) = session.network_setup() else {
         return;
     };
     let mode_id = launch.mode.id;
@@ -1533,20 +1607,17 @@ pub(crate) fn open_choose_map(
             .iter()
             .position(|record| record.file_name.eq_ignore_ascii_case(file))
     });
-    let setup_open = frontend
-        .network_setup_protocol
-        .as_ref()
-        .is_some_and(|p| !p.quick_match);
+    let setup_open = protocol.is_some_and(|p| !p.quick_match);
     crate::app::shell_skirmish::open_choose_map_modal(
         config,
         renderer,
-        &frontend.chrome,
-        &mut frontend.skirmish_shell_state,
-        &mut frontend.multiplayer_shell_runtime,
+        chrome,
+        skirmish_shell_state,
+        multiplayer_shell_runtime,
         dialogs,
         maps,
-        &match_state.session,
-        match_state.session_mode(),
+        session,
+        session_mode,
         setup_open,
         process_assets,
         strings,
@@ -1557,23 +1628,25 @@ pub(crate) fn open_choose_map(
 
 /// Use Map commits the shared chooser transaction into the admitted session.
 /// Cancel never calls this path and leaves every accepted choice untouched.
-pub(crate) fn commit_map_selection(
+pub fn commit_map_selection(
     game_config: Option<&GameConfig>,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    wol: Option<&WolVisit>,
+    skirmish_shell_state: &SkirmishShellState,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: &mut Option<NetworkSetupProtocol>,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     process_assets: &ProcessAssets,
     mode_id: i32,
     map_index: usize,
     row: Option<usize>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        frontend
-            .network_setup_protocol
-            .as_ref()
-            .is_some_and(|p| !p.locked),
+        protocol.as_ref().is_some_and(|p| !p.locked),
         "setup is locked"
     );
     let mode = crate::skirmish_modes::mode_by_id(maps.modes(), mode_id)
@@ -1585,95 +1658,72 @@ pub(crate) fn commit_map_selection(
         .ok_or_else(|| anyhow::anyhow!("unknown chosen map"))?;
     let file = map.file_name.clone();
     let metadata = super::local_map_metadata(game_config, maps.catalog(), process_assets, &file)?;
-    let mode_changed = match_state
-        .session
+    let mode_changed = session
         .network_setup()
         .is_none_or(|launch| launch.mode.id != mode_id);
-    let changed = match_state
-        .session
+    let changed = session
         .network_setup()
         .and_then(|launch| launch.selected_map_file.as_deref())
         .is_none_or(|current| !current.eq_ignore_ascii_case(&file))
-        || match_state
-            .session
+        || session
             .network_map_metadata()
             .is_none_or(|current| current.display_name != metadata.display_name);
     // Use Map can reselect an already-uploaded source. Ask the same map
     // identity owner as received HostSetup before replacing its selection;
     // unchanged physical/effective bytes retain their image and marker bounds.
-    let mut selected = match_state
-        .session
+    let mut selected = session
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("no admitted setup"))?
         .clone();
     selected.mode = crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode);
     selected.selected_map_file = Some(file.clone());
-    let map_changed = match_state
-        .session
-        .network_map_requires_verification(&selected, &metadata)?;
-    let removed =
-        match_state
-            .session
-            .select_network_map(selected.mode, file.clone(), map.player_capacity)?;
-    match_state
-        .session
-        .accept_network_map_metadata(metadata, None, true)?;
+    let map_changed = session.network_map_requires_verification(&selected, &metadata)?;
+    let removed = session.select_network_map(selected.mode, file.clone(), map.player_capacity)?;
+    session.accept_network_map_metadata(metadata, None, true)?;
     for human in removed {
         queue(
-            &mut frontend.network_setup_protocol,
+            protocol,
             NetworkSetupRequest::Kick {
                 name: human.name,
                 keep_out: false,
             },
         );
     }
-    frontend.skirmish_aux.random_map_retention_mut().select_map(&file);
-    frontend
-        .multiplayer_shell_runtime
-        .set_preferred_game_mode(mode_id);
+    skirmish_aux.random_map_retention_mut().select_map(&file);
+    multiplayer_shell_runtime.set_preferred_game_mode(mode_id);
     shell_art.clear_map_preview();
-    if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
+    if let Some(protocol) = protocol.as_mut() {
         protocol.invalidate_received_preview(map_changed);
     }
-    if super::dialog(frontend, shell_layout, match_state).wol() {
+    if super::dialog(wol, shell_layout, session, session_mode).wol() {
         // C2 ChooseMap 0x790F68: acceptance clears only for a new
         // filename or title; the advertisement always follows (78F000).
         if changed {
-            super::wol::clear_guest_acceptance(
-                &mut frontend.network_setup_protocol,
-                &mut match_state.session,
-            )?;
+            super::wol::clear_guest_acceptance(protocol, session)?;
         }
-        queue(
-            &mut frontend.network_setup_protocol,
-            NetworkSetupRequest::Advertise,
-        );
+        queue(protocol, NetworkSetupRequest::Advertise);
     }
     // Use Map (`0x005E7160`) writes `[0xA8B254]` (0x005E7370), then runs
     // the mode's slots on LAN and WOL alike.
-    super::note_scenario(frontend, maps, &match_state.session);
+    super::note_scenario(multiplayer_shell_runtime, maps, session);
     super::cooperative::map_used(
-        frontend,
+        skirmish_shell_state,
+        multiplayer_shell_runtime,
+        protocol,
         maps,
-        &mut match_state.session,
+        session,
         mode_changed,
         row.unwrap_or(0),
     )?;
-    queue(
-        &mut frontend.network_setup_protocol,
-        NetworkSetupRequest::PublishOptions,
-    );
+    queue(protocol, NetworkSetupRequest::PublishOptions);
     // A VERA room's spectators may move past the new players.
-    if match_state.session.network_several_observers() {
-        queue(
-            &mut frontend.network_setup_protocol,
-            NetworkSetupRequest::PublishRoster,
-        );
+    if session.network_several_observers() {
+        queue(protocol, NetworkSetupRequest::PublishRoster);
     }
     Ok(())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

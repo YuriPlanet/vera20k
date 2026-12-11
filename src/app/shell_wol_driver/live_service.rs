@@ -21,9 +21,10 @@ use crate::app::shell_wol::live_service::{
     self as svc, LiveService, POLL_INTERVAL, match_report, problem_chat_open,
     sign_in::forget_deleted_account_storage,
 };
+use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     WolApiStatus, WolPage, WolProvider, WolServer, WolServerList, WolServiceEvent,
-    WolServiceRequest, WolVisit, lobby, quick_match, service_event,
+    WolServiceRequest, WolVisit, lobby, quick_match,
 };
 use crate::app::strings::Strings;
 use crate::i18n::tr;
@@ -52,13 +53,13 @@ pub(super) fn forget_deleted_account(
         lobby_url,
         name,
     );
-    let globals = &mut frontend.wol_account;
+    let globals = frontend.wol_account.globals_mut();
     if globals.nickname.eq_ignore_ascii_case(name) {
         globals.nickname.clear();
         globals.password.clear();
         globals.remember = false;
     }
-    if let Some(WolPage::Login(login)) = frontend.wol.as_mut().map(|visit| &mut visit.page) {
+    if let Some(WolPage::Login(login)) = frontend.wol.as_mut().map(|visit| visit.page_mut()) {
         login.account_deleted(dialogs, name);
     }
 }
@@ -302,24 +303,12 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                         service.set_start_preparation(None);
                         fail_start(state, &text);
                     } else {
-                        let rules = crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        );
                         notice(
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
-                            &state.maps,
                             &state.platform.window,
                             &state.match_state,
-                            rules,
-                            &state.process_assets,
-                            &state.strings,
                             &state.renderer,
                             &text,
                         );
@@ -329,24 +318,12 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         if service.room_mut().choices_unanswered(Instant::now()) {
             restore_accepted_options(state, &service);
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             notice(
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.maps,
                 &state.platform.window,
                 &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
                 &state.renderer,
                 &tr("VERA:ChoicesNotAcknowledged"),
             );
@@ -396,10 +373,6 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 }
             }
         }
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
         poll_maps(
             &mut state.frontend,
             &mut state.dialogs,
@@ -408,8 +381,6 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             &state.platform,
             &state.config,
             &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
             &mut state.process_assets,
             &state.strings,
             &state.renderer,
@@ -457,24 +428,12 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 &mut service,
             );
         }
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
         show_problem_line(
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
-            &state.maps,
             &state.platform.window,
             &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
             &state.renderer,
         );
     }
@@ -486,25 +445,20 @@ pub(super) fn notice(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
     renderer: &RendererState,
     text: &str,
 ) {
+    let session_mode = match_state.session_mode();
+    let mut targets = frontend.chat_targets();
     crate::app::shell_lan::append_chat(
         renderer,
-        frontend,
+        &mut targets,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules,
-        process_assets,
-        strings,
+        &match_state.session,
+        session_mode,
         crate::ui::lan_shell::LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -522,8 +476,6 @@ pub(super) fn poll_maps(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -538,8 +490,6 @@ pub(super) fn poll_maps(
             platform,
             config,
             match_state,
-            rules_source,
-            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -552,12 +502,8 @@ fn show_problem_line(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
     renderer: &RendererState,
 ) {
     let open = problem_chat_open(
@@ -582,12 +528,8 @@ fn show_problem_line(
             frontend,
             dialogs,
             shell_layout,
-            maps,
             window,
             match_state,
-            rules,
-            process_assets,
-            strings,
             renderer,
             &text,
         );
@@ -610,24 +552,12 @@ pub(super) fn fail_start(state: &mut AppState, text: &str) {
         // A rejected HTTP Start has not handed the setup to the lobby runner.
         // Keep the ordinary host/join screen and release its pending input.
         protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
         notice(
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
-            &state.maps,
             &state.platform.window,
             &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
             &state.renderer,
             text,
         );
@@ -637,12 +567,12 @@ pub(super) fn fail_start(state: &mut AppState, text: &str) {
     // (`start_aborted`), so the reason waits for the chat the player lands in.
     crate::app::shell_wol::hold_problem_line(state.frontend.wol.as_mut(), text.to_owned());
     if verifying {
-        let _ = crate::app::shell_network_setup::service_event(
+        let _ = crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::Negotiated { result: 1 },
         );
     } else {
-        crate::app::shell_wol::start_aborted(state);
+        crate::app::online_driver::wol::start_aborted(state);
     }
 }
 
@@ -701,7 +631,7 @@ pub(crate) fn leave_visit(
         &match_state.session,
         &fallback_name,
     );
-    frontend.wol_account.password.clear();
+    frontend.wol_account.clear_password();
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

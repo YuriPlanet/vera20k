@@ -66,7 +66,7 @@ impl WolCapture {
             json!({"guest joined": {"row": 1, "country": "Korea", "color": 3, "K": 1, "accepted": true}}),
         );
         let choices = |state: &mut AppState, slot, observer| {
-            crate::app::shell_wol::service_event(
+            crate::app::online_driver::wol::service_event(
                 state,
                 WolServiceEvent::PlayerChoices {
                     from: SERVICE_GUEST.into(),
@@ -79,7 +79,7 @@ impl WolCapture {
         match self.target {
             WolTarget::GuestChoices => {
                 // The host's colour 5 first, then the guest asks for it.
-                crate::app::shell_network_setup::apply_action(
+                crate::app::online_driver::setup::apply_action(
                     state,
                     crate::ui::multiplayer_setup::SetupAction::Select {
                         control: crate::ui::multiplayer_setup::SetupColumn::Color.control(0),
@@ -123,7 +123,7 @@ impl WolCapture {
             }
             WolTarget::GuestObserver => {
                 // The host opens the observer row 7 first (player combo 7).
-                crate::app::shell_network_setup::apply_action(
+                crate::app::online_driver::setup::apply_action(
                     state,
                     crate::ui::multiplayer_setup::SetupAction::Select {
                         control: crate::ui::multiplayer_setup::SetupColumn::Player.control(7),
@@ -278,7 +278,7 @@ impl WolCapture {
                 )
                 .map(|(_, combo)| combo.id)
                 .context("the spectator's Player list")?;
-                crate::app::shell_network_setup::apply_action(
+                crate::app::online_driver::setup::apply_action(
                     state,
                     crate::ui::multiplayer_setup::SetupAction::Select {
                         control,
@@ -352,20 +352,32 @@ impl WolCapture {
                 let session = &mut state.match_state.session;
                 session.choose_network_row_kind(1, NetworkRowKind::Open)?;
                 setup_requests(&mut state.frontend.network_setup_protocol);
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        route,
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
                 );
                 crate::app::shell_network_setup::poll(
                     &state.config,
                     &state.renderer,
-                    &mut state.frontend,
+                    route,
+                    &mut state.frontend.wol,
+                    &state.frontend.wol_lobby_globals,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.multiplayer_setup,
+                    &state.frontend.multiplayer_shell_runtime,
+                    &state.frontend.skirmish_shell_state,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
+                    &mut state.match_state.session,
+                    session_mode,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 );
@@ -437,13 +449,16 @@ impl WolCapture {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
+                let ctx = state.frontend.setup_view_ctx(
+                    &state.match_state.session,
+                    state.match_state.session_mode(),
+                );
                 let rect = crate::app::input::multiplayer_setup::layout(
                     &state.renderer,
-                    &state.frontend,
+                    &ctx,
                     &state.dialogs,
                     &state.shell_layout,
                     &state.maps,
-                    &state.match_state,
                     rules,
                     &state.process_assets,
                     &state.strings,
@@ -456,7 +471,7 @@ impl WolCapture {
                     &mut state.match_state.input,
                     rect,
                 );
-                crate::app::input::multiplayer_setup::cursor_moved(state);
+                crate::app::online_driver::setup::cursor_moved(state);
                 let help = setup::view::player_help(
                     &state.frontend.wol_lobby_globals,
                     &state.match_state.session,
@@ -495,7 +510,7 @@ impl WolCapture {
                 return Ok(());
             }
             WolTarget::GuestKick => {
-                crate::app::shell_network_setup::apply_action(
+                crate::app::online_driver::setup::apply_action(
                     state,
                     crate::ui::multiplayer_setup::SetupAction::Select {
                         control: crate::ui::multiplayer_setup::SetupColumn::Player.control(1),
@@ -509,7 +524,7 @@ impl WolCapture {
             _ => {}
         }
         MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
-        crate::app::input::multiplayer_setup::cursor_moved(state);
+        crate::app::online_driver::setup::cursor_moved(state);
         self.settle();
         Ok(())
     }
@@ -529,7 +544,7 @@ impl WolCapture {
             session.network_row_limit()
         );
         self.event(frame, json!({"tournament room": {"rows": 2}}));
-        setup::apply_action(state, crate::ui::multiplayer_setup::SetupAction::Accept);
+        crate::app::online_driver::setup::apply_action(state, crate::ui::multiplayer_setup::SetupAction::Accept);
         let local = |state: &AppState| {
             let session = &state.match_state.session;
             session
@@ -548,7 +563,7 @@ impl WolCapture {
             &state.match_state.session,
             &state.process_assets,
         )?;
-        setup::service_event(state, options)?;
+        crate::app::online_driver::setup::service_event(state, options)?;
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -662,13 +677,18 @@ impl WolCapture {
                 self.event(frame, "Start: TXT_CLAN_NOSTART");
             }
             WolTarget::ClanChooseMap => {
+                let session_mode = state.match_state.session_mode();
                 crate::app::shell_network_setup::open_choose_map(
                     &state.config,
                     &state.renderer,
-                    &mut state.frontend,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    state.frontend.network_setup_protocol.as_ref(),
                     &mut state.dialogs,
                     &mut state.maps,
-                    &state.match_state,
+                    &state.match_state.session,
+                    session_mode,
                     &mut state.process_assets,
                     &state.strings,
                 );
@@ -699,7 +719,7 @@ impl WolCapture {
             _ => {}
         }
         MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
-        crate::app::input::multiplayer_setup::cursor_moved(state);
+        crate::app::online_driver::setup::cursor_moved(state);
         self.settle();
         Ok(())
     }
@@ -755,7 +775,7 @@ impl WolCapture {
         };
         match self.target {
             WolTarget::GuestHostLeft => {
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::UserLeft("Tanya".into()),
                 );
@@ -765,7 +785,7 @@ impl WolCapture {
                 return Ok(());
             }
             WolTarget::GuestKicked => {
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::Kicked {
                         channel,
@@ -783,7 +803,7 @@ impl WolCapture {
                 return Ok(());
             }
             WolTarget::GuestUserKicked => {
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::UserJoined(member("Boris", 0, "")),
                 );
@@ -793,7 +813,7 @@ impl WolCapture {
                     .network_setup()
                     .is_some_and(|launch| launch.humans.iter().any(|human| human.name == "Boris"));
                 ensure!(joined, "Boris's join added no row");
-                crate::app::shell_wol::service_event(
+                crate::app::online_driver::wol::service_event(
                     state,
                     WolServiceEvent::Kicked {
                         channel: channel.clone(),
@@ -825,7 +845,7 @@ impl WolCapture {
             _ => {}
         }
         MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
-        crate::app::input::multiplayer_setup::cursor_moved(state);
+        crate::app::online_driver::setup::cursor_moved(state);
         self.settle();
         Ok(())
     }

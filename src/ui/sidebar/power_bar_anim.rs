@@ -4,7 +4,7 @@
 //! `tools/sidebar_oracle/power_draw.py --state`. Only presentation state lives
 //! here; House power accounting and building membership retain their owners.
 
-use crate::sim::snapshot::saved_local_view::{SavedLocalViewError, SavedPowerBar};
+use crate::sim::saved_local_view::{SavedLocalViewError, SavedPowerBar};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{MaskedX87Chop53 as Fpu, MaskedX87Ordering, NativeF64Bits};
 

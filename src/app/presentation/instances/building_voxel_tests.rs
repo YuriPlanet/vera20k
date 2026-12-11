@@ -388,3 +388,88 @@ fn retail_voxel_turret_buildings_supply_the_z_adjustment_the_blit_seeds_from() {
         assert_eq!(object.turret_anim_z_adjust, -100, "{type_id}");
     }
 }
+
+#[test]
+fn building_voxel_turret_sets_view_clip_flag_only_on_uncached_or_miss_draws() {
+    use crate::render::native_z::{ZGradient, pack_voxel_z_gradient, pack_z_gradient};
+
+    let key = UnitSpriteKey {
+        type_id: "GUN".into(),
+        turret_index: 0,
+        facing: canonical_turret_facing(0),
+        layer: VxlLayer::Turret,
+        frame: 0,
+        slope_type: 0,
+        barrel_pitch: 0,
+    };
+    let entry = UnitSpriteEntry {
+        uv_origin: [0.0; 2],
+        uv_size: [1.0; 2],
+        pixel_size: [40.0, 32.0],
+        offset_x: -20.0,
+        offset_y: -16.0,
+        native_draw_bounds: Some([-20, -16, 40, 32]),
+        page: 0,
+    };
+    let mut atlas = UnitAtlas::from_test_entries(HashMap::from([(key, entry)]));
+    atlas.frame_counts.insert(("GUN".into(), VxlLayer::Turret, 0), 1);
+
+    let mut cache = VoxelImageCache::default();
+    let emit = |cache: &mut VoxelImageCache,
+                drawer: super::super::units::VoxelDrawer,
+                recoil_active: bool| {
+        let mut pieces = Vec::new();
+        emit_building_turret_vxl(
+            &atlas,
+            cache,
+            None,
+            drawer,
+            "GUN",
+            0,
+            0x4000,
+            0,
+            ([0.0, 0.0], recoil_active),
+            [0; 3],
+            100.0,
+            200.0,
+            0,
+            0.5,
+            [1.0; 3],
+            crate::render::palette_light::PaletteLight::default(),
+            0,
+            DrawState::default(),
+            0,
+            -20,
+            -40,
+            &mut pieces,
+        );
+        pieces.pop().expect("emitted turret piece")
+    };
+
+    let clipped = pack_voxel_z_gradient(ZGradient::Vertical, false);
+    let unclipped = pack_z_gradient(ZGradient::Vertical, false);
+
+    // First draw misses the voxel cache -> view-clipped rectangular blit.
+    let miss = emit(&mut cache, Default::default(), false);
+    assert_eq!(miss.instance.z_gradient, clipped);
+    assert_eq!(miss.instance.zshape_origin, [164.0, 32.0]);
+
+    // Repeat draw hits the voxel cache -> unclipped RLE blit.
+    let hit = emit(&mut cache, Default::default(), false);
+    assert_eq!(hit.instance.z_gradient, unclipped);
+
+    // Active recoil bypasses the voxel cache -> view-clipped blit.
+    let recoil = emit(&mut cache, Default::default(), true);
+    assert_eq!(recoil.instance.z_gradient, clipped);
+
+    // DisableVoxelCache=yes always takes the view-clipped blit.
+    let disabled = emit(
+        &mut cache,
+        super::super::units::VoxelDrawer {
+            disable_voxel_cache: true,
+            ..Default::default()
+        },
+        false,
+    );
+    assert_eq!(disabled.instance.z_gradient, clipped);
+}

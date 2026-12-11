@@ -1642,7 +1642,7 @@ mod tests {
     use super::*;
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::intern::StringInterner;
-    use crate::sim::production::{BuildOption, ProductionCategory};
+    use crate::sim::production_types::{BuildOption, ProductionCategory};
     use crate::ui::sidebar::cameo_order::CameoStrips;
     use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
     use crate::ui::sidebar::{

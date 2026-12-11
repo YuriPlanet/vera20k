@@ -2,6 +2,10 @@
 //!
 //! Shared types used across production sub-modules: queue items, build options,
 //! placement previews and sidebar projections.
+//!
+//! Compiled in `vera20k-sim-base`, below the simulation, so the client's
+//! interface reads these records without depending on the simulation crate;
+//! `vera20k-sim` re-exports them as `sim::production::*`.
 
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +68,32 @@ pub struct QueueItemView {
     /// the sidebar through `0x004CA120`); `0` for a queued item.
     #[cfg(any(test, feature = "test-support"))]
     pub progress: u16,
+}
+
+impl QueueItemView {
+    /// One queued item. `progress` is kept only where `progress` exists, in
+    /// test builds: the field's gate is this crate's, so the simulation above
+    /// builds the view here instead of naming the field under its own gate.
+    pub fn new(
+        type_id: InternedId,
+        display_name: String,
+        queue_category: ProductionCategory,
+        state: BuildQueueState,
+        source: QueueItemSource,
+        progress: u16,
+    ) -> Self {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = progress;
+        Self {
+            type_id,
+            display_name,
+            queue_category,
+            state,
+            source,
+            #[cfg(any(test, feature = "test-support"))]
+            progress,
+        }
+    }
 }
 
 /// One completed building waiting for placement.
@@ -179,7 +209,7 @@ impl ProductionSelection {
     }
 
     /// Completed object WhatAmI, as used by4ABB41 and6A8EB6.
-    pub(crate) fn object_rtti(self) -> i32 {
+    pub fn object_rtti(self) -> i32 {
         match self.rtti {
             7 => 6,
             16 => 15,
@@ -189,7 +219,7 @@ impl ProductionSelection {
         }
     }
 
-    pub(crate) fn object_type(self, rules: &RuleSet) -> Option<&ObjectType> {
+    pub fn object_type(self, rules: &RuleSet) -> Option<&ObjectType> {
         let category = match FactoryType::for_production_rtti(self.rtti)? {
             FactoryType::BuildingType => ObjectCategory::Building,
             FactoryType::InfantryType => ObjectCategory::Infantry,
@@ -199,7 +229,7 @@ impl ProductionSelection {
         rules.type_array_at(category, self.type_index)
     }
 
-    pub(crate) fn category(self, rules: &RuleSet) -> Option<ProductionCategory> {
+    pub fn category(self, rules: &RuleSet) -> Option<ProductionCategory> {
         Some(match FactoryType::for_production_rtti(self.rtti)? {
             FactoryType::BuildingType => {
                 let combat = self.type_index >= 0
@@ -261,7 +291,7 @@ pub enum BuildQueueState {
 impl ProductionCategory {
     /// The type family retained by this Factory slot. Naval and BuildCat
     /// still select independent slots within that family (House4FA350).
-    pub(crate) fn object_category(self) -> ObjectCategory {
+    pub fn object_category(self) -> ObjectCategory {
         match self {
             Self::Building | Self::Defense => ObjectCategory::Building,
             Self::Infantry => ObjectCategory::Infantry,
@@ -309,4 +339,52 @@ impl BuildOption {
             Some(BuildDisabledReason::NoFactory | BuildDisabledReason::CannotBuild)
         )
     }
+}
+
+/// Build completes at exactly this many progress steps (the engine's step count).
+pub const PRODUCTION_STEPS: u16 = 54;
+
+/// What `StripClass::Draw` reads for one retained cameo: the unavailable
+/// overlay and the build-limit gate a press reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CameoDrawState {
+    /// The unlinked cameo keeps its normal brightness.
+    pub enabled: bool,
+    /// `check_build_limit`, the independent gate `Select6AB656` reads.
+    pub at_build_limit: bool,
+}
+
+/// Read-only projection of one player factory building's queue slot for the
+/// client's bottom production bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerFactorySlotView {
+    pub building_id: u64,
+    pub type_id: InternedId,
+    pub display_name: String,
+    /// Native factory category of the building (`Building`, `Infantry`, `Vehicle`, `Aircraft`, `Ship`).
+    pub factory_category: ProductionCategory,
+    /// Queue slot category: identical to `factory_category`, except each
+    /// Construction Yard emits both a `Building` slot and a `Defense` slot.
+    pub queue_category: ProductionCategory,
+    pub is_primary: bool,
+    pub active_type_id: Option<InternedId>,
+    pub active_display_name: Option<String>,
+    pub progress: f32,
+    pub is_ready: bool,
+    pub is_on_hold: bool,
+    /// The product in this slot (if any) plus the waiting orders bound to
+    /// this factory (its scope includes it).
+    pub queued_count: usize,
+    /// The types of the waiting orders bound to this factory, oldest first.
+    pub bound_types: Vec<InternedId>,
+    /// How many of them are bound to this factory alone (a group's orders
+    /// belong to the group).
+    pub own_waiting: usize,
+    pub world_cell: (u16, u16),
+    /// The building is online: not EMPed, powered off or cut from its
+    /// `PoweredBy=` source, so it takes orders.
+    pub online: bool,
+    /// Frames left on a running build: the steps left times the current step
+    /// rate. None when idle, held or finished.
+    pub eta_frames: Option<u32>,
 }

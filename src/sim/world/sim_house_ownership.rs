@@ -399,12 +399,35 @@ impl Simulation {
         }
         let require_discovery =
             building_services_require_discovery(&self.session, &self.houses[&owner]);
-        let unit_power =
-            power_system::unit_power_totals_for_house(&self.houses[&owner], rules, &self.interner);
+        let (unit_power, unit_power_recheck) = {
+            let buildings = self.houses[&owner].base_projection().buildings();
+            (
+                power_system::unit_power_totals_for_owner(
+                    &self.houses[&owner],
+                    owner,
+                    &self.substrate.entities,
+                    buildings,
+                    rules,
+                    &self.interner,
+                ),
+                power_system::unit_power_requires_recheck(
+                    &self.substrate.entities,
+                    buildings,
+                    rules,
+                    &self.interner,
+                ),
+            )
+        };
         let debug_full_power =
             debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).infinite_power;
         let state = self.power_states.house_mut(owner);
         state.set_debug_full_power(debug_full_power);
+        if unit_power_recheck {
+            // Phobos `HouseClass_Update_RecheckUnitPower` (0x004F84D9) marks
+            // power dirty before the native dirty gate, so a unit crossing a
+            // positive-range enhancer ring is picked up without a count change.
+            state.invalidate(false);
+        }
         let debug_power_changed = state.take_debug_power_changed();
         let was_low_power = state.low_power();
         let assessed = power_system::assess_house_power(

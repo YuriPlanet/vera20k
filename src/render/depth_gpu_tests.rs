@@ -616,6 +616,52 @@ fn depth_sprite_preserves_batch_tint_and_opacity() {
     );
 }
 
+#[test]
+#[ignore = "requires a wgpu adapter; run explicitly"]
+fn composite_rect_flag_uses_zshape_origin_without_view_clip() {
+    use super::native_z::{
+        DEFAULT_Z, Z_GRADIENT_COMPOSITE_RECT_FLAG, pack_voxel_z_gradient, pack_z_gradient,
+        sprite_row_z,
+    };
+
+    let gpu = Gpu::new();
+    let probe_y = 6u32;
+    let probe_index = (probe_y * SIDE + 4) as usize;
+    let z_composite = sprite_row_z(ZGradient::Vertical, 2, 20, 0, probe_y as i32 - 2);
+    let z_padded = sprite_row_z(ZGradient::Vertical, 0, SIDE as i32, 0, probe_y as i32);
+    assert!(z_composite + 1 < z_padded);
+    let background = Layer::solid(Shader::Terrain, RED, (z_composite + 1 - DEFAULT_Z) as f32);
+
+    let render_with_gradient = |z_gradient: u32| {
+        let mut sprite = Layer::solid(Shader::SpriteRead, BLUE, 0.0);
+        sprite.instance.z_gradient = z_gradient;
+        sprite.instance.zshape_origin = [2.0, 20.0];
+        sprite.instance.draw_state = DrawState {
+            fx_params: [1.0, 0.0, 1.0, 5.0],
+            ..Default::default()
+        };
+        gpu.render(&[background.clone(), sprite])[probe_index]
+    };
+
+    // Unclipped composite rect seeds from zshape_origin and ignores view height 5.
+    assert_eq!(
+        render_with_gradient(
+            pack_z_gradient(ZGradient::Vertical, false) | Z_GRADIENT_COMPOSITE_RECT_FLAG
+        ),
+        BLUE
+    );
+    // Without the composite rect flag, zsprite_shader falls back to the padded quad.
+    assert_eq!(
+        render_with_gradient(pack_z_gradient(ZGradient::Vertical, false)),
+        RED
+    );
+    // With the view-clip flag, fragments at y = 6 are clipped by view height 5.
+    assert_eq!(
+        render_with_gradient(pack_voxel_z_gradient(ZGradient::Vertical, false)),
+        RED
+    );
+}
+
 /// Native goldens contain no retail art: original gamemd palette/scanline
 /// instructions were executed over a synthetic palette covering every channel
 /// byte. Every N27/N53 row and 240..254 mask lane reaches the production WGSL

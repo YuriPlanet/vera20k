@@ -3,11 +3,11 @@
 //! Extracted from sidebar/mod.rs for file-size limits.
 
 use crate::sim::intern::InternedId;
-use crate::sim::production::{
+use crate::sim::production_types::{
     BuildOption, CameoDrawState, PRODUCTION_STEPS, ProductionCategory, QueueItemView,
     ReadyBuildingView,
 };
-use crate::sim::superweapon::SuperWeaponView;
+use crate::sim::superweapon_view::SuperWeaponView;
 use crate::util::lookup_hash::LookupMap;
 
 use super::cameo_order::{CameoId, CameoRequestState, CameoStrips};
@@ -45,8 +45,7 @@ pub struct ObjectCameoDrawInputs {
     pub armed: bool,
     /// The House's primary Factory for this type's kind holds this type,
     /// finished or not: `StripClass::Draw` fetches it with BuildCat 0
-    /// (`0x006A9C52..0x006A9C67`,
-    /// [`primary_factory_category`](crate::sim::production::primary_factory_category))
+    /// (`0x006A9C52..0x006A9C67`, `primary_factory_category` in `vera20k-sim`)
     /// and compares its product (`Factory+0x58`) with the entry's type
     /// (`0x006A9CB0..0x006A9CC3`) before drawing a count of one. The cameo's
     /// own Factory link plays no part.
@@ -688,7 +687,7 @@ struct BuildEntry {
     is_armed: bool,
     is_superweapon: bool,
     super_weapon_section: Option<String>,
-    super_weapon_display: Option<crate::sim::superweapon::SuperWeaponDisplay>,
+    super_weapon_display: Option<crate::sim::superweapon_view::SuperWeaponDisplay>,
 }
 
 fn collect_build_entries(
@@ -827,14 +826,16 @@ mod tests {
 
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::intern::StringInterner;
-    use crate::sim::production::{BuildOption, BuildQueueState, ProductionCategory, QueueItemView};
+    use crate::sim::production_types::{
+        BuildOption, BuildQueueState, ProductionCategory, QueueItemView,
+    };
 
     #[test]
     fn superweapon_money_affordability_darkens_cameo_without_erasing_readiness() {
         let mut interner = StringInterner::new();
         let id = interner.intern("Paid");
         for (online, affordable) in [(true, true), (true, false), (false, true), (false, false)] {
-            let views = [crate::sim::superweapon::SuperWeaponView {
+            let views = [crate::sim::superweapon_view::SuperWeaponView {
                 type_id: id,
                 use_ai_targeting: false,
                 display_name: "Paid".to_owned(),
@@ -892,7 +893,7 @@ mod tests {
         progress: u16,
     ) -> QueueItemView {
         QueueItemView {
-            source: crate::sim::production::QueueItemSource::House,
+            source: crate::sim::production_types::QueueItemSource::House,
             type_id: interner.intern(id),
             display_name: id.to_string(),
             queue_category: category,
@@ -923,7 +924,7 @@ mod tests {
             let mut interner = StringInterner::new();
             let factory = &control["prepared"]["factory"];
             let stage = factory["stage"].as_u64().unwrap() as u16;
-            let complete = stage == crate::sim::production::PRODUCTION_STEPS;
+            let complete = stage == crate::sim::production_types::PRODUCTION_STEPS;
             let running =
                 factory["rate"].as_i64().unwrap() != 0 && !factory["suspended"].as_bool().unwrap();
             let mut queue = vec![categorized_queue_item(

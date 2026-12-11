@@ -18,7 +18,7 @@ pub(crate) mod state;
 pub(crate) use vera20k_app_input::app::match_runtime::{super_selection, watching};
 
 pub(crate) mod restore;
-pub(crate) mod stage_result;
+pub(crate) use vera20k_app_online::app::match_runtime::stage_result;
 
 #[cfg(feature = "telemetry-dashboard")]
 pub use vera20k_app_leaf::app::match_runtime::telemetry;

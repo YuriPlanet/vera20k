@@ -300,27 +300,47 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         .stop_buckets(wall_ms);
     let elapsed_seconds = elapsed_score_ticks / 60;
     // 0x0055D0C5: the router runs the mode's +0xA0 before GameExit.
-    let cooperative = crate::app::cooperative_round::applies(&state.match_state);
+    let cooperative = crate::app::cooperative_round::applies(
+        &state.match_state.session,
+        state.match_state.session_mode(),
+        &state.match_state.sim_runtime,
+    );
     if cooperative {
         let mut sounds = UiSounds::default();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
             state.frontend.chrome.screen(),
         );
-        crate::app::cooperative_round::mission_ended(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &mut state.frontend,
-            &state.maps,
-            &mut state.match_state,
+        let rules = crate::app::shell_rules::active_rules(
             rules_source,
             &state.shell_rules,
-            &state.strings,
-            &mut sounds,
-            &state.settings,
-            elapsed_score_ticks,
+            state.match_state.sim_runtime.rules(),
         );
+        if let Some(saved) = crate::app::cooperative_round::mission_ended(
+            &mut state.frontend.multiplayer_shell_runtime,
+            &state.maps,
+            &state.match_state.session,
+            &state.match_state.sim_runtime,
+            rules,
+            &state.strings,
+            elapsed_score_ticks,
+        ) {
+            let mut ctx = state.match_state.message_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::messages::post_cooperative_save_result(
+                &mut ctx,
+                &state.strings,
+                &mut sounds,
+                saved,
+            );
+        }
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
@@ -2300,6 +2320,10 @@ fn advance_one_simulation_frame(
             .effects_mut()
             .electric_bolts_mut()
             .capture_owner_sources(&state.match_state.sim_runtime);
+        state.match_state.match_presentation.capture_planning(
+            &state.match_state.sim_runtime,
+            state.match_state.input.planning().active(),
+        );
         let prep = state
             .match_state
             .match_presentation

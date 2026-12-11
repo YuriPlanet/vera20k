@@ -7,24 +7,22 @@
 
 use vera20k_gui::{NodeId, NodeSpec, Prop};
 
-use crate::app::App;
+use crate::app::frontend::online_owners::WolArtOwner;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint;
-use crate::app::frontend::state::FrontendState;
 use crate::app::types::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::render::bit_font::BitFont;
-use crate::render::main_menu_shell_chrome::WolPageArt;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::shell::page::{self, PageEvent};
+use crate::ui::shell::static_reveal::PresentedKind1Static;
 
 /// A WOL page's art loader: its background shape and palette (loaded only at
 /// 800 wide, [`shell_layout::art_key_screen_width`]) and its PCX images.
@@ -83,8 +81,8 @@ fn art_files(
 }
 
 /// Loads `dialog`'s art once (its loader above); whether it is loaded.
-pub(crate) fn open_art(
-    frontend: &mut FrontendState,
+pub fn open_art(
+    wol_art: &mut WolArtOwner,
     shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -93,10 +91,10 @@ pub(crate) fn open_art(
     // VERA: art a match kept from before `[VERA] WideMainMenu=` changed in
     // its Options loads again, with or without its blurred background.
     let wide = shell_layout.wide();
-    if art(&frontend.wol_art, dialog).is_some_and(|art| art.wide == wide) {
+    if art(wol_art, dialog).is_some_and(|art| art.wide == wide) {
         return true;
     }
-    free_art(&mut frontend.wol_art, dialog);
+    free_art(wol_art, dialog);
     let (Some((background, icons)), Some(assets)) = (art_files(dialog), process_assets.manager())
     else {
         return false;
@@ -111,31 +109,30 @@ pub(crate) fn open_art(
         wide,
     );
     let loaded = art.is_some();
-    frontend.wol_art.extend(art.map(|art| (dialog, art)));
+    if let Some(art) = art {
+        wol_art.insert(dialog, art);
+    }
     loaded
 }
 
 /// `dialog`'s loaded art.
-pub(crate) fn art(
-    wol_art: &[(DialogResourceId, WolPageArt)],
+pub fn art(
+    wol_art: &crate::app::frontend::online_owners::WolArtOwner,
     dialog: DialogResourceId,
 ) -> Option<&crate::render::main_menu_shell_chrome::WolPageArt> {
-    wol_art
-        .iter()
-        .find(|(id, _)| *id == dialog)
-        .map(|(_, art)| art)
+    wol_art.get(dialog)
 }
 
 /// Frees `dialog`'s art (its page's teardown).
-pub(crate) fn free_art(
-    wol_art: &mut Vec<(DialogResourceId, WolPageArt)>,
+pub fn free_art(
+    wol_art: &mut crate::app::frontend::online_owners::WolArtOwner,
     dialog: DialogResourceId,
 ) {
-    wol_art.retain(|(id, _)| *id != dialog);
+    wol_art.free(dialog);
 }
 
 /// `dialog`'s root while it takes the input: the screen's top dialog, or the top overlay over it.
-pub(crate) fn root(controller: &DialogController, dialog: DialogResourceId) -> Option<NodeId> {
+pub fn root(controller: &DialogController, dialog: DialogResourceId) -> Option<NodeId> {
     let takes = |top: Option<DialogResourceId>| top == Some(dialog);
     controller
         .root_in(dialog)
@@ -184,17 +181,17 @@ pub(super) fn scroll_edit(controller: &mut DialogController, font: &BitFont, nod
 }
 
 /// Control `id`'s text under `dialog`'s root ("" when it has none).
-pub(crate) fn text(controller: &DialogController, dialog: DialogResourceId, id: u16) -> String {
+pub fn text(controller: &DialogController, dialog: DialogResourceId, id: u16) -> String {
     controller.text(dialog, id)
 }
 
 /// Whether control `id` under `dialog`'s root is there and enabled.
-pub(crate) fn enabled(controller: &DialogController, dialog: DialogResourceId, id: u16) -> bool {
+pub fn enabled(controller: &DialogController, dialog: DialogResourceId, id: u16) -> bool {
     controller.control(dialog, id).is_some() && controller.flag(dialog, id, Prop::Enabled, true)
 }
 
 /// The edit holding the top dialog's keyboard focus, by control id.
-pub(crate) fn focused(controller: &DialogController) -> Option<u16> {
+pub fn focused(controller: &DialogController) -> Option<u16> {
     let gui = controller.gui();
     gui.id_of(gui.focus()?)
         .and_then(|id| u16::try_from(id).ok())
@@ -206,7 +203,7 @@ pub(super) fn focus(controller: &mut DialogController, dialog: DialogResourceId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Pointer {
+pub enum Pointer {
     Move,
     Down,
     Up,
@@ -216,15 +213,15 @@ pub(super) enum Pointer {
 /// sounds go in `sounds` (a list row's GenericClick is the page's to cue)
 /// and the rest returns.
 pub(super) fn pointer(
-    frontend: &mut FrontendState,
+    status_line: &mut PresentedKind1Static,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
-    match_state: &MatchState,
+    cursor_px: (i32, i32),
     sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
-    let events = pointer_quiet(dialogs, window, match_state, sounds, at);
-    frontend.chrome.status_line_mut().repaint();
+    let events = pointer_quiet(dialogs, window, cursor_px, sounds, at);
+    status_line.repaint();
     events
 }
 
@@ -233,11 +230,11 @@ pub(super) fn pointer(
 pub(super) fn pointer_quiet(
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
-    match_state: &MatchState,
+    cursor_px: (i32, i32),
     sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
-    let (x, y) = match_state.input.cursor_px();
+    let (x, y) = cursor_px;
     let controller = &mut *dialogs;
     match at {
         Pointer::Move => controller.on_pointer_move(x, y),
@@ -265,12 +262,12 @@ pub(super) fn poll(
 }
 
 /// The hovered control's status help on `dialog`, under a box too.
-pub(crate) fn status_key(controller: &DialogController, dialog: DialogResourceId) -> Option<&str> {
+pub fn status_key(controller: &DialogController, dialog: DialogResourceId) -> Option<&str> {
     page::hovered_key_in(controller.gui(), controller.root_in(dialog)?)
 }
 
 /// The widgets under `dialog`'s root through the generic painter.
-pub(crate) fn paint(
+pub fn paint(
     shell_art: &ShellArt,
     dialogs: &DialogController,
     ime: &ImeState,

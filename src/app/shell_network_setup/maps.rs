@@ -4,9 +4,10 @@
 
 use crate::app::PlatformState;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::maps::Maps;
-pub(crate) use crate::app::match_protocol::maps::{
+pub use crate::app::match_protocol::maps::{
     GeneratedMapManifest, checked_staging, generated_selection, host_generated_manifest,
     staging_digest, validate_room_map_name,
 };
@@ -17,12 +18,14 @@ use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::map::source::{
     LoadedMapIni, LoadedMapSource, LoadedTransferAsset, TransferContent, TransferResource,
 };
+use crate::ui::coop_score_shell::CoopScorePage;
+use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use anyhow::{Result, anyhow, ensure};
 
-pub(crate) fn local_transfer_source(
+pub fn local_transfer_source(
     game_config: Option<&GameConfig>,
-    frontend: &mut FrontendState,
+    protocol: &mut Option<NetworkSetupProtocol>,
     maps: &Maps,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -60,18 +63,22 @@ pub(crate) fn local_transfer_source(
     );
     if resource == TransferResource::Map {
         if let Some(loaded) = &loaded {
-            install_authored_preview(&mut frontend.network_setup_protocol, loaded)?;
+            install_authored_preview(protocol, loaded)?;
         }
     }
     Ok(loaded.map(|loaded| loaded.source))
 }
 
-pub(crate) fn accept_transfer_asset(
+pub fn accept_transfer_asset(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell_state: &mut SkirmishShellState,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    coop_score_page: Option<&mut CoopScorePage>,
+    protocol: &mut Option<NetworkSetupProtocol>,
     maps: &mut Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
@@ -100,7 +107,7 @@ pub(crate) fn accept_transfer_asset(
                 .source_sha256
                 .clone();
             super::accept_network_random_map_preview(
-                &mut frontend.network_setup_protocol,
+                protocol,
                 session,
                 &digest,
                 loaded.source,
@@ -155,7 +162,7 @@ pub(crate) fn accept_transfer_asset(
             let keep = (resource == TransferResource::Map && !expected.official)
                 .then(|| (file.to_owned(), expected.source_sha256.clone()));
             if resource == TransferResource::Map {
-                install_authored_preview(&mut frontend.network_setup_protocol, &loaded)?;
+                install_authored_preview(protocol, &loaded)?;
             }
             if let Some((file, digest)) = keep {
                 keep_for_choose_map(
@@ -163,7 +170,10 @@ pub(crate) fn accept_transfer_asset(
                     config,
                     renderer,
                     shell_art,
-                    frontend,
+                    chrome,
+                    skirmish_shell_state,
+                    multiplayer_shell_runtime,
+                    coop_score_page,
                     maps,
                     process_assets,
                     &file,
@@ -185,7 +195,10 @@ fn keep_for_choose_map(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell_state: &mut SkirmishShellState,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    coop_score_page: Option<&mut CoopScorePage>,
     maps: &mut Maps,
     process_assets: &ProcessAssets,
     host_file: &str,
@@ -207,10 +220,10 @@ fn keep_for_choose_map(
                 config,
                 renderer,
                 shell_art,
-                &frontend.chrome,
-                &mut frontend.skirmish_shell_state,
-                &mut frontend.multiplayer_shell_runtime,
-                frontend.scores.coop_score_page_mut(),
+                chrome,
+                skirmish_shell_state,
+                multiplayer_shell_runtime,
+                coop_score_page,
                 maps,
                 process_assets,
                 host_file,
@@ -227,7 +240,7 @@ fn keep_for_choose_map(
 /// preview, without adding a chooser record. Header metadata uses its existing
 /// reader; maps without a Header reuse the loading compositor's sole cell and
 /// playfield projection over the admitted MapFile.
-pub(crate) fn install_authored_preview(
+pub fn install_authored_preview(
     protocol: &mut Option<NetworkSetupProtocol>,
     loaded: &LoadedMapIni,
 ) -> Result<()> {
@@ -280,7 +293,7 @@ fn authored_preview_bounds(
     }))
 }
 
-pub(crate) fn republish_changed_map(
+pub fn republish_changed_map(
     effective: String,
     session: &mut MatchSession,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -303,7 +316,7 @@ pub(crate) fn republish_changed_map(
     Ok(true)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     #[test]

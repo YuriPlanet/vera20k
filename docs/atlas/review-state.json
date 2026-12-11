@@ -541,25 +541,25 @@
     },
     "en/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "d03d4fe4c9d8cb0a6e3adf72a402fcfda9abd80d9ae88b8be04993e067c664e8",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "038092eab8891a1d41e4c925085fa5bd045b5580273a9e44d543a60d7234b2b7",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "e297beb655b727d7704614c6eca23772fa325834a92ac6142dfe8704c596574e",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "b961ba604bb83e4b2ee06e7cfe02deb394882e5bcfdc35a6f9bdb6471abd3313",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-crate-improvements.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, HealBaseNoScatter, rule reads, playfield sampler and VERA tests checked",
-      "hash": "5c611ac4f50e551a19839631fe06d3e9d37a2edb780b947efc70d2da103ad381",
-      "updated": "2026-12-11T04:05:00Z",
+      "note": "AI re-review after the HealBaseNoScatter text edit: six crate keys, Phobos hook addresses, the HealBase packet and stock SCATTER tail, the playfield sampler and the VERA tests checked; review hashes refreshed to the current page text",
+      "hash": "47d33910e6ef5d3920c6d1d043c6c609971fbfd296e88051de4d7f5adab044ce",
+      "updated": "2026-12-11T16:16:00Z",
       "ai": true,
       "human": false
     },
@@ -685,25 +685,25 @@
     },
     "en/phobos-timer-blink-color.md": {
       "status": "ok",
-      "note": "AI review: runtime Phobos switch and timer colour test checked",
-      "hash": "da7bce331c635ed6ee4a5e102b6168eba3214fdaf8a4211adb2e6171147bbe16",
-      "updated": "2026-12-11T08:46:15Z",
+      "note": "AI review: runtime Phobos switch and Scenario/blackout blink extension checked",
+      "hash": "0a3812a9b1883d3041d4c1303ac0d058f24f82402cefabb00874b9e89daa7cb6",
+      "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-timer-blink-color.md": {
       "status": "ok",
-      "note": "AI review: runtime Phobos switch and timer colour test checked",
-      "hash": "8f0a6492d65bf2d9d23535257f254427cb310b0b0a8cbc38b1980c40266ddd0c",
-      "updated": "2026-12-11T08:46:15Z",
+      "note": "AI review: runtime Phobos switch and Scenario/blackout blink extension checked",
+      "hash": "790b2abdb66d3312f040032a9212325e676efcce82d88834e91ca003ebef3caf",
+      "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-timer-blink-color.md": {
       "status": "ok",
-      "note": "AI review: runtime Phobos switch and timer colour test checked",
-      "hash": "190b72cd7ee73eaa352fb35b8c158b45b782c4f4c3f28352d05470ed79e2c60c",
-      "updated": "2026-12-11T08:46:15Z",
+      "note": "AI review: runtime Phobos switch and Scenario/blackout blink extension checked",
+      "hash": "4826eb8e1e73ac3b9c523a788b7f991e87c20be67a57551690e5483c28352d90",
+      "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
     },
@@ -760,6 +760,30 @@
       "note": "AI review: the chain matches Phobos and the stored implementation, but that code is still behind cfg(feature = phobos), which is not a Cargo feature; marked the page not-ported and corrected the Ares patch target to SWTypeExt::IsAvailable",
       "hash": "c1a3117766aab3a989eeb1590c77a2259b71f39d7c851d5477f3a4b957951622",
       "updated": "2026-12-11T15:57:44Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-superweapon-sidebar.md": {
+      "status": "ok",
+      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates, the sw-sidebar test map and the VERA owners checked; front matter and support metadata added",
+      "hash": "eaa78d61772ef9d873d111dc6d1e8b0ac6c4bd2ee67f531b7566172ad3008c4c",
+      "updated": "2026-12-11T16:25:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-superweapon-sidebar.md": {
+      "status": "ok",
+      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates, the sw-sidebar test map and the VERA owners checked; front matter and support metadata added",
+      "hash": "d49440558b3c9b5fd9bffa9fd28b723530065532a755d4cdb4bbc63de5da0ab9",
+      "updated": "2026-12-11T16:25:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-superweapon-sidebar.md": {
+      "status": "ok",
+      "note": "AI review: Phobos sidebar geometry, membership and ordering, toggle persistence, Ares-absent key reads, keyboard gates, the sw-sidebar test map and the VERA owners checked; front matter and support metadata added",
+      "hash": "8f1fef30cf42727c56a5a1fc7f92e41fc794be33214aca5a0525be51bb2454c7",
+      "updated": "2026-12-11T16:25:00Z",
       "ai": true,
       "human": false
     },

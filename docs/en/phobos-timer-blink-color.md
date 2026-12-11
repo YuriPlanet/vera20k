@@ -1,8 +1,26 @@
+---
+layout: default
+title: "Optional Phobos timer blink colour"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos timer blink colour
 
 This Phobos feature is in every build and switches on from the game's data
 through the Phobos switch. It chooses the colour a superweapon timer blinks in
 once its countdown has finished.
+
+VERA also applies the configured colour to the Scenario and blackout
+countdowns when that colour differs from the native third entry. gamemd gives
+those two lines no blink state, and Phobos's
+`PrintTimerOnTactical_BlinkColor` hook only replaces the colour of a blink that
+already exists, so stock data and Phobos leave them static. This extension is
+VERA's; with stock data, `none`, the native third entry or the Phobos switch
+off, both lines stay static exactly as gamemd draws them.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini
@@ -36,14 +54,12 @@ entry keeps the earlier choice.
   scheme index those passes leave.
 - `app/presentation/super_timers.rs`: `blink_rgb` prints entry `R / 2` instead
   of the native `BLINK_SCHEME` (`PrintTimerOnTactical_BlinkColor`, `0x6D4CD9`)
-  when `RuleSet::phobos()` says Phobos plays.
+  when `RuleSet::phobos()` says Phobos plays. `TimerBlinkKey` gives the
+  Scenario and each blackout line their own blink, and `step_countdown`
+  starts it on their first `00:00` draw.
 
 ## Residuals
 
-- Only the superweapon timer lines step a blink in VERA20K, so the scenario
-  timer and the blackout lines never take this colour. Phobos describes the
-  key as covering "superweapon, mission etc" timers, but the unhardcoded hook
-  replaces the colour where the game already blinks.
 - `none` stores scheme -1, which Phobos then reads as `ColorScheme::Array[-1]`,
   memory before the array. VERA20K prints the native third entry instead, as
   it does for an entry past the 256th.

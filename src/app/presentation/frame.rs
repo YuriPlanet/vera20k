@@ -49,6 +49,9 @@ pub(crate) struct Capture<'a> {
     /// Whether the match has status templates, which read the amounts
     /// ([`StatusFacts`]).
     pub(crate) status_amounts: bool,
+    /// Whether Planning Mode is active, so [`SceneFrame`] captures the local
+    /// player's planning draw graph (`render::planning_lines`).
+    pub(crate) capture_planning: bool,
     /// Where buildings on high terrain are placed
     /// ([`PresentationFrame::high_terrain_lift`]).
     pub(crate) high_terrain: HighTerrainLift,
@@ -1562,6 +1565,7 @@ impl PresentationFrame {
             status_rows,
             &LocalLooks::new(),
             false,
+            true,
             HighTerrainLift::Native,
         )
     }
@@ -1576,6 +1580,7 @@ impl PresentationFrame {
         status_rows: bool,
         local_looks: &LocalLooks,
         status_amounts: bool,
+        capture_planning: bool,
         high_terrain: HighTerrainLift,
     ) -> Self {
         let sim = &runtime.simulation;
@@ -1591,6 +1596,7 @@ impl PresentationFrame {
             status_rows,
             local_looks,
             status_amounts,
+            capture_planning,
             high_terrain,
             cells: sim
                 .resolved_terrain()

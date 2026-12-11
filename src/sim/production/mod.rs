@@ -27,15 +27,17 @@ pub(crate) use production_repair::{AiSellRepair, RepairByte};
 mod production_sell;
 pub(crate) mod production_spawn;
 mod production_tech;
-mod production_types;
+// The production vocabulary the client's interface reads, compiled in
+// `vera20k-sim-base` so the interface does not depend on this crate.
+use vera20k_sim_base::sim::production_types;
 mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.
 pub use self::factory::ALL_FACTORY_KINDS;
 pub(crate) use self::factory::AbandonedObject;
 pub use self::factory::{
-    CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PRODUCTION_STEPS,
-    PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
+    CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PendingObject,
+    ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
     category_for_object, time_to_build, type_base_build_time, type_build_time,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -53,8 +55,8 @@ pub(crate) use self::factory_lifecycle::{
 pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub use self::per_factory::{
-    Demand, PlayerFactorySlotView, cancel_demand, factories_able_to_take, next_taker,
-    player_factory_slots_for_owner, queue_demand,
+    Demand, cancel_demand, factories_able_to_take, next_taker, player_factory_slots_for_owner,
+    queue_demand,
 };
 pub(crate) use self::per_factory::{
     deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,
@@ -100,7 +102,7 @@ pub use self::production_sell::sell_back;
 pub(crate) use self::production_sell::leave_sell_back;
 pub(crate) use self::production_spawn::is_weapons_factory;
 pub use self::production_tech::{
-    CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,
+    all_build_options_for_owner, build_options_for_types, cameo_draw_state,
     construction_options_for_owner, initial_construction_options,
 };
 pub use self::production_tech::{

@@ -99,168 +99,15 @@ pub(super) fn build(
                 .is_some_and(|actor| actor.selection.is_selected())
         }
     };
-    let segment_color = |segment: &PlanningDrawSegment| color(segment.owner, segment.bright);
-    let marker_colors: Vec<_> = graph
-        .nodes
-        .iter()
-        .map(|node| {
-            //635830 compares packed incoming colors against the dark base.
-            let dark = color(node.marker_owner, false);
-            if node
-                .incoming
-                .iter()
-                .any(|line| RGB565.pack_rgb8(segment_color(line)) == RGB565.pack_rgb8(dark))
-            {
-                dark
-            } else {
-                color(node.marker_owner, node.marker_bright)
-            }
-        })
-        .collect();
-    // Tactical6D46EA calls63B0A0 before63B150: every solid outer
-    // stroke/marker is drawn before any colored inner stroke. In particular
-    // crossing paths must not paint a later outline over an earlier interior.
-    //63D0F0 and63B5D6 choose white for selected/highlighted members, black
-    // otherwise (native RGB initializers4E8160 and4E8120).
-    let outer_color = |white| if white { [255; 3] } else { [0; 3] };
-    for node in &graph.nodes {
-        let outer = outer_color(node.members.first().is_some_and(|&id| badge_white(id)));
-        for line in node.incoming.iter().chain(node.loop_segment.iter()) {
-            let from = project(line.source, view);
-            let to = project(line.target, view);
-            emit_solid_segment(&mut out, from, to, outer, 4, view);
-            emit_badge_outer(&mut out, node.badge, [from, to], outer, view);
-        }
-        emit_marker_outer(&mut out, project(node.coord, view), 8, outer, view);
-    }
-    for actor in &graph.actors {
-        let outer = outer_color(badge_white(actor.actor_id));
-        if let Some(coord) = actor.marker_only {
-            emit_marker_outer(&mut out, project(coord, view), 6, outer, view);
-            continue;
-        }
-        for (line, badge, width) in [
-            (actor.current_leg.as_ref(), actor.current_badge, 3),
-            (actor.mega_leg.as_ref(), actor.mega_badge, 3),
-            (
-                actor.connection.as_ref(),
-                actor.badge,
-                if actor.current_leg.is_some() { 3 } else { 4 },
-            ),
-        ] {
-            let Some(line) = line else { continue };
-            let from = project(line.source, view);
-            let to = project(line.target, view);
-            emit_marker_outer(&mut out, from, 6, outer, view);
-            emit_solid_segment(&mut out, from, to, outer, width, view);
-            emit_marker_outer(&mut out, to, 6, outer, view);
-            emit_badge_outer(&mut out, badge, [from, to], outer, view);
-        }
-    }
-    //63CAE0: each incoming line and its badge, loop closure and badge, marker.
-    for (node, &marker) in graph.nodes.iter().zip(&marker_colors) {
-        let white = node
-            .members
-            .first()
-            .is_some_and(|&actor| badge_white(actor));
-        //63CE0E gives the closing patrol leg the same badge and patterned
-        // interior as63CCF9's incoming legs. Keep their lowering together.
-        for line in node.incoming.iter().chain(node.loop_segment.iter()) {
-            let from = project(line.source, view);
-            let to = project(line.target, view);
-            let rgb = segment_color(line);
-            emit_segment(&mut out, from, to, rgb, phase, 2, view);
-            emit_badge(
-                &mut out,
-                &match_state.match_presentation,
-                node.badge,
-                [from, to],
-                rgb,
-                if white { [255; 3] } else { [0; 3] },
-                view,
-            );
-        }
-        emit_marker(&mut out, project(node.coord, view), 6, marker, view);
-    }
-    //63B150 refills markers after every node's incoming/loop strokes.
-    for (node, &marker) in graph.nodes.iter().zip(&marker_colors) {
-        emit_marker(&mut out, project(node.coord, view), 6, marker, view);
-    }
-    //63BE60 then walks allied actors in construction order.
-    for actor in &graph.actors {
-        //63BFC6..63C005 stores the selected/highlighted black-or-white color
-        //at ESP+14. All three badge callers reuse it:63C1A8,63C528 and
-        //63C675 (ESP+1C after two pushes), including the entry connection.
-        let interior = outer_color(badge_white(actor.actor_id));
-        if let Some(coord) = actor.marker_only {
-            emit_marker(
-                &mut out,
-                project(coord, view),
-                4,
-                color(actor.owner, false),
-                view,
-            );
-            continue;
-        }
-        if let Some(line) = &actor.current_leg {
-            let from = project(line.source, view);
-            let to = project(line.target, view);
-            let rgb = segment_color(line);
-            emit_marker(&mut out, from, 4, rgb, view);
-            emit_segment(&mut out, from, to, rgb, phase, 1, view);
-            emit_badge(
-                &mut out,
-                &match_state.match_presentation,
-                actor.current_badge,
-                [from, to],
-                rgb,
-                interior,
-                view,
-            );
-            emit_marker(&mut out, to, 4, rgb, view);
-        }
-        if let Some(line) = &actor.mega_leg {
-            let from = project(line.source, view);
-            let to = project(line.target, view);
-            let rgb = segment_color(line);
-            emit_segment(&mut out, from, to, rgb, phase, 1, view);
-            emit_badge(
-                &mut out,
-                &match_state.match_presentation,
-                actor.mega_badge,
-                [from, to],
-                rgb,
-                interior,
-                view,
-            );
-            emit_marker(&mut out, to, 4, rgb, view);
-        }
-        let Some(line) = &actor.connection else {
-            continue;
-        };
-        let from = project(line.source, view);
-        let to = project(line.target, view);
-        let rgb = segment_color(line);
-        emit_marker(&mut out, from, 4, rgb, view);
-        emit_segment(
-            &mut out,
-            from,
-            to,
-            rgb,
-            phase,
-            if actor.current_leg.is_some() { 1 } else { 2 },
-            view,
-        );
-        emit_badge(
-            &mut out,
-            &match_state.match_presentation,
-            actor.badge,
-            [from, to],
-            rgb,
-            interior,
-            view,
-        );
-    }
+    emit_graph_strokes(
+        &mut out,
+        graph,
+        badge_white,
+        color,
+        Some(&match_state.match_presentation),
+        phase,
+        view,
+    );
     // Map6D491A calls63B2F0 after the ordinary selected action lines.
     // AC4CCC hover is16x16 (GetSurfacePoint634400, CenteredSquare634510's 8
     // grown by4 inline); retained AC4BF0 uses the node's8x8 rect
@@ -288,6 +135,169 @@ pub(super) fn build(
         }
     }
     (out, highlights)
+}
+
+fn emit_graph_strokes(
+    out: &mut Vec<SurfaceStroke>,
+    graph: &crate::sim::world::PlanningDrawGraph,
+    badge_white: impl Fn(u64) -> bool,
+    color: impl Fn(InternedId, bool) -> [u8; 3],
+    presentation: Option<&MatchPresentationState>,
+    phase: i32,
+    view: TacticalViewport,
+) {
+    let segment_color = |segment: &PlanningDrawSegment| color(segment.owner, segment.bright);
+    let marker_colors: Vec<_> = graph
+        .nodes
+        .iter()
+        .map(|node| {
+            // Compare packed incoming colors against the dark base color.
+            let dark = color(node.marker_owner, false);
+            if node
+                .incoming
+                .iter()
+                .any(|line| RGB565.pack_rgb8(segment_color(line)) == RGB565.pack_rgb8(dark))
+            {
+                dark
+            } else {
+                color(node.marker_owner, node.marker_bright)
+            }
+        })
+        .collect();
+    // Draw every solid outer stroke and marker before any colored inner
+    // stroke so crossing paths never paint an outline over an interior.
+    // Selected or highlighted members use white outlines; others use black.
+    let outer_color = |white| if white { [255; 3] } else { [0; 3] };
+    for node in &graph.nodes {
+        let outer = outer_color(node.members.first().is_some_and(|&id| badge_white(id)));
+        for line in node.incoming.iter().chain(node.loop_segment.iter()) {
+            let from = project(line.source, view);
+            let to = project(line.target, view);
+            emit_solid_segment(out, from, to, outer, 4, view);
+            emit_badge_outer(out, node.badge, [from, to], outer, view);
+        }
+        emit_marker_outer(out, project(node.coord, view), 8, outer, view);
+    }
+    for actor in &graph.actors {
+        let outer = outer_color(badge_white(actor.actor_id));
+        if let Some(coord) = actor.marker_only {
+            emit_marker_outer(out, project(coord, view), 6, outer, view);
+            continue;
+        }
+        for (line, badge, width) in [
+            (actor.current_leg.as_ref(), actor.current_badge, 3),
+            (actor.mega_leg.as_ref(), actor.mega_badge, 3),
+            (
+                actor.connection.as_ref(),
+                actor.badge,
+                if actor.current_leg.is_some() { 3 } else { 4 },
+            ),
+        ] {
+            let Some(line) = line else { continue };
+            let from = project(line.source, view);
+            let to = project(line.target, view);
+            emit_marker_outer(out, from, 6, outer, view);
+            emit_solid_segment(out, from, to, outer, width, view);
+            emit_marker_outer(out, to, 6, outer, view);
+            emit_badge_outer(out, badge, [from, to], outer, view);
+        }
+    }
+    for (node, &marker) in graph.nodes.iter().zip(&marker_colors) {
+        let white = node
+            .members
+            .first()
+            .is_some_and(|&actor| badge_white(actor));
+        for line in node.incoming.iter().chain(node.loop_segment.iter()) {
+            let from = project(line.source, view);
+            let to = project(line.target, view);
+            let rgb = segment_color(line);
+            emit_segment(out, from, to, rgb, phase, 2, view);
+            emit_badge(
+                out,
+                presentation,
+                node.badge,
+                [from, to],
+                rgb,
+                if white { [255; 3] } else { [0; 3] },
+                view,
+            );
+        }
+        emit_marker(out, project(node.coord, view), 6, marker, view);
+    }
+    for (node, &marker) in graph.nodes.iter().zip(&marker_colors) {
+        emit_marker(out, project(node.coord, view), 6, marker, view);
+    }
+    for actor in &graph.actors {
+        let interior = outer_color(badge_white(actor.actor_id));
+        if let Some(coord) = actor.marker_only {
+            emit_marker(
+                out,
+                project(coord, view),
+                4,
+                color(actor.owner, false),
+                view,
+            );
+            continue;
+        }
+        if let Some(line) = &actor.current_leg {
+            let from = project(line.source, view);
+            let to = project(line.target, view);
+            let rgb = segment_color(line);
+            emit_marker(out, from, 4, rgb, view);
+            emit_segment(out, from, to, rgb, phase, 1, view);
+            emit_badge(
+                out,
+                presentation,
+                actor.current_badge,
+                [from, to],
+                rgb,
+                interior,
+                view,
+            );
+            emit_marker(out, to, 4, rgb, view);
+        }
+        if let Some(line) = &actor.mega_leg {
+            let from = project(line.source, view);
+            let to = project(line.target, view);
+            let rgb = segment_color(line);
+            emit_segment(out, from, to, rgb, phase, 1, view);
+            emit_badge(
+                out,
+                presentation,
+                actor.mega_badge,
+                [from, to],
+                rgb,
+                interior,
+                view,
+            );
+            emit_marker(out, to, 4, rgb, view);
+        }
+        let Some(line) = &actor.connection else {
+            continue;
+        };
+        let from = project(line.source, view);
+        let to = project(line.target, view);
+        let rgb = segment_color(line);
+        emit_marker(out, from, 4, rgb, view);
+        emit_segment(
+            out,
+            from,
+            to,
+            rgb,
+            phase,
+            if actor.current_leg.is_some() { 1 } else { 2 },
+            view,
+        );
+        emit_badge(
+            out,
+            presentation,
+            actor.badge,
+            [from, to],
+            rgb,
+            interior,
+            view,
+        );
+    }
 }
 
 /// The patterned strokes' phase: 63D8B8 negates the presentation wall clock.
@@ -396,7 +406,7 @@ fn emit_badge_outer(
 
 fn emit_badge(
     out: &mut Vec<SurfaceStroke>,
-    presentation: &MatchPresentationState,
+    presentation: Option<&MatchPresentationState>,
     kind: Option<PlanningBadgeKind>,
     [from, to]: [[i32; 2]; 2],
     rgb: [u8; 3],
@@ -427,7 +437,7 @@ fn emit_badge(
         PlanningBadgeKind::AttackMove => 434,
     };
     let Some(badge) = presentation
-        .atlases().software_cursor()
+        .and_then(|presentation| presentation.atlases().software_cursor())
         .and_then(|cursor| cursor.planning_badge(frame))
     else {
         return;
@@ -578,5 +588,104 @@ mod tests {
                 "{from:?}->{to:?} width={width} ms={ms}: {differences:?}"
             );
         }
+    }
+
+    #[test]
+    fn selected_moving_unit_without_planned_nodes_emits_white_outlined_destination_line() {
+        use crate::app::presentation::frame::PresentationFrame;
+        use crate::sim::{
+            components::NavTargetRef,
+            game_entity::GameEntity,
+            house_state::HouseState,
+            mission::{MissionId, MissionType},
+        };
+
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let start = DriveCoord::cell(10, 10, 0);
+        let dest = DriveCoord::cell(14, 10, 0);
+        let mut actor = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+        actor.set_owner_for_test(owner);
+        actor.set_type_ref_for_test(sim.intern("MTNK"));
+        actor.lifecycle.set_in_limbo_for_test(false);
+        actor.position.put_location(start);
+        actor
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        actor
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(14, 10)));
+        actor.seldom.selection.set_selected_for_test(true);
+        sim.entities_mut_for_test().insert(actor);
+
+        let frame = PresentationFrame::of_test(&sim, RuleSet::empty_for_test());
+        let graph = &frame
+            .scene
+            .planning
+            .as_ref()
+            .expect("planning graph captured for local house")
+            .graph;
+        assert!(graph.nodes.is_empty());
+        assert_eq!(graph.actors.len(), 1);
+
+        let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(start.x, start.y, start.z);
+        let view = TacticalViewport {
+            camera: [sx as i32 - 40, sy as i32 - 40],
+            clip: [0, 0, 240, 180],
+        };
+        let house_dark = [32, 96, 192];
+        let white_word = RGB565.pack_rgb8([255; 3]);
+        let dark_word = RGB565.pack_rgb8(house_dark);
+        let mut strokes = Vec::new();
+        emit_graph_strokes(
+            &mut strokes,
+            graph,
+            |id| frame.object(id).is_some_and(|obj| obj.selection.is_selected()),
+            |_, _| house_dark,
+            None,
+            0,
+            view,
+        );
+        assert!(
+            strokes.iter().any(|stroke| stroke.word() == white_word),
+            "selected unit's current destination leg must have a white outline"
+        );
+        assert!(
+            strokes.iter().any(|stroke| stroke.word() == dark_word),
+            "selected unit's current destination leg must have a colored dashed interior"
+        );
+        let from_px = project(start, view);
+        let to_px = project(dest, view);
+        let from_world = [from_px[0] + view.camera[0], from_px[1] + view.camera[1]];
+        let to_world = [to_px[0] + view.camera[0], to_px[1] + view.camera[1]];
+        let mut hits_start = false;
+        let mut hits_dest = false;
+        for stroke in &strokes {
+            if stroke.word() != dark_word {
+                continue;
+            }
+            stroke.for_each_rect(|[x, y, w, h]| {
+                if from_world[0] >= x
+                    && from_world[0] < x + w
+                    && from_world[1] >= y
+                    && from_world[1] < y + h
+                {
+                    hits_start = true;
+                }
+                if to_world[0] >= x
+                    && to_world[0] < x + w
+                    && to_world[1] >= y
+                    && to_world[1] < y + h
+                {
+                    hits_dest = true;
+                }
+            });
+        }
+        assert!(hits_start, "destination leg must cover the unit marker");
+        assert!(hits_dest, "destination leg must cover the destination marker");
     }
 }

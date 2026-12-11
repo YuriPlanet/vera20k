@@ -22,8 +22,11 @@ pub mod repository;
 pub(super) mod retired_driver;
 mod saved_ids;
 pub use saved_ids::SavedIdError;
-#[path = "snapshot/saved_local_view.rs"]
-pub mod saved_local_view;
+// The local view's saved records and the sidebar's cameo identity, compiled in
+// `vera20k-sim-base` so the client's interface reads them without depending on
+// this crate.
+pub use vera20k_sim_base::sim::saved_local_view;
+pub use vera20k_sim_base::sim::saved_local_view::SavedCameoId;
 #[path = "snapshot/scenario_resources.rs"]
 pub mod scenario_resources;
 mod simulation_restore;
@@ -116,14 +119,6 @@ pub fn traced_snapshot_layout() -> u32 {
 
 const SNAPSHOT_PRODUCT_MAGIC: [u8; 8] = *b"VERA20K\0";
 const SNAPSHOT_ENVELOPE_VERSION: u32 = 2;
-
-/// Neutral type identity shared by the retained sidebar and its save envelope.
-/// The kind matters: a SuperWeapon and an object never share a cameo entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SavedCameoId {
-    Object(InternedId),
-    SuperWeapon(InternedId),
-}
 
 /// Identity/order survive save/load; comparison keys are projections of
 /// the restored simulation, canonical rules and current process string table.

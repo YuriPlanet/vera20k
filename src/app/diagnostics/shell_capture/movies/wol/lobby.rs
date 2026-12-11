@@ -8,29 +8,12 @@ impl WolCapture {
     /// The host's Lobby and Back to Room (docs/en/lobby-protocol.md "Visiting
     /// the lobby"); this plays the lobby's answers and the room's events.
     pub(super) fn lobby_visit(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        crate::app::shell_lan::append_chat(
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
+        { let session_mode = state.match_state.session_mode(); let mut targets = state.frontend.chat_targets(); crate::app::shell_lan::append_chat(&state.renderer, &mut targets, &mut state.dialogs, &state.shell_layout, &state.match_state.session, session_mode,
             crate::ui::lan_shell::LanChatLine {
                 text: "before the lobby".encode_utf16().collect(),
                 color: u32::MAX,
             },
-        );
+        ); }
         let room = crate::app::shell_wol::lobby::current_channel(state.frontend.wol.as_ref())
             .context("the room's channel")?;
         let names = |state: &AppState| -> Vec<String> {
@@ -386,29 +369,12 @@ impl WolCapture {
                 // VERA's lobby gives the room to the player in it longest when
                 // its host leaves: `host_changed`, then the old host's
                 // `member_left`. This guest's game hosts it on, chat and all.
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
-                crate::app::shell_lan::append_chat(
-                    &state.renderer,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
+                { let session_mode = state.match_state.session_mode(); let mut targets = state.frontend.chat_targets(); crate::app::shell_lan::append_chat(&state.renderer, &mut targets, &mut state.dialogs, &state.shell_layout, &state.match_state.session, session_mode,
                     crate::ui::lan_shell::LanChatLine {
                         text: "before the host left".encode_utf16().collect(),
                         color: u32::MAX,
                     },
-                );
+                ); }
                 setup_requests(&mut state.frontend.network_setup_protocol);
                 service_event(
                     state,
@@ -506,7 +472,7 @@ impl WolCapture {
             _ => {}
         }
         MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
-        crate::app::input::multiplayer_setup::cursor_moved(state);
+        crate::app::online_driver::setup::cursor_moved(state);
         self.settle();
         Ok(())
     }
@@ -610,7 +576,7 @@ impl WolCapture {
         let opened = setup_requests(&mut state.frontend.network_setup_protocol);
         self.route.push(json!({"frame": frame,
             "c2_open_requests": opened.iter().map(|r| format!("{r:?}")).collect::<Vec<_>>()}));
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::ParticipantJoined(crate::skirmish_launch::SkirmishHumanSlot {
                 raw_slot_index: Some(1),
@@ -633,7 +599,7 @@ impl WolCapture {
                 ],
             "the host join sink's requests: {requests:?}"
         );
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::MapStatus {
                 index: 1,
@@ -659,24 +625,18 @@ impl WolCapture {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let layout = crate::app::input::multiplayer_setup::layout(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        let layout = crate::app::input::multiplayer_setup::layout(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
         );
         setup_click(state, layout.chat);
-        crate::app::input::multiplayer_setup::key_press(
+        crate::app::online_driver::setup::key_press(
             state,
             None,
             Some(&format!("{page} {PEER} ready?")),
         );
-        crate::app::input::multiplayer_setup::key_press(
+        crate::app::online_driver::setup::key_press(
             state,
             Some(winit::keyboard::KeyCode::Enter),
             None,
@@ -697,7 +657,7 @@ impl WolCapture {
             )?,
             "the page echo did not show"
         );
-        crate::app::input::multiplayer_setup::key_press(state, None, Some("waves"));
+        crate::app::online_driver::setup::key_press(state, None, Some("waves"));
         setup_click(state, layout.emote.context("C2 emote")?);
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
         ensure!(
@@ -710,19 +670,14 @@ impl WolCapture {
                     &format!("{NICKNAME} waves")
                 )?
                 && state.frontend.multiplayer_setup.is_some()
-                && crate::app::input::multiplayer_setup::chat_text(
-                    &state.frontend,
-                    &state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state
-                )
+                && crate::app::input::multiplayer_setup::chat_text(crate::app::shell_network_setup::dialog(state.frontend.wol.as_ref(), &state.shell_layout, &state.match_state.session, state.match_state.session_mode()), &state.dialogs)
                 .is_empty(),
             "the emote was not sent or echoed: {requests:?}"
         );
         // C2 in the stack passes the language gate: with both display
         // filters off, the guest's line still shows.
-        state.frontend.wol_preferences.display_latin = 0;
-        state.frontend.wol_preferences.display_asian = 0;
+        state.frontend.wol_preferences.set_display_latin(0);
+        state.frontend.wol_preferences.set_display_asian(0);
         service_event(
             state,
             WolServiceEvent::Message {
@@ -756,7 +711,7 @@ impl WolCapture {
             index: 1,
             accepted: true,
         };
-        setup::service_event(state, ready())?;
+        crate::app::online_driver::setup::service_event(state, ready())?;
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),
@@ -765,13 +720,7 @@ impl WolCapture {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let layout = crate::app::input::multiplayer_setup::layout(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
+        let layout = crate::app::input::multiplayer_setup::layout(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
             rules,
             &state.process_assets,
             &state.strings,
@@ -791,7 +740,7 @@ impl WolCapture {
                 "a C2 option edit kept the guest's acceptance"
             );
             setup_requests(&mut state.frontend.network_setup_protocol);
-            setup::service_event(state, ready())?;
+            crate::app::online_driver::setup::service_event(state, ready())?;
         }
         setup_button(state, setup_ui::START)?;
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
@@ -835,7 +784,7 @@ impl WolCapture {
         pings[1] = 120;
         // A server list naming someone else rejects the start; Start again
         // requests it anew.
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::GameStarted {
                 users: vec![user(NICKNAME, 1), user("Bravo", 0)],
@@ -856,7 +805,7 @@ impl WolCapture {
             "Start after a rejected OnGameStart did not request again"
         );
         // 0x7A7C80 compares lowercased names.
-        setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             NetworkSetupEvent::GameStarted {
                 users: vec![
@@ -883,8 +832,8 @@ impl WolCapture {
         self.event(frame, "C2 Start, then controlled OnGameStart: 0x130");
         // 0x7A7E03 holds [0xB77E28] = 2: a guest's A0 and K0 are dropped
         // under 0x130 (0x5E3E73).
-        setup::player_ready(state, PEER, 0)?;
-        setup::map_status(state, PEER, 0)?;
+        crate::app::online_driver::setup::wol_player_ready(state, PEER, 0)?;
+        crate::app::online_driver::setup::wol_map_status(state, PEER, 0)?;
         let session = &state.match_state.session;
         ensure!(
             session.network_player_ready(1)
@@ -892,15 +841,10 @@ impl WolCapture {
                 && setup_requests(&mut state.frontend.network_setup_protocol).is_empty(),
             "a guest packet changed the setup under 0x130"
         );
-        setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
-        setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
         // A click holds node 0's box and clears a peer's (0x7932D7).
-        let layout = setup::verify_layout(
-            &state.renderer.gpu,
-            &state.frontend,
-            &state.shell_layout,
-            &state.match_state,
-        );
+        let layout = setup::verify_layout(&state.renderer.gpu, state.frontend.wol.as_ref(), state.frontend.network_setup_protocol.as_ref(), &state.shell_layout, &state.match_state.session, state.match_state.session_mode());
         for node in [0, 1] {
             setup_click(
                 state,
@@ -921,11 +865,11 @@ impl WolCapture {
                 &state.renderer.gpu,
                 &mut state.match_state.input,
             );
-            crate::app::input::multiplayer_setup::cursor_moved(state);
+            crate::app::online_driver::setup::cursor_moved(state);
             self.settle();
             return Ok(());
         }
-        setup::service_event(state, NetworkSetupEvent::Negotiated { result: 0 })?;
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::Negotiated { result: 0 })?;
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
         ensure!(
             requests == [NetworkSetupRequest::Leave]
@@ -969,7 +913,7 @@ impl WolCapture {
             apply.len() == 2 * passes
                 && apply
                     .chunks(2)
-                    .all(|pair| pair == Self::applied(&state.frontend.wol_preferences))
+                    .all(|pair| pair == Self::applied(state.frontend.wol_preferences.as_ref()))
                 && *squad == WolServiceRequest::SquadInfo { id: 0 }
                 && *buddies == WolServiceRequest::ListBuddies
                 && *game_list
@@ -1120,7 +1064,7 @@ impl WolCapture {
         if self.target.options() {
             self.options_before = Some((
                 read_settings(state.config.game_config())?,
-                state.frontend.wol_preferences,
+                state.frontend.wol_preferences.get(),
             ));
             lobby_button(state, &layout, lobby_ui::OPTIONS)?;
             ensure!(
@@ -1144,7 +1088,7 @@ impl WolCapture {
                     .context("ping sort")?;
                 welcome_click(state, rect);
                 ensure!(
-                    state.frontend.wol_lobby_globals.game_sort != 0
+                    state.frontend.wol_lobby_globals.game_sort() != 0
                         && Self::lobby(&state.frontend.wol)?.ui.game_rows[0].name == "Alpha's_game",
                     "the ping sort did not re-sort"
                 );
@@ -1259,7 +1203,7 @@ impl WolCapture {
                 };
                 // DisplayAsian off: non-Latin-1 text shows only from an
                 // operator.
-                state.frontend.wol_preferences.display_asian = 0;
+                state.frontend.wol_preferences.set_display_asian(0);
                 say(state, "Echo", "WW", "\u{4f60}\u{597d}");
                 say(state, "Hotel", "", "\u{4f60}\u{597d}");
                 say(state, "Foxtrot", "", "caf\u{e9}");
@@ -1274,7 +1218,7 @@ impl WolCapture {
                 let clan = state.strings.label("TXT_CLAN_FILTER", "TXT_CLAN_FILTER");
                 Self::type_line(state, &clan);
                 ensure!(
-                    state.frontend.wol_preferences.display_clan,
+                    state.frontend.wol_preferences.get().display_clan,
                     "/clan did not turn DisplayClan on"
                 );
                 say(state, "Echo", "WW", "clan one");
@@ -1395,7 +1339,11 @@ impl WolCapture {
                     state.strings.label("WOL:Locale02", "WOL:Locale02")
                 );
                 let help = crate::app::shell_wol::lobby::status_help(
-                    &state.frontend,
+                    state.frontend.wol.as_ref(),
+                    &state.frontend.wol_lobby_globals,
+                    &state.frontend.wol_buddies,
+                    &state.frontend.wol_account,
+                    &state.frontend.multiplayer_shell_runtime,
                     &state.maps,
                     &state.match_state.input,
                     &state.strings,
@@ -1471,7 +1419,7 @@ impl WolCapture {
                     .context("rank sort")?;
                 welcome_click(state, rect);
                 ensure!(
-                    state.frontend.wol_lobby_globals.player_sort == 2,
+                    state.frontend.wol_lobby_globals.player_sort() == 2,
                     "the rank sort was not chosen"
                 );
                 service_event(
@@ -1531,7 +1479,11 @@ impl WolCapture {
                     );
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
+                        state.frontend.wol.as_ref(),
+                        &state.frontend.wol_lobby_globals,
+                        &state.frontend.wol_buddies,
+                        &state.frontend.wol_account,
+                        &state.frontend.multiplayer_shell_runtime,
                         &state.maps,
                         &state.match_state.input,
                         &state.strings,
@@ -1618,7 +1570,7 @@ impl WolCapture {
                             .any(|row| row.name == "Foxtrot"),
                     "another user's kick or the ban did not show"
                 );
-                let number = state.frontend.wol_lobby_globals.lobby_number;
+                let number = state.frontend.wol_lobby_globals.lobby_number();
                 service_event(
                     state,
                     WolServiceEvent::Kicked {
@@ -1649,7 +1601,7 @@ impl WolCapture {
                 ensure!(
                     Self::chat_has(&state.frontend.wol, &left)?
                         && Self::lobby(&state.frontend.wol)?.ui.player_rows.is_empty()
-                        && state.frontend.wol_lobby_globals.lobby_number == number + 1
+                        && state.frontend.wol_lobby_globals.lobby_number() == number + 1
                         && !crate::app::shell_wol::lobby::in_channel(state.frontend.wol.as_ref()),
                     "the kick's box did not leave the channel"
                 );

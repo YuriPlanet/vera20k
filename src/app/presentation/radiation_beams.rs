@@ -103,6 +103,13 @@ impl RadiationBeams {
         let total = eruptions.clone().count() as i32;
         let active = eruptions.filter(|beam| beam.active).count() as i32;
         let cull = (active > 0).then(|| eruption_cull_percent(frame_rate, 30, total, active));
+        // `viewport.camera` is the battlefield top-left corner, so beam
+        // projection is client-relative; clip against `[0, 0, w, h]` here and
+        // let the shared line rasterizer apply the docked frame offset once.
+        let client_viewport = SurfaceLineViewport {
+            clip: [0, 0, viewport.clip[2], viewport.clip[3]],
+            ..viewport
+        };
         for beam in self.live.iter_mut().rev() {
             let geometry = *beam
                 .geometry
@@ -112,7 +119,7 @@ impl RadiationBeams {
             if !beam.birth.eruption {
                 beam.spacing = spacing;
                 if visible(&beam.birth) {
-                    geometry.lines(beam.birth, beam.progress, spacing, viewport, &mut push);
+                    geometry.lines(beam.birth, beam.progress, spacing, client_viewport, &mut push);
                 }
             } else {
                 //6592D6..659301: one Main draw per active kind2 beam.
@@ -124,7 +131,7 @@ impl RadiationBeams {
                         beam.birth,
                         beam.progress,
                         beam.spacing,
-                        viewport,
+                        client_viewport,
                         &mut push,
                     );
                 }
