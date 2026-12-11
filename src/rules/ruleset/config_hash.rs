@@ -1461,6 +1461,7 @@ impl RuleSet {
                         || projectile.cluster_scatter_max != 0x200
                         || projectile.bullet_type_ext.ballistic_scatter_min.is_some()
                         || projectile.bullet_type_ext.ballistic_scatter_max.is_some()
+                        || projectile.authored_gravity().is_some()
                         || projectile.shrapnel_affects_ground.is_some()
                         || projectile.shrapnel_affects_buildings.is_some()
                         || projectile.shrapnel_ignore_hit_buildings.is_some()
@@ -1503,6 +1504,7 @@ impl RuleSet {
                                 projectile.cluster_scatter_max,
                                 projectile.bullet_type_ext.ballistic_scatter_min,
                                 projectile.bullet_type_ext.ballistic_scatter_max,
+                                projectile.authored_gravity(),
                             ),
                             (
                                 projectile.shrapnel_affects_ground,
@@ -1516,7 +1518,7 @@ impl RuleSet {
                     })
                 }));
             if !phobos_projectiles.is_empty() {
-                b"phobos-airburst-splits-v2".hash(&mut hasher);
+                b"phobos-airburst-splits-v3".hash(&mut hasher);
                 phobos_projectiles.hash(&mut hasher);
             }
             if self.phobos_airburst != Default::default() {

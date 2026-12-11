@@ -411,6 +411,12 @@ impl ProjectileType {
         if phobos { self.gravity } else { None }
     }
 
+    /// The type's own `Gravity=` value, independent of the switch. The
+    /// configuration identity hashes authored keys even while Phobos is off.
+    pub(crate) fn authored_gravity(&self) -> Option<NativeF64Bits> {
+        self.gravity
+    }
+
     /// `Airburst=` or, in a Phobos build or a game read the Ares way,
     /// `Splits=`: the BulletClass impact and detonation arms the
     /// `BulletClass::Explodes` hooks select.

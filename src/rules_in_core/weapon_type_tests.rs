@@ -327,6 +327,28 @@ fn weapon_fire_flags_keep_read_bool_defaults_across_rules_passes() {
 }
 
 #[test]
+fn authored_phobos_gravity_changes_the_rules_digest() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let digest = |gravity: &str| {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[Projectiles]\n0=SHELL\n[SHELL]\nGravity={gravity}\n"
+        )))
+        .process()
+        .unwrap();
+        RuleSet::from_processed_rules(&processed)
+            .unwrap()
+            .simulation_config_hash()
+    };
+    assert_ne!(
+        digest("6.5"),
+        digest("<default>"),
+        "a per-projectile Gravity= changes the multiplayer rules identity"
+    );
+}
+
+#[test]
 fn skip_weapon_picking_is_derived_from_every_target_filter() {
     let weapon = |body: &str| {
         let ini = IniFile::from_str(&format!("[W]\nDamage=10\n{body}"));
