@@ -72,7 +72,7 @@ and executes the saved command before it accepts the fixture.
 | `per-factory-5b310138a.sav` | `5b310138a` (experimental per-factory production queues) | `skirmish` |
 | `phobos-falling-damage-868d0ea91.sav` | `868d0ea91` (Phobos custom falling damage, PR #6031) | `skirmish` |
 | `phobos-ore-gathering-b60ed8ef4.sav` | `b60ed8ef4` (Phobos custom harvester gather animations, PR #6054) | `skirmish` |
-| `phobos-crate-improvements-ad674e98e.sav` | `ad674e98e` (Phobos crate improvements) | `skirmish` |
+| `phobos-crate-improvements-b4bac9ef9.sav` | `b4bac9ef9` (Phobos crate improvements) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -191,7 +191,7 @@ lists (`ProcessedType::ore_gathering`) in every build, layout `0x9991E97E`.
 Earlier writers compiled the field out, so their worlds convert with the lists
 empty: the stock gather animation they played.
 
-The Phobos crate-improvements writer `ad674e98e` is in PR #6066: fetch
+The Phobos crate-improvements writer `b4bac9ef9` is in PR #6066: fetch
 `pull/6066/head` before checking it out. It stores `CrateRules`'
 `free_mcv_present`, `CrateOnlyOnLand`, `UnitCrateVehicleCap` and
 `FreeMCV.CreditsThreshold` (each VehicleType's `CrateGoodie.RerollChance`
