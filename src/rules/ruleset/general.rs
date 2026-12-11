@@ -1978,7 +1978,6 @@ pub struct GeneralRules {
     /// a cameo with no art falls back to. The extension selects the loader —
     /// Phobos replaces the type's loaded `XXICON.SHP` handle when the name is
     /// a `.shp`, and blits a `.pcx` at draw time.
-    #[cfg(feature = "phobos")]
     pub missing_cameo: String,
     /// Whether `[AudioVisual] AmbientChangeRate=` passes the native ordered,
     /// nonzero gate before conversion. A nonzero mod value can chop to a
@@ -2114,8 +2113,7 @@ pub const DEFAULT_SURVIVOR_DIVISORS: [i32; 3] = [200, 100, 300];
 pub const DEFAULT_MAXIMUM_CHEER_RATE: i32 = 1;
 /// Phobos `RulesExt`'s `MissingCameo` constructor value: the stock
 /// `XXICON.SHP` a type with no cameo art falls back to.
-#[cfg(feature = "phobos")]
-pub(crate) const DEFAULT_MISSING_CAMEO: &str = "XXICON.SHP";
+pub const DEFAULT_MISSING_CAMEO: &str = "XXICON.SHP";
 /// RulesClass665650's literal AmbientChangeRate (0.2) and AmbientChangeStep
 /// (0.1) doubles, before the AudioVisual authored reads.
 pub const DEFAULT_AMBIENT_CHANGE_RATE: NativeF64Bits =
@@ -2135,7 +2133,6 @@ pub const fn default_shroud_rate() -> NativeF64Bits {
 
 /// Serde-only placeholder for the Phobos `MissingCameo` retained string: a
 /// saved state written without the key reads back as the constructor value.
-#[cfg(feature = "phobos")]
 pub(crate) fn default_missing_cameo() -> String {
     DEFAULT_MISSING_CAMEO.to_owned()
 }
@@ -2632,7 +2629,6 @@ impl Default for GeneralRules {
             lightning_warhead: String::new(),
             weather_con_bolt_explosion: String::new(),
             weapon_nullify_anim: String::new(),
-            #[cfg(feature = "phobos")]
             missing_cameo: DEFAULT_MISSING_CAMEO.to_owned(),
             ambient_change_rate_nonzero,
             ambient_change_interval_frames,
@@ -4090,7 +4086,6 @@ impl GeneralRules {
             // The compatibility projection drops keys no native reader takes,
             // so the Phobos read reaches `GeneralRules` through the retained
             // Rules scalar instead (`from_processed_rules`).
-            #[cfg(feature = "phobos")]
             missing_cameo: defaults.missing_cameo.clone(),
         }
     }

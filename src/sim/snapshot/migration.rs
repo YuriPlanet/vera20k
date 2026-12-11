@@ -323,6 +323,21 @@ const PROJECTILE_FIREPOWER_MULTIPLIER: (&str, &[&str]) =
     ("ProjectilePayload", &["firepower_multiplier"]);
 /// `NativeF64Bits::ONE` as the codec writes it.
 const ONE_F64: &[u8] = &[0, 0, 0, 0, 0, 0, 0xF0, 0x3F];
+/// The writer that also stores `[AudioVisual] MissingCameo=`. Every earlier
+/// writer left the field out, so their saves restore the stock `XXICON.SHP`
+/// through `MISSING_CAMEO_DEFAULT` rather than a zero-length string.
+const PHOBOS_MISSING_CAMEO: u32 = 0xF238_D1CA;
+const MISSING_CAMEO_FIELD: (&str, &[&str]) = ("NativeRulesRegistryState", &["rules_missing_cameo"]);
+/// `XXICON.SHP` as the codec writes a `String`: an eight-byte length followed
+/// by the bytes.
+const MISSING_CAMEO_DEFAULT: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SHP";
+/// The fields every layout older than `PHOBOS_MISSING_CAMEO` lacks: Phobos'
+/// airborne-projectile state and this writer's cameo name.
+macro_rules! with_missing_cameo {
+    ($($field:expr),* $(,)?) => {
+        &[$($field,)* PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER, MISSING_CAMEO_FIELD]
+    };
+}
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
     "CrateRules",
     &[
@@ -388,7 +403,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PROJECTILE_PHOBOS_FIELDS
+        && snapshot_layout() == PHOBOS_MISSING_CAMEO
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2406,86 +2421,63 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
-        &[PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER]
+    let common_absent_fields: &[(&str, &[&str])] = if source == PROJECTILE_PHOBOS_FIELDS {
+        &[MISSING_CAMEO_FIELD]
+    } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
+        with_missing_cameo![]
     } else if source == PHOBOS_ALTERNATE_FLH_PORTS {
-        &[
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-        ]
+        with_missing_cameo![CRATE_RULES_FIELDS]
     } else if source == PHOBOS_HEAL_BASE_NO_SCATTER {
-        &[
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-        ]
+        with_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
     } else if source == PHOBOS_CRATE_IMPROVEMENTS {
-        &[
+        with_missing_cameo![
             HEAL_BASE_NO_SCATTER_FIELD,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS
         ]
     } else if source == PHOBOS_ORE_GATHERING {
-        &[
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-        ]
+        with_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
     } else if source == PHOBOS_FALLING_DAMAGE {
-        &[
+        with_missing_cameo![
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            CRATE_RULES_FIELDS
         ]
     } else if source == PER_FACTORY_QUEUES {
-        &[
+        with_missing_cameo![
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_JUMPJET_CLIMB {
-        &[
+        with_missing_cameo![
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_INSIGNIA {
-        &[
+        with_missing_cameo![
             CRASH_ROT,
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_PIP_SCALE {
-        &[
+        with_missing_cameo![
             PROCESSED_TYPE_INSIGNIA,
             CRASH_ROT,
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_ORE_SPAWNERS {
-        &[
+        with_missing_cameo![
             WEED_STORAGE,
             PROCESSED_TYPE_INSIGNIA,
             CRASH_ROT,
@@ -2493,12 +2485,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            CRATE_RULES_FIELDS
         ]
     } else {
-        &[
+        with_missing_cameo![
             TERRAIN_READ_SPAWNER,
             WEED_STORAGE,
             PROCESSED_TYPE_INSIGNIA,
@@ -2507,9 +2497,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
+            CRATE_RULES_FIELDS
         ]
     };
     Some(save_codec::PreviousLayout {
@@ -2539,6 +2527,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CREDITS_THRESHOLD_1500,
             ),
             ("ProjectilePayload", "firepower_multiplier", ONE_F64),
+            (
+                "NativeRulesRegistryState",
+                "rules_missing_cameo",
+                MISSING_CAMEO_DEFAULT,
+            ),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2564,7 +2557,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ORE_GATHERING
             | PHOBOS_CRATE_IMPROVEMENTS
             | PHOBOS_HEAL_BASE_NO_SCATTER
-            | PHOBOS_ALTERNATE_FLH_PORTS => &[],
+            | PHOBOS_ALTERNATE_FLH_PORTS
+            | PROJECTILE_PHOBOS_FIELDS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2611,7 +2605,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ORE_GATHERING
             | PHOBOS_CRATE_IMPROVEMENTS
             | PHOBOS_HEAL_BASE_NO_SCATTER
-            | PHOBOS_ALTERNATE_FLH_PORTS => &[],
+            | PHOBOS_ALTERNATE_FLH_PORTS
+            | PROJECTILE_PHOBOS_FIELDS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2642,8 +2637,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PROJECTILE_PHOBOS_FIELDS
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_MISSING_CAMEO {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2801,7 +2795,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PROJECTILE_PHOBOS_FIELDS
+            || snapshot_layout() != PHOBOS_MISSING_CAMEO
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2906,7 +2900,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PROJECTILE_PHOBOS_FIELDS);
+        assert_eq!(snapshot_layout(), PHOBOS_MISSING_CAMEO);
     }
 
     #[test]
@@ -2935,6 +2929,56 @@ mod tests {
         assert_eq!(
             decoded.firepower_multiplier(),
             crate::util::native_x87::NativeF64Bits::ONE
+        );
+    }
+
+    /// The merged crate/heal writer has no `MissingCameo` field. A save it
+    /// wrote converts to the stock `XXICON.SHP` through the migration fill,
+    /// because a zero-length string would otherwise clear the name.
+    #[test]
+    fn the_merged_writer_converts_missing_cameo_to_the_stock_name() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+        use crate::rules::ruleset::{DEFAULT_MISSING_CAMEO, RuleSet};
+
+        let previous = previous_layout(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                PROJECTILE_GRAVITY,
+                PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD
+            ]
+        );
+        assert_eq!(
+            save_codec::serialize(&DEFAULT_MISSING_CAMEO.to_owned()).unwrap(),
+            MISSING_CAMEO_DEFAULT
+        );
+
+        let processed = RulesLayerStack::new(IniFile::from_str(
+            "[AudioVisual]\nMissingCameo=OLD.SHP\n\
+             [VehicleTypes]\n0=T\n[T]\nImage=A\n",
+        ))
+        .process_with_fixed_art(&IniFile::from_str("[A]\n"))
+        .unwrap();
+        assert_eq!(
+            RuleSet::from_processed_rules(&processed)
+                .unwrap()
+                .missing_cameo(),
+            "OLD.SHP"
+        );
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert!(!missing.is_empty(), "the field is absent from this writer");
+        assert_eq!(
+            RuleSet::from_processed_rules(&decoded)
+                .unwrap()
+                .missing_cameo(),
+            DEFAULT_MISSING_CAMEO
         );
     }
 
@@ -3004,6 +3048,7 @@ mod tests {
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
                 PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD,
             ]
         );
 
@@ -3044,6 +3089,7 @@ mod tests {
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
                 PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD,
             ]
         );
 
@@ -3074,6 +3120,7 @@ mod tests {
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
                 PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD,
             ]
         );
     }
@@ -3095,6 +3142,7 @@ mod tests {
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
                 PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD,
             ]
         );
     }
@@ -3117,6 +3165,7 @@ mod tests {
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
                 PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD,
             ]
         );
 
@@ -3147,7 +3196,8 @@ mod tests {
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER
+                PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD
             ]
         );
 
@@ -3179,7 +3229,8 @@ mod tests {
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER
+                PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD
             ]
         );
 
@@ -3228,7 +3279,8 @@ mod tests {
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER
+                PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD
             ]
         );
 
@@ -3277,7 +3329,8 @@ mod tests {
             &[
                 CRATE_RULES_FIELDS,
                 PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER
+                PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD
             ]
         );
 
@@ -3315,7 +3368,8 @@ mod tests {
             &[
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER
+                PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD
             ]
         );
 
@@ -3349,7 +3403,8 @@ mod tests {
                 HEAL_BASE_NO_SCATTER_FIELD,
                 WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
                 PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER
+                PROJECTILE_FIREPOWER_MULTIPLIER,
+                MISSING_CAMEO_FIELD
             ]
         );
     }
@@ -3913,7 +3968,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PROJECTILE_PHOBOS_FIELDS);
+            assert_eq!(migrated.layout, PHOBOS_MISSING_CAMEO);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4005,7 +4060,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PROJECTILE_PHOBOS_FIELDS
+            || snapshot_layout() != PHOBOS_MISSING_CAMEO
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

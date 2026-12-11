@@ -362,17 +362,12 @@ fn render_placeholder_cameo(
     asset_manager: &AssetManager,
     palette: &Palette,
 ) -> Option<RenderedCameo> {
-    #[cfg(feature = "phobos")]
-    {
-        render_missing_cameo(key, rules.missing_cameo(), asset_manager, palette)
+    if rules.phobos() {
+        return render_missing_cameo(key, rules.missing_cameo(), asset_manager, palette);
     }
-    #[cfg(not(feature = "phobos"))]
-    {
-        let _ = rules;
-        let cameo = render_named_cameo(key, XXICON, asset_manager, palette, None)?;
-        log::debug!("Sidebar cameo {key} fell back to {XXICON}");
-        Some(cameo)
-    }
+    let cameo = render_named_cameo(key, XXICON, asset_manager, palette, None)?;
+    log::debug!("Sidebar cameo {key} fell back to {XXICON}");
+    Some(cameo)
 }
 
 /// The stock placeholder cameo (`0x008204FC`).
@@ -849,7 +844,6 @@ fn render_labelled_shape(
 /// Over the stock handle, `StripClass_Draw_DrawMissing` (`0x6A99F3`) blits a
 /// name containing `.pcx` into the 60x48 cell. Otherwise, or when the
 /// configured file does not load, the stock `XXICON.SHP` draws.
-#[cfg(feature = "phobos")]
 fn render_missing_cameo(
     key: &str,
     name: &str,
@@ -1238,6 +1232,96 @@ mod tests {
         let sw = SuperWeaponType::from_ini_section("SW", ini.section("SW").unwrap());
         let cameo = super::render_superweapon_cameo(&sw, &assets, &palette, &rules).unwrap();
         assert_eq!([cameo.canvas_width, cameo.canvas_height], [60, 48]);
+    }
+
+    /// `MissingCameo=` replaces the stock placeholder with its `.shp` only
+    /// when the runtime Phobos switch is on; `[General] Phobos=no` keeps the
+    /// stock placeholder.
+    #[test]
+    fn missing_cameo_shp_follows_the_phobos_switch() {
+        use crate::{
+            assets::asset_manager::AssetManager,
+            assets::pal_file::Palette,
+            map::source::test_support::TestDirectory,
+            rules::{art_data::ArtRegistry, ini_parser::IniFile, ruleset::RuleSet},
+        };
+        let dir = TestDirectory::new("cameo-missing-shp");
+        write_small_shp(&dir, "body.shp");
+        write_small_shp(&dir, "missing.shp");
+        dir.write(
+            "xxicon.shp",
+            &full_cameo_shp(&[1; super::CAMEO_WIDTH * super::CAMEO_HEIGHT]),
+        );
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let palette = Palette::from_rgb(|_| [1, 2, 3]);
+        let art = IniFile::from_str("[BODY]\n");
+        let make = |source: &str| {
+            let mut rules =
+                RuleSet::from_ini_with_fixed_art_for_test(&IniFile::from_str(source), &art)
+                    .unwrap();
+            rules.install_art_data(ArtRegistry::from_ini(&art));
+            rules
+        };
+
+        let enabled = make(
+            "[AudioVisual]\nMissingCameo=MISSING.SHP\n\
+             [BuildingTypes]\n0=TEST\n[TEST]\nImage=BODY\n",
+        );
+        assert!(enabled.phobos());
+        let cameo = super::render_cameo("TEST", &assets, &enabled, &palette).unwrap();
+        assert_eq!([cameo.width, cameo.height], [2, 2]);
+
+        let ini = IniFile::from_str("[SW]\nType=PsychicReveal\n");
+        let sw = crate::rules::superweapon_type::SuperWeaponType::from_ini_section(
+            "SW",
+            ini.section("SW").unwrap(),
+        );
+        let cameo = super::render_superweapon_cameo(&sw, &assets, &palette, &enabled).unwrap();
+        assert_eq!([cameo.width, cameo.height], [2, 2]);
+
+        let disabled = make(
+            "[General]\nPhobos=no\n\
+             [AudioVisual]\nMissingCameo=MISSING.SHP\n\
+             [BuildingTypes]\n0=TEST\n[TEST]\nImage=BODY\n",
+        );
+        assert!(!disabled.phobos());
+        let cameo = super::render_cameo("TEST", &assets, &disabled, &palette).unwrap();
+        assert_eq!([cameo.width, cameo.height], [60, 48]);
+    }
+
+    /// A `.pcx` name is blitted over the stock cell instead of replacing the
+    /// `XXICON.SHP` handle.
+    #[test]
+    fn missing_cameo_pcx_draws_over_the_stock_cell() {
+        use crate::{
+            assets::asset_manager::AssetManager,
+            assets::pal_file::Palette,
+            map::source::test_support::TestDirectory,
+            rules::{art_data::ArtRegistry, ini_parser::IniFile, ruleset::RuleSet},
+        };
+        let dir = TestDirectory::new("cameo-missing-pcx");
+        write_small_shp(&dir, "body.shp");
+        write_pcx(&dir, "missing.pcx", [20, 40, 60]);
+        dir.write(
+            "xxicon.shp",
+            &full_cameo_shp(&[1; super::CAMEO_WIDTH * super::CAMEO_HEIGHT]),
+        );
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let palette = Palette::from_rgb(|_| [1, 2, 3]);
+        let art = IniFile::from_str("[BODY]\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[AudioVisual]\nMissingCameo=MISSING.PCX\n\
+                 [BuildingTypes]\n0=TEST\n[TEST]\nImage=BODY\n",
+            ),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+        assert!(rules.phobos());
+        let cameo = super::render_cameo("TEST", &assets, &rules, &palette).unwrap();
+        assert_eq!([cameo.width, cameo.height], [60, 48]);
+        assert_eq!(cameo.rgba[8..12], [20, 40, 60, 255]);
     }
 
     // These run through the production rules/art reader and actual atlas
