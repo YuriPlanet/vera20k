@@ -42,6 +42,10 @@ sim-world-p-s = ["sim::world::p", "sim::world::q", "sim::world::r", "sim::world:
 sim-world-t-z = ["sim::world"]
 sim-world-techno = ["sim::world::techno"]
 
+[package.metadata.test-groups-follow]
+sim-combat-a-c = ["vera20k-sim-radiation"]
+sim-production = ["vera20k-sim-production"]
+
 [features]
 wasm = [
     "vera20k-util/wasm",

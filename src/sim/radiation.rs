@@ -1080,37 +1080,33 @@ impl RadiationState {
     pub fn iter_cells(&self) -> impl Iterator<Item = ((u16, u16), f64)> + '_ {
         let mut stock = self.cells.iter().peekable();
         let mut sites = self.site_cells.iter().peekable();
-        std::iter::from_fn(move || {
-            loop {
-                match (stock.peek(), sites.peek()) {
-                    (Some((stock_cell, _value)), Some((site_cell, _levels))) => {
-                        match stock_cell.cmp(site_cell) {
-                            std::cmp::Ordering::Less => {
-                                let (&cell, &value) = stock.next()?;
-                                return Some((cell, value));
-                            }
-                            std::cmp::Ordering::Greater => {
-                                let (&cell, levels) = sites.next()?;
-                                return Some((cell, f64::from(site_level_sum(levels))));
-                            }
-                            std::cmp::Ordering::Equal => {
-                                stock.next();
-                                let (&cell, levels) = sites.next()?;
-                                return Some((cell, f64::from(site_level_sum(levels))));
-                            }
-                        }
-                    }
-                    (Some(_), None) => {
+        std::iter::from_fn(move || match (stock.peek(), sites.peek()) {
+            (Some((stock_cell, _value)), Some((site_cell, _levels))) => {
+                match stock_cell.cmp(site_cell) {
+                    std::cmp::Ordering::Less => {
                         let (&cell, &value) = stock.next()?;
-                        return Some((cell, value));
+                        Some((cell, value))
                     }
-                    (None, Some(_)) => {
+                    std::cmp::Ordering::Greater => {
                         let (&cell, levels) = sites.next()?;
-                        return Some((cell, f64::from(site_level_sum(levels))));
+                        Some((cell, f64::from(site_level_sum(levels))))
                     }
-                    (None, None) => return None,
+                    std::cmp::Ordering::Equal => {
+                        stock.next();
+                        let (&cell, levels) = sites.next()?;
+                        Some((cell, f64::from(site_level_sum(levels))))
+                    }
                 }
             }
+            (Some(_), None) => {
+                let (&cell, &value) = stock.next()?;
+                Some((cell, value))
+            }
+            (None, Some(_)) => {
+                let (&cell, levels) = sites.next()?;
+                Some((cell, f64::from(site_level_sum(levels))))
+            }
+            (None, None) => None,
         })
     }
 

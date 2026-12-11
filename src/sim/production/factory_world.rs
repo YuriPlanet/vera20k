@@ -132,7 +132,6 @@ pub(super) fn time_to_build_inputs(
 
 /// Compute total build time in frames for `owner` building `obj`, optionally
 /// forcing single-factory speed for independent per-building queues.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn object_time_to_build_with_speed(
     interner: &StringInterner,
     houses: &Houses,
@@ -149,7 +148,7 @@ pub(super) fn object_time_to_build_with_speed(
     }
     let factor = houses
         .get(&owner)
-        .map_or(1 << 16, |house| house.module_build_time_factor() as i32);
+        .map_or(1 << 16, |house| house.module_build_time_factor());
     compute_time_to_build(&inputs, rules.ares_form(), obj.ares_production(), factor)
 }
 
@@ -177,7 +176,6 @@ pub(super) fn held_time_to_build(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn held_time_to_build_with_speed(
     entities: &EntityStore,
     interner: &StringInterner,

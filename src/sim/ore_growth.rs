@@ -33,7 +33,6 @@ use crate::sim::overlay_grid::OverlayGrid;
 
 /// Initialize per-type tiberium growth/spread queues from the current overlay grid.
 /// Returns `None` when no overlay grid exists (queues reset empty).
-#[allow(clippy::too_many_arguments)]
 pub fn initialize_native_tiberium_queues(
     occupancy: &OccupancyGrid,
     terrain_objects: &TerrainObjectStore,

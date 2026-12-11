@@ -92,6 +92,7 @@ struct ActiveProposal {
     holder: FactoryHolder,
     charge: i32,
     is_instant: bool,
+    settle_only: bool,
 }
 
 /// Deterministic cursor driving one production frame sweep across all factories
@@ -175,6 +176,7 @@ impl<'a> ProductionFrameSweep<'a> {
                         holder,
                         charge,
                         is_instant: false,
+                        settle_only: false,
                     });
                     return Some(PendingStepCharge {
                         holder,
@@ -223,29 +225,22 @@ impl<'a> ProductionFrameSweep<'a> {
                         };
                         continue;
                     }
-                    let Some(charge) = factory.next_step_charge() else {
-                        // Already at or past final stage; settle timer and move on.
-                        self.production
-                            .edit_factories()
-                            .settle_completed_timer(holder, self.frame);
-                        self.stage = SweepStage::Immediate {
-                            req_idx,
-                            order_idx: order_idx + 1,
-                            steps_taken: 0,
-                        };
-                        continue;
+                    let (charge, settle_only) = match factory.next_step_charge() {
+                        Some(charge) => (charge, false),
+                        None => (0, true),
                     };
                     let owner = factory.owner();
                     let category = factory.category();
                     self.stage = SweepStage::Immediate {
                         req_idx,
-                        order_idx,
-                        steps_taken: steps_taken + 1,
+                        order_idx: if settle_only { order_idx + 1 } else { order_idx },
+                        steps_taken: if settle_only { 0 } else { steps_taken + 1 },
                     };
                     self.pending = Some(ActiveProposal {
                         holder,
                         charge,
                         is_instant: true,
+                        settle_only,
                     });
                     return Some(PendingStepCharge {
                         holder,
@@ -267,6 +262,7 @@ impl<'a> ProductionFrameSweep<'a> {
         };
         if matches!(payment, StepPayment::MissingHouse) {
             if proposal.is_instant
+                && !proposal.settle_only
                 && let SweepStage::Immediate {
                     req_idx, order_idx, ..
                 } = self.stage
@@ -277,6 +273,12 @@ impl<'a> ProductionFrameSweep<'a> {
                     steps_taken: 0,
                 };
             }
+            return StepOutcome::Idle;
+        }
+        if proposal.settle_only {
+            self.production
+                .edit_factories()
+                .settle_completed_timer(proposal.holder, self.frame);
             return StepOutcome::Idle;
         }
         let paid = matches!(payment, StepPayment::Paid);
@@ -509,7 +511,7 @@ pub fn compute_time_to_build(
     inputs: &TimeToBuildInputs,
     ares_form: bool,
     ares_ext: &ProductionTypeRules,
-    module_factor: i32,
+    module_factor: i64,
 ) -> i32 {
     let time = if ares_form {
         ares_time_to_build(inputs, ares_ext)
@@ -519,7 +521,8 @@ pub fn compute_time_to_build(
     if module_factor == 1 << 16 {
         time
     } else {
-        (i64::from(time) * i64::from(module_factor) >> 16).clamp(0, i64::from(i32::MAX)) as i32
+        ((i128::from(time) * i128::from(module_factor)) >> 16)
+            .clamp(0, i128::from(i32::MAX)) as i32
     }
 }
 
@@ -1181,5 +1184,163 @@ mod tests {
         );
         assert_eq!(production.demands().len(), 1);
         assert_eq!(production.demands()[0].enqueue_order(), order1);
+    }
+
+    #[test]
+    fn compute_time_to_build_preserves_full_i64_module_factor_range_and_ares_mode() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nBuildSpeed=0.5\n[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nCost=1000\n",
+        ))
+        .expect("rules");
+        let obj = rules.object("E1").unwrap();
+        let inputs = TimeToBuildInputs {
+            cost: obj.cost,
+            build_speed: rules.production.build_speed,
+            country_multiplier: NativeF32Bits::ONE,
+            build_time_multiplier: obj.build_time_multiplier,
+            power_output: 100,
+            power_drain: 100,
+            low_power_penalty: rules.production.low_power_penalty_modifier,
+            min_low_power_speed: rules.production.min_low_power_production_speed,
+            max_low_power_speed: rules.production.max_low_power_production_speed,
+            factory_count: 1,
+            multiple_factory: rules.production.multiple_factory,
+            wall: false,
+            wall_coefficient: NativeF64Bits::ONE,
+        };
+        let base = compute_time_to_build(&inputs, false, obj.ares_production(), 1 << 16);
+        assert_eq!(base, 450);
+        // Maximum Wasm module slowdown factor (`32768 << 16 = 2_147_483_648i64`)
+        // must scale up smoothly rather than wrapping through i32::MIN to 0.
+        let max_factor = 32_768_i64 << 16;
+        assert_eq!(
+            compute_time_to_build(&inputs, false, obj.ares_production(), max_factor),
+            450 * 32_768
+        );
+        // Ares mode with 2x slowdown factor.
+        assert_eq!(
+            compute_time_to_build(&inputs, true, obj.ares_production(), 2 << 16),
+            900
+        );
+    }
+
+    #[test]
+    fn rate_refresh_recheck_and_per_factory_completion_selectors_work_vertically() {
+        let owner = InternedId::from_index(5);
+        let yard_id = 500;
+        let wf_id = 501;
+        let bldg_type = InternedId::from_index(40);
+        let tank_type = InternedId::from_index(41);
+        let mut production = ProductionState::default();
+
+        // Arm one PlayerBuilding Building slot and one PlayerBuilding Vehicle slot.
+        let bldg_holder = FactoryHolder::PlayerBuilding(yard_id, ProductionCategory::Building);
+        let veh_holder = FactoryHolder::PlayerBuilding(wf_id, ProductionCategory::Vehicle);
+        assert_eq!(
+            production.enqueue_at(
+                bldg_holder,
+                owner,
+                ProductionCategory::Building,
+                bldg_type,
+                530,
+                10,
+                false,
+                true,
+            ),
+            EnqueueOutcome::Started
+        );
+        production
+            .edit_factories()
+            .link_active_entity(bldg_holder, 5001, 530);
+        assert!(production
+            .edit_factories()
+            .resume(bldg_holder, 108, 0, false, 2_000));
+
+        assert_eq!(
+            production.enqueue_at(
+                veh_holder,
+                owner,
+                ProductionCategory::Vehicle,
+                tank_type,
+                530,
+                10,
+                false,
+                true,
+            ),
+            EnqueueOutcome::Started
+        );
+        production
+            .edit_factories()
+            .link_active_entity(veh_holder, 5002, 530);
+        assert!(production
+            .edit_factories()
+            .resume(veh_holder, 108, 0, false, 2_000));
+
+        // Rate refresh targets preserve single-factory flag for PlayerBuilding slots.
+        let targets = production.rate_refresh_targets(owner);
+        assert_eq!(targets.len(), 2);
+        assert!(targets.iter().all(|t| t.single_factory_speed));
+        production.apply_rate_refresh(&[(bldg_holder, 162), (veh_holder, 216)]);
+        assert_eq!(
+            production
+                .factories()
+                .factory(bldg_holder)
+                .unwrap()
+                .step_rate_frames(),
+            3
+        );
+        assert_eq!(
+            production
+                .factories()
+                .factory(veh_holder)
+                .unwrap()
+                .step_rate_frames(),
+            4
+        );
+
+        // Strip recheck includes per-factory slots when enabled.
+        let recheck = production.plan_strip_recheck(owner, true);
+        assert_eq!(recheck.len(), 2);
+
+        // Short-wallet instant sweep completes the first build and stalls the second.
+        let mut wallets = BTreeMap::from([(owner, CreditWallet::new(550))]);
+        let summary = production.step_with_wallets(
+            &mut wallets,
+            10,
+            &[InstantBuildRequest {
+                owner,
+                kinds: ALL_FACTORY_KINDS,
+            }],
+        );
+        assert_eq!(summary.completed.len(), 1);
+        assert_eq!(summary.completed[0].holder, bldg_holder);
+        assert!(summary.stalled >= 1);
+        assert_eq!(wallets[&owner].credits(), 0);
+        assert_eq!(wallets[&owner].spent_credits(), 550);
+
+        // Per-factory building completion claims once.
+        let ready_buildings = production.take_completed_per_factory_buildings();
+        assert_eq!(ready_buildings.len(), 1);
+        assert_eq!(ready_buildings[0].entity_id, Some(5001));
+        assert!(production.take_completed_per_factory_buildings().is_empty());
+
+        // Top up credits and finish the mobile build via instant sweep.
+        wallets.insert(owner, CreditWallet::new(1_000));
+        production.step_with_wallets(
+            &mut wallets,
+            11,
+            &[InstantBuildRequest {
+                owner,
+                kinds: ALL_FACTORY_KINDS,
+            }],
+        );
+        let ready_mobiles = production.completed_per_factory_mobiles();
+        assert_eq!(ready_mobiles.len(), 1);
+        assert_eq!(ready_mobiles[0].building_id, wf_id);
+        assert_eq!(ready_mobiles[0].entity_id, 5002);
     }
 }

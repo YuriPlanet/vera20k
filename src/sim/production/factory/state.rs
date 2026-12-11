@@ -116,7 +116,6 @@ impl ProductionState {
     /// Begin production in `(owner, category)`'s House slot, or queue behind
     /// the active build. An accepted request consumes one enqueue stamp even
     /// when it re-arms an idle factory whose original construction order stays.
-    #[allow(clippy::too_many_arguments)]
     pub fn enqueue(
         &mut self,
         owner: InternedId,
@@ -139,7 +138,6 @@ impl ProductionState {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn enqueue_at(
         &mut self,
         holder: FactoryHolder,

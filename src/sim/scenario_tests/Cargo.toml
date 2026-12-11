@@ -40,6 +40,7 @@ sim-pathfinding-sim = ["sim::pathfinding_sim_tests"]
 
 [package.metadata.test-groups-follow]
 sim-bridge-sim = ["vera20k-sim-bridge"]
+sim-cross-system = ["vera20k-sim-production", "vera20k-sim-radiation"]
 sim-pathfinding-sim = ["vera20k-sim-pathfinding"]
 
 [features]

@@ -707,7 +707,6 @@ pub fn load_with_mod_folder(
     .map_err(|error| error.to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn load_with_assets(
     plugins: &dyn ScenarioPlugins,
     retail_dir: &Path,
@@ -736,7 +735,6 @@ fn load_with_assets(
 
 /// Fresh map construction. A replay supplies the ore flags admitted before
 /// its first frame. Tests can supply the selected mod's rules.wasm bytes.
-#[allow(clippy::too_many_arguments)]
 fn load_with_inputs(
     plugins: &dyn ScenarioPlugins,
     retail_dir: &Path,
