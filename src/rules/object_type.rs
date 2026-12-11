@@ -2969,12 +2969,14 @@ pub struct ObjectType {
     pub cloak_radius_in_cells: i8,
     /// `CloakGenerator=` — cloak field provider flag used by GetSensorRange.
     pub cloak_generator: bool,
-    /// Phobos `PowerPlantEnhancer.PowerPlants=`: BuildingType IDs this
-    /// building enhances (`ValueableVector<BuildingTypeClass*>`: a present
-    /// value replaces the list, split on `,` without trimming). VERA keeps the
-    /// tokens and matches them case-insensitively, as `BuildingTypeClass::Find`
-    /// does; an unknown name matches nothing.
-    power_plant_enhancer_power_plants: Vec<String>,
+    /// Phobos `PowerPlantEnhancer.AffectTypes=` (the deprecated spelling is
+    /// `PowerPlantEnhancer.PowerPlants=`): TechnoType IDs this building
+    /// enhances (`ValueableVector<TechnoTypeClass*>`: a present value replaces
+    /// the list, split on `,` without trimming). `AffectTypes` is read second
+    /// and replaces `PowerPlants`, as Phobos' `LoadFromINIFile` does. VERA
+    /// keeps the tokens and matches them case-insensitively, as
+    /// `BuildingTypeClass::Find` does; an unknown name matches nothing.
+    power_plant_enhancer_affect_types: Vec<String>,
     /// Phobos `PowerPlantEnhancer.Range=` (`Valueable<Leptons>`): cells read
     /// by `INI_EX::ReadDouble`, then `F2I(cells * 256)`; default 0.
     power_plant_enhancer_range: i32,
