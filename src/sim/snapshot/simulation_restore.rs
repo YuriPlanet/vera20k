@@ -881,7 +881,7 @@ impl Simulation {
 /// dynamic queue stores and calls `InitGrowthQueues_All @ 0x00722D00` then
 /// `InitSpreadQueues_All @ 0x00722240`. Spread admission reads the ground
 /// CellClass object list, never the bridge/AltObject list.
-fn rebuild_native_tiberium_queues_after_snapshot_load(
+pub(super) fn rebuild_native_tiberium_queues_after_snapshot_load(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,

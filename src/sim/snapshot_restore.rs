@@ -37,7 +37,7 @@ pub use vera20k_sim_world::sim::snapshot::saved_ids::SavedIdError;
 /// so it still writes the stores, as production construction does.
 #[cfg(any(test, feature = "test-support"))]
 pub fn adopt_manager_caches_for_test(sim: &mut Simulation) {
-    let stores = ManagerStores::from_entity_caches(sim);
+    let stores = ManagerStores::adopt_entity_caches_for_test(sim);
     stores.install(sim);
 }
 
@@ -412,21 +412,6 @@ impl Simulation {
             .any(|(_, entity)| entity.building.building_online.is_derelict())
     }
 
-    /// Mark the first structure in this simulation offline and derelict for migration tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn mark_first_structure_derelict_for_test(&mut self) {
-        let id = self
-            .substrate
-            .entities
-            .iter_sorted()
-            .find(|(_, entity)| entity.category() == crate::map::entities::EntityCategory::Structure)
-            .map(|(id, _)| id)
-            .expect("simulation has a structure");
-        let factory = self.substrate.entities.get_mut_for_test(id).unwrap();
-        factory.set_building_online_for_test(false);
-        factory.building.building_online.mark_derelict_if_offline();
-    }
-
     /// Complete the player-load restoration sequence on a decoded simulation,
     /// its manager tables, and optional continuation state.
     pub fn restore_player_world_state(
@@ -617,6 +602,49 @@ impl Simulation {
         );
     }
 
+    /// Align an unsaved reference [`Simulation`] with the stock player-load
+    /// boundary resets (Scenario RNG to seed 0, active planning cleared,
+    /// per-entity load-time audio/timer resets, kamikaze timer, and tiberium
+    /// growth queues rebuilt) without mutating the untouched restored
+    /// simulation under test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn align_reference_for_stock_player_load_for_test(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        assert!(
+            !retains_snapshot_continuation(&self.session),
+            "stock player-load reference alignment applies only to stock sessions"
+        );
+        let frame = self.session.binary_frame();
+        self.scenario_rng = crate::sim::rng::SimRng::new(0);
+        self.reset_planning_after_player_load();
+        restart_cloak_progress_after_player_load(&mut self.substrate, frame);
+        restore_object_timers_after_player_load(&mut self.substrate, frame);
+        for id in self.substrate.entities.keys_sorted() {
+            self.substrate.restore_move_sound_state_after_load(id);
+            if let Some(entity) = self.substrate.entities.get_mut(id) {
+                entity.clear_distributed_fire_after_load();
+                entity.parasite.restart_timers_after_load(frame);
+            }
+        }
+        self.kamikaze.restart_after_load(frame);
+        simulation_restore::rebuild_native_tiberium_queues_after_snapshot_load(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            frame,
+            rules,
+            rules.overlay_registry(),
+        )
+        .expect("rebuild tiberium queues for stock load reference alignment");
+    }
+
     /// Capture the six manager stores for external snapshot-crate tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn manager_stores_for_test(&self) -> ManagerStores {
@@ -661,67 +689,6 @@ pub fn manager_state_fixture_for_test() -> (Simulation, u64) {
         .insert_for_test(id, Bomb::for_test(Some(id), house, 5, 50));
     adopt_manager_caches_for_test(&mut sim);
     (sim, id)
-}
-
-/// Seed a legacy-format entity carrying all six manager caches on `sim` for
-/// save-migration tests.
-#[cfg(any(test, feature = "test-support"))]
-pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
-    use crate::sim::bomb::Bomb;
-    use crate::sim::capture_manager::CaptureManagerState;
-    use crate::sim::cloak_disguise::CloakRuntime;
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::miner::{Miner, MinerConfig, MinerKind};
-    use crate::sim::slave_manager::SlaveManager;
-    use crate::sim::spawn_manager::SpawnManagerState;
-
-    let id = sim.substrate.allocate_stable_id();
-    let house = sim.interner.intern("Americans");
-    let slave_type = sim.interner.intern("SLAV");
-    let spawn_type = sim.interner.intern("HORNET");
-    let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 4, 5);
-    let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
-    miner.set_unload_active_for_test(true);
-    entity.seed_legacy_miner_for_test(miner.clone());
-    let bomb = Bomb::for_test(Some(id), house, 5, 50);
-    entity.seed_legacy_bomb_for_test(bomb.clone());
-    sim.bombs.insert_for_test(id, bomb);
-    entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
-        3,
-        false,
-        &[],
-    )));
-    entity.install_spawn_manager(Box::new(SpawnManagerState::for_test(
-        spawn_type,
-        Vec::new(),
-    )));
-    let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
-    entity.seed_legacy_slave_for_test(manager.clone());
-    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
-    sim.substrate.entities.insert(entity);
-    sim.substrate.install_miner_record(id, miner);
-    sim.substrate.install_slave_manager_record(id, manager);
-    id
-}
-
-/// Insert a minimal legacy-migration test entity, optionally seeded with an
-/// old-layout bomb cache.
-#[cfg(any(test, feature = "test-support"))]
-pub fn add_legacy_test_entity_for_test(sim: &mut Simulation, with_bomb: bool) -> u64 {
-    use crate::sim::bomb::Bomb;
-    use crate::sim::game_entity::GameEntity;
-
-    let owner = sim.intern("Americans");
-    let type_ref = sim.intern("SMIN");
-    let id = sim.substrate.allocate_stable_id();
-    let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 1, 1);
-    entity.set_type_ref_for_test(type_ref);
-    entity.set_owner_for_test(owner);
-    if with_bomb {
-        entity.seed_legacy_bomb_for_test(Bomb::for_test(Some(id), owner, 5, 50));
-    }
-    sim.substrate.entities.insert(entity);
-    id
 }
 
 #[cfg(all(test, tests_sim_p_s))]

@@ -1,12 +1,11 @@
 //! Snapshot wire adapter for [`GameEntity`] joined with its [`HotRow`] SoA components.
 //!
-//! Serializes and deserializes under the exact `"GameEntity"` wire struct name and field
-//! order expected by `save_codec` and historical snapshot migrations, while keeping hot
-//! per-frame component columns out of the in-memory `GameEntity` record.
+//! Serializes and deserializes under the `"GameEntity"` wire struct name while
+//! keeping hot per-frame component columns out of the in-memory `GameEntity` record.
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::Animation;
-use crate::sim::cloak_disguise::{CloakRuntime, StealthAbility};
+use crate::sim::cloak_disguise::StealthAbility;
 use crate::sim::combat::{Health, TarCom};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotRow;
@@ -20,17 +19,13 @@ use crate::sim::superweapon::invulnerability::InvulnerabilityState;
 use crate::sim::world::ObjectLifecycle;
 use crate::util::sparse::Sparse;
 
-use super::{
-    BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air,
-    legacy_bomb_wire, legacy_manager_cache, legacy_miner_wire, legacy_slave_wire, voxel_recoil,
-};
+use super::{BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air, voxel_recoil};
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
-/// exact `"GameEntity"` save layout without cloning the entity.
+/// `"GameEntity"` save layout without cloning the entity.
 #[derive(serde::Serialize)]
 #[serde(rename = "GameEntity")]
 pub struct GameEntityWireRef<'a> {
-    #[serde(serialize_with = "legacy_bomb_wire::serialize_stable_id")]
     stable_id: u64,
     emp: &'a Sparse<emp::EmpState>,
     stage: crate::sim::stage::StageClass,
@@ -73,37 +68,13 @@ pub struct GameEntityWireRef<'a> {
     damage_fires: &'a Sparse<crate::sim::anim_class::DamageFires>,
     on_bridge: &'a crate::sim::movement::movement_bridge::OnBridge,
     animation: &'a Option<Animation>,
-    #[serde(
-        rename = "miner",
-        skip_serializing_if = "legacy_miner_wire::absent",
-        serialize_with = "legacy_miner_wire::serialize"
-    )]
-    legacy_miner_wire: legacy_miner_wire::Slot,
-    #[serde(
-        rename = "slave_manager",
-        skip_serializing_if = "legacy_slave_wire::absent",
-        serialize_with = "legacy_slave_wire::serialize"
-    )]
-    legacy_slave_wire: legacy_slave_wire::Slot,
-    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    cloak: &'a Option<Box<CloakRuntime>>,
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
-    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    capture_manager: &'a Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
-    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    spawn_manager: &'a Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     fall: &'a Sparse<ObjectFallState>,
     invulnerability: &'a Option<InvulnerabilityState>,
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
     temporal: &'a Sparse<crate::sim::temporal::TemporalState>,
-    being_warped_out: Option<bool>,
-    #[serde(
-        rename = "bomb",
-        skip_serializing_if = "legacy_bomb_wire::absent",
-        serialize_with = "legacy_bomb_wire::serialize"
-    )]
-    legacy_bomb_wire: legacy_bomb_wire::Slot,
+    being_warped_out: bool,
     berserk: &'a crate::sim::combat::BerserkState,
     pending_entry: &'a crate::sim::docking::building_dock::PendingEntry,
     mover_facts: crate::sim::world::MoverFacts,
@@ -185,19 +156,13 @@ impl<'a> GameEntityWireRef<'a> {
             damage_fires: &entity.damage_fires,
             on_bridge: &entity.on_bridge,
             animation: &entity.animation,
-            legacy_miner_wire: legacy_miner_wire::Slot,
-            legacy_slave_wire: legacy_slave_wire::Slot,
-            cloak: &entity.cloak,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state: entity.low_bridge_tube_state.as_deref(),
-            capture_manager: &entity.capture_manager,
-            spawn_manager: &entity.spawn_manager,
             fall: &entity.fall,
             invulnerability: &entity.invulnerability,
             airstrike_tint: hot.airstrike_tint(),
             temporal: &entity.temporal,
             being_warped_out: entity.being_warped_out,
-            legacy_bomb_wire: legacy_bomb_wire::Slot,
             berserk: &entity.berserk,
             pending_entry: &entity.pending_entry,
             mover_facts: hot.mover_facts(),
@@ -229,7 +194,6 @@ impl<'a> GameEntityWireRef<'a> {
 #[derive(serde::Deserialize)]
 #[serde(rename = "GameEntity")]
 pub struct GameEntityWire {
-    #[serde(deserialize_with = "legacy_bomb_wire::deserialize_stable_id")]
     stable_id: u64,
     #[serde(default)]
     emp: Sparse<emp::EmpState>,
@@ -298,28 +262,10 @@ pub struct GameEntityWire {
     #[serde(default)]
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: Option<Animation>,
-    #[serde(
-        rename = "miner",
-        default,
-        deserialize_with = "legacy_miner_wire::deserialize"
-    )]
-    legacy_miner_wire: legacy_miner_wire::Slot,
-    #[serde(
-        rename = "slave_manager",
-        default,
-        deserialize_with = "legacy_slave_wire::deserialize"
-    )]
-    legacy_slave_wire: legacy_slave_wire::Slot,
-    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    cloak: Option<Box<CloakRuntime>>,
     #[serde(default)]
     stealth_ability: StealthAbility,
     #[serde(default)]
     low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
-    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
-    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     #[serde(default)]
     fall: Sparse<ObjectFallState>,
     #[serde(default)]
@@ -329,13 +275,7 @@ pub struct GameEntityWire {
     #[serde(default)]
     temporal: Sparse<crate::sim::temporal::TemporalState>,
     #[serde(default)]
-    being_warped_out: Option<bool>,
-    #[serde(
-        rename = "bomb",
-        default,
-        deserialize_with = "legacy_bomb_wire::deserialize"
-    )]
-    legacy_bomb_wire: legacy_bomb_wire::Slot,
+    being_warped_out: bool,
     #[serde(default)]
     berserk: crate::sim::combat::BerserkState,
     pending_entry: crate::sim::docking::building_dock::PendingEntry,
@@ -440,18 +380,15 @@ impl GameEntityWire {
             damage_fires: self.damage_fires,
             on_bridge: self.on_bridge,
             animation: self.animation,
-            legacy_miner_wire: legacy_miner_wire::Slot,
-            legacy_slave_wire: self.legacy_slave_wire,
-            cloak: self.cloak,
+            cloak: None,
             stealth_ability: self.stealth_ability,
             low_bridge_tube_state: self.low_bridge_tube_state,
-            capture_manager: self.capture_manager,
-            spawn_manager: self.spawn_manager,
+            capture_manager: None,
+            spawn_manager: None,
             fall: self.fall,
             invulnerability: self.invulnerability,
             temporal: self.temporal,
             being_warped_out: self.being_warped_out,
-            legacy_bomb_wire: self.legacy_bomb_wire,
             berserk: self.berserk,
             pending_entry: self.pending_entry,
             death: self.death,

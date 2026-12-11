@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 pub mod migration;
 pub mod player_restore;
 pub mod repository;
-pub use vera20k_sim_world::sim::snapshot::retired_driver;
 use vera20k_sim_world::sim::snapshot::saved_ids;
 pub use saved_ids::SavedIdError;
 #[path = "snapshot/saved_local_view.rs"]
@@ -96,7 +95,8 @@ pub fn traced_snapshot_layout() -> u32 {
 }
 
 const SNAPSHOT_PRODUCT_MAGIC: [u8; 8] = *b"VERA20K\0";
-const SNAPSHOT_ENVELOPE_VERSION: u32 = 2;
+/// Milestone 2 save-format epoch (clean SoA entity layout, no pre-M2 migrations).
+const SNAPSHOT_ENVELOPE_VERSION: u32 = 3;
 
 /// Neutral type identity shared by the retained sidebar and its save envelope.
 /// The kind matters: a SuperWeapon and an object never share a cameo entry.
@@ -334,14 +334,7 @@ pub struct GameSnapshot {
     local_view: Option<SavedLocalView>,
     scenario_resources: Option<SavedScenarioResources>,
     continuation: Option<SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>>,
-    /// World-owned Miner, Bomb, Capture, Spawn, Slave and Cloak records. A
-    /// current save writes these from the stores; an old save has none here,
-    /// so the converter builds them from the entity caches it decoded.
-    #[serde(
-        default,
-        skip_serializing_if = "manager_stores_absent",
-        deserialize_with = "deserialize_manager_stores"
-    )]
+    /// World-owned Miner, Bomb, Capture, Spawn, Slave and Cloak records.
     manager_stores: ManagerStores,
 }
 
@@ -352,21 +345,6 @@ where
     let mut simulation = Simulation::deserialize(deserializer)?;
     simulation.reseed_rngs_for_stock_load();
     Ok(simulation)
-}
-
-fn manager_stores_absent(_stores: &ManagerStores) -> bool {
-    save_codec::historical_layout()
-}
-
-fn deserialize_manager_stores<'de, D>(deserializer: D) -> Result<ManagerStores, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    if save_codec::historical_layout() {
-        Ok(ManagerStores::default())
-    } else {
-        ManagerStores::deserialize(deserializer)
-    }
 }
 
 /// Lightweight header extracted from a save file without deserializing the
@@ -732,61 +710,9 @@ impl GameSnapshot {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn load_unchecked(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         let _ = Self::read_header(bytes)?;
-        crate::sim::game_entity::clear_legacy_bomb_decode();
-        crate::sim::game_entity::clear_legacy_miner_decode();
-        crate::sim::game_entity::clear_legacy_slave_manager_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
-    }
-
-    /// The byte length a current save appends for its manager tables. The
-    /// release-save tests peel that block off before comparing the historical
-    /// body byte for byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn manager_store_block_len(bytes: &[u8]) -> Result<usize, SnapshotError> {
-        let snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
-        Ok(save_codec::serialize(&snapshot.manager_stores)?.len())
-    }
-
-    /// The absolute spans a historical writer used for the six entity manager
-    /// caches, which the current layout no longer stores.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn removed_manager_cache_spans(
-        bytes: &[u8],
-        layout: u32,
-    ) -> Result<Vec<(usize, usize)>, SnapshotError> {
-        let Some(previous) = migration::previous_layout(layout) else {
-            return Ok(Vec::new());
-        };
-        let mut removed = Vec::new();
-        let _: (GameSnapshot, &[u8]) = save_codec::deserialize_previous_with_removals(
-            bytes,
-            previous,
-            &mut Vec::new(),
-            &mut removed,
-        )?;
-        Ok(removed)
-    }
-
-    /// The fields a historical writer did not store: the absolute offset
-    /// conversion inserts each at, with the bytes it reads as.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn inserted_field_fills(
-        bytes: &[u8],
-        layout: u32,
-    ) -> Result<Vec<(usize, &'static [u8])>, SnapshotError> {
-        let Some(previous) = migration::previous_layout(layout) else {
-            return Ok(Vec::new());
-        };
-        let mut inserted = Vec::new();
-        let _: (GameSnapshot, &[u8]) = save_codec::deserialize_previous_with_removals(
-            bytes,
-            previous,
-            &mut inserted,
-            &mut Vec::new(),
-        )?;
-        Ok(inserted)
     }
 
     /// Put the saved manager tables into the stores and rebuild every entity
@@ -869,9 +795,6 @@ impl GameSnapshot {
     }
 
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
-        crate::sim::game_entity::clear_legacy_bomb_decode();
-        crate::sim::game_entity::clear_legacy_miner_decode();
-        crate::sim::game_entity::clear_legacy_slave_manager_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();
@@ -945,9 +868,10 @@ impl GameSnapshot {
     /// full load still requires the strict current-layout header above.
     pub fn read_metadata(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
         let preamble = Self::read_preamble(bytes)?;
-        // Version 1's metadata prefix stays readable for listing and deleting
-        // incompatible saves. Its world body is never admitted.
-        if preamble.envelope_version != 1 {
+        // Versions 1 and 2 (pre-Milestone-2) keep a readable metadata prefix
+        // for listing and deleting incompatible saves. Their world bodies are
+        // never admitted.
+        if !matches!(preamble.envelope_version, 1 | 2) {
             Self::validate_version(preamble.envelope_version)?;
         }
         // Counter saves before 459 carry no capability marker. A layout id

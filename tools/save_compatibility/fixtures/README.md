@@ -78,7 +78,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-alternate-flh-and-heal-base.sav` | merged writer (Phobos AlternateFLHs and `HealBaseNoScatter`) | `skirmish` |
 | `phobos-missing-cameo.sav` | `601c371f9b` (Phobos `MissingCameo` runtime switch) | `skirmish` |
 | `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
-| `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115) | `skirmish` |
+| `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115; final envelope v2 pre-M2 save) | `skirmish` |
+| `m2-epoch3-skirmish.sav` | Milestone 2 epoch-3 clean save break (`SNAPSHOT_ENVELOPE_VERSION = 3`, live `APC` + `POST`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

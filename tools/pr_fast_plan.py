@@ -45,8 +45,8 @@ SAVE_FIXTURES_PREFIX = 'tools/save_compatibility/fixtures/'
 # misses the module path selects nothing and the step still passes.
 RELEASE_SAVE_TESTS_FILTER = 'sim::snapshot::release_save_tests::'
 SAVE_GUARD_FAST_FILTERS = (
-    f'{RELEASE_SAVE_TESTS_FILTER}every_frozen_save_has_a_load_case',
-    f'{RELEASE_SAVE_TESTS_FILTER}current_writer_has_a_frozen_player_save',
+    f'{RELEASE_SAVE_TESTS_FILTER}frozen_v3_player_save_loads_resumes_and_matches_stock_writer',
+    f'{RELEASE_SAVE_TESTS_FILTER}pre_milestone2_saves_stay_listed_and_refused',
 )
 
 RUST_EXACT_PATHS = frozenset({

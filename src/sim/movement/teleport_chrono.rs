@@ -410,7 +410,7 @@ impl Simulation {
         match warp.state() {
             0 => {
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.set_warped_out(true); // 7197D0
+                    entity.enter_warp_out(); // 7197D0
                     if let Some(warp) = entity.chrono_warp_mut() {
                         warp.set_bytes(true, false);
                         warp.start_timer(frame, CHRONO_WARP_OUT_FRAMES);
@@ -469,7 +469,7 @@ impl Simulation {
                     rules,
                 );
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.set_warped_out(false); // 7198EE, even when an erase head remains
+                    entity.exit_warp_out(); // 7198EE, even when an erase head remains
                     if let Some(warp) = entity.chrono_warp_mut() {
                         warp.set_bytes(false, true);
                     }

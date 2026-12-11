@@ -270,7 +270,7 @@ fn chain(
     }
     let victim = sim.substrate.entities.get_mut(target).unwrap();
     victim.temporal.head = attackers.first().copied();
-    victim.set_warped_out(!attackers.is_empty());
+    victim.set_warped_out_for_test(!attackers.is_empty());
     sim.substrate
         .set_building_online_for_temporal(target, attackers.is_empty(), rules.ares_form());
 }
@@ -1437,7 +1437,7 @@ fn native_initiate_warp_corpus() {
         if input["attackers"][0]["warped"].as_bool() == Some(true) {
             let attacker = sim.substrate.entities.get_mut(attackers[0]).unwrap();
             attacker.temporal.head = Some(u64::MAX);
-            attacker.set_warped_out(true);
+            attacker.set_warped_out_for_test(true);
         }
         if let Some(order) = input["chain"].as_array() {
             let order: Vec<u64> = order

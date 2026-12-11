@@ -1,4 +1,4 @@
-//! The six manager tables in the current snapshot layout.
+//! The six manager tables in the Milestone 2 snapshot layout.
 
 use super::super::{GameSnapshot, adopt_manager_caches_for_test};
 use super::manager_state_fixture;
@@ -34,78 +34,6 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
     assert_eq!(restored_stores.bombs().get(&id), source_stores.bombs().get(&id));
 
     assert_eq!(restored.miner_of(target), sim.miner_of(source));
-    assert_eq!(target.capture_manager(), source.capture_manager());
-    assert_eq!(target.spawn_manager(), source.spawn_manager());
-    assert_eq!(target.cloak(), source.cloak());
-}
-
-#[test]
-fn a_previous_layout_moves_every_cache_into_the_store_block() {
-    use crate::sim::snapshot::migration::{self, previous_layout};
-    use crate::util::save_codec;
-
-    // A released save carries the scenario resources migration validates.
-    const OLD_LAYOUT: u32 = 0xE033_4F41;
-    let fixture =
-        crate::test_fixture::bytes("tools/save_compatibility/fixtures/sparse-349f00aba.sav");
-    let previous = previous_layout(OLD_LAYOUT).expect("the sparse building-facts writer");
-    let mut snapshot: GameSnapshot =
-        save_codec::deserialize_previous(fixture, previous, &mut Vec::new())
-            .expect("release fixture")
-            .0;
-
-    let id = crate::sim::snapshot_restore::seed_legacy_manager_entity_for_test(&mut snapshot.sim);
-    snapshot.layout = OLD_LAYOUT;
-
-    let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");
-    let mut spans = Vec::new();
-    let _: (GameSnapshot, &[u8]) =
-        save_codec::deserialize_previous_with_removals(&old, previous, &mut Vec::new(), &mut spans)
-            .expect("old manager caches decode");
-    assert!(
-        spans.len() >= 6,
-        "the old layout must carry the six entity caches"
-    );
-    let header = GameSnapshot::read_metadata(&old).expect("old header");
-    assert!(
-        migration::supports(&header),
-        "old writer header layout {:#010x}",
-        header.layout
-    );
-    migration::migrate(&mut old).expect("convert the manager caches");
-
-    let restored = GameSnapshot::load(&old).expect("converted snapshot").sim;
-    let source = snapshot.sim.entities().get(id).unwrap();
-    let target = restored.entities().get(id).unwrap();
-    let source_stores = snapshot.sim.manager_stores_for_test();
-    let restored_stores = restored.manager_stores_for_test();
-    assert_eq!(
-        restored_stores.miners().get(&id),
-        snapshot.sim.miner_of(source)
-    );
-    assert_eq!(
-        restored_stores.miners().get(&id).unwrap().unload_active(),
-        source_stores.miners().get(&id).unwrap().unload_active(),
-        "the converted save restores the Miner record"
-    );
-    assert_eq!(
-        restored_stores.capture_managers().get(&id),
-        source.capture_manager()
-    );
-    assert_eq!(
-        restored_stores.spawn_managers().get(&id),
-        source.spawn_manager()
-    );
-    assert_eq!(
-        restored_stores.slave_managers().get(&id),
-        source_stores.slave_managers().get(&id)
-    );
-    assert_eq!(restored_stores.cloaks().get(&id), source.cloak());
-    assert_eq!(
-        restored_stores.bombs().get(&id),
-        source_stores.bombs().get(&id)
-    );
-    assert_eq!(restored.miner_of(target), snapshot.sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
     assert_eq!(target.spawn_manager(), source.spawn_manager());
     assert_eq!(target.cloak(), source.cloak());
@@ -163,49 +91,5 @@ fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
             SnapshotRestoreError::UnknownSavedId(SavedIdError::Unknown { id: 9_999, .. })
         ),
         "{error:?}"
-    );
-}
-
-#[test]
-fn a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one() {
-    use crate::sim::snapshot::migration::{self, previous_layout};
-    use crate::util::save_codec;
-
-    const OLD_LAYOUT: u32 = 0xE033_4F41;
-    let fixture =
-        crate::test_fixture::bytes("tools/save_compatibility/fixtures/sparse-349f00aba.sav");
-    let previous = previous_layout(OLD_LAYOUT).expect("the sparse building-facts writer");
-    let decode = || -> GameSnapshot {
-        save_codec::deserialize_previous(fixture, previous, &mut Vec::new())
-            .expect("release fixture")
-            .0
-    };
-
-    let mut clean = decode();
-    let id = crate::sim::snapshot_restore::add_legacy_test_entity_for_test(&mut clean.sim, false);
-    let mut clean_bytes =
-        save_codec::serialize_previous(&clean, &previous).expect("clean old save");
-
-    let mut dirty = decode();
-    assert_eq!(
-        crate::sim::snapshot_restore::add_legacy_test_entity_for_test(&mut dirty.sim, true),
-        id
-    );
-    let mut dirty_bytes =
-        save_codec::serialize_previous(&dirty, &previous).expect("dirty old save");
-    dirty_bytes.push(0);
-
-    assert!(matches!(
-        migration::migrate(&mut dirty_bytes),
-        Err(migration::MigrationError::TrailingBytes)
-    ));
-    migration::migrate(&mut clean_bytes).expect("the clean old save converts");
-
-    let restored = GameSnapshot::load(&clean_bytes)
-        .expect("converted snapshot")
-        .sim;
-    assert!(
-        restored.manager_stores_for_test().bombs().get(&id).is_none(),
-        "a bomb from the failed conversion leaked into the next save"
     );
 }

@@ -1,10 +1,8 @@
 //! The six manager tables in the snapshot envelope.
 //!
-//! `#5424` moved Miner, Bomb, Capture, Spawn, Slave and Cloak gameplay records
-//! into world-owned stores. The stores stay out of `ObjectSubstrate`'s wire
-//! form, so the envelope carries them in one block. A current save writes
-//! them from the stores; the old layout wrote the entity caches instead, and
-//! [`GameSnapshot`]'s converter moves those caches into this block.
+//! Miner, Bomb, Capture, Spawn, Slave and Cloak gameplay records live in
+//! world-owned stores outside `ObjectSubstrate`'s entity wire form, so the
+//! snapshot envelope carries them in one block.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,8 +58,9 @@ pub struct ManagerStores {
 }
 
 impl ManagerStores {
-    /// Copy the stores into the owned form the converter writes. A normal save
+    /// Copy the stores into an owned snapshot for test assertions. A normal save
     /// uses [`ManagerStoresRef`] and does not call this.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn capture(sim: &Simulation) -> Self {
         Self {
             miners: sim.substrate.miners.records().clone(),
@@ -73,27 +72,12 @@ impl ManagerStores {
         }
     }
 
-    /// Build the tables from the entity caches an old save carries. Used by
-    /// the layout converter before it writes the current block.
-    pub fn from_entity_caches(sim: &Simulation) -> Self {
-        let mut stores = Self {
-            // A live store already owns current bombs; an old layout decoded
-            // them off the entity wire slot into the compatibility map.
-            bombs: sim.bombs.records().clone(),
-            // Live records stay; an old layout's decoded slots add to them.
-            miners: sim.substrate.miners.records().clone(),
-            slave_managers: sim.substrate.slave_managers.records().clone(),
-            ..Self::default()
-        };
-        stores
-            .bombs
-            .extend(crate::sim::game_entity::take_legacy_bombs());
-        stores
-            .miners
-            .extend(crate::sim::game_entity::take_legacy_miners());
-        stores
-            .slave_managers
-            .extend(crate::sim::game_entity::take_legacy_slave_managers());
+    /// Test-only helper that adopts directly installed entity manager read caches
+    /// (`capture_manager`, `spawn_manager`, `cloak`) into the world-owned stores
+    /// alongside any existing `miners`, `bombs`, and `slave_managers` records.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn adopt_entity_caches_for_test(sim: &Simulation) -> Self {
+        let mut stores = Self::capture(sim);
         for (id, entity) in sim.substrate.entities.iter_sorted() {
             if let Some(record) = entity.capture_manager() {
                 stores.capture_managers.insert(id, record.clone());

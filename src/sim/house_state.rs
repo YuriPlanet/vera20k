@@ -14,7 +14,6 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::economy::Economy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
-use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
@@ -680,12 +679,6 @@ pub struct HouseState {
     /// mutable `HouseClass` bytes — gamemd keeps this one on the house type.
     #[serde(default)]
     multiplay_passive: bool,
-    // Keep the two historical wire fields for player saves. They occupy
-    // no live house storage and always write the ordinary computer defaults.
-    #[serde(default, rename = "command_driven")]
-    retired_controller: Discarded<bool>,
-    #[serde(default, rename = "driver_policy")]
-    retired_policy: Discarded<SavedDriverPolicy>,
     /// The HouseType's `Cost*Mult=`, projected from the rules at creation.
     /// Like `multiplay_passive` it is the type's, so it is left out of the
     /// state hash.
@@ -3427,8 +3420,6 @@ impl HouseState {
             vera_commander: Default::default(),
             bench_handicap: BenchHandicap::default(),
             multiplay_passive: false,
-            retired_controller: Default::default(),
-            retired_policy: Default::default(),
             country_cost_mults: CountryCostMults::default(),
             country_speed_mults: CountrySpeedMults::default(),
             is_defeated: false,

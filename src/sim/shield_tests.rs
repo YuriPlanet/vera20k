@@ -404,7 +404,7 @@ fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
         .entities
         .get_mut(target)
         .unwrap()
-        .set_warped_out(false);
+        .set_warped_out_for_test(false);
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(
         sim.substrate

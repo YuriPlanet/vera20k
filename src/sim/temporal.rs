@@ -281,7 +281,7 @@ impl GameEntity {
     pub fn set_temporal_for_test(&mut self, state: TemporalState) {
         let _ = self.note_names();
         self.temporal = crate::util::sparse::Sparse::from_value(state);
-        self.set_warped_out(self.temporal.is_warped());
+        self.set_warped_out_for_test(self.temporal.is_warped());
         self.set_building_online_for_test(!self.temporal.is_warped());
     }
 
@@ -618,7 +618,7 @@ impl Simulation {
         // 71B0EA also reasserts +270 when another firer joins an existing
         // head after Teleport state 2 has cleared the byte.
         if let Some(entity) = self.substrate.entities.get_mut(target) {
-            entity.set_warped_out(true);
+            entity.enter_warp_out();
         }
         // 0x0071B0FC..0x0071B10B: a gattling victim winds down one tick.
         if self
@@ -2342,7 +2342,7 @@ impl crate::sim::world::ObjectSubstrate {
     fn clear_temporal_target(&mut self, target: u64) {
         if let Some(entity) = self.entities.get_mut(target) {
             entity.temporal.head = None;
-            entity.set_warped_out(false);
+            entity.exit_warp_out();
         }
     }
     fn temporal_clear_fields(&mut self, attacker: u64) {

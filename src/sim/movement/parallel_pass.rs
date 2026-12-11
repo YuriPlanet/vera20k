@@ -3927,7 +3927,7 @@ mod tests {
             .entities
             .get_mut(frozen_id)
             .unwrap()
-            .set_warped_out(true);
+            .set_warped_out_for_test(true);
         sim.substrate
             .entities
             .get_mut(dying_id)

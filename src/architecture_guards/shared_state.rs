@@ -416,21 +416,6 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
          that no simulation state reads",
     ),
     (
-        "sim/game_entity/legacy_bomb_wire.rs",
-        11,
-        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded bombs before play",
-    ),
-    (
-        "sim/game_entity/legacy_miner_wire.rs",
-        6,
-        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded miners before play",
-    ),
-    (
-        "sim/game_entity/legacy_slave_wire.rs",
-        6,
-        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",
-    ),
-    (
         "sim/intern.rs",
         2,
         "a process-unique serial per interner, never hashed or saved",

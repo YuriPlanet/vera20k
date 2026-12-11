@@ -4263,8 +4263,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         cols.steady_summaries.reserve(entities.len());
         cols.hot.reserve(entities.len());
         for (id, wire) in entities {
-            let (mut entity, hot) = wire.into_parts();
-            entity.restore_legacy_warp_out();
+            let (entity, hot) = wire.into_parts();
             let has_anim = u8::from(entity.animation.is_some());
             let generation = cols.alloc_generation();
             let raw = cols.ids.len() as u32;
