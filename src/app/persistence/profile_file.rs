@@ -156,14 +156,14 @@ mod tests {
         std::fs::write(retail.join("coopsave.ini"), b"[Progress]\nCurrentMap=2\n").unwrap();
         std::fs::write(
             settings.join(FILENAME),
-            "[Paths]\nGameDir=../retail\nImportSettings=yes\n",
+            b"[Paths] ; Jos\xe9\nGameDir=../retail\nImportSettings=yes\n",
         )
         .unwrap();
         let config = GameConfig::load_from(&settings, &root.join("vera20k")).unwrap();
         import_legacy(&config.paths).unwrap();
         let data = std::fs::read(path(&settings)).unwrap();
         assert!(!crate::util::config::needs_import(&data));
-        assert!(data.starts_with(b"[Paths]\nGameDir=../retail\n"));
+        assert!(data.starts_with(b"[Paths] ; Jos\xe9\nGameDir=../retail\n"));
         let profile = RetailOptionsLoad::from_settings(&settings, &RetailStartupOptions::default())
             .retained_profile;
         assert_eq!(profile.sound_volume(), 0.6);

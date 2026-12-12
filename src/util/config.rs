@@ -108,10 +108,16 @@ pub struct PathsConfig {
     /// from `[Paths] Mod`. The text as written: `app::mods` decides whether
     /// it names a usable folder, so a wrong name never stops the config load.
     mod_name: Option<String>,
+    saved_game_dir: bool,
     migration: Option<legacy::Migration>,
 }
 
 impl PathsConfig {
+    /// An options-only profile has no game selection to preserve.
+    pub fn has_saved_game_dir(&self) -> bool {
+        self.saved_game_dir
+    }
+
     /// VERA.INI and ancillary profile files belong to this writable root.
     pub fn settings_dir(&self) -> &Path {
         &self.settings_dir
@@ -186,6 +192,12 @@ impl PathsConfig {
     fn separate_settings_from_assets(&mut self) -> Result<()> {
         if resolved_directory(&self.settings_dir).starts_with(resolved_directory(&self.ra2_dir)) {
             self.settings_dir = default_settings_dir()?;
+            self.migration = None;
+        }
+        if self.migration.as_ref().is_some_and(|old| {
+            resolved_directory(&old.source).starts_with(resolved_directory(&self.ra2_dir))
+        }) {
+            self.migration = None;
         }
         ensure!(
             !resolved_directory(&self.settings_dir).starts_with(resolved_directory(&self.ra2_dir)),
@@ -388,13 +400,6 @@ impl GameConfig {
     pub fn with_retail_directory(mut self, directory: PathBuf) -> Result<Self> {
         self.paths.ra2_dir = directory;
         self.paths.separate_settings_from_assets()?;
-        if self.paths.migration.as_ref().is_some_and(|old| {
-            resolved_directory(&old.source).starts_with(resolved_directory(&self.paths.ra2_dir))
-                || resolved_directory(&old.directory)
-                    != resolved_directory(self.paths.settings_dir())
-        }) {
-            self.paths.migration = None;
-        }
         Ok(self)
     }
 
@@ -420,10 +425,29 @@ impl GameConfig {
         let fallback = android_unconfigured_asset_root()?;
         #[cfg(not(target_os = "android"))]
         let fallback = retail_asset_root_from_executable(executable)?;
-        Self::load_in(&directory, &fallback)
+        // Older portable installs without a custom settings_dir shared the
+        // platform profile, including mods, maps and sign-in. An explicit
+        // profile or a development checkout stays isolated.
+        let default = if requested_settings_dir().is_none()
+            && !directory.join("Cargo.toml").is_file()
+            && !cfg!(target_os = "android")
+        {
+            default_settings_dir().ok()
+        } else {
+            None
+        };
+        let mut config = Self::read_profile(&directory, &fallback, default.as_deref())?;
+        config.paths.separate_settings_from_assets()?;
+        Ok(config)
     }
 
     pub fn load_in(directory: &Path, fallback: &Path) -> Result<Self> {
+        let mut config = Self::read_profile(directory, fallback, None)?;
+        config.paths.separate_settings_from_assets()?;
+        Ok(config)
+    }
+
+    fn read_profile(directory: &Path, fallback: &Path, default: Option<&Path>) -> Result<Self> {
         let mut directory = directory.to_owned();
         let mut path = profile_path(&directory);
         let mut bytes = read_optional(&path)?;
@@ -445,8 +469,13 @@ impl GameConfig {
             .get("Paths", "GameDir")
             .with_context(parse_error)?
             .is_none()
-            && let Some(old) = legacy::Migration::read(&directory)?
+            && let Some(mut old) = legacy::Migration::read(&directory)?
         {
+            if bytes.is_none()
+                && let Some(default) = default
+            {
+                old.use_default(default);
+            }
             directory = old.directory.clone();
             path = profile_path(&directory);
             let previous = read_optional(&path)?;
@@ -459,16 +488,46 @@ impl GameConfig {
         let mut config = StartupIni::new(bytes.as_deref().unwrap_or_default())
             .config(&directory, fallback)
             .context(ConfigFileError { path, parse: true })?;
-        config.paths.separate_settings_from_assets()?;
-        if let Some(old) = migration
-            && resolved_directory(&old.directory) == resolved_directory(config.paths.settings_dir())
-            && !resolved_directory(&old.source)
-                .starts_with(resolved_directory(&config.paths.ra2_dir))
-        {
-            config.paths.migration = Some(old);
-        }
+        config.paths.migration = migration;
         config.apply_ra2_launch();
         Ok(config)
+    }
+
+    /// Capture manifests hash exactly cwd/VERA.INI. Reject another source
+    /// before a capture can claim that identity for different inputs.
+    pub fn validate_capture_profile() -> Result<()> {
+        for name in [
+            "VERA20K_SETTINGS_DIR",
+            "VERA20K_GAME_DIR",
+            "VERA20K_PLAYER_NAME",
+            "VERA20K_INPUT_DELAY_TICKS",
+            "VERA20K_EXTRA_ANIMATIONS",
+            "VERA20K_TRANSLUCENT_FOG",
+            "VERA20K_HIGH_TERRAIN_BUILDING_LIFT",
+            "VERA20K_PAUSE_ON_FOCUS_LOSS",
+        ] {
+            ensure!(
+                std::env::var_os(name).is_none(),
+                "{name} cannot override a sealed capture"
+            );
+        }
+        ensure!(
+            requested_settings_dir().is_none(),
+            "--settings-dir cannot override a sealed capture"
+        );
+        let cwd = std::env::current_dir()?;
+        ensure!(
+            profile_path(&cwd) == cwd.join(FILENAME),
+            "a capture requires VERA.INI in the working folder"
+        );
+        let bytes = crate::util::file_system::read(cwd.join(FILENAME))?;
+        let ini = StartupIni::new(&bytes);
+        ensure!(
+            ini.get("Paths", "SettingsDir")?.is_none_or(str::is_empty)
+                && ini.get("Paths", "GameDir")?.is_some_and(|s| !s.is_empty()),
+            "a capture requires [Paths] GameDir in its own VERA.INI"
+        );
+        Ok(())
     }
 
     /// VERA: RA2 mode for this launch, once VERA.INI has been read: the
@@ -554,7 +613,8 @@ fn profile_directory(working: &Path, executable: &Path) -> Result<PathBuf> {
         ) || !matches!(
             crate::util::file_system::try_exists(directory.join(legacy::OLD_FILE)),
             Ok(false)
-        ) {
+        ) || crate::util::file_system::exists(directory.join(legacy::ORIGINAL))
+        {
             return Ok(directory.to_owned());
         }
     }
@@ -697,6 +757,7 @@ mod tests {
         let f = ConfigFixture::new();
         let location = f.0.join("launch");
         let old = location.join(legacy::OLD_FILE);
+        std::fs::write(location.join("Cargo.toml"), b"").unwrap();
         let original = "\u{feff}[paths]\nra2_dir=\"games/\\u5c24\\u91cc\"\nmod='Winter;War'\n[gameplay]\ninput_delay_ticks = 2 # local\n[graphics]\nvsync=ignored\n";
         std::fs::write(&old, original).unwrap();
         let config = f.load().unwrap();
@@ -722,6 +783,90 @@ mod tests {
         assert!(select_game_folder(&game.join("player"), &game).is_err());
         assert!(!game.join(FILENAME).exists());
         assert!(!game.join("player").exists());
+    }
+
+    #[test]
+    fn old_portable_game_without_settings_dir_keeps_user_data_and_recovers_launcher_original() {
+        let f = ConfigFixture::new();
+        let default = f.0.join("profile");
+        let install = f.0.join("app");
+        std::fs::create_dir_all(default.join("Mods")).unwrap();
+        std::fs::write(default.join(FILENAME), b"[Audio]\nSoundVolume=0.25\n").unwrap();
+        std::fs::write(
+            install.join(legacy::OLD_FILE),
+            "[paths]\nra2_dir='temporary'\n",
+        )
+        .unwrap();
+        std::fs::write(
+            install.join(legacy::ORIGINAL),
+            "[paths]\nra2_dir='original'\n",
+        )
+        .unwrap();
+        let cfg = GameConfig::read_profile(&install, &install, Some(&default)).unwrap();
+        assert_eq!(cfg.paths.settings_dir(), default);
+        assert_eq!(cfg.paths.ra2_dir, install.join("original"));
+        assert!(cfg.paths.mods_dir().exists());
+        cfg.paths.commit_migration().unwrap();
+        assert!(
+            std::fs::read(default.join(FILENAME))
+                .unwrap()
+                .starts_with(b"[Audio]\nSoundVolume=0.25")
+        );
+        assert!(!install.join(FILENAME).exists());
+    }
+
+    #[test]
+    fn selecting_a_game_cannot_silently_change_a_redirected_profile() {
+        let f = ConfigFixture::new();
+        let game = f.0.join("launch/game");
+        let source = f.0.join("launch");
+        let folder = game.join("player");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(source.join(FILENAME), "[Paths]\nSettingsDir=game/player\n").unwrap();
+        assert!(select_game_folder(&source, &game).is_err());
+        assert!(!folder.join(FILENAME).exists());
+        select_game_folder(&source, &f.0.join("app")).unwrap();
+        assert_eq!(f.load().unwrap().paths.ra2_dir, f.0.join("app"));
+        assert!(folder.join(FILENAME).is_file());
+    }
+
+    #[test]
+    fn capture_is_bound_to_the_working_directory_profile() {
+        const CHILD: &str = "VERA20K_TEST_CAPTURE_PROFILE";
+        if let Ok(expected) = std::env::var(CHILD) {
+            assert_eq!(
+                GameConfig::validate_capture_profile().is_ok(),
+                expected == "valid"
+            );
+            return;
+        }
+        let fixture = ConfigFixture::new();
+        let launch = fixture.0.join("launch");
+        let run = |valid: bool, override_game: bool| {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .current_dir(&launch)
+                .args([
+                    "--exact",
+                    "util::config::tests::capture_is_bound_to_the_working_directory_profile",
+                ])
+                .env(CHILD, if valid { "valid" } else { "invalid" });
+            for (key, _) in std::env::vars_os() {
+                if key != CHILD && key.to_string_lossy().starts_with("VERA20K_") {
+                    child.env_remove(key);
+                }
+            }
+            if override_game {
+                child.env("VERA20K_GAME_DIR", "elsewhere");
+            }
+            let output = child.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+        };
+        std::fs::write(launch.join(FILENAME), "[Paths]\nGameDir=game\n").unwrap();
+        run(true, false);
+        run(false, true);
+        std::fs::write(launch.join(FILENAME), "[Paths]\nSettingsDir=elsewhere\n").unwrap();
+        run(false, false);
     }
 
     #[test]

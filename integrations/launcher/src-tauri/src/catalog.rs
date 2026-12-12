@@ -1,4 +1,4 @@
-use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir};
+use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir, vera_profile_dir};
 use crate::map_preview::{
     decode_map_preview_pack_png, ensure_cached_thumbnail, find_vera_engine_cached_preview,
 };
@@ -392,7 +392,7 @@ pub fn scan_local_maps(
     ra2_dir: Option<&str>,
     custom_maps_dir: Option<&str>,
 ) -> LocalMapCatalog {
-    let data_dir = vera_data_dir(vera_bin);
+    let data_dir = vera_profile_dir(vera_bin);
     let mut scan_targets: Vec<(PathBuf, &'static str)> = vec![
         (app_data_dir().join("generated-maps"), "generated"),
         (data_dir.join("Maps"), "vera-maps"),
@@ -525,7 +525,7 @@ fn parse_mod_ini(mod_dir: &Path, folder_name: &str) -> LocalModEntry {
 }
 
 pub fn scan_local_mods(vera_bin: Option<&str>) -> LocalModCatalog {
-    scan_local_mods_in_dir(&vera_data_dir(vera_bin).join("Mods"))
+    scan_local_mods_in_dir(&vera_profile_dir(vera_bin).join("Mods"))
 }
 
 pub fn scan_local_mods_in_dir(mods_dir: &Path) -> LocalModCatalog {
@@ -726,7 +726,7 @@ fn find_matching_map_file(vera_bin: &str, map_name: &str) -> Option<PathBuf> {
     if map_name.is_empty() || map_name.contains(['/', '\\']) {
         return None;
     }
-    let data_dir = vera_data_dir(Some(vera_bin));
+    let data_dir = vera_profile_dir(Some(vera_bin));
     let search_dirs = [
         data_dir.join("Maps"),
         data_dir.join("Maps").join("Random Maps"),
@@ -1192,7 +1192,7 @@ pub fn inspect_map_card_previews_blocking(
     map_paths: &[String],
 ) -> Vec<MapCardPreview> {
     let cache_dir = app_data_dir().join("map-previews");
-    let vera_previews_dir = vera_data_dir(vera_bin).join("MapPreviews");
+    let vera_previews_dir = vera_profile_dir(vera_bin).join("MapPreviews");
     inspect_map_card_previews_in_dir(map_paths, &cache_dir, Some(&vera_previews_dir))
 }
 
@@ -1319,7 +1319,7 @@ pub fn get_cached_map_preview_paths_blocking(
     map_paths: &[String],
 ) -> Vec<String> {
     let cache_dir = app_data_dir().join("map-previews");
-    let vera_previews_dir = vera_data_dir(vera_bin).join("MapPreviews");
+    let vera_previews_dir = vera_profile_dir(vera_bin).join("MapPreviews");
     get_cached_map_preview_paths_in_dir(map_paths, &cache_dir, Some(&vera_previews_dir))
 }
 
@@ -1511,7 +1511,7 @@ pub fn import_map_files(
     vera_bin: Option<&str>,
     src_paths: &[String],
 ) -> Result<Vec<LocalMapEntry>, String> {
-    let dest_dir = vera_data_dir(vera_bin).join("Maps");
+    let dest_dir = vera_profile_dir(vera_bin).join("Maps");
     import_map_files_into_dir(src_paths, &dest_dir)
 }
 

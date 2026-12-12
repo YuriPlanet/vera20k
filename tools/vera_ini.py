@@ -44,7 +44,9 @@ def startup_profile(path: Path) -> tuple[Path, bytes]:
         raw = path.read_bytes()
     if game_dir(raw) is not None:
         return path, raw
-    old = path.with_name('config.toml')
+    old = path.with_name('config.toml.launcher-bak')
+    if not old.is_file():
+        old = path.with_name('config.toml')
     if not old.is_file():
         return path, raw
     import tomllib

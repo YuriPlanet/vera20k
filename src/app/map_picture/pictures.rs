@@ -387,6 +387,9 @@ fn start(
 ) -> Result<std::process::Child> {
     let executable = std::env::current_exe().context("find VERA20k's executable")?;
     let mut command = std::process::Command::new(executable);
+    if let Some(profile) = crate::util::config::requested_settings_dir() {
+        command.env("VERA20K_SETTINGS_DIR",profile);
+    }
     command
         .args(request.run_args(mod_args, crate::util::ra2_launch::enabled()))
         // The developer sandbox would start a different map at start-up.

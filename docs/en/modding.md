@@ -156,7 +156,10 @@ On upgrade, the first normal start with game files available imports the former
 `config.toml` settings. Existing INI preferences win. The old file is left intact
 for older builds. Once `[Paths] GameDir` is present the game ignores the old file.
 A custom profile folder keeps its settings, with a `[Paths] SettingsDir` pointer
-in the old location. The installer and [example](../../VERA.INI.example) set
+in the old location. Portable installs without an explicit settings folder
+continue using their platform profile. A development checkout gets a separate
+profile in the checkout. If an older launcher crashed during a match, migration
+uses its saved original settings. The installer and [example](../../VERA.INI.example) set
 `ImportSettings=yes` for fresh profiles. The first successful import of the original
 game's options and hotkeys removes this flag.
 

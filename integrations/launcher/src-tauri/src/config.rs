@@ -625,31 +625,89 @@ pub fn is_valid_ra2_dir(dir: &Path) -> bool {
     })
 }
 
-/// Read just the startup path. An imported player name elsewhere in the
-/// profile may still use the original game's encoding.
-fn read_game_dir(profile: &Path) -> Option<PathBuf> {
-    let bytes = fs::read(profile).ok()?;
+/// Read just the startup paths. Other sections can contain native player bytes.
+fn profile_paths(directory: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let path = directory.join("VERA.INI");
+    let bytes = fs::read(&path).or_else(|_| {
+        let alternative = fs::read_dir(directory)?.flatten().map(|entry| entry.path())
+            .filter(|file| file.file_name().is_some_and(|s| s.eq_ignore_ascii_case("VERA.INI"))).min();
+        fs::read(alternative.unwrap_or(path))
+    }).unwrap_or_default();
     let mut paths = false;
+    let (mut game, mut settings) = (None, None);
     for raw in bytes.split(|byte| *byte == b'\n') {
         let line = String::from_utf8_lossy(raw);
         let line = line.trim_start_matches('\u{feff}').trim();
         if line.starts_with('[') {
-            paths = line.split(';').next()?.trim().eq_ignore_ascii_case("[Paths]");
+            paths = line.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("[Paths]");
         } else if paths {
-            let Some((key,value)) = line.split_once('=') else { continue };
-            if !key.trim().eq_ignore_ascii_case("GameDir") {continue}
+            let Some((key, value)) = line.split_once('=') else { continue };
             let value = value.trim();
             let folder = if let Some(rest) = value.strip_prefix('"') {
-                rest.rsplit_once('"')?.0
+                rest.rsplit_once('"').map(|(text, _)| text).unwrap_or_default()
             } else {
-                value.split(';').next()?.trim()
+                value.split(';').next().unwrap_or_default().trim()
             };
             if !folder.is_empty() {
-                return Some(profile.parent()?.join(folder));
+                if key.trim().eq_ignore_ascii_case("GameDir") && game.is_none() {
+                    game = Some(directory.join(folder));
+                } else if key.trim().eq_ignore_ascii_case("SettingsDir") && settings.is_none() {
+                    settings = Some(directory.join(folder));
+                }
             }
         }
     }
-    None
+    (settings, game)
+}
+
+/// On the first launcher start the engine may not yet have imported a
+/// previous installation. Read its paths only, including a pre-crash original.
+fn legacy_paths(directory: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let mut paths = false;
+    let (mut game, mut settings) = (None, None);
+    let Some(text) = ["config.toml.launcher-bak", "config.toml"].iter()
+        .find_map(|file| fs::read_to_string(directory.join(file)).ok()) else {
+        return (None, None);
+    };
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if line.starts_with('[') {
+            paths = line.split('#').next().unwrap_or_default().trim() == "[paths]";
+        } else if paths {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let value = value.trim();
+            let folder = if let Some(raw) = value.strip_prefix('\'') {
+                raw.split_once('\'').map(|(v, _)| v.to_owned())
+            } else {
+                serde_json::Deserializer::from_str(value).into_iter::<String>().next().and_then(Result::ok)
+            };
+            let Some(folder) = folder.filter(|s| !s.is_empty()) else {continue};
+            match key.trim() {
+                "ra2_dir" => game = Some(directory.join(folder)),
+                "settings_dir" => settings = Some(directory.join(folder)),
+                _ => (),
+            }
+        }
+    }
+    (settings, game)
+}
+
+fn installation(directory: &Path) -> (PathBuf, Option<PathBuf>) {
+    let (mut redirect, mut game) = profile_paths(directory);
+    if redirect.is_none() && game.is_none() {
+        (redirect, game) = legacy_paths(directory);
+    }
+    if let Some(profile) = redirect {
+        let (_, selected) = profile_paths(&profile);
+        (profile, selected.or(game))
+    } else {
+        (directory.to_owned(), game)
+    }
+}
+
+/// A custom profile moves Mods, Maps and previews. Staged launch files,
+/// logs and replays still belong to the normal working directory.
+pub fn vera_profile_dir(vera_bin: Option<&str>) -> PathBuf {
+    installation(&vera_data_dir(vera_bin)).0
 }
 
 fn find_in_path(exe_name: &str) -> Option<PathBuf> {
@@ -864,7 +922,7 @@ pub fn detect_install(
         let mut ra2_candidates: Vec<PathBuf> = Vec::new();
 
         // Check existing VERA20k VERA.INI first
-        if let Some(p) = read_game_dir(&data_dir.join("VERA.INI")) {
+        if let Some(p) = installation(&data_dir).1 {
             ra2_candidates.push(p);
         }
 
@@ -981,7 +1039,22 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let profile = dir.join("VERA.INI");
         fs::write(&profile,b"[Other]\nGameDir=wrong\nHandle=Jos\xe9\n[PATHS]\ngamedir=Red Alert II ; old game\n").unwrap();
-        assert_eq!(read_game_dir(&profile), Some(dir.join("Red Alert II")));
+        assert_eq!(installation(&dir).1, Some(dir.join("Red Alert II")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn launcher_follows_the_profile_before_and_after_migration() {
+        let dir = std::env::temp_dir().join(format!("vera_launcher_redirect_{}", std::process::id()));
+        let custom = dir.join("custom");
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(dir.join("config.toml"), "[paths]\nra2_dir='temporary'\n").unwrap();
+        fs::write(dir.join("config.toml.launcher-bak"),
+            "[paths]\nra2_dir=\"original\" # old installation\nsettings_dir='custom'\n").unwrap();
+        assert_eq!(installation(&dir), (custom.clone(), Some(dir.join("original"))));
+        fs::write(dir.join("VERA.INI"), "[Paths]\nSettingsDir=custom\n").unwrap();
+        fs::write(custom.join("vera.ini"), "[Paths]\nGameDir=\"game; edition\"\n").unwrap();
+        assert_eq!(installation(&dir), (custom.clone(), Some(custom.join("game; edition"))));
         fs::remove_dir_all(&dir).unwrap();
     }
 

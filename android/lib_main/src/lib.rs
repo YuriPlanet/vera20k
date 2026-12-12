@@ -907,30 +907,23 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeImportFinished(
     let _ = env.exception_clear();
 }
 
-/// Java publishes these bytes atomically once the copy is ready. Using a
-/// byte array preserves imported player names in the original encoding.
+/// Publish only after Java has renamed the complete copy into place. The
+/// engine resolves the writable profile and atomically updates its raw bytes,
+/// just like the desktop installer.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_vera20k_VeraActivity_nativeProfileForImport(
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeSelectImportedGame(
     mut env: jni::JNIEnv,
     _activity: JObject,
     directory: JString,
-) -> jni::sys::jbyteArray {
-    let result = (|| -> anyhow::Result<jni::sys::jbyteArray> {
+) {
+    let result = (|| -> anyhow::Result<()> {
         let directory: String = env.get_string(&directory)?.into();
         let data = vera20k::util::platform_dir::get()
             .ok_or_else(|| anyhow::anyhow!("The app data directory is unavailable"))?;
-        let game = std::path::Path::new(&directory);
-        let config = vera20k::util::config::GameConfig::load_in(data, game)?;
-        config.paths.commit_migration()?;
-        let contents = vera20k::util::config::profile_for_game(data, game)?;
-        Ok(env.byte_array_from_slice(&contents)?.into_raw())
+        vera20k::util::config::select_game_folder(data, std::path::Path::new(&directory))
     })();
-    match result {
-        Ok(contents) => contents,
-        Err(error) => {
-            let _ = env.throw_new("java/io/IOException", error.to_string());
-            std::ptr::null_mut()
-        }
+    if let Err(error) = result {
+        let _ = env.throw_new("java/io/IOException", error.to_string());
     }
 }
 
@@ -988,9 +981,9 @@ fn register_folder_picker_native() -> bool {
                 fn_ptr: Java_org_vera20k_VeraActivity_nativeImportProgress as *mut std::ffi::c_void,
             },
             jni::NativeMethod {
-                name: "nativeConfigForImport".into(),
-                sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
-                fn_ptr: Java_org_vera20k_VeraActivity_nativeConfigForImport
+                name: "nativeSelectImportedGame".into(),
+                sig: "(Ljava/lang/String;)V".into(),
+                fn_ptr: Java_org_vera20k_VeraActivity_nativeSelectImportedGame
                     as *mut std::ffi::c_void,
             },
             jni::NativeMethod {

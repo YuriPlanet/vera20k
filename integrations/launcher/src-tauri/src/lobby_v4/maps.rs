@@ -1,4 +1,4 @@
-use crate::config::{app_data_dir, vera_data_dir};
+use crate::config::{app_data_dir, vera_profile_dir};
 use base64::Engine as _;
 use reqwest::header::{HeaderValue, AUTHORIZATION, IF_NONE_MATCH};
 use serde_json::{json, Value};
@@ -167,7 +167,7 @@ impl LobbyManager {
 
         // Index installed files in VERA20k/Maps once (`lowercase_name -> (len, full_path)`)
         // so catalog entries get exact `installed` status + direct local paths (matching `.yrm`, `.map`, and `-<sha8>.map`).
-        let maps_dir = vera_data_dir(vera_bin).join("Maps");
+        let maps_dir = vera_profile_dir(vera_bin).join("Maps");
         let installed_files: HashMap<String, (u64, PathBuf)> = fs::read_dir(&maps_dir)
             .ok()
             .into_iter()
@@ -279,7 +279,7 @@ impl LobbyManager {
             return Err("Downloaded map SHA-256 mismatch".to_string());
         }
 
-        let maps_dir = vera_data_dir(vera_bin).join("Maps");
+        let maps_dir = vera_profile_dir(vera_bin).join("Maps");
         fs::create_dir_all(&maps_dir).map_err(|e| format!("Failed to create Maps dir: {e}"))?;
 
         let dest = choose_map_save_path(&maps_dir, file_name, &sha_lower, &bytes);
@@ -370,7 +370,7 @@ impl LobbyManager {
         };
 
         // 1. Check user's existing VERA20k/Maps directory by SHA-256 first.
-        let maps_dir = vera_data_dir(vera_bin).join("Maps");
+        let maps_dir = vera_profile_dir(vera_bin).join("Maps");
         if let Ok(entries) = fs::read_dir(&maps_dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -487,7 +487,7 @@ impl LobbyManager {
         }
 
         // Check user's existing VERA20k/Maps and loose files in ra2_dir by SHA-256 first
-        let mut local_dirs = vec![vera_data_dir(Some(vera_bin)).join("Maps")];
+        let mut local_dirs = vec![vera_profile_dir(Some(vera_bin)).join("Maps")];
         if let Some(rd) = ra2_dir.filter(|s| !s.trim().is_empty()) {
             local_dirs.push(PathBuf::from(rd));
         }

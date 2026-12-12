@@ -8,6 +8,7 @@
 
 # Keep the former machine-local file ignored after migration.
 config.toml
+config.toml.launcher-bak
 /VERA.INI
 /Account.json
 /Maps/

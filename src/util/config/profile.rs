@@ -51,12 +51,8 @@ impl<'a> StartupIni<'a> {
             let line = line.trim_ascii();
             match line.first() {
                 Some(b'[') => {
-                    section = line
-                        .iter()
-                        .position(|b| *b == b']')
-                        .and_then(|end| std::str::from_utf8(&line[1..end]).ok())
-                        .map(str::trim)
-                        .unwrap_or_default();
+                    section =
+                        crate::util::ini_writer::section_header_name(line).unwrap_or_default();
                 }
                 None | Some(b';' | b'#') => (),
                 _ => {
@@ -151,6 +147,7 @@ impl<'a> StartupIni<'a> {
                 legacy_settings_dir: directory.to_owned(),
                 settings_dir: directory.to_owned(),
                 ra2_dir,
+                saved_game_dir: game.is_some(),
                 mod_name: self.get("Paths", "Mod")?.map(str::to_owned),
                 migration: None,
             },
@@ -206,8 +203,7 @@ impl PathsConfig {
     }
 }
 
-/// Prepare an atomic folder selection, including any previous settings. Android
-/// publishes these bytes after the asset copy succeeds.
+/// Edit the selected profile without re-encoding unrelated sections.
 pub fn profile_for_game(directory: &Path, game: &Path) -> Result<Vec<u8>> {
     ensure!(
         !resolved_directory(directory).starts_with(resolved_directory(game)),
@@ -225,7 +221,13 @@ pub fn select_game_folder(directory: &Path, game: &Path) -> Result<()> {
         !resolved_directory(directory).starts_with(resolved_directory(game)),
         "VERA settings must be outside the game folder"
     );
-    let config = GameConfig::load_in(directory, game)?.with_retail_directory(game.to_owned())?;
+    // Resolve a locator before checking the destination. A read-only asset
+    // fallback must never redirect an explicit write into a different profile.
+    let config = GameConfig::read_profile(directory, game, None)?;
+    ensure!(
+        !resolved_directory(config.paths.settings_dir()).starts_with(resolved_directory(game)),
+        "VERA settings must be outside the game folder"
+    );
     config.paths.commit_migration()?;
     let directory = config.paths.settings_dir();
     let bytes = profile_for_game(directory, game)?;

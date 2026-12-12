@@ -8,6 +8,19 @@ file of a random-map room. The probe and the random-map command run in a folder 
 JSON line on stdout and exits 0; on failure it exits non-zero with the reason on stderr. The
 browser package exports them as functions ([Wasm guide](wasm.md)).
 
+## Choosing a profile
+
+Pass `--settings-dir DIR` to select the same profile for the game and its
+headless commands. Use an absolute path for processes with different working
+folders. The desktop launcher passes launch-only choices through the child's
+environment. `VERA20K_SETTINGS_DIR` names the profile folder and
+`VERA20K_GAME_DIR` selects the installation. `VERA20K_PLAYER_NAME`,
+`VERA20K_INPUT_DELAY_TICKS`, `VERA20K_PAUSE_ON_FOCUS_LOSS`,
+`VERA20K_TRANSLUCENT_FOG` and `VERA20K_HIGH_TERRAIN_BUILDING_LIFT` override
+their saved values for that launch. Use `true` or `false` for switches.
+Use matching engine and launcher builds. Engines released before this change
+ignore these variables and can open the wrong installation.
+
 ## Version
 
 ```sh

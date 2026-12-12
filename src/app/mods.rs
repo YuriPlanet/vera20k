@@ -607,8 +607,7 @@ pub fn left_by_a_system(name: &str) -> bool {
 
 impl Mods {
     /// Keep the Mods screen's choice for the next start: `folder`, or the
-    /// original game, as `[Paths] Mod` in the VERA.INI this process reads
-    /// ([`write_choice`]).
+    /// original game, as `[Paths] Mod` in the VERA.INI this process reads.
     pub fn keep_choice(
         &mut self,
         paths: &PathsConfig,

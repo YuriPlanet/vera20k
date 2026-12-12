@@ -5,19 +5,31 @@ use super::*;
 use crate::util::ini_writer::set_ini_values;
 
 pub(super) const OLD_FILE: &str = "config.toml";
+pub(super) const ORIGINAL: &str = "config.toml.launcher-bak";
 
 #[derive(Debug)]
 pub(super) struct Migration {
     pub(super) directory: PathBuf,
     pub(super) source: PathBuf,
+    explicit_directory: bool,
     values: Vec<(&'static str, &'static str, String)>,
 }
 
 impl Migration {
     pub(super) fn read(source: &Path) -> Result<Option<Self>> {
-        let path = source.join(OLD_FILE);
-        let Some(bytes) = read_optional(&path)? else {
-            return Ok(None);
+        // Old launchers temporarily replaced the user's file for one game.
+        // A crash left the original under a different name. Never import the
+        // temporary match settings in its place.
+        let mut path = source.join(ORIGINAL);
+        let bytes = match read_optional(&path)? {
+            Some(original) => original,
+            None => {
+                path = source.join(OLD_FILE);
+                let Some(bytes) = read_optional(&path)? else {
+                    return Ok(None);
+                };
+                bytes
+            }
         };
         let migration = std::str::from_utf8(&bytes)
             .context("legacy file must be UTF-8")
@@ -103,8 +115,15 @@ impl Migration {
         Ok(Self {
             source: source.to_owned(),
             directory,
+            explicit_directory: seen.contains(&("paths", "settings_dir")),
             values,
         })
+    }
+
+    pub(super) fn use_default(&mut self, default: &Path) {
+        if !self.explicit_directory {
+            self.directory = default.to_owned();
+        }
     }
 
     pub(super) fn merge(&self, previous: Option<Vec<u8>>) -> Result<Vec<u8>> {
@@ -141,7 +160,9 @@ impl Migration {
         }
         // Only old portable setups with an explicit external profile need a
         // locator. The settings themselves always live in that profile.
-        if resolved_directory(&self.source) != resolved_directory(directory) {
+        if self.explicit_directory
+            && resolved_directory(&self.source) != resolved_directory(directory)
+        {
             let pointer = profile_path(&self.source);
             let old = read_optional(&pointer)
                 .map_err(std::io::Error::other)?

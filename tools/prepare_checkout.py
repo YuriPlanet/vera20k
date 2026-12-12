@@ -135,7 +135,7 @@ def prepare(root: Path, main: Path, ra2_dir: Path | None) -> list[str]:
             done.append(f'kept the existing {CONFIG}; edit its GameDir to change the game folder')
     elif ra2_dir is not None:
         done.append(write_config(root, ra2_dir))
-    elif root != main and ((main / CONFIG).is_file() or (main / 'config.toml').is_file()):
+    elif root != main and any((main / name).is_file() for name in (CONFIG, 'config.toml.launcher-bak', 'config.toml')):
         done.append(copy_config(main, root))
     if root != main and not os.path.lexists(root / INI) and (main / INI / 'rulesmd.ini').is_file():
         try:
