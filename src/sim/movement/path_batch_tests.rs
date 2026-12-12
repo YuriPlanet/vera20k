@@ -855,25 +855,27 @@ fn a_capped_pass_takes_its_turn_round_the_ids() {
             .map(|&id| (id, WaitingRequest::NoQueue))
             .collect()
     };
-    let ids = |turn: (Vec<(u64, WaitingRequest)>, Vec<(u64, WaitingRequest)>)| {
-        let ids = |turn: Vec<(u64, WaitingRequest)>| -> Vec<u64> {
-            turn.into_iter().map(|(id, _)| id).collect()
-        };
-        (ids(turn.0), ids(turn.1))
+    let pick = |queue: Vec<(u64, WaitingRequest)>, next: &mut u64| {
+        let mut chosen = Vec::new();
+        let waiting = take_turn(&queue, next, 3, &mut chosen)
+            .map(|pair| pair.0)
+            .collect::<Vec<_>>();
+        let served = chosen.into_iter().map(|pair| pair.0).collect::<Vec<_>>();
+        (served, waiting)
     };
     let mut next = 5;
-    let turn = take_turn(pending(&[2, 4, 6]), &mut next, 3);
-    assert_eq!(ids(turn), (vec![6, 2, 4], vec![]));
+    let turn = pick(pending(&[2, 4, 6]), &mut next);
+    assert_eq!(turn, (vec![6, 2, 4], vec![]));
     assert_eq!(next, 5, "a pass under the cap keeps the turn");
     let five = [2, 4, 6, 8, 10];
-    let turn = take_turn(pending(&five), &mut next, 3);
-    assert_eq!(ids(turn), (vec![6, 8, 10], vec![2, 4]));
+    let turn = pick(pending(&five), &mut next);
+    assert_eq!(turn, (vec![6, 8, 10], vec![2, 4]));
     assert_eq!(next, 2);
-    let turn = take_turn(pending(&five), &mut next, 3);
-    assert_eq!(ids(turn), (vec![2, 4, 6], vec![8, 10]));
+    let turn = pick(pending(&five), &mut next);
+    assert_eq!(turn, (vec![2, 4, 6], vec![8, 10]));
     assert_eq!(next, 8);
-    let turn = take_turn(pending(&five), &mut next, 3);
-    assert_eq!(ids(turn), (vec![8, 10, 2], vec![4, 6]));
+    let turn = pick(pending(&five), &mut next);
+    assert_eq!(turn, (vec![8, 10, 2], vec![4, 6]));
     assert_eq!(next, 4);
 }
 
@@ -1079,12 +1081,13 @@ fn a_foot_registered_every_pass_gets_its_turn_within_one_sweep() {
                 ids.push(foot);
                 ids.sort_unstable();
             }
-            let pending = ids.into_iter().map(|id| (id, WaitingRequest::NoQueue));
-            if take_turn(pending.collect(), &mut next, limit)
-                .0
-                .iter()
-                .any(|&(id, _)| id == foot)
-            {
+            let pending: Vec<_> = ids
+                .into_iter()
+                .map(|id| (id, WaitingRequest::NoQueue))
+                .collect();
+            let mut chosen = Vec::new();
+            let _ = take_turn(&pending, &mut next, limit, &mut chosen);
+            if chosen.iter().any(|&(id, _)| id == foot) {
                 break;
             }
             assert!(

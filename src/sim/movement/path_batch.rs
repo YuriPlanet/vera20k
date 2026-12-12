@@ -224,6 +224,7 @@
 //! cell when the foundation covers it.
 
 use crate::util::direction_tables::dir_from_facing16;
+use crate::util::lookup_hash::LookupMap;
 use crate::util::time::{Duration, Instant};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -483,7 +484,7 @@ pub struct PathBatch {
     /// request made between passes waits whether or not the game was saved
     /// in between.
     #[serde(skip)]
-    ready: BTreeMap<u64, ReadySlot>,
+    ready: LookupMap<u64, ReadySlot>,
     /// The kept cell and blocker entry facts of the last pass, or of the
     /// last search a Foot ran at its own turn, and the code-2 chains of the
     /// last pass, each emptied before the next
@@ -543,18 +544,22 @@ impl std::hash::Hash for PathBatch {
 /// ascending id: from `next` on, wrapping round to the lowest ids, the first
 /// `limit` it takes, in that order, and the rest it leaves out; `next` then
 /// moves to the first one left out, if any.
-fn take_turn(
-    mut pending: Vec<(u64, WaitingRequest)>,
+fn take_turn<'a>(
+    pending: &'a [(u64, WaitingRequest)],
     next: &mut u64,
     limit: usize,
-) -> (Vec<(u64, WaitingRequest)>, Vec<(u64, WaitingRequest)>) {
+    chosen: &mut Vec<(u64, WaitingRequest)>,
+) -> impl Iterator<Item = (u64, WaitingRequest)> + 'a {
+    // In a jam most registrations wait. Copy only the bounded prefix in
+    // service order and leave the rest in the original allocation.
     let split = pending.partition_point(|&(id, _)| id < *next);
-    pending.rotate_left(split);
-    let left_out = pending.split_off(limit.min(pending.len()));
-    if let Some(&(id, _)) = left_out.first() {
+    let (low, high) = pending.split_at(split);
+    let mut remaining = high.iter().chain(low).copied();
+    chosen.extend(remaining.by_ref().take(limit));
+    if let Some((id, _)) = remaining.clone().next() {
         *next = id;
     }
-    (pending, left_out)
+    remaining
 }
 
 /// The Find_Path request a waiting Foot repeats at its next frame's turn.
@@ -912,11 +917,12 @@ impl PathBatch {
     /// Foot whose recursion it left out registers as that recursion. Asking
     /// again with the answer gives the same answer.
     fn registered_request(&self, id: u64, request: WaitingRequest) -> WaitingRequest {
-        match (request, self.left_out_code2.get(&id)) {
-            (WaitingRequest::Code2Ladder { .. }, Some(&urgency)) => {
-                WaitingRequest::Code2Ladder { urgency }
-            }
-            (WaitingRequest::NoQueue, _) => self
+        match request {
+            WaitingRequest::Code2Ladder { .. } => self
+                .left_out_code2
+                .get(&id)
+                .map_or(request, |&urgency| WaitingRequest::Code2Ladder { urgency }),
+            WaitingRequest::NoQueue => self
                 .left_out_recursions
                 .get(&id)
                 .copied()
@@ -1174,7 +1180,6 @@ impl Simulation {
         }
         // Saves and hashes see registrations in arrival order. At the pass,
         // sort stably by Foot id and keep each Foot's latest registration.
-        // Drain the buffer into the turns so the next frame can reuse it.
         pending.sort_by_key(|&(id, _)| id);
         pending.dedup_by(|later, earlier| {
             if later.0 == earlier.0 {
@@ -1186,35 +1191,34 @@ impl Simulation {
         });
         let waiting = pending.len();
         let mut repath_turns: [Vec<(u64, WaitingRequest)>; 2] = Default::default();
-        let mut others = Vec::new();
-        for entry in pending.drain(..) {
-            match entry.1.repath_turn() {
-                Some(turn) => repath_turns[turn].push(entry),
-                None => others.push(entry),
+        // Keep the ordinary queue in place. Taking re-paths out preserves
+        // the ascending ID order in all three queues.
+        pending.retain(|&entry| {
+            if let Some(turn) = entry.1.repath_turn() {
+                repath_turns[turn].push(entry);
+                false
+            } else {
+                true
             }
-        }
-        // The code-2 re-paths this pass leaves out keep their urgencies.
-        let mut turn = Vec::new();
+        });
+        let mut turn = Vec::with_capacity(waiting.min(3 * SEARCHES_PER_PASS));
         let mut repaths = [0; 2];
-        for ((count, next), taken) in repaths
+        for ((count, next), requests) in repaths
             .iter_mut()
             .zip(&mut batch.next_repath)
-            .zip(repath_turns)
+            .zip(&repath_turns)
         {
-            let (taken, left_out) = take_turn(taken, next, SEARCHES_PER_PASS);
+            *count = requests.len().min(SEARCHES_PER_PASS);
+            let remaining = take_turn(requests, next, SEARCHES_PER_PASS, &mut turn);
             batch
                 .left_out_code2
-                .extend(left_out.iter().filter_map(code2_urgency));
-            *count = taken.len();
-            turn.extend(taken);
+                .extend(remaining.filter_map(|entry| code2_urgency(&entry)));
         }
-        // The recursions it leaves out stay recursions.
-        let (others, left_out) = take_turn(others, &mut batch.next_turn, SEARCHES_PER_PASS);
-        batch.left_out_recursions = left_out
-            .into_iter()
+        let remaining = take_turn(pending, &mut batch.next_turn, SEARCHES_PER_PASS, &mut turn);
+        batch.left_out_recursions = remaining
             .filter(|&(_, request)| request.is_recursion())
             .collect();
-        turn.extend(others);
+        pending.clear();
         let searched = turn.len();
         let (turns, expanded, repaths_made, largest_search, beside) =
             match path_grid_snapshot(&self.map.path_grid) {
@@ -1266,6 +1270,7 @@ impl Simulation {
         #[cfg(any(test, feature = "test-support"))]
         {
             batch.answered = batch.ready.keys().copied().collect();
+            batch.answered.sort_unstable();
         }
         let answered = batch.ready.len();
         batch.stats.finish(
