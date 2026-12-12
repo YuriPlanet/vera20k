@@ -433,7 +433,7 @@ impl Simulation {
         let Some(house) = self.houses.get_mut(&target_id) else {
             return Err(DebugToolsError::UnknownHouse);
         };
-        house.set_difficulty_live(difficulty, &rules.general, country_biases, policy);
+        house.set_difficulty_live(difficulty, rules, country_biases, policy);
         self.debug_tools.owner = Some(owner);
         self.debug_tools.modified = true;
         self.note_revision();
@@ -2062,21 +2062,40 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
     fn trainer_ai_difficulty_switches_a_computer_house_live() {
         use crate::sim::house_state::HouseDifficulty;
         let (mut sim, _owner, computer) = with_computer();
-        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        let mut rules = crate::rules::ruleset::RuleSet::empty_for_test().clone();
+        // Distinct rows prove the live switch rewrites the house's retained row
+        // values, not only the enum its AI tables index.
+        rules.general.difficulty_rows[0].repair_delay = 0.10;
+        rules.general.difficulty_rows[1].repair_delay = 0.20;
+        rules.general.difficulty_rows[2].repair_delay = 0.40;
         assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Normal);
         let before = sim.state_hash();
         let previous = sim
-            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules)
+            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, &rules)
             .unwrap();
         assert_eq!(previous, HouseDifficulty::Normal);
         assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Easy);
+        assert_eq!(sim.houses[&computer].repair_delay(), 0.40);
         assert_ne!(sim.state_hash(), before);
         assert!(trainer_modified(&sim.debug_tools));
         // Repeating the same selection is a no-op, not a second write.
         let repeated = sim
-            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules)
+            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, &rules)
             .unwrap();
         assert_eq!(repeated, HouseDifficulty::Easy);
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_noop_does_not_mark_the_trainer_modified() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, computer) = with_computer();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Normal);
+        let previous = sim
+            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Normal, rules)
+            .unwrap();
+        assert_eq!(previous, HouseDifficulty::Normal);
+        assert!(!trainer_modified(&sim.debug_tools));
     }
 
     #[test]

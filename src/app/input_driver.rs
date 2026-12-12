@@ -698,16 +698,35 @@ fn skirmish_ai_difficulty(
         AiLevel::Normal => HouseDifficulty::Normal,
         AiLevel::Hard => HouseDifficulty::Hard,
     };
-    let targets: Vec<String> = computers
+    let matching: Vec<(String, HouseDifficulty)> = computers
         .into_iter()
         .filter(|(name, _)| {
             house
                 .as_deref()
                 .is_none_or(|target| name.eq_ignore_ascii_case(target))
         })
+        .collect();
+    if matching.is_empty() {
+        return Err("VERA:CheatUsage");
+    }
+    // A selection that changes nothing must not close the replay segment.
+    let targets: Vec<String> = matching
+        .into_iter()
+        .filter(|(_, current)| *current != difficulty)
         .map(|(name, _)| name)
         .collect();
     if targets.is_empty() {
+        return Ok(format!(
+            "AI difficulty: {} already",
+            difficulty_label(difficulty)
+        ));
+    }
+    let trainer_ready = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_available());
+    if !trainer_ready {
         return Err("VERA:CheatUnavailable");
     }
     let modified = state
@@ -774,6 +793,14 @@ fn skirmish_toggle_trainer_flag(
         .simulation
         .cheat_flags();
     let on = flip(&mut flags);
+    let trainer_ready = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_available());
+    if !trainer_ready {
+        return Err("VERA:CheatUnavailable");
+    }
     let modified = state
         .match_state
         .sim_runtime
@@ -862,6 +889,14 @@ fn skirmish_promote_selected(state: &mut AppState) -> Result<String, &'static st
     }
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    let trainer_ready = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_available());
+    if !trainer_ready {
         return Err("VERA:CheatUnavailable");
     }
     let modified = state

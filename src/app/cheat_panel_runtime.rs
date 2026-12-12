@@ -1296,6 +1296,9 @@ fn summarize_flags(flags: CheatFlags) -> String {
     if flags.instant_superweapons {
         active.push("InstantSW");
     }
+    if flags.infinite_ore {
+        active.push("InfOre");
+    }
     if flags.damage_scale > 1 {
         let mut msg = format!("Damage {}x", flags.damage_scale);
         if !active.is_empty() {

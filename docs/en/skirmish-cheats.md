@@ -25,11 +25,21 @@ already entered.
 | `/spawn ZEP 100` | Places up to 100 Kirov Airships where you click. |
 | `/help` | Lists the commands. |
 
-`/money`, `/build`, `/ore`, `/reveal`, `/elite` and `/ai` are trainer writes: they need **Allow cheat codes**,
-close replay recording for the match, and never enter a network match. `/ai`
-applies at once: the house reads the selected row's combat multipliers and
-every difficulty-indexed AI table, and leaving Hard drops the Brutal VERA
-commander, a Hard-only seat.
+`/build`, `/ore`, `/reveal`, `/elite`, `/ai`, and `/money` without an amount
+are trainer writes: they need **Allow cheat codes**, close replay recording for
+the match, and never enter a network match. `/money <amount>` stays a recorded
+cheat command that replays like `/spysat`.
+
+`/ai` takes effect on the house's next read: combat multipliers and every
+difficulty-indexed AI table change at once, while the current team timer keeps
+its deadline, so the next team can still arrive on the old schedule. Leaving
+Hard drops the Brutal VERA commander, a Hard-only seat; returning to Hard does
+not seat one again.
+
+`/ore` applies to every harvester, human or computer: a cut fills the hold from
+the cell's ore or gem type while the cell keeps its density, and a density-0
+cell still yields nothing. `/reveal` also accepts `/map` and `/fullmap`;
+`/build` accepts `/instantbuild`; `/elite` accepts `/promote`.
 
 `/spawn` accepts infantry, vehicle, ship and aircraft IDs from the active rules,
 including units added by a mod. Both `/spawn` and `/rhino` accept 1 to 1,000

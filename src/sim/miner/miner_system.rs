@@ -1562,8 +1562,9 @@ fn harvest_ore_tick(
         return Ok(false);
     }
     // Infinite Ore: a cut still fills the hold, but the cell keeps its
-    // density, so the field never runs dry. Weeders already produce without
-    // reduction above, and craters keep their ordinary reduction.
+    // density, so the field never runs dry. A density-0 cell stays empty for
+    // the ordinary path and does not feed this one. Weeders already produce
+    // without reduction above, and craters keep their ordinary reduction.
     if !weeder
         && crate::sim::cheats::cheat_flags(debug_tools).infinite_ore
         && let Some(view) = overlay_grid
@@ -1579,6 +1580,7 @@ fn harvest_ore_tick(
                 .ok()
                 .flatten()
             })
+        && view.overlay_data > 0
         && let Some(bale) = CargoBale::of_type(view.tiberium_type, view.resource_type, rules)
     {
         snap.miner.add_bales(bale, 1);
