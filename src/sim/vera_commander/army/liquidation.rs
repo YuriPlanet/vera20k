@@ -7,7 +7,7 @@ use crate::rules::object_type::{FactoryType, ObjectCategory};
 use crate::rules::prerequisite::Prerequisite;
 use crate::sim::commander_bridge::sustains_base;
 use crate::sim::commander_state::{Plan, Strategy};
-use crate::sim::production::{can_sell_building, techno_refund};
+use crate::sim::production::{PRODUCTION_STEPS, can_sell_building, techno_refund};
 use crate::sim::world::cost_of;
 
 #[derive(Default, Debug)]
@@ -40,6 +40,28 @@ struct Budget {
 }
 
 impl Budget {
+    /// Count work completed as well as units delivered. A slow queue still
+    /// makes progress, but a finished unit can wait forever for a clear exit.
+    fn observe_production(
+        &mut self,
+        strategy: &mut Strategy,
+        frame: u32,
+        built: u32,
+        progress: u32,
+        selling: bool,
+    ) -> u32 {
+        let output = built
+            .wrapping_mul(u32::from(PRODUCTION_STEPS) + 1)
+            .wrapping_add(progress);
+        if strategy.output != output || selling {
+            strategy.output = output;
+            strategy.idle_since = None;
+        }
+        let idle = frame.saturating_sub(*strategy.idle_since.get_or_insert(frame));
+        self.stalled = idle > 1800;
+        idle
+    }
+
     fn choose<'a>(&self, sites: &'a [Asset]) -> Option<&'a Asset> {
         let cash = self.money - self.owed;
         // A replacement in production counts even when the factory is
@@ -158,6 +180,7 @@ pub(super) fn fund(
         ..Default::default()
     };
     let mut busy = [false; 4];
+    let mut progress = 0_u32;
     let mut cancel = Vec::new();
     for f in sim.production().factories().iter_insertion_ordered() {
         if f.owner() != view.owner {
@@ -176,6 +199,7 @@ pub(super) fn fund(
         }
         budget.owed += i64::from(f.balance().max(0));
         budget.producing = true;
+        progress = progress.saturating_add(u32::from(f.progress()));
         let category = sim
             .interner()
             .object_type(pending.type_id, rules)
@@ -232,24 +256,20 @@ pub(super) fn fund(
         }
     }
     budget.queues = useful.iter().filter(|&&v| v).count();
-    // A lack of exits or a disabled factory can briefly hide all choices.
-    // Wait for a real stall, refreshing on every completed unit.
-    let output = house.stats().built();
     let selling = view
         .own
         .iter()
         .any(|u| u.mission == Some(MissionType::Selling));
-    if strategy.output != output || selling {
-        strategy.output = output;
-        strategy.idle_since = None;
-    }
+    let idle = budget.observe_production(
+        strategy,
+        view.frame,
+        house.stats().built(),
+        progress,
+        selling,
+    );
     if selling {
         return;
     }
-    let idle = view
-        .frame
-        .saturating_sub(*strategy.idle_since.get_or_insert(view.frame));
-    budget.stalled = idle > 1800 && !budget.producing;
     let power = view
         .own
         .iter()
@@ -404,6 +424,36 @@ mod tests {
         assert_eq!(pick(&b, 4), None);
         b.fighting = false;
         assert_eq!(pick(&b, 4), Some(5));
+    }
+
+    #[test]
+    fn next_gen_waits_for_slow_production_but_releases_a_blocked_exit() {
+        let mut budget = Budget {
+            producing: true,
+            fighting: true,
+            ..Default::default()
+        };
+        let mut strategy = Strategy::default();
+        let sites = [Asset {
+            factory: true,
+            busy: true,
+            ..site(2)
+        }];
+        let complete = u32::from(PRODUCTION_STEPS);
+        // Much longer than the stall window overall, with ongoing work.
+        for (frame, progress) in [(0, 0), (1500, 1), (3000, 2), (4500, complete)] {
+            budget.observe_production(&mut strategy, frame, 3, progress, false);
+            assert!(budget.choose(&sites).is_none());
+        }
+        // A paid unit stuck in TryLater makes no further progress.
+        budget.observe_production(&mut strategy, 6300, 3, complete, false);
+        assert!(budget.choose(&sites).is_none());
+        budget.observe_production(&mut strategy, 6330, 3, complete, false);
+        assert_eq!(budget.choose(&sites).unwrap().id, 2);
+        budget.short_game = true;
+        assert!(budget.choose(&sites).is_none());
+        budget.observe_production(&mut strategy, 6360, 4, 0, false);
+        assert!(!budget.stalled);
     }
 
     #[test]

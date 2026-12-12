@@ -513,7 +513,8 @@ percent from `Computer1`'s starting credits and from every load its harvesters
 bring in, so the commander can be tried with less money than the AI it plays.
 `--countries Russia,America` gives each computer its own country.
 `--vera-ai-ini <path>` reads VERA AI's values from that file in place of the
-built-in `vera_ai.ini`, so one build can try other values; the game never
+built-in profiles for the whole run, including VERA AI seats. Supply
+a complete file with `NextGen=yes` to test adaptive tactics. The game never
 reads it. `--seat-vera-ai-ini 2:<path>` has `Computer2` alone read VERA AI's
 values from that file, so two VERA AIs with different values can play each
 other. These options are for testing only.

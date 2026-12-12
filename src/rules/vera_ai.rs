@@ -476,11 +476,18 @@ impl VeraAiRules {
     /// income. Only the settings in its overlay differ.
     fn adaptive() -> &'static Self {
         static ADAPTIVE: std::sync::OnceLock<VeraAiRules> = std::sync::OnceLock::new();
-        ADAPTIVE.get_or_init(|| {
-            let mut ini = IniFile::from_str(include_str!("vera_ai.ini"));
-            ini.merge(&IniFile::from_str(include_str!("vera_ai_adaptive.ini")));
-            Self::from_ini(&ini)
-        })
+        ADAPTIVE.get_or_init(|| Self::adaptive_settings(TUNING_OVERRIDE.get().map(String::as_str)))
+    }
+
+    fn adaptive_settings(replacement: Option<&str>) -> Self {
+        // sim-bench supplies a complete tuning file, including its choice
+        // of NextGen. Do not silently layer shipped values over the trial.
+        if let Some(text) = replacement {
+            return Self::from_text(text);
+        }
+        let mut ini = IniFile::from_str(include_str!("vera_ai.ini"));
+        ini.merge(&IniFile::from_str(include_str!("vera_ai_adaptive.ini")));
+        Self::from_ini(&ini)
     }
 
     fn from_ini(ini: &IniFile) -> Self {
@@ -672,6 +679,17 @@ impl<'a> AiRules<'a> {
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vera_seat_respects_the_complete_benchmark_override() {
+        let custom =
+            "[VeraAI]\nWarFactoryCounts=4,1,1\n[VeraAIBrain]\nNextGen=no\nRallyDistance=23\n";
+        let tuned = VeraAiRules::adaptive_settings(Some(custom));
+        assert_eq!(tuned, VeraAiRules::from_text(custom));
+        assert!(!tuned.brain_tuning().next_gen);
+        assert_eq!(tuned.brain_tuning().rally_distance, 23);
+        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().next_gen);
+    }
 
     /// Each key the built-in file sets reads as a list for the three
     /// difficulties.
