@@ -1483,6 +1483,29 @@ impl ObjectType {
                 section.read_bool("WaterBound", default)
             },
             naval: section.read_bool("Naval", false),
+            // Phobos UnitTypeExt reads these in its own UnitTypeClass
+            // LoadFromINI hook; only vehicles own that extension.
+            sinkable: phobos_read(|| {
+                if category == ObjectCategory::Vehicle {
+                    section.read_phobos_nullable_bool("Sinkable", None)
+                } else {
+                    None
+                }
+            }),
+            sink_speed: phobos_read(|| {
+                if category == ObjectCategory::Vehicle {
+                    section.read_phobos_nullable_int("SinkSpeed", None)
+                } else {
+                    None
+                }
+            }),
+            sinkable_squid_grab: phobos_read(|| {
+                if category == ObjectCategory::Vehicle {
+                    section.read_phobos_nullable_bool("Sinkable.SquidGrab", None)
+                } else {
+                    None
+                }
+            }),
             number_impassable_rows: section.read_int("NumberImpassableRows", -1),
 
             // Rules' ordered processor publishes the retained reader result.

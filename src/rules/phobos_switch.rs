@@ -24,7 +24,9 @@
 //! considered-as list (a TechnoType's `TeamMember.ConsideredAs`), the fly
 //! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
-//! image swap (`[General] ArtImageSwap`), the airstrike flare colours
+//! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
+//! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
+//! airstrike flare colours
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
