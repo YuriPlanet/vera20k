@@ -574,18 +574,17 @@ impl SimTeamAi for Simulation {
             let was_leaving_map = team.leaving_map;
             // TeamClass::AI @0x006E9140, retail gamemd.exe:6E92D0..6E9320
             // raises23 while the empty Team still exists for HasOccurred23.
-            if was_leaving_map {
-                self.raise_team_left_map_tags(
+            let tag_effects = was_leaving_map
+                && self.raise_team_left_map_tags(
                     TeamTagOrder::Forward,
                     rules,
                     registry,
                     frame_effects,
                 );
-            }
             self.destroy_team(team_id, rules);
             let had_follow_ups = self.has_call_follow_ups();
             self.apply_call_follow_ups(rules, frame_effects);
-            if !was_empty || was_leaving_map || had_follow_ups {
+            if !was_empty || tag_effects || had_follow_ups {
                 prep.invalidate();
             }
             return;
@@ -703,20 +702,19 @@ impl SimTeamAi for Simulation {
             team.zone = None;
             if team.has_been_full {
                 let was_leaving_map = team.leaving_map;
-                if was_leaving_map {
-                    //6EA49F..6EA4D2 raises23 while this empty Team still
-                    //exists. Callbacks can destroy Teams or create new Tags.
-                    self.raise_team_left_map_tags(
+                // Broadcast before destruction. Listeners can change the
+                // world even when the departing team has no members.
+                let tag_effects = was_leaving_map
+                    && self.raise_team_left_map_tags(
                         TeamTagOrder::Reverse,
                         rules,
                         registry,
                         frame_effects,
                     );
-                }
                 self.destroy_team(team_id, rules);
                 let had_follow_ups = self.has_call_follow_ups();
                 self.apply_call_follow_ups(rules, frame_effects);
-                return if !was_leaving_map && !had_follow_ups {
+                return if !tag_effects && !had_follow_ups {
                     TeamRecalcOutcome::DestroyedCleanEmpty
                 } else {
                     TeamRecalcOutcome::DestroyedWithEffects
@@ -780,24 +778,25 @@ impl SimTeamAi for Simulation {
             }
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some((entity, hot)) = self.entities().get_with_hot(member) else {
+            let Some((entity, core, mission)) = self.entities().get_with_core_and_mission(member)
+            else {
                 continue;
             };
             let initiated =
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member);
             if !member_is_live_joined(
                 entity,
-                hot.status(),
-                hot.health(),
+                core.status(),
+                core.health(),
                 initiated,
                 self.object_placement_scope_active(),
             ) {
                 continue;
             }
             let stray = team_stray(self.team_script_vm().vm(), team_id, rules);
-            let mission = hot.mission().effective().known();
+            let mission = mission.effective().known();
             let area_guarding_target = mission == Some(MissionType::AreaGuard)
-                && self.entities().attack_target_of(member).is_some();
+                && core.attack_target().target().is_some();
             if team_member_distance(
                 self.entities(),
                 self.voxel_anims(),

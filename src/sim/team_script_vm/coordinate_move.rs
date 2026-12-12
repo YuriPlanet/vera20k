@@ -100,14 +100,16 @@ impl SimTeamCoordinateMove for Simulation {
                 let Some(team) = vm.teams.get(&team_id) else {
                     break 'walk;
                 };
-                let Some((mut entity, mut hot)) = self.entities().get_with_hot(member) else {
+                let Some((mut entity, mut core, mut mission)) =
+                    self.entities().get_with_core_and_mission(member)
+                else {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = base_stray;
                 if member_awaits_join_up(
-                    hot.status(),
-                    hot.health(),
+                    core.status(),
+                    core.health(),
                     initiated,
                     self.object_placement_scope_active(),
                 ) {
@@ -117,11 +119,10 @@ impl SimTeamCoordinateMove for Simulation {
                     if sent {
                         finished = false;
                     }
-                    let Some((joining, joining_hot)) = self.entities().get_with_hot(member) else {
+                    let Some(joined) = self.entities().get_with_core_and_mission(member) else {
                         continue;
                     };
-                    entity = joining;
-                    hot = joining_hot;
+                    (entity, core, mission) = joined;
                     initiated = team_member_initiated(
                         self.team_script_vm().vm(),
                         team_id,
@@ -131,10 +132,10 @@ impl SimTeamCoordinateMove for Simulation {
                     base_stray = team_stray(self.team_script_vm().vm(), team_id, rules);
                     stray = base_stray;
                 }
-                let status = hot.status();
+                let status = core.status();
                 let unload = MissionType::Unload as i32;
-                let unloading = hot.mission().effective().raw() == unload
-                    || hot.mission().queued().raw() == unload;
+                let unloading = mission.effective().raw() == unload
+                    || mission.queued().raw() == unload;
                 if unloading {
                     finished = false;
                 }
@@ -142,7 +143,7 @@ impl SimTeamCoordinateMove for Simulation {
                     || !member_is_live_joined(
                         entity,
                         status,
-                        hot.health(),
+                        core.health(),
                         initiated,
                         self.object_placement_scope_active(),
                     )
@@ -216,7 +217,7 @@ impl SimTeamCoordinateMove for Simulation {
                     }
                 }
                 if near {
-                    if hot.mission().effective() == MissionId::from_known(MissionType::Move) {
+                    if mission.effective() == MissionId::from_known(MissionType::Move) {
                         let still_moving = entity.navigation.nav_com().is_some_and(|nav| {
                             team_member_distance(
                                 self.entities(),
@@ -229,7 +230,7 @@ impl SimTeamCoordinateMove for Simulation {
                                 || crate::sim::movement::motion_query::is_moving(entity)
                                     == Some(true)
                         });
-                        if !still_moving && self.entities().attack_target_of(member).is_none() {
+                        if !still_moving && core.attack_target().target().is_none() {
                             self.team_member_set_destination(member, None, rules);
                             self.apply_call_follow_ups(rules, frame_effects);
                             crate::sim::world::enter_idle_mode(
@@ -247,7 +248,7 @@ impl SimTeamCoordinateMove for Simulation {
                         }
                     }
                 } else {
-                    if aggressive && self.entities().attack_target_of(member).is_some() {
+                    if aggressive && core.attack_target().target().is_some() {
                         if !entity.tesla_charger_active() {
                             continue;
                         }
@@ -256,14 +257,15 @@ impl SimTeamCoordinateMove for Simulation {
                         self.team_member_clear_target(member, rules);
                         self.apply_call_follow_ups(rules, frame_effects);
                         cached_focus = None;
-                        let Some((recalled, recalled_hot)) = self.entities().get_with_hot(member)
+                        let Some((recalled, _, new_mission)) =
+                            self.entities().get_with_core_and_mission(member)
                         else {
                             continue;
                         };
                         entity = recalled;
-                        hot = recalled_hot;
+                        mission = new_mission;
                     }
-                    if hot.mission().effective() != MissionId::from_known(MissionType::Move) {
+                    if mission.effective() != MissionId::from_known(MissionType::Move) {
                         self.team_member_queue_mission(member, MissionType::Move, rules);
                         self.team_member_commence(member, rules);
                         cached_focus = None;

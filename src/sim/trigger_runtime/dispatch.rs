@@ -260,13 +260,18 @@ impl Simulation {
     /// into the slot. Natively that revisit never ends while one of its
     /// Triggers keeps occurring, and it can first spring a sibling Trigger
     /// that Rust drops.
+    ///
+    /// Reports whether any action fired or the world applied follow-ups.
+    /// Registering an event alone can update trigger state but cannot move
+    /// a team member, change a cell or affect recruiting.
     pub fn raise_team_left_map_tags(
         &mut self,
         order: TeamTagOrder,
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
+        let mut fired = false;
         let mut ordinal = match order {
             TeamTagOrder::Forward => Some(0),
             TeamTagOrder::Reverse => self.trigger_runtime.logic_tags.len().checked_sub(1),
@@ -288,6 +293,7 @@ impl Simulation {
                     registry,
                     frame_effects,
                 );
+                fired |= raised;
                 if raised && self.trigger_runtime.logic_tags.is_empty() {
                     break;
                 }
@@ -318,7 +324,9 @@ impl Simulation {
             None,
             super::StockInput::NONE,
         );
+        let follow_ups = self.has_call_follow_ups();
         self.apply_call_follow_ups(rules, frame_effects);
+        fired || follow_ups
     }
 
     /// Original Tag6E53A0 attached-object ingress. `subject` chooses the

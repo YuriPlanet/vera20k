@@ -539,6 +539,21 @@ impl EntityStore {
         Some((entity, self.cols.hot.core(slot)))
     }
 
+    /// One lookup for a member's record, combat state and mission. Team
+    /// movement does not need the timers and effects in the other columns.
+    #[inline]
+    pub fn get_with_core_and_mission(
+        &self,
+        stable_id: u64,
+    ) -> Option<(&GameEntity, &HotCore, &MissionCom)> {
+        let slot = self.slot(stable_id)? as usize;
+        Some((
+            self.cols.entities[slot].as_ref()?,
+            &self.cols.hot.core_slice()[slot],
+            &self.cols.hot.missions_slice()[slot],
+        ))
+    }
+
     /// Borrow both `stable_id`'s cold `GameEntity` and its complete [`HotRow`]
     /// in a single lookup.
     #[inline]

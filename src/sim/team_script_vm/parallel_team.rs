@@ -1163,6 +1163,15 @@ mod tests {
 
     #[test]
     fn empty_team_recalc_preserves_other_teams_precomputed_center() {
+        check_empty_team_recalc(false);
+    }
+
+    #[test]
+    fn leaving_team_without_trigger_actions_preserves_other_centers() {
+        check_empty_team_recalc(true);
+    }
+
+    fn check_empty_team_recalc(leaving_map: bool) {
         use crate::sim::team_script_vm::TeamScriptAction;
         use crate::sim::world::FrameEffects;
 
@@ -1184,7 +1193,7 @@ mod tests {
         t0.members.clear();
         t0.has_been_full = true;
         t0.altered = true;
-        t0.leaving_map = false;
+        t0.leaving_map = leaving_map;
 
         let dummy = sim.effective_shared_cell_dummy();
         let mut prep = prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);

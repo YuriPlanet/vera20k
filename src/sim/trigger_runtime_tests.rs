@@ -1451,7 +1451,18 @@ fn all02_empty_team_only_notifies_logic_tags() {
             Some(&overlay),
             &mut FrameEffects::default(),
         );
-        sim.raise_team_left_map_tags(order, &rules, Some(&overlay), &mut FrameEffects::default());
+        assert!(sim.raise_team_left_map_tags(
+            order,
+            &rules,
+            Some(&overlay),
+            &mut FrameEffects::default(),
+        ));
+        assert!(!sim.raise_team_left_map_tags(
+            order,
+            &rules,
+            Some(&overlay),
+            &mut FrameEffects::default(),
+        ));
         assert!(
             global_variables(&sim.trigger_runtime)[9],
             "the registered Logic Tag must receive the broadcast"
