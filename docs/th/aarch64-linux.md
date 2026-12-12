@@ -12,7 +12,7 @@ VERA20K สร้างและรันได้บนโฮสต์ ARM Linu
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # ตั้งค่า ra2_dir ก่อนรัน
+cp VERA.INI.example VERA.INI    # ตั้งค่า GameDir ก่อนรัน
 cargo build --release --bin vera20k
 ```
 

@@ -128,7 +128,7 @@ export function renderWatchLive(stage: HTMLElement, ctx: WatchLiveViewContext): 
               }
             </div>
           </div>`
-        : `<div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] pr-1 content-start">
+        : `<div class="watch-grid grid overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] content-start">
             ${liveRooms
               .map((w) => {
                 const m = MAPS[w.mapId] || MAPS.heck;
@@ -148,15 +148,15 @@ export function renderWatchLive(stage: HTMLElement, ctx: WatchLiveViewContext): 
                       <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono font-bold bg-[#9a1b1b]/90 border border-[#ff6b6b] text-white">${esc(w.delaySeconds === 0 ? t.live0s : `${w.delaySeconds ?? 120}s`)}</span>
                       <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/85 border border-[#52a8ff]/45 text-[#c8e4ff]">${esc(w.elapsed || '00:00')}</span>
                     </div>
-                    <div class="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2">
-                      <div>
-                        <div class="text-base font-bold text-white">${esc(wName)}</div>
-                        <div class="text-xs text-[#a4ccf4]">${esc(mt.name)} · ${esc(w.format)} · ${w.watchers ?? 0}/${w.maxWatchers ?? 16} ${esc(t.watchersWord)}</div>
-                      </div>
-                      <div class="flex items-center gap-1.5 shrink-0">
-                        <button data-share-watch-id="${esc(w.id)}" data-share-watch-name="${esc(wName)}" data-share-watch-map="${esc(mt.name)}" data-share-watch-fmt="${esc(w.format)}" class="btn-steel h-9 px-3 rounded-[3px] text-xs font-semibold cursor-pointer" title="${esc(L('Copy Discord Watch Invite', '复制 Discord 观战邀请', 'Discord-Zuschauereinladung kopieren', 'คัดลอกลิงก์ชวนชมสดสำหรับ Discord', 'Sao chép lời mời xem trực tiếp Discord'))}">${esc(L('Share', '分享', 'Teilen', 'แชร์', 'Chia sẻ'))}</button>
-                        <button data-watch-id="${esc(w.id)}" class="btn-amber h-9 px-5 rounded-[3px] text-xs font-bold uppercase cursor-pointer">${esc(t.watchBtn)}</button>
-                      </div>
+                  </div>
+                  <div class="watch-actions">
+                    <div>
+                      <div class="text-base font-bold text-white">${esc(wName)}</div>
+                      <div class="text-xs text-[#a4ccf4]">${esc(mt.name)} · ${esc(w.format)} · ${w.watchers ?? 0}/${w.maxWatchers ?? 16} ${esc(t.watchersWord)}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button data-share-watch-id="${esc(w.id)}" data-share-watch-name="${esc(wName)}" data-share-watch-map="${esc(mt.name)}" data-share-watch-fmt="${esc(w.format)}" class="btn-steel h-9 px-3 rounded-[3px] text-xs font-semibold cursor-pointer" title="${esc(L('Copy Discord Watch Invite', '复制 Discord 观战邀请', 'Discord-Zuschauereinladung kopieren', 'คัดลอกลิงก์ชวนชมสดสำหรับ Discord', 'Sao chép lời mời xem trực tiếp Discord'))}">${esc(L('Share', '分享', 'Teilen', 'แชร์', 'Chia sẻ'))}</button>
+                      <button data-watch-id="${esc(w.id)}" class="btn-amber h-9 px-5 rounded-[3px] text-xs font-bold uppercase cursor-pointer">${esc(t.watchBtn)}</button>
                     </div>
                   </div>
                   <div class="p-3.5 grid grid-cols-2 gap-3 text-xs">
@@ -177,7 +177,6 @@ export function renderWatchLive(stage: HTMLElement, ctx: WatchLiveViewContext): 
                               ${wb ? renderRankBadgeSvg(wb, 16, { lang: state.lang }) : ''}
                               <span class="truncate">${esc(p.name)}</span>
                             </span>
-                            ${p.os ? `<span class="font-mono text-[#82b2e4] shrink-0">${p.os.toFixed(1)}</span>` : ''}
                           </div>
                         `;
                           })

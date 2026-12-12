@@ -24,15 +24,15 @@
 
 4. 从这个副本的 `CnCNetYRLauncher.exe` 打开客户端，选择 **Skirmish** 或 **Campaign**。遭遇战使用 **Battle**；不要将本地玩家设置为观战者。选定战役关卡后，用难度滑块选择难度。
 
-脚本适用于 Windows PowerShell 5.1 及以上，不依赖 Python，也不安装运行库或修改注册表。它复制选定的 VERA 可执行文件到客户端根目录，为 VERA 写入指向正版目录的 `config.toml`；原版资源留在原处。必须使用包含本适配的 VERA 构建，普通旧版程序会拒绝 `-SPAWN`。
+脚本适用于 Windows PowerShell 5.1 及以上，不依赖 Python，也不安装运行库或修改注册表。它复制选定的 VERA 可执行文件到客户端根目录，为 VERA 写入指向正版目录的 `VERA.INI`；原版资源留在原处。必须使用包含本适配的 VERA 构建，普通旧版程序会拒绝 `-SPAWN`。
 
-客户端启动方式改为 `vera20k.exe -SPAWN`，清空 Syringe／Ares／Spawner／Phobos 注入参数，并禁用 QRes 和单核绑定。`ModMode=true` 关闭这个副本的官方自动更新，避免更新覆盖适配。CnCNet 与 VERA 共用这个客户端副本中的 `RA2MD.INI`／`KeyboardMD.INI`；生成的 `config.toml` 使用 `settings_dir="."`，正版资源目录中的设置不受影响。仅有 VERA 已支持的设置键会生效，客户端中的原版兼容选项不会变成新的 VERA 功能。
+客户端启动方式改为 `vera20k.exe -SPAWN`，清空 Syringe／Ares／Spawner／Phobos 注入参数，并禁用 QRes 和单核绑定。`ModMode=true` 关闭这个副本的官方自动更新，避免更新覆盖适配。VERA 首次启动时将这个客户端副本中的 `RA2MD.INI`／`KeyboardMD.INI` 导入 `VERA.INI`，后续设置保存在这里，正版资源目录中的设置不受影响。仅有 VERA 已支持的设置键会生效，客户端中的原版兼容选项不会变成新的 VERA 功能。
 
 ## 会修改什么
 
 脚本会在指定客户端内生成以下内容：
 
-- `vera20k.exe`、`config.toml`。
+- `vera20k.exe`、`VERA.INI`。
 - `Resources/ClientDefinitions.ini`、`Renderers.ini`、`GameOptions.ini`，以及主菜单和选项面板相关 INI。主题主菜单也会同步隐藏不支持的入口。
 - `INI/VERA20kMaps.ini`：从现有地图目录筛选 Battle 地图，保留地图描述／预览和起始点信息，只展示 Battle 模式。带有额外强制设置引用的地图不会导入；不会悄悄移除其规则。
 - `INI/VERA20kBattles.ini`：14 个官方 YR 关卡的独立目录。地图本体仍从正版 MIX 读取。

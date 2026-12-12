@@ -1,4 +1,4 @@
-"""The update test: its stand-in config.toml lasts only for its run, its key
+"""The update test: its stand-in VERA.INI lasts only for its run, its key
 survives Git Bash, and a program that hangs fails it."""
 import os
 import sys
@@ -10,7 +10,7 @@ from unittest import mock
 from tools import update_test
 
 
-@unittest.skipIf(update_test.platform() == "windows", "the Windows installer writes its own config.toml")
+@unittest.skipIf(update_test.platform() == "windows", "the Windows installer writes its own VERA.INI")
 class FirstLaunchConfigTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -19,20 +19,43 @@ class FirstLaunchConfigTest(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {"HOME": str(home), "XDG_DATA_HOME": str(home / "share")})
         environment.start()
         self.addCleanup(environment.stop)
-        self.config = update_test.data_folder() / "config.toml"
+        self.config = update_test.data_folder() / "VERA.INI"
         self.game = home / "game"
 
     def test_a_run_removes_the_config_it_wrote_so_the_next_run_names_its_own_game(self):
         with update_test.first_launch_config(self.game):
-            self.assertIn(f'ra2_dir = "{self.game.as_posix()}"', self.config.read_text())
+            self.assertIn(f'GameDir={self.game.as_posix()}', self.config.read_text())
         self.assertFalse(self.config.exists())
 
     def test_a_players_config_stays_as_it_was(self):
         self.config.parent.mkdir(parents=True)
-        self.config.write_text('ra2_dir = "/Games/RA2"\n')
+        self.config.write_text('[Paths]\nGameDir=/Games/RA2\n')
         with update_test.first_launch_config(self.game):
             pass
-        self.assertEqual(self.config.read_text(), 'ra2_dir = "/Games/RA2"\n')
+        self.assertEqual(self.config.read_text(), '[Paths]\nGameDir=/Games/RA2\n')
+
+
+    def test_previous_release_finds_the_same_game_without_a_second_config(self):
+        self.game.mkdir()
+        own = self.config.parent / "ra2"
+        with update_test.first_launch_config(self.game, previous_release=True):
+            self.assertEqual(own.resolve(), self.game.resolve())
+            self.assertFalse((own.parent / "config.toml").exists())
+        self.assertFalse(os.path.lexists(own))
+        self.assertFalse(self.config.exists())
+
+
+class UpgradeProfileTest(unittest.TestCase):
+    def test_old_windows_installer_and_imported_profile_identify_the_same_game(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            game = update_test.Game(root / "vera20k", root, [], [])
+            (root / "config.toml").write_text('[paths]\nra2_dir="game"\n')
+            before = game.files()
+            (root / "VERA.INI").write_bytes(b"[MultiPlayer]\nHandle=Jos\xe9\n[Paths]\nGameDir=game\n")
+            self.assertEqual(game.files(), before)
+            (root / "VERA.INI").write_text("[Paths]\nGameDir=other\n")
+            self.assertNotEqual(game.files(), before)
 
 
 class UpdateKeyTest(unittest.TestCase):

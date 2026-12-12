@@ -39,6 +39,7 @@ match reach the same answer from the same rules, mode and map
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` and `MissileSpawnAttackCell`)
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` on a weapon)
+- [Extended aircraft missions](phobos-extended-aircraft-missions.md) (waypoints, water destinations, Guard/AreaGuard/Attack Move, loop patrol, FastScramble and the `ExtendedAircraftMissions.*` keys)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build

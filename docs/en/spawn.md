@@ -4,9 +4,22 @@ A launcher outside the game starts a match with `-SPAWN` and a `spawn.ini`. Befo
 headless commands answer what that launch needs: the version says which build this is, the probe
 says what a launch on this installation is checked against, and the random-map command makes the
 file of a random-map room. The probe and the random-map command run in a folder whose
-`config.toml` names the game folder; the version needs none. Each opens no window, prints one
+`VERA.INI` names the game folder; the version needs none. Each opens no window, prints one
 JSON line on stdout and exits 0; on failure it exits non-zero with the reason on stderr. The
 browser package exports them as functions ([Wasm guide](wasm.md)).
+
+## Choosing a profile
+
+Pass `--settings-dir DIR` to select the same profile for the game and its
+headless commands. Use an absolute path for processes with different working
+folders. The desktop launcher passes launch-only choices through the child's
+environment. `VERA20K_SETTINGS_DIR` names the profile folder and
+`VERA20K_GAME_DIR` selects the installation. `VERA20K_PLAYER_NAME`,
+`VERA20K_INPUT_DELAY_TICKS`, `VERA20K_PAUSE_ON_FOCUS_LOSS`,
+`VERA20K_TRANSLUCENT_FOG` and `VERA20K_HIGH_TERRAIN_BUILDING_LIFT` override
+their saved values for that launch. Use `true` or `false` for switches.
+Use matching engine and launcher builds. Engines released before this change
+ignore these variables and can open the wrong installation.
 
 ## Version
 
@@ -50,6 +63,9 @@ text the game shows, empty when it has none), the official 2-player Yuri's Reven
 empty in classic RA2 mode and on standalone client installs), and `"generate_map": true` when the
 build has the random-map command below. A build without it
 lacks the field and would start the game for `--generate-map`, so check it first.
+`replay_version` reports the recording format the game reads. Compare it with
+a replay's `header.version` before offering playback. Older builds omit this
+field, so leave playback available when the version is unknown.
 `max_offline_houses` is the most houses a launch with one human and no `[Relay]` section seats,
 120, as offline Skirmish does: `AIPlayers` up to 119, AI rows `Multi2` to `Multi120`, starts
 (`[SpawnLocations]`) and `[HouseTeams]` numbers 0 to 119. Every other launch seats at most 30
@@ -62,7 +78,7 @@ starts a launch in which every human [watches](#spectators) two or more AI, with
 seats [bot modules](#bot-seats), and `bots` lists the
 installation's Bots folder (`file` and `sha256` of each); a build without them lacks both fields
 and refuses `[HouseBots]`.
-The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
+The game folder comes from `VERA.INI` unless `--ra2-dir` names one, the mod from `VERA.INI`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
 labels and `campaigns`'s titles, descriptions and briefings via VERA's language files and mod
@@ -176,7 +192,7 @@ decision.
   again and compare `rules_digest` before starting. On leaving the room, restore the player's
   original file entries and remove keys that were originally absent.
   A new build can expose another key through its own probe. Settings from the game folder
-  (`ares_mix`) or config.toml (`ini_roots_stock` and `resources`) are reported separately.
+  (`ares_mix`) or VERA.INI (`ini_roots_stock` and `resources`) are reported separately.
 - `mod_check`: with a mod that carries a `mod-files.txt`, where its files part from that list
   (`changed`, `missing`, `extra`, at most 20 paths each); otherwise null. It can name a file the
   `mod_files` part leaves out: one that only shows, plays or tells something, such as a `.csf`

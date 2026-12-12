@@ -24,6 +24,7 @@
 //!   the mission table (-128, 127).
 
 use super::MegaMission;
+use super::{ArrivalStep, foot_arrival_step};
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -460,4 +461,64 @@ fn mega_mission_bodies_match_the_original_rows() {
     ]
     .map(|(entry, count)| (entry.to_owned(), count));
     assert_eq!(compared, std::collections::BTreeMap::from(expected));
+}
+
+/// Phobos `0x4DF3BA` / `0x4DF42A`: an extended mission aircraft holds its
+/// Arrival_Target_Handler target instead of running the auxiliary-range scan.
+#[test]
+fn extended_aircraft_holds_at_arrival_target_handler() {
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nExtendedAircraftMissions=yes\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [ORCA]\nStrength=150\nSpeed=8\nAmmo=1\nAirportBound=yes\n\
+             ExtendedAircraftMissions=yes\n",
+        ),
+        &IniFile::from_str(""),
+    )
+    .expect("aircraft rules");
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
+        &IniFile::from_str(""),
+    ));
+    let mut sim = Simulation::new();
+    let type_ref = sim.interner.intern("ORCA");
+    for destination in [Some(TargetKind::Cell(2, 0)), None] {
+        let mut entity = GameEntity::test_default_of_category(
+            1,
+            "ORCA",
+            "Americans",
+            0,
+            0,
+            EntityCategory::Aircraft,
+        );
+        entity.set_type_ref_for_test(type_ref);
+        entity.seldom.mega_mission = MegaMission::attack_move(destination);
+        entity
+            .attack_target
+            .set_for_test(Some(TargetKind::Entity(99)));
+        sim.substrate.entities.insert(entity);
+        let step = foot_arrival_step(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.bombs,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            1,
+            &rules,
+            None,
+        );
+        assert!(
+            matches!(step, Some(ArrivalStep::Hold)),
+            "extended aircraft with destination {destination:?}"
+        );
+    }
 }

@@ -130,6 +130,24 @@ export function resetPreviewStabilityState(): void {
   hdPreviewInFlight = null;
 }
 
+// A zoomed webview can scale container units twice. Use the actual layout box
+// for the image and its percentage-based markers, including after a dock resize.
+function observeMapFrame(container: HTMLElement): void {
+  if (typeof ResizeObserver === 'undefined') return;
+  const frame = container.querySelector<HTMLElement>('.map-art-frame');
+  if (!frame) return;
+  const observer = new ResizeObserver(([entry]) => {
+    if (!frame.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    const { width, height } = entry.contentRect;
+    frame.style.setProperty('--map-width', width + 'px');
+    frame.style.setProperty('--map-height', height + 'px');
+  });
+  observer.observe(frame);
+}
+
 /**
  * Replaces `container.innerHTML` while recycling already-decoded `<img>` elements whose
  * `src` attribute is unchanged. Parses incoming markup inside an inert `<template>` first
@@ -150,6 +168,7 @@ export function setHtmlPreservingImages(container: HTMLElement, html: string): v
 
   if (reusableBySrc.size === 0) {
     container.innerHTML = html;
+    observeMapFrame(container);
     return;
   }
 
@@ -184,6 +203,7 @@ export function setHtmlPreservingImages(container: HTMLElement, html: string): v
   });
 
   container.replaceChildren(tpl.content);
+  observeMapFrame(container);
 
   for (const { marker, img } of swaps) {
     marker.replaceWith(img);
@@ -606,7 +626,7 @@ export function ensureHdPreview(
   pumpHdPreviewQueue();
 }
 
-export function findMatchingLocalMapForFeatured(featuredId: string): LocalMapEntry | null {
+export function findMatchingLocalMapForFeatured(featuredId: string, previewCapacity?: number): LocalMapEntry | null {
   if (state.localMaps.length === 0) return null;
   const keywords: Record<string, string[]> = {
     heck: ['heck_freezes_over', 'heck freezes over', 'heck'],
@@ -622,7 +642,8 @@ export function findMatchingLocalMapForFeatured(featuredId: string): LocalMapEnt
   if (!keys) return null;
   for (const kw of keys) {
     const found = state.localMaps.find(
-      (m) => m.name.toLowerCase().includes(kw) || m.filename.toLowerCase().includes(kw)
+      (m) => (previewCapacity === undefined || m.maxPlayers === previewCapacity)
+        && (m.name.toLowerCase().includes(kw) || m.filename.toLowerCase().includes(kw))
     );
     if (found) return found;
   }
@@ -637,7 +658,9 @@ export function getFeaturedMapPreview(map: MapEntry, priority = true): {
   sha: string;
   localPath: string | null;
 } {
-  const localMatch = findMatchingLocalMapForFeatured(map.id);
+  // A custom map may share a featured name but have a different set of starts.
+  // Explicit room paths bypass this fallback in getActiveRoomMapPreview.
+  const localMatch = findMatchingLocalMapForFeatured(map.id, map.capacity);
   if (localMatch) {
     const cached = state.hdPreviews[localMatch.path];
     if (cached) {
@@ -704,18 +727,9 @@ export function resolvePreviewForMapName(
     theaterFallbackArt,
     fullSize,
   });
-  if (named.localMap) {
-    if (warmLocal && !state.hdPreviews[named.localMap.path]) {
-      ensureHdPreview(named.localMap.path, true);
-      named.isLoading =
-        !named.isWeb &&
-        !state.hdPreviews[named.localMap.path] &&
-        state.hdPreviewLoading.has(named.localMap.path);
-    } else if (!warmLocal && !named.isLiveHd && !named.isWeb && !state.mapCardInspected.has(named.localMap.path)) {
-      scheduleMapCardInspect(named.localMap.path);
-    }
-  }
-  if (!named.localMap && !named.onlineMap && allowFeaturedFallback) {
+  const capacity = named.localMap?.maxPlayers ?? named.onlineMap?.players;
+  const wrongCapacity = capacity != null && capacity > 0 && capacity !== featuredFallback.capacity;
+  if (allowFeaturedFallback && (wrongCapacity || (!named.localMap && !named.onlineMap))) {
     const feat = getFeaturedMapPreview(featuredFallback, warmLocal);
     return {
       src: feat.src,
@@ -729,6 +743,17 @@ export function resolvePreviewForMapName(
       spawns: feat.spawns,
       sha: feat.sha,
     };
+  }
+  if (named.localMap) {
+    if (warmLocal && !state.hdPreviews[named.localMap.path]) {
+      ensureHdPreview(named.localMap.path, true);
+      named.isLoading =
+        !named.isWeb &&
+        !state.hdPreviews[named.localMap.path] &&
+        state.hdPreviewLoading.has(named.localMap.path);
+    } else if (!warmLocal && !named.isLiveHd && !named.isWeb && !state.mapCardInspected.has(named.localMap.path)) {
+      scheduleMapCardInspect(named.localMap.path);
+    }
   }
   return named;
 }

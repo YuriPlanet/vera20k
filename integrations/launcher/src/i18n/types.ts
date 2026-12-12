@@ -186,7 +186,6 @@ export interface Translations {
     balanceOs: string;
     teamStarts: string;
     teamColors: string;
-    avgOs: string;
     joinTeam: (title: string) => string;
     openSlot: string;
     takeSeat: string;
@@ -387,7 +386,6 @@ export interface Translations {
     aiTag: string;
     gameModeLabel: string;
     unitsLabel: string;
-    techLabel: string;
     optBases: string;
     optCrates: string;
     optBridgeDestroy: string;

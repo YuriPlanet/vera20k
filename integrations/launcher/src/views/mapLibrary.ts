@@ -1,3 +1,4 @@
+import { playText } from '../features/playText';
 import {
   downloadOnlineMap,
   isTauriRuntime,
@@ -361,6 +362,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   const q = state.librarySearch.trim().toLowerCase();
   const mf = state.mapFilter;
   const hasLocal = state.localMaps.length > 0;
+  const filteredOut = hasLocal && Boolean(q || mf.onlyFavorites || mf.players !== 'all' || mf.theater !== 'all' || mf.source !== 'all');
   const inTauri = isTauriRuntime();
   const view =
     inTauri && state.mapLibView === 'featured'
@@ -466,21 +468,20 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
     return `<span class="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#0b2a24] text-[#5ee89c]">${esc(eu.sourceVeraMaps)}</span>`;
   };
 
+  const seedsExpanded = stage.querySelector<HTMLDetailsElement>('.saved-map-seeds')?.open;
   const seedsHtml =
     state.savedMapSeeds.length > 0
-      ? `<div class="mb-3 recessed-panel rounded-[3px] p-2.5 space-y-2 text-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-[#fbbf24]">★ ${esc(
-              L(
-                `Saved VR1 Map Seeds (${state.savedMapSeeds.length})`,
-                `已收藏的 VR1 随机种子 (${state.savedMapSeeds.length})`,
-                `Gespeicherte VR1-Karten-Seeds (${state.savedMapSeeds.length})`
-              ,
-                `ซี้ดแผนที่ VR1 ที่บันทึกไว้ (${state.savedMapSeeds.length})`,
-                `Mã seed bản đồ VR1 đã lưu (${state.savedMapSeeds.length})`
-              )
-            )}</span>
-          </div>
+      ? `<details class="saved-map-seeds recessed-panel rounded-[3px]" ${seedsExpanded ? 'open' : ''}>
+          <summary>★ ${esc(
+            L(
+              `Saved VR1 Map Seeds (${state.savedMapSeeds.length})`,
+              `已收藏的 VR1 随机种子 (${state.savedMapSeeds.length})`,
+              `Gespeicherte VR1-Karten-Seeds (${state.savedMapSeeds.length})`
+            ,
+              `ซี้ดแผนที่ VR1 ที่บันทึกไว้ (${state.savedMapSeeds.length})`,
+              `Mã seed bản đồ VR1 đã lưu (${state.savedMapSeeds.length})`
+            )
+          )}</summary>
           <div class="flex flex-wrap gap-1.5">
             ${state.savedMapSeeds
               .slice(0, 12)
@@ -495,7 +496,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
               )
               .join('')}
           </div>
-        </div>`
+        </details>`
       : '';
 
   setHtmlPreservingImages(
@@ -503,8 +504,8 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
     `
     ${renderPreflightBannerHtml(state.lang, getPreflightSnapshot(), isTauriRuntime(), state.engine.preflightBannerDismissed)}
     <div class="shrink-0 mb-2.5 flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.mapsTitle)}</h1>
-      <div class="flex flex-wrap items-center gap-2">
+      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(view === 'local' ? eu.localMapsTab : t.mapsTitle)}</h1>
+      <div class="map-library-tools flex flex-wrap items-center gap-2">
         <div class="flex rounded-[2px] overflow-hidden border border-[#52a0f2]/35">
           <button id="ml-tab-local" class="h-8 px-3 text-xs font-semibold uppercase cursor-pointer ${view === 'local' ? 'btn-cobalt' : 'btn-steel'}">${esc(eu.localMapsTab)} (${state.localMaps.length})</button>
           ${
@@ -521,7 +522,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
         ${isTauriRuntime() ? `<button id="ml-import-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Import Maps…', '导入地图…', 'Karten importieren…', 'นำเข้าแผนที่…', 'Nhập bản đồ…'))}</button>` : ''}
         ${isTauriRuntime() && state.engine.veraDataDir ? `<button id="ml-open-dir-btn" class="btn-steel h-8 px-2.5 rounded-[2px] text-xs cursor-pointer" title="${esc(L('Open Maps Folder', '打开 Maps 目录', 'Kartenordner öffnen', 'เปิดโฟลเดอร์แผนที่', 'Mở thư mục bản đồ'))}">📂</button>` : ''}
         <button id="ml-gen-btn" class="btn-amber h-8 px-3 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(eu.generateMapBtn)}</button>
-        <input id="map-lib-search" value="${esc(state.librarySearch)}" placeholder="${esc(t.mapsSearch)}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-44 backdrop-blur-md" />
+        <input type="search" id="map-lib-search" value="${esc(state.librarySearch)}" placeholder="${esc(t.mapsSearch)}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-44 backdrop-blur-md" />
       </div>
     </div>
     ${
@@ -615,11 +616,12 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
         view === 'local'
           ? localList.length === 0
             ? `<div class="h-full flex flex-col items-center justify-center text-center gap-3 text-xs text-[#92b8e2]">
-                <p>${esc(eu.noLocalMapsFound)}</p>
-                <div class="flex gap-2">
+                <p>${esc(filteredOut ? playText('noResults') : eu.noLocalMapsFound)}</p>
+                ${filteredOut ? `<button id="ml-reset-filters" type="button" class="btn-cobalt mode-presets">${esc(playText('clearFilters'))}</button>`
+                  : `<div class="flex gap-2">
                   <button id="ml-empty-gen" class="btn-amber h-8 px-4 rounded-[2px] font-bold uppercase cursor-pointer">${esc(eu.generateMapBtn)}</button>
                   <button id="ml-empty-refresh" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(eu.refreshBtn)}</button>
-                </div>
+                </div>`}
               </div>`
             : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
                 ${visibleLocalSlice
@@ -1090,6 +1092,12 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
       void persistConfig();
       renderAll();
     };
+  });
+  document.getElementById('ml-reset-filters')?.addEventListener('click', () => {
+    state.librarySearch = '';
+    Object.assign(mf, { onlyFavorites: false, players: 'all', theater: 'all', source: 'all' });
+    state.mapLibVisibleLimit = 60;
+    renderAll();
   });
   document.getElementById('ml-empty-gen')?.addEventListener('click', () => openRandomMapModal());
   document.getElementById('ml-empty-refresh')?.addEventListener('click', () => void refreshLocalCatalogs());

@@ -373,7 +373,7 @@ const KEPT_CELLS: &[(&str, usize, Why)] = &[
     ("render/vxl_raster.rs", 3, THREAD_SCRATCH),
     ("render/web_host.rs", 4, BROWSER_PAGE),
     ("touch_hud.rs", 3, TOUCH_BRIDGE),
-    ("web.rs", 23, BROWSER_PAGE),
+    ("web.rs", 21, BROWSER_PAGE),
     ("web/host.rs", 12, BROWSER_PAGE),
     ("web/ime.rs", 7, BROWSER_PAGE),
     ("web/retail_reader.rs", 7, BROWSER_PAGE),

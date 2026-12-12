@@ -1527,6 +1527,17 @@ pub fn post_layout_edit(
     post_grey_row(ctx, None, sounds, &crate::i18n::tr(key), false);
 }
 
+/// Confirm a coordinated move after the command queue accepts it.
+pub fn post_move_together(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
+    post_grey_row(
+        ctx,
+        None,
+        sounds,
+        &crate::i18n::tr("VERA:MoveTogether"),
+        false,
+    );
+}
+
 /// VERA formation lock (`context_order::toggle_formation_lock`): say that
 /// the selection's units were locked, and how many, or unlocked. gamemd has
 /// no such line, so the text is VERA's own.

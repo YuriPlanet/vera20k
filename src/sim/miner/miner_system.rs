@@ -1539,13 +1539,20 @@ fn harvest_ore_tick(
     {
         return Ok(true);
     }
+    let on_bridge = substrate
+        .entities
+        .get(id)
+        .is_some_and(crate::sim::game_entity::GameEntity::on_bridge);
     let cell = (snap.rx, snap.ry);
     let object = interner.object_type(snap.type_id, rules);
     let weeder = object.is_some_and(|object| object.weeder);
     let harvester = object.is_some_and(|object| object.harvester);
     // `0x0073E62F`: a type with neither arm answers non-harvester; the
     // Weeder arm is the stock-dormant `0x0073E9A0` test Phobos clears.
+    // A harvester sitting on top of an elevated bridge deck (`on_bridge`) must
+    // not extract ore/weeds from the ground plane four levels underneath.
     if (!harvester && !weeder)
+        || on_bridge
         || snap.miner.is_full()
         || !super::ore_scan::cell_has_harvest_field(
             if weeder {

@@ -71,6 +71,11 @@ struct AirstrikeManager {
 }
 
 impl AirstrikeState {
+    /// Whether this aircraft carries a borrowed Airstrike link (`+0x294`).
+    pub fn is_linked(&self) -> bool {
+        self.link.is_some()
+    }
+
     /// Whether Techno+294 names `id`, as a designating Techno's own link does.
     pub fn links_to(&self, id: u64) -> bool {
         self.link == Some(id)

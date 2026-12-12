@@ -14,13 +14,13 @@ Aktivieren Sie **RA2-Modus** auf der Gameplay-Seite der Optionen. Sie ist standa
 
 ## Was ändert sich
 
-- **Dateien.** Das Spiel liest zuerst die Archive von Red Alert 2 (`ra2.mix` und die anderen ohne `md`) und verwendet die Archive von Yuri's Revenge nur für das, was ihnen fehlt. Seine Regeln sind `rules.ini`, `art.ini`, `ai.ini` und die Theater-INIs ohne `md`, was auch immer `config.toml`s `[ini]` sagt. Sein Text ist `ra2.csf`, mit `ra2md.csf` für fehlende Bezeichnungen und seinen Untertiteln `subtitle.txt`.
+- **Dateien.** Das Spiel liest zuerst die Archive von Red Alert 2 (`ra2.mix` und die anderen ohne `md`) und verwendet die Archive von Yuri's Revenge nur für das, was ihnen fehlt. Seine Regeln sind `rules.ini`, `art.ini`, `ai.ini` und die Theater-INIs ohne `md`, was auch immer `VERA.INI`s `[INI]` sagt. Sein Text ist `ra2.csf`, mit `ra2md.csf` für fehlende Bezeichnungen und seinen Untertiteln `subtitle.txt`.
 - **Menüs.** Das Kampagnenmenü zeigt die drei Embleme von Alarmstufe Rot 2: Alliiert, Boot Camp und Sowjet. Die Ladebildschirme, der Exit-Dialog und die Paletten sind Alarmstufe Rot 2 und das Feld „YR Original Style“ hat keine Auswirkung.
 - **Spielen.** Wo Red Alert 2 anders spielt als Yuri's Revenge, folgt das Spiel Red Alert 2: Garnisonsgebäude feuern ihre eigene Waffe ab, mit dem eigenen Blitz der Waffe und einer Feuerrate, die mit den Bewohnern wächst; Gedankenkontrolle hält eine Einheit. Dazu bildet die Waffenkammer Infanterie zur Elite aus, das Krankenhaus heilt ohne Grenzen, und die Klonbottiche recyceln Infanterie, wie es ein Schleifer tut. Computerspieler erhalten die in Alarmstufe Rot 2 eingebauten Schwierigkeitswerte, und Gesundheitsbalken, Rang und Munitionspunkte verwenden die Frames von Alarmstufe Rot 2.
 
 ## Online
 
-Der RA2-Modus ist Teil Ihrer Spielregeln, die die Spieler vor einem Spiel vergleichen. Ein Spieler im RA2-Modus kann nicht mit Spielern in Yuri's Revenge spielen. Wenn ein Raum oder ein Start ablehnt, nennt das Spiel dieses Spielers den RA2-Modus, die Spiele der anderen Spieler führen ihn als einen der Gründe auf, warum ein anderes Spiel abweichen kann, und ein Online-Raum sagt, dass der Spieler „RA2-Modus oder die in config.toml“ genannten INI-Dateien hat. Quick Match spielt Yuri's Revenge und fordert Sie auf, den RA2-Modus auszuschalten. Spieler, die es alle drauf haben, spielen zusammen ([Networking](Networking.md)). Die Browserversion verfügt über keinen RA2-Modus.
+Der RA2-Modus ist Teil Ihrer Spielregeln, die die Spieler vor einem Spiel vergleichen. Ein Spieler im RA2-Modus kann nicht mit Spielern in Yuri's Revenge spielen. Wenn ein Raum oder ein Start ablehnt, nennt das Spiel dieses Spielers den RA2-Modus, die Spiele der anderen Spieler führen ihn als einen der Gründe auf, warum ein anderes Spiel abweichen kann, und ein Online-Raum sagt, dass der Spieler „RA2-Modus oder die in VERA.INI“ genannten INI-Dateien hat. Quick Match spielt Yuri's Revenge und fordert Sie auf, den RA2-Modus auszuschalten. Spieler, die es alle drauf haben, spielen zusammen ([Networking](Networking.md)). Die Browserversion verfügt über keinen RA2-Modus.
 
 ## Bekannte Lücken
 

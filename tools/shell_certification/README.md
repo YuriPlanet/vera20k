@@ -114,9 +114,9 @@ The examples use `VERA20K_REPO_ROOT`, `VERA20K_SHELL_GUARD`, and
 sealed-evidence unit test also reads `VERA20K_SHELL_CAPTURE`; it skips unless
 all three evidence paths are configured.
 
-The working directory is required because VERA20k loads `config.toml` and
+The working directory is required because VERA20k loads `VERA.INI` and
 other relative resources from its process working directory. The wrapper
-requires an absolute non-link directory and a regular non-link `config.toml`,
+requires an absolute non-link directory and a regular non-link `VERA.INI`,
 passes that directory as the child `cwd`, and records the config path plus
 pre/post SHA-256 without serializing its contents. A changed config forces
 `INVALID`.
@@ -145,7 +145,7 @@ for the slide and three text reveals, observes a steady frame, then records the
 next final swapchain frame. It does not synthesize desktop input. The existing
 main-menu guard, schemas and comparison commands do not accept this checkpoint.
 
-Run from the intended resource directory containing `config.toml`, using an
+Run from the intended resource directory containing `VERA.INI`, using an
 absolute executable path and a new absolute output directory:
 
 ```powershell
