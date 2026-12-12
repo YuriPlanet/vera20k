@@ -1556,6 +1556,12 @@ pub struct PresentationFrame {
     /// (`Simulation::projected_control_groups`), for the group digits
     /// (`ui_overlays`).
     control_groups: [Vec<u64>; 10],
+    /// The local command house's build-area provider cells. The presentation
+    /// copy has no entities, so the placement outline reads these retained
+    /// cells rather than the copy's empty entity store.
+    build_area_provider_cells: Vec<(u16, u16)>,
+    /// The player [`Self::build_area_provider_cells`] was resolved for.
+    build_area_provider_owner: Option<InternedId>,
     /// What the scene's other drawers read of the world's objects
     /// (`frame_scene`).
     pub(crate) scene: crate::app::presentation::frame_scene::SceneFrame,
@@ -1707,6 +1713,8 @@ impl PresentationFrame {
             parachute_animations,
             deploy_animations,
             control_groups,
+            build_area_provider_cells: Vec::new(),
+            build_area_provider_owner: None,
             scene,
             psychic_detection,
             high_terrain,
@@ -1776,6 +1784,29 @@ impl PresentationFrame {
     /// (`Simulation::projected_control_groups`).
     pub(crate) fn control_groups(&self) -> &[Vec<u64>; 10] {
         &self.control_groups
+    }
+
+    /// Only armed placement needs the extra provider walk. Capture before the
+    /// world is lent, while its occupancy and live entities still agree.
+    pub(super) fn capture_build_area(&mut self, runtime: &SimRuntime) {
+        let sim = &runtime.simulation;
+        // Placement follows the command house under custom control grants.
+        let owner = sim
+            .control_projection()
+            .local_command_house()
+            .or_else(|| sim.session().current_house());
+        self.build_area_provider_owner = owner;
+        self.build_area_provider_cells = owner.map_or_else(Vec::new, |owner| {
+            sim.build_area_provider_cells(&runtime.resources.rules, owner)
+        });
+    }
+
+    /// Build-area provider cells captured for `owner`, or an empty slice when
+    /// this frame was captured for another local player.
+    pub(crate) fn build_area_provider_cells(&self, owner: InternedId) -> &[(u16, u16)] {
+        (self.build_area_provider_owner == Some(owner))
+            .then_some(self.build_area_provider_cells.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Whether `object` stands for its own sound handles

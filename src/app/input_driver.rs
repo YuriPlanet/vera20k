@@ -608,15 +608,31 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::Apply(command) => {
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
-        SkirmishCommand::Ai { level, house } => skirmish_ai_difficulty(state, level, house),
-        SkirmishCommand::AiIncome(pct) => skirmish_set_ai_income(state, pct),
-        SkirmishCommand::ToggleOre => skirmish_toggle_ore(state),
-        SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
-        SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
-        SkirmishCommand::BuildAnywhere(requested) => skirmish_set_build_anywhere(state, requested),
-        SkirmishCommand::ToggleReveal => skirmish_toggle_reveal(state),
-        SkirmishCommand::TogglePower => skirmish_toggle_infinite_power(state),
-        SkirmishCommand::Elite => skirmish_promote_selected(state),
+        SkirmishCommand::Ai { level, house } => {
+            skirmish_ai_difficulty(&mut state.match_state, &state.settings, level, house)
+        }
+        SkirmishCommand::AiIncome(pct) => {
+            skirmish_set_ai_income(&mut state.match_state, &state.settings, pct)
+        }
+        SkirmishCommand::ToggleOre => skirmish_toggle_ore(&mut state.match_state, &state.settings),
+        SkirmishCommand::ToggleMoney => {
+            skirmish_toggle_infinite_money(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::ToggleBuild => {
+            skirmish_toggle_instant_build(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::BuildAnywhere(requested) => {
+            skirmish_set_build_anywhere(&mut state.match_state, &state.settings, requested)
+        }
+        SkirmishCommand::ToggleReveal => {
+            skirmish_toggle_reveal(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::TogglePower => {
+            skirmish_toggle_infinite_power(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::Elite => {
+            skirmish_promote_selected(&mut state.match_state, &state.settings)
+        }
         SkirmishCommand::Place(order) => {
             let rt = state
                 .match_state
@@ -645,23 +661,21 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
 /// difficulty. The change is a trainer write, so it needs the offline trainer
 /// gate and closes replay recording instead of entering the command stream.
 fn skirmish_ai_difficulty(
-    state: &mut AppState,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
     level: Option<AiLevel>,
     house: Option<String>,
 ) -> Result<String, &'static str> {
     use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
     use crate::sim::house_state::HouseDifficulty;
 
-    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
-        return Err("VERA:CheatUnavailable");
-    }
-    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
-    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+    // `skirmish_command` finished the threaded frame (`ready_skirmish_cheats`).
+    if !offline_trainer_spawn_available(match_state, settings) {
         return Err("VERA:CheatUnavailable");
     }
     // Read-only snapshot first: a bad target must not close replay recording.
     let computers: Vec<(String, HouseDifficulty)> = {
-        let Some(home) = state.match_state.sim_runtime.home_runtime() else {
+        let Some(home) = match_state.sim_runtime.home_runtime() else {
             return Err("VERA:CheatUnavailable");
         };
         let sim = &home.simulation;
@@ -724,27 +738,25 @@ fn skirmish_ai_difficulty(
             difficulty_label(difficulty)
         ));
     }
-    let trainer_ready = state
-        .match_state
+    let trainer_ready = match_state
         .sim_runtime
         .home_runtime()
         .is_some_and(|home| home.simulation.trainer_available());
     if !trainer_ready {
         return Err("VERA:CheatUnavailable");
     }
-    let modified = state
-        .match_state
+    let modified = match_state
         .sim_runtime
         .home_runtime()
         .is_some_and(|home| home.simulation.trainer_modified());
     if !modified {
         sim_tick::close_home_replay_segment_for_new_timeline(
-            &state.match_state.sim_runtime,
-            &mut state.match_state.match_diagnostics,
-            state.match_state.control.frame_stopped(),
+            &match_state.sim_runtime,
+            &mut match_state.match_diagnostics,
+            match_state.control.frame_stopped(),
         );
     }
-    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
         return Err("VERA:CheatUnavailable");
     };
     for target in &targets {
@@ -776,20 +788,17 @@ fn difficulty_label(difficulty: crate::sim::house_state::HouseDifficulty) -> &'s
 /// authority check run before any replay cut, so a refused edit leaves the
 /// recording intact.
 fn skirmish_edit_trainer_flags(
-    state: &mut AppState,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
     mutate: impl FnOnce(&mut crate::sim::cheats::CheatFlags) -> String,
 ) -> Result<String, &'static str> {
     use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
 
-    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+    // `skirmish_command` finished the threaded frame (`ready_skirmish_cheats`).
+    if !offline_trainer_spawn_available(match_state, settings) {
         return Err("VERA:CheatUnavailable");
     }
-    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
-    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
-        return Err("VERA:CheatUnavailable");
-    }
-    let sim = &state
-        .match_state
+    let sim = &match_state
         .sim_runtime
         .home_runtime()
         .ok_or("VERA:CheatUnavailable")?
@@ -806,12 +815,12 @@ fn skirmish_edit_trainer_flags(
     }
     if !sim.trainer_modified() {
         sim_tick::close_home_replay_segment_for_new_timeline(
-            &state.match_state.sim_runtime,
-            &mut state.match_state.match_diagnostics,
-            state.match_state.control.frame_stopped(),
+            &match_state.sim_runtime,
+            &mut match_state.match_diagnostics,
+            match_state.control.frame_stopped(),
         );
     }
-    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
         return Err("VERA:CheatUnavailable");
     };
     rt.simulation
@@ -827,16 +836,22 @@ fn on_off(value: bool) -> &'static str {
 
 /// `/ore` toggles infinite ore: a harvester cut still fills the hold, but the
 /// cell keeps its density so the field never runs dry.
-fn skirmish_toggle_ore(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_edit_trainer_flags(state, |flags| {
+fn skirmish_toggle_ore(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
         flags.infinite_ore = !flags.infinite_ore;
         format!("Infinite ore: {}", on_off(flags.infinite_ore))
     })
 }
 
 /// `/build` toggles instant build for the local player.
-fn skirmish_toggle_instant_build(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_edit_trainer_flags(state, |flags| {
+fn skirmish_toggle_instant_build(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
         flags.instant_build = !flags.instant_build;
         format!("Instant build: {}", on_off(flags.instant_build))
     })
@@ -845,8 +860,11 @@ fn skirmish_toggle_instant_build(state: &mut AppState) -> Result<String, &'stati
 /// `/reveal` toggles persistent full-map visibility: the renderer, radar and
 /// selection treat every cell as seen and every unit as visible while the
 /// trainer admits the match. `/spysat` stays the one-shot reveal.
-fn skirmish_toggle_reveal(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_edit_trainer_flags(state, |flags| {
+fn skirmish_toggle_reveal(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
         flags.reveal_map = !flags.reveal_map;
         format!("Full map: {}", on_off(flags.reveal_map))
     })
@@ -855,10 +873,11 @@ fn skirmish_toggle_reveal(state: &mut AppState) -> Result<String, &'static str> 
 /// `/build anywhere open|close` sets the trainer's build-anywhere switch; the
 /// bare form toggles it. Placement still keeps occupancy and map bounds.
 fn skirmish_set_build_anywhere(
-    state: &mut AppState,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
     requested: Option<bool>,
 ) -> Result<String, &'static str> {
-    skirmish_edit_trainer_flags(state, |flags| {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
         flags.build_anywhere = requested.unwrap_or(!flags.build_anywhere);
         format!("Build anywhere: {}", on_off(flags.build_anywhere))
     })
@@ -866,8 +885,11 @@ fn skirmish_set_build_anywhere(
 
 /// `/power` keeps the local house's assessed power above its drain, the same
 /// switch the panel's Infinite Power card flips.
-fn skirmish_toggle_infinite_power(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_edit_trainer_flags(state, |flags| {
+fn skirmish_toggle_infinite_power(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
         flags.infinite_power = !flags.infinite_power;
         format!("Infinite power: {}", on_off(flags.infinite_power))
     })
@@ -875,8 +897,11 @@ fn skirmish_toggle_infinite_power(state: &mut AppState) -> Result<String, &'stat
 
 /// `/money` without an amount toggles the infinite-money top-up; a target of
 /// the maximum keeps the balance from ever running short.
-fn skirmish_toggle_infinite_money(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_edit_trainer_flags(state, |flags| {
+fn skirmish_toggle_infinite_money(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
         flags.infinite_money = !flags.infinite_money;
         if flags.infinite_money && flags.money_target <= 0 {
             flags.money_target = crate::sim::cheats::MAX_MONEY_TARGET;
@@ -888,9 +913,13 @@ fn skirmish_toggle_infinite_money(state: &mut AppState) -> Result<String, &'stat
 /// `/ai income <pct>` scales what a computer house is paid for a refinery
 /// deposit; 0 (or 100) restores the retail payment. The scale is read at each
 /// deposit, so it applies at once and needs no per-house write.
-fn skirmish_set_ai_income(state: &mut AppState, pct: u16) -> Result<String, &'static str> {
+fn skirmish_set_ai_income(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    pct: u16,
+) -> Result<String, &'static str> {
     use crate::sim::cheats::{AI_INCOME_PCT_MAX, AI_INCOME_PCT_MIN};
-    skirmish_edit_trainer_flags(state, |flags| {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
         // 0 restores retail; the retained percent is clamped here so the reply
         // reports the value the flags will actually hold.
         let percent = if pct == 0 {
@@ -905,19 +934,18 @@ fn skirmish_set_ai_income(state: &mut AppState, pct: u16) -> Result<String, &'st
 
 /// `/elite` promotes the selected units of the local player to Elite (three
 /// stars), the same trainer action the cheat panel's button requests.
-fn skirmish_promote_selected(state: &mut AppState) -> Result<String, &'static str> {
+fn skirmish_promote_selected(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
     use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
     use crate::sim::cheats::TrainerAction;
 
-    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+    // `skirmish_command` finished the threaded frame (`ready_skirmish_cheats`).
+    if !offline_trainer_spawn_available(match_state, settings) {
         return Err("VERA:CheatUnavailable");
     }
-    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
-    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
-        return Err("VERA:CheatUnavailable");
-    }
-    let sim = &state
-        .match_state
+    let sim = &match_state
         .sim_runtime
         .home_runtime()
         .ok_or("VERA:CheatUnavailable")?
@@ -930,12 +958,12 @@ fn skirmish_promote_selected(state: &mut AppState) -> Result<String, &'static st
     }
     if !sim.trainer_modified() {
         sim_tick::close_home_replay_segment_for_new_timeline(
-            &state.match_state.sim_runtime,
-            &mut state.match_state.match_diagnostics,
-            state.match_state.control.frame_stopped(),
+            &match_state.sim_runtime,
+            &mut match_state.match_diagnostics,
+            match_state.control.frame_stopped(),
         );
     }
-    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
         return Err("VERA:CheatUnavailable");
     };
     rt.simulation

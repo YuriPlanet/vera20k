@@ -187,14 +187,22 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
     identity = _identity(binary)
     expected = preserved[1]['sha256'] if preserved else None
     key = hashlib.sha256(str(binary).encode()).hexdigest()
-    path = store / 'inspections' / (key + '.json')
-    stamp = {'binary': str(binary), 'identity': list(identity),
-             'revision': revision, 'expected_sha256': expected}
+    # Older runners replace <key>.json on every revision change. Keep our two
+    # most recently written inspector versions together, separate from theirs.
+    # Both formats have a top-level binary path for _prune_inspections.
+    path = store / 'inspections' / (key + '-v2.json')
+    stamp = {'binary': str(binary), 'identity': list(identity), 'expected_sha256': expected}
+    inspectors = {}
     if identity[1] and path.exists():
-        record = _json(path)
-        if not isinstance(record, dict):
+        data = _json(path)
+        if (not isinstance(data, dict) or not isinstance(data.get('inspectors'), dict)
+                or not 1 <= len(data['inspectors']) <= 2
+                or not all(isinstance(item, dict) for item in data['inspectors'].values())):
             raise ValueError('Malformed dependency inspection cache')
-        if all(record.get(k) == v for k, v in stamp.items()):
+        if all(key in data and data[key] == value for key, value in stamp.items()):
+            inspectors = data['inspectors']
+        if revision in inspectors:
+            record = inspectors[revision]
             retry = record.get('retry_after', 0)
             if isinstance(record.get('error'), str) and isinstance(retry, (int, float)) and time.time() < retry:
                 counters['failure_hits'] += 1
@@ -205,6 +213,14 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
                     raise ValueError('Invalid cached debug reference')
                 counters['hits'] += 1
                 return refs
+
+    def save(**record):
+        inspectors.pop(revision, None)
+        if len(inspectors) == 2:
+            del inspectors[next(iter(inspectors))]
+        inspectors[revision] = record
+        _write(path, dict(stamp, inspectors=inspectors))
+
     counters['misses'] += 1
     try:
         if preserved:
@@ -214,9 +230,9 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
         if _identity(binary) != identity:
             raise ValueError(f'Executable changed during inspection: {binary}')
     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError) as error:
-        _write(path, dict(stamp, error=str(error), retry_after=time.time() + 300))
+        save(error=str(error), retry_after=time.time() + 300)
         raise
-    _write(path, dict(stamp, references=sorted(map(str, refs))))
+    save(references=sorted(map(str, refs)))
     return refs
 
 
@@ -577,6 +593,17 @@ class _CacheLinks:
         # Unknown outside links cannot establish a complete allocation closure.
         return self.keys[path] in self.closed
 
+    def projected_release(self, path, chosen):
+        """Count an allocation when its last alias joins the plan.
+
+        Share the inventory with the preflight. The projection never advances
+        the actual unlink counters, which can follow a different plan.
+        """
+        key = self.keys[path]
+        incremental, size = self.incremental[key], self.sizes[key]
+        return (size if self.aliases[key] <= chosen else 0,
+                size if path in incremental and incremental <= chosen else 0)
+
     def remove(self, path):
         key = self.keys[path]
         paths, incremental = self.remaining[key], self.incremental[key]
@@ -886,18 +913,25 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                     _regular(record)
                     record.unlink()
                     receipt['notes'].append(f'Removed the latest record of abandoned cache {cache}')
-        receipt['cache_state'] = _cache_state(root, store)
         (store / 'inspections').mkdir(parents=True, exist_ok=True)
         _plain(store / 'inspections')
         revision = _inspection_revision()
-        directory_states = {path: _directory_identity(path) for path in (
+        store_directories = {path: _directory_identity(path) for path in (
             store, store / 'artifacts', store / 'latest') if path.exists()}
         profiles, uses, skipped = set(), {}, set()
         roots, binaries, watched = _inputs(root, store, profiles=profiles, notes=receipt['notes'], uses=uses)
+        directory_states = {}
         inventory = {path: info for cache in sorted(roots) for path, info in _files(cache, directory_states, skipped)}
         leftovers = {path: (cache, info) for cache in sorted(abandoned)
                      for path, info in _files(cache, directory_states)}
         inventory.update((path, info) for path, (_, info) in leftovers.items())
+        # _files captured each directory before scanning it. Use this same
+        # snapshot for the receipt instead of traversing every cache twice.
+        used = _profile_uses(roots, profiles, uses)
+        idle_before = time.time() - ACTIVE_PROFILE_SECONDS
+        receipt['cache_state'] = _state_digest(roots, profiles, used, idle_before, abandoned,
+                                                binaries, watched, directory_states)
+        directory_states.update(store_directories)
         total = _allocated_total(inventory.values())
         # Paths compare as strings below: Path.is_relative_to builds every parent,
         # and over about 100,000 cache files it took most of each 40-60 s pass.
@@ -943,8 +977,6 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             links = _CacheLinks(inventory, increments)
             superseded, lock_protected = _superseded(
                 store, roots, profiles, inventory, links, binaries - published)
-            used = _profile_uses(roots, profiles, uses)
-            idle_before = time.time() - ACTIVE_PROFILE_SECONDS
             outputs, output_locked = _idle_outputs(
                 store, roots, profiles, inventory, used, idle_before) if short else ({}, set())
             idle = {path: profile for profile, paths in outputs.items() for path in paths}
@@ -1073,7 +1105,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 unchanged.wanted(group, total, incremental, free[str(inventory[group.paths[0]].st_dev)])
                 for group in groups)
             selected, projected_free, projected_total, projected_incremental = [], dict(free), total, incremental
-            projection, chosen = _CacheLinks(inventory, increments), set()
+            chosen = set()
             plan = _Eviction(policy, free_target, used, idle_before)
             for group in groups:
                 device = str(inventory[group.paths[0]].st_dev)
@@ -1083,9 +1115,9 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                     continue
                 plan.take(group)
                 selected.append(group.paths)
-                chosen.update(group.paths)
                 for path in group.paths:
-                    released, incremental_released = projection.remove(path)
+                    chosen.add(path)
+                    released, incremental_released = links.projected_release(path, chosen)
                     projected_total -= released
                     projected_incremental -= incremental_released
                     projected_free[device] += released
@@ -1266,11 +1298,41 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
     return receipt
 
 
-def trim(root: Path, policy: CachePolicy, timeout: float, *, dry_run=False) -> dict:
-    from tools.cargo_run import build_lock, build_store
-    store, _ = build_store(root)
+def _free_bytes(path: Path) -> int:
+    """A first build may have neither a target directory nor a build store yet."""
+    while True:
+        try:
+            return shutil.disk_usage(path).free
+        except FileNotFoundError:
+            if path.parent == path or path.is_symlink():
+                raise
+            path = path.parent
+
+
+def trim(root: Path, policy: CachePolicy, timeout: float, *, dry_run=False, if_low_space=False) -> dict:
+    from tools.cargo_run import build_lock, build_store, owned_target
+    store, namespace = build_store(root)
+    if if_low_space and not dry_run:
+        raise ValueError('Conditional cache checks are previews only')
+
+    def reserve_check():
+        # Advisory only. Cargo admission always measures again under the lock.
+        free = {'target': _free_bytes(owned_target(root, namespace)), 'store': _free_bytes(store)}
+        state = 'reserve_met' if min(free.values()) >= policy.min_free_bytes else 'reserve_short'
+        return {'dry_run': True, 'state': state, 'errors': [], 'free_bytes': free,
+                'min_free_bytes': policy.min_free_bytes}
+
+    if if_low_space and (check := reserve_check())['state'] == 'reserve_met':
+        return check
     with build_lock(store / 'cargo.lock', timeout):
-        return trim_locked(root, store, policy, dry_run=dry_run)
+        # Another owner may have restored the reserve while we waited.
+        if if_low_space and (check := reserve_check())['state'] == 'reserve_met':
+            return check
+        receipt = trim_locked(root, store, policy, dry_run=dry_run)
+        if if_low_space:
+            # A new target can be on a volume with no registered caches yet.
+            receipt['prebuild_check'] = check
+        return receipt
 
 
 # The soft budgets are enforced after a build at most this often; see retention_due.
@@ -1293,7 +1355,7 @@ def _last_applied_pass(store: Path) -> tuple[Path, dict, float] | None:
     return None
 
 
-def _cache_state(root: Path, store: Path) -> str:
+def _state_digest(roots, profiles, used, idle_before, abandoned, binaries, watched, directories) -> str:
     """Digest of every input that decides which files a pass may remove.
 
     Removability depends on the registered roots and profiles, the protected
@@ -1301,23 +1363,29 @@ def _cache_state(root: Path, store: Path) -> str:
     or free space. Creating, removing or relinking a cache file changes its
     directory's identity.
     """
-    profiles, uses = set(), {}
-    roots, binaries, _ = _inputs(root, store, profiles=profiles, uses=uses)
-    idle_before = time.time() - ACTIVE_PROFILE_SECONDS
     state = [sorted(map(str, roots)), sorted(map(str, profiles)),
-             sorted((str(path), _identity(path)) for path in binaries),
-             sorted(str(profile) for profile, used in _profile_uses(roots, profiles, uses).items()
-                    if used < idle_before)]
-    directories = []
+             sorted((str(path), watched[path]) for path in binaries),
+             sorted(str(profile) for profile, last_use in used.items() if last_use < idle_before),
+             sorted(map(str, abandoned)),
+             sorted((str(path), *identity) for path, identity in directories.items())]
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def _cache_state(root: Path, store: Path) -> str:
+    """Recheck a previous no-op pass without inventorying individual files."""
+    profiles, uses = set(), {}
+    roots, binaries, watched = _inputs(root, store, profiles=profiles, uses=uses)
+    used = _profile_uses(roots, profiles, uses)
+    idle_before = time.time() - ACTIVE_PROFILE_SECONDS
+    directories = {}
     abandoned = _abandoned_roots(root, store)
-    state.append(sorted(map(str, abandoned)))
     for cache in sorted(roots | abandoned):
         _plain(cache)
         pending = [cache]
         while pending:
             base = pending.pop()
             info = base.lstat()
-            directories.append((str(base), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
+            directories[base] = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
             with os.scandir(base) as entries:
                 for entry in entries:
                     # The directories _files walks: no links or reparse points.
@@ -1325,8 +1393,7 @@ def _cache_state(root: Path, store: Path) -> str:
                         path = Path(entry.path)
                         if not getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
                             pending.append(path)
-    state.append(sorted(directories))
-    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+    return _state_digest(roots, profiles, used, idle_before, abandoned, binaries, watched, directories)
 
 
 def _futile_pass(root: Path, store: Path, policy: CachePolicy, volumes) -> Path | None:
