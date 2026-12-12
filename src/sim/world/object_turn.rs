@@ -83,8 +83,7 @@ use crate::sim::world::world_spawn::entity_object_type;
 #[derive(Default)]
 pub struct PassScratch {
     initial_logic: Vec<u64>,
-    initial_slots: Vec<Option<crate::sim::entity_store::EntitySlot>>,
-    non_entities: Vec<u64>,
+    non_entities: Vec<usize>,
     deferred_phase1: Vec<usize>,
     candidates: Vec<movement::parallel_pass::MoveCandidate>,
     bullet_ids: Vec<u64>,
@@ -101,7 +100,6 @@ impl Clone for PassScratch {
 impl PassScratch {
     fn clear(&mut self) {
         self.initial_logic.clear();
-        self.initial_slots.clear();
         self.non_entities.clear();
         self.deferred_phase1.clear();
         self.candidates.clear();
@@ -1853,12 +1851,8 @@ impl Simulation {
             scratch
                 .initial_logic
                 .extend_from_slice(self.substrate.logic.as_slice());
-            scratch
-                .initial_slots
-                .extend_from_slice(self.substrate.logic.entity_slots());
             self.substrate.logic.begin_deferred_removals();
             let initial_logic = &scratch.initial_logic;
-            let initial_slots = &scratch.initial_slots;
             let initial_appended_mark = self.substrate.logic.append_watermark();
             let mut appended_mark = initial_appended_mark;
             let logic_removals_before = self.substrate.logic.removals();
@@ -1913,40 +1907,17 @@ impl Simulation {
                 super::parallel_ai::compute_pre_move_batch_with_slots(
                     &pre_view,
                     initial_logic,
-                    initial_slots,
+                    self.substrate.logic.entity_slots(),
                 )
             };
             let non_entities = &mut scratch.non_entities;
             let deferred_phase1 = &mut scratch.deferred_phase1;
-            for (idx, (&stable_id, &plan)) in initial_logic.iter().zip(pre_plans.iter()).enumerate()
-            {
-                match plan {
-                    super::parallel_ai::PreMovePlan::NonEntity => non_entities.push(stable_id),
-                    super::parallel_ai::PreMovePlan::Deferred
-                    | super::parallel_ai::PreMovePlan::DeferredFullAi => deferred_phase1.push(idx),
-                    super::parallel_ai::PreMovePlan::SteadyFoot {
-                        slot,
-                        newly_steady: true,
-                        newly_steady_summary,
-                        ..
-                    } => {
-                        self.substrate.entities.publish_resting_marks_at_slot(
-                            slot,
-                            stable_id,
-                            None,
-                            true,
-                            false,
-                            false,
-                            newly_steady_summary,
-                        );
-                    }
-                    super::parallel_ai::PreMovePlan::SleepCounted { .. }
-                    | super::parallel_ai::PreMovePlan::SteadyFoot {
-                        newly_steady: false,
-                        ..
-                    } => {}
-                }
-            }
+            pre_plans.publish(
+                initial_logic,
+                &mut self.substrate.entities,
+                non_entities,
+                deferred_phase1,
+            );
             movement::answer_batched_approaches(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -1990,77 +1961,84 @@ impl Simulation {
                     self.substrate.entities.begin_pass();
                 }
                 let mut deferred_turn = 0usize;
-                for (&stable_id, &plan) in initial_logic.iter().zip(pre_plans.iter()) {
-                    match plan {
-                        super::parallel_ai::PreMovePlan::NonEntity => {}
-                        super::parallel_ai::PreMovePlan::Deferred
-                        | super::parallel_ai::PreMovePlan::DeferredFullAi => {
-                            let skip_steady_recheck =
-                                matches!(plan, super::parallel_ai::PreMovePlan::DeferredFullAi);
-                            // VERA-only (sim-scale, results unchanged): ask for
-                            // the record of the deferred turn a few on, as
-                            // `next_live_object` does.
-                            if let Some(&ahead) = deferred_phase1.get(deferred_turn + WARM_AHEAD) {
-                                self.substrate.entities.warm_with_slot_hint(
-                                    initial_slots[ahead],
-                                    initial_logic[ahead],
-                                );
-                            }
-                            deferred_turn += 1;
-                            if self.substrate.logic.removals() != logic_removals_before
-                                && !self
-                                    .substrate
-                                    .logic
-                                    .first_append_number(stable_id)
-                                    .is_some_and(|num| num < initial_appended_mark)
-                            {
-                                continue;
-                            }
-                            #[cfg(any(test, feature = "test-support"))]
-                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                            enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                            let visited = visit_live_object(
-                                self,
-                                stable_id,
-                                VisitStage::PreMovement {
-                                    skip_steady_recheck,
-                                },
-                                rules,
-                                &mut object_ctx,
-                                &mut outcome,
+                // Only a world visit or a building commit can change these
+                // dependencies. Local clocks and scan claims cannot.
+                let mut changes = None;
+                for (idx, (&stable_id, visit)) in
+                    initial_logic.iter().zip(pre_plans.ordered()).enumerate()
+                {
+                    use super::parallel_ai::{PreMovePlan, Visit};
+                    if matches!(visit, Visit::Full(PreMovePlan::NonEntity)) {
+                        continue;
+                    }
+                    if matches!(
+                        visit,
+                        Visit::Full(PreMovePlan::Deferred | PreMovePlan::DeferredFullAi)
+                    ) {
+                        // VERA-only (sim-scale, results unchanged): ask for
+                        // the record of the deferred turn a few on, as
+                        // `next_live_object` does.
+                        if let Some(&ahead) = deferred_phase1.get(deferred_turn + WARM_AHEAD) {
+                            self.substrate.entities.warm_with_slot_hint(
+                                self.substrate.logic.hint_at(ahead, initial_logic[ahead]),
+                                initial_logic[ahead],
                             );
-                            leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                            match visited {
-                                Ok(Some(suspended)) => {
-                                    candidates.push(suspended.candidate);
-                                    #[cfg(feature = "debug-tools")]
-                                    debug_before_list.push(suspended.debug_before);
-                                }
-                                Ok(None) => {}
-                                Err(error) => {
-                                    walked = Err(error);
-                                    break;
-                                }
-                            }
                         }
+                        deferred_turn += 1;
+                    }
+                    if self.substrate.logic.removals() != logic_removals_before
+                        && !self
+                            .substrate
+                            .logic
+                            .survives_at(idx, stable_id, initial_appended_mark)
+                    {
+                        continue;
+                    }
+                    let invalidation = *changes.get_or_insert_with(|| {
+                        super::parallel_ai::Phase1WorldInvalidation {
+                            radiation_changed: self.radiation.generation() != rad_gen_before,
+                            ownership_changed: outcome.ownership_changed
+                                || self.substrate.entities.owner_changes() != owner_changes_before,
+                            bridge_state_changed: outcome.bridge_state_changed,
+                            building_entries_changed: self.substrate.occupancy.building_entries()
+                                != building_entries_before,
+                            destroyed_structure: outcome.destroyed_structure,
+                            zone_grid_changed: self
+                                .map
+                                .zone_grid
+                                .as_ref()
+                                .map(|z| z.hierarchy_generation())
+                                != zone_gen_before,
+                            house_heal_due,
+                            firestorm_active: rules.ares() && self.ares_firestorm.any_active(),
+                        }
+                    });
+                    if let Visit::Clock(clock) = visit
+                        && let Some(candidate) = clock.apply(
+                            &mut self.substrate.entities,
+                            &self.bombs,
+                            &self.unit_voice_visit_interest,
+                            &mut self.idle_sleep,
+                            binary_frame,
+                            invalidation,
+                            stable_id,
+                        )
+                    {
+                        candidates.push(candidate);
+                        #[cfg(feature = "debug-tools")]
+                        debug_before_list.push(None);
+                        continue;
+                    }
+                    let plan = visit.expand();
+                    match plan {
+                        PreMovePlan::NonEntity => continue,
+                        PreMovePlan::Deferred | PreMovePlan::DeferredFullAi => {}
                         super::parallel_ai::PreMovePlan::SleepCounted {
                             slot,
                             wake_at,
                             note,
                             category,
                         } => {
-                            if self.substrate.logic.removals() != logic_removals_before
-                                && !self
-                                    .substrate
-                                    .logic
-                                    .first_append_number(stable_id)
-                                    .is_some_and(|num| num < initial_appended_mark)
-                            {
-                                continue;
-                            }
-                            let radiation_changed = self.radiation.generation() != rad_gen_before;
-                            let building_placed = self.substrate.occupancy.building_entries()
-                                != building_entries_before;
                             if super::parallel_ai::try_commit_pure_sleeper(
                                 &mut self.substrate.entities,
                                 &self.bombs,
@@ -2068,9 +2046,9 @@ impl Simulation {
                                 &self.unit_voice_visit_interest,
                                 &mut self.idle_sleep,
                                 binary_frame,
-                                radiation_changed,
+                                invalidation.radiation_changed,
                                 phobos_rules,
-                                building_placed,
+                                invalidation.building_entries_changed,
                                 stable_id,
                                 slot,
                                 wake_at,
@@ -2105,43 +2083,9 @@ impl Simulation {
                                         self.commit_no_fire(rules, &mut object_ctx.effects);
                                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                                     outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    changes = None;
                                 }
-                            } else {
-                                #[cfg(any(test, feature = "test-support"))]
-                                let _draw_context =
-                                    crate::sim::rng::observe_logic_object(stable_id);
-                                enter_turn_stream(
-                                    &mut self.scenario_rng,
-                                    self.turn_streams,
-                                    stable_id,
-                                );
-                                let visited = visit_live_object(
-                                    self,
-                                    stable_id,
-                                    VisitStage::PreMovement {
-                                        skip_steady_recheck: false,
-                                    },
-                                    rules,
-                                    &mut object_ctx,
-                                    &mut outcome,
-                                );
-                                leave_turn_stream(
-                                    &mut self.scenario_rng,
-                                    self.turn_streams,
-                                    stable_id,
-                                );
-                                match visited {
-                                    Ok(Some(suspended)) => {
-                                        candidates.push(suspended.candidate);
-                                        #[cfg(feature = "debug-tools")]
-                                        debug_before_list.push(suspended.debug_before);
-                                    }
-                                    Ok(None) => {}
-                                    Err(error) => {
-                                        walked = Err(error);
-                                        break;
-                                    }
-                                }
+                                continue;
                             }
                         }
                         super::parallel_ai::PreMovePlan::SteadyFoot {
@@ -2159,36 +2103,6 @@ impl Simulation {
                             watch_target_id,
                             passive_scan,
                         } => {
-                            if self.substrate.logic.removals() != logic_removals_before
-                                && !self
-                                    .substrate
-                                    .logic
-                                    .first_append_number(stable_id)
-                                    .is_some_and(|num| num < initial_appended_mark)
-                            {
-                                continue;
-                            }
-                            let invalidation = super::parallel_ai::Phase1WorldInvalidation {
-                                radiation_changed: self.radiation.generation() != rad_gen_before,
-                                ownership_changed: outcome.ownership_changed
-                                    || self.substrate.entities.owner_changes()
-                                        != owner_changes_before,
-                                bridge_state_changed: outcome.bridge_state_changed,
-                                building_entries_changed: self
-                                    .substrate
-                                    .occupancy
-                                    .building_entries()
-                                    != building_entries_before,
-                                destroyed_structure: outcome.destroyed_structure,
-                                zone_grid_changed: self
-                                    .map
-                                    .zone_grid
-                                    .as_ref()
-                                    .map(|z| z.hierarchy_generation())
-                                    != zone_gen_before,
-                                house_heal_due,
-                                firestorm_active: rules.ares() && self.ares_firestorm.any_active(),
-                            };
                             // A planned due handler or passive scan draws for
                             // this object's turn.
                             #[cfg(any(test, feature = "test-support"))]
@@ -2266,43 +2180,36 @@ impl Simulation {
                                 candidates.push(candidate);
                                 #[cfg(feature = "debug-tools")]
                                 debug_before_list.push(None);
-                            } else {
-                                #[cfg(any(test, feature = "test-support"))]
-                                let _draw_context =
-                                    crate::sim::rng::observe_logic_object(stable_id);
-                                enter_turn_stream(
-                                    &mut self.scenario_rng,
-                                    self.turn_streams,
-                                    stable_id,
-                                );
-                                let visited = visit_live_object(
-                                    self,
-                                    stable_id,
-                                    VisitStage::PreMovement {
-                                        skip_steady_recheck: false,
-                                    },
-                                    rules,
-                                    &mut object_ctx,
-                                    &mut outcome,
-                                );
-                                leave_turn_stream(
-                                    &mut self.scenario_rng,
-                                    self.turn_streams,
-                                    stable_id,
-                                );
-                                match visited {
-                                    Ok(Some(suspended)) => {
-                                        candidates.push(suspended.candidate);
-                                        #[cfg(feature = "debug-tools")]
-                                        debug_before_list.push(suspended.debug_before);
-                                    }
-                                    Ok(None) => {}
-                                    Err(error) => {
-                                        walked = Err(error);
-                                        break;
-                                    }
-                                }
+                                continue;
                             }
+                        }
+                    }
+                    changes = None;
+                    let skip_steady_recheck = matches!(plan, PreMovePlan::DeferredFullAi);
+                    #[cfg(any(test, feature = "test-support"))]
+                    let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                    enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
+                    let visited = visit_live_object(
+                        self,
+                        stable_id,
+                        VisitStage::PreMovement {
+                            skip_steady_recheck,
+                        },
+                        rules,
+                        &mut object_ctx,
+                        &mut outcome,
+                    );
+                    leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
+                    match visited {
+                        Ok(Some(suspended)) => {
+                            candidates.push(suspended.candidate);
+                            #[cfg(feature = "debug-tools")]
+                            debug_before_list.push(suspended.debug_before);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            walked = Err(error);
+                            break;
                         }
                     }
                 }
@@ -2690,22 +2597,27 @@ impl Simulation {
                 let bullet_ids = &mut scratch.bullet_ids;
                 let anim_ids = &mut scratch.anim_ids;
                 let other_non_entities = &mut scratch.other_non_entities;
-                for &stable_id in non_entities.iter() {
+                for &idx in non_entities.iter() {
+                    let stable_id = initial_logic[idx];
                     if self.substrate.logic.removals() != logic_removals_before
                         && !self
                             .substrate
                             .logic
-                            .first_append_number(stable_id)
-                            .is_some_and(|num| num < initial_appended_mark)
+                            .survives_at(idx, stable_id, initial_appended_mark)
                     {
                         continue;
                     }
-                    if self.projectiles.get(stable_id).is_some() {
-                        bullet_ids.push(stable_id);
-                    } else if self.substrate.anims.get(stable_id).is_some() {
-                        anim_ids.push(stable_id);
-                    } else {
-                        other_non_entities.push(stable_id);
+                    use super::substrate::ObjectKind;
+                    match self.substrate.logic.kind_at(idx, stable_id) {
+                        Some(ObjectKind::Projectile) => bullet_ids.push(stable_id),
+                        Some(ObjectKind::Anim) => anim_ids.push(stable_id),
+                        None if self.projectiles.get(stable_id).is_some() => {
+                            bullet_ids.push(stable_id)
+                        }
+                        None if self.substrate.anims.get(stable_id).is_some() => {
+                            anim_ids.push(stable_id)
+                        }
+                        _ => other_non_entities.push(stable_id),
                     }
                 }
 
@@ -2879,8 +2791,9 @@ impl Simulation {
                 }
             }
             if walked.is_ok() {
+                let mut cursor = initial_logic.len();
                 while let Some(stable_id) =
-                    self.substrate.logic.next_appended_since(&mut appended_mark)
+                    self.substrate.logic.next_appended_at(&mut appended_mark, &mut cursor)
                 {
                     #[cfg(any(test, feature = "test-support"))]
                     let _draw_context = crate::sim::rng::observe_logic_object(stable_id);

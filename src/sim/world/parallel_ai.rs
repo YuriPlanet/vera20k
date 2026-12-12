@@ -80,6 +80,21 @@ pub(super) struct Phase1WorldInvalidation {
     pub(super) firestorm_active: bool,
 }
 
+impl Phase1WorldInvalidation {
+    #[inline]
+    fn affects(self, plan_deps: u8) -> bool {
+        (self.ownership_changed && (plan_deps & (DEP_HAS_TARGET | DEP_HAS_QUEUED | DEP_HURT)) != 0)
+            || (self.bridge_state_changed
+                && (plan_deps & (DEP_ON_BRIDGE | DEP_HAS_TARGET | DEP_HAS_QUEUED)) != 0)
+            || ((self.building_entries_changed || self.destroyed_structure)
+                && (plan_deps & DEP_HAS_QUEUED) != 0)
+            || (self.zone_grid_changed && (plan_deps & DEP_HAS_TARGET) != 0)
+            || (self.house_heal_due
+                && (self.building_entries_changed || self.destroyed_structure)
+                && (plan_deps & DEP_HURT) != 0)
+    }
+}
+
 /// Read-only world references needed only on the rare fallback path where
 /// `radiation_changed` or `firestorm_active` flipped during Phase 1's serial
 /// walk, so we check per-entity radiation/firestorm instead of waking every
@@ -202,24 +217,28 @@ pub(super) enum PreMovePlan {
     DeferredFullAi,
 }
 
-/// Evaluate all Phase 1 `LogicVector` slots in parallel without mutating any
-/// simulation owner or stamping the shared cell Dummy.
+mod admission;
+pub(super) use admission::Visit;
+
+/// Full plans for the field-by-field comparison tests.
 #[cfg(test)]
 pub(super) fn compute_pre_move_batch(
     view: &PreMoveView<'_>,
     logic_ids: &[u64],
 ) -> Vec<PreMovePlan> {
     compute_pre_move_batch_with_slots(view, logic_ids, &[])
+        .ordered()
+        .map(Visit::expand)
+        .collect()
 }
 
-/// Evaluate all Phase 1 `LogicVector` slots in parallel using cached
-/// generational [`EntitySlot`] handles beside `logic_ids` to avoid per-object
-/// hash lookups.
+/// Workers own consecutive ranges. Within each, separate just the local
+/// counter writes from plans that need access to other systems.
 pub(super) fn compute_pre_move_batch_with_slots(
     view: &PreMoveView<'_>,
     logic_ids: &[u64],
     logic_slots: &[Option<EntitySlot>],
-) -> Vec<PreMovePlan> {
+) -> admission::Batch {
     let serial_handler = serial_move_handler();
     let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
@@ -241,31 +260,24 @@ pub(super) fn compute_pre_move_batch_with_slots(
         view.rules,
     );
     let house_heal_due_frame = super::techno_ai::house_heal_frame(frame, view.rules);
-    crate::sim::parallel::map_indices_with_worker_init(
-        logic_ids.len(),
-        || view.dummy.detach(),
-        |detached, index| {
-            let stable_id = logic_ids[index];
-            let cached_slot = logic_slots.get(index).copied().flatten();
-            let (plan, stamped) = detached.scope_stamps(|| {
-                compute_pre_move_one(
-                    view,
-                    stable_id,
-                    cached_slot,
-                    serial_handler,
-                    serial_scan,
-                    counted_recover,
-                    target_check,
-                    observe_fire_visit,
-                    approach_oracle_active,
-                    firestorm_possible,
-                    radiation_possible,
-                    house_heal_due_frame,
-                )
-            });
-            if stamped { PreMovePlan::Deferred } else { plan }
-        },
-    )
+    admission::Batch::plan(logic_ids.len(), view.dummy, |index| {
+        let stable_id = logic_ids[index];
+        let cached_slot = logic_slots.get(index).copied().flatten();
+        compute_pre_move_one(
+            view,
+            stable_id,
+            cached_slot,
+            serial_handler,
+            serial_scan,
+            counted_recover,
+            target_check,
+            observe_fire_visit,
+            approach_oracle_active,
+            firestorm_possible,
+            radiation_possible,
+            house_heal_due_frame,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -939,17 +951,7 @@ pub(super) fn try_commit_pure_steady_foot(
     }
     // Narrowed world invalidation: only fall back when a world change earlier
     // in this Phase 1 pass could actually alter what this Foot's plan read.
-    let deps_invalidated = (invalidation.ownership_changed
-        && (plan_deps & (DEP_HAS_TARGET | DEP_HAS_QUEUED | DEP_HURT)) != 0)
-        || (invalidation.bridge_state_changed
-            && (plan_deps & (DEP_ON_BRIDGE | DEP_HAS_TARGET | DEP_HAS_QUEUED)) != 0)
-        || ((invalidation.building_entries_changed || invalidation.destroyed_structure)
-            && (plan_deps & DEP_HAS_QUEUED) != 0)
-        || (invalidation.zone_grid_changed && (plan_deps & DEP_HAS_TARGET) != 0)
-        || (invalidation.house_heal_due
-            && (invalidation.building_entries_changed || invalidation.destroyed_structure)
-            && (plan_deps & DEP_HURT) != 0);
-    if deps_invalidated
+    if invalidation.affects(plan_deps)
         || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id))
         || turn.as_ref().is_some_and(|turn| {
             !turn.turn_streams
