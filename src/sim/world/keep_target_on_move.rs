@@ -12,53 +12,72 @@
 //! with `NoMorePursuit=no`, an Attack mission is queued so it resumes pursuit.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon;
 use crate::sim::combat::in_range;
 use crate::sim::combat::line_of_fire::{CellBuildings, LineOfFireInputs};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::queue_mission;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::{FrameEffects, Simulation};
 
-impl Simulation {
-    /// The Move arm's pre-setter hook: `0x004C7462` only keeps the target when
-    /// the event carries no target object, the actor is a Unit whose type
-    /// enables the feature, its TarCom is non-null and `IsCloseEnoughToAttack`
-    /// accepts that target (`CanFireAtTarget`, `0x006F7780`). The caller then
-    /// returns before `assign_target_represented` and the open-topped target
-    /// copy, as Phobos' jump to `0x004C74C0` does.
-    pub(crate) fn keep_target_on_move_keeps_move_target(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity.category() != EntityCategory::Unit {
-            return false;
-        }
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        if !object.keep_target_on_move || !rules.phobos() {
-            return false;
-        }
-        let Some(target) = entity.attack_target.target() else {
-            return false;
-        };
-        in_range::techno_can_fire_at_target(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            id,
-            target,
-            rules,
-            Some(rules.overlay_registry()),
-        )
+/// The Move arm's pre-setter hook: `0x004C7462` only keeps the target when
+/// the event carries no target object, the actor is a Unit whose type
+/// enables the feature, its TarCom is non-null and `IsCloseEnoughToAttack`
+/// accepts that target (`CanFireAtTarget`, `0x006F7780`). The caller then
+/// returns before `assign_target_represented` and the open-topped target
+/// copy, as Phobos' return to `0x004C74C0` does.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn keep_target_on_move_keeps_move_target(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if entity.category() != EntityCategory::Unit {
+        return false;
     }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if !object.keep_target_on_move || !rules.phobos() {
+        return false;
+    }
+    let Some(target) = entity.attack_target.target() else {
+        return false;
+    };
+    in_range::techno_can_fire_at_target(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        id,
+        target,
+        rules,
+        Some(rules.overlay_registry()),
+    )
+}
 
+impl Simulation {
     /// `UnitClass::AI`'s `UpdateKeepTargetOnMove` (`0x00736480`): run after
     /// FootClass::AI, before the Unit body's second Ready/Commence.
     pub(crate) fn update_keep_target_on_move(
@@ -77,7 +96,7 @@ impl Simulation {
         let target = entity.attack_target.target();
         let Some(target) = target else {
             // Phobos clears the latch when the target has gone.
-            self.set_keep_target_on_move(id, false);
+            set_keep_target_on_move(&mut self.substrate.entities, id, false);
             return;
         };
         let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
@@ -89,14 +108,14 @@ impl Simulation {
         let extra_distance = object.keep_target_on_move_extra_distance;
         if !enabled {
             let _ = self.assign_target_represented(id, None, rules, frame_effects);
-            self.set_keep_target_on_move(id, false);
+            set_keep_target_on_move(&mut self.substrate.entities, id, false);
             return;
         }
         // A stopped Unit that should keep pursuing re-enters Attack instead of
         // measuring the target out of range and dropping it.
         if mission == Some(MissionType::Guard) && !no_more_pursuit {
             queue_mission(&mut self.substrate.entities, id, MissionType::Attack);
-            self.set_keep_target_on_move(id, false);
+            set_keep_target_on_move(&mut self.substrate.entities, id, false);
             return;
         }
         if !matches!(mission, Some(MissionType::Move) | Some(MissionType::Guard)) {
@@ -174,12 +193,12 @@ impl Simulation {
             return;
         }
         let _ = self.assign_target_represented(id, None, rules, frame_effects);
-        self.set_keep_target_on_move(id, false);
+        set_keep_target_on_move(&mut self.substrate.entities, id, false);
     }
+}
 
-    fn set_keep_target_on_move(&mut self, id: u64, value: bool) {
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.keep_target_on_move = value;
-        }
+fn set_keep_target_on_move(entities: &mut EntityStore, id: u64, value: bool) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.keep_target_on_move = value;
     }
 }

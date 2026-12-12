@@ -3020,11 +3020,22 @@ impl Simulation {
         // other Unit MegaMission that reaches this common path clears the
         // latch before the setters; AreaGuard returned above.
         let unit = self.substrate.entities.category_of(entity_id) == Some(EntityCategory::Unit);
-        if mission == MissionType::Move
+        let keep_target = mission == MissionType::Move
             && target.is_none()
             && unit
-            && self.keep_target_on_move_keeps_move_target(entity_id, rules)
-        {
+            && super::keep_target_on_move::keep_target_on_move_keeps_move_target(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                entity_id,
+                rules,
+            );
+        if keep_target {
             let destination = resolve_event_token(
                 &self.substrate.entities,
                 &self.terrain_objects,
