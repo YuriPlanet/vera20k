@@ -892,3 +892,29 @@ file's content, mode and modification time. Its inode and change time
 will change. It skips recently written files and refuses recent, dirty,
 open, locked or built checkouts. Run only on a known inactive worktree.
 The automatic hooks never run this command.
+
+### Verify a completed experiment archive
+
+Keep a trusted index on the internal disk outside the checkout. The index
+contains a README and one JSON manifest per archived directory. Compare that
+index with the one on the mounted drive using physical absolute paths.
+
+```sh
+python -m tools.verify_storage_archive /path/to/local-index /Volumes/Archive/path/to/index
+```
+
+This optional read-only check streams every archived file. It checks the drive
+UUID, both indexes, original shortcuts, directory contents, SHA-256 digests,
+file modification times and modes. Internal links are compared as text, so a
+matching link may still point to a missing file. The background worker never
+runs a full archive read or moves new experiments. Only archive completed work
+after reviewing the exact directories and their consumers.
+
+To verify a restore, first copy one archived directory to a fresh local path
+with `ditto`. Give the matching trusted JSON manifest and the restored directory
+to the same tool. This second form works offline. Keep the archive and the
+original shortcut until verification succeeds.
+
+```sh
+python -m tools.verify_storage_archive /path/to/local-index/study.json /path/to/restored-study
+```
