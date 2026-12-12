@@ -345,7 +345,8 @@ session either leaves the variable unset or points it at that same directory; th
 runner notes on stderr when the registry holds another cache for the checkout.
 The first build of a profile (`debug`, `fast` or `release`) in a checkout's cache,
 also the first after retention cleared that profile (below), starts from the registry and git dependency units of another live checkout's cache,
-preferring one built from the same `Cargo.lock`, then the most recently used. The
+preferring one built from the same `Cargo.lock`, then the most recently used
+profile (falling back to checkout recency for old records). The
 runner copies them under both locks, as copy-on-write clones where the filesystem
 supports them (APFS, Btrfs, XFS) and plain copies elsewhere, keeping timestamps, and
 prints one `Seeded ...` line. Cargo then reuses every unit whose name and fingerprint
@@ -516,8 +517,11 @@ then rustc's session lock files, sessions a stopped build left and the emptied
 directories, so the profile's next build seeds it like a new one. A clear keeps the
 files an executable it keeps names (one outside the profile, or with a link the
 caches do not account for), PE images, PDBs and dSYM bundles, and all of a checkout
-whose `cargo_run` holds its lock; a profile it keeps any file of compiles its
-dependencies again. The budgets never clear a profile.
+whose `cargo_run` holds its lock. When a clear leaves only recognized entries
+in `deps/` or `build/`, the next build seeds around those units. It skips each
+retained hash including its fingerprint, leaving Cargo to rebuild that unit.
+An existing fingerprint tree, links or unknown entries prevent this seeding.
+The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output

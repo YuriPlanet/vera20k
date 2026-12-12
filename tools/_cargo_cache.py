@@ -801,12 +801,10 @@ def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
     A short reserve takes everything Cargo and rustc wrote there: libraries, build
     scripts, fingerprints and executables, the latest build --resolve names
     included, and what the finalized sessions' own groups leave: rustc's lock file
-    beside each session and sessions a stopped build left. cargo_run seeds only a
-    missing profile, so with the directory gone the next build seeds its
+    beside each session and sessions a stopped build left. The next build seeds
     dependencies from another cache (_cargo_seed) and compiles the rest. The pass
     keeps what an executable it keeps names, PE images and debug sidecars, which
-    it does not pair with their executables; a profile it keeps any file of
-    compiles all its dependencies again.
+    it does not pair with their executables. Retained units are never reseeded.
 
     On 2026-11-29 the live caches held 40 GiB, almost none of it incremental, while
     free space sat at 11.6 GiB: a pass found the reserve short and nothing it could
@@ -1252,8 +1250,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
                         cleared.append(group.profile)
                 projected_total, projected_incremental = remaining_total, remaining_incremental
                 # An idle profile's emptied directories go too, deepest first (never
-                # rmtree): _cargo_seed seeds only a missing profile, and takes one
-                # with a fingerprint directory as its source.
+                # rmtree). Even an empty fingerprint tree prevents reseeding.
                 for profile in cleared:
                     for directory, _, _ in os.walk(profile, topdown=False):
                         try:

@@ -131,6 +131,42 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(seeding.seed_source(self.root, self.store, self.target, 'debug').name,
                          hashlib.sha256(os.fsencode(str(self.base / 'newer'))).hexdigest()[:16])
 
+    def test_selects_by_profile_use_not_an_unrelated_recent_build(self):
+        older = self.warm('older', used=200)
+        newer = self.warm('newer', used=100)
+        registry = self.store / 'cache-roots.json'
+        data = json.loads(registry.read_text())
+        data['roots'][str(older)]['profile_use_unix'] = {'debug': 1, 'fast': 200}
+        registry.write_text(json.dumps(data))
+        self.assertEqual(seeding.seed_source(self.root, self.store, self.target, 'debug'), newer)
+
+    def test_runner_seeds_around_retained_debug_inputs_without_replacing_units(self):
+        self.warm()
+        base = self.target / 'debug'
+        inputs = [base / 'deps' / f'libdep-{DEP}.rlib',
+                  base / 'build' / f'dep-{RUN}' / 'out' / 'object.o']
+        for path in inputs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'protected')
+        identities = [path.stat().st_ino for path in inputs]
+        self.assertIn('Seeded debug', self.run_cargo())
+        self.assertEqual(self.copied(), sorted([str(path.relative_to(base)) for path in inputs] +
+                                               [name for name in SEEDED if SCRIPT in name]))
+        self.assertEqual([path.stat().st_ino for path in inputs], identities)
+        self.assertTrue(all(path.read_bytes() == b'protected' for path in inputs))
+        self.assertNotIn('Seeded', self.run_cargo())
+
+    def test_no_seed_into_unrecognized_or_linked_leftovers(self):
+        self.warm()
+        base = self.target / 'debug'
+        base.mkdir()
+        (base / 'deps').symlink_to(self.base, target_is_directory=True)
+        self.assertIsNone(seeding.seed(self.root, self.store, self.target, 'debug'))
+        (base / 'deps').unlink()
+        (base / 'unrelated').write_text('preserve')
+        self.assertIsNone(seeding.seed(self.root, self.store, self.target, 'debug'))
+        self.assertEqual(self.copied(), ['unrelated'])
+
     def test_a_misnamed_or_linked_cache_is_never_a_source(self):
         misnamed = self.warm('misnamed')
         misnamed.rename(misnamed.with_name('0123456789abcdef'))
