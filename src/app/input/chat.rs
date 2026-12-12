@@ -152,6 +152,8 @@ pub enum SkirmishCommand {
     ToggleBuild,
     /// `/reveal`: toggles persistent full-map visibility.
     ToggleReveal,
+    /// `/power`: toggles infinite power for the local house.
+    TogglePower,
     /// `/ai income <pct>`: scales a computer house's deposit income.
     AiIncome(u16),
     /// `/ore`: toggles the trainer's infinite ore.
@@ -182,6 +184,8 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         }
     } else if name.eq_ignore_ascii_case("build") || name.eq_ignore_ascii_case("instantbuild") {
         SkirmishCommand::ToggleBuild
+    } else if name.eq_ignore_ascii_case("power") || name.eq_ignore_ascii_case("infinitepower") {
+        SkirmishCommand::TogglePower
     } else if name.eq_ignore_ascii_case("reveal")
         || name.eq_ignore_ascii_case("map")
         || name.eq_ignore_ascii_case("fullmap")
@@ -1572,6 +1576,14 @@ mod tests {
         assert_eq!(
             parse_skirmish_command("/reveal"),
             Ok(SkirmishCommand::ToggleReveal)
+        );
+        assert_eq!(
+            parse_skirmish_command("/power"),
+            Ok(SkirmishCommand::TogglePower)
+        );
+        assert_eq!(
+            parse_skirmish_command("/infinitepower"),
+            Ok(SkirmishCommand::TogglePower)
         );
         assert_eq!(
             parse_skirmish_command("/fullmap"),

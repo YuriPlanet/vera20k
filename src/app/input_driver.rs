@@ -614,6 +614,7 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
         SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
         SkirmishCommand::ToggleReveal => skirmish_toggle_reveal(state),
+        SkirmishCommand::TogglePower => skirmish_toggle_infinite_power(state),
         SkirmishCommand::Elite => skirmish_promote_selected(state),
         SkirmishCommand::Place(order) => {
             let rt = state
@@ -852,6 +853,15 @@ fn skirmish_toggle_reveal(state: &mut AppState) -> Result<String, &'static str> 
     skirmish_edit_trainer_flags(state, |flags| {
         flags.reveal_map = !flags.reveal_map;
         format!("Full map: {}", on_off(flags.reveal_map))
+    })
+}
+
+/// `/power` keeps the local house's assessed power above its drain, the same
+/// switch the panel's Infinite Power card flips.
+fn skirmish_toggle_infinite_power(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.infinite_power = !flags.infinite_power;
+        format!("Infinite power: {}", on_off(flags.infinite_power))
     })
 }
 

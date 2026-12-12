@@ -15,6 +15,7 @@ already entered.
 | `/money 10000` | Adds 10,000 credits to your current balance. |
 | `/money` | Toggles infinite money (keeps the balance topped up). |
 | `/build` | Toggles instant build for your house. |
+| `/power` | Toggles infinite power for your house; the panel's Infinite Power card is the same switch. |
 | `/reveal` | Toggles persistent full-map visibility; `/spysat` is the one-shot reveal. |
 | `/ai easy` | Moves every computer player to that difficulty. |
 | `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |
@@ -26,7 +27,7 @@ already entered.
 | `/spawn ZEP 100` | Places up to 100 Kirov Airships where you click. |
 | `/help` | Lists the commands. |
 
-`/build`, `/ore`, `/reveal`, `/elite`, `/ai`, and `/money` without an amount
+`/build`, `/power`, `/ore`, `/reveal`, `/elite`, `/ai`, and `/money` without an amount
 are trainer writes: they need **Allow cheat codes**, close replay recording for
 the match, and never enter a network match. `/money <amount>` stays a recorded
 cheat command that replays like `/spysat`.
