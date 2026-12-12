@@ -86,10 +86,10 @@ impl Entry {
         // Give the files already facing the opening time to depart. Limit
         // each subsequent release to the normal blockage grace period.
         let grace = rules.general.blockage_path_delay_ticks.max(0) as u32;
-        let period = (u32::from(files.depth) * 256)
+        let period = (u32::from(files.spacing) * 256)
             .div_ceil(speed as u32)
             .min(grace);
-        let hold = (u32::from(files.wave) * period).min(grace.saturating_mul(2));
+        let hold = u32::from(files.wave) * period;
         // Retire stale priorities even if a stopped vehicle keeps its order.
         // Allow one full path queue on either side of the opening.
         let travel = (2 * FIND_PATH_WINDOW_WORDS as u32 * 256).div_ceil(speed as u32);

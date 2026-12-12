@@ -126,7 +126,7 @@ pub struct FileApproach {
     pub left: Point,
     pub right: Point,
     pub wave: u8,
-    pub depth: u8,
+    pub spacing: u8,
     pub forward: i32,
     pub side: i32,
 }
@@ -162,6 +162,7 @@ impl Formation {
         left: i32,
         right: i32,
         goal: Point,
+        horizon: i32,
     ) -> Option<(usize, FileApproach)> {
         if self.left > left || self.right < right {
             return None;
@@ -171,6 +172,11 @@ impl Formation {
         let distance = if on_right { -right } else { left };
         let extra = (distance - balanced).max(0);
         let wave = distance.min(balanced) + (extra + 1) / 2;
+        // Fit all releases into a movement queue by bounding the interval.
+        // Clamping individual departure times would send several outer
+        // files into the same merge at once.
+        let intervals = ((self.right - self.left) / 2).max(1);
+        let spacing = (self.front - self.rear + 1).min((horizon / intervals).max(1));
         let paired = if on_right {
             self.right > 0
         } else {
@@ -190,7 +196,7 @@ impl Formation {
                 left,
                 right,
                 wave: wave as u8,
-                depth: (self.front - self.rear + 1) as u8,
+                spacing: spacing as u8,
                 forward,
                 // When both files turn in from the right, the outside
                 // file goes first, just as on the left.
@@ -308,7 +314,8 @@ impl Passage {
                 if oncoming != 0 {
                     return Some(queue);
                 }
-                let Some((index, files)) = formation.pair(axis, line, cells[0], cells[1], goal)
+                let Some((index, files)) =
+                    formation.pair(axis, line, cells[0], cells[1], goal, horizon)
                 else {
                     return Some(queue);
                 };

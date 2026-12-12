@@ -572,6 +572,45 @@ fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
 }
 
 #[test]
+fn outer_files_do_not_all_start_on_the_same_tick() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !(15..=16).contains(&y) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 3..7 {
+        for y in 11..21 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 20, y));
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .mission
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let batch = sim.path_batch.as_ref().unwrap();
+    let release = |i: usize| {
+        let actor = sim.substrate.entities.get(ids[i]).unwrap();
+        (0..=4 * rules.general.blockage_path_delay_ticks as u32)
+            .find(|dt| !batch.file_waiting(actor, sim.session.binary_frame() + dt))
+            .expect("bounded wait")
+    };
+    let waves = [4, 3, 2, 1, 0].map(release);
+    assert_eq!(waves, [5, 6, 7, 8, 9].map(release));
+    assert_eq!(waves[0], 0);
+    assert!(waves.windows(2).all(|pair| pair[0] < pair[1]), "{waves:?}");
+}
+
+#[test]
 fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
     let mut enabled = rules_with_general("[General]\nAStarCorridor=yes\n");
     assert!(enabled.general.astar_corridor);

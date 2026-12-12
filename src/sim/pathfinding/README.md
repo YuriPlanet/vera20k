@@ -169,7 +169,8 @@ full cost of routing around it.
 For a single two-cell gap with no oncoming column, a group that spans the
 opening forms [two files](../movement/two_files.rs). The vehicles already
 lined up with the gap go first. Neighbouring files turn into place behind
-them, with a bounded wait based on column length and vehicle speed. The
+them, with a bounded wait based on column length and vehicle speed. Wide
+groups shorten the interval between pairs to keep their starts distinct. The
 movement pass processes the front of each file first so the next vehicle
 can use a cell released on that tick. A blocked vehicle retains its route
 until the normal blockage timer expires. The order is saved with the
