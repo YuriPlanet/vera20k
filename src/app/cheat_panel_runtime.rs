@@ -15,8 +15,8 @@ use winit::event::MouseButton;
 use winit::keyboard::Key;
 
 use crate::app::cheat_panel::{
-    CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme, CheatTab, PanelRect,
-    SpawnHouseEntry, SuperweaponStatusEntry,
+    AiComputerEntry, CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme,
+    CheatTab, PanelRect, SpawnHouseEntry, SuperweaponStatusEntry, ai_difficulty_label,
 };
 use crate::app::input::chat::SpawnOrder;
 use crate::app::input::state::MatchInputState;
@@ -371,7 +371,7 @@ pub fn service(
             })
             .count()
     });
-    let houses = build_spawn_houses(
+    let houses = build_house_snapshot(
         &rt.simulation,
         &rt.resources.rules,
         house_colors,
@@ -401,8 +401,9 @@ pub fn service(
         credits,
         selected_units,
         active_spawn_prompt,
-        houses,
+        houses: houses.spawn_houses,
         superweapons,
+        ai_computers: houses.ai_computers,
         viewport,
         frame_bounds,
         window_size,
@@ -470,17 +471,27 @@ fn resolve_country_label(
         .or_else(|| Some(country.to_owned()))
 }
 
-fn build_spawn_houses(
+/// 一次遍历产出的两页房子数据：Spawn 页的 Give to 名单和 AI 页的电脑行。
+///
+/// 两页共用同一套存活、观察者、中立/特殊筛选和同一套 AI 编号标签，避免规则和编号分叉。
+struct HouseSnapshot {
+    spawn_houses: Vec<SpawnHouseEntry>,
+    ai_computers: Vec<AiComputerEntry>,
+}
+
+fn build_house_snapshot(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     house_colors: &HouseColorMap,
     strings: &Strings,
     current_owner: Option<crate::sim::intern::InternedId>,
-) -> Vec<SpawnHouseEntry> {
+) -> HouseSnapshot {
     let mut local = Vec::new();
     let mut combatants = Vec::new();
     let mut neutrals = Vec::new();
+    let mut ai_computers = Vec::new();
     let mut ai_counter = 0usize;
+    let policy = sim.session().rule_policy();
 
     for house in sim.houses().in_order() {
         let id = house.name();
@@ -524,7 +535,7 @@ fn build_spawn_houses(
                 _ => format!("Me ({base_label})"),
             }
         } else {
-            base_label
+            base_label.clone()
         };
         let entry = SpawnHouseEntry {
             house_key: key.to_owned(),
@@ -532,6 +543,21 @@ fn build_spawn_houses(
             color_rgb,
             is_local,
         };
+        // trainer_set_ai_difficulty 会拒绝人类控制、被动、已阵亡、观察者和中立/特殊
+        // 房子，所以 AI 页只列按钮真能生效的目标。已阵亡、观察者和 Special 在上面
+        // 已经跳过，这里补上其余条件。
+        if !is_local
+            && !is_neutral
+            && !house.multiplay_passive()
+            && !house.is_controlled_by_human(policy)
+        {
+            ai_computers.push(AiComputerEntry {
+                house_key: entry.house_key.clone(),
+                display_name: base_label,
+                color_rgb,
+                difficulty: house.difficulty(),
+            });
+        }
         if is_local {
             local.push(entry);
         } else if is_neutral {
@@ -542,7 +568,10 @@ fn build_spawn_houses(
     }
     local.extend(combatants);
     local.extend(neutrals);
-    local
+    HouseSnapshot {
+        spawn_houses: local,
+        ai_computers,
+    }
 }
 
 /// Window-pixel cursor coordinate matching the panel's draw space.
@@ -1094,6 +1123,40 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 Err(err) => {
                     ctx.panel.set_status(format!("Denied: {err}"));
                 }
+            }
+        }
+        CheatPanelAction::SetAiDifficulty {
+            house_key,
+            difficulty,
+        } => {
+            // 点当前难度不改变世界；先按快照跳过，免得白白切断回放录制。
+            if ctx
+                .panel
+                .snapshot()
+                .ai_computers
+                .iter()
+                .any(|entry| entry.house_key == house_key && entry.difficulty == difficulty)
+            {
+                ctx.panel.set_status(format!(
+                    "AI {house_key}: {} already",
+                    ai_difficulty_label(difficulty)
+                ));
+                return;
+            }
+            close_unmodified_recording(ctx);
+            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+                return;
+            };
+            // 接口返回的是改动前的难度；这里汇报玩家刚点的目标难度，也就是界面马上显示的难度。
+            match rt
+                .simulation
+                .trainer_set_ai_difficulty(&house_key, difficulty, &rt.resources.rules)
+            {
+                Ok(_) => ctx.panel.set_status(format!(
+                    "AI {house_key}: {}",
+                    ai_difficulty_label(difficulty)
+                )),
+                Err(err) => ctx.panel.set_status(format!("Denied: {err}")),
             }
         }
         CheatPanelAction::ArmMapSpawn {
@@ -1669,8 +1732,8 @@ mod tests {
     }
 
     #[test]
-    fn build_spawn_houses_orders_local_first_then_living_combatants_then_neutral() {
-        use crate::sim::house_state::HouseState;
+    fn build_house_snapshot_orders_spawn_houses_and_lists_only_living_ai() {
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
         use crate::sim::world::Simulation;
         let mut sim = Simulation::new();
         let neutral = sim.intern("Neutral");
@@ -1691,12 +1754,25 @@ mod tests {
         let rules = crate::rules::ruleset::RuleSet::empty_for_test();
         let colors = HouseColorMap::default();
         let strings = Strings::new(None);
-        let list = build_spawn_houses(&sim, rules, &colors, &strings, Some(me));
-        let keys: Vec<&str> = list.iter().map(|h| h.house_key.as_str()).collect();
+        let snapshot = build_house_snapshot(&sim, rules, &colors, &strings, Some(me));
+        let keys: Vec<&str> = snapshot
+            .spawn_houses
+            .iter()
+            .map(|h| h.house_key.as_str())
+            .collect();
         assert_eq!(keys, vec!["Allies", "Soviet", "Neutral"]);
-        assert!(list[0].is_local);
-        assert!(!list[1].is_local);
-        assert!(!list[2].is_local);
+        assert!(snapshot.spawn_houses[0].is_local);
+        assert!(!snapshot.spawn_houses[1].is_local);
+        assert!(!snapshot.spawn_houses[2].is_local);
+
+        // 人类、中立、Special 和已阵亡的房子都不会出现在 AI 页。
+        let ai_keys: Vec<&str> = snapshot
+            .ai_computers
+            .iter()
+            .map(|h| h.house_key.as_str())
+            .collect();
+        assert_eq!(ai_keys, vec!["Soviet"]);
+        assert_eq!(snapshot.ai_computers[0].difficulty, HouseDifficulty::Normal);
     }
 
     #[test]
