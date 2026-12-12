@@ -619,6 +619,7 @@ pub(super) enum ConcreteDeathSmudgePlan {
 /// or none) with a radar event, and a building only an `EVA.Lost` it sets,
 /// without one.
 #[cfg(test)]
+#[cfg(tests_sim_combat_d_z)]
 #[test]
 fn ares_unit_lost_lines_follow_eva_lost_and_the_score_gate() {
     use crate::rules::ini_parser::IniFile;

@@ -1224,6 +1224,7 @@ mod simple_deploy;
 mod voxel_recoil;
 
 #[cfg(test)]
+#[cfg(tests_sim_c_g)]
 #[test]
 fn a_stock_game_rejects_saved_delivery_base_override_and_keeps_base_space() {
     let mut entity = GameEntity::test_default_of_category(

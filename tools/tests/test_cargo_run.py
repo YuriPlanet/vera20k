@@ -349,6 +349,65 @@ class CargoRunTests(unittest.TestCase):
         self.assertEqual(rendered[-4:], [
             '--features', 'dev-overlays,test-support,test-focus,tests-sim-combat', '--', '--exact'])
 
+    def test_infer_only_a_unique_library_test_and_preserve_the_libtest_filter(self):
+        (self.root / 'Cargo.toml').write_text(
+            '[package]\nname = "one"\n[package.metadata.test-groups]\n'
+            'other = ["sim"]\nmotion = ["sim::movement"]\n')
+        directory = self.root / 'src/sim'
+        directory.mkdir(parents=True)
+        test = directory / 'movement.rs'
+        test.write_text('#[test]\nfn simulation_keeps_orders() {}\n')
+        args = ['test', '-p', 'one', '--lib', 'simulation_keeps_orders']
+        selected = cargo_run.focused_groups(self.root, args)
+        self.assertEqual(selected, ('one', ['motion']))
+        self.assertEqual(cargo_run.test_filters(cargo_run.cargo_args(args, None, selected)), [args[-1]])
+        for options in (args[:-1] + ['keeps_orders'], [*args, '--', 'sim::unrelated::test'],
+                        [*args, '--', '--exact'], [*args, '--no-run'], [*args, '--', '--list'],
+                        [*args, '--features=custom'], [*args, '--tests'], [*args, '--workspace']):
+            with self.subTest(options=options):
+                self.assertIsNone(cargo_run.focused_groups(self.root, options))
+        # A new untracked file can change a substring's meaning immediately.
+        other = directory / 'inventory.rs'
+        other.write_text('#[test]\nfn simulation_keeps_orders_after_reload() {}\n')
+        self.assertIsNone(cargo_run.focused_groups(self.root, args))
+        other.unlink()
+        test.write_text('#[test]\nfn simulation_keeps_orders() {}\nmod simulation_keeps_orders {}')
+        self.assertIsNone(cargo_run.focused_groups(self.root, args))
+        test.write_text('fn simulation_keeps_orders() {}\n')
+        self.assertIsNone(cargo_run.focused_groups(self.root, args))
+
+    def test_short_name_follows_explicit_module_gate_and_abstains_on_multiple_paths(self):
+        (self.root / 'Cargo.toml').write_text(
+            '[package]\nname = "one"\n[package.metadata.test-groups]\n'
+            'other = ["sim"]\nmotion = ["sim::movement"]\n')
+        directory = self.root / 'src/sim'
+        directory.mkdir(parents=True)
+        (directory / 'redirect.rs').write_text('#[test]\nfn keeps_its_orders() {}\n')
+        declaration = ('#[cfg(all(test, any(tests_motion, tests_other)))]\n'
+                       '#[path = "redirect.rs"]\nmod tests;\n')
+        (directory / 'movement.rs').write_text(declaration)
+        args = ['test', '-p', 'one', '--lib', 'keeps_its_orders']
+        self.assertEqual(cargo_run.focused_groups(self.root, args), ('one', ['motion']))
+        (directory / 'other.rs').write_text(declaration)
+        self.assertIsNone(cargo_run.focused_groups(self.root, args))
+
+    def test_empty_inferred_run_retries_with_the_original_filter_only_once(self):
+        args = ['test', '-p', 'one', '--lib', 'keeps_its_orders']
+        with patch.object(cargo_run, '_run', side_effect=[cargo_run.FOCUS_MISSED, 101]) as runner, \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(cargo_run.run(self.root, args, None, 1), 101)
+        self.assertEqual([call.args[-1] for call in runner.call_args_list], [False, True])
+        self.assertEqual([call.args[1] for call in runner.call_args_list], [args, args])
+
+    def test_motion_filter_does_not_create_a_redundant_combination(self):
+        args = ['test', '-p', 'vera20k-sim-runtime', '--lib']
+        self.assertEqual(cargo_run.focused_groups(REPOSITORY, [*args, 'sim::movement::motion_query::']),
+                         ('vera20k-sim-runtime', ['sim-motion']))
+        self.assertEqual(cargo_run.focused_groups(REPOSITORY, [*args, 'sim::movement::']),
+                         ('vera20k-sim-runtime', ['sim-movement']))
+        self.assertEqual(cargo_run.focused_groups(REPOSITORY, [*args, '--', 'sim::movement::', 'sim::world::techno']),
+                         ('vera20k-sim-runtime', ['sim-movement', 'sim-world-techno']))
+
     def test_filters_covering_every_group_reuse_the_same_cargo_features(self):
         manifest = self.root / 'Cargo.toml'
         one = '[package]\nname = "one"\n[package.metadata.test-groups]\none = ["sim"]\n'
@@ -362,19 +421,20 @@ class CargoRunTests(unittest.TestCase):
         self.assertEqual(cargo_run.focused_groups(self.root, [*base, 'net::b']), ('one', ['two']))
 
     def test_a_test_run_in_which_no_test_matched_fails(self):
-        def run(*summaries):
+        def run(*summaries, inferred=False):
             with tempfile.TemporaryDirectory() as directory:
                 record = Path(directory) / 'tests.jsonl'
                 record.write_text(''.join(json.dumps({
                     'command': [sys.executable, '-c', f'print("running\\n\\ntest result: ok. {summary}")'],
                     'cwd': directory, 'env': dict(os.environ)}) + '\n' for summary in summaries))
                 with redirect_stdout(io.TextIOWrapper(io.BytesIO())), redirect_stderr(io.StringIO()) as errors:
-                    return cargo_run.run_recorded_tests(record), errors.getvalue()
+                    return cargo_run.run_recorded_tests(record, inferred=inferred), errors.getvalue()
 
         none = '0 passed; 0 failed; 0 ignored; 0 measured; 9199 filtered out; finished in 0.00s'
         status, errors = run(none, none)
         self.assertEqual(status, 101)
         self.assertIn('no test matched', errors)
+        self.assertIs(run(none, inferred=True)[0], cargo_run.FOCUS_MISSED)
         # One executable with a match is enough, and an ignored test is a match,
         # though the run then says that none ran.
         for matched, ran in (

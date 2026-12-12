@@ -21,6 +21,7 @@ const BLOCKER: u64 = 4;
 
 ///705D60 is called by Fly Begin_Landing4CFA87 and the Jumpjet arrival
 ///transitions54BE2F/54C28C. Exercise those hosts through real frame work.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
     use crate::sim::command::{Command, CommandEnvelope};
@@ -349,6 +350,7 @@ fn name(target: Option<NavTargetRef>) -> Value {
     }
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn find_attack_cell_matches_original_searches() {
     let vectors = vectors();
@@ -394,6 +396,7 @@ fn find_attack_cell_matches_original_searches() {
 /// `Find_Attack_Cell`. `0x004DDC60` compares the other aircraft against
 /// itself, so the asker's own reservation must not refuse the cell it
 /// asked for.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn find_attack_cell_ignores_the_asking_aircrafts_own_reservation() {
     let input = json!({"name": "own_reservation", "param": [64, 64]});
@@ -465,6 +468,7 @@ fn queue(sim: &mut Simulation, mission: MissionType) {
 /// refuses while it is up, so Mission_Attack keeps running from its own
 /// state until one of its entries clears it, and the Commence that follows
 /// starts Mission_Move at state 0 (Commence zeroes Mission+0xBC).
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn a_move_queued_during_a_release_waits_for_mission_attack() {
     let (mut sim, rules) = fixture(&json!({}));
@@ -522,6 +526,7 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
 
 /// The Move slot `0x004166C0` sends a `Carryall=` type to `0x00416D50`; no
 /// retail aircraft type sets the key, so every one runs `0x004166E0`.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn retail_aircraft_types_are_not_carryalls() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
@@ -584,6 +589,7 @@ fn first_cell_destination_for_a_tree_order(
 /// Find_Attack_Cell `0x00418E20` and IsLandZoneClear `0x004DDC60` ask for its
 /// center (vt+0x48) like any other target. The center lookup knew only
 /// Technos and panicked here (#4136).
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn an_aircraft_sent_to_a_tree_lands_beside_it() {
     let tree = (18, 15);
@@ -600,6 +606,7 @@ fn an_aircraft_sent_to_a_tree_lands_beside_it() {
 
 /// FindFireLocation `0x004197C0` reads a tree's center the same way: an
 /// attack order on one flies to a firing cell instead of dropping the order.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn an_aircraft_attacking_a_tree_takes_a_firing_cell() {
     let armed = "[HORNET]\nPrimary=TreeGun\nAmmo=2\n[TreeGun]\nDamage=10\nROF=20\nRange=4\n\
