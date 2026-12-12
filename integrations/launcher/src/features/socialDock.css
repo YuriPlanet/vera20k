@@ -77,7 +77,6 @@
   .chat-tabs button { font-size:14px; gap:4px; }
   #chat-translate-sel { width:86px; font-size:12px; padding-inline:4px 20px; }
   #chat-close-btn { width:26px; }
-  #chat-messages { padding-inline:10px; }
 }
 @container conversation (width < 285px) {
   .chat-tabs button { font-size:13px; letter-spacing:0; }
@@ -88,14 +87,31 @@
 #social-list [data-social-player] > :first-child { gap:6px; }
 .players-search { height:36px; padding-inline:14px; }
 #chat-messages, #social-list { overscroll-behavior:contain; }
-#chat-messages { padding:8px 16px; overflow-wrap:anywhere; }
+#chat-messages { padding:8px max(16px, .5rem); overflow-wrap:anywhere; }
 #chat-messages [data-chat-block]:not(:last-child) { margin-block-end:6px; }
 #chat-messages [data-chat-player] {
   font-size:inherit; flex-shrink:1; min-width:0;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
-#chat-messages [data-chat-msg-id] > :first-child { font-size:clamp(14px, .7rem, 17px); }
-#chat-messages [data-chat-block=system] { font-size:clamp(12px, .64rem, 16px); }
+#chat-messages [data-chat-group-lines] [data-chat-msg-id] > :first-child { font-size:clamp(14px, .7rem, 17px); }
+#chat-messages [data-chat-block=system] {
+  display:flex; align-items:baseline; justify-content:space-between; gap:8px;
+  color:#a3bcda; font-size:clamp(12px,.65rem,16px); line-height:1.4; text-wrap:pretty;
+  padding-block:4px; padding-inline-start:9px; border-inline-start:2px solid currentColor;
+}
+#chat-messages [data-chat-notice=transfer] { color:#8dcaff; }
+#chat-messages [data-chat-notice=ready] { color:#75dfb1; }
+#chat-messages [data-chat-notice=warning] { color:#ffb2a7; }
+#chat-messages [data-chat-block=system] time { color:#869ebc; font-size:.86em; flex:none; font-variant-numeric:tabular-nums; }
+#chat-messages [data-chat-block=system] details { min-width:0; }
+#chat-messages [data-chat-block=system] summary { cursor:pointer; }
+#chat-messages [data-chat-block=system] summary:focus-visible { outline:2px solid #9ed5ff; outline-offset:2px; }
+#chat-messages [data-chat-block=system] details p { margin-block-start:5px; color:#b3cae5; }
+@container conversation (width < 340px) {
+  /* The player hover area extends .5rem beyond each edge of the text. */
+  #chat-messages { padding-inline:max(10px, .5rem); }
+  #chat-messages [data-chat-block=system] time { position:absolute; clip-path:inset(50%); }
+}
 #chat-messages > :only-child:not([data-chat-block]), #social-list > :only-child:not([data-social-player]) {
   height:auto; min-height:100%; padding-block:6px; gap:5px;
 }
@@ -290,9 +306,32 @@
 /* Use a consistent layout for every player, including the host, whose
    final slot has no moderation menu. Keep the same columns across teams. */
 [data-scroll-key=room-roster-scroll] { container:roster / inline-size; }
+.room-player-name {
+  flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:center;
+  justify-content:space-between; gap:1px 9px; container:player-name / inline-size;
+}
+.room-player-title { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; }
+@container player-name (width < 18em) {
+  .room-player-title { flex-basis:100%; }
+}
+[data-room-verified-count] { color:#b5cce6; font-size:clamp(12px,.68rem,16px); }
+[data-room-odds-reason]:empty, [data-room-odds-reason]:empty + span { display:none; }
+[data-room-verified-count][data-complete=true], [data-room-guest-status][data-readiness=ready] { color:#5ef0a2; }
+[data-room-status-for] {
+  font-size:clamp(12px,.66rem,15px); line-height:1.2; font-weight:500;
+  white-space:normal; overflow-wrap:anywhere; text-align:start;
+}
+[data-room-status-for]:empty { display:none; }
+[data-readiness] { color:#ffaba6; }
+[data-readiness=syncing], [data-readiness=mapNeeded] { color:#ffd483; }
+[data-readiness=downloading] { color:#86d3ff; }
+[data-room-seat-ready][data-readiness]:not([data-readiness=ready]) { background-color:currentColor; }
 #main-stage [data-room-seat-row] > :last-child > :last-child { width:26px; flex:none; }
 @container roster (width < 605px) {
-  #main-stage [data-room-seat-row] > :first-child { flex-basis:100%; min-width:0; }
+  /* Let the controls wrap only when they would crowd the name and badge. */
+  #main-stage [data-room-seat-row] > :first-child { min-width:min(185px, 100%); }
+  /* Computer seats use a short name and no rank badge. */
+  #main-stage [data-room-seat-row]:has([data-room-ai-diff]) > :first-child { min-width:min(136px, 100%); }
   #main-stage [data-room-seat-row] > :last-child { justify-content:flex-end; }
   #main-stage [data-room-seat-row] :is([data-seat-country],[data-room-ai-diff]) { width:92px; }
   #main-stage [data-room-seat-row] [data-seat-team] { width:44px; }

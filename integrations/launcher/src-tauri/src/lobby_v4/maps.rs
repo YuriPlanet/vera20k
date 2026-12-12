@@ -356,6 +356,7 @@ impl LobbyManager {
         vera_bin: Option<&str>,
         sha256: &str,
         file_name: &str,
+        on_transfer: impl FnOnce(),
     ) -> Result<RoomMapDownloadResult, String> {
         let sha_lower = sha256.trim().to_ascii_lowercase();
         if sha_lower.len() != 64 || !sha_lower.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -388,6 +389,8 @@ impl LobbyManager {
             }
         }
 
+        // A renamed or cached local copy needs verification, not a transfer.
+        on_transfer();
         // 2. Try library single-GET first if available.
         let mut downloaded_bytes: Option<Vec<u8>> = None;
         if let Ok(r) = self

@@ -137,6 +137,7 @@ export interface LauncherOnlineRoomState {
   members: OnlineRoomMember[];
   readyMap: Record<string, boolean>;
   allReadyNotifiedKey: string | null;
+  rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
   localMapPath: string | null;
@@ -146,7 +147,8 @@ export interface LauncherOnlineRoomState {
   officialRuleset: Record<string, unknown> | null;
   roomEdition: 'yr' | 'ra2';
   roomProbe: { key: string; result: RoomMapProbeResult | null; error: string } | null;
-  mapDownloading: boolean;
+  localSync: 'syncing' | 'downloading' | 'mapNeeded' | 'checkFailed' | 'syncFailed' | 'mapMismatch' | null;
+  compatibility: Map<string, 'versionMismatch' | 'rulesMismatch'>;
   mapUploading: boolean;
   activeMatchId: string | null;
   startPending: boolean;
@@ -626,6 +628,7 @@ export function createInitialLauncherState(): LauncherState {
         members: [],
         readyMap: {},
         allReadyNotifiedKey: null,
+        rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
         localMapPath: null,
@@ -635,7 +638,8 @@ export function createInitialLauncherState(): LauncherState {
         officialRuleset: null,
         roomEdition: 'yr',
         roomProbe: null,
-        mapDownloading: false,
+        localSync: null,
+        compatibility: new Map(),
         mapUploading: false,
         activeMatchId: null,
         startPending: false,
@@ -712,9 +716,9 @@ export function createInitialLauncherState(): LauncherState {
         id: 'room-friday-4v4',
         status: 'open',
         mapId: 'heck',
-        name: 'Friday Night 4v4 — Balanced by OS!',
-        nameZh: '周五夜晚 4v4 — 按 OS 自动平衡！',
-        nameDe: 'Freitagabend-4v4 — Auto-Balance nach OS!',
+        name: 'Friday Night 4v4',
+        nameZh: '周五夜晚 4v4',
+        nameDe: 'Freitagabend-4v4',
         host: 'Commander',
         format: '4v4',
         mode: 'Battle',
@@ -817,9 +821,9 @@ export function createInitialLauncherState(): LauncherState {
         id: 'room-pro-1v1',
         status: 'open',
         mapId: 'tourneyb',
-        name: 'Pro 1v1 Bo3 — No Yuri — OS 25+',
-        nameZh: '高手 1v1 三局两胜 — 禁尤里 · OS 25+',
-        nameDe: 'Profi-1v1 Bo3 — Ohne Yuri — OS 25+',
+        name: 'Pro 1v1 Bo3 — No Yuri',
+        nameZh: '高手 1v1 三局两胜 — 禁尤里',
+        nameDe: 'Profi-1v1 Bo3 — Ohne Yuri',
         host: 'Kironix',
         format: '1v1',
         mode: 'Battle',
@@ -1148,9 +1152,9 @@ export function createInitialLauncherState(): LauncherState {
     activeRoom: {
       joined: true,
       id: 'room-friday-4v4',
-      name: 'Friday Night 4v4 — Balanced by OS!',
-      nameZh: '周五夜晚 4v4 — 按 OS 自动平衡！',
-      nameDe: 'Freitagabend-4v4 — Auto-Balance nach OS!',
+      name: 'Friday Night 4v4',
+      nameZh: '周五夜晚 4v4',
+      nameDe: 'Freitagabend-4v4',
       mode: 'Battle',
       gameModeId: 1,
       modeId: 1,
@@ -1193,16 +1197,13 @@ export function createInitialLauncherState(): LauncherState {
     ],
     chat: {
       lobby: [
-        { time: '05:06', from: 'VERA20k', system: true, text: 'Connected to VERA20K Online (Protocol v4). Official gameplay INIs verified.' },
         { time: '05:08', from: '风雨声', text: '北极圈30人房还差几个位置，速来！', translated: 'Arctic Circle 30-player room still has a few open seats, join fast!' },
         { time: '05:09', from: 'VERA20k', system: true, text: 'Kironix is looking for a Quick Match. Press Quick Match to play them.' },
         { time: '05:11', from: 'SovTactics', text: 'Кто пойдет 4х4 на Heck Freezes Over?', translated: 'Who wants to play 4v4 on Heck Freezes Over?' },
-        { time: '05:13', from: 'libi', text: 'Need 2 more for Friday Night 4v4 — auto-balanced by OS!' },
+        { time: '05:13', from: 'libi', text: 'Need 2 more for Friday Night 4v4!' },
       ],
       room: [
-        { time: '05:08', from: 'VERA20k', system: true, text: 'Room created with Official YR 1.001 ruleset (pin 2026.12).' },
-        { time: '05:10', from: 'Kironix', text: 'Map verified. Ready whenever we fill 4v4 or start 3v3.' },
-        { time: '05:12', from: 'VERA20k', system: true, text: 'Team 1 49%, Team 2 51%. Ranked.' },
+        { time: '05:10', from: 'Kironix', text: 'Ready for 3v3, or should we wait for two more?' },
       ],
     },
     mods: [

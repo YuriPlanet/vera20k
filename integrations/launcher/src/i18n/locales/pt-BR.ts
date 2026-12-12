@@ -80,7 +80,6 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
       balanceOs: '⚖ Equilibrar por OS',
       teamStarts: 'Inícios por equipe',
       teamColors: 'Cores por equipe',
-      avgOs: 'OS médio',
       joinTeam: (title) => `Entrar em ${title}`,
       openSlot: 'Vaga livre',
       takeSeat: 'Ocupar vaga',

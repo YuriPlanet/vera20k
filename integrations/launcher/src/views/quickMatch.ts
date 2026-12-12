@@ -629,7 +629,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
             'พบคู่ต่อสู้จับคู่ด่วน — จัดอันดับ 1v1',
             'ĐÃ TÌM THẤY TRẬN — XẾP HẠNG 1v1'
           ),
-          subtitle: `vs Kironix (OS 38.2) · ${mapText('tourneyb').name}`,
+          subtitle: `vs Kironix · ${mapText('tourneyb').name}`,
         });
       }
     },
