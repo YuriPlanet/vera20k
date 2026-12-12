@@ -32,7 +32,7 @@ def free(path):
 
 shared, checkout, report, status, edit = sys.argv[1:]
 line = json.dumps({'shared': free(shared), 'checkout': free(checkout), 'cwd': os.getcwd(),
-                   'benchmark': free(Path(shared).with_name('tests.lock')),
+                   'benchmark': free(Path(shared).parent / 'tests' / Path(checkout).name),
                    'package': os.environ.get('CARGO_PKG_NAME')}) + '\\n'
 # Recorded executables run at once, and Windows appends from two processes can interleave.
 with file_lock(Path(report + '.lock'), time.monotonic() + 30), open(report, 'a') as handle:

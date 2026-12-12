@@ -40,6 +40,27 @@ class SelectionTests(unittest.TestCase):
             self.assertFalse(schedule.game_build(args))
 
 
+class RecordedTestLocks(unittest.TestCase):
+    def test_two_checkouts_can_run_tests_while_only_the_benchmark_waits(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(cargo_run, 'build_processes', return_value=[]):
+            store = Path(temporary)
+            with patch.object(cargo_run, 'build_store', return_value=(store, 'a')):
+                with cargo_run.recorded_test_lock(store, 'a'):
+                    # The second runner hands off while still holding the build lock.
+                    with ExitStack() as second:
+                        with cargo_run.build_lock(store / 'cargo.lock', 0):
+                            second.enter_context(cargo_run.recorded_test_lock(store, 'b'))
+                        with cargo_run.build_lock(store / 'cargo.lock', 0):
+                            pass
+                        with self.assertRaises(TimeoutError), scale_bench.quiet_machine(0):
+                            self.fail('benchmark overlapped recorded tests')
+                    with self.assertRaises(TimeoutError), scale_bench.quiet_machine(0):
+                        self.fail('benchmark ignored the remaining test')
+                with scale_bench.quiet_machine(0):
+                    pass
+
+
 @unittest.skipUnless(os.name == 'posix', 'shared compile locks use flock')
 class ScheduleTests(unittest.TestCase):
     def setUp(self):
@@ -175,7 +196,7 @@ class ScheduleTests(unittest.TestCase):
                 first.start_cargo()
                 with self.assertRaises(TimeoutError), scale_bench.quiet_machine(0):
                     self.fail('benchmark during Cargo')
-            with cargo_run.file_lock(self.store / 'tests.lock', time.monotonic(), shared=True):
+            with cargo_run.recorded_test_lock(self.store, 'test'):
                 with self.assertRaises(TimeoutError), scale_bench.quiet_machine(0):
                     self.fail('benchmark during libtest')
                 with self.admit(self.target):

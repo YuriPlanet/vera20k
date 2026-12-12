@@ -95,8 +95,8 @@ def quiet_machine(wait_seconds: float) -> Iterator[None]:
     """Drain compilations and the test executables released by their runners."""
     store, _ = cargo_run.build_store(ROOT)
     deadline = time.monotonic() + wait_seconds
-    with cargo_run.build_lock(store / 'cargo.lock', wait_seconds), \
-            cargo_run.file_lock(store / 'tests.lock', deadline):
+    with cargo_run.build_lock(store / 'cargo.lock', wait_seconds):
+        cargo_run.drain_recorded_tests(store, deadline)
         yield
 
 

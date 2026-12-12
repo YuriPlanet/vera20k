@@ -121,6 +121,27 @@ def file_lock(path: Path, deadline: float, *, shared: bool = False):
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def recorded_test_lock(store: Path, namespace: str):
+    """Mark a checkout's tests before releasing cargo.lock.
+
+    The checkout lock already excludes other tests of this namespace. A
+    separate file per checkout keeps this handoff nonblocking even where
+    shared locks are unavailable.
+    """
+    return file_lock(store / 'tests' / f'{namespace}.lock', time.monotonic())
+
+
+def drain_recorded_tests(store: Path, deadline: float) -> None:
+    """Called under exclusive cargo.lock, so no new test run can start."""
+    directory = store / 'tests'
+    directory.mkdir(exist_ok=True)
+    for path in directory.iterdir():
+        if path.suffix == '.lock':
+            # No need to hold every historical checkout's file open at once.
+            with file_lock(path, deadline):
+                pass
+
+
 @contextmanager
 def build_lock(path: Path, timeout: float):
     """Hold the shared lock once no other Cargo or rustc runs on this host."""
@@ -923,9 +944,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                 with times.timing('cache retention'):
                     automatic_locked(root, store, policy, volumes)
         if record:
-            # Hand off under cargo.lock, so a benchmark cannot start between
-            # compilation and libtest. Other builds can still overlap the tests.
-            checkout.enter_context(file_lock(store / 'tests.lock', float('inf'), shared=True))
+            checkout.enter_context(recorded_test_lock(store, namespace))
         shared.close()
         report_stale_groups(stale_groups)
         if record:
