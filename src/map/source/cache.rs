@@ -104,7 +104,9 @@ impl std::fmt::Debug for CacheLease {
 pub(super) fn open_regular(path: &Path, create: bool, writable: bool) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(writable).create(create);
-    #[cfg(unix)]
+    // The Switch SD filesystem has no symbolic links or O_NOFOLLOW.
+    // Keep the regular-file checks on both the entry and the open handle.
+    #[cfg(all(unix, not(target_os = "horizon")))]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);

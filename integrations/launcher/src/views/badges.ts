@@ -167,29 +167,17 @@ export function renderBadgesCollection(stage: HTMLElement, ctx: BadgesViewContex
         <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(
           L('ACHIEVEMENT BADGES', '成就徽章典藏', 'ABZEICHEN & ERFOLGE', 'เหรียญตราความสำเร็จ', 'HUY HIỆU THÀNH TỰU')
         )}</h1>
-        <p class="text-xs text-[#9ec4ea] mt-1">${esc(
-          L(
-            'Earn tactical medallions across Skirmish, Campaign, Maps, and VERA 20000 Online — pin up to 3 to your Profile',
-            '在遭遇战、战役、地图精通与 VERA 20000 Online 中解锁战术勋章，可置顶最多 3 枚至指挥官档案',
-            'Verdiene taktische Medaillen in Gefecht, Kampagne, Karten & VERA 20000 Online — pinne bis zu 3 ans Profil',
-            'สะสมเหรียญตราจากศึกประลอง แคมเปญ แผนที่ และ VERA 20000 Online — ปักหมุดได้สูงสุด 3 เหรียญบนโปรไฟล์',
-            'Nhận huy hiệu chiến thuật qua Giao tranh, Chiến dịch, Bản đồ & VERA 20000 Online — ghim tối đa 3 huy hiệu lên Hồ sơ'
-          )
-        )}</p>
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <button id="ach-open-maps-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
-          L('Maps →', '前往地图库 →', 'Karten →', 'ไปที่แผนที่ →', 'Bản đồ →')
-        )}</button>
         <button id="ach-open-profile-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
           L('Profile →', '指挥官档案 →', 'Profil →', 'โปรไฟล์ →', 'Hồ sơ →')
         )}</button>
       </div>
     </div>
 
-    <div class="flex-1 min-h-0 flex flex-col gap-3 lg:overflow-hidden lg:max-h-[860px]">
+    <div class="badge-layout flex-1 min-h-0 flex flex-col lg:max-h-[860px]">
       <!-- Summary & Pinned Showcase Strip -->
-      <section class="floating-glass rounded-[4px] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <section class="badge-summary floating-glass rounded-[4px]">
         <div class="flex flex-wrap items-center gap-4 min-w-0">
           <div class="min-w-[165px]">
             <div class="flex items-baseline justify-between gap-3">
@@ -226,7 +214,7 @@ export function renderBadgesCollection(stage: HTMLElement, ctx: BadgesViewContex
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1 min-h-0">
         <!-- Left 8-col Medallion Wall -->
         <section class="lg:col-span-8 floating-glass rounded-[4px] flex flex-col min-h-[340px] lg:min-h-0 overflow-hidden">
-          <div class="px-3.5 py-2.5 border-b border-[#52a0f2]/20 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div class="badge-filters border-b border-[#52a0f2]/20">
             <div class="flex flex-wrap items-center gap-1.5">
               ${categories
                 .map((cat) => {
@@ -298,7 +286,7 @@ export function renderBadgesCollection(stage: HTMLElement, ctx: BadgesViewContex
                                   : ''
                             }
                             <div class="mt-2.5">${renderAchievementBadgeSvg(item.def, item.unlocked, 48, { lang: state.lang })}</div>
-                            <div class="text-xs font-semibold leading-tight line-clamp-1 ${
+                            <div class="badge-name text-xs font-semibold leading-tight ${
                               item.unlocked ? 'text-white' : 'text-[#9ab8da]'
                             }">${esc(achievementName(item.def, state.lang))}</div>
                             ${
@@ -506,7 +494,6 @@ export function renderBadgesCollection(stage: HTMLElement, ctx: BadgesViewContex
     gridScroll.scrollTop = prevScrollTop;
   }
 
-  document.getElementById('ach-open-maps-btn')?.addEventListener('click', () => setSubTab('maps'));
   document.getElementById('ach-mastery-maps-btn')?.addEventListener('click', () => setSubTab('maps'));
   document.getElementById('ach-open-profile-btn')?.addEventListener('click', () => {
     setTopSection('multiplayer', 'profile');
