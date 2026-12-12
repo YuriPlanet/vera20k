@@ -148,19 +148,28 @@ never modified.
 The game keeps the game folder, active mod, options and hotkeys in **VERA.INI**.
 On desktop, `--settings-dir DIR` selects a profile for that launch. Otherwise VERA20k
 looks in its working folder, beside the executable and then in the platform folder
-above. The macOS app and Linux AppImage start in the platform folder. Relative
-game paths start at the location of the profile. Keep the profile outside the
-original game folder. Saves, replays and logs use the working folder.
+above. The macOS app and Linux AppImage start in the platform folder.
+Keep your profile outside the original game folder. Saves, replays and logs
+use the working folder.
 
 On upgrade, the first normal start with game files available imports the former
-`config.toml` settings. Existing INI preferences win. The old file is left intact
-for older builds. Once `[Paths] GameDir` is present the game ignores the old file.
-A custom profile folder keeps its settings, with a `[Paths] SettingsDir` pointer
-in the old location. For portable installs without a local INI, the game and
-launcher check the platform profile before importing anything. Once that profile
-names the game folder, changes to `config.toml` or its launcher backup have no
-effect. A development checkout keeps its own profile. If an older launcher
-crashed during a match, migration uses its saved original settings.
+`config.toml` settings. If an old launcher crashed during a match, VERA uses its
+backup of your original settings. Preferences already in your INI take priority.
+Both old files are left untouched for older builds. Once the installation is
+linked to its INI, changes to either old file have no effect.
+
+- A custom profile keeps its folder. A small `VERA.INI` with `[Paths] SettingsDir`
+  points to it. If the program folder is read-only or inside the original game,
+  VERA keeps that link under `Profiles` in the platform folder.
+- A portable installation that used the platform folder keeps its profile there.
+  `[Paths] InstallDir` identifies the installation. A second copy upgrading from
+  that shared folder gets its own INI beside the program when possible, or
+  under `Profiles` when the folder is read-only or contains the original game.
+  The launcher follows the same selection as the game.
+- Relative `GameDir` paths start at the profile folder unless `InstallDir` gives
+  the program folder as their base. Keep the same folder layout when moving
+  a portable copy. A development checkout keeps its own profile.
+
 The installer and [example](../../VERA.INI.example) set
 `ImportSettings=yes` for fresh profiles. The first successful import of the original
 game's options and hotkeys removes this flag.

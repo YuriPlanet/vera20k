@@ -123,6 +123,12 @@ impl PathsConfig {
         &self.settings_dir
     }
 
+    /// The launcher must still pass the original root while an import
+    /// is pending, even when maps and profiles already live elsewhere.
+    pub fn migration_source(&self) -> Option<&Path> {
+        self.migration.as_ref().map(|old| old.source.as_path())
+    }
+
     pub fn legacy_settings_dir(&self) -> &Path {
         &self.legacy_settings_dir
     }
@@ -190,13 +196,14 @@ impl PathsConfig {
     }
 
     fn separate_settings_from_assets(&mut self) -> Result<()> {
+        self.separate_settings_from_assets_in(default_settings_dir().ok().as_deref())
+    }
+
+    fn separate_settings_from_assets_in(&mut self, platform: Option<&Path>) -> Result<()> {
         if resolved_directory(&self.settings_dir).starts_with(resolved_directory(&self.ra2_dir)) {
-            self.settings_dir = default_settings_dir()?;
-            self.migration = None;
-        }
-        if self.migration.as_ref().is_some_and(|old| {
-            resolved_directory(&old.source).starts_with(resolved_directory(&self.ra2_dir))
-        }) {
+            self.settings_dir = platform
+                .context("no writable profile outside the game folder")?
+                .to_owned();
             self.migration = None;
         }
         ensure!(
@@ -264,6 +271,26 @@ fn linux_data_home(xdg_data_home: Option<std::ffi::OsString>, home: &Path) -> Pa
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| home.join(".local/share"))
+}
+
+/// Join a rebased path even before a first-run profile directory exists.
+/// A parent component after a real symlink must retain its filesystem meaning.
+fn join_folder(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_owned();
+    }
+    let mut result = base.to_owned();
+    for component in path.components() {
+        if component == std::path::Component::ParentDir
+            && result.file_name().is_some()
+            && !result.is_symlink()
+        {
+            result.pop();
+        } else {
+            result.push(component);
+        }
+    }
+    result
 }
 
 /// Resolve existing ancestors too, so a new subdirectory under a symlinked
@@ -430,53 +457,64 @@ impl GameConfig {
         let fallback = android_unconfigured_asset_root()?;
         #[cfg(not(target_os = "android"))]
         let fallback = retail_asset_root_from_executable(executable)?;
-        let mut config = Self::read_profile(&source.directory, &fallback, &source.portable)?;
+        let mut config = Self::read_profile(
+            &source.directory,
+            &fallback,
+            &source.portable,
+            default_settings_dir().ok().as_deref(),
+        )?;
         config.paths.separate_settings_from_assets()?;
         Ok(config)
     }
 
     pub fn load_in(directory: &Path, fallback: &Path) -> Result<Self> {
-        let mut config = Self::read_profile(directory, fallback, &[])?;
+        let mut config = Self::read_profile(
+            directory,
+            fallback,
+            &[],
+            default_settings_dir().ok().as_deref(),
+        )?;
         config.paths.separate_settings_from_assets()?;
         Ok(config)
     }
 
-    fn read_profile(directory: &Path, fallback: &Path, portable: &[PathBuf]) -> Result<Self> {
+    /// Read-only discovery for a launcher inspecting a particular installation.
+    /// Use the same search and import preview as a process started in that folder.
+    pub fn for_installation(directory: &Path, platform: &Path) -> Result<Self> {
+        let source = ProfileSource::discover(vec![directory.to_owned()], Ok(platform.to_owned()))?;
+        let mut config = Self::read_profile(
+            &source.directory,
+            directory,
+            &source.portable,
+            Some(platform),
+        )?;
+        config
+            .paths
+            .separate_settings_from_assets_in(Some(platform))?;
+        Ok(config)
+    }
+
+    fn read_profile(
+        directory: &Path,
+        fallback: &Path,
+        portable: &[PathBuf],
+        platform: Option<&Path>,
+    ) -> Result<Self> {
         let mut directory = directory.to_owned();
         let mut path = profile_path(&directory);
         let mut bytes = read_optional(&path)?;
         let ini = StartupIni::new(bytes.as_deref().unwrap_or_default());
-        let mut migration = None;
-        let parse_error = || ConfigFileError {
-            path: path.clone(),
-            parse: true,
-        };
-        if let Some(folder) = ini
-            .get("Paths", "SettingsDir")
-            .with_context(parse_error)?
-            .filter(|s| !s.is_empty())
-        {
-            directory = directory.join(folder);
+        let (target, migration) = legacy::Migration::find(&directory, portable, platform, &ini)?;
+        if target != directory {
+            directory = target;
             path = profile_path(&directory);
             bytes = read_optional(&path)?;
-        } else if ini
-            .get("Paths", "GameDir")
-            .with_context(parse_error)?
-            .is_none()
-            && let Some(old) = legacy::Migration::find(&directory, portable)?
-        {
-            let previous = if old.directory == directory {
-                bytes
-            } else {
-                directory = old.directory.clone();
-                path = profile_path(&directory);
-                read_optional(&path)?
-            };
-            bytes = Some(old.merge(previous).context(ConfigFileError {
+        }
+        if let Some(old) = &migration {
+            bytes = Some(old.merge(bytes).context(ConfigFileError {
                 path: path.clone(),
                 parse: true,
             })?);
-            migration = Some(old);
         }
         let mut config = StartupIni::new(bytes.as_deref().unwrap_or_default())
             .config(&directory, fallback)
@@ -599,9 +637,31 @@ impl ProfileSource {
         }
     }
 
+    /// A named directory stays explicit. Follow only the binding belonging
+    /// to that exact installation, never an unrelated platform profile.
+    fn explicit(folder: &Path, platform: Option<&Path>) -> Self {
+        if let Some(platform) = platform.filter(|p| *p != folder) {
+            let private = legacy::private_directory(platform, folder);
+            if profile_path(&private).is_file() {
+                return Self::local(private);
+            }
+            if !profile_path(folder).exists()
+                && let Ok(Some(bytes)) = read_optional(&profile_path(platform))
+                && let Ok(Some(owner)) = StartupIni::new(&bytes).installation(platform)
+                && resolved_directory(folder) == resolved_directory(&owner)
+            {
+                return Self::local(platform.to_owned());
+            }
+        }
+        Self::local(folder.to_owned())
+    }
+
     fn locate(working: &Path, executable: &Path) -> Result<Self> {
         if let Some(folder) = requested_settings_dir() {
-            return Ok(Self::local(folder.to_owned()));
+            return Ok(Self::explicit(
+                folder,
+                default_settings_dir().ok().as_deref(),
+            ));
         }
         if let Some(dir) = std::env::var_os("VERA20K_SETTINGS_DIR").filter(|p| !p.is_empty()) {
             return Self::discover(vec![working.join(dir)], default_settings_dir());
@@ -621,6 +681,14 @@ impl ProfileSource {
     fn discover(mut folders: Vec<PathBuf>, default: Result<PathBuf>) -> Result<Self> {
         use crate::util::file_system as fs;
         for directory in &folders {
+            if let Ok(platform) = &default
+                && directory != platform
+            {
+                let private = legacy::private_directory(platform, directory);
+                if fs::exists(profile_path(&private)) {
+                    return Ok(Self::local(private));
+                }
+            }
             if !matches!(fs::try_exists(profile_path(directory)), Ok(false)) {
                 return Ok(Self::local(directory.clone()));
             }
@@ -695,7 +763,12 @@ mod tests {
                 vec![self.0.join("launch"), install.clone()],
                 Ok(self.0.join("profile")),
             )?;
-            GameConfig::read_profile(&source.directory, &install, &source.portable)
+            GameConfig::read_profile(
+                &source.directory,
+                &install,
+                &source.portable,
+                Some(&self.0.join("profile")),
+            )
         }
     }
 
@@ -890,6 +963,344 @@ mod tests {
     }
 
     #[test]
+    fn upgrading_two_installations_keeps_both_profiles_independent_in_either_order() {
+        for reverse in [false, true] {
+            let f = ConfigFixture::new();
+            let a = f.0.join("app");
+            let b = f.0.join("second");
+            let platform = f.0.join("profile");
+            let player = b.join("player");
+            std::fs::create_dir_all(&player).unwrap();
+            std::fs::create_dir_all(&platform).unwrap();
+            for (root, text) in [
+                (&a, "[paths]\nra2_dir='one'\n"),
+                (&b, "[paths]\nra2_dir='two'\nsettings_dir='player'\n"),
+            ] {
+                std::fs::write(root.join(legacy::OLD_FILE), text).unwrap();
+            }
+            for (dir, tick) in [(&platform, 8), (&player, 2)] {
+                std::fs::write(
+                    dir.join(FILENAME),
+                    format!("[VERA]\nInputDelayTicks={tick}\n"),
+                )
+                .unwrap();
+            }
+            let load = |dir: &Path| GameConfig::for_installation(dir, &platform).unwrap();
+            let mut cases = [(&a, &platform, 8), (&b, &player, 2)];
+            if reverse {
+                cases.reverse();
+            }
+            for (root, target, tick) in cases {
+                let other = if target == &player {
+                    &platform
+                } else {
+                    &player
+                };
+                let original = std::fs::read(other.join(FILENAME)).unwrap();
+                let config = load(root);
+                assert_eq!(config.paths.settings_dir(), target);
+                assert_eq!(config.gameplay.input_delay_ticks, tick);
+                config.paths.commit_migration().unwrap();
+                assert_eq!(std::fs::read(other.join(FILENAME)).unwrap(), original);
+                std::fs::write(
+                    root.join(legacy::OLD_FILE),
+                    "[paths]\nra2_dir='other'\nsettings_dir='other'\n",
+                )
+                .unwrap();
+                std::fs::write(root.join(legacy::ORIGINAL), "corrupted backup").unwrap();
+            }
+            for (root, target, tick) in cases {
+                let loaded = load(root);
+                assert_eq!(loaded.paths.settings_dir(), target);
+                assert_eq!(loaded.gameplay.input_delay_ticks, tick);
+                assert!(loaded.paths.migration.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn two_portable_games_with_implicit_settings_do_not_overwrite_each_other() {
+        let f = ConfigFixture::new();
+        let a = f.0.join("app");
+        let b = f.0.join("launch");
+        let platform = f.0.join("profile");
+        for (root, name) in [(&a, "First"), (&b, "Second")] {
+            std::fs::write(
+                root.join(legacy::OLD_FILE),
+                format!("[paths]\nra2_dir='game'\nmod='{name}'\n"),
+            )
+            .unwrap();
+            let config = GameConfig::for_installation(root, &platform).unwrap();
+            assert_eq!(config.paths.mod_name(), Some(name));
+            config.paths.commit_migration().unwrap();
+            std::fs::remove_file(root.join(legacy::OLD_FILE)).unwrap();
+        }
+        let first = GameConfig::for_installation(&a, &platform).unwrap();
+        let second = GameConfig::for_installation(&b, &platform).unwrap();
+        assert_ne!(first.paths.settings_dir(), second.paths.settings_dir());
+        assert_eq!(first.paths.settings_dir(), platform);
+        assert_eq!(first.paths.mod_name(), Some("First"));
+        assert_eq!(second.paths.mod_name(), Some("Second"));
+    }
+
+    #[test]
+    fn relative_games_and_locators_follow_a_moved_portable_tree() {
+        for settings in [
+            "settings_dir='.'",
+            "settings_dir='../user'",
+            "settings_dir='player'",
+            "",
+        ] {
+            let f = ConfigFixture::new();
+            let platform = f.0.join("profile");
+            let parent = f.0.join("old");
+            let install = parent.join("app");
+            let game = parent.join("game; 游戏");
+            std::fs::create_dir_all(&install).unwrap();
+            std::fs::create_dir_all(&game).unwrap();
+            for name in ["RA2.MIX", "ra2md.mix"] {
+                std::fs::write(game.join(name), b"").unwrap();
+            }
+            let old = install.join(legacy::OLD_FILE);
+            std::fs::write(&old,format!("[paths]\nra2_dir='../game; 游戏'\n{settings}\n[gameplay]\ninput_delay_ticks=2\n")).unwrap();
+            let cfg = GameConfig::for_installation(&install, &platform).unwrap();
+            cfg.paths.commit_migration().unwrap();
+            let expected = cfg
+                .paths
+                .settings_dir()
+                .strip_prefix(&parent)
+                .ok()
+                .map(Path::to_owned);
+            let dest = f.0.join("new");
+            std::fs::rename(&parent, &dest).unwrap();
+            let install = dest.join("app");
+            std::fs::remove_file(install.join(legacy::OLD_FILE)).unwrap();
+            std::fs::create_dir(install.join(legacy::ORIGINAL)).unwrap();
+            for _ in 0..2 {
+                let moved = GameConfig::for_installation(&install, &platform).unwrap();
+                let target = expected
+                    .as_ref()
+                    .map_or_else(|| platform.clone(), |rel| dest.join(rel));
+                assert_eq!(
+                    resolved_directory(moved.paths.settings_dir()),
+                    resolved_directory(&target)
+                );
+                assert_eq!(
+                    moved.paths.ra2_dir.canonicalize().unwrap(),
+                    dest.join("game; 游戏").canonicalize().unwrap()
+                );
+                assert_eq!(moved.gameplay.input_delay_ticks, 2);
+                moved.paths.commit_migration().unwrap();
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_program_directory_can_still_redirect_to_a_writable_profile() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = ConfigFixture::new();
+        let app = f.0.join("app");
+        let user = f.0.join("user");
+        let platform = f.0.join("profile");
+        std::fs::create_dir(&user).unwrap();
+        std::fs::write(user.join(FILENAME), b"[MultiPlayer]\nHandle=Jos\xe9\n").unwrap();
+        let old = app.join(legacy::OLD_FILE);
+        std::fs::write(
+            &old,
+            "[paths]\nra2_dir='game'\nsettings_dir='../user'\nmod='Winter'\n",
+        )
+        .unwrap();
+        let cfg = GameConfig::for_installation(&app, &platform).unwrap();
+        assert!(!platform.exists());
+        let initial = std::fs::metadata(&app).unwrap().permissions();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = cfg.paths.commit_migration();
+        std::fs::set_permissions(&app, initial).unwrap();
+        result.unwrap();
+        assert!(!app.join(FILENAME).exists());
+        assert!(
+            std::fs::read(user.join(FILENAME))
+                .unwrap()
+                .starts_with(b"[MultiPlayer]\nHandle=Jos\xe9\n")
+        );
+        std::fs::write(old, b"broken").unwrap();
+        std::fs::create_dir(app.join(legacy::ORIGINAL)).unwrap();
+        let loaded = GameConfig::for_installation(&app, &platform).unwrap();
+        assert_eq!(
+            resolved_directory(loaded.paths.settings_dir()),
+            resolved_directory(&user)
+        );
+        assert_eq!(loaded.paths.mod_name(), Some("Winter"));
+        assert!(loaded.paths.migration.is_none());
+    }
+
+    #[test]
+    fn a_config_beside_retail_archives_imports_outside_the_asset_tree() {
+        for settings in ["", "settings_dir='.'", "settings_dir='../user'"] {
+            let f = ConfigFixture::new();
+            let game = f.0.join("app");
+            let platform = f.0.join("profile");
+            let old = game.join(legacy::OLD_FILE);
+            let text =
+                format!("[paths]\nra2_dir='.'\n{settings}\n[gameplay]\ninput_delay_ticks=2\n");
+            std::fs::write(&old, &text).unwrap();
+            let cfg = GameConfig::for_installation(&game, &platform).unwrap();
+            assert!(
+                !resolved_directory(cfg.paths.settings_dir())
+                    .starts_with(resolved_directory(&game))
+            );
+            cfg.paths.commit_migration().unwrap();
+            assert_eq!(std::fs::read_to_string(&old).unwrap(), text);
+            assert_eq!(std::fs::read_dir(&game).unwrap().count(), 1);
+            std::fs::write(&old, b"broken").unwrap();
+            let loaded = GameConfig::for_installation(&game, &platform).unwrap();
+            assert_eq!(loaded.paths.ra2_dir, game);
+            assert_eq!(loaded.gameplay.input_delay_ticks, 2);
+            assert!(loaded.paths.migration.is_none());
+        }
+    }
+    #[test]
+    fn reselecting_the_same_game_keeps_a_portable_profile_relative() {
+        let f = ConfigFixture::new();
+        let app = f.0.join("app");
+        let game = f.0.join("launch");
+        let original = b"[Paths]\nGameDir=../launch\n[MultiPlayer]\nHandle=Jos\xe9\n";
+        std::fs::write(app.join(FILENAME), original).unwrap();
+        select_game_folder(&app, &game).unwrap();
+        assert_eq!(std::fs::read(app.join(FILENAME)).unwrap(), original);
+    }
+
+    #[test]
+    fn a_second_install_beside_retail_cannot_take_over_the_first_profile() {
+        let f = ConfigFixture::new();
+        let first = f.0.join("launch");
+        let second = f.0.join("app");
+        let platform = f.0.join("profile");
+        std::fs::write(first.join(legacy::OLD_FILE), "[paths]\nra2_dir='one'\n").unwrap();
+        let load = |root: &Path| GameConfig::for_installation(root, &platform).unwrap();
+        load(&first).paths.commit_migration().unwrap();
+        let original = std::fs::read(platform.join(FILENAME)).unwrap();
+        let old = second.join(legacy::OLD_FILE);
+        std::fs::write(
+            &old,
+            "[paths]\nra2_dir='.'\nsettings_dir='.'\n[gameplay]\ninput_delay_ticks=6\n",
+        )
+        .unwrap();
+        let other = load(&second);
+        assert_ne!(other.paths.settings_dir(), platform);
+        assert_eq!(other.gameplay.input_delay_ticks, 6);
+        other.paths.commit_migration().unwrap();
+        std::fs::write(old, "broken").unwrap();
+        assert_eq!(load(&second).gameplay.input_delay_ticks, 6);
+        assert_eq!(std::fs::read_dir(second).unwrap().count(), 1);
+        assert_eq!(std::fs::read(platform.join(FILENAME)).unwrap(), original);
+    }
+
+    #[test]
+    fn fresh_installation_does_not_borrow_another_portable_games_preferences() {
+        let f = ConfigFixture::new();
+        let first = f.0.join("launch");
+        let second = f.0.join("app");
+        let platform = f.0.join("profile");
+        std::fs::write(
+            first.join(legacy::OLD_FILE),
+            "[paths]\nra2_dir='one'\nmod='winter'\n",
+        )
+        .unwrap();
+        let load = |root: &Path| GameConfig::for_installation(root, &platform).unwrap();
+        load(&first).paths.commit_migration().unwrap();
+        let other = load(&second);
+        assert_ne!(other.paths.settings_dir(), platform);
+        assert!(!other.paths.has_saved_game_dir());
+        assert_eq!(other.paths.mod_name(), None);
+        assert_eq!(load(&first).paths.mod_name(), Some("winter"));
+    }
+
+    #[test]
+    fn explicit_profile_selection_cannot_reopen_a_migrated_portable_config() {
+        let f = ConfigFixture::new();
+        let app = f.0.join("app");
+        let platform = f.0.join("profile");
+        let old = app.join(legacy::OLD_FILE);
+        std::fs::write(&old, "[paths]\nra2_dir='game'\n").unwrap();
+        let config = GameConfig::for_installation(&app, &platform).unwrap();
+        config.paths.commit_migration().unwrap();
+        std::fs::write(old, "broken").unwrap();
+        assert_eq!(
+            ProfileSource::explicit(&app, Some(&platform)).directory,
+            platform
+        );
+    }
+
+    #[test]
+    fn a_platform_locator_cannot_hide_a_second_portable_profile() {
+        let f = ConfigFixture::new();
+        let app = f.0.join("app");
+        let platform = f.0.join("profile");
+        std::fs::create_dir_all(platform.join("user")).unwrap();
+        std::fs::write(platform.join(FILENAME), "[Paths]\nSettingsDir=user\n").unwrap();
+        let first = platform.join("user/VERA.INI");
+        let original = "[Paths]\nGameDir=first\n[VERA]\nInputDelayTicks=8\n";
+        std::fs::write(&first, original).unwrap();
+        let old = app.join(legacy::OLD_FILE);
+        std::fs::write(
+            &old,
+            "[paths]\nra2_dir='second'\nsettings_dir='mine'\n[gameplay]\ninput_delay_ticks=2\n",
+        )
+        .unwrap();
+        let second = GameConfig::for_installation(&app, &platform).unwrap();
+        assert_eq!(second.paths.settings_dir(), app.join("mine"));
+        second.paths.commit_migration().unwrap();
+        std::fs::write(old, "broken").unwrap();
+        assert_eq!(
+            GameConfig::for_installation(&app, &platform)
+                .unwrap()
+                .gameplay
+                .input_delay_ticks,
+            2
+        );
+        assert_eq!(
+            GameConfig::for_installation(&platform, &platform)
+                .unwrap()
+                .gameplay
+                .input_delay_ticks,
+            8
+        );
+        assert_eq!(std::fs::read_to_string(first).unwrap(), original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_local_settings_seed_a_writable_profile_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = ConfigFixture::new();
+        let app = f.0.join("app");
+        let platform = f.0.join("profile");
+        let old = app.join(legacy::OLD_FILE);
+        let profile = app.join(FILENAME);
+        let bytes = b"[Hotkey]\nStopObject=78\n[MultiPlayer]\nHandle=Jos\xe9\n";
+        std::fs::write(&profile, bytes).unwrap();
+        std::fs::write(&old, "[paths]\nra2_dir='game'\nsettings_dir='.'\n").unwrap();
+        let original = std::fs::metadata(&app).unwrap().permissions();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let config = GameConfig::for_installation(&app, &platform).unwrap();
+        let result = config.paths.commit_migration();
+        std::fs::set_permissions(&app, original).unwrap();
+        result.unwrap();
+        assert_eq!(std::fs::read(profile).unwrap(), bytes);
+        std::fs::write(old, "broken").unwrap();
+        let current = GameConfig::for_installation(&app, &platform).unwrap();
+        assert!(current.paths.settings_dir().starts_with(&platform));
+        assert_eq!(current.paths.ra2_dir, app.join("game"));
+        assert!(
+            std::fs::read(profile_path(current.paths.settings_dir()))
+                .unwrap()
+                .starts_with(bytes)
+        );
+    }
+
+    #[test]
     fn selecting_a_game_cannot_silently_change_a_redirected_profile() {
         let f = ConfigFixture::new();
         let game = f.0.join("launch/game");
@@ -948,6 +1359,8 @@ mod tests {
         let f = ConfigFixture::new();
         let path = f.0.join("launch/VERA.INI");
         for bad in [
+            "[Paths]\nGameDir=\"unterminated",
+            "[Paths]\nInstallDir=\"unterminated",
             "[VERA]\nInputDelayTicks=-1",
             "[INI]\nProfile=custom",
             "[VERA]\nTranslucentFog=maybe",
