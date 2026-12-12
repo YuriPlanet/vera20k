@@ -206,15 +206,15 @@ fn parse_string(value: &str) -> Result<String> {
         .strip_prefix('"')
         .context("expected a quoted string")?;
     let mut text = String::new();
-    let mut chars = body.char_indices();
-    while let Some((index, c)) = chars.next() {
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
         match c {
             '"' => {
-                expect_value_end(&body[index + 1..])?;
+                expect_value_end(chars.as_str())?;
                 return Ok(text);
             }
             '\\' => {
-                let escaped = match chars.next().map(|(_, c)| c) {
+                let escaped = match chars.next() {
                     Some('"') => '"',
                     Some('\\') => '\\',
                     Some('n') => '\n',
@@ -224,7 +224,7 @@ fn parse_string(value: &str) -> Result<String> {
                     Some('f') => '\u{c}',
                     Some(kind @ ('u' | 'U')) => {
                         let digits = if kind == 'u' { 4 } else { 8 };
-                        let hex: String = chars.by_ref().take(digits).map(|(_, c)| c).collect();
+                        let hex: String = chars.by_ref().take(digits).collect();
                         u32::from_str_radix(&hex, 16)
                             .ok()
                             .filter(|_| hex.len() == digits)

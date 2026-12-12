@@ -56,10 +56,11 @@ impl<'a> StartupIni<'a> {
                 }
                 None | Some(b';' | b'#') => (),
                 _ => {
-                    if let Some(eq) = line.iter().position(|b| *b == b'=')
-                        && let Ok(key) = std::str::from_utf8(&line[..eq])
+                    let mut fields = line.splitn(2, |b| *b == b'=');
+                    if let (Some(key), Some(value)) = (fields.next(), fields.next())
+                        && let Ok(key) = std::str::from_utf8(key)
                     {
-                        entries.push((section, key.trim(), line[eq + 1..].trim_ascii()));
+                        entries.push((section, key.trim(), value.trim_ascii()));
                     }
                 }
             }
@@ -82,11 +83,10 @@ impl<'a> StartupIni<'a> {
             return Ok(None);
         };
         let raw = if let Some(quoted) = raw.strip_prefix(b"\"") {
-            let end = quoted
-                .iter()
-                .rposition(|b| *b == b'"')
-                .with_context(|| format!("[{section}] {key}: unterminated quote"))?;
-            &quoted[..end]
+            quoted
+                .rsplitn(2, |b| *b == b'"')
+                .nth(1)
+                .with_context(|| format!("[{section}] {key}: unterminated quote"))?
         } else {
             raw.split(|b| *b == b';')
                 .next()
