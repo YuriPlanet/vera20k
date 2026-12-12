@@ -2046,6 +2046,26 @@
       "source": "en/phobos-deploy-direction.md",
       "sourceHash": "169d63f200507422e4e02dc5479f316ef547da0e9a3ce722bc5b76d2a8cc5b83",
       "translationHash": "4261a8f02744fd7ba82f1a75f72b62150ae1916306461b295eff3073171d1400"
+    },
+    "de/phobos-fixed-vehicles.md": {
+      "source": "en/phobos-fixed-vehicles.md",
+      "sourceHash": "1181aeb6245cf8c921503bf4f257bbd123128226c2cb1c9c9a7aa17a552547b8",
+      "translationHash": "aec9e12e6e47cb82176b639537667a987b08fe03852a81731171dc5e3a7290c2"
+    },
+    "zh-CN/phobos-fixed-vehicles.md": {
+      "source": "en/phobos-fixed-vehicles.md",
+      "sourceHash": "1181aeb6245cf8c921503bf4f257bbd123128226c2cb1c9c9a7aa17a552547b8",
+      "translationHash": "2f120f6d60f5194d88bf7146916954382f9cbb02920957bedd576f4a7d347f3d"
+    },
+    "de/phobos-no-turret-track-target.md": {
+      "source": "en/phobos-no-turret-track-target.md",
+      "sourceHash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
+      "translationHash": "16d8103d2b16eb1b410c4b6872adf0a3f4ffc99eaa8dec18b6102093d0a5bca0"
+    },
+    "zh-CN/phobos-no-turret-track-target.md": {
+      "source": "en/phobos-no-turret-track-target.md",
+      "sourceHash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
+      "translationHash": "021932bb8a10b1cca0e62356e24e84c3c13e47e0ef6fd2f46b3bb656ce1a8a82"
     }
   }
 }

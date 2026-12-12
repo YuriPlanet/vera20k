@@ -650,7 +650,9 @@ fn admit_attacker_fire<'r>(
                     (target_rx, target_ry, target_sub_x, target_sub_y),
                 )
             });
-        if let Some((jumpjet, facing)) = turn {
+        if let Some((jumpjet, facing)) = turn
+            && !rules.fixed_vehicle_for(obj)
+        {
             let binary_frame = world.session.binary_frame();
             if jumpjet {
                 if let Some(locomotor) = world
@@ -696,7 +698,13 @@ fn admit_attacker_fire<'r>(
                             .as_ref()
                             .and_then(|locomotor| locomotor.jumpjet_runtime())
                             .map(|runtime| runtime.phase());
-                        if let Some(phase) = jumpjet_phase {
+                        // Phobos `UnitClass_RotationAI_DisallowMoving @
+                        // 0x00736B60`: a fixed Vehicle's hull and locomotion
+                        // facing stand still. Its turret, handled above, still
+                        // aims.
+                        if !rules.fixed_vehicle_for(obj)
+                            && let Some(phase) = jumpjet_phase
+                        {
                             // Native B36's Jumpjet arm writes LocomotionFacing
                             // off Cruising, SecondaryFacing always, and
                             // PrimaryFacing when Grounded.
