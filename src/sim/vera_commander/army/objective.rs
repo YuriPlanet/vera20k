@@ -116,3 +116,58 @@ pub(super) fn press(
         orders.hold(unit.id);
     }
 }
+
+/// Concentrate a volley on threats already in reach. Account for the
+/// damage the rest of the group has committed, so that a damaged scout
+/// doesn't occupy every vehicle. Never chase a withdrawing target.
+pub(super) fn engage(
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    units: &[&Own],
+    visible: &[Seen],
+) {
+    let mut assigned = BTreeMap::<u64, i64>::new();
+    for &unit in units {
+        if unit.docked || unit.deployed || orders.held(unit.id) || unit.kind != Kind::Vehicle {
+            continue;
+        }
+        let Some(p) = fighting_profile(profiles, unit) else {
+            continue;
+        };
+        if p.parasite || p.repairs() || p.open_topped || p.range < 2 {
+            continue;
+        }
+        let selected = visible
+            .iter()
+            .filter(|enemy| enemy.kind.fights() && !enemy.invulnerable)
+            .filter_map(|enemy| {
+                let d = distance_sq(enemy.cell, unit.cell);
+                let other = profiles.get(enemy.type_id)?;
+                let reach = if other.flies { p.range } else { p.ground_range }.min(14);
+                if reach < 1 || d > reach * reach || other.airport_bound {
+                    return None;
+                }
+                let hp = i64::from(enemy.hp);
+                let rate = p.rate_vs(other);
+                if rate <= 0 || hp <= assigned.get(&enemy.id).copied().unwrap_or(0) {
+                    return None;
+                }
+                let aimed = state
+                    .orders
+                    .get(&unit.id)
+                    .is_some_and(|last| last.kind == ATTACK && last.target == enemy.id);
+                let damage = (rate * 45 / 1000).max(1);
+                let worth = i64::from(other.cost.max(100));
+                let score = worth * damage.min(hp) / hp.max(1);
+                let threat = if other.rate_vs(p) > 0 { 2 } else { 1 };
+                Some(((aimed, score * threat, std::cmp::Reverse(d)), enemy, damage))
+            })
+            .max_by_key(|(score, enemy, _)| (*score, std::cmp::Reverse(enemy.id)));
+        if let Some((_, enemy, damage)) = selected {
+            *assigned.entry(enemy.id).or_default() += damage;
+            orders.attack(state, &[unit], enemy);
+            orders.hold(unit.id);
+        }
+    }
+}

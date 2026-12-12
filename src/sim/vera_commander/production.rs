@@ -549,6 +549,29 @@ pub(crate) fn plan(
             .map(|p| i64::from(p.cost))
             .sum::<i64>()
             < (army.value / 2).max(3500);
+    // When scouting shows a substantial base but little protection
+    // against aircraft, add a flying wing. Stop investing as soon as the
+    // opponent responds, or a third of the army can already fly.
+    let open_sky = tuning.next_gen
+        && !needs_cover
+        && situation.enemy_static.value >= 1500
+        && situation
+            .enemy
+            .parts()
+            .filter_map(|(part, count, _)| {
+                let p = profiles.part(part)?;
+                p.hits_air().then_some(count * i64::from(p.cost) / 100)
+            })
+            .sum::<i64>()
+            < 1200
+        && view
+            .army()
+            .filter_map(|u| profiles.get(u.type_id))
+            .filter(|p| p.flies && !p.airport_bound)
+            .map(|p| i64::from(p.cost))
+            .sum::<i64>()
+            * 3
+            < army.value.max(4500);
     let airport_bound = view
         .army()
         .filter(|object| {
@@ -830,6 +853,18 @@ pub(crate) fn plan(
             }
             if needs_cover && profile.hits_air() && !profile.airport_bound {
                 entry.0 = entry.0.saturating_mul(3);
+            } else if open_sky
+                && profile.flies
+                && !profile.airport_bound
+                && profile.rate_vs_buildings() > 0
+            {
+                entry.0 = entry.0.saturating_mul(3);
+            } else if tuning.next_gen
+                && situation.siege_pressure
+                && siege_share < 30
+                && is_siege_breaker(profile)
+            {
+                entry.0 = entry.0.saturating_mul(2);
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }

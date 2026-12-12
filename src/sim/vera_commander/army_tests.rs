@@ -5115,3 +5115,76 @@ fn next_gen_joins_only_live_mutual_allied_attacks() {
     sim.vera_commander_mut(ally).unwrap().army.mode = Mode::Retreat;
     assert!(cooperation::offensive(&sim, &view).is_none());
 }
+#[test]
+fn next_gen_concentrates_fire_without_overkill_or_chasing() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=300\nCost=700\nSpeed=6\nPrimary=TestGun\n\
+         [TestGun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )).unwrap();
+    let mut sim = rival_arena(&rules, 37);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let ty = sim.interner().get("TEST").unwrap();
+    let own = |id| Own {
+        type_id: ty,
+        kind: Kind::Vehicle,
+        hp: 300,
+        category: crate::map::entities::EntityCategory::Unit,
+        ..engineer_at(id, (10, 10))
+    };
+    let target = |id, hp, cell, invulnerable| Seen {
+        id,
+        owner: sim.interner().get("Russians").unwrap(),
+        type_id: ty,
+        kind: Kind::Vehicle,
+        cell,
+        hp,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable,
+    };
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(sim.interner().get("Americans").unwrap(), 90, 90);
+    let enemies = [
+        target(11, 300, (13, 10), false),
+        target(12, 1, (12, 10), false),
+        target(13, 1, (11, 10), true),
+        target(14, 1, (23, 10), false),
+    ];
+    objective::engage(
+        &profiles,
+        &mut state,
+        &mut orders,
+        &[&own(1), &own(2)],
+        &enemies,
+    );
+    assert_eq!(state.orders[&1].target, 12);
+    assert_eq!(state.orders[&2].target, 11);
+    assert!(orders.held(1) && orders.held(2));
+    objective::engage(
+        &profiles,
+        &mut state,
+        &mut orders,
+        &[&own(3)],
+        &enemies[2..],
+    );
+    assert!(!state.orders.contains_key(&3));
+}
+
+#[test]
+fn next_gen_keeps_its_rally_near_home_after_capturing_a_remote_site() {
+    let site = Own {
+        kind: Kind::Building,
+        ..engineer_at(1, (70, 10))
+    };
+    let view = huts_view(3000, vec![site], vec![]);
+    let tuning = BrainTuning {
+        next_gen: true,
+        rally_distance: 10,
+        ..Default::default()
+    };
+    assert_eq!(rally_distance(&view, &tuning, (130, 10)), 10);
+}

@@ -2028,6 +2028,17 @@ pub(crate) fn think(
     // A group worth a third of the army on its way in: no attack sets out
     // either.
     let mut threatened = false;
+    if tuning.next_gen && state.mode == Mode::Gather {
+        // Meet an approaching column before committing elsewhere. Large
+        // garrisons and stationary enemies across the map don't count.
+        threatened = state.groups.iter().any(|g| {
+            g.seen == frame
+                && g.value >= 1800
+                && g.value * 3 >= army_force.value
+                && distance_sq(g.cell, view.base_center) <= 42 * 42
+                && g.closing_on(view.base_center) >= 3
+        });
+    }
     if !alarms.is_empty() {
         // The combat ratio only compares units able to engage each
         // other. With nobody defending, both sides of that comparison
@@ -2045,6 +2056,9 @@ pub(crate) fn think(
         let home: Vec<&Own> = land
             .iter()
             .copied()
+            // Don't count departing units in the guard, or strip a wave
+            // one unit at a time. A serious raid can still recall it.
+            .filter(|unit| !tuning.next_gen || !out_with_attack(state, unit.id))
             .filter(|unit| distance_sq(unit.cell, view.base_center) <= home_radius * home_radius)
             .collect();
         let home_value = force_of(&home, profiles);
@@ -2179,6 +2193,9 @@ pub(crate) fn think(
                     alarm.enemies.len(),
                     alarm.force.value
                 ));
+            }
+            if tuning.next_gen && alarm.approach.is_none() {
+                objective::engage(profiles, state, orders, &chosen, &view.seen);
             }
             orders.attack_move(state, &chosen, cell);
             defenders.extend(chosen);
@@ -3020,8 +3037,22 @@ fn gather(
             && raw_odds >= 170
             && force.value >= minimum * 3 / 4
             && mobile >= 3;
+        let siege = tuning.next_gen
+            && gathered >= gather_frames
+            && force.value >= 2 * minimum
+            && raw_odds >= 45
+            && group
+                .iter()
+                .filter(|unit| {
+                    profiles.get(unit.type_id).is_some_and(|p| {
+                        (p.siege_range >= 8 || p.drains_buildings) && p.rate_vs_buildings() > 0
+                    })
+                })
+                .take(2)
+                .count()
+                == 2;
         let solo = if tuning.next_gen {
-            opening || (ready && (prepared || gathered >= gather_frames.saturating_mul(2)))
+            opening || siege || (ready && (prepared || gathered >= gather_frames.saturating_mul(2)))
         } else {
             ready
         };
@@ -3034,11 +3065,20 @@ fn gather(
                 && let Some(profile) = profiles.get(site.type_id)
             {
                 log.push(format!(
-                    "objective {:?}: {} at {:?}, {} mobile units",
+                    "objective {:?}: {} at {:?}, {} mobile units, {}",
                     objective::Objective::for_site(profile, target.unpowers),
                     sim.interner().resolve(site.type_id),
                     target.cell,
-                    mobile
+                    mobile,
+                    if !solo {
+                        "allied opening"
+                    } else if opening {
+                        "counterattack"
+                    } else if siege {
+                        "siege"
+                    } else {
+                        "field army"
+                    }
                 ));
             }
             if let Some(ally) = partner {
@@ -3812,6 +3852,9 @@ fn advance(
     // Long-range ground siege units focus visible defenses/power plants at
     // standoff range while the main screen advances in front.
     let _ = tactics::focus_siege_standoff(view, profiles, tuning, state, orders, &group);
+    if tuning.next_gen && !local.is_empty() {
+        objective::engage(profiles, state, orders, &group, &view.seen);
+    }
     // Close to the target: break it, defenses first, fighting what comes.
     if distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells {
         if tuning.next_gen {
