@@ -40,6 +40,7 @@ fn deposit(sim: &mut Simulation, rules: &RuleSet, refinery: u64, bales: i32) {
         &sim.substrate.entities,
         &sim.interner,
         &sim.session,
+        &sim.debug_tools,
         &mut sim.houses,
         rules,
         refinery,

@@ -189,9 +189,9 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         SkirmishCommand::Apply(SkirmishCheat::SpySat)
     } else if name.eq_ignore_ascii_case("money") {
         match words.next() {
-            Some(amount) => SkirmishCommand::Apply(SkirmishCheat::Money(
-                amount.parse().map_err(|_| USAGE)?,
-            )),
+            Some(amount) => {
+                SkirmishCommand::Apply(SkirmishCheat::Money(amount.parse().map_err(|_| USAGE)?))
+            }
             None => SkirmishCommand::ToggleMoney,
         }
     } else if name.eq_ignore_ascii_case("build") || name.eq_ignore_ascii_case("instantbuild") {

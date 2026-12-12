@@ -3022,15 +3022,28 @@ impl HouseState {
         array_index: i32,
         frame: i32,
     ) {
+        self.write_difficulty_row(difficulty, general, country, policy);
+        let team_delay = self
+            .difficulty_value(&general.team_delays)
+            .wrapping_add(Self::team_phase(general, array_index));
+        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// Writes the selected row's enum, multipliers and delays. The caller owns
+    /// the team timer: the launch path restarts it from the row, a live switch
+    /// keeps its current deadline.
+    fn write_difficulty_row(
+        &mut self,
+        difficulty: HouseDifficulty,
+        general: &crate::rules::ruleset::GeneralRules,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
         self.difficulty = difficulty;
         let row = general.difficulty_rows[difficulty.table_index()];
         self.set_difficulty_multipliers(difficulty, general, country, policy);
         self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
         self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
-        let team_delay = self
-            .difficulty_value(&general.team_delays)
-            .wrapping_add(Self::team_phase(general, array_index));
-        self.team_creation.restart(frame, team_delay);
     }
 
     /// Reapplies a difficulty chosen while the match is running. The team timer
@@ -3047,19 +3060,14 @@ impl HouseState {
         country: crate::rules::ruleset::CountryDifficultyBiases,
         policy: RulePolicy,
     ) {
-        self.difficulty = difficulty;
-        let row = rules.general.difficulty_rows[difficulty.table_index()];
-        self.set_difficulty_multipliers(difficulty, &rules.general, country, policy);
-        self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
-        self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
+        self.write_difficulty_row(difficulty, &rules.general, country, policy);
         if self.ai_profile != crate::rules::vera_ai::AiProfile::Original {
             let ai = self.ai_rules(rules);
             if let Some(&delay) = ai
                 .vera_repair_delay()
                 .and_then(|delays| delays.get(self.difficulty.table_index()))
             {
-                self.difficulty_biases.repair_delay =
-                    NativeF64Bits::from_bits(delay.to_bits());
+                self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(delay.to_bits());
             }
         }
         if difficulty != HouseDifficulty::Hard {

@@ -471,9 +471,12 @@ fn resolve_country_label(
         .or_else(|| Some(country.to_owned()))
 }
 
-/// 一次遍历产出的两页房子数据：Spawn 页的 Give to 名单和 AI 页的电脑行。
+/// Two tab feeds from one pass over the houses: the Spawn tab's Give-to list
+/// and the AI tab's computer rows.
 ///
-/// 两页共用同一套存活、观察者、中立/特殊筛选和同一套 AI 编号标签，避免规则和编号分叉。
+/// Both tabs share the liveness, observer and neutral/special filters and the
+/// AI numbering, so the pages cannot disagree about which houses exist or how
+/// they are named.
 struct HouseSnapshot {
     spawn_houses: Vec<SpawnHouseEntry>,
     ai_computers: Vec<AiComputerEntry>,
@@ -543,9 +546,10 @@ fn build_house_snapshot(
             color_rgb,
             is_local,
         };
-        // trainer_set_ai_difficulty 会拒绝人类控制、被动、已阵亡、观察者和中立/特殊
-        // 房子，所以 AI 页只列按钮真能生效的目标。已阵亡、观察者和 Special 在上面
-        // 已经跳过，这里补上其余条件。
+        // trainer_set_ai_difficulty refuses human-controlled, passive, defeated,
+        // observer and neutral/special houses, so the AI tab lists only targets
+        // whose buttons can act. Defeated, observer and Special houses were
+        // skipped above; the remaining conditions are checked here.
         if !is_local
             && !is_neutral
             && !house.multiplay_passive()
@@ -1129,7 +1133,8 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             house_key,
             difficulty,
         } => {
-            // 点当前难度不改变世界；先按快照跳过，免得白白切断回放录制。
+            // Picking the difficulty a row already has changes nothing; skip
+            // before cutting the replay segment for no reason.
             if ctx
                 .panel
                 .snapshot()
@@ -1147,11 +1152,13 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
                 return;
             };
-            // 接口返回的是改动前的难度；这里汇报玩家刚点的目标难度，也就是界面马上显示的难度。
-            match rt
-                .simulation
-                .trainer_set_ai_difficulty(&house_key, difficulty, &rt.resources.rules)
-            {
+            // The entry returns the previous difficulty; report the one the player
+            // just picked, which is also what the row will show.
+            match rt.simulation.trainer_set_ai_difficulty(
+                &house_key,
+                difficulty,
+                &rt.resources.rules,
+            ) {
                 Ok(_) => ctx.panel.set_status(format!(
                     "AI {house_key}: {}",
                     ai_difficulty_label(difficulty)
@@ -1361,6 +1368,9 @@ fn summarize_flags(flags: CheatFlags) -> String {
     }
     if flags.infinite_ore {
         active.push("InfOre");
+    }
+    if flags.ai_income_pct.is_some() {
+        active.push("AIIncome");
     }
     if flags.damage_scale > 1 {
         let mut msg = format!("Damage {}x", flags.damage_scale);
@@ -1765,7 +1775,7 @@ mod tests {
         assert!(!snapshot.spawn_houses[1].is_local);
         assert!(!snapshot.spawn_houses[2].is_local);
 
-        // 人类、中立、Special 和已阵亡的房子都不会出现在 AI 页。
+        // Human, neutral, Special and defeated houses never reach the AI tab.
         let ai_keys: Vec<&str> = snapshot
             .ai_computers
             .iter()

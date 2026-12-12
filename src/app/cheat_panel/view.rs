@@ -1438,7 +1438,8 @@ fn draw_ai_tab(
 ) {
     let s = layout.scale;
     let total = state.snapshot.ai_computers.len();
-    // 标题带上总数，这样列表被 AI_VISIBLE_ROWS 截断时仍能知道本局有多少台电脑。
+    // The header carries the total: a list cut at AI_VISIBLE_ROWS still tells
+    // the player how many computers the match has.
     let header = format!("COMPUTER PLAYERS ({total})");
     view.group_box(font, layout.ai_group, layout.ai_group_header, &header, pal);
 
@@ -1466,10 +1467,19 @@ fn draw_ai_tab(
             swatch_size,
             swatch_size,
         );
-        view.fill(swatch, Rgba(entry.color_rgb[0], entry.color_rgb[1], entry.color_rgb[2], 255));
+        view.fill(
+            swatch,
+            Rgba(
+                entry.color_rgb[0],
+                entry.color_rgb[1],
+                entry.color_rgb[2],
+                255,
+            ),
+        );
         view.outline(swatch, BLACK_SEAM, 1.0);
 
-        // 名字条右侧把当前难度写成文字，配合高亮按钮，玩家不必比较三个按钮的色调也能读出来。
+        // Spell the current difficulty out on the right of the name bar; with the
+        // highlighted button it stays readable without comparing three button tones.
         let tag_w = 52.0 * s;
         let tag = PanelRect::new(
             name_rect.right() - tag_w - 5.0 * s,
@@ -1484,7 +1494,13 @@ fn draw_ai_tab(
             name_rect.h,
         );
         view.text_at(font, label_rect, &entry.display_name, TEXT_BRIGHT, false);
-        view.text_at(font, tag, ai_difficulty_label(entry.difficulty), RA2_GOLD, true);
+        view.text_at(
+            font,
+            tag,
+            ai_difficulty_label(entry.difficulty),
+            RA2_GOLD,
+            true,
+        );
 
         for (index, &btn_rect) in layout.ai_difficulty_btns[slot].iter().enumerate() {
             let difficulty = AI_DIFFICULTY_ORDER[index];

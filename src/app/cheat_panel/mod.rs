@@ -24,9 +24,9 @@ use crate::util::time::{Duration, Instant};
 
 pub const SPAWN_VISIBLE_ROWS: usize = 7;
 pub const SUPER_VISIBLE_ROWS: usize = 6;
-/// AI 页受面板固定逻辑高度限制，最多列出这个数量的电脑玩家；多出的不显示，也不做滚动。
+/// The panel's fixed logical height fits this many computer rows; the rest are not drawn and the list does not scroll.
 pub const AI_VISIBLE_ROWS: usize = 8;
-/// 每行三个难度按钮从左到右的顺序；布局按下标生成矩形，命中和绘制按同一顺序换算难度。
+/// The three difficulty buttons left to right. Layout, hit testing and drawing all index this array, so they cannot disagree about which button is which.
 pub const AI_DIFFICULTY_ORDER: [HouseDifficulty; 3] = [
     HouseDifficulty::Easy,
     HouseDifficulty::Normal,
@@ -326,9 +326,9 @@ pub struct SpawnHouseEntry {
     pub is_local: bool,
 }
 
-/// AI 页上的一台电脑房。
+/// One computer house on the AI tab.
 ///
-/// house_key 必须是 canonical key，训练器按它定位房子；display_name 只用于界面显示。
+/// `house_key` is the canonical key the trainer resolves; `display_name` is for the panel only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiComputerEntry {
     pub house_key: String,
@@ -363,7 +363,7 @@ pub struct CheatPanelSnapshot {
     pub active_spawn_prompt: Option<String>,
     pub houses: Vec<SpawnHouseEntry>,
     pub superweapons: Vec<SuperweaponStatusEntry>,
-    /// 本局仍然存活、非观察者的电脑房，AI 页用它们调整难度。
+    /// Living, non-observer computer houses the AI tab can retune.
     pub ai_computers: Vec<AiComputerEntry>,
     /// Tactical battlefield area in window pixels (used to anchor the collapsed
     /// `[CHEATS]` chip next to the sidebar and default panel placement).
@@ -513,12 +513,12 @@ pub struct PanelLayout {
     pub spawn_count_presets: [(u16, PanelRect); 6],
     pub spawn_click_map_btn: PanelRect,
     pub spawn_at_base_btn: PanelRect,
-    // AI 页
+    // AI tab
     pub ai_group: PanelRect,
     pub ai_group_header: PanelRect,
-    /// 每行可见电脑的名字条，从上到下。
+    /// Name bar of each visible computer row, top to bottom.
     pub ai_rows: [PanelRect; AI_VISIBLE_ROWS],
-    /// 难度按钮：第一个下标是行，第二个下标是 AI_DIFFICULTY_ORDER 中的位置。
+    /// Difficulty buttons: `[row][index into AI_DIFFICULTY_ORDER]`.
     pub ai_difficulty_btns: [[PanelRect; 3]; AI_VISIBLE_ROWS],
     // Shared overlays/footer
     pub spawn_banner: PanelRect,
@@ -1731,10 +1731,10 @@ impl CheatPanelData {
         let spawn_at_base_btn =
             PanelRect::new(spawn_click_map_btn.right() + 8.0 * s, spawn_btn_y, at_base_w, spawn_btn_h);
 
-        // AI 页
-        // 每台电脑一行：左侧名字条，右侧三个难度按钮。行距和按钮高度沿用 Combat 页的
-        // 动作按钮网格，让它们读起来是同一套控制件。八行加分组头即使在 spawn 横幅
-        // 展开时也留在横幅上方。
+        // AI tab: one row per computer, a name bar on the left and the three
+        // difficulty buttons on the right. The pitch and button height follow
+        // the Combat tab's action grid so both read as the same controls. Eight
+        // rows plus the group header still clear the spawn banner when it opens.
         let ai_row_pitch = 26.0 * s;
         let ai_row_h = 24.0 * s;
         let ai_btn_w = 52.0 * s;
@@ -2091,7 +2091,7 @@ impl CheatPanelData {
             }
             CheatTab::Ai => {
                 for (slot, buttons) in layout.ai_difficulty_btns.iter().enumerate() {
-                    // 超出已填充列表的行不可点击，落到空行时当作面板拖动背景。
+                    // A row past the filled list cannot be clicked; an empty row falls through as panel drag background.
                     if slot >= self.snapshot.ai_computers.len() {
                         break;
                     }
@@ -2738,7 +2738,7 @@ fn next_field(tab: CheatTab, current: TextFieldId) -> TextFieldId {
             TextFieldId::SpawnSearch => TextFieldId::SpawnCount,
             _ => TextFieldId::SpawnSearch,
         },
-        // AI 页没有输入框，按 Tab 保持当前焦点不变。
+        // The AI tab has no text field, so Tab keeps the current focus.
         CheatTab::Ai => current,
     }
 }
@@ -3180,13 +3180,13 @@ RechargeTime=1
         ];
         state.sync_snapshot(snap);
 
-        // AI 是最后一个页签，索引 4。
+        // The AI tab is the last tab, index 4.
         let ai_tab = state.layout().tabs[4].1;
         state.pointer_button(ai_tab.x + 4.0, ai_tab.y + 4.0, MouseButton::Left, true);
         state.pointer_button(ai_tab.x + 4.0, ai_tab.y + 4.0, MouseButton::Left, false);
         assert_eq!(state.active_tab(), CheatTab::Ai);
 
-        // 第 1 行是 Yuri，AI_DIFFICULTY_ORDER 里索引 2 是 Hard。
+        // Row 1 is Yuri; index 2 of AI_DIFFICULTY_ORDER is Hard.
         let hard = state.layout().ai_difficulty_btns[1][2];
         state.pointer_button(hard.x + 4.0, hard.y + 4.0, MouseButton::Left, true);
         let (consumed, action) =
@@ -3200,11 +3200,12 @@ RechargeTime=1
             })
         );
 
-        // 渲染一次 AI 页，覆盖绘制分支。
+        // Render the AI tab once to cover the drawing branch.
         let font = crate::render::bit_font::tests::make_vector_test_font();
         assert!(view::rebuild_for_test(&mut state, &font));
 
-        // 没有对应电脑的空行不应命中按钮，否则会拿不存在的行发动作。
+        // A row without a computer must not hit a button; that would emit an
+        // action for a row that does not exist.
         let empty = state.layout().ai_difficulty_btns[2][0];
         assert!(state.data.hit_test(empty.x + 4.0, empty.y + 4.0).is_none());
     }

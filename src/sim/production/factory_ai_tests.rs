@@ -1320,6 +1320,7 @@ fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
             &f.sim.substrate.entities,
             &f.sim.interner,
             &f.sim.session,
+            &f.sim.debug_tools,
             &mut f.sim.houses,
             &f.rules,
             refinery,

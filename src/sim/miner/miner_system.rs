@@ -1567,19 +1567,20 @@ fn harvest_ore_tick(
     // without reduction above, and craters keep their ordinary reduction.
     if !weeder
         && crate::sim::cheats::cheat_flags(debug_tools).infinite_ore
-        && let Some(view) = overlay_grid
-            .as_ref()
-            .zip(overlay_registry)
-            .and_then(|(grid, registry)| {
-                crate::sim::tiberium::tiberium_cell_view(
-                    grid,
-                    registry,
-                    &rules.tiberium_types,
-                    cell,
-                )
-                .ok()
-                .flatten()
-            })
+        && let Some(view) =
+            overlay_grid
+                .as_ref()
+                .zip(overlay_registry)
+                .and_then(|(grid, registry)| {
+                    crate::sim::tiberium::tiberium_cell_view(
+                        grid,
+                        registry,
+                        &rules.tiberium_types,
+                        cell,
+                    )
+                    .ok()
+                    .flatten()
+                })
         && view.overlay_data > 0
         && let Some(bale) = CargoBale::of_type(view.tiberium_type, view.resource_type, rules)
     {

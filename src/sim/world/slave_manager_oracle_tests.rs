@@ -820,6 +820,7 @@ fn slave_deposit_matches_the_original_payment() {
             &s.scene.sim.interner,
             &mut s.scene.sim.terrain_objects,
             &s.scene.sim.session,
+            &s.scene.sim.debug_tools,
             &mut s.scene.sim.native_unique_ids,
             &mut s.scene.sim.lifecycle_test_events,
             &mut s.scene.sim.projectiles,

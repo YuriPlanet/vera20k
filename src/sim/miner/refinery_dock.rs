@@ -473,20 +473,11 @@ fn unload_dumping(
             .update_miner(id, |miner| drain_first_slot(&mut miner.cargo, dump_limit))
             .flatten();
         if let Some((slot, bales)) = drained {
-            let owner = substrate.entities.get(building).map(|entity| entity.owner());
-            let bales = owner.map_or(bales, |owner| {
-                crate::sim::cheats::scaled_ai_deposit_bales(
-                    bales,
-                    owner,
-                    debug_tools,
-                    session,
-                    &*houses,
-                )
-            });
             pay_refinery_owner(
                 &substrate.entities,
                 &*interner,
                 session,
+                debug_tools,
                 &mut *houses,
                 rules,
                 building,
@@ -1090,6 +1081,7 @@ pub(crate) fn pay_refinery_owner(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     houses: &mut Houses,
     rules: &RuleSet,
     building: u64,
@@ -1121,6 +1113,10 @@ pub(crate) fn pay_refinery_owner(
         }
         return;
     }
+    // The trainer's AI income scale belongs to the payment itself, so an
+    // ordinary unload and a slave's deposit to its master both take it.
+    let bales =
+        crate::sim::cheats::scaled_ai_deposit_bales(bales, owner, debug_tools, session, &*houses);
     let purifiers = super::miner_system::effective_purifier_count(
         entities, interner, session, &*houses, rules, owner,
     );
@@ -1219,6 +1215,7 @@ mod weeder_tests {
             &sim.substrate.entities,
             &sim.interner,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.houses,
             &rules,
             building,
@@ -1244,6 +1241,7 @@ mod weeder_tests {
             &sim.substrate.entities,
             &sim.interner,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.houses,
             &rules,
             building,

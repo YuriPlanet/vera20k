@@ -613,9 +613,7 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::ToggleOre => skirmish_toggle_ore(state),
         SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
         SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
-        SkirmishCommand::BuildAnywhere(requested) => {
-            skirmish_set_build_anywhere(state, requested)
-        }
+        SkirmishCommand::BuildAnywhere(requested) => skirmish_set_build_anywhere(state, requested),
         SkirmishCommand::ToggleReveal => skirmish_toggle_reveal(state),
         SkirmishCommand::TogglePower => skirmish_toggle_infinite_power(state),
         SkirmishCommand::Elite => skirmish_promote_selected(state),
@@ -896,9 +894,17 @@ fn skirmish_toggle_infinite_money(state: &mut AppState) -> Result<String, &'stat
 /// deposit; 0 (or 100) restores the retail payment. The scale is read at each
 /// deposit, so it applies at once and needs no per-house write.
 fn skirmish_set_ai_income(state: &mut AppState, pct: u16) -> Result<String, &'static str> {
+    use crate::sim::cheats::{AI_INCOME_PCT_MAX, AI_INCOME_PCT_MIN};
     skirmish_edit_trainer_flags(state, |flags| {
-        flags.ai_income_pct = pct;
-        format!("AI income: {}%", flags.ai_income_percent())
+        // 0 restores retail; the retained percent is clamped here so the reply
+        // reports the value the flags will actually hold.
+        let percent = if pct == 0 {
+            100
+        } else {
+            pct.clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX)
+        };
+        flags.ai_income_pct = (percent != 100).then_some(percent);
+        format!("AI income: {percent}%")
     })
 }
 

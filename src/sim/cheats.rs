@@ -45,10 +45,9 @@ pub struct CheatFlags {
     /// ore field never runs dry. Only the harvest path reads it; craters and
     /// other reduction sources still remove ore.
     pub infinite_ore: bool,
-    /// Percent of a refinery deposit a computer house is paid (100 = retail).
-    /// Zero keeps the field unset at its 100% default, so older payloads and
-    /// snapshots decode unchanged.
-    pub ai_income_pct: u16,
+    /// Percent of a refinery deposit a computer house is paid. `None` keeps the
+    /// retail payment, so older payloads and snapshots decode unchanged.
+    pub ai_income_pct: Option<u16>,
 }
 
 /// Trainer percent range for [`CheatFlags::ai_income_pct`]. The lower bound
@@ -61,21 +60,15 @@ impl CheatFlags {
     fn normalized(mut self) -> Self {
         self.money_target = self.money_target.clamp(0, MAX_MONEY_TARGET);
         self.damage_scale = self.damage_scale.min(MAX_DAMAGE_SCALE);
-        if self.ai_income_pct != 0 {
-            self.ai_income_pct = self
-                .ai_income_pct
-                .clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX);
+        if let Some(percent) = self.ai_income_pct {
+            self.ai_income_pct = Some(percent.clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX));
         }
         self
     }
 
     /// The effective computer-deposit percent: an unset field reads as retail.
-    pub const fn ai_income_percent(self) -> u16 {
-        if self.ai_income_pct == 0 {
-            100
-        } else {
-            self.ai_income_pct
-        }
+    pub fn ai_income_percent(self) -> u16 {
+        self.ai_income_pct.unwrap_or(100)
     }
 
     fn active(self) -> bool {
@@ -449,8 +442,11 @@ impl Simulation {
         let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
         let policy = self.session.rule_policy();
         let target_id = self
-            .interner
-            .get(target)
+            .houses
+            .order()
+            .iter()
+            .copied()
+            .find(|id| self.interner.resolve(*id).eq_ignore_ascii_case(target))
             .ok_or(DebugToolsError::UnknownHouse)?;
         let name = self.interner.resolve(target_id).to_owned();
         let (previous, country) = {
@@ -2119,7 +2115,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Normal);
         let before = sim.state_hash();
         let previous = sim
-            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, &rules)
+            .trainer_set_ai_difficulty("computer1", HouseDifficulty::Easy, &rules)
             .unwrap();
         assert_eq!(previous, HouseDifficulty::Normal);
         assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Easy);
@@ -2187,7 +2183,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
     fn ai_income_scales_only_computer_deposits() {
         let (mut sim, owner, computer) = with_computer();
         sim.set_cheat_flags(CheatFlags {
-            ai_income_pct: 150,
+            ai_income_pct: Some(150),
             ..Default::default()
         })
         .unwrap();
@@ -2198,7 +2194,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(scale(&sim, owner), 10);
         // The percent clamps into the trainer range before it scales.
         sim.set_cheat_flags(CheatFlags {
-            ai_income_pct: 9_999,
+            ai_income_pct: Some(9_999),
             ..Default::default()
         })
         .unwrap();
