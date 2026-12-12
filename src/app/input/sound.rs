@@ -34,7 +34,7 @@ fn channel(id: SoundSlider) -> AudioVolume {
 /// Sound Options dialog descriptor: title and Back as the lower right button.
 pub const DIALOG: InGameDialog = InGameDialog {
     id: sound::DIALOG,
-    title: Some(("GUI:SoundOptions", "Sound Options")),
+    title: Some(("VERA:Themes", "Themes")),
     lower: (0x686, ("GUI:Back", "Back")),
     label: "Active Sound B8",
     controller: super::dialog_page::InGameDialogController::Sound,
@@ -143,8 +143,8 @@ fn activate(
             false
         }
         SoundButton::Play => {
-            settings.choose_in_game_music(true);
             if let Some(index) = menus.sound_dialog().and_then(SoundState::selected_theme) {
+                settings.choose_in_game_music(true);
                 audio.play_sound_selection(index, now);
             }
             false
@@ -299,4 +299,65 @@ pub fn pointer(
         }
     }
     return_to_menu
+}
+
+#[cfg(all(test, tests_app_menus))]
+mod tests {
+    use super::*;
+    use crate::audio::theme::THEME_HOLD;
+    use crate::rules::{ini_parser::IniFile, theme_ini::catalog_from_ini};
+
+    #[test]
+    fn themes_play_uses_the_filtered_track_and_stop_holds_music() {
+        let ini = IniFile::from_str(
+            "[Themes]\n1=Intro\n2=Song\n3=Missing\n[Intro]\nNormal=no\n[Song]\nName=Song",
+        );
+        let mut entries = catalog_from_ini(&ini);
+        entries[0].available = true;
+        entries[1].available = true;
+        entries[1].duration_seconds = 245;
+        let mut audio = AppAudioRuntime::new_for_test();
+        audio.theme = ThemeRuntime::with_entries(entries);
+        let mut menus = MatchMenusState::default();
+        let mut settings = RetailOptionsProfile::default();
+        settings.choose_in_game_music(false);
+        install_dialog(&mut menus, &audio, &Strings::new(None), &settings);
+        let dialog = menus.sound_dialog().unwrap();
+        assert_eq!(dialog.rows.len(), 1);
+        assert_eq!(dialog.rows[0].text, "01 - Song [4:05]");
+        assert_eq!(dialog.selected_theme(), Some(1));
+
+        assert!(!activate(
+            &mut menus,
+            &mut audio,
+            &mut settings,
+            SoundButton::Play
+        ));
+        assert!(settings.in_game_music());
+        assert_eq!(audio.theme.current_song(), 1);
+        assert!(!activate(
+            &mut menus,
+            &mut audio,
+            &mut settings,
+            SoundButton::Stop
+        ));
+        assert!(!settings.in_game_music());
+        assert_eq!(audio.theme.current_song(), THEME_HOLD);
+
+        if !settings.is_score_shuffle() {
+            toggle_score_option(&mut audio.theme, &mut settings, true);
+        }
+        toggle_score_option(&mut audio.theme, &mut settings, false);
+        assert!(settings.is_score_repeat() && !settings.is_score_shuffle());
+        toggle_score_option(&mut audio.theme, &mut settings, true);
+        assert!(settings.is_score_shuffle() && !settings.is_score_repeat());
+
+        assert!(activate(
+            &mut menus,
+            &mut audio,
+            &mut settings,
+            SoundButton::Back
+        ));
+        assert!(menus.sound_dialog().is_none());
+    }
 }

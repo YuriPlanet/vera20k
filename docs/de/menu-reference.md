@@ -129,13 +129,13 @@ Unter Windows wählt die Grafik-API-Liste der Anzeigeseite oder `GraphicsAPI=` u
 ```
 In a match
 ├─ In-game menu (Esc or the sidebar Options tab; pauses the local game while open)
-│   ├─ Game Controls page (always shown first)
-│   │   Game Speed【[Options] GameSpeed】, Scroll Rate, the three volumes, Target Lines, See Hidden Objects, Tooltips
-│   │   Buttons: Set Window Size (desktop only), Keyboard, Sound
-│   ├─ Options column: Keyboard + the 6 Options pages above (no Mods) + Back
-│   │   Online matches add "Internet Game Controls": Connection, Game Speed (this run only, sent on Resume)
-│   ├─ Sound page: the three volumes, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】, track list, Play, Stop, Back
-│   ├─ Keyboard page (same as the front end)
+│   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips, Set Window Size (desktop)
+│   │   ├─ Themes → music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
+│   │   ├─ Keyboard → key bindings
+│   │   ├─ Sidebar → UI Options, including size, columns and Edit Layout
+│   │   ├─ Options → the six pages above, with Keyboard under Controls and Themes under Audio Options
+│   │   │   └─ Game Options → Connection and Game Speed in non-relay Internet matches (sent on Resume)
+│   │   └─ Back → pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
 │   ├─ Abort Mission → Leave / Restart (campaign) or Observe (network) / Resume Mission
 │   │      In a WOL tournament this is Surrender instead: OK / Cancel
@@ -174,9 +174,9 @@ Entfernen Sie hier ein Element, sobald es repariert ist.
 
 **Eine Einstellung, mehrere Einstiegspunkte**
 
-- Die drei Lautstärken werden an vier Stellen angezeigt: auf der Seite „Audiooptionen“, auf der Seite „Spielsteuerung im Spiel“, auf der Seite „Sound“ und in den Soundoptionen unter „WOL-Optionen“.
+- Die drei Lautstärkeregler finden Sie unter „Audiooptionen“, „Musiktitel“ und in den Soundoptionen von WOL.
 - Scrollrate, Ziellinien, Versteckte Objekte anzeigen und Tooltips werden sowohl auf der Spielsteuerung als auch auf einer Optionsseite angezeigt.
-- In einem Spiel verfügt die Tastaturseite über drei Einstiegspunkte.
+- Unter „Spielsteuerung“ erreichen Sie „Tastatur“ und „Musiktitel“ direkt. Sie finden diese Seiten auch über „Steuerung“ und „Audiooptionen“.
 - Vollbild, Leistungsstatistiken und Sprache finden Sie sowohl im Front-End-Esc-Menü als auch in den Optionen.
 - Bei Online-Spielen gibt es zwei Schieberegler für die Spielgeschwindigkeit, die unterschiedlich wirken und unterschiedliche Bereiche haben.
 
@@ -188,7 +188,7 @@ Entfernen Sie hier ein Element, sobald es repariert ist.
 
 **Änderungen wurden nicht gespeichert oder der angezeigte Status ist veraltet**
 
-- Änderungen auf der In-Match-Sound-Seite werden nicht sofort in VERA.INI geschrieben; Sie warten auf eine spätere vollständige Speicherung.
+- Änderungen unter „Musiktitel“ gelten sofort. Beim nächsten vollständigen Speichern der Einstellungen übernimmt VERA sie in die VERA.INI.
 - Nachdem Strg+Alt+L den Cursor gesperrt hat, folgt das Kontrollkästchen Optionen nicht.
 - Das Kontrollkästchen Beobachten der Online-Lobby wird nur durch WOL-Optionen OK gespeichert.
 - Wenn Sie von „Optionen“ zu „Tastatur“ und zurück wechseln, werden frühere Optionsänderungen nicht in die Datei geschrieben.

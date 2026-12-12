@@ -279,11 +279,9 @@ pub enum LauncherButton {
     Exit(LauncherParentResult),
     /// A category in the right-hand column: shows that category's page.
     Category(Category),
-    /// The in-game menu's Options, under its Game Controls: the main menu's
-    /// column takes the menu's place, on its first page.
+    /// Show all settings categories from Game Controls.
     InGameOptions,
-    /// The foot of that column, where Resume stands on the menu: the menu
-    /// and its Game Controls page again.
+    /// Step out of the categories or return to the pause menu.
     InGameBack,
     /// Check for Updates on the General page.
     CheckForUpdates,
@@ -291,10 +289,9 @@ pub enum LauncherButton {
     EditLayout,
     /// The Esc menu's Set Window Size: the window goes back to how a launch opens it.
     SetWindowSize,
-    /// The in-game menu's Keyboard, which opens gamemd's in-game `0xA3`.
+    /// Open the in-game Keyboard dialog.
     InGameKeyboard,
-    /// The in-game menu's Sound, which opens gamemd's Sound Controls (`0xB8`)
-    /// and its song list.
+    /// Open Themes, including music selection and the volume sliders.
     InGameSound,
     /// VERA's link on the in-game General page to the Experimental page: the
     /// column's seven rows are all a 640x480 sidebar has.
@@ -304,16 +301,15 @@ pub enum LauncherButton {
 impl LauncherButton {
     /// Whether it sits among the page's own controls, rather than being one
     /// of the right-hand column's.
-    pub const fn on_page(self) -> bool {
-        matches!(
-            self,
+    pub fn on_page(self, category: Category) -> bool {
+        match self {
+            Self::InGameKeyboard | Self::InGameSound => category != Category::GameControls,
             Self::CheckForUpdates
-                | Self::EditLayout
-                | Self::SetWindowSize
-                | Self::InGameKeyboard
-                | Self::InGameSound
-                | Self::InGameExperimental
-        )
+            | Self::EditLayout
+            | Self::SetWindowSize
+            | Self::InGameExperimental => true,
+            _ => false,
+        }
     }
 }
 
@@ -1569,17 +1565,13 @@ pub const ROWS: &[Row] = {
     ]
 };
 
-/// The in-game menu's Game Controls page: gamemd's `0xBBB` settings and the
-/// three volumes of its Sound child, each also on its own page.
-const GAME_CONTROLS: [Setting; 8] = {
+/// Quick settings on Game Controls. The volume sliders live on Themes and Audio.
+const GAME_CONTROLS: [Setting; 5] = {
     use LauncherCheckboxId as Check;
     use LauncherTrackbarId as Slider;
     [
         Setting::Slider(Slider::GameSpeed),
         Setting::Slider(Slider::Scroll),
-        Setting::Slider(Slider::Score),
-        Setting::Slider(Slider::Sound),
-        Setting::Slider(Slider::Voice),
         Setting::Checkbox(Check::TargetLines),
         Setting::Checkbox(Check::ShowHidden),
         Setting::Checkbox(Check::Tooltips),
@@ -1602,8 +1594,7 @@ pub enum Category {
     /// VERA's Experimental page, beside Enhancements under the main menu's Options.
     Experimental,
     Extensions,
-    /// The in-game menu's first page, which its own Game Controls button
-    /// shows ([`GAME_CONTROLS`]). No column button.
+    /// Quick settings reached from the pause menu.
     GameControls,
 }
 
@@ -1896,10 +1887,9 @@ pub struct OptionsDialogState {
     /// Window Size button names.
     launch_window_size: (u32, u32),
     /// The in-game menu's Game Speed caption and one value name per
-    /// position, and its Sound button caption.
+    /// position.
     game_speed_caption: String,
     game_speed_names: Vec<String>,
-    in_game_sound_label: String,
     /// Whether the dialog is the in-game menu's: a running match greys what
     /// it keeps as it began.
     in_match: bool,
@@ -1973,7 +1963,6 @@ impl OptionsDialogState {
             launch_window_size: (0, 0),
             game_speed_caption: String::new(),
             game_speed_names: Vec::new(),
-            in_game_sound_label: String::new(),
             in_match: false,
             launcher_audio_available,
             pending_cues: Vec::new(),
@@ -2121,36 +2110,28 @@ impl OptionsDialogState {
     }
 
     /// Make this the in-game menu's dialog: give its Game Speed slider its
-    /// caption, the name of each position's speed and where it stands, and
-    /// the Sound button its caption. The slider runs over the positions
+    /// caption, the name of each position's speed and where it stands.
+    /// The slider runs over the positions
     /// named; a position past its end shows as its first.
     pub fn set_in_game_controls(
         &mut self,
         speed_caption: String,
         speed_names: Vec<String>,
         speed_position: u8,
-        sound_label: String,
     ) {
         let speed = LauncherTrackbarId::GameSpeed;
         self.game_speed_caption = speed_caption;
         self.game_speed_names = speed_names;
         self.values[speed] =
             admitted_initial_position(speed_position.into(), self.trackbar_maximum(speed));
-        self.in_game_sound_label = sound_label;
         self.in_match = true;
     }
 
     /// After a language or String Keys change: refresh the in-game Game Speed
-    /// and Sound captions without moving the Game Speed slider.
-    pub fn set_in_game_labels(
-        &mut self,
-        speed_caption: String,
-        speed_names: Vec<String>,
-        sound_label: String,
-    ) {
+    /// captions without moving the Game Speed slider.
+    pub fn set_in_game_labels(&mut self, speed_caption: String, speed_names: Vec<String>) {
         self.game_speed_caption = speed_caption;
         self.game_speed_names = speed_names;
-        self.in_game_sound_label = sound_label;
     }
 
     /// The slider's last position. VERA: the in-game Game Speed slider ends

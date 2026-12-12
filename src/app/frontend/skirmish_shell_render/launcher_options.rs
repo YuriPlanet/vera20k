@@ -65,7 +65,9 @@ pub fn paint_page(
 ) -> HudPaint {
     let (gui, panel) = dialog.shell_gui();
     let art = |id| match dialog.shell_control(id)? {
-        Control::Button(button) if button.on_page() => Some(ButtonArt::ModalSqueezed),
+        Control::Button(button) if button.on_page(dialog.category()) => {
+            Some(ButtonArt::ModalSqueezed)
+        }
         Control::Button(_) => match column {
             ColumnArt::Hidden => None,
             ColumnArt::Panel => Some(ButtonArt::Panel),

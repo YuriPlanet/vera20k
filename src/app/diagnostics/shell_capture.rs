@@ -227,13 +227,17 @@ const CHECKPOINT_SKIRMISH_DEFEAT_SCORE: &str = "skirmish-defeat-score";
 const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
-/// A skirmish's in-game menu dialogs, each opened through the ordinary key
-/// and pointer path from the offline menu B5 and captured settled with the
-/// pointer at rest: B5 itself (Escape), its Options column, the Game
-/// Controls page's Sound (B8), B5's Keyboard (A3) and Abort's confirmation
-/// (B6, without the campaign's Restart).
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 5] = [
+/// Skirmish dialogs reached through the running game's keys and buttons.
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 7] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
+    (
+        "skirmish-pause-controls",
+        skirmish::InGameMenuTarget::Controls,
+    ),
+    (
+        "skirmish-pause-sidebar",
+        skirmish::InGameMenuTarget::Sidebar,
+    ),
     (
         "skirmish-pause-options",
         skirmish::InGameMenuTarget::Options,

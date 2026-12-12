@@ -543,20 +543,9 @@ impl LauncherOptionsLayout {
         }
     }
 
-    /// VERA's in-game menu (`app::input::pause_menu`): a page left of the
-    /// sidebar, on the active-game shell of `size` pixels, placed as gamemd's
-    /// ordinary children are there. `column` is the sidebar rows the menu has
-    /// for the page's own buttons (`PauseMenuLayout::page_column`): Options
-    /// under Game Controls on that page, and on the others the main menu's
-    /// column, Keyboard and a button per category, then Back. `game_speed`
-    /// is whether Game Controls shows its Game Speed row, which gamemd's
-    /// `0xBBB` init decides, and `keyboard` whether it holds the Keyboard
-    /// button, for a sidebar with no row for one. `window` is the
-    /// one the match shares, which the zoom list depends on. `internet` (FF)
-    /// leaves out Commander Clips, which only a skirmish plays, and Original
-    /// AI, which only offline games read, and
-    /// `ff_group` leaves room for FF's own group above the Game Options rows,
-    /// which a relay match's menu has none of.
+    /// Game Controls uses the pause menu's column for its child dialogs and
+    /// settings, with Back pinned to the bottom. On the Game Options page,
+    /// allow room for Internet controls where the relay does not own speed.
     pub fn in_game(
         (width, height): (i32, i32),
         column: &[RectPx],
@@ -564,28 +553,34 @@ impl LauncherOptionsLayout {
         internet: bool,
         ff_group: bool,
         game_speed: bool,
-        keyboard: bool,
         window: (u32, u32),
     ) -> Self {
         let nothing = RectPx::new(0, 0, 0, 0);
         let px = |rect: RectPx| in_game_shell::ordinary_child_rect(rect, width, height);
         let mut controls = Vec::new();
-        if category == Category::GameControls {
-            controls.extend(
-                column
-                    .first()
-                    .map(|&rect| (Control::Button(LauncherButton::InGameOptions), rect)),
-            );
-        } else if let Some((&back, rows)) = column.split_last() {
-            let ids = std::iter::once(LauncherButton::Exit(LauncherParentResult::Keyboard))
-                .chain(Category::ALL.map(LauncherButton::Category));
-            controls.extend(ids.map(Control::Button).zip(rows.iter().copied()));
+        if let Some((&back, rows)) = column.split_last() {
+            let quick = [
+                LauncherButton::InGameSound,
+                LauncherButton::InGameKeyboard,
+                LauncherButton::Category(Category::Interface),
+                LauncherButton::InGameOptions,
+            ];
+            let categories = Category::ALL.map(LauncherButton::Category);
+            let links = if category == Category::GameControls {
+                quick.as_slice()
+            } else {
+                categories.as_slice()
+            };
+            for (&button, &rect) in links.iter().zip(rows) {
+                controls.push((Control::Button(button), rect));
+            }
             controls.push((Control::Button(LauncherButton::InGameBack), back));
         }
-        let first_row = if ff_group && category == Category::Gameplay {
-            IN_GAME_FIRST_ROW_UNDER_FF_GROUP
-        } else {
-            IN_GAME_FIRST_ROW
+        let first_row = match category {
+            Category::Gameplay if ff_group => IN_GAME_FIRST_ROW_UNDER_FF_GROUP,
+            // Centre the short stack and keep trackbar heights on the authored grid.
+            Category::GameControls => IN_GAME_FIRST_ROW + if game_speed { 56 } else { 72 },
+            _ => IN_GAME_FIRST_ROW,
         };
         let settings: Vec<Setting> = category
             .settings()
@@ -604,35 +599,37 @@ impl LauncherOptionsLayout {
                 _ => true,
             })
             .collect();
-        let end = page_rows(&mut controls, &settings, first_row, px);
-        controls.extend(page_button(category, end, px));
+        let page_rect = |rect: RectPx| {
+            if category == Category::GameControls {
+                // Centre the 120-unit speed tracks in the area left of the sidebar.
+                px(rect.translate(316 - dlu_rect(ROW_X + 60, 0, 0, 0).x, 0))
+            } else {
+                px(rect)
+            }
+        };
+        let end = page_rows(&mut controls, &settings, first_row, page_rect);
+        controls.extend(page_button(category, end, page_rect));
         // The experimental features' page, beside Check for Updates.
         if category == Category::General {
             let x = ROW_X + 90 * i32::from(HAS_CHECK_FOR_UPDATES);
             let link = Control::Button(LauncherButton::InGameExperimental);
             controls.push((link, px(dlu_rect(x, end + 6, 83, 15))));
         }
-        if category == Category::GameControls {
-            // One row of buttons the size of Check for Updates ends the page:
-            // the Esc menu's Set Window Size under its caption, then the
-            // dialogs gamemd's Game Controls opens. Keyboard is here only
-            // while the sidebar has no row for it.
-            let top = end + 3;
-            if HAS_SET_WINDOW_SIZE {
+        let shortcut = match category {
+            Category::Controls => Some(LauncherButton::InGameKeyboard),
+            Category::Audio => Some(LauncherButton::InGameSound),
+            Category::GameControls if HAS_SET_WINDOW_SIZE => {
                 let caption = Control::Label(PageLabel::Localized(SET_WINDOW_SIZE_LABEL));
-                controls.push((caption, px(dlu_rect(ROW_X, top, 83, 10))));
+                controls.push((caption, page_rect(dlu_rect(ROW_X, end + 3, 83, 10))));
+                Some(LauncherButton::SetWindowSize)
             }
-            let row = [
-                (HAS_SET_WINDOW_SIZE, LauncherButton::SetWindowSize),
-                (keyboard, LauncherButton::InGameKeyboard),
-                (true, LauncherButton::InGameSound),
-            ];
-            let shown = row
-                .into_iter()
-                .filter_map(|(shown, id)| shown.then_some(id));
-            for (x, id) in (0..).map(|i| ROW_X + 90 * i).zip(shown) {
-                controls.push((Control::Button(id), px(dlu_rect(x, top + 10, 83, 15))));
-            }
+            _ => None,
+        };
+        if let Some(id) = shortcut {
+            controls.push((
+                Control::Button(id),
+                page_rect(dlu_rect(ROW_X, end + 13, 83, 15)),
+            ));
         }
         Self {
             category,
@@ -968,6 +965,11 @@ impl OptionsDialogState {
             LauncherButton::Exit(LauncherParentResult::Mods) => crate::ui::mods_shell::TITLE_KEY,
             LauncherButton::Exit(LauncherParentResult::Terminal) => return Cow::Borrowed(""),
             LauncherButton::Category(Category::LauncherMain) => "VERA:Previous",
+            LauncherButton::Category(Category::Interface)
+                if self.category == Category::GameControls =>
+            {
+                "VERA:Sidebar"
+            }
             LauncherButton::Category(category) => category.heading(),
             LauncherButton::InGameOptions => "GUI:OptionsMenu",
             LauncherButton::InGameBack => "GUI:Back",
@@ -977,7 +979,7 @@ impl OptionsDialogState {
                 let (width, height) = self.launch_window_size;
                 return Cow::Owned(format!("{width}x{height}"));
             }
-            LauncherButton::InGameSound => return Cow::Borrowed(&self.in_game_sound_label),
+            LauncherButton::InGameSound => "VERA:Themes",
             LauncherButton::InGameExperimental => Category::Experimental.heading(),
         })
     }
@@ -1202,6 +1204,9 @@ impl OptionsDialogState {
         Some(match id {
             LauncherButton::Category(category) => return category.help(),
             LauncherButton::InGameOptions => "VERA:InGameOptionsHelp",
+            LauncherButton::InGameBack if self.category == Category::GameControls => {
+                "STT:SoundOptButtonBack"
+            }
             LauncherButton::InGameBack => "VERA:InGameOptionsBackHelp",
             LauncherButton::CheckForUpdates if self.button_enabled(id) => {
                 "VERA:CheckForUpdatesHelp"
@@ -1221,7 +1226,7 @@ impl OptionsDialogState {
             LauncherButton::Exit(LauncherParentResult::Keyboard) if in_game => {
                 IN_GAME_KEYBOARD_HELP
             }
-            LauncherButton::InGameSound => "STT:IGGameOptButtonSound",
+            LauncherButton::InGameSound => "VERA:ThemesHelp",
             LauncherButton::InGameExperimental => return Category::Experimental.help(),
             LauncherButton::Exit(LauncherParentResult::Keyboard) => COLUMN[0].tooltip_key,
             LauncherButton::Exit(LauncherParentResult::Back | LauncherParentResult::Terminal) => {
@@ -1516,6 +1521,9 @@ impl OptionsDialogState {
             LauncherButton::Exit(result) => return self.request_result(result),
             LauncherButton::Category(category) => return self.select_category(category),
             LauncherButton::InGameOptions => return self.select_category(Category::ALL[0]),
+            LauncherButton::InGameBack if self.category == Category::GameControls => {
+                return self.request_result(LauncherParentResult::Back);
+            }
             LauncherButton::InGameBack => return self.select_category(Category::GameControls),
             LauncherButton::CheckForUpdates => return self.request_update_check(),
             LauncherButton::EditLayout => LauncherOptionsEvent::EditLayoutRequested,
@@ -1915,12 +1923,12 @@ mod tests {
                 PauseMenuTemplate::Offline
             },
         );
-        if category == Category::GameControls {
-            menu.add_options_button();
+        menu.show_options_column();
+        if category == Category::Gameplay {
+            menu.raise_internet_group();
         } else {
-            menu.show_options_column();
+            menu.internet = None;
         }
-        menu.raise_internet_group();
         menu
     }
 
@@ -1931,11 +1939,70 @@ mod tests {
             in_game_menu(size, category, internet).page_column(),
             category,
             internet,
-            internet,
-            true,
+            internet && category == Category::Gameplay,
             true,
             (1920, 1080),
         )
+    }
+
+    #[test]
+    fn game_controls_links_and_back_follow_the_visible_pages() {
+        use LauncherButton as B;
+        use LauncherOptionsEvent as Event;
+        let mut dialog = state();
+        dialog.set_in_game_controls(String::new(), Vec::new(), 0);
+        dialog.select_category(Category::GameControls);
+        let click = |dialog: &mut OptionsDialogState, id| {
+            let layout = in_game((640, 480), dialog.category(), false);
+            let rect = button(&layout, id);
+            let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+            dialog.shell_mouse_down(x, y, &layout);
+            dialog.shell_mouse_up(x, y, &layout);
+            dialog.drain_output()
+        };
+        let quick = in_game((640, 480), Category::GameControls, false);
+        assert!(quick.trackbar_rect(LauncherTrackbarId::Score).is_none());
+        assert_eq!(button(&quick, B::InGameSound).y, 227);
+        assert_eq!(button(&quick, B::InGameKeyboard).y, 252);
+        assert_eq!(
+            click(&mut dialog, B::InGameSound).events,
+            [Event::InGameSoundRequested]
+        );
+        assert_eq!(
+            click(&mut dialog, B::InGameKeyboard).events,
+            [Event::InGameKeyboardRequested]
+        );
+
+        click(&mut dialog, B::Category(Category::Interface));
+        assert_eq!(dialog.category(), Category::Interface);
+        let sidebar = in_game((640, 480), dialog.category(), false);
+        assert!(sidebar.combo_rect(LauncherComboId::Sidebar).is_some());
+        assert!(
+            sidebar
+                .combo_rect(LauncherComboId::SidebarColumns)
+                .is_some()
+        );
+        assert!(sidebar.button_rect(B::EditLayout).is_some());
+        assert_eq!(click(&mut dialog, B::InGameBack).result, None);
+        assert_eq!(dialog.category(), Category::GameControls);
+
+        click(&mut dialog, B::InGameOptions);
+        assert_eq!(dialog.category(), Category::Display);
+        click(&mut dialog, B::Category(Category::Controls));
+        assert_eq!(
+            click(&mut dialog, B::InGameKeyboard).events,
+            [Event::InGameKeyboardRequested]
+        );
+        click(&mut dialog, B::Category(Category::Audio));
+        assert_eq!(
+            click(&mut dialog, B::InGameSound).events,
+            [Event::InGameSoundRequested]
+        );
+        assert_eq!(click(&mut dialog, B::InGameBack).result, None);
+        assert_eq!(
+            click(&mut dialog, B::InGameBack).result,
+            Some(LauncherParentResult::Back)
+        );
     }
 
     /// A skirmish's Game Options page keeps the Commander Clips and Original
@@ -1991,7 +2058,7 @@ mod tests {
                     .chain(
                         layout
                             .buttons()
-                            .filter(|(id, _)| id.on_page())
+                            .filter(|(id, _)| id.on_page(category))
                             .map(|(_, rect)| rect),
                     )
                     .chain(

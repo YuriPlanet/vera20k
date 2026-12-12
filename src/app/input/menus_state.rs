@@ -38,8 +38,7 @@ pub struct MatchMenusState {
     internet_pause: InternetPauseControls,
     /// VERA's Options pages on the in-game menu, while it is open.
     options_page: Option<InGameOptionsPage>,
-    /// The page the menu showed when it left for one of its dialogs, which it
-    /// returns to. `None` from play: Escape opens on Game Controls.
+    /// The settings page to restore after closing Keyboard or Themes.
     options_page_category: Option<Category>,
     /// Secondary abort-dialog option resolved when the dialog last opened;
     /// retained for that dialog's lifetime.
