@@ -577,13 +577,11 @@ pub(crate) fn slave_miner_should_return_fire(
         return false;
     }
     let mission_admitted = match victim.category() {
+        // A mobile miner must be on a mission that runs the passive scan
+        // to release the target once it leaves range.
         EntityCategory::Unit => matches!(
             victim.mission.current().known(),
-            Some(
-                crate::sim::mission::MissionType::Move
-                    | crate::sim::mission::MissionType::Guard
-                    | crate::sim::mission::MissionType::Sticky
-            )
+            Some(crate::sim::mission::MissionType::Move | crate::sim::mission::MissionType::Guard)
         ),
         EntityCategory::Structure => matches!(
             victim.mission.current().known(),

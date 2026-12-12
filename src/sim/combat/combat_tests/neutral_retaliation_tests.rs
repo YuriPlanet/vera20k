@@ -712,8 +712,7 @@ fn slave_miner_return_fire_skips_packing_refinery_and_unloading_miner() {
         slave,
     ));
 
-    // Part B: Mobile SMIN on Unload (deploying) or AreaGuard must not acquire
-    // TarCom via the return-fire path.
+    // Only mobile missions that can release a passive target may acquire one.
     let smin = sim
         .spawn_object("SMIN", "Americans", 12, 16, 0, &rules)
         .expect("mobile slave miner");
@@ -722,6 +721,7 @@ fn slave_miner_return_fire_skips_packing_refinery_and_unloading_miner() {
         .expect("adjacent neutral freed slave");
     let now = sim.session.binary_frame();
     for blocked_mission in [
+        MissionType::Sticky,
         MissionType::Unload,
         MissionType::AreaGuard,
         MissionType::Stop,

@@ -1680,15 +1680,36 @@ fn refinery_should_relocate(
             crate::sim::miner::ore_scan::HarvesterKey::ScanCorrection,
             rules.general.slave_miner_scan_correction,
         ));
-    if correction.wrapping_add(to_spot) < to_own {
+    let closer = correction.wrapping_add(to_spot) < to_own;
+    let Some(real_field) = field_opt else {
+        return closer;
+    };
+    let own_cell = (own.0 as u16, own.1 as u16);
+    if crate::sim::miner::ore_scan::cells_within_elevation(
+        map.resolved_terrain.as_ref(),
+        own_cell,
+        real_field,
+        MAX_DEPLOY_ELEVATION_DELTA,
+    ) {
+        return closer;
+    }
+    // A cliff can put a nearby field into the long scan. A shorter trip to
+    // a spot on this side of a wall does not make the ore reachable.
+    if map.zone_grid.as_ref().is_some_and(|zones| {
+        !zones.can_reach(
+            crate::rules::locomotor_type::MovementZone::Normal,
+            own_cell,
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+            real_field,
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+        )
+    }) {
+        return false;
+    }
+    if closer {
         return true;
     }
-    // A refinery perched on a cliff/elevated crossing above an ore field can be
-    // closer in 2D than `correction + to_spot` even though its slaves cannot
-    // reach the field without a long detour. Relocate when `real_field` is
-    // zone-reachable from `own`, `own` sits on a different cliff elevation from
-    // `real_field`, and `real_spot` lies on `real_field`'s elevation within
-    // slave harvesting range.
+    // Even a small horizontal gain can avoid a long detour down a ramp.
     let short =
         crate::sim::miner::ore_scan::scan_cells(crate::sim::miner::ore_scan::harvester_value(
             owner_object,
@@ -1697,35 +1718,14 @@ fn refinery_should_relocate(
         ));
     let max_spot_dist =
         crate::sim::miner::ore_scan::scan_cells(rules.general.slave_miner_slave_scan).max(short);
-    field_opt
-        .zip(spot_opt)
-        .is_some_and(|(real_field, real_spot)| {
-            if to_spot > max_spot_dist {
-                return false;
-            }
-            let own_u16 = (own.0 as u16, own.1 as u16);
-            let zone_reachable = map.zone_grid.as_ref().is_none_or(|zones| {
-                zones.can_reach(
-                    crate::rules::locomotor_type::MovementZone::Normal,
-                    own_u16,
-                    crate::sim::movement::locomotor::MovementLayer::Ground,
-                    real_field,
-                    crate::sim::movement::locomotor::MovementLayer::Ground,
-                )
-            });
-            zone_reachable
-                && !crate::sim::miner::ore_scan::cells_within_elevation(
-                    map.resolved_terrain.as_ref(),
-                    own_u16,
-                    real_field,
-                    MAX_DEPLOY_ELEVATION_DELTA,
-                )
-                && crate::sim::miner::ore_scan::cells_within_elevation(
-                    map.resolved_terrain.as_ref(),
-                    real_spot,
-                    real_field,
-                    MAX_DEPLOY_ELEVATION_DELTA,
-                )
+    to_spot <= max_spot_dist
+        && spot_opt.is_some_and(|real_spot| {
+            crate::sim::miner::ore_scan::cells_within_elevation(
+                map.resolved_terrain.as_ref(),
+                real_spot,
+                real_field,
+                MAX_DEPLOY_ELEVATION_DELTA,
+            )
         })
 }
 

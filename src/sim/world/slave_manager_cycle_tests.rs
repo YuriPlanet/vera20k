@@ -1276,45 +1276,54 @@ fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_c
 
     // 3. Unreachable cliff-locked valley (separate ZoneId via impassable cliff
     //    wall along x = 16) must NOT trigger cliff relocation.
-    let mut u = cliff_and_valley_scene(&serde_json::json!({
-        "name": "unreachable_valley_no_relocate",
-        "manager_state": 5,
-        "slave_ranges": [8, 14, 48, 6],
-        "nodes": [
-            {"state": 0, "cell": [13, 13], "limbo": true},
-        ],
-        "ore": [
-            [17, 13, 0, 0, 5],
-            [17, 14, 0, 0, 5],
-        ],
-    }));
-    {
-        let grid = u.scene.sim.map.path_grid.as_mut().unwrap();
-        let grid_mut = std::sync::Arc::make_mut(grid);
-        for y in 0..grid_mut.height() {
-            grid_mut.set_blocked(16, y, true);
+    // The diagonal field is near enough for the short scan, but far enough
+    // for a spot on the wrong side of the wall to win the distance test.
+    for (correction, ore_y) in [(6, 13), (3, 19)] {
+        let mut u = cliff_and_valley_scene(&serde_json::json!({
+            "name": "unreachable_valley_no_relocate",
+            "manager_state": 5,
+            "slave_ranges": [8, 14, 48, correction],
+            "nodes": [
+                {"state": 0, "cell": [13, 13], "limbo": true},
+            ],
+            "ore": [
+                [17, ore_y, 0, 0, 5],
+            ],
+        }));
+        {
+            let grid = u.scene.sim.map.path_grid.as_mut().unwrap();
+            let grid_mut = std::sync::Arc::make_mut(grid);
+            for y in 0..grid_mut.height() {
+                grid_mut.set_blocked(16, y, true);
+            }
+            let rebuilt =
+                crate::sim::pathfinding::zone_map::ZoneGrid::following_path_grid(grid_mut);
+            assert!(
+                !rebuilt.can_reach(
+                    crate::rules::locomotor_type::MovementZone::Normal,
+                    (12, 12),
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                    (17, ore_y),
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                ),
+                "the wall must isolate the ore at (17,{ore_y})"
+            );
+            u.scene.sim.map.zone_grid = Some(rebuilt);
         }
-        let rebuilt = crate::sim::pathfinding::zone_map::ZoneGrid::following_path_grid(grid_mut);
-        assert!(
-            !rebuilt.can_reach(
-                crate::rules::locomotor_type::MovementZone::Normal,
-                (12, 12),
-                crate::sim::movement::locomotor::MovementLayer::Ground,
-                (17, 13),
-                crate::sim::movement::locomotor::MovementLayer::Ground,
-            ),
-            "test fixture must place valley ore (17,13) in a different ground zone from plateau (12,12)"
+        for _ in 0..15 {
+            frame(&mut u);
+        }
+        assert_eq!(
+            u.scene
+                .sim
+                .substrate
+                .slave_managers
+                .get(u.master)
+                .map(|manager| manager.state()),
+            Some(ManagerState::Working),
+            "refinery packed up for unreachable ore at (17,{ore_y}) with correction {correction}"
         );
-        u.scene.sim.map.zone_grid = Some(rebuilt);
     }
-    for _ in 0..15 {
-        frame(&mut u);
-    }
-    assert_eq!(
-        manager_state(&u),
-        ManagerState::Working,
-        "unreachable cliff-locked valley ore in another zone must not pack up the refinery"
-    );
 
     // 4. Manual deploy (`MissionType::Unload`) on a `Travelling` Slave Miner on
     //    the plateau must NOT be hijacked back to `ManagerState::Scanning`.
