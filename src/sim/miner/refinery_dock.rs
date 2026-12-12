@@ -401,8 +401,45 @@ fn unload_dumping(
         .stage(id)
         .map_or(0, |stage| stage.value());
     // 0x0073E355..0x0073E374: `HarvesterDumpRate × 900 <= Value`. The
-    // integer stage crosses at ceil(rate × 900) (`GeneralRules`).
-    if stage >= i32::from(rules.general.harvester_dump_frames) {
+    // integer stage crosses at ceil(rate × 900) (`GeneralRules`). Phobos
+    // `HarvesterDumpRate=` (hook `0x73E361`) replaces the rule with the type's.
+    // Phobos `HarvesterDumpAmount=` (hook `0x73E411`) caps the gate's drain; a
+    // value <= 0 keeps the whole slot. VERA cargo is whole bales, so a
+    // fractional but positive cap drains one bale per gate.
+    let (dump_gate, dump_limit) = match substrate.entities.get(id).map(|entity| entity.type_ref())
+    {
+        Some(type_id) => match interner.object_type(type_id, rules) {
+            Some(object) => {
+                let dump_frames = if rules.phobos() {
+                    object.harvester_dump_frames
+                } else {
+                    None
+                }
+                .unwrap_or(rules.general.harvester_dump_frames);
+                let amount = if rules.phobos() {
+                    object
+                        .harvester_dump_amount
+                        .unwrap_or(rules.general.phobos_harvester_dump_amount)
+                } else {
+                    0.0
+                };
+                (
+                    i32::from(dump_frames),
+                    if amount <= 0.0 {
+                        0
+                    } else {
+                        (amount as i32).max(1)
+                    },
+                )
+            }
+            None => (
+                i32::from(rules.general.harvester_dump_frames),
+                0,
+            ),
+        },
+        None => (i32::from(rules.general.harvester_dump_frames), 0),
+    };
+    if stage >= dump_gate {
         crate::sim::world::building_anim::begin_refinery_unload_gate(
             object_placement_scope_depth,
             &mut *substrate,
@@ -431,7 +468,7 @@ fn unload_dumping(
             building,
         );
         let drained = substrate
-            .update_miner(id, |miner| drain_first_slot(&mut miner.cargo))
+            .update_miner(id, |miner| drain_first_slot(&mut miner.cargo, dump_limit))
             .flatten();
         if let Some((slot, bales)) = drained {
             pay_refinery_owner(
@@ -987,11 +1024,25 @@ fn epilogue(
 /// slave deposit use this owner. Native controls: refinery_dock.json.
 pub(crate) fn drain_first_slot(
     cargo: &mut Vec<super::CargoBale>,
+    limit: i32,
 ) -> Option<(crate::rules::tiberium_type::TiberiumTypeId, i32)> {
     let slot = cargo.iter().map(|bale| bale.tiberium_type).min()?;
+    let available = cargo
+        .iter()
+        .filter(|bale| bale.tiberium_type == slot)
+        .count();
+    // Phobos `HarvesterDumpAmount`: a positive cap drains that many bales, a
+    // slot with fewer drains what it holds; `limit` 0 keeps the whole slot.
+    let drained = if limit <= 0 {
+        available
+    } else {
+        available.min(limit as usize)
+    };
     let mut bales: i32 = 0;
+    let mut drained_bales = 0usize;
     cargo.retain(|bale| {
-        if bale.tiberium_type == slot {
+        if bale.tiberium_type == slot && drained_bales < drained {
+            drained_bales += 1;
             bales += 1;
             false
         } else {
@@ -1197,5 +1248,36 @@ mod weeder_tests {
             56,
             "the native GiveWeed loop stops at WeedCapacity"
         );
+    }
+}
+
+/// Phobos `HarvesterDumpAmount` (hook `0x73E411`): a positive cap drains that
+/// many bales of the first slot, the slot's remainder stays, and a cap above
+/// the slot drains only what the slot holds.
+#[cfg(all(test, tests_sim_h_o))]
+mod phobos_dump_limit_tests {
+    use super::drain_first_slot;
+    use crate::rules::tiberium_type::TiberiumTypeId;
+    use crate::sim::miner::{CargoBale, ResourceType};
+
+    fn bale(tiberium_type: u8) -> CargoBale {
+        CargoBale {
+            tiberium_type: TiberiumTypeId(tiberium_type),
+            resource_type: ResourceType::Ore,
+            value: 25,
+        }
+    }
+
+    #[test]
+    fn a_dump_limit_drains_only_part_of_the_first_slot() {
+        let mut cargo = vec![bale(0), bale(0), bale(0), bale(1)];
+        assert_eq!(drain_first_slot(&mut cargo, 2), Some((TiberiumTypeId(0), 2)));
+        assert_eq!(
+            cargo.iter().map(|bale| bale.tiberium_type).collect::<Vec<_>>(),
+            vec![TiberiumTypeId(0), TiberiumTypeId(1)]
+        );
+        assert_eq!(drain_first_slot(&mut cargo, 5), Some((TiberiumTypeId(0), 1)));
+        assert_eq!(drain_first_slot(&mut cargo, 0), Some((TiberiumTypeId(1), 1)));
+        assert_eq!(drain_first_slot(&mut cargo, 3), None);
     }
 }

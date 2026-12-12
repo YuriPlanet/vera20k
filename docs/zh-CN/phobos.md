@@ -25,6 +25,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 - [Target zone scan](phobos-target-zone.md)
 - [目标扫描与警戒范围](phobos-guard-range.md)
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)
+- [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload`）
 - [全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter`、`[AudioVisual] LeptonMindControlOffset` 与 `MindControlRingOffset`）
 - [钻地移动高度与速度](phobos-subterranean.md)（`[General]` 与每类型 `SubterraneanHeight` / `SubterraneanSpeed`）
 - [电厂增强器](phobos-power-plant-enhancer.md)
@@ -93,6 +94,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Target zone scan](phobos-target-zone.md)（`TargetZoneScanType`让狩猎单位和 Phobos 攻击脚本动作在其移动区域外挑选目标）
 - [目标扫描与警戒范围](phobos-guard-range.md)（`AreaGuardRange` 在区域警戒时替换 `GuardRange`，`MaxGuardRange` 为加倍后的扫描范围封顶）
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
+- [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）
 - [钻地移动高度与速度](phobos-subterranean.md)（全局与每类型 `SubterraneanHeight`、`SubterraneanSpeed`）
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md)（生成器颜色索引可寻址任何`[Colors]`条目）
@@ -160,6 +162,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 目标评估地图区域检查 (`TargetZoneScanType`) - **Starkku**。
 - 目标扫描与警戒范围定制（`AreaGuardRange`、`MaxGuardRange`）- **Starkku**。
 - 小队成员视为其他类型（`TeamMember.ConsideredAs`）- **NetsuNegi**。
+- 矿车控制（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload`）- **Noble Fish**。
 - `PreventScatter`、`LeptonMindControlOffset` 与 `MindControlRingOffset` 的全局默认值 - **Noble_Fish**。
 - 无限的遭遇战颜色 - **莫顿**。
 - 超级武器侧边栏 - **NetsuNegi**、**CrimRecya**。

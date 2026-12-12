@@ -22,6 +22,7 @@ match reach the same answer from the same rules, mode and map
 - [Target zone scan](phobos-target-zone.md)
 - [Target scan and guard ranges](phobos-guard-range.md)
 - [Team-member considered-as types](phobos-team-member-considered-as.md)
+- [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload`)
 - [Global default values](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` and `MindControlRingOffset`)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`[General]` and per-type `SubterraneanHeight` / `SubterraneanSpeed`)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
@@ -111,6 +112,7 @@ Supported extensions:
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lets hunting units and Phobos' attack script actions pick targets outside their movement zone)
 - [Target scan and guard ranges](phobos-guard-range.md) (`AreaGuardRange` replaces `GuardRange` on Area Guard, and `MaxGuardRange` caps the doubled scan range)
 - [Team-member considered-as types](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lets an existing unit fill a listed type's TaskForce slot in AI and `Create Team` recruitment)
+- [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload` for harvesters)
 - [Global default values for some vanilla/Ares keys](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` and `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` back up the per-type keys)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`SubterraneanHeight` and `SubterraneanSpeed` globally and per TechnoType)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)
@@ -196,6 +198,7 @@ The features ported here originate with:
 - Target scan and guard range customization (`AreaGuardRange`, `MaxGuardRange`) -
   **Starkku**.
 - Team-member considered-as types (`TeamMember.ConsideredAs`) - **NetsuNegi**.
+- Harvester controls (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate`, `HarvesterScanAfterUnload`) - **Noble Fish**.
 - Global default values for `PreventScatter`, `LeptonMindControlOffset` and
   `MindControlRingOffset` - **Noble_Fish**.
 - Unlimited skirmish colours - **Morton**.

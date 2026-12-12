@@ -1619,6 +1619,31 @@ pub struct ObjectType {
     /// lets a damaged computer unit retreat to a dock as a `Harvester=` does;
     /// no retail unit sets it.
     pub weeder: bool,
+    /// Phobos `UnitTypeExt::Harvester_CanGuardArea` (`Harvester.CanGuardArea=`,
+    /// `Valueable<bool>` default false): a human-owned harvester of this type
+    /// may take Area Guard instead of the harvest mission
+    /// (`FootClass_MissionAreaGuard_Miner`, `0x4D6D34`).
+    pub harvester_can_guard_area: bool,
+    /// Phobos `Harvester.CanGuardArea.RequireTarget=` (`Valueable<bool>` default
+    /// false): the area guard entry needs a live Area-range target; without one
+    /// the visit queues Harvest again (`0x4D6D34`).
+    pub harvester_can_guard_area_require_target: bool,
+    /// Phobos `HarvesterScanAfterUnload=` (`Nullable<bool>`): after unloading,
+    /// rescan and take a nearer cell than the recorded one. `None` inherits
+    /// `[General] HarvesterScanAfterUnload` (`0x73E730`).
+    pub harvester_scan_after_unload: Option<bool>,
+    /// Phobos `HarvesterLoadRate=` (`Nullable<int>`): the StageClass rate this
+    /// type's harvest arm and ore tick use instead of
+    /// `[General] HarvesterLoadRate` (`0x73D515`, `0x73D5D5`, `0x73E951`).
+    pub harvester_load_rate: Option<i32>,
+    /// Phobos `HarvesterDumpRate=` (`Nullable<double>`, minutes) as the
+    /// whole-frame dump gate [`crate::rules::ruleset::general::dump_gate_frames`]
+    /// derives. `None` inherits `[General] HarvesterDumpRate` (`0x73E361`).
+    pub harvester_dump_frames: Option<u16>,
+    /// Phobos `HarvesterDumpAmount=` (`Nullable<float>`): the amount one unload
+    /// gate may drain; `None` inherits `[General] HarvesterDumpAmount`
+    /// (`0x73E411`). Values <= 0 drain the whole slot.
+    pub harvester_dump_amount: Option<f32>,
     /// `DockUnload=` (BuildingType+0x16B3; `BuildingTypeClass::ReadINI`
     /// ReadBool at `0x004609DD`, constructor default 0). The refinery dock
     /// keys on this flag, not on `Refinery=` (+0x16BB): the harvester
