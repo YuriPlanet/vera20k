@@ -1373,20 +1373,32 @@ impl Simulation {
             )
             .map_err(|cause| frame_error(sim, cause))?
             {
-                Some(fresh_budget) => sim
-                    .try_run_track_points_observed(
+                Some(fresh_budget) => {
+                    let budget = if let Some(batch) = sim.path_batch.as_ref() {
+                        batch.deck_budget(
+                            invocation.entity_id,
+                            fresh_budget,
+                            &sim.substrate.entities,
+                            &sim.substrate.occupancy,
+                            movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
+                        )
+                    } else {
+                        fresh_budget
+                    };
+                    sim.try_run_track_points_observed(
                         invocation,
                         movement::path_batch::group_pace::limit(
                             sim.path_batch.as_ref(),
                             invocation.entity_id,
-                            fresh_budget,
+                            budget,
                         ),
                         rules,
                         overlay_registry,
                         &mut |_, _, _| {},
                         effects,
                     )
-                    .map_err(|cause| frame_error(sim, cause))?,
+                    .map_err(|cause| frame_error(sim, cause))?
+                }
                 None => Default::default(),
             };
             outcome.bridge_state_changed |= pass.bridge_state_changed;

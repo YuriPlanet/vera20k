@@ -2025,9 +2025,10 @@ pub(super) fn adjust_staged_megamission_destinations(
             let plain_move = rules.general.astar_corridor
                 && matches!(key.0.0, 2 | MoveTogetherRecord::OPCODE)
                 && key.0.2 == 0;
-            let mut assignments = group_destination::distribute_with_overflow(
+            let mut assignments = group_destination::distribute_on_terrain(
                 clicked_target,
                 &members,
+                Some(terrain),
                 |member| {
                     use crate::rules::locomotor_type::{LocomotorKind, SpeedType};
                     plain_move

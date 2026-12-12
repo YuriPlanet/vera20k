@@ -997,6 +997,23 @@ fn the_first_unpaid_direction_stops_at_the_live_terminator() {
 }
 
 #[test]
+fn a_faster_follower_on_deck_closes_the_gap_without_borrowing_speed() {
+    use vehicle_files::following_budget;
+    assert_eq!(following_budget(17, 18, 240), 17);
+    assert_eq!(following_budget(17, 17, 240), 17);
+    assert_eq!(following_budget(22, 14, 640), 22);
+    assert_eq!(following_budget(22, 14, 360), 14);
+    assert!(following_budget(22, 14, 260) < 14);
+    for driver in 0..=32 {
+        for gap in (0..=768).step_by(16) {
+            let cap = following_budget(driver, 10, gap);
+            assert!((0..=driver).contains(&cap));
+            assert!(cap <= following_budget(driver, 10, gap + 16));
+        }
+    }
+}
+
+#[test]
 fn outer_files_do_not_all_start_on_the_same_tick() {
     let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
     let (mut sim, _) = arena(&rules);

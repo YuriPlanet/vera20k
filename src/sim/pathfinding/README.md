@@ -192,7 +192,10 @@ full cost of routing around it.
 
 Compact groups approach a barrier in [files](../movement/vehicle_files.rs).
 At a single lane the aligned file starts first, followed by alternating
-files from either side. At two lanes they enter in pairs. The lead
+files from either side. At two lanes they enter in pairs. A group
+approaching from one side feeds the nearest pair first, in lateral order.
+Long files can take up to two path windows to enter. The outer files
+can start later, leaving room for vehicles ahead to finish merging. The lead
 vehicle can finish a diagonal merge on the normal [turning curve](../movement/track_merge.rs)
 if the next cell clears in time. The turn and the diagonal must agree on
 position and heading, and both cells must be level ground. A wider approach
@@ -313,6 +316,17 @@ retries sustained blockages normally. For a nearby destination on the
 same bank the route charges a return onto the bridge like a marked
 moving blocker on an urgent retry. An exit queue alone should not send
 a driver back across the span.
+
+With one-way traffic a compact group wider than the deck can use all
+three lanes. The front of each file moves first, including on the deck.
+A faster vehicle approaching a slower one in its lane eases off as
+the gap closes. It still pays the usual movement and turn costs.
+
+For a shared ground click, a rectangular group can fill its
+[landing positions](landing.rs) from the far rows back. Each lane
+receives a strip of the original footprint. Every exchanged slot must
+pass the driver's own entry checks. Explicit destinations stay with
+their drivers.
 
 The search checks for traffic on the deck and up to eight cells past the
 far ramp. Aligned spans with up to three cells of flat road at deck
