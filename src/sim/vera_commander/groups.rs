@@ -24,7 +24,7 @@ const GROUP_LINK: i32 = 6;
 const TRAIL_FRAMES: u32 = 120;
 const TRAIL_SAMPLES: usize = 4;
 /// Frames it keeps a group it no longer sees where it was last seen.
-const GROUP_KEEP: u32 = 900;
+pub(super) const GROUP_KEEP: u32 = 900;
 /// A group heads for a building or miner of its own within `MEET_CELLS`
 /// that it came `CLOSING_CELLS` closer to, having moved `MOVED_CELLS`; its
 /// units meet it halfway, at most `MEET_OUT` cells out from what it heads

@@ -1,16 +1,89 @@
 //! Scouting and ore-field tracking for Brutal VERA AI's commander.
 
+use super::groups::GROUP_KEEP;
 use super::{
     ArmyState, ORE_APART, ORE_CELLS, ORE_FRAMES, Orders, ROUTE_NEAR, SCOUT_BASE_MARGIN,
     SCOUT_BASE_MARGIN_SAFE, SCOUT_FRESH, SCOUT_LOSS, SCOUT_STALE_MOST, SCOUT_TRIES, WATCH_ARMY,
     WATCH_CHEAP_COST, WATCH_COST, reach_of, unit_reaches,
 };
 use crate::rules::vera_ai::BrainTuning;
+use crate::sim::commander_state::ScoutProgress;
 use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::model::{Profiles, distance_sq, isqrt, toward};
 use crate::sim::vera_commander::route::{self, Dangers, Way};
 use crate::sim::vera_commander::view::{Memory, Own, View};
 use crate::sim::world::Simulation;
+
+/// A recent interception near a public start can justify checking it
+/// before searching every other corner. This is a movement destination,
+/// never a sighting. Ignore isolated scouts, raids near our own base and
+/// ambiguous evidence between two possible starts.
+pub(super) fn likely_start(
+    base: (u16, u16),
+    frame: u32,
+    groups: &[super::EnemyGroup],
+    starts: &[(u16, u16)],
+) -> Option<(u16, u16)> {
+    let mut best = None;
+    let mut runner_up = 0;
+    for &cell in starts {
+        let score = groups
+            .iter()
+            .filter(|group| group.members.len() >= 2)
+            .map(|group| {
+                let age = frame.saturating_sub(group.seen);
+                let d = distance_sq(group.cell, cell);
+                if age >= GROUP_KEEP || d > 24 * 24 || d >= distance_sq(group.cell, base) {
+                    return 0;
+                }
+                // Halve the weight at twelve cells and decay to zero
+                // with the commander's existing group memory.
+                group.value.clamp(0, 8000) * i64::from(GROUP_KEEP - age) * 144
+                    / (i64::from(GROUP_KEEP) * i64::from(144 + d))
+            })
+            .sum::<i64>();
+        if best.is_none_or(|(top, _)| score > top) {
+            runner_up = best.map_or(0, |(top, _)| top);
+            best = Some((score, cell));
+        } else {
+            runner_up = runner_up.max(score);
+        }
+    }
+    best.filter(|&(score, _)| score >= 900 && score * 2 > runner_up * 3)
+        .map(|(_, site)| site)
+}
+
+/// Nearby help is worth a detour. A distant ally's attack should not
+/// pull a scout across the map away from a promising local lead.
+fn search_cost(distance: i32, ally: bool, clue: bool, continuing: bool, claimed: bool) -> i64 {
+    let weight = 100 + 60 * i64::from(ally) + 100 * i64::from(clue) + 35 * i64::from(continuing);
+    (i64::from(distance) + 8) * if claimed { 2000 } else { 1000 } / weight
+}
+
+/// Detect a scout circling a local obstacle despite receiving fresh
+/// waypoints. Reaching the destination or advancing resets the watch.
+fn stalled(
+    progress: &mut ScoutProgress,
+    unit: u64,
+    at: (u16, u16),
+    destination: (u16, u16),
+    frame: u32,
+) -> bool {
+    if progress.unit != Some(unit)
+        || distance_sq(progress.anchor, at) >= 10 * 10
+        || distance_sq(at, destination) <= 5 * 5
+    {
+        progress.unit = Some(unit);
+        progress.anchor = at;
+        progress.since = frame;
+    }
+    if frame.saturating_sub(progress.since) < 900 {
+        return false;
+    }
+    progress.unit = None;
+    progress.stalled = Some((unit, destination, frame.saturating_add(1800)));
+    true
+}
 
 /// The scout's way to `cell` around the fire it knows, if it lives through
 /// it; without `Routes=`, the straight way.
@@ -199,6 +272,25 @@ pub(super) fn scout(
 ) {
     let frame = view.frame;
     let finding = buildings.is_empty() && !unexplored.is_empty();
+    let reroute = tuning.next_gen && tuning.cheap_scout && finding;
+    let progress = &mut state.strategy.scouting;
+    if !reroute {
+        *progress = ScoutProgress::default();
+    } else {
+        if progress.stalled.is_some_and(|(_, _, until)| frame >= until) {
+            progress.stalled = None;
+        }
+        if let Some(unit) = land.iter().find(|u| Some(u.id) == state.scout)
+            && stalled(progress, unit.id, unit.cell, state.scout_cell, frame)
+        {
+            log.push(format!(
+                "scout {} stalled near {:?}, trying a different route",
+                unit.id, unit.cell
+            ));
+            state.scout = None;
+        }
+    }
+    let blocked = progress.stalled;
     let alive = state.scout.is_some_and(|id| {
         land.iter().any(|unit| {
             unit.id == id
@@ -245,6 +337,7 @@ pub(super) fn scout(
             }
             let eligible = |unit: &&Own| {
                 !unit.deployed
+                    && !blocked.is_some_and(|(id, _, _)| unit.id == id)
                     && !state.wave.contains(&unit.id)
                     && !state.relief.contains(&unit.id)
                     && unit.cargo.is_empty()
@@ -295,7 +388,12 @@ pub(super) fn scout(
                         })
                         .max_by_key(|unit| cheap_key(unit))
                 };
-                cheap_fast.or_else(aerial).or_else(|| {
+                let first = if blocked.is_some() {
+                    aerial().or(cheap_fast)
+                } else {
+                    cheap_fast.or_else(aerial)
+                };
+                first.or_else(|| {
                     if state.scout_frame == 0 || frame < 4500 {
                         land.iter()
                             .filter(|unit| eligible(unit) && reaches_unexplored(unit))
@@ -418,13 +516,33 @@ pub(super) fn scout(
             } else {
                 Default::default()
             };
-            let nearest = starts.iter().copied().min_by_key(|&cell| (distance_sq(cell, scout.cell),cell));
+            let nearest = starts
+                .iter()
+                .copied()
+                .min_by_key(|&cell| (distance_sq(cell, scout.cell), cell));
+            let clue = if tuning.next_gen && starts.len() > 1 {
+                likely_start(view.base_center, frame, &state.groups, &starts)
+            } else {
+                None
+            };
             starts.sort_by_key(|&cell| {
+                let distance = distance_sq(cell, scout.cell);
+                if !tuning.next_gen {
+                    return (0, distance, cell);
+                }
                 let join = front.is_some_and(|(_, site)| distance_sq(cell, site) <= 16 * 16);
-                // Keep a route already accepted. Split up at the next
-                // assignment, without turning a scout around mid-trip.
-                let claimed = assigned.contains(&cell) && state.scout_cell != cell;
-                (!join, claimed, distance_sq(cell, scout.cell), cell)
+                let continuing = alive && state.scout_cell == cell;
+                let claimed = !continuing
+                    && (assigned.contains(&cell)
+                        || blocked.is_some_and(|(_, site, _)| site == cell));
+                let cost = search_cost(
+                    isqrt(distance),
+                    join,
+                    clue == Some(cell),
+                    continuing,
+                    claimed,
+                );
+                (cost, distance, cell)
             });
             let chosen = starts.into_iter().find_map(|cell| {
                 Some((cell, scout_way(sim, profiles, dangers, &fire, scout, cell)?))
@@ -511,6 +629,25 @@ pub(super) fn scout(
     let to = way
         .and_then(|way| way.next_from(scout.cell, ROUTE_NEAR))
         .unwrap_or(cell);
+    // The route grid can move an intermediate waypoint by a tile on
+    // every think. Let the pathfinder finish a safe leg instead of
+    // continually resetting it on the same side of an obstacle.
+    if reroute
+        && alive
+        && cell == state.scout_cell
+        && let Some(last) = state.orders.get(&scout.id)
+        && last.kind == super::MOVE
+        && frame.saturating_sub(last.frame) < 300
+        && scout.mission == Some(super::MissionType::Move)
+    {
+        let prior = ((last.target >> 16) as u16, last.target as u16);
+        if distance_sq(prior, to) <= 6 * 6
+            && distance_sq(prior, scout.cell) > ROUTE_NEAR * ROUTE_NEAR
+            && !dangers.is_some_and(|grid| grid.defended(prior))
+        {
+            return;
+        }
+    }
     if tuning.next_gen
         && !view.sight.sees(state.scout_cell)
         && super::keep_heading(state, scout, to, frame)
@@ -520,4 +657,84 @@ pub(super) fn scout(
     }
     state.scout_cell = cell;
     orders.move_to(state, &[scout], to);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod tests {
+    use super::super::EnemyGroup;
+    use super::*;
+
+    #[test]
+    fn next_gen_a_new_waypoint_does_not_hide_a_stalled_scout() {
+        let mut p = ScoutProgress::default();
+        let goal = (285, 196);
+        assert!(!stalled(&mut p, 8820, (116, 171), goal, 2));
+        assert!(!stalled(&mut p, 8820, (137, 173), goal, 1082));
+        assert!(!stalled(&mut p, 8820, (134, 173), (356, 205), 1592));
+        assert!(stalled(&mut p, 8820, (136, 173), goal, 2162));
+        assert_eq!(p.stalled, Some((8820, goal, 3962)));
+        assert!(!stalled(&mut p, 9, (136, 173), goal, 2192));
+        assert!(!stalled(&mut p, 9, (151, 173), goal, 3092));
+        assert!(!stalled(&mut p, 9, (285, 196), goal, 3992));
+    }
+
+    #[test]
+    fn next_gen_prefers_nearby_intelligence_and_limits_allied_detours() {
+        let nearest = search_cost(40, false, false, false, false);
+        assert!(search_cost(54, true, false, false, false) < nearest);
+        assert!(search_cost(155, true, false, false, false) > nearest);
+        assert!(search_cost(50, false, true, false, false) < nearest);
+        assert!(search_cost(40, false, false, false, true) > nearest);
+        assert!(search_cost(45, false, false, true, false) < nearest);
+    }
+
+    #[test]
+    fn next_gen_weighs_only_recent_unambiguous_groups_away_from_home() {
+        let patrol = EnemyGroup {
+            members: (1..=9).collect(),
+            cell: (169, 62),
+            value: 3274,
+            seen: 8102,
+            ..Default::default()
+        };
+        assert_eq!(
+            likely_start(
+                (126, 21),
+                8102,
+                &[patrol],
+                &[(23, 126), (77, 179), (180, 77)]
+            ),
+            Some((180, 77))
+        );
+        let base = (77, 179);
+        let mut frame = 903;
+        let starts = [
+            (23, 126),
+            (126, 21),
+            (79, 76),
+            (130, 73),
+            (129, 128),
+            (71, 132),
+        ];
+        let mut group = EnemyGroup {
+            members: (1..=8).collect(),
+            cell: (66, 142),
+            value: 2997,
+            seen: 903,
+            ..Default::default()
+        };
+        assert_eq!(
+            likely_start(base, frame, &[group.clone()], &starts),
+            Some((71, 132))
+        );
+        assert_eq!(
+            likely_start(base, frame, &[group.clone()], &[(61, 132), (71, 132)]),
+            None
+        );
+        frame += 901;
+        assert_eq!(likely_start(base, frame, &[group.clone()], &starts), None);
+        group.seen = frame;
+        group.members.truncate(1);
+        assert_eq!(likely_start(base, frame, &[group], &starts), None);
+    }
 }

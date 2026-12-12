@@ -6,11 +6,19 @@ use crate::sim::commander_state::Plan;
 
 const ASSEMBLE: u32 = 120;
 
-fn fighters<'a>(view: &'a View, profiles: &Profiles, mining: bool) -> Vec<&'a Own> {
+fn fighters<'a>(
+    sim: &Simulation,
+    view: &'a View,
+    profiles: &Profiles,
+    mining: bool,
+) -> Vec<&'a Own> {
     view.own
         .iter()
         .filter(|unit| {
             !unit.in_team
+                // A worker attached to its miner cannot receive player orders.
+                // Check the link each think so a freed worker can still join.
+                && !sim.entities().get(unit.id).is_some_and(|e| e.seldom.slave.owner().is_some())
                 && (unit.kind.fights()
                     || (!mining
                         && unit.kind == Kind::Harvester
@@ -84,7 +92,7 @@ pub(in super::super) fn run(
     let mut plan = liquidation::final_plan(sim, rules, view, memory, profiles, tuning, state);
     let mining = strategy::income_active(view, sim, rules, profiles, &state.strategy)
         && (0..4).any(|slot| !plan.choices_for_slot(slot).is_empty());
-    let troops = fighters(view, profiles, mining);
+    let troops = fighters(sim, view, profiles, mining);
     let mustering = state.mode == Mode::Gather;
     let assembling = mustering && frame.saturating_sub(state.strategy.since) < ASSEMBLE;
     // A mobile MCV has no direct sell order. Deploy solely to sell it,

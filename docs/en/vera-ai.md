@@ -378,6 +378,16 @@ defending, raiding, counterattacking and breaking through fortifications.
 Extra units and credits matter most when the army or treasury is small.
 The current plan wins close decisions. It normally stays in place for at
 least 600 frames, though a serious threat at home can interrupt it.
+A brief gap in sight during a raid does not immediately trigger a
+counterattack.
+
+If scouts repeatedly miss the base, the commander can investigate a public
+starting position near a group it recently saw. It needs one clear lead,
+a rested force that can reach the site and a safe departure. The lead
+only directs movement. The army must still find its own targets.
+Scouts weigh nearby sightings and travel distance against allied requests.
+If a scout keeps getting new waypoints without leaving the same small area,
+another unit can take over and check a different route.
 
 On land the commander favors a mobile core. Scouting can reveal a need for
 air cover or a chance for a flying wing. A stalled attack can raise the
@@ -405,6 +415,9 @@ still takes priority, and searches respect the regrouping period.
 After losing buildings, the commander weighs the forces it can still field
 against the threat it sees. Its assessment includes nearby allied support,
 cash, recent income, construction capacity and replacements in production.
+When several buildings fall in quick succession, the commander expects
+less time to finish production. It distinguishes units that threaten
+buildings from those that can only threaten the defending army.
 The collapse must persist across several decisions. A funded replacement
 yard or factory in the queue gives the commander time to recover.
 
@@ -415,7 +428,8 @@ into credits as the queues need money. It weighs each refund against power,
 production requirements and the site's usefulness in the fight. Working
 income sources and factories keep paying for fighters. It checks again
 after each sale and sells exhausted factories last. New units, passengers
-and crews released by sales join the attack.
+and crews released by sales join the attack. Workers still bound to a
+miner cannot take orders. The commander checks again if they are freed.
 
 In Short Game the commander protects the last structure that keeps it in
 the match while there are fighters or a funded queue. Otherwise the sale
@@ -536,8 +550,10 @@ destinations still six or more cells away, the same objective and no
 recent major raid. Ten reversals came from one rally order on launch.
 The follow-up in `ac06bafdb6` separated those orders, checked local danger
 before launch, delayed empty last stands and revised water operations.
-The measurements above predate those changes. The follow-up has focused
-test coverage only.
+Further changes addressed stalled scouts, searches with more than one
+possible enemy start, and last stands during rapid building losses.
+The measurements above predate all these changes. The follow-ups have
+focused test coverage only.
 
 ### Earlier commander comparisons
 

@@ -237,6 +237,16 @@ pub enum Approach {
     LastStand,
 }
 
+/// A scout's progress is independent of the waypoints it is given. A new
+/// route alone is no evidence that the unit managed to move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ScoutProgress {
+    pub unit: Option<u64>,
+    pub anchor: (u16, u16),
+    pub since: u32,
+    pub stalled: Option<(u64, (u16, u16), u32)>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Strategy {
     pub approach: Approach,
@@ -249,6 +259,14 @@ pub struct Strategy {
     pub expecting_refund: bool,
     pub losses: u32,
     pub last_loss: u32,
+    /// Recent destruction at the time of the last recorded loss,
+    /// in hundredths of a building.
+    #[serde(default)]
+    pub loss_pressure: u32,
+    #[serde(default)]
+    pub last_alarm: u32,
+    #[serde(default)]
+    pub scouting: ScoutProgress,
     /// A temporarily blocked factory deserves a chance to finish.
     pub idle_since: Option<u32>,
     pub output: u32,
@@ -266,6 +284,9 @@ impl std::hash::Hash for Strategy {
             self.expecting_refund.hash(state);
             self.losses.hash(state);
             self.last_loss.hash(state);
+            self.loss_pressure.hash(state);
+            self.last_alarm.hash(state);
+            self.scouting.hash(state);
             self.idle_since.hash(state);
             self.output.hash(state);
         }

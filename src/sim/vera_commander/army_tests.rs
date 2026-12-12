@@ -5018,7 +5018,7 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
 fn next_gen_search_respects_alarms_and_regrouping() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=300\nCost=1000\nSpeed=6\nPrimary=TestGun\n\
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=300\nCost=1000\nSpeed=6\nMovementZone=Normal\nPrimary=TestGun\n\
          [TestGun]\nDamage=40\nROF=35\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
          [SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     )).unwrap();
@@ -5047,6 +5047,7 @@ fn next_gen_search_respects_alarms_and_regrouping() {
     let run = |view: &View, raided, since, retreat_frame| {
         let mut state = ArmyState {
             rally: (10, 10),
+            groups: groups::track(view, &profiles, &[]),
             mode_frame: since,
             retreat_frame,
             ..Default::default()
@@ -5076,6 +5077,8 @@ fn next_gen_search_respects_alarms_and_regrouping() {
         );
         if state.mode == Mode::Advance {
             assert!(state.step.0 > 21);
+            assert_eq!(state.target_cell, (40, 10));
+            assert_eq!(state.target, None);
             assert_eq!(
                 orders.groups.iter().map(Vec::len).sum::<usize>(),
                 units.len()
@@ -5109,6 +5112,27 @@ fn next_gen_search_respects_alarms_and_regrouping() {
         })
         .collect();
     assert_eq!(run(&view, false, 0, 0), Mode::Gather);
+    // More than one unchecked start remains. A pair of enemies at
+    // the farther one warrants a sweep, without granting a target id.
+    view.starts.push((11, 17));
+    view.seen.clear();
+    assert_eq!(run(&view, false, 0, 0), Mode::Gather);
+    for id in 80..82 {
+        view.seen.push(Seen {
+            id,
+            owner: sim.interner().get("Americans").unwrap(),
+            type_id: units[0].type_id,
+            kind: Kind::Vehicle,
+            cell: (39, 10),
+            hp: 300,
+            on_bridge: false,
+            cargo: vec![],
+            invulnerable: false,
+        });
+    }
+    assert_eq!(run(&view, false, 0, 0), Mode::Advance);
+    assert_eq!(run(&view, true, 0, 0), Mode::Gather);
+    assert_eq!(run(&view, false, 0, 6400), Mode::Gather);
 }
 
 #[test]
@@ -5310,6 +5334,31 @@ fn next_gen_new_crews_join_a_committed_wave_without_retreating() {
             }
         }
     }
+    // A worker still attached to its miner is outside the player's
+    // command set. The same unit becomes eligible when the link clears.
+    let id = sim
+        .spawn_object("CREW", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    view.own = vec![crew(id)];
+    for (frame, master) in [(3420, Some(99)), (3450, None)] {
+        *sim.entity_mut_for_test(id).unwrap().seldom.slave =
+            crate::sim::slave_manager::SlaveLink::for_test(master, Vec::new());
+        view.frame = frame;
+        let mut orders = Orders::new(view.owner, u64::from(frame), frame);
+        last_stand::run(
+            &sim,
+            &rules,
+            &view,
+            &Memory::default(),
+            &profiles,
+            &BrainTuning::default(),
+            &mut state,
+            &mut orders,
+            &mut Vec::new(),
+        );
+        assert_eq!(state.wave.contains(&id), master.is_none());
+        assert_eq!(orders.groups.is_empty(), master.is_some());
+    }
 }
 
 #[test]
@@ -5331,6 +5380,10 @@ fn next_gen_resumes_a_committed_push_and_reads_pre_strategy_state() {
     };
     state.mode = Mode::Advance;
     state.wave = vec![2, 4, 17];
+    state.strategy.scouting.unit = Some(3);
+    state.strategy.scouting.stalled = Some((11, (30, 25), 3140));
+    state.strategy.loss_pressure = 450;
+    state.strategy.last_alarm = 3000;
     let json = serde_json::to_string(&state).unwrap();
     assert_eq!(serde_json::from_str::<ArmyState>(&json).unwrap(), state);
 }

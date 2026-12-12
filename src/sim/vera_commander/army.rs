@@ -2954,6 +2954,11 @@ fn gather(
     let rested =
         state.retreat_frame == 0 || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
     let main_force = force_of(main, profiles);
+    let lead = if tuning.next_gen && buildings.is_empty() && unexplored.len() > 1 {
+        scouting::likely_start(view.base_center, frame, &state.groups, unexplored)
+    } else {
+        None
+    };
     if let Some(target) = target {
         // The guard stays home; the rest goes.
         let group = assault(sim, bands, fliers, target.cell);
@@ -3237,7 +3242,7 @@ fn gather(
     } else if !tuning.turtle
         && buildings.is_empty()
         && main_force.value >= i64::from(tuning.min_attack_value)
-        && unexplored.len() <= 1
+        && (unexplored.len() <= 1 || lead.is_some())
         && (!tuning.next_gen
             || (rested
                 && !raided
@@ -3245,52 +3250,65 @@ fn gather(
                 && frame >= 4500
                 && main_force.value >= enemy_units.value))
     {
-        // No building known: the army looks for the enemy itself, where its
-        // land units reach the enemy; transports look over the water. While
-        // more than one start place is left to look at, the scout looks and
-        // the army stays to guard the base.
-        let search = if state.land_reach == Some(false) {
+        // A lead is a reason to investigate with a real column. Leave
+        // the guard and units that cannot follow at their own posts.
+        let mut guard = Vec::new();
+        let column = lead.map(|site| {
+            let mut reaching = assault(sim, bands, fliers, site);
+            guard = keep_guard(view, profiles, tuning, state, &reaching);
+            reaching.retain(|unit| !guard.contains(&unit.id));
+            reaching
+        });
+        let searchers = column.as_deref().unwrap_or(main);
+        let center = centroid(searchers).unwrap_or(state.rally);
+        let ready = if lead.is_some() {
+            force_of(searchers, profiles)
+        } else {
+            main_force
+        };
+        let search = if let Some(site) = lead {
+            (state.strategy.approach != Approach::Defend
+                && ready.value >= i64::from(tuning.min_attack_value)
+                && ready.value >= enemy_units.value
+                && searchers
+                    .iter()
+                    .filter(|u| u.kind != Kind::Infantry)
+                    .count()
+                    >= 3)
+                .then_some(site)
+        } else if state.land_reach == Some(false) {
             None
         } else {
-            search_cell(
-                sim,
-                view,
-                memory,
-                profiles,
-                main,
-                centroid(main).unwrap_or(state.rally),
-            )
+            search_cell(sim, view, memory, profiles, searchers, center)
         };
         match search {
             Some(cell)
                 if tuning.next_gen
-                    && local_fight(
-                        view,
-                        profiles,
-                        tuning,
-                        &main_force,
-                        centroid(main).unwrap_or(state.rally),
-                        cell,
-                    )
-                    .withdraw => {}
+                    && local_fight(view, profiles, tuning, &ready, center, cell).withdraw => {}
             Some(cell) => {
                 log.push(format!(
-                    "army {} sweeps for the enemy towards {:?}",
-                    main_force.value, cell
+                    "army {} sweeps for the enemy towards {:?}{}",
+                    ready.value,
+                    cell,
+                    if lead.is_some() {
+                        " after nearby sightings"
+                    } else {
+                        ""
+                    }
                 ));
                 state.target = None;
                 state.target_cell = cell;
                 state.via = None;
                 state.route.clear();
-                state.step = toward(
-                    centroid(main).unwrap_or(state.rally),
-                    cell,
-                    tuning.step_cells,
-                );
+                state.step = toward(center, cell, tuning.step_cells);
                 state.step_frame = frame;
-                launch(state, memory, main, frame);
+                launch(state, memory, searchers, frame);
+                if lead.is_some() {
+                    state.guard = guard;
+                }
             }
-            None => explore_again(state, frame),
+            None if lead.is_none() => explore_again(state, frame),
+            None => {}
         }
     } else if !buildings.is_empty()
         && frame.saturating_sub(state.mode_frame) % 1800 < 30
@@ -3760,7 +3778,15 @@ fn advance(
             }
         }
     }
-    if state.target.is_none() {
+    let checking_start = tuning.next_gen
+        && state.target.is_none()
+        && view
+            .starts
+            .iter()
+            .skip(1)
+            .any(|&cell| cell == state.target_cell)
+        && !memory.start_seen(state.target_cell);
+    if state.target.is_none() && !checking_start {
         // Nothing known: look for the enemy.
         match search_cell(
             sim,

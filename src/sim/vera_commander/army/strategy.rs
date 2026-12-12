@@ -7,6 +7,23 @@ use crate::sim::commander_state::Strategy;
 
 const REASSESS: u32 = 600;
 const CONFIRM_LOSS: u32 = 180;
+const CLEAR_ALARM: u32 = 150;
+
+/// A base losing several structures in quick succession has less time
+/// to turn cash into reinforcements. Space the losses out and their
+/// influence decays, independent of how often the commander thinks.
+fn loss_pressure(plan: &mut Strategy, frame: u32, losses: u32) -> u32 {
+    let elapsed = frame.saturating_sub(plan.last_loss);
+    let remaining = plan.loss_pressure.min(1000) * 450u32.saturating_sub(elapsed) / 450;
+    if plan.losses == losses {
+        return remaining;
+    }
+    let lost = losses.saturating_sub(plan.losses).min(10);
+    plan.loss_pressure = (remaining + lost * 100).min(1000);
+    plan.losses = losses;
+    plan.last_loss = frame;
+    plan.loss_pressure
+}
 
 /// A bounded score. Another 1000 credits matters far more to the last
 /// squad than to a commander with two armies and an intact base.
@@ -19,6 +36,7 @@ fn share(value: i64, opposition: i64) -> i64 {
 struct Recovery {
     losses: u32,
     recent_loss: bool,
+    pressure: u32,
     money: i64,
     yards: i64,
     factories: i64,
@@ -38,11 +56,16 @@ impl Recovery {
         // Extra queues have diminishing returns, particularly without cash.
         let capacity = share(self.producers, 2) * 40;
         let ready = capacity.min(self.money + i64::from(self.income) * 1200);
-        let resistance = force + ready + 900 * i64::from(can_build && funded);
+        let potential = ready + 900 * i64::from(can_build && funded);
+        let resistance = force + potential * 200 / (200 + i64::from(self.pressure));
         let pressure = share(danger, resistance + 900);
         // Even a well funded base can be overrun, but losing a single
         // outpost or spotting an army far away cannot end a viable game.
-        if self.recent_loss && self.losses >= 3 && danger >= 5000 && pressure >= 78 {
+        if self.recent_loss
+            && self.losses >= 3
+            && ((danger >= 5000 && pressure >= 78)
+                || (self.pressure >= 250 && danger >= 3000 && pressure >= 70))
+        {
             return true;
         }
         let viable =
@@ -59,6 +82,8 @@ struct Outlook {
     force: i64,
     defenders: i64,
     danger: i64,
+    /// The part of the local threat that can actually destroy buildings.
+    siege: i64,
     enemy: i64,
     fortifications: i64,
     recovery: Recovery,
@@ -74,7 +99,7 @@ impl Outlook {
             return;
         }
         let strength = self.force + self.defenders;
-        let collapse = frame >= 1800 && self.recovery.exhausted(strength, self.danger, self.enemy);
+        let collapse = frame >= 1800 && self.recovery.exhausted(strength, self.siege, self.enemy);
         if !collapse {
             plan.collapse_since = None;
         } else if frame.saturating_sub(*plan.collapse_since.get_or_insert(frame)) >= CONFIRM_LOSS {
@@ -83,7 +108,11 @@ impl Outlook {
             return;
         }
         let urgent = self.danger >= 1500 && self.danger * 3 >= strength;
-        if !urgent && frame.saturating_sub(plan.since) < REASSESS {
+        if urgent {
+            plan.last_alarm = frame;
+        } else if frame.saturating_sub(plan.since) < REASSESS
+            || (plan.approach == Defend && frame.saturating_sub(plan.last_alarm) < CLEAR_ALARM)
+        {
             return;
         }
         // Competing opportunities. Keep a small advantage for the current
@@ -170,10 +199,7 @@ pub(in super::super) fn assess(
     }
     plan.expecting_refund = selling;
     plan.receipts = receipts;
-    if plan.losses != house.stats().buildings_lost() {
-        plan.losses = house.stats().buildings_lost();
-        plan.last_loss = view.frame;
-    }
+    let pressure = loss_pressure(plan, view.frame, house.stats().buildings_lost());
     if plan.approach == Approach::LastStand {
         return;
     }
@@ -188,6 +214,7 @@ pub(in super::super) fn assess(
     };
     let recovery = &mut outlook.recovery;
     recovery.losses = plan.losses;
+    recovery.pressure = pressure;
     recovery.recent_loss = view.frame.saturating_sub(plan.last_loss) < 1200;
     recovery.money = money;
     recovery.income = income_active(view, sim, rules, profiles, plan);
@@ -240,7 +267,13 @@ pub(in super::super) fn assess(
     }
     for enemy in &view.seen {
         if enemy.kind.fights() && near_base(view, enemy.cell) {
-            outlook.danger += strength(enemy.type_id, enemy.hp);
+            let value = strength(enemy.type_id, enemy.hp);
+            outlook.danger += value;
+            if profiles.get(enemy.type_id).is_some_and(|p| {
+                (p.hits_land && p.rate_vs_buildings() > 0) || p.c4 || p.drains_buildings
+            }) {
+                outlook.siege += value;
+            }
         }
     }
     for contact in memory.objects.values() {
@@ -298,8 +331,9 @@ mod tests {
         };
         situation.update(&mut plan, 3500);
         assert_eq!(plan.approach, Approach::Defend);
+        situation.update(&mut plan, 4000);
         situation.danger = 0;
-        situation.update(&mut plan, 3530);
+        situation.update(&mut plan, 4100);
         assert_eq!(plan.approach, Approach::Defend);
         situation.update(&mut plan, 4200);
         assert_eq!(plan.approach, Approach::Counter);
@@ -321,6 +355,7 @@ mod tests {
         let mut plan = Strategy::default();
         let mut outlook = Outlook {
             danger: 9000,
+            siege: 9000,
             force: 1200,
             ..Default::default()
         };
@@ -338,6 +373,47 @@ mod tests {
         assert_eq!(plan.approach, Approach::LastStand);
         Outlook::default().update(&mut plan, 9000);
         assert_eq!(plan.approach, Approach::LastStand);
+    }
+
+    #[test]
+    fn next_gen_counts_recent_destruction_when_estimating_factory_output() {
+        let mut plan = Strategy::default();
+        for n in 1..=6 {
+            loss_pressure(&mut plan, 3000 + n * 30, n);
+        }
+        let mut situation = Outlook {
+            force: 250,
+            danger: 7000,
+            siege: 7000,
+            recovery: Recovery {
+                losses: 6,
+                recent_loss: true,
+                income: true,
+                yards: 1,
+                producers: 2,
+                money: 800,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // At the normal delivery rate a funded base can replace the force.
+        assert!(!situation.recovery.exhausted(250, 7000, 7000));
+        for frame in [3180, 3270, 3360] {
+            situation.recovery.pressure = loss_pressure(&mut plan, frame, 6);
+            situation.update(&mut plan, frame);
+            if frame < 3360 {
+                assert_ne!(plan.approach, Approach::LastStand);
+            }
+        }
+        assert_eq!(plan.approach, Approach::LastStand);
+        assert_eq!(loss_pressure(&mut plan, 4000, 6), 0);
+        let mut recovered = Strategy::default();
+        situation.siege = 0;
+        for frame in [4200, 4500] {
+            situation.update(&mut recovered, frame);
+        }
+        assert_eq!(recovered.approach, Approach::Defend);
+        assert_eq!(recovered.collapse_since, None);
     }
 
     #[test]
