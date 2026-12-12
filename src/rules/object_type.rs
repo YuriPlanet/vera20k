@@ -945,6 +945,24 @@ pub struct ObjectType {
     pub ai_build_this: bool,
     /// Whether this type may appear in multiplayer starting-unit generation.
     pub allowed_to_start_in_multiplayer: bool,
+    /// Phobos `UnitTypeExt::Sinkable` (`Sinkable=`, `Nullable<bool>`): whether
+    /// this vehicle sinks instead of exploding when it dies. Unset defers to
+    /// `[General] Sinkable`, then to the original gate:
+    /// `Weight >= ShipSinkingWeight`, `Naval=`, not `Underwater=` and not
+    /// `Organic=`. The hook at `0x737DE2` still applies the water-cell and
+    /// not-warping checks after this answer. Only vehicles read the key.
+    pub(crate) sinkable: Option<bool>,
+    /// Phobos `UnitTypeExt::SinkSpeed` (`SinkSpeed=`, `Nullable<int>`): leptons
+    /// per frame this vehicle falls while sinking. Unset defers to
+    /// `[General] SinkSpeed`, whose default is 5. Only vehicles read the key;
+    /// aircraft keep the stock 5.
+    pub(crate) sink_speed: Option<i32>,
+    /// Phobos `UnitTypeExt::Sinkable_SquidGrab` (`Sinkable.SquidGrab=`,
+    /// `Nullable<bool>`): whether a Giant Squid cull sinks this vehicle
+    /// directly. Unset defers to `[General] Sinkable.SquidGrab`, whose default
+    /// is true. `false` makes the cull deal `Strength` as `C4Warhead=` fatal
+    /// damage instead, so the ordinary death path decides whether it sinks.
+    pub(crate) sinkable_squid_grab: Option<bool>,
     /// `Prerequisite=` (`TechnoTypeClass+0x638`, items `+0x63C`, count
     /// `+0x648`), parsed in each rules pass that reads it
     /// (`crate::rules::prerequisite`).
@@ -1505,6 +1523,21 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt::ApproachTarget_StopWhenInRange`;
     /// `None` inherits `[General] ApproachTarget.StopWhenInRange=`.
     pub approach_target_stop_when_in_range: Option<bool>,
+    /// Phobos `TechnoTypeExt::KeepTargetOnMove` (`KeepTargetOnMove=`):
+    /// a Unit's ordinary Move order keeps its current attack target, and a
+    /// per-unit flag (`GameEntity::keep_target_on_move`) then re-asks the
+    /// range each `UnitClass::AI`. Default false.
+    pub keep_target_on_move: bool,
+    /// `KeepTargetOnMove.Weapon=`, the GetWeapon slot the per-tick range
+    /// check measures with. `-1` (default) selects against the target.
+    pub keep_target_on_move_weapon: i32,
+    /// `KeepTargetOnMove.NoMorePursuit=`, default true: true gives the target
+    /// up when it leaves range while the Unit stops; false queues Attack on
+    /// Guard instead of dropping it.
+    pub keep_target_on_move_no_more_pursuit: bool,
+    /// `KeepTargetOnMove.ExtraDistance=` in leptons, added to the measured
+    /// weapon's range; negative values subtract. Default 0.
+    pub keep_target_on_move_extra_distance: i32,
     /// TechnoType+D34 (constructor711530, ReadINI7144C9): permit Approach
     /// to discard a retained destination too far from the current target.
     pub can_recalc_approach_target: bool,
@@ -1748,6 +1781,26 @@ pub struct ObjectType {
     /// UnloadingClass. Empty/missing retains the prior pointer. AnimType
     /// FindOrAllocate428B80 owns registration, before the InitialAmmo read.
     pub deploying_anim: Option<String>,
+    /// Phobos `[VehicleType] DeployingAnims=`: directional deployment
+    /// animations in place of the single `DeployingAnim=`. A present key
+    /// replaces the whole list.
+    pub deploying_anims: Vec<String>,
+    /// Phobos `[VehicleType] DeployingAnim.KeepUnitVisible=`; default no.
+    pub deploying_anim_keep_unit_visible: bool,
+    /// Phobos `[VehicleType] DeployingAnim.ReverseForUndeploy=`; default yes.
+    pub deploying_anim_reverse_for_undeploy: bool,
+    /// Phobos `[VehicleType] DeployingAnim.UseUnitDrawer=`; default yes.
+    pub deploying_anim_use_unit_drawer: bool,
+    /// Phobos `[VehicleType] DeployingAnim.AllowAnyDirection=`: the deploying
+    /// animation imposes no facing restriction on ground units.
+    pub deploying_anim_allow_any_direction: bool,
+    /// Phobos `[VehicleType] DeployDir=` (`0..7`, or `-1` to disable the
+    /// restriction). `None` keeps the per-type default rule.
+    pub deploy_dir: Option<i32>,
+    /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
+    pub is_simple_deployer_consider_pathfinding: bool,
+    /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: bit `1 << LandType`.
+    pub is_simple_deployer_disallowed_land_types: Option<u16>,
     /// Shared TechnoType+684 count limit; -1 is unlimited. Aircraft use
     /// their release/dock owners; Unit Reload and Building refill read it live.
     pub ammo: i32,

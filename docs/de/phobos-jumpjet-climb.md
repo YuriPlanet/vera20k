@@ -37,7 +37,7 @@ JumpjetClimbIgnoreBuilding=        ; Boolean, Vorgabe aus [General]
 JumpjetRotateOnCrash=true          ; beim Absturz rotieren
 JumpjetAllowLayerDeviation=        ; Boolean, Vorgabe aus [JumpjetControls]
 CrashROT=-1                        ; Absturz-Drehrate, -1 behält 0x2D00
-NoTurret.TrackTarget=              ; Boolean, Vorgabe aus [General]
+NoTurret.TrackTarget=              ; Boolean, ein Fahrzeugtyp erbt [General]
 
 [JumpjetControls]                  ; rulesmd.ini, nur mit Phobos
 TurnRate=4                         ; Vorgabe für JumpjetTurnRate

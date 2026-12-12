@@ -481,6 +481,7 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             .chain(&object.destroy_anims)
             .chain(&object.debris_anims)
             .chain(&object.deploying_anim)
+            .chain(&object.deploying_anims)
             .chain(&object.dead_bodies)
         {
             insert(name);

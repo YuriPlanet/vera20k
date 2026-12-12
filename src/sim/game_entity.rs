@@ -272,6 +272,14 @@ pub struct GameEntity {
     /// The object's target (`TechnoClass+0x2B4`), a [`TarCom`] that the class
     /// target setter (`mission::concrete_effects`) writes.
     pub attack_target: TarCom,
+    /// Phobos `UnitExt::KeepTargetOnMoveEntry`: this Unit's ordinary Move
+    /// order kept its TarCom, and `UnitClass::AI` re-asks the range each turn
+    /// until the target leaves it or the type switches the feature off. A
+    /// later Unit MegaMission (AreaGuard excepted) clears it unless that
+    /// order keeps the target again.
+    /// Constructor false; absent from older saves, whose Units never kept one.
+    #[serde(default)]
+    pub(crate) keep_target_on_move: bool,
     /// The turret heading, `TechnoClass+0x3A0` (SecondaryFacing), a
     /// [`FacingClass`] that moves only through its own methods. VERA keeps
     /// one for a `Turret=yes` unit and every aircraft: construction installs
@@ -2673,6 +2681,7 @@ impl GameEntity {
             flight_attitude: Default::default(),
             lift: Default::default(),
             attack_target: TarCom::default(),
+            keep_target_on_move: false,
             barrel_facing: None,
             gattling: Default::default(),
             voxel_recoil: None,

@@ -24,7 +24,9 @@
 //! considered-as list (a TechnoType's `TeamMember.ConsideredAs`), the fly
 //! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
-//! image swap (`[General] ArtImageSwap`), the airstrike flare colours
+//! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
+//! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
+//! airstrike flare colours
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
@@ -74,7 +76,11 @@
 //! overrides), the ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
-//! simple-deploy ammo change (a VehicleType's `Ammo.AddOnDeploy`), the
+//! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,
+//! `KeepTargetOnMove.Weapon`, `KeepTargetOnMove.NoMorePursuit` and
+//! `KeepTargetOnMove.ExtraDistance`), the simple-deploy ammo change (a
+//! VehicleType's `Ammo.AddOnDeploy`), the weapon recoil suppression (a
+//! WeaponType's `TurretRecoil.Suppress`), the
 //! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
@@ -84,7 +90,9 @@
 //! CrushSlowdownMultiplier`/`SkipCrushSlowdown` and a VehicleType's
 //! `TiltsWhenCrushes.Vehicles`/`TiltsWhenCrushes.Overlays`,
 //! `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`,
-//! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), and the power plant
+//! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
+//! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
+//! `WeaponGroupAsN`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and

@@ -8,7 +8,8 @@ use crate::sim::command_queue::{FrameChecksumState, FrameInfo};
 use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::{
-    FrameEffects, NetworkCommandBoundary, NetworkCommandError, SimFrameOutput, Simulation, TickLane,
+    FrameEffects, NetworkCommandBoundary, NetworkCommandError, NetworkCommandQueues,
+    SimFrameOutput, Simulation, TickLane,
 };
 use std::cell::{Cell, RefCell};
 use std::net::{Ipv4Addr, UdpSocket};
