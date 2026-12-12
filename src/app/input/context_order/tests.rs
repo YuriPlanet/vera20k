@@ -731,7 +731,8 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
 }
 
 #[test]
-fn move_together_only_groups_eligible_moves_and_keeps_each_drawn_point() {
+fn move_together_preserves_mixed_clicks_and_keeps_each_drawn_point() {
+    use crate::app::input::state::MatchInputState;
     use crate::sim::command::{
         Command, CommandEnvelope, CommandRecord, MegaMissionOrder, MegaMissionRecord,
         MegaMissionTarget, MoveTogetherRecord,
@@ -765,18 +766,42 @@ fn move_together_only_groups_eligible_moves_and_keeps_each_drawn_point() {
         CommandEnvelope::synchronized(record, 82)
     });
     let original = encoded.clone();
-    assert!(!orders::coordinate_moves(&mut encoded, &feedback, |id| id == 18));
+    let mut input = MatchInputState::new(Default::default());
+    assert!(!orders::coordinate_moves(
+        &mut input,
+        &mut encoded,
+        &feedback,
+        |id| id == 18
+    ));
     assert_eq!(encoded, original);
-    assert!(orders::coordinate_moves(&mut encoded, &feedback, |id| id != 11));
-    assert_eq!(encoded[0], original[0]);
-    for (order, (id, x)) in encoded.iter().zip(targets).skip(1) {
+    assert!(orders::coordinate_moves(
+        &mut input,
+        &mut encoded,
+        &feedback,
+        |id| id != 18
+    ));
+    let decode = |order: &CommandEnvelope| {
         let Command::SynchronizedRecord { record } = &order.payload else {
             panic!("expected a synchronized move");
         };
-        let move_order = MoveTogetherRecord::decode(record).unwrap();
+        MoveTogetherRecord::decode(record).unwrap()
+    };
+    let group = decode(&encoded[0]).group;
+    for (order, (id, x)) in encoded.iter().zip(targets) {
+        let move_order = decode(order);
         assert_eq!(move_order.actor, id as u32);
-        assert_eq!(move_order.group, 18);
+        assert_eq!(move_order.group, group);
         assert_eq!(move_order.destination, (x, 9));
         assert_eq!(order.execute_tick, 82);
     }
+    // Same first member and execution tick, but a second click.
+    let mut second = original;
+    assert!(orders::coordinate_moves(
+        &mut input,
+        &mut second[..2],
+        &feedback[..2],
+        |_| true
+    ));
+    assert_ne!(decode(&second[0]).group, group);
+    assert_eq!(decode(&second[0]).group, decode(&second[1]).group);
 }

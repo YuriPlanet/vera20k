@@ -296,6 +296,7 @@ pub struct MatchInputState {
     /// VERA formation line: its held key and the line being drawn.
     formation_line: super::formation_line::FormationLineState,
     move_together_key: Option<KeyCode>,
+    move_together_serial: u32,
     /// VERA formation lock: which units keep their places in a move.
     formation_locks: super::formation_lock::FormationLocks,
     planning: crate::app::input::planning_mode::PlanningInputState,
@@ -538,6 +539,13 @@ impl MatchInputState {
         if self.move_together_key == Some(key) {
             self.move_together_key = None;
         }
+    }
+
+    /// Separate clicks from one sender even if they share a frame and a lead unit.
+    /// The order carries this number to every peer.
+    pub fn next_move_group(&mut self) -> u32 {
+        self.move_together_serial = self.move_together_serial.wrapping_add(1);
+        self.move_together_serial
     }
 
     pub fn move_together_held(&self) -> bool {
@@ -1372,6 +1380,7 @@ impl MatchInputState {
             type_select: crate::app::types::TypeSelectInputState::default(),
             formation_line: super::formation_line::FormationLineState::default(),
             move_together_key: None,
+            move_together_serial: 0,
             formation_locks: super::formation_lock::FormationLocks::default(),
             planning: Default::default(),
             ferry: Default::default(),

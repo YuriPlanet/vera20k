@@ -19,6 +19,10 @@ mod formation_flow;
 
 const MAX_CANDIDATE_PROBES: usize = 6;
 
+fn spread_reach(source_cells: usize) -> i32 {
+    source_cells.isqrt().max(MAX_CANDIDATE_PROBES) as i32
+}
+
 /// One resolved FootClass member in its original staged-command order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupDestinationMember {
@@ -225,7 +229,7 @@ pub fn distribute_with_overflow(
     // Probe each driver's translated cell first. Only the remaining
     // conflicts need to try neighbouring cells.
     if !overflow.is_empty() {
-        let reach = source_members.len().isqrt().max(MAX_CANDIDATE_PROBES) as i32;
+        let reach = spread_reach(source_members.len());
         let mut try_place = |index: usize, dx: i32, dy: i32| {
             let member = &members[index];
             let axis = |clicked: i16, from: i16, anchor: i16, step: i32| {
@@ -490,6 +494,31 @@ mod tests {
         // No continuous exit left. Keep the ordinary assignments.
         let original = distribute_group_destinations((40, 20), &group, |_, _| CLEAR);
         assert_eq!(order(1), original);
+    }
+
+    #[test]
+    fn a_corner_keeps_scattered_units_close_to_the_click() {
+        let group = [20, 40, 60]
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| member(i, i as u64, (x, 60)))
+            .collect::<Vec<_>>();
+        let target = (70, 30);
+        let routes = distribute_with_overflow(
+            target,
+            &group,
+            |_| true,
+            |_, (x, y)| CandidateFacts {
+                same_zone: x >= 66 || y >= 56,
+                ..CLEAR
+            },
+        );
+        let usual = distribute_group_destinations(target, &group, |_, _| CLEAR);
+        assert_eq!(routes, usual);
+        assert!(routes.iter().all(|slot| {
+            let (x, y) = slot.destination;
+            x.abs_diff(target.0) <= 1 && y.abs_diff(target.1) <= 1
+        }));
     }
 
     #[test]

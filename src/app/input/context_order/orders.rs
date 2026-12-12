@@ -607,22 +607,24 @@ fn emit_entity_order_voice(
 /// Keep the actor and destination selected by each ordinary receiver.
 /// A group number identifies the click. No vehicle has to stay in front.
 pub(super) fn coordinate_moves(
+    input: &mut MatchInputState,
     orders: &mut [CommandEnvelope],
     feedback: &[CommandEnvelope],
     eligible: impl Fn(u64) -> bool,
 ) -> bool {
     use crate::sim::command::MoveTogetherRecord;
-    let member = |order: &CommandEnvelope| match order.payload {
-        Command::Move { entity_id, .. } if eligible(entity_id) => u32::try_from(entity_id).ok(),
-        _ => None,
-    };
-    let mut members = feedback.iter().filter_map(member);
-    let (Some(group), Some(_)) = (members.next(), members.next()) else {
+    let mut members = feedback.iter().filter(
+        |order| matches!(order.payload, Command::Move { entity_id, .. } if eligible(entity_id)),
+    );
+    if members.nth(1).is_none() {
         return false;
-    };
+    }
+    let group = input.next_move_group();
+    // Same-click moves must stay contiguous for destination spreading.
+    // The simulation admits only eligible members to pacing.
     let mut changed = false;
     for (order, known) in orders.iter_mut().zip(feedback) {
-        if member(known).is_some()
+        if matches!(known.payload, Command::Move { .. })
             && let Command::SynchronizedRecord { record } = &mut order.payload
             && let Some(next) = MoveTogetherRecord::from_move(record, group)
         {
@@ -718,7 +720,7 @@ pub(super) fn finish_order(
         let together = input.move_together_held()
             && sim.is_some_and(|sim| {
                 use crate::rules::locomotor_type::LocomotorKind;
-                coordinate_moves(&mut encoded, &feedback, |id| {
+                coordinate_moves(input, &mut encoded, &feedback, |id| {
                     sim.entities().get(id).is_some_and(|actor| {
                         actor.locomotor.as_ref().is_some_and(|l| {
                             matches!(l.active_kind(), LocomotorKind::Drive | LocomotorKind::Walk)

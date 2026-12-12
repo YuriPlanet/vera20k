@@ -572,6 +572,12 @@ impl HotkeyBindings {
         {
             return HotkeyResolution::Command(command);
         }
+        // A block drag already holds Shift. Respect an explicit chord first.
+        if modifier_bits(modifiers) == SHIFT_BIT
+            && self.by_key.get(&virtual_key) == Some(&HotkeyCommand::MoveTogether)
+        {
+            return HotkeyResolution::Command(HotkeyCommand::MoveTogether);
+        }
         // VERA six tabs: Shift with UnitTab's key, when Shift+key is bound to
         // nothing, steps the unit tabs backwards (dispatch drops it without
         // the six tabs). Using a distinct fallback keeps an explicit Shift+<key>
@@ -1080,6 +1086,28 @@ mod tests {
         assert_ne!(own.command_at(0xbc), Some(key));
         let off = HotkeyBindings::from_ini_bytes(Some(b"[Hotkey]\nMoveTogether=0\n"));
         assert_eq!(off.first_key(key), None);
+    }
+
+    #[test]
+    fn move_together_accepts_block_drag_shift_unless_the_chord_is_bound() {
+        let mut keys = HotkeyBindings::from_ini_bytes(None);
+        let resolve = |keys: &HotkeyBindings| {
+            keys.resolve_event(
+                &character(","),
+                KeyLocation::Standard,
+                ModifiersState::SHIFT,
+            )
+        };
+        assert_eq!(
+            resolve(&keys),
+            HotkeyResolution::Command(HotkeyCommand::MoveTogether)
+        );
+        keys.assign(HotkeyCommand::StopObject, 0xbc | SHIFT_BIT)
+            .unwrap();
+        assert_eq!(
+            resolve(&keys),
+            HotkeyResolution::Command(HotkeyCommand::StopObject)
+        );
     }
 
     fn native_keyboard_fixture() -> &'static serde_json::Value {

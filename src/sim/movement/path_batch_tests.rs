@@ -2185,6 +2185,29 @@ fn move_together_mixed_orders_are_deterministic_and_keep_distinct_destinations()
 }
 
 #[test]
+fn move_together_spreads_a_mixed_click_without_pacing_the_hover_unit() {
+    let rules = rules_with_general(
+        "[General]\nAStarCorridor=yes\n[IFV]\nSpeed=12\nLocomotor={4A582742-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let (mut sim, grid) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let a = spawn(&mut sim, &rules, "TANK", (5, 6));
+    let hover = spawn(&mut sim, &rules, "IFV", (5, 8));
+    let b = spawn(&mut sim, &rules, "TANK", (5, 10));
+    let ids = [a, hover, b];
+    let orders = ids.map(|id| group_order(&sim, id, (25, 8), 3));
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(batch.paced.contains_key(&a) && batch.paced.contains_key(&b));
+    assert!(!batch.paced.contains_key(&hover));
+    let [first, middle, last] = ids.map(|id| {
+        let actor = sim.substrate.entities.get(id).unwrap();
+        actor.navigation.nav_com().expect("assigned destination")
+    });
+    assert!(first != middle && middle != last && first != last);
+}
+
+#[test]
 fn move_together_cannot_recruit_a_vehicle_outside_the_senders_command() {
     use crate::sim::scenario_session::ScenarioGameMode;
     let rules = rules();

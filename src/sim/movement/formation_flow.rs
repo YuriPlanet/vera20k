@@ -119,9 +119,14 @@ pub(super) fn align(
     {
         let (cx, cy) = axes(center);
         let (sx, sy) = axes(origin);
+        let reach = super::spread_reach(sources.len());
         let mut rotated = Vec::new();
         for m in members {
             let (a, b) = axes(m.source_cell);
+            // Do not turn a scattered selection into a wide parking order.
+            if (a - sx).abs().max((b - sy).abs()) > reach {
+                return;
+            }
             let u = cx + sy - b;
             let v = cy + a - sx;
             let (x, y) = if along_x { (u, v) } else { (v, u) };

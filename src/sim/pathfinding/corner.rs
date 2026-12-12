@@ -400,7 +400,6 @@ impl Shift {
                 continue;
             };
             let (a, b) = axes.project(dest);
-            let (u, v) = if axes.swap { (v, u) } else { (u, v) };
             if (a - u, b - v) == (trip, lateral) {
                 aligned += 1;
             }

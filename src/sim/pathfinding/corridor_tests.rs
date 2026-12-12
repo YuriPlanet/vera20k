@@ -862,7 +862,7 @@ fn a_convex_corner_keeps_separate_approaches_and_releases_a_closed_lane() {
 
 #[test]
 fn coordinated_rows_only_shift_across_a_clear_approach() {
-    struct Row<'a>(&'a PathGrid);
+    struct Row<'a>(&'a PathGrid, bool);
 
     impl SearchFootEntry for Row<'_> {
         fn corridor_driver(&self) -> bool {
@@ -875,20 +875,31 @@ fn coordinated_rows_only_shift_across_a_clear_approach() {
             Some(24)
         }
         fn corridor_peer(&self, (x, y): (u16, u16), _: MovementLayer) -> Option<(u16, u16)> {
-            (x == 4 && (12..=14).contains(&y)).then_some((x + 24, y + 1))
+            let (x, y) = if self.1 { (y, x) } else { (x, y) };
+            (x == 4 && (12..=14).contains(&y)).then_some(if self.1 {
+                (y + 1, x + 24)
+            } else {
+                (x + 24, y + 1)
+            })
         }
         fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
             WalkableEntry::new(self.0).classify(q)
         }
     }
 
-    let mut grid = PathGrid::new(36, 32);
-    let shift = |grid: &PathGrid| corner::Shift::find(&Row(grid), grid, None, (5, 13), (29, 14));
-    let lane = shift(&grid).unwrap();
-    assert!(lane.cost((8, 13)) < lane.cost((8, 14)));
-    assert!(lane.cost((18, 13)) > lane.cost((18, 14)));
-    grid.set_blocked(18, 14, true);
-    assert!(shift(&grid).is_none());
+    for transpose in [false, true] {
+        let p = |x, y| if transpose { (y, x) } else { (x, y) };
+        let mut grid = PathGrid::new(36, 36);
+        let shift = |grid: &PathGrid| {
+            corner::Shift::find(&Row(grid, transpose), grid, None, p(5, 13), p(29, 14))
+        };
+        let lane = shift(&grid).unwrap();
+        assert!(lane.cost(p(8, 13)) < lane.cost(p(8, 14)));
+        assert!(lane.cost(p(18, 13)) > lane.cost(p(18, 14)));
+        let (x, y) = p(18, 14);
+        grid.set_blocked(x, y, true);
+        assert!(shift(&grid).is_none());
+    }
 }
 
 #[test]
