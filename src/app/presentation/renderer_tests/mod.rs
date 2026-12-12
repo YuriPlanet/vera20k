@@ -7,6 +7,7 @@ mod color_vision_present_tests;
 mod depth_gpu_tests;
 mod draw_state_tests;
 mod laser_tests;
+mod live_world_minimap_tests;
 mod minimap_gpu_tests;
 mod minimap_tests;
 mod radar_interaction_tests;

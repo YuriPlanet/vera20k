@@ -146,6 +146,7 @@ pub(super) fn visit(
         under_attack_events,
         obj,
         id,
+        firing_force_scatter: rules.firing_force_scatter_for(obj),
     };
     let visit = strike_visit(&facts, &mut host);
     let entity = world.substrate.entities.get_mut(id).unwrap();
@@ -172,6 +173,10 @@ struct CombatStrike<'w, 'r, 'f> {
     under_attack_events: &'w mut Vec<UnderAttackEvent>,
     obj: &'r ObjectType,
     id: u64,
+    /// Phobos `FiringForceScatter`: false skips the target-cell Scatter after
+    /// every strike shot (hook sites `0x0041847E`, `0x004186DD`,
+    /// `0x0041882C`, `0x0041893B`, `0x00418A4A`, `0x00418B46`).
+    firing_force_scatter: bool,
 }
 
 impl CombatStrike<'_, '_, '_> {
@@ -641,9 +646,14 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
     }
 
     /// `0x00418478..0x004184BD` and the later shots' copies:
-    /// [`Simulation::scatter_target_cell_from`] away from the aircraft. Native
-    /// reads the Target unchecked (`0x004184A5`); VERA skips a missing one.
+    /// [`Simulation::scatter_target_cell_from`] away from the aircraft. The
+    /// Phobos hooks at those calls return to the instruction after the call
+    /// when `FiringForceScatter` is false, so no Scatter runs. Native reads the
+    /// Target unchecked (`0x004184A5`); VERA skips a missing one.
     fn scatter(&mut self) {
+        if !self.firing_force_scatter {
+            return;
+        }
         let id = self.id();
         let Some(target) = self.target() else {
             return;

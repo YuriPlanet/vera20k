@@ -45,6 +45,27 @@ fn pool_entry_count(code: &str) -> usize {
 /// world (`for_each_mut` hands out its own items).
 const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     (
+        "app/presentation/display_members.rs",
+        2,
+        "never stamps the Dummy: each run's Display members are filed from the \
+         frame's records and stored coordinates, an anim's owner through \
+         `object_get_coords`, which reads cells by index",
+    ),
+    (
+        "app/presentation/frame.rs",
+        5,
+        "the object records read through the capture's isolated query \
+         (`Capture::cells`); the planning graph and psychic warnings look up \
+         inside `detached`; the Display order and anim coordinates read stored \
+         coordinates, and an old frame is dropped on the pool",
+    ),
+    (
+        "app/presentation/sidebar_render.rs",
+        1,
+        "never stamps the Dummy: the objects' loop-sound coordinates are stored \
+         positions and `object_get_coords`, which reads cells by index",
+    ),
+    (
         "assets/mix_archive.rs",
         1,
         "never looks a cell up: a read-ahead thread touches a mapped file's pages",
@@ -244,7 +265,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
 
 #[test]
 fn pool_entries_say_how_their_tasks_treat_the_cell_dummy() {
-    let roots = [ENGINE, &["render/radar/"]].concat();
+    let roots = [ENGINE, &["render/radar/", "app/presentation/"]].concat();
     let found: BTreeMap<&str, usize> = production_files_in(&roots)
         .into_iter()
         .map(|(file, production)| (file, pool_entry_count(production)))
@@ -258,6 +279,65 @@ fn pool_entries_say_how_their_tasks_treat_the_cell_dummy() {
          never write the Dummy's other words; see the `SharedCellDummy` doc in \
          src/map/resolved_terrain/native_cell.rs. Pin the file with its entry count \
          and the reason its tasks keep that rule.",
+    );
+}
+
+/// The game draw reads the live world whenever no world copy stands
+/// (`SimHost::presentation`), and a lookup that misses stamps the Dummy,
+/// which is simulation state: a peer that draws a frame and one that does
+/// not would part. `render_game` holds the process's Dummy detached from its
+/// first statement, so whatever the draw looks up on its thread stays
+/// private to it.
+#[test]
+fn the_game_draw_holds_the_process_dummy_detached() {
+    const DETACH: &str = "let _drawing = state.process_assets.shared_cell_dummy.detach();";
+    let files = production_files_in(&["app/presentation/render/mod.rs"]);
+    let (_, text) = files.first().expect("the game draw's file");
+    let draw = &text[text.find("pub fn render_game<").expect("render_game")..];
+    let opens = draw
+        .find(") -> Result<GameRenderOutput> {")
+        .expect("its body");
+    let body = &draw[opens..];
+    let first = body
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("//"))
+        .expect("a statement");
+    assert_eq!(
+        first, DETACH,
+        "render_game must open with the process Dummy's detached run; see the \
+         `SharedCellDummy` doc in src/map/resolved_terrain/native_cell.rs"
+    );
+}
+
+/// The questions asked of the live world just before a tick is lent (the
+/// placement preview, the cursor's kept answers, the frame for the draws
+/// beside the tick) hold the process's Dummy detached as the draw does, and
+/// let it go before the world leaves.
+#[test]
+fn the_questions_before_a_lend_hold_the_process_dummy_detached() {
+    const DETACH: &str = "let asking = state.process_assets.shared_cell_dummy.detach();";
+    let files = production_files_in(&["app/match_runtime/sim_tick_driver.rs"]);
+    let (_, text) = files.first().expect("the tick driver");
+    let opens = text.find(DETACH).expect("the questions' detached run");
+    let closes = opens + text[opens..].find("drop(asking);").expect("its end");
+    let asked = &text[opens..closes];
+    for question in [
+        "update_building_placement_preview(",
+        "answer_kept_questions(",
+        "capture_planning(",
+        "prepare_lend(",
+    ] {
+        assert!(asked.contains(question), "{question} is asked detached");
+    }
+    assert!(
+        !asked.contains("lend_prepared("),
+        "the world leaves after the run ends"
+    );
+    assert!(
+        text[closes..].contains("lend_prepared("),
+        "the world is lent after the run"
     );
 }
 

@@ -459,6 +459,32 @@ impl ObjectType {
                     None
                 }
             }),
+            // Phobos keeps this in AircraftTypeExt too, so only an
+            // `[AircraftTypes]` section carries it. The global default is
+            // resolved by `RuleSet::firing_force_scatter_for`.
+            firing_force_scatter: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_bool("FiringForceScatter", None)
+                } else {
+                    None
+                }
+            }),
+            // Phobos `AircraftExt::PlaceReinforcementAircraft` reads both
+            // through AircraftTypeExt; neither key exists on another class.
+            spawn_distance_from_target: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_leptons("SpawnDistanceFromTarget", None)
+                } else {
+                    None
+                }
+            }),
+            spawn_height: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_int("SpawnHeight", None)
+                } else {
+                    None
+                }
+            }),
             laser_target_color: phobos_read(|| {
                 section.read_phobos_nullable_int("LaserTargetColor", None)
             }),
@@ -1472,6 +1498,11 @@ impl ObjectType {
             units_gain_self_heal: section.read_int("UnitsGainSelfHeal", 0),
             powered: section.read_bool("Powered", false),
             powered_special: section.read_bool("PoweredSpecial", false),
+            // Phobos BuildingType `Powered.KillSpawns` (BuildingExt reads it
+            // only for BuildingType); other categories never turn Phobos on
+            // through a key they do not own.
+            phobos_powered_kill_spawns: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("Powered.KillSpawns", false)),
             // Original714404..71446C reads this block in this order,
             // retaining each current value across reached rules passes.
             can_disguise: section.read_bool("CanDisguise", false),
