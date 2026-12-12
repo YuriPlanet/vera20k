@@ -378,6 +378,17 @@ impl MatchPresentationState {
         self.effects.frame_cache_mut().ensure_frame(host);
     }
 
+    /// Keep the optional placement outline out of ordinary frame captures.
+    pub fn capture_build_area(
+        &mut self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+        input: &crate::app::input::state::MatchInputState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) {
+        let on = settings.effective_build_perimeter() && input.building_placement_issuer().is_some();
+        self.effects.frame_cache_mut().capture_build_area(host, on);
+    }
+
     /// Enable or disable capturing the local player's planning graph on the
     /// cached [`PresentationFrame`].
     pub fn capture_planning(

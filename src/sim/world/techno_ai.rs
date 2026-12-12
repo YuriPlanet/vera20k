@@ -44,9 +44,10 @@ use common_body::techno_common_post;
 use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
-    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
-    house_heal_frame, house_heals, illegal_target_drop_frame, illegal_target_drops,
-    off_mission_clear_drops, stage_step, target_reach_acts, target_reach_asks,
+    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord,
+    behind_indicator_may_act, combat_damage_heals, house_heal_frame, house_heals,
+    illegal_target_drop_frame, illegal_target_drops, off_mission_clear_drops, stage_step,
+    target_reach_acts, target_reach_asks,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -189,11 +190,8 @@ pub(crate) fn wave_update_context(
     // The tracking distance reads Location (`0x00762BB4`), independently
     // of the GetFLH(0, null) geometry call (`0x00762AF0`).
     let owner_position = owner_with_status.map(|(entity, status)| {
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            status.on_bridge(),
-            terrain,
-        );
+        let location =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         ProjectileCoord::new(location.x, location.y, location.z)
     });
     let owner_current_target = wave
@@ -1348,9 +1346,7 @@ impl crate::sim::world::ObjectSubstrate {
             self.entities.category_at(slot) == EntityCategory::Aircraft
                 && self.entities.mission_at(slot).current().raw() != 1
         });
-        if due
-            && let Some(ammo) = self.entities.get_mut(id).and_then(GameEntity::ammo_mut)
-        {
+        if due && let Some(ammo) = self.entities.get_mut(id).and_then(GameEntity::ammo_mut) {
             ammo.consume_release(false);
         }
     }
@@ -2177,6 +2173,9 @@ fn techno_ai_shell(
                 return;
             }
             techno_common_post(sim, id, rules, &mut ctx.effects);
+            if rules.phobos() {
+                aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
+            }
         }
     }
 }

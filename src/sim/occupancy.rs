@@ -687,6 +687,19 @@ impl HiddenOccupationGrid {
         self.cells.get(&(rx, ry)).copied().unwrap_or(0)
     }
 
+    /// A positive hidden count hides objects unless a ground building stands
+    /// on the cell and accounts for its only contribution. Only a count of
+    /// one needs the ground occupancy lookup.
+    pub(crate) fn cell_hides_objects(&self, occupancy: &OccupancyGrid, rx: u16, ry: u16) -> bool {
+        match self.count(rx, ry) {
+            0 => false,
+            1 => occupancy
+                .first_building_on_layer(rx, ry, MovementLayer::Ground)
+                .is_none(),
+            _ => true,
+        }
+    }
+
     /// Apply the building's contribution. Return every cell we visited,
     /// including any explicit additions or removals, so the caller can
     /// invalidate the sleep decisions that read those cells.
@@ -703,7 +716,8 @@ impl HiddenOccupationGrid {
             return None;
         }
 
-        let mut affected = hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size);
+        let mut affected =
+            hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size);
         for &cell in &affected {
             self.increment(cell);
         }
@@ -739,7 +753,8 @@ impl HiddenOccupationGrid {
             return None;
         }
 
-        let mut affected = hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size);
+        let mut affected =
+            hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size);
         for &cell in &affected {
             self.decrement_guarded(cell, ares);
         }

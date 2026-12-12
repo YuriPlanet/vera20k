@@ -694,8 +694,11 @@ fn gis_behind_a_deploying_yard_stay_awake_with_the_same_frames() {
             .iter()
             .filter(|&&gi| {
                 sim.substrate.entities.get(gi).is_some_and(|entity| {
-                    sim.substrate
-                        .cell_hides_objects(entity.position.rx(), entity.position.ry())
+                    sim.substrate.hidden_occupation.cell_hides_objects(
+                        &sim.substrate.occupancy,
+                        entity.position.rx(),
+                        entity.position.ry(),
+                    )
                 })
             })
             .count();
@@ -724,6 +727,107 @@ fn gis_behind_a_deploying_yard_stay_awake_with_the_same_frames() {
     assert_eq!(first_apart, None, "the first frame that differs");
     assert_eq!(hidden, 6, "the yard hides every GI's Cell");
     assert_eq!(sleeping_after, 0, "no GI sleeps behind the yard");
+}
+
+/// A deploying yard hides an uplink. The uplink can sleep once it holds
+/// its Behind indicator. Missing art makes it retry on every visit, using
+/// an object ID each time. Compare every frame's state hash and multiplayer
+/// checksum against an always-awake run in both cases.
+#[test]
+fn a_building_behind_a_deploying_yard_sleeps_only_holding_its_indicator() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let mut bound = fixture.rules.clone();
+    let behind = bound.general.behind.clone().expect("retail sets Behind=");
+    assert_eq!(
+        bound.bind_anim_class_assets(&[behind], &assets, "TEM", "TEMPERATE"),
+        0
+    );
+    let drive = |rules: &RuleSet, sleep: bool| {
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(sleep);
+        let mcv = sim
+            .spawn_object("AMCV", "Americans", 12, 16, 0, rules)
+            .expect("an MCV spawns");
+        // The yard covers (11..=14, 15..=18). The uplink's reference cell
+        // (10, 16) lies in the diagonal row behind the yard.
+        let uplink = sim
+            .spawn_object("GASPYSAT", "Americans", 9, 15, 0, rules)
+            .expect("an uplink spawns");
+        let owner = sim.interner.intern("Americans");
+        let hidden = |sim: &Simulation| {
+            sim.substrate
+                .hidden_occupation
+                .cell_hides_objects(&sim.substrate.occupancy, 10, 16)
+        };
+        let mut frames = Vec::new();
+        let mut asleep_as_it_came_up = None;
+        let mut asleep_hidden = 0;
+        for n in 0..120 {
+            if n == 30 {
+                crate::sim::world::command_schedule::queue_command(
+                    &sim.session,
+                    &mut sim.pending_commands,
+                    &sim.local_commands,
+                    &sim.dispatch_reserved_slots,
+                    &mut sim.frame_command_admissions,
+                    sim.replaying_recorded_commands,
+                    crate::sim::command::CommandEnvelope::new(
+                        owner,
+                        sim.session.tick() + 1,
+                        crate::sim::command::Command::DeployMcv { entity_id: mcv },
+                    ),
+                );
+            }
+            let asleep = sim.substrate.entities.sleeps_until(uplink).is_some();
+            let was_hidden = hidden(&sim);
+            frame(&mut sim, rules);
+            let checksum = sim
+                .multiplayer_frame_checksum_for_test()
+                .expect("a checksum")
+                .value;
+            frames.push((sim.state_hash(), checksum));
+            if hidden(&sim) {
+                if !was_hidden {
+                    asleep_as_it_came_up = Some(asleep);
+                }
+                asleep_hidden += usize::from(sim.substrate.entities.sleeps_until(uplink).is_some());
+            }
+        }
+        let holds = sim
+            .substrate
+            .entities
+            .get(uplink)
+            .is_some_and(|entity| entity.behind_anim().is_some());
+        (frames, asleep_as_it_came_up, asleep_hidden, holds)
+    };
+    for (rules, art) in [(&fixture.rules, false), (&bound, true)] {
+        let (asleep_frames, asleep_as_it_came_up, asleep_hidden, holds) = drive(rules, true);
+        let (awake_frames, ..) = drive(rules, false);
+        let first_apart = asleep_frames
+            .iter()
+            .zip(&awake_frames)
+            .position(|(a, b)| a != b);
+        assert_eq!(
+            first_apart, None,
+            "the first frame that differs (art {art})"
+        );
+        assert_eq!(
+            asleep_as_it_came_up,
+            Some(true),
+            "the uplink sleeps as the yard comes up (art {art})"
+        );
+        assert_eq!(holds, art, "the uplink holds the indicator (art {art})");
+        assert_eq!(
+            asleep_hidden > 0,
+            art,
+            "the hidden uplink sleeps only holding the indicator (art {art})"
+        );
+    }
 }
 
 /// A pending voice is one peer's: the sound player names the units whose

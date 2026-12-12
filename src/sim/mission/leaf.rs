@@ -65,7 +65,9 @@ pub struct AircraftMissionLeaf {
     idle_entry_latch: u8,
     /// The same inherited Foot+68D, retained by the raw Aircraft6D8 load.
     firing_sequence_latch: u8,
-    /// Aircraft+6D2: shared by Mission_Attack, Fly and ReadyToCommence41B5E0.
+    /// Aircraft+6D2, native `IsLocked`: shared by Mission_Attack, Fly and
+    /// ReadyToCommence41B5E0; Phobos' Area Guard hover also sets it while the
+    /// archive is inside the turning radius.
     action_latch: u8,
     /// Aircraft+6D4, independent of the pending-ammunition byte+6C8.
     transition_ready_latch: u8,
@@ -426,10 +428,7 @@ impl MissionLeafState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn aircraft_raw_for_test(
-        action_latch: u8,
-        transition_ready_latch: u8,
-    ) -> Self {
+    pub const fn aircraft_raw_for_test(action_latch: u8, transition_ready_latch: u8) -> Self {
         Self::Aircraft(AircraftMissionLeaf {
             idle_entry_latch: 0,
             firing_sequence_latch: 0,
