@@ -627,6 +627,11 @@
       "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
       "translationHash": "627223bb2a6072951efd9ca014c6def2f2038b3882bc8539a4d0b70fd8562d50"
     },
+    "de/phobos-firing-force-scatter.md": {
+      "source": "en/phobos-firing-force-scatter.md",
+      "sourceHash": "d8b9b4b3ef2f46f5450534551a91d8c66d34ebe6ff49f5fc6755b4fdff90827c",
+      "translationHash": "19e8e8ba1db9d5cda698acf1d738ffec64670b2bc547c8504b0653d7d2d74550"
+    },
     "de/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
       "sourceHash": "774717c8afcb39bac8725aa68c33f8e500d593409d851c12c034fea5deb45865",
@@ -1631,6 +1636,11 @@
       "source": "en/phobos-falling-damage.md",
       "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
       "translationHash": "2c798db1c255e37f820f75ef398b3dc70706ab22a7ba5385234fd5a4e3e0099b"
+    },
+    "zh-CN/phobos-firing-force-scatter.md": {
+      "source": "en/phobos-firing-force-scatter.md",
+      "sourceHash": "d8b9b4b3ef2f46f5450534551a91d8c66d34ebe6ff49f5fc6755b4fdff90827c",
+      "translationHash": "0f866ef7c2579dc8f9f9e03f5645b2c612cfcbf98a95d283bfc5d4dff7a62bf7"
     },
     "zh-CN/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",

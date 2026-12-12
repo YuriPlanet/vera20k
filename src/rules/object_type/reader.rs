@@ -459,6 +459,16 @@ impl ObjectType {
                     None
                 }
             }),
+            // Phobos keeps this in AircraftTypeExt too, so only an
+            // `[AircraftTypes]` section carries it. The global default is
+            // resolved by `RuleSet::firing_force_scatter_for`.
+            firing_force_scatter: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_bool("FiringForceScatter", None)
+                } else {
+                    None
+                }
+            }),
             laser_target_color: phobos_read(|| {
                 section.read_phobos_nullable_int("LaserTargetColor", None)
             }),

@@ -882,6 +882,11 @@ pub struct ObjectType {
     /// `0x4CF8B1`. Unset defers to `[AudioVisual] FlyNoWobbles`, then to that
     /// retail rule; `rules::phobos_fly_wobble` owns the resolution.
     pub(crate) fly_no_wobbles: Option<bool>,
+    /// Phobos `AircraftTypeExt::FiringForceScatter`: whether this aircraft's
+    /// attack forces the target's cell to Scatter. Unset defers to
+    /// `[General] AircraftFiringForceScatter`; `rules::phobos_firing_force_scatter`
+    /// owns the resolution. Phobos reads the key only for AircraftTypes.
+    pub(crate) firing_force_scatter: Option<bool>,
     /// Phobos `TechnoTypeExt::LaserTargetColor` (`Nullable<int>`): the
     /// `[ColorAdd]` index whose word tints a Techno this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`

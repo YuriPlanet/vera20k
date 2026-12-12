@@ -797,6 +797,31 @@ impl RuleSet {
                 b"phobos-keep-target-on-move-v1".hash(&mut hasher);
                 keep_targets.hash(&mut hasher);
             }
+            // FiringForceScatter changes whether an aircraft's attack pushes
+            // the target cell's units to move. The stock and global-true
+            // answers add nothing; otherwise hash the global and the authored
+            // aircraft values that resolve against it.
+            let scatter_values: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                            && object.firing_force_scatter().is_some()
+                    })
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            object.firing_force_scatter(),
+                        )
+                    })
+                    .collect();
+            if !self.aircraft_firing_force_scatter
+                || scatter_values.values().any(|value| *value == Some(false))
+            {
+                b"phobos-firing-force-scatter-v1".hash(&mut hasher);
+                self.aircraft_firing_force_scatter.hash(&mut hasher);
+                scatter_values.hash(&mut hasher);
+            }
         }
         // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
         // deploy or undeploy; hash only authored non-zero values so a Phobos

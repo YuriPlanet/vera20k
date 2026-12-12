@@ -1212,6 +1212,12 @@ impl ObjectType {
         self.fly_no_wobbles
     }
 
+    /// Phobos `AircraftTypeExt::FiringForceScatter`, unset when the key is
+    /// absent.
+    pub(crate) const fn firing_force_scatter(&self) -> Option<bool> {
+        self.firing_force_scatter
+    }
+
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
     pub const fn laser_target_color(&self) -> Option<i32> {
         self.laser_target_color
