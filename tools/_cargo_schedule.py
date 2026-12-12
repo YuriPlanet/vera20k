@@ -102,42 +102,51 @@ def _admit(held: ExitStack, store: Path, target: Path, policy: CachePolicy, dead
     gate = held.enter_context(file_lock(store / 'admission.lock', deadline))
     primary = store / 'primary.lock'
     secondary = store / 'secondary.lock'
-    owner = store / 'primary.json'
+    slot, other = primary, secondary
+    occupied = _occupied(primary)
     if _occupied(secondary):
-        return None
+        # A short primary may finish before a longer joining job. Reuse its
+        # slot only if the surviving runner publishes its own peer details.
+        # Old runners also lock secondary.lock but leave stale JSON untouched.
+        if occupied or not _occupied(store / 'secondary-owner.lock'):
+            return None
+        occupied = True
+    elif occupied:
+        slot, other = secondary, primary
+
     warm = (target / profile / '.fingerprint').is_dir()
     if profile == 'fast':
         warm = warm and (target / profile / 'vera20k').is_file()
-    if not _occupied(primary):
-        if build_processes():
+    jobs = None
+    if occupied:
+        # Seeding reads another cache. A joining build must already have its own.
+        # Either job may finish last and run retention on behalf of both.
+        if not warm:
             return None
-        held.enter_context(file_lock(primary, deadline))
-        _write(owner, {'pid': os.getpid(), 'cache': str(target.parent), 'policy': asdict(policy),
-                       'small': small, 'warm': warm})
-        return Compilation(gate, secondary)
+        peer = _json(other.with_suffix('.json'))
+        if peer['cache'] != str(target.parent) or peer['policy'] != asdict(policy):
+            return None
+        if not small and not (profile == 'fast' and peer.get('small')):
+            return None
+        margin = policy.free_headroom_bytes
+        if peer.get('warm'):
+            margin = min(margin, WARM_HEADROOM)
+        if shutil.disk_usage(target).free < policy.min_free_bytes + margin:
+            return None
+        if build_processes(peer['pid']):
+            return None
+        jobs = max(1, min(2 if small else 4, (os.cpu_count() or 2) // 2))
+    elif build_processes():
+        return None
 
-    # Seeding reads another cache. A joining build must already have its own.
-    # Either job may finish last and run retention on behalf of both.
-    if not warm:
-        return None
-    peer = _json(owner)
-    if peer['cache'] != str(target.parent) or peer['policy'] != asdict(policy):
-        return None
-    if not small and not (profile == 'fast' and peer.get('small')):
-        return None
-    # Keep extra space above the hard floor for the second writer. A cold
-    # primary can still grow by several GiB during a focused compile.
-    margin = policy.free_headroom_bytes
-    if peer.get('warm'):
-        margin = min(margin, WARM_HEADROOM)
-    if shutil.disk_usage(target).free < policy.min_free_bytes + margin:
-        return None
-    if build_processes(peer['pid']):
-        return None
-    held.enter_context(file_lock(secondary, deadline))
-    jobs = max(1, min(2 if small else 4, (os.cpu_count() or 2) // 2))
-    print(f'Sharing the build lock with another checkout (--jobs {jobs}).', file=sys.stderr, flush=True)
-    return Compilation(gate, primary, jobs)
+    held.enter_context(file_lock(slot, deadline))
+    _write(slot.with_suffix('.json'), {'pid': os.getpid(), 'cache': str(target.parent),
+                                       'policy': asdict(policy), 'small': small, 'warm': warm})
+    if slot == secondary:
+        held.enter_context(file_lock(store / 'secondary-owner.lock', deadline))
+    if jobs:
+        print(f'Sharing the build lock with another checkout (--jobs {jobs}).', file=sys.stderr, flush=True)
+    return Compilation(gate, other, jobs)
 
 
 @contextmanager
