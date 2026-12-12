@@ -1728,6 +1728,9 @@ pub struct ObjectType {
     /// TechnoType+680, ReadINI71474C (InitialAmmo); -1 selects Ammo at
     /// Aircraft InitFromType414033..41404B. Other signed values are retained.
     pub initial_ammo: i32,
+    /// Phobos `Ammo.AddOnDeploy` (UnitTypeExt only): signed rounds added by a
+    /// completed simple-deploy deploy or undeploy. Constructor default0.
+    pub ammo_add_on_deploy: i32,
     /// TechnoType+698, raw signed frames. Constructor711122 seeds0;
     /// ReadINI71486A..71487E retains the current value as ReadInt's default.
     pub reload: i32,

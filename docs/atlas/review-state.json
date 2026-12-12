@@ -890,6 +890,30 @@
       "updated": "2026-12-11T17:52:06Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-ammo-add-on-deploy.md": {
+      "status": "ok",
+      "note": "AI review: verified the Vehicle-only UnitTypeExt read, both SimpleDeployer hooks 0x739AC0/0x739CD0, the Convert.Deploy cap, StartReloading gating, config hash, and the rules and sim tests",
+      "hash": "eccccd93a52d4a461eaa421c71576ba3e7ce3bc233a5748695e60513f1e4facd",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-ammo-add-on-deploy.md": {
+      "status": "ok",
+      "note": "AI review: verified the Vehicle-only UnitTypeExt read, both SimpleDeployer hooks 0x739AC0/0x739CD0, the Convert.Deploy cap, StartReloading gating, config hash, and the rules and sim tests",
+      "hash": "3d0a8010210c1448bd9be5359d68e8583cf7a398ffde7efe89ea0376778e032e",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ammo-add-on-deploy.md": {
+      "status": "ok",
+      "note": "AI review: verified the Vehicle-only UnitTypeExt read, both SimpleDeployer hooks 0x739AC0/0x739CD0, the Convert.Deploy cap, StartReloading gating, config hash, and the rules and sim tests",
+      "hash": "4a12cccb79729e57bfee441f83f6030885be614a09f564ef6e569cfc88ae56b9",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }

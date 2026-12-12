@@ -36,6 +36,7 @@ match reach the same answer from the same rules, mode and map
 - [Warhead self-damage](phobos-allow-damage-on-self.md)
 - [Type select for buildings](phobos-building-type-selectable.md)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)
+- [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
@@ -100,6 +101,7 @@ Supported extensions:
 - [Falling damage](phobos-falling-damage.md) (`FallingDownDamage` for bridge falls, with land/water and EMP variants)
 - [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
+- [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` for `Locomotor=Fly`, per type and globally)
 - [Repair step cost](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` shares a repair step's cost over the fractional `Strength / RepairStep` count)
 - [Ready-to-next-mission moving check](phobos-ready-to-next-mission-moving-check.md) (`ReadyToNextMission.MovingCheck` lets a moving unit take its next mission)
