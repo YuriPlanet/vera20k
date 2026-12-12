@@ -1,8 +1,8 @@
 ---
 name: goal-prompt
 description: >
-  Draft or revise a concise VERA20k /goal prompt or continuation for Codex or
-  Claude Code. Produce paste-ready text without starting the work.
+  Draft or revise a self-contained VERA20k /goal prompt or continuation for
+  Codex or Claude Code. Produce paste-ready text without starting the work.
 ---
 
 # Goal Prompt
@@ -13,27 +13,32 @@ schedule it or save a prompt file unless separately asked.
 
 ## Give direction and a finish line
 
-Lead with the result the user wants. Preserve their corrections, scope, invocation,
-exact values, paths and explicit model or budget choices. Keep only the constraints
-that matter to this job. Leave implementation and decomposition to the executor.
-Ideas from brainstorming stay optional unless the user adopted them.
+Lead with the result the user wants. Write for someone opening a fresh chat in
+the repository. Replace “as discussed” with the essential decisions, observed
+problem or a precise reference they can open. Preserve the user's corrections,
+invocation, exact values, paths and explicit model or budget choices. Leave
+implementation open unless specified. Brainstormed ideas stay optional unless
+the user adopted them.
 
-End with **DONE WHEN**. For each requested outcome, name the evidence someone
-could inspect to tell whether it happened. Check the relevant project facts when
-they change what a test or benchmark can prove. If a necessary assumption changes
-the assignment, flag it briefly outside the prompt. Never silently invent a target.
+End with **DONE WHEN**. Pair each requested outcome with evidence the executor
+can show. Check project facts that affect what the evidence proves. Flag material
+assumptions briefly outside the block and make the proposed interpretation clear
+inside it. Never silently invent a target.
 
 ## Choose evidence that fits
 
-- For comparisons, name the baseline, what changes and how to judge the result.
-  Separate test conditions from changes to the shipped game. When tuning, check
-  that gains hold on cases set aside from tuning.
-- For player experience, describe what players should see. Use before-and-after
-  examples to show the change and leave subjective judgments to players. For
-  example, an AI that never attacks can cut retreats to zero. Ask for fewer
-  pointless reversals while it still takes openings and retreats from losing fights.
-- For iterative work, let failures guide the next attempt. When a real dependency
-  might prevent verification, say what to report as unverified if blocked.
+- For comparisons, name the baseline, the change under test and the success
+  measure. Keep workload and scoring comparable, account for failures and
+  inconclusive runs, and check tuned gains on fresh cases. Separate benchmark
+  conditions from shipped behavior.
+- For player experience, ask for observable before-and-after examples. Leave
+  subjective judgments to players. An AI that never attacks can cut retreats
+  to zero. Check for fewer pointless reversals while it still exploits openings
+  and withdraws from losing fights.
+- For iterative work, ask the executor to learn from failures, change approach
+  when progress stalls and keep improving the first working version until every
+  requested outcome is verified. Respect stated limits. If genuinely blocked,
+  identify what remains unverified and what would unlock it.
 
 ## Keep the user's scope
 
@@ -55,9 +60,13 @@ annotation and save instructions brief.
 For refactors or tooling, use the actual maintenance or workflow outcome. Avoid
 adding parity, performance or unchanged state hash requirements on your own.
 
-For continuations, point to the supplied checkpoint with “Resume from …” and
-retain consequential scope changes. Leave detailed history in the checkpoint.
+For continuations, include the objective, “Resume from …” with the supplied
+checkpoint, and any later scope changes. Leave detailed history in the checkpoint.
 
-Before returning, ask whether the executor could satisfy **DONE WHEN** while the
-user's original problem remains. If so, fix the missing check. Cut any procedure
-that would rule out a good solution without protecting a requested outcome.
+## Check the draft before returning it
+
+Read only the paste-ready block. Could a fresh agent tell what to deliver and
+how to verify it? Could it pass by skipping work, weakening checks or optimizing
+a proxy while the original problem remains? Close the specific loophole with
+the smallest useful check. Omit this review and any irrelevant procedure from
+the output.
