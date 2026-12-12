@@ -35,6 +35,15 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
     } else {
         ""
     };
+    let deploy_ammo = if input["add_on_deploy"].is_i64() {
+        format!(
+            "Ammo=5\nInitialAmmo={}\nAmmo.AddOnDeploy={}\nReload=100\n",
+            input["initial_ammo"].as_i64().unwrap_or(0),
+            input["add_on_deploy"].as_i64().unwrap()
+        )
+    } else {
+        String::new()
+    };
     let ini = IniFile::from_str(&format!(
         "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
          [VehicleTypes]\n0=SCHP\n[Animations]\n0=SCHPDEPL\n\
@@ -42,7 +51,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
          Locomotor={{92612C46-F71F-11d1-AC9F-006008055BB5}}\n\
          SpeedType=Hover\nMovementZone=Fly\nJumpjetSpeed=30\n\
          JumpjetClimb=10\nJumpjetHeight=500\nJumpjetNoWobbles=yes\n\
-         IsSimpleDeployer={}\nDeployToLand={}\n{animation}\
+         IsSimpleDeployer={}\nDeployToLand={}\n{animation}{deploy_ammo}\
          [AudioVisual]\nDeployDir=2\n\
          [Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n",
         input["simple"].as_bool().unwrap_or(true),
@@ -480,7 +489,11 @@ fn altitude(sim: &Simulation, id: u64) -> i32 {
 }
 
 fn begin_landing_cycle() -> (Simulation, RuleSet, u64) {
-    let (mut sim, rules, id) = fixture(&json!({}));
+    begin_landing_cycle_with(&json!({}))
+}
+
+fn begin_landing_cycle_with(input: &Value) -> (Simulation, RuleSet, u64) {
+    let (mut sim, rules, id) = fixture(input);
     assert!(sim.apply_command(
         "Russians",
         &Command::Move {
@@ -868,4 +881,48 @@ fn the_ammo_add_key_is_ignored_with_the_phobos_switch_off() {
     let rules = deploy_ammo_rules(5, 2, 3, None, false);
     let (mut sim, id) = deploy_ammo_fixture(&rules);
     assert_eq!(deploy_ammo(&mut sim, &rules, id), 2);
+}
+
+#[test]
+fn ammo_add_on_deploy_applies_when_the_animation_completes() {
+    let (mut sim, rules, id) =
+        begin_landing_cycle_with(&json!({"add_on_deploy": -2, "initial_ammo": 5}));
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().ammo().unwrap().current(),
+        5
+    );
+
+    advance_until(
+        &mut sim,
+        &rules,
+        400,
+        "fully deployed Unit after the forward animation",
+        |sim| {
+            let entity = sim.substrate.entities.get(id).unwrap();
+            entity.is_fully_deployed() && !entity.unit_deploying()
+        },
+    );
+    let entity = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(entity.ammo().unwrap().current(), 3);
+    assert!(entity.ammo_reload_timer().remaining(0) > 0);
+
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::DeployMcv { entity_id: id },
+        Some(&rules)
+    ));
+    advance_until(
+        &mut sim,
+        &rules,
+        400,
+        "completed undeployment after the reverse animation",
+        |sim| {
+            let entity = sim.substrate.entities.get(id).unwrap();
+            !entity.is_fully_deployed() && !entity.unit_deploying()
+        },
+    );
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().ammo().unwrap().current(),
+        1
+    );
 }

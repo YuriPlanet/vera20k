@@ -2009,13 +2009,13 @@
     },
     "de/phobos-ammo-add-on-deploy.md": {
       "source": "en/phobos-ammo-add-on-deploy.md",
-      "sourceHash": "eccccd93a52d4a461eaa421c71576ba3e7ce3bc233a5748695e60513f1e4facd",
-      "translationHash": "4a12cccb79729e57bfee441f83f6030885be614a09f564ef6e569cfc88ae56b9"
+      "sourceHash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
+      "translationHash": "d053be7f989ab5abaa67ec346d56b51427cb5e76002da76e4413945557434f14"
     },
     "zh-CN/phobos-ammo-add-on-deploy.md": {
       "source": "en/phobos-ammo-add-on-deploy.md",
-      "sourceHash": "eccccd93a52d4a461eaa421c71576ba3e7ce3bc233a5748695e60513f1e4facd",
-      "translationHash": "3d0a8010210c1448bd9be5359d68e8583cf7a398ffde7efe89ea0376778e032e"
+      "sourceHash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
+      "translationHash": "4abafc35074b0291a1d42278b79ceee376b226c1a5b9f61d34f59b533844f13d"
     }
   }
 }

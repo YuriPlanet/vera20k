@@ -60,3 +60,25 @@ fn the_key_opens_the_switch_and_is_ignored_when_it_is_off() {
     assert_eq!(ty.ammo_add_on_deploy, 3);
     assert_eq!(off.ammo_add_on_deploy_for(ty), 0);
 }
+
+#[test]
+fn the_digest_covers_the_effective_vehicle_value() {
+    let on = vehicle("Ammo.AddOnDeploy=3\n", "");
+    let mut zero = on.clone();
+    zero.object_list[0].ammo_add_on_deploy = 0;
+    assert_ne!(
+        on.simulation_config_hash(),
+        zero.simulation_config_hash(),
+        "an authored non-zero value changes the digest"
+    );
+
+    let mut off = on.clone();
+    off.set_phobos_for_test(false);
+    let mut off_zero = off.clone();
+    off_zero.object_list[0].ammo_add_on_deploy = 0;
+    assert_eq!(
+        off.simulation_config_hash(),
+        off_zero.simulation_config_hash(),
+        "an ignored value does not change the digest while Phobos is off"
+    );
+}
