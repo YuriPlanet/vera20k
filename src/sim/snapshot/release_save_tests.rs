@@ -676,6 +676,9 @@ fn resume_player_file(
             let credits_threshold_1500: &[u8] = &[0xDC, 0x05, 0, 0];
             let timer_blink_color_five: &[u8] = &[5, 0, 0, 0];
             let missing_cameo_stock: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SHP";
+            // Two deployment keys default to yes: reverse-on-undeploy and the
+            // unit drawer, each a one-byte bincode bool.
+            let deploy_anim_yes: &[u8] = &[1];
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
@@ -689,6 +692,7 @@ fn resume_player_file(
                         || fill == credits_threshold_1500
                         || fill == timer_blink_color_five
                         || fill == missing_cameo_stock
+                        || fill == deploy_anim_yes
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );
