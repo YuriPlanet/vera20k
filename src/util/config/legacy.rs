@@ -10,8 +10,9 @@ pub(super) const ORIGINAL: &str = "config.toml.launcher-bak";
 /// A second portable install, or a link that cannot live in the program
 /// directory, has a deterministic location under the user's data directory.
 pub(super) fn private_directory(platform: &Path, source: &Path) -> PathBuf {
-    let source = resolved_directory(source);
-    let id = crate::util::sha256::sha256_hex(source.as_os_str().as_encoded_bytes());
+    let id = installation_id(source).unwrap_or_else(|| {
+        crate::util::sha256::sha256_hex(resolved_directory(source).as_os_str().as_encoded_bytes())
+    });
     platform.join("Profiles").join(id)
 }
 
@@ -66,6 +67,17 @@ fn installation_id(directory: &Path) -> Option<String> {
 #[cfg(not(any(unix, windows)))]
 fn installation_id(_: &Path) -> Option<String> {
     None
+}
+
+/// A different removable drive can reuse the same letter. A path is
+/// evidence only on filesystems where we cannot compare directory IDs.
+pub(super) fn same_installation(owner: &Path, id: Option<&str>, candidate: &Path) -> bool {
+    if let Some(id) = id
+        && let Some(actual) = installation_id(candidate)
+    {
+        return id == actual;
+    }
+    resolved_directory(owner) == resolved_directory(candidate)
 }
 
 /// Check permission without testing a write during a read-only preview.
@@ -127,10 +139,17 @@ impl Migration {
             .get("Paths", "SettingsDir")
             .with_context(parse_error)?
             .filter(|s| !s.is_empty());
-        if let Some(folder) = redirect
-            && portable.is_empty()
-        {
-            return Ok((join_folder(directory, Path::new(folder)), None));
+        if let Some(folder) = redirect {
+            // A private locator stands in for a file beside the program.
+            // Its relative path follows that program when the drive moves.
+            if let [source] = portable
+                && platform != Some(directory)
+            {
+                return Ok((join_folder(source, Path::new(folder)), None));
+            }
+            if portable.is_empty() {
+                return Ok((join_folder(directory, Path::new(folder)), None));
+            }
         }
         let game_dir = ini.get("Paths", "GameDir").with_context(parse_error)?;
         let configured = game_dir.is_some() || redirect.is_some();
@@ -140,26 +159,18 @@ impl Migration {
         } else {
             ini.installation(directory).with_context(parse_error)?
         };
-        if configured
-            && (portable.is_empty()
-                || owner.as_ref().is_some_and(|root| {
-                    portable
-                        .iter()
-                        .any(|dir| resolved_directory(dir) == resolved_directory(root))
-                }))
-        {
+        if configured && portable.is_empty() {
             return Ok(current());
         }
-
-        // A disconnected installation must not lose its profile to a
-        // different copy with the same relative game layout.
+        let id = ini.get("Paths", "InstallId").with_context(parse_error)?;
         if let Some(previous) = &owner
-            && matches!(previous.try_exists(), Ok(false))
-            && let Some(id) = ini.get("Paths", "InstallId").with_context(parse_error)?
             && let Some(source) = portable
                 .iter()
-                .find(|dir| installation_id(dir).as_deref() == Some(id))
+                .find(|dir| same_installation(previous, id, dir))
         {
+            if resolved_directory(previous) == resolved_directory(source) {
+                return Ok(current());
+            }
             return Ok((
                 directory.to_owned(),
                 Some(Self {
@@ -454,7 +465,7 @@ impl Migration {
                     "cannot write a profile link in the game folder",
                 ));
             }
-            write_locator(&private, directory)?;
+            write_locator(&private, settings)?;
         }
         Ok(())
     }

@@ -478,7 +478,7 @@ impl GameConfig {
     /// an explicit startup, including a link kept in per-user storage.
     fn read_explicit(directory: &Path, fallback: &Path, platform: Option<&Path>) -> Result<Self> {
         let source = ProfileSource::explicit(directory, platform);
-        Self::read_profile(&source.directory, fallback, &[], platform)
+        Self::read_profile(&source.directory, fallback, &source.portable, platform)
     }
 
     /// Read-only discovery for a launcher inspecting a particular installation.
@@ -640,20 +640,34 @@ impl ProfileSource {
         }
     }
 
+    fn bound(directory: PathBuf, program: &Path) -> Self {
+        Self {
+            directory,
+            portable: vec![program.to_owned()],
+        }
+    }
+
+    fn private(program: &Path, platform: &Path) -> Option<Self> {
+        let directory = legacy::private_directory(platform, program);
+        crate::util::file_system::exists(profile_path(&directory))
+            .then(|| Self::bound(directory, program))
+    }
+
     /// A named directory stays explicit. Follow only the binding belonging
     /// to that exact installation, never an unrelated platform profile.
     fn explicit(folder: &Path, platform: Option<&Path>) -> Self {
         if let Some(platform) = platform.filter(|p| *p != folder) {
-            let private = legacy::private_directory(platform, folder);
-            if profile_path(&private).is_file() {
-                return Self::local(private);
+            if let Some(private) = Self::private(folder, platform) {
+                return private;
             }
             if !profile_path(folder).exists()
                 && let Ok(Some(bytes)) = read_optional(&profile_path(platform))
-                && let Ok(Some(owner)) = StartupIni::new(&bytes).installation(platform)
-                && resolved_directory(folder) == resolved_directory(&owner)
+                && let ini = StartupIni::new(&bytes)
+                && let Ok(Some(owner)) = ini.installation(platform)
+                && let Ok(id) = ini.get("Paths", "InstallId")
+                && legacy::same_installation(&owner, id, folder)
             {
-                return Self::local(platform.to_owned());
+                return Self::bound(platform.to_owned(), folder);
             }
         }
         Self::local(folder.to_owned())
@@ -686,11 +700,9 @@ impl ProfileSource {
         for directory in &folders {
             if let Ok(platform) = &default
                 && directory != platform
+                && let Some(private) = Self::private(directory, platform)
             {
-                let private = legacy::private_directory(platform, directory);
-                if fs::exists(profile_path(&private)) {
-                    return Ok(Self::local(private));
-                }
+                return Ok(private);
             }
             if !matches!(fs::try_exists(profile_path(directory)), Ok(false)) {
                 return Ok(Self::local(directory.clone()));
@@ -1136,6 +1148,17 @@ mod tests {
         );
         assert_eq!(loaded.paths.mod_name(), Some("Winter"));
         assert!(loaded.paths.migration.is_none());
+
+        let dest = f.0.join("new");
+        std::fs::create_dir(&dest).unwrap();
+        std::fs::rename(&app, dest.join("app")).unwrap();
+        std::fs::rename(&user, dest.join("user")).unwrap();
+        std::fs::create_dir(&app).unwrap();
+        let replacement = GameConfig::for_installation(&app, &platform).unwrap();
+        assert_ne!(replacement.paths.mod_name(), Some("Winter"));
+        let moved = GameConfig::for_installation(&dest.join("app"), &platform).unwrap();
+        assert_eq!(moved.paths.settings_dir(), dest.join("user"));
+        assert_eq!(moved.paths.mod_name(), Some("Winter"));
     }
 
     #[test]
@@ -1328,6 +1351,18 @@ mod tests {
         load(&a).paths.commit_migration().unwrap();
         let original = std::fs::read(platform.join(FILENAME)).unwrap();
         std::fs::rename(f.0.join("first"), f.0.join("offline")).unwrap();
+        // A new drive takes the first drive's old path. A is still
+        // recognizable at its new mount, even on an explicit first launch.
+        std::fs::rename(f.0.join("second"), f.0.join("first")).unwrap();
+        let b = f.0.join("first/app");
+        let player = f.0.join("first/player");
+        let moved = f.0.join("offline/app");
+        let old = moved.join(legacy::OLD_FILE);
+        std::fs::write(&old, "broken").unwrap();
+        let explicit = GameConfig::read_explicit(&moved, &moved, Some(&platform)).unwrap();
+        assert_eq!(explicit.paths.settings_dir(), platform);
+        assert_eq!(explicit.gameplay.input_delay_ticks, 8);
+        assert_eq!(explicit.paths.ra2_dir, f.0.join("offline/Game"));
         assert_ne!(load(&b).paths.settings_dir(), platform);
         std::fs::write(
             b.join(legacy::OLD_FILE),
@@ -1339,8 +1374,9 @@ mod tests {
         assert_eq!(other.gameplay.input_delay_ticks, 2);
         other.paths.commit_migration().unwrap();
         assert_eq!(std::fs::read(platform.join(FILENAME)).unwrap(), original);
-        std::fs::rename(f.0.join("offline"), f.0.join("first")).unwrap();
-        assert_eq!(load(&a).gameplay.input_delay_ticks, 8);
+        load(&moved).paths.commit_migration().unwrap();
+        assert_eq!(load(&moved).gameplay.input_delay_ticks, 8);
+        assert_eq!(load(&b).gameplay.input_delay_ticks, 2);
     }
 
     #[test]
