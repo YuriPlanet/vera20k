@@ -303,7 +303,6 @@ impl LauncherButton {
     pub fn on_page(self, category: Category) -> bool {
         match self {
             Self::InGameKeyboard | Self::InGameSound => category != Category::GameControls,
-            Self::Category(_) => category == Category::GameControls,
             Self::CheckForUpdates
             | Self::EditLayout
             | Self::SetWindowSize

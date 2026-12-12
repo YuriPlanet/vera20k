@@ -347,15 +347,6 @@ fn game_controls(
         }
         out.push((Control::Setting(setting), px(dlu_rect(x, y, w, h))));
     }
-    // Keep the three shortcuts on one row, even at 640x480.
-    for (category, x) in [
-        (Category::Display, 73),
-        (Category::Gameplay, 167),
-        (Category::General, 261),
-    ] {
-        let button = Control::Button(LauncherButton::Category(category));
-        out.push((button, px(dlu_rect(x, 270, 83, 15))));
-    }
 }
 
 /// The rows of `settings` from `first_row` DLUs down, each authored rect put
@@ -601,7 +592,13 @@ impl LauncherOptionsLayout {
         let px = |rect: RectPx| in_game_shell::ordinary_child_rect(rect, width, height);
         let mut controls = Vec::new();
         if let Some((&back, rows)) = column.split_last() {
-            let quick = [LauncherButton::InGameSound, LauncherButton::InGameKeyboard];
+            let quick = [
+                LauncherButton::InGameSound,
+                LauncherButton::InGameKeyboard,
+                LauncherButton::Category(Category::Display),
+                LauncherButton::Category(Category::Gameplay),
+                LauncherButton::Category(Category::General),
+            ];
             let categories = Category::ALL.map(LauncherButton::Category);
             let links = if category == Category::GameControls {
                 quick.as_slice()
@@ -2016,11 +2013,6 @@ mod tests {
         let click = |dialog: &mut OptionsDialogState, id| click_in_game(dialog, id, false);
         let quick = in_game((640, 480), Category::GameControls, false);
         assert!(quick.trackbar_rect(LauncherTrackbarId::Score).is_none());
-        let sidebar: Vec<_> = quick
-            .buttons()
-            .filter_map(|(id, _)| (!id.on_page(quick.category)).then_some(id))
-            .collect();
-        assert_eq!(sidebar, [B::InGameSound, B::InGameKeyboard, B::InGameBack]);
         assert_eq!(dialog.shell_button_label(B::InGameSound), "Sound");
         assert_eq!(dialog.shell_button_label(B::InGameKeyboard), "Keyboard");
         assert!(quick.button_rect(B::SetWindowSize).is_none());
@@ -2081,32 +2073,49 @@ mod tests {
     }
 
     #[test]
+    fn game_controls_keeps_all_navigation_in_the_right_column() {
+        use LauncherButton as B;
+        let expected = [
+            B::InGameSound,
+            B::InGameKeyboard,
+            B::Category(Category::Display),
+            B::Category(Category::Gameplay),
+            B::Category(Category::General),
+            B::InGameBack,
+        ];
+        for size in [(640, 480), (800, 600), (1024, 768), (1920, 1080)] {
+            for internet in [false, true] {
+                let menu = in_game_menu(size, Category::GameControls, internet);
+                let layout = in_game(size, Category::GameControls, internet);
+                let column = menu.page_column();
+                let buttons: Vec<_> = layout.buttons().collect();
+                assert_eq!(buttons.len(), expected.len());
+                for (i, ((id, rect), wanted)) in buttons.into_iter().zip(expected).enumerate() {
+                    assert_eq!(id, wanted);
+                    assert!(!id.on_page(layout.category));
+                    let row = if id == B::InGameBack {
+                        column.len() - 1
+                    } else {
+                        i
+                    };
+                    assert_eq!(rect, column[row]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn game_controls_shortcuts_open_each_page_directly_and_back_returns_to_controls() {
         use LauncherButton as B;
         let mut dialog = state();
         dialog.set_in_game_controls(String::new(), Vec::new(), 0);
         dialog.select_category(Category::GameControls);
         for internet in [false, true] {
-            let quick = in_game((640, 480), Category::GameControls, internet);
-            let shortcuts = [
+            for (category, label) in [
                 (Category::Display, "Display"),
                 (Category::Gameplay, "Gameplay"),
                 (Category::General, "General"),
-            ];
-            let on_page: Vec<_> = quick
-                .buttons()
-                .filter_map(|(id, _)| id.on_page(quick.category).then_some(id))
-                .collect();
-            assert_eq!(
-                on_page,
-                shortcuts.map(|(category, _)| B::Category(category))
-            );
-            let [display, gameplay, general] =
-                shortcuts.map(|(category, _)| button(&quick, B::Category(category)));
-            assert!(display.x < gameplay.x && gameplay.x < general.x);
-            assert_eq!(display.y, gameplay.y);
-            assert_eq!(gameplay.y, general.y);
-            for (category, label) in shortcuts {
+            ] {
                 let shortcut = B::Category(category);
                 assert_eq!(dialog.shell_button_label(shortcut), label);
                 assert_eq!(click_in_game(&mut dialog, shortcut, internet).result, None);

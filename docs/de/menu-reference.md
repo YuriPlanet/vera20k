@@ -176,7 +176,7 @@ Entfernen Sie hier ein Element, sobald es repariert ist.
 
 - Die drei Lautstärkeregler finden Sie unter „Audiooptionen“, „Musiktitel“ und in den Soundoptionen von WOL.
 - Scrollrate, Ziellinien, Versteckte Objekte anzeigen und Tooltips werden sowohl auf der Spielsteuerung als auch auf einer Optionsseite angezeigt.
-- Unter „Spielsteuerung“ stehen rechts „Sound“ und „Tastatur“. „Sound“ öffnet „Musiktitel“. Sie finden diese Seiten auch über „Steuerung“ und „Audiooptionen“.
+- Unter „Spielsteuerung“ stehen rechts „Sound“, „Tastatur“, „Anzeige“, „Spielablauf“ und „Allgemein“, ganz unten „Zurück“. „Sound“ öffnet „Musiktitel“. „Tastatur“ und „Musiktitel“ sind auch über „Steuerung“ und „Audiooptionen“ erreichbar.
 - Vollbild, Leistungsstatistiken und Sprache finden Sie sowohl im Front-End-Esc-Menü als auch in den Optionen.
 - Bei Online-Spielen gibt es zwei Schieberegler für die Spielgeschwindigkeit, die unterschiedlich wirken und unterschiedliche Bereiche haben.
 

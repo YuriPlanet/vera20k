@@ -182,7 +182,7 @@ Remove an item here once it is fixed.
 
 - Audio Options, Themes and WOL Sound Options share the three volume sliders.
 - Scroll Rate, Target Lines, See Hidden Objects and Tooltips appear on both Game Controls and an Options page.
-- Game Controls has Sound and Keyboard on the right. Sound opens Themes. The Controls and Audio Options pages also link to Keyboard and Themes.
+- The right column of Game Controls lists Sound, Keyboard, Display, Gameplay and General, with Back at the bottom. Sound opens Themes. Controls and Audio Options also link to Keyboard and Themes.
 - Full Screen, Performance Stats and Language are in both the front-end Esc menu and Options.
 - Online matches have two Game Speed sliders that apply differently and have different ranges.
 
