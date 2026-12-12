@@ -421,31 +421,34 @@ fn batched_approach_matches_serial_and_rejects_occupied_cell() {
 
     let (mut batched, mover_b, _enemy_b) = setup();
     batched.batch_path_searches();
-    let initial_logic = vec![mover_b];
-    let deferred = vec![0usize];
-    answer_batched_approaches(
-        batched.playfield_bounds(),
-        batched.playfield_size_height(),
-        &batched.substrate.occupancy,
-        &batched.substrate.raw_cell_occupation,
-        &batched.substrate.entities,
-        &batched.substrate.voxel_anims,
-        &batched.interner,
-        &batched.terrain_objects,
-        &batched.session,
-        &batched.house_alliances,
-        &*batched.team_script_vm,
-        &batched.houses,
-        &batched.map,
-        &batched.trigger_runtime,
-        batched.path_batch.is_some(),
-        &mut batched.approach_threat_memos,
-        &mut batched.approach_batch,
-        &rules,
-        None,
-        &initial_logic,
-        &deferred,
-    );
+    let prepare = |batched: &mut crate::sim::world::Simulation, mover_b| {
+        let initial_logic = vec![mover_b];
+        let deferred = vec![0usize];
+        answer_batched_approaches(
+            batched.playfield_bounds(),
+            batched.playfield_size_height(),
+            &batched.substrate.occupancy,
+            &batched.substrate.raw_cell_occupation,
+            &batched.substrate.entities,
+            &batched.substrate.voxel_anims,
+            &batched.interner,
+            &batched.terrain_objects,
+            &batched.session,
+            &batched.house_alliances,
+            &*batched.team_script_vm,
+            &batched.houses,
+            &batched.map,
+            &batched.trigger_runtime,
+            batched.path_batch.is_some(),
+            &mut batched.approach_threat_memos,
+            &mut batched.approach_batch,
+            &rules,
+            None,
+            &initial_logic,
+            &deferred,
+        );
+    };
+    prepare(&mut batched, mover_b);
     assert!(
         !batched.approach_batch.is_empty(),
         "ApproachBatch must populate an answer for a due Attack Foot"
@@ -457,6 +460,31 @@ fn batched_approach_matches_serial_and_rejects_occupied_cell() {
         "batched approach must choose the exact same cell as serial"
     );
     assert_eq!(batched.state_hash(), serial.state_hash());
+
+    // A team can queue an attack before the visit promotes it. Planning
+    // may anticipate that promotion but must leave the live order alone.
+    let (mut queued, id, _) = setup();
+    queued.batch_path_searches();
+    let mission = queued.substrate.entities.mission_mut_for_test(id).unwrap();
+    mission.set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+    mission.write_queue_and_clear_b8(MissionId::from_known(MissionType::Attack));
+    let before = queued.state_hash();
+    prepare(&mut queued, id);
+    assert_eq!(queued.state_hash(), before);
+    let planned = queued.approach_batch.answers[0].1.as_ref().unwrap();
+    assert_eq!(planned.key.mission, Some(MissionType::Attack));
+    let frame = queued.session.binary_frame();
+    queued
+        .substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
+        .promote_queue(frame);
+    let mut live = queued.clone();
+    live.approach_batch.clear();
+    live.approach_target(id, &rules, None, &mut FrameEffects::default());
+    queued.approach_target(id, &rules, None, &mut FrameEffects::default());
+    assert_eq!(queued.state_hash(), live.state_hash());
 
     // Now verify that if the chosen cell becomes occupied before commit,
     // `try_apply_batched_approach` rejects it and recomputes cleanly.
@@ -474,29 +502,7 @@ fn batched_approach_matches_serial_and_rejects_occupied_cell() {
     };
     let (mut blocked, mover_k, _enemy_k) = setup();
     blocked.batch_path_searches();
-    answer_batched_approaches(
-        blocked.playfield_bounds(),
-        blocked.playfield_size_height(),
-        &blocked.substrate.occupancy,
-        &blocked.substrate.raw_cell_occupation,
-        &blocked.substrate.entities,
-        &blocked.substrate.voxel_anims,
-        &blocked.interner,
-        &blocked.terrain_objects,
-        &blocked.session,
-        &blocked.house_alliances,
-        &*blocked.team_script_vm,
-        &blocked.houses,
-        &blocked.map,
-        &blocked.trigger_runtime,
-        blocked.path_batch.is_some(),
-        &mut blocked.approach_threat_memos,
-        &mut blocked.approach_batch,
-        &rules,
-        None,
-        &[mover_k],
-        &[0],
-    );
+    prepare(&mut blocked, mover_k);
     // Park a blocker tank on the previously chosen cell before commit.
     let _blocker = blocked
         .spawn_object_at_height("TANK", "Americans", chosen_cell.0, chosen_cell.1, 0, 0, &rules)

@@ -2946,7 +2946,13 @@ fn plan_foot_approach_readonly(
             Some(&target),
         ),
     };
-    let actor_mission = entities.mission_at(slot);
+    // A queued attack can start and dispatch in the same visit. Model the
+    // promotion on a copy. The commit checks the actual mission, weapon,
+    // target, navigation and world again, so a held order cannot use it.
+    let mut actor_mission = entities.mission_at(slot);
+    if actor_mission.queued().known() == Some(MissionType::Attack) {
+        actor_mission.promote_queue(binary_frame);
+    }
     let mission = actor_mission.current().known();
     let human = houses
         .get(&actor.owner())
@@ -3381,7 +3387,8 @@ pub(crate) fn answer_batched_approaches(
             );
         let reach_block_due =
             entity.navigation.nav_com().is_none() && teams.team_of(id).is_none();
-        if !handler_due && !reach_block_due {
+        let queued_attack = actor_mission.queued().known() == Some(MissionType::Attack);
+        if !handler_due && !reach_block_due && !queued_attack {
             continue;
         }
         let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -3530,10 +3537,10 @@ fn take_validated_batched_approach(
     {
         return None;
     }
-    let (actor, actor_hot) = entities.get_with_hot(id)?;
-    let actor_status = actor_hot.status();
-    let actor_mission = actor_hot.mission();
-    let target = actor_hot.attack_target().target()?;
+    let (actor, core, mission) = entities.get_with_core_and_mission(id)?;
+    let actor_status = core.status();
+    let actor_mission = *mission;
+    let target = core.attack_target().target()?;
     if actor.infantry_deploy_doing() {
         return None;
     }
