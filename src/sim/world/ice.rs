@@ -497,7 +497,7 @@ fn break_ice(
             if entity.on_bridge() {
                 return false;
             }
-            facing_eighth(entity.body_facing_current(binary_frame))
+            facing_eighth(entities.body_facing_current(id, binary_frame).unwrap_or(0))
         }
         None => 8,
     };

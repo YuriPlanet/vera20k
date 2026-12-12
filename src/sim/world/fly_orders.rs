@@ -712,7 +712,7 @@ impl Simulation {
             return false;
         }
         let flight_level = air_movement::type_flight_level(entity, Some((rules, &*interner)));
-        let armed_flight_level = (entity.attack_target.target().is_some()
+        let armed_flight_level = (substrate.entities.attack_target_of(id).is_some()
             && entity.ammo().is_some_and(|a| a.current() != 0))
         .then_some(flight_level);
         //4CCE1C..4CCE6E stores destination before landing-base/height reads.

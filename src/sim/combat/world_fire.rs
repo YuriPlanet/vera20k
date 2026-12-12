@@ -306,9 +306,9 @@ fn admit_attacker_fire<'r>(
             locomotor.aim_jumpjet_facing(facing, binary_frame);
         }
         if let Some(facing) = answer.body_facing
-            && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
+            && let Some(body_facing) = world.substrate.entities.body_facing_mut(snap.stable_id)
         {
-            entity.body_facing.set(facing, binary_frame);
+            body_facing.set(facing, binary_frame);
         }
     }
     let firer = world.substrate.entities.get(snap.stable_id)?;
@@ -637,10 +637,11 @@ fn admit_attacker_fire<'r>(
         let turn = world
             .substrate
             .entities
-            .get(snap.stable_id)
-            .and_then(|firer| {
+            .get_in_hot_slot(snap.stable_id)
+            .and_then(|(slot, firer)| {
                 omni_fire_turn(
                     firer,
+                    world.substrate.entities.body_facing_at(slot),
                     obj,
                     selected.as_ref(),
                     rules,
@@ -661,8 +662,10 @@ fn admit_attacker_fire<'r>(
                 {
                     locomotor.aim_jumpjet_facing(facing, binary_frame);
                 }
-            } else if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
-                entity.body_facing.set(facing, binary_frame);
+            } else if let Some(body_facing) =
+                world.substrate.entities.body_facing_mut(snap.stable_id)
+            {
+                body_facing.set(facing, binary_frame);
             }
         }
     }
@@ -921,9 +924,12 @@ fn admit_attacker_fire<'r>(
                 log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
             }
         }
-        let actor = world.substrate.entities.get_mut(snap.stable_id)?;
+        let (actor, body_facing) = world
+            .substrate
+            .entities
+            .get_mut_with_body_facing(snap.stable_id)?;
         actor.mission_leaf.set_foot_firing_sequence(1);
-        actor.body_facing.snap(direction(), binary_frame);
+        body_facing.snap(direction(), binary_frame);
         let target_is_navcom = actor.navigation.nav_com() == Some(snap.target.into());
         if target_is_navcom {
             //52093C/520946: shared FootStop4DF0D0 then the concrete+500
@@ -975,7 +981,7 @@ fn admit_attacker_fire<'r>(
         // even when a frame-zero action can shoot in this same call.
         // Both actor and target are live reads after the synchronous callbacks.
         // Native5209BB/5209D2 reloads Target for SelectWeapon/GetFireError.
-        let target = actor.attack_target.target();
+        let target = world.substrate.entities.attack_target_at(slot).target();
         (weapon_index, selected) = combat_weapon::select_weapon_against(
             rules,
             actor,
@@ -1054,9 +1060,14 @@ fn admit_attacker_fire<'r>(
     // window. Other classes retain their existing caller-owned snapshot.
     let firing_snapshot;
     let snap = if infantry_fire {
-        let actor = world.substrate.entities.get(snap.stable_id)?;
-        firing_snapshot =
-            build_attacker_snapshot(actor, actor.attack_target.target()?, snap.garrison);
+        let (slot, actor) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
+        let hot = world.substrate.entities.hot_at(slot);
+        firing_snapshot = build_attacker_snapshot(
+            actor,
+            hot.body_facing(),
+            hot.attack_target().target()?,
+            snap.garrison,
+        );
         &firing_snapshot
     } else {
         snap
@@ -1248,8 +1259,8 @@ pub(crate) fn visit_without_target(
 ) -> bool {
     let holds_target = |entities: &EntityStore, id: u64| {
         entities
-            .get(id)
-            .is_some_and(|actor| shot_target(actor, None).is_some())
+            .attack_target(id)
+            .is_some_and(|attack_target| shot_target(attack_target, None).is_some())
     };
     match *visit {
         FireVisit::UnitTarget(id) => {
@@ -2638,8 +2649,12 @@ pub(super) fn emit_admitted_fire(
             burst.next_index(),
             rof_occupant,
         );
-        if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
-            entity.rearm_after_fire(binary_frame as i32, rof);
+        if let Some((entity, rearm_timer)) = world
+            .substrate
+            .entities
+            .get_mut_with_rearm_timer(snap.stable_id)
+        {
+            entity.rearm_after_fire(rearm_timer, binary_frame as i32, rof);
             entity
                 .seldom
                 .weapon_burst
@@ -2864,10 +2879,8 @@ pub(super) fn emit_admitted_fire(
         let body_heading = world
             .substrate
             .entities
-            .get(snap.stable_id)
-            .map_or(snap.hull_facing.current(binary_frame), |source| {
-                source.body_facing_current(binary_frame)
-            });
+            .body_facing_current(snap.stable_id, binary_frame)
+            .unwrap_or_else(|| snap.hull_facing.current(binary_frame));
         let directed_heading = projectile_type
             .filter(|projectile| projectile.dropping || projectile.rot != 0)
             .map(|_| {
@@ -3336,7 +3349,11 @@ pub(super) fn emit_admitted_fire(
     // other writer).
     // The remainder (`0x006FF2C5`) divides by the Burst of the weapon fired,
     // where GetROF's mid-burst test read the (next) weapon GetWeapon answers.
-    if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
+    if let Some((entity, rearm_timer)) = world
+        .substrate
+        .entities
+        .get_mut_with_rearm_timer(snap.stable_id)
+    {
         let rearm = if rules.ares() {
             ares_berserk_rearm_frames(
                 rof,
@@ -3349,7 +3366,7 @@ pub(super) fn emit_admitted_fire(
         } else {
             fireat_rearm_frames(rof, entity.berserk.is_active())
         };
-        entity.rearm_after_fire(binary_frame as i32, rearm);
+        entity.rearm_after_fire(rearm_timer, binary_frame as i32, rearm);
         entity
             .seldom
             .weapon_burst
@@ -3892,12 +3909,12 @@ impl Simulation {
 /// any other firer fires at its live target, the Target (`+0x2B4`) that
 /// `UnitClass::Fire_At_Target` (`0x00736DF0`) and an aircraft's Mission_Attack read.
 pub(crate) fn shot_target(
-    entity: &crate::sim::game_entity::GameEntity,
+    attack_target: super::TarCom,
     building_shot: Option<super::BuildingShot>,
 ) -> Option<TargetKind> {
     match building_shot {
         Some(shot) => Some(shot.target()),
-        None => entity.attack_target.target(),
+        None => attack_target.target(),
     }
 }
 
@@ -3906,9 +3923,7 @@ pub(crate) fn shot_target(
 ///6FE245). Building calls are synchronous, so no deferred target override is
 /// needed. Executed retained/cleared controls: electric_bolt.json.
 fn fireat_tarcom(entities: &EntityStore, snap: &AttackerSnapshot) -> Option<TargetKind> {
-    entities
-        .get(snap.stable_id)
-        .and_then(|firer| firer.attack_target.target())
+    entities.attack_target_of(snap.stable_id)
 }
 
 /// `TechnoClass::FireAt 0x006FE582..0x006FE622`, right after the bullet is
@@ -4071,15 +4086,16 @@ fn commit_fire_bookkeeping(
         let target_changed = world
             .substrate
             .entities
-            .get(drainer_id)
-            .is_some_and(|drainer| drainer.attack_target.target() != None);
-        if let Some((drainer, passive_scan)) = world
+            .attack_target_of(drainer_id)
+            .is_some();
+        if let Some((drainer, attack_target, passive_scan)) = world
             .substrate
             .entities
-            .get_mut_with_passive_scan(drainer_id)
+            .get_mut_with_target_and_passive_scan(drainer_id)
         {
             represented_assign_target(
                 drainer,
+                attack_target,
                 passive_scan,
                 None,
                 rules.ares_form(),
@@ -4251,11 +4267,11 @@ fn infantry_fire_tail(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return;
     };
-    let Some(target) = actor
-        .attack_target
+    let Some(target) = entities
+        .attack_target_at(slot)
         .target()
         .filter(|&target| target_present(Some(target), entities, terrain_objects))
     else {
@@ -4309,20 +4325,29 @@ pub(crate) fn visit_fire(
     let fog_enabled = fog_enabled_in(&world.receiver_fixture);
     match visit {
         FireVisit::Building { id, shot } => {
-            let snapshot = world.substrate.entities.get(id).map(|actor| {
-                let garrison = world
-                    .interner
-                    .object_type(actor.type_ref(), rules)
-                    .filter(|obj| combat_weapon::is_occupied(actor, obj))
-                    .map(|_| GarrisonSnapshot {
-                        fire_index: actor.passenger_role().occupants().fire_index(),
-                        occupant_count: actor.passenger_role().occupants().count(),
-                    });
-                AttackerSnapshot {
-                    building_shot: Some(shot),
-                    ..build_attacker_snapshot(actor, shot.target(), garrison)
-                }
-            });
+            let snapshot = world
+                .substrate
+                .entities
+                .get_in_hot_slot(id)
+                .map(|(slot, actor)| {
+                    let garrison = world
+                        .interner
+                        .object_type(actor.type_ref(), rules)
+                        .filter(|obj| combat_weapon::is_occupied(actor, obj))
+                        .map(|_| GarrisonSnapshot {
+                            fire_index: actor.passenger_role().occupants().fire_index(),
+                            occupant_count: actor.passenger_role().occupants().count(),
+                        });
+                    AttackerSnapshot {
+                        building_shot: Some(shot),
+                        ..build_attacker_snapshot(
+                            actor,
+                            world.substrate.entities.body_facing_at(slot),
+                            shot.target(),
+                            garrison,
+                        )
+                    }
+                });
             if let Some(snapshot) = snapshot {
                 resolve_attacker_fire(
                     world,
@@ -4340,10 +4365,16 @@ pub(crate) fn visit_fire(
         // An admitted Unit that holds a target: `visit_without_target` took
         // every other Unit visit.
         FireVisit::UnitTarget(id) => {
-            if let Some(actor) = world.substrate.entities.get(id)
-                && let Some(target) = shot_target(actor, None)
+            if let Some((slot, actor)) = world.substrate.entities.get_in_hot_slot(id)
+                && let Some(target) =
+                    shot_target(world.substrate.entities.attack_target_at(slot), None)
             {
-                let snap = build_attacker_snapshot(actor, target, None);
+                let snap = build_attacker_snapshot(
+                    actor,
+                    world.substrate.entities.body_facing_at(slot),
+                    target,
+                    None,
+                );
                 let reach = resolve_attacker_fire(
                     world,
                     rules,
@@ -4360,10 +4391,16 @@ pub(crate) fn visit_fire(
         }
         // An Infantryman that holds a target, likewise.
         FireVisit::InfantryTarget(id) => {
-            if let Some(actor) = world.substrate.entities.get(id)
-                && let Some(target) = shot_target(actor, None)
+            if let Some((slot, actor)) = world.substrate.entities.get_in_hot_slot(id)
+                && let Some(target) =
+                    shot_target(world.substrate.entities.attack_target_at(slot), None)
             {
-                let snap = build_attacker_snapshot(actor, target, None);
+                let snap = build_attacker_snapshot(
+                    actor,
+                    world.substrate.entities.body_facing_at(slot),
+                    target,
+                    None,
+                );
                 let reach = resolve_attacker_fire(
                     world,
                     rules,
@@ -4385,46 +4422,55 @@ pub(crate) fn visit_fire(
         } => {
             // These are the actual FireAt arguments, independently of TarCom.
             // Legality and dispatch cadence belong to the calling mission.
-            let shot = world.substrate.entities.get(id).and_then(|actor| {
-                let obj = world.interner.object_type(actor.type_ref(), rules)?;
-                let selected = combat_weapon::resolve_weapon_index(
-                    rules,
-                    actor,
-                    obj,
-                    weapon_index,
-                    &world.substrate.entities,
-                    &world.interner,
-                )?;
-                let coords = resolve_target_coords(
-                    &target,
-                    &world.substrate.entities,
-                    &world.terrain_objects,
-                    world.map.resolved_terrain.as_ref(),
-                )?;
-                let type_ref = match target {
-                    TargetKind::Entity(target) => world
-                        .substrate
-                        .entities
-                        .get(target)
-                        .map(|target| target.type_ref())
-                        .or_else(|| {
-                            world
-                                .terrain_objects
-                                .objects()
-                                .get(&target)
-                                .map(|target| target.type_ref())
-                        })?,
-                    TargetKind::Cell(..) => actor.type_ref(),
-                };
-                Some(AdmittedFire {
-                    snap: build_attacker_snapshot(actor, target, None),
-                    obj,
-                    selected,
-                    target_coords: coords,
-                    target_type_ref: type_ref,
-                    is_garrison: false,
-                })
-            });
+            let shot = world
+                .substrate
+                .entities
+                .get_in_hot_slot(id)
+                .and_then(|(slot, actor)| {
+                    let obj = world.interner.object_type(actor.type_ref(), rules)?;
+                    let selected = combat_weapon::resolve_weapon_index(
+                        rules,
+                        actor,
+                        obj,
+                        weapon_index,
+                        &world.substrate.entities,
+                        &world.interner,
+                    )?;
+                    let coords = resolve_target_coords(
+                        &target,
+                        &world.substrate.entities,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                    )?;
+                    let type_ref = match target {
+                        TargetKind::Entity(target) => world
+                            .substrate
+                            .entities
+                            .get(target)
+                            .map(|target| target.type_ref())
+                            .or_else(|| {
+                                world
+                                    .terrain_objects
+                                    .objects()
+                                    .get(&target)
+                                    .map(|target| target.type_ref())
+                            })?,
+                        TargetKind::Cell(..) => actor.type_ref(),
+                    };
+                    Some(AdmittedFire {
+                        snap: build_attacker_snapshot(
+                            actor,
+                            world.substrate.entities.body_facing_at(slot),
+                            target,
+                            None,
+                        ),
+                        obj,
+                        selected,
+                        target_coords: coords,
+                        target_type_ref: type_ref,
+                        is_garrison: false,
+                    })
+                });
             if let Some(shot) = shot {
                 emit_admitted_fire(
                     world,

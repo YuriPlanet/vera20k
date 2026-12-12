@@ -136,7 +136,7 @@ fn hurt_steady_objects_holding_a_target_match_their_twins_frame_by_frame() {
     }
     let tank = steady.entities().get(TANK).unwrap();
     assert!(
-        tank.attack_target.target().is_some(),
+        steady.entities().attack_target_of(TANK).is_some(),
         "the tank held its target"
     );
     assert!(tank.health.current() > 200, "the house healed the tank");
@@ -210,8 +210,8 @@ fn a_steady_tank_lets_go_of_a_curtained_target_on_the_next_sixteenth_frame() {
                 if dropped_at.is_none()
                     && sim
                         .entities()
-                        .get(TANK)
-                        .is_some_and(|tank| tank.attack_target.target().is_none())
+                        .attack_target(TANK)
+                        .is_some_and(|tar_com| tar_com.target().is_none())
                 {
                     dropped_at = Some(now);
                 }
@@ -263,8 +263,8 @@ fn every_sixteenth_frame_a_steady_tank_would_count_changes_only_its_counters() {
     }
     assert!(
         sim.entities()
-            .get(TANK)
-            .is_some_and(|tank| tank.attack_target.target().is_none()),
+            .attack_target(TANK)
+            .is_some_and(|tar_com| tar_com.target().is_none()),
         "the tank let go of its curtained target"
     );
     assert!(sim.steady_ai_visits() > 200);

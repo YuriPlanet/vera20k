@@ -218,8 +218,8 @@ pub(super) fn clear_track_head(entity: &mut GameEntity) {
 }
 
 /// `((Current >> 12) + 1) >> 1 & 7` over the body FacingClass (0x4B2A88..94).
-fn facing_octant(entity: &GameEntity, frame: u32) -> u8 {
-    crate::util::direction_tables::dir_from_facing16(entity.body_facing_current(frame))
+fn facing_octant(body_facing: super::FacingClass, frame: u32) -> u8 {
+    crate::util::direction_tables::dir_from_facing16(body_facing.current(frame))
 }
 
 pub use vera20k_sim_world::sim::movement::state::SetterForceReassign;
@@ -432,7 +432,10 @@ impl Simulation {
         }
         //4B2A47..4B2B17 / 6A2097..: the cell ahead of the body facing.
         let frame = self.session.binary_frame();
-        let octant = facing_octant(actor, frame);
+        let octant = facing_octant(
+            self.substrate.entities.body_facing(id).unwrap_or_default(),
+            frame,
+        );
         let current = super::foot_path::coord_cell(location);
         let (dx, dy) = DIRECTION_DELTAS[usize::from(octant)];
         let ahead = (i32::from(current.0) + dx, i32::from(current.1) + dy);
@@ -523,7 +526,7 @@ pub(super) fn foot_can_fire_at_target(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<bool> {
-    let target = entities.get(id)?.attack_target.target()?;
+    let target = entities.attack_target_of(id)?;
     Some(techno_can_fire_at_target(
         occupancy,
         entities,
@@ -2968,8 +2971,10 @@ pub(crate) fn balloon_hover_keeps_nav_com(
     let Some(actor) = substrate.entities.get(id) else {
         return false;
     };
-    let (Some(nav_com), Some(target)) = (actor.navigation.nav_com(), actor.attack_target.target())
-    else {
+    let (Some(nav_com), Some(target)) = (
+        actor.navigation.nav_com(),
+        substrate.entities.attack_target_of(id),
+    ) else {
         return false;
     };
     if !entity_object_type(interner, actor, rules).is_some_and(|object| object.balloon_hover) {
@@ -2998,7 +3003,9 @@ pub(crate) fn balloon_hover_keeps_nav_com(
             terrain,
         )
         .is_some_and(|direction| {
-            let turn = direction.wrapping_sub(actor.body_facing_current(frame)) as i16;
+            let turn = direction
+                .wrapping_sub(substrate.entities.body_facing_current(id, frame).unwrap_or(0))
+                as i16;
             i32::from(turn).abs() <= 0x4000
         });
     if !keeps {

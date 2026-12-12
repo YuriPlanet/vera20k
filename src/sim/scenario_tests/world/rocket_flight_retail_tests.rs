@@ -887,10 +887,8 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
         };
         last_location = Some(position_world_coord(&entity.position));
         let targeted = flak.iter().any(|&id| {
-            sim.test_parts().substrate.entities.get(id).is_some_and(|flak| {
-                flak.attack_target.target()
-                    == Some(crate::sim::combat::TargetKind::Entity(missile))
-            })
+            sim.test_parts().substrate.entities.attack_target_of(id)
+                == Some(crate::sim::combat::TargetKind::Entity(missile))
         });
         if entity.air_spatial_bucket().is_some() {
             tracked.get_or_insert(frame);
@@ -911,10 +909,11 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             );
             assert!(
                 flak.iter().all(|&id| sim
-                    .test_parts().substrate
+                    .test_parts()
+                    .substrate
                     .entities
-                    .get(id)
-                    .is_none_or(|flak| flak.attack_target.target().is_none())),
+                    .attack_target_of(id)
+                    .is_none()),
                 "Crash's Detach_All drops the rocket from every Flak Track"
             );
         }

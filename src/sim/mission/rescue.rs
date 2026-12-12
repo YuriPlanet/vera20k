@@ -78,7 +78,7 @@ pub(crate) fn mission_rescue(
         let _ = sim
             .substrate
             .mission_commence_exact(id, sim.session.binary_frame());
-    } else if state == 0 && actor.attack_target.target().is_none() {
+    } else if state == 0 && sim.substrate.entities.attack_target_of(id).is_none() {
         if actor.archive_target().is_none() {
             let post = crate::sim::movement::ground_pose::physical_cell_target(
                 &sim.substrate.entities,
@@ -144,12 +144,7 @@ pub(crate) fn mission_rescue(
                 let _ = sim.assign_target_represented(id, Some(pick), rules, effects);
             }
         }
-        if sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|actor| actor.attack_target.target().is_some())
-        {
+        if sim.substrate.entities.attack_target_of(id).is_some() {
             return 1;
         }
         sim.substrate

@@ -604,6 +604,10 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = object.underwater;
             let (world, name) = wake_anchor_for(
                 entity,
+                substrate
+                    .entities
+                    .body_facing(entity.stable_id())
+                    .unwrap_or_default(),
                 object,
                 rules,
                 rules_context,

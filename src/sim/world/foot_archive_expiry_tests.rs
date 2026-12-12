@@ -61,12 +61,14 @@ fn native_foot_archive_expiry_matches_all_22_original_class_rows() {
                 3
             },
         )));
+        sim.substrate.entities.insert(listener);
         if input["target_match"].as_bool().unwrap() {
-            listener
-                .attack_target
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
                 .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
         }
-        sim.substrate.entities.insert(listener);
         if input["expired_flags"].as_i64().unwrap() & 1 != 0 {
             // This native input is a real Techno. Supply its authoritative
             // store identity; an arbitrary Object ID no longer implies Techno.
@@ -111,7 +113,7 @@ fn native_foot_archive_expiry_matches_all_22_original_class_rows() {
         };
         let target = (row["target"] != 0).then_some(TargetKind::Entity(2));
         assert_eq!(listener.archive_target(), archive, "{input}");
-        assert_eq!(listener.attack_target.target(), target, "{input}");
+        assert_eq!(sim.substrate.entities.attack_target_of(1), target, "{input}");
         assert_eq!(
             sim.scenario_rng.logical_state(),
             rng_before,

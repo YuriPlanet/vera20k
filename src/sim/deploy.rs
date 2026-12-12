@@ -293,7 +293,7 @@ impl Simulation {
             .flatten()
             .and_then(|actor| {
                 let object = self.object_type(actor.type_ref(), rules)?;
-                let target = actor.attack_target.target()?;
+                let target = self.substrate.entities.attack_target_of(id)?;
                 let subject = crate::sim::combat::fire_error_world::FireSubject {
                     occupancy: &self.substrate.occupancy,
                     entities: &self.substrate.entities,
@@ -534,7 +534,9 @@ pub fn can_deploy_slash_unload(
                         .mission_leaf
                         .as_infantry()
                         .is_some_and(|leaf| leaf.doing() == 31)
-                    || entity.seldom.rearm_timer.remaining(binary_frame as i32) != 0)
+                    || entities
+                        .rearm_timer(id)
+                        .is_some_and(|timer| timer.remaining(binary_frame as i32) != 0))
             {
                 return false;
             }

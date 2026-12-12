@@ -83,8 +83,8 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         facing.snap(input[key].as_u64().unwrap_or(0) as u16, 100);
         facing
     };
-    entity.body_facing = facing("primary");
     entity.barrel_facing = Some(facing("secondary"));
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing("primary");
     (sim, rules)
 }
 
@@ -93,7 +93,9 @@ fn assert_flh(sim: &Simulation, rules: &RuleSet, row: &Value) {
         return;
     }
     let entity = sim.substrate.entities.get(1).unwrap();
-    let snapshot = build_attacker_snapshot(entity, entity.attack_target.target().unwrap(), None);
+    let body_facing = sim.substrate.entities.body_facing(1).unwrap();
+    let target = sim.substrate.entities.attack_target_of(1).unwrap();
+    let snapshot = build_attacker_snapshot(entity, body_facing, target, None);
     let point = fire_coord::fire_coordinate(
         &sim.substrate.entities,
         &sim.interner,
@@ -122,7 +124,8 @@ fn assert_flh(sim: &Simulation, rules: &RuleSet, row: &Value) {
 
 fn assert_facings(sim: &Simulation, row: &Value) {
     let entity = sim.substrate.entities.get(1).unwrap();
-    for (index, facing) in [entity.body_facing, entity.barrel_facing.unwrap()]
+    let body_facing = sim.substrate.entities.body_facing(1).unwrap();
+    for (index, facing) in [body_facing, entity.barrel_facing.unwrap()]
         .into_iter()
         .enumerate()
     {

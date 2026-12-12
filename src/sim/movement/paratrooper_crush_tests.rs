@@ -338,9 +338,8 @@ fn a_computer_crusher_chasing_the_falling_target_leaves_him_alive_while_he_falls
         .set_is_human_for_test(false);
     sim.substrate
         .entities
-        .get_mut(crusher)
+        .attack_target_mut_for_test(crusher)
         .unwrap()
-        .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(victim)));
     let now = sim.session.binary_frame();
     sim.substrate
@@ -358,9 +357,8 @@ fn a_computer_crusher_chasing_the_falling_target_leaves_him_alive_while_he_falls
         // are live on every tick the man spends low enough to be in reach.
         sim.substrate
             .entities
-            .get_mut(crusher)
+            .attack_target_mut_for_test(crusher)
             .unwrap()
-            .attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(victim)));
         frame(&mut sim, &rules);
         let vehicle = sim.substrate.entities.get(crusher).unwrap();

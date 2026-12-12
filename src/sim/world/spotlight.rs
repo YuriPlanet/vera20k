@@ -542,7 +542,10 @@ pub(crate) fn construct_spotlight(
         return;
     };
     let p = raw(parent);
-    let facing = parent.body_facing_current(binary_frame);
+    let facing = substrate
+        .entities
+        .body_facing_current(parent_id, binary_frame)
+        .unwrap_or(0);
     let params = rules.general.spotlight;
     let coord = initial_endpoint(p, facing, params.location_radius);
     // ObjectUnlimbo5F4F34 queries the coordinate before entry1AC. This
@@ -862,7 +865,10 @@ impl Simulation {
                                 .as_ref()
                                 .map_or(0, |facing| facing.current(frame))
                         } else {
-                            parent.body_facing_current(frame)
+                            self.substrate
+                                .entities
+                                .body_facing_current(parent_id, frame)
+                                .unwrap_or(0)
                         };
                         let endpoint = endpoint_for_facing(
                             parent_raw,

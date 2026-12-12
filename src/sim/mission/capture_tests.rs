@@ -172,13 +172,7 @@ fn retail_occupier_capture_dispatch_matches_native_rng_and_timer() {
         assert_eq!(heading(&sim, gi), Some(building), "{name}");
         assert_eq!(mission(&sim, gi), (CAPTURE, MissionId::NONE), "{name}");
         assert!(
-            sim.substrate
-                .entities
-                .get(gi)
-                .unwrap()
-                .attack_target
-                .target()
-                .is_none(),
+            sim.substrate.entities.attack_target_of(gi).is_none(),
             "{name}"
         );
         let timer_after = control["timer_after"].as_array().unwrap();

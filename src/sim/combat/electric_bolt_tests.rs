@@ -397,7 +397,11 @@ fn delayed_building_fire_skips_spark_after_bullet_compaction_until_the_next_pass
     let (mut sim, source, target) = scene(rules, &row["input"]);
     restore_rng(&mut sim, &row["rng_before"]);
     let now = sim.session.binary_frame() as i32;
-    let entity = sim.substrate.entities.get_mut(source).unwrap();
+    let (entity, rearm_timer) = sim
+        .substrate
+        .entities
+        .get_mut_with_rearm_timer(source)
+        .unwrap();
     entity
         .building
         .pending_building_fire
@@ -405,10 +409,7 @@ fn delayed_building_fire_skips_spark_after_bullet_compaction_until_the_next_pass
             1,
             DelayedFire::Weapon(WeaponSlot::Primary),
         )));
-    entity
-        .seldom
-        .rearm_timer
-        .set_for_test(CdTimer::started(100, 0));
+    rearm_timer.set_for_test(CdTimer::started(100, 0));
     entity.mission_leaf.set_building_ready_latch(1);
     entity.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Attack),
@@ -758,7 +759,12 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
             int(&case["input"]["frame"]) as u32,
             "{name}"
         );
-        let entity = sim.substrate.entities.get_mut(source).unwrap();
+        let frame = sim.session.binary_frame() as i32;
+        let (entity, rearm_timer) = sim
+            .substrate
+            .entities
+            .get_mut_with_rearm_timer(source)
+            .unwrap();
         entity
             .building
             .pending_building_fire
@@ -766,10 +772,7 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
                 1,
                 DelayedFire::Weapon(WeaponSlot::Primary),
             )));
-        entity
-            .seldom
-            .rearm_timer
-            .set_for_test(CdTimer::started(sim.session.binary_frame() as i32, 0));
+        rearm_timer.set_for_test(CdTimer::started(frame, 0));
         let health_before = sim.substrate.entities.get(target).unwrap().health.current();
         let mut previous_light_count = 0;
         for (visit_index, key) in ["first_logic_visit", "second_logic_visit"]

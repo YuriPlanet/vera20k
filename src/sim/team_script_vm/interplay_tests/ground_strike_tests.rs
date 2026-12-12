@@ -390,6 +390,6 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
         assert!(sim.team_script_vm().team_for_member(id).is_none());
         let actor = sim.entities().get(id).unwrap();
         assert!(actor.lifecycle.object_alive());
-        assert!(actor.attack_target.target().is_none());
+        assert!(sim.entities().attack_target_of(id).is_none());
     }
 }

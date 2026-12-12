@@ -144,6 +144,7 @@ fn stock_cloak_tick_facts(
                 && !is_building
                 && crate::sim::movement::motion_query::is_moving_now(
                     entity,
+                    entities.body_facing_at(slot),
                     crate::sim::movement::SpeedRules::new(rules, interner, houses),
                     session.binary_frame(),
                 ))
@@ -263,13 +264,15 @@ fn stock_cloak_tick_facts(
         // it rejects before the retained-target weapon/range query.
         // Ares CloakAllowed10043990 asks recloak before weapon rearm.
         && (!rules.ares() || entity.cloak().is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
-        && entity.seldom.rearm_timer.timer().expired(current_frame)
+        && entities
+            .rearm_timer(id)
+            .is_none_or(|timer| timer.timer().expired(current_frame))
         // 4. `Target(+0x2B4) != 0 && CanFireAtTarget(vt+0x3AC)`.
         //    6FBEF4..6FBF01 calls the canonical selected-weapon/InRange owner
         //    (6F7780), not GetFireError. An ordinary Attack retains a distant
         //    target and must still permit cloak entry.
         //    Consumed original controls: tools/spatial_oracle/cloak_target_gate.
-        && !entity.attack_target.target().is_some_and(|target| {
+        && !entities.attack_target_of(id).is_some_and(|target| {
             techno_can_fire_at_target(occupancy, entities, interner, terrain_objects, alliances, terrain, overlays, session.binary_frame(), id, target, rules, registry)
         })
         // CanAutoCloak @006FBDC0 (6FBF0A..6FBF1C) exempts Buildings (WhatAmI
@@ -601,9 +604,8 @@ fn sensor_targeters_in_native_dispatch_order(
     entities
         .iter_sorted()
         .filter_map(|(targeter_id, targeter)| {
-            let targets_cloaker = targeter
-                .attack_target
-                .target()
+            let targets_cloaker = entities
+                .attack_target_of(targeter_id)
                 .is_some_and(|target| target == TargetKind::Entity(cloaker_id));
             let admitted = targeter.owner() == cloaker_owner
                 || fog.has_sensor_for_house(targeter.owner(), cloaker_cell.0, cloaker_cell.1);

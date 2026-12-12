@@ -302,7 +302,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             .as_ref()
             .unwrap()
             .cell(source.0, source.1);
-        let target = sim.entities().get(attacker).unwrap().attack_target.target();
+        let target = sim.entities().attack_target_of(attacker);
         let ready = crate::sim::production::ready_building_entity_for_owner(
             sim,
             &scene.runtime.resources.rules,
@@ -380,7 +380,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                 ))
             );
             assert_ne!(
-                sim.entities().get(attacker).unwrap().attack_target.target(),
+                sim.entities().attack_target_of(attacker),
                 Some(TargetKind::Cell(source.0, source.1)),
                 "House4FD018 must Restore/retest/clear the old Cell target before new Mark"
             );
@@ -398,13 +398,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                         .any(|event| event.attacker_id == attacker)
                 );
                 assert_ne!(
-                    scene
-                        .sim()
-                        .entities()
-                        .get(attacker)
-                        .unwrap()
-                        .attack_target
-                        .target(),
+                    scene.sim().entities().attack_target_of(attacker),
                     Some(TargetKind::Cell(source.0, source.1)),
                 );
             }

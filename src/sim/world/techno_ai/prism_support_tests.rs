@@ -229,7 +229,11 @@ impl Fixture {
         sim.power_states.map_mut_for_test().clear();
         sim.session.set_binary_frame_for_test(FRAME as u32);
         for &id in &spawned {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, rearm_timer) = sim
+                .substrate
+                .entities
+                .get_mut_with_rearm_timer(id)
+                .unwrap();
             assert!(
                 entity.building_art.anim_slots().iter().all(Option::is_none),
                 "the oracle's anim slots start empty"
@@ -245,10 +249,7 @@ impl Fixture {
                 dispatch_timer: MissionDispatchTimer::from_raw(FRAME, 0),
             });
             entity.mission_leaf.set_building_ready_latch(1);
-            entity
-                .seldom
-                .rearm_timer
-                .set_for_test(CdTimer::started(FRAME - 100, 0));
+            rearm_timer.set_for_test(CdTimer::started(FRAME - 100, 0));
         }
         let mut fixture = Self {
             sim,
@@ -311,20 +312,6 @@ impl Fixture {
                 dispatch_timer: MissionDispatchTimer::from_raw(FRAME, 0),
             });
         }
-        if let Some(aimed) = state["target"].as_bool() {
-            entity
-                .attack_target
-                .set_for_test(aimed.then(|| TargetKind::Entity(target)));
-        }
-        if let Some(rearm) = state["rearm"].as_array() {
-            let start = rearm[0]
-                .as_i64()
-                .map_or(PAUSED_START_FRAME, |relative| FRAME + relative as i32);
-            entity
-                .seldom
-                .rearm_timer
-                .set_for_test(CdTimer::started(start, rearm[1].as_i64().unwrap() as i32));
-        }
         if state["drained"] == true {
             entity.drain.set_draining_me_for_test(Some(u64::MAX));
         }
@@ -368,6 +355,25 @@ impl Fixture {
                 other => panic!("mode {other} has no VERA state"),
             },
         );
+        if let Some(aimed) = state["target"].as_bool() {
+            self.sim
+                .substrate
+                .entities
+                .attack_target_mut_for_test(id)
+                .unwrap()
+                .set_for_test(aimed.then(|| TargetKind::Entity(target)));
+        }
+        if let Some(rearm) = state["rearm"].as_array() {
+            let start = rearm[0]
+                .as_i64()
+                .map_or(PAUSED_START_FRAME, |relative| FRAME + relative as i32);
+            self.sim
+                .substrate
+                .entities
+                .rearm_timer_mut_for_test(id)
+                .unwrap()
+                .set_for_test(CdTimer::started(start, rearm[1].as_i64().unwrap() as i32));
+        }
     }
 
     /// The target's Location `east` leptons east of [`ORIGIN`].
@@ -412,11 +418,9 @@ impl Fixture {
             "{at} {name} countdown"
         );
         let rearm = &native["rearm"];
+        let actual_rearm = self.sim.substrate.entities.rearm_timer(id).unwrap();
         assert_eq!(
-            [
-                entity.seldom.rearm_timer.start_frame(),
-                entity.seldom.rearm_timer.duration()
-            ],
+            [actual_rearm.start_frame(), actual_rearm.duration()],
             [0, 1].map(|index| rearm[index].as_i64().unwrap() as i32),
             "{at} {name} rearm"
         );
@@ -428,7 +432,7 @@ impl Fixture {
             );
         }
         assert_eq!(
-            entity.attack_target.target(),
+            self.sim.substrate.entities.attack_target_of(id),
             native["target"]
                 .as_str()
                 .map(|_| TargetKind::Entity(self.target)),
@@ -565,9 +569,12 @@ fn apply_event(fixture: &mut Fixture, action: &str, building: u64) {
     match action {
         // TarCom written as the passive scan or a detach writes it.
         "acquire" | "lose" => {
-            let entity = fixture.sim.substrate.entities.get_mut(building).unwrap();
-            entity
-                .attack_target
+            fixture
+                .sim
+                .substrate
+                .entities
+                .attack_target_mut_for_test(building)
+                .unwrap()
                 .set_for_test((action == "acquire").then(|| TargetKind::Entity(target)));
         }
         // The IDLE event's BuildingClass::SetTarget(0).
@@ -982,7 +989,16 @@ fn ares_prism_master_recruits_its_whole_network_in_one_visit() {
         assert!(entity.building.pending_building_fire.pending().is_none());
         let reload = entity.ammo_reload_timer();
         assert_eq!([reload.start_frame(), reload.duration()], [FRAME, 45]);
-        assert_eq!(entity.seldom.rearm_timer.remaining(FRAME), 0);
+        assert_eq!(
+            fixture
+                .sim
+                .substrate
+                .entities
+                .rearm_timer(id)
+                .unwrap()
+                .remaining(FRAME),
+            0
+        );
     }
     assert!(network(&fixture, master).senders().is_empty());
     assert_eq!(

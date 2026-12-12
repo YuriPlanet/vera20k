@@ -738,7 +738,7 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
             ground_command_cell_reference(state, state["aux_nav"].as_u64().unwrap()),
             "{context}: auxiliary NavCom"
         );
-        match actor.attack_target.target() {
+        match sim.substrate.entities.attack_target_of(id) {
             None => assert_eq!(
                 state["target"], 0,
                 "{context}: Target cleared before destination"
@@ -1962,7 +1962,12 @@ fn joined_two_paid_gi(route: OutputRoute) {
                 assert_eq!(frame, progress.completed_frame.unwrap() + 1);
                 assert_native_fields(&state, &golden["placed"], &format!("{context} PLACE"));
                 assert_eq!(
-                    json!(entity.body_facing_byte(frame)),
+                    json!(
+                        sim.substrate
+                            .entities
+                            .body_facing_byte(progress.id, frame)
+                            .unwrap()
+                    ),
                     golden["unlimbo_facing"]
                 );
                 assert_eq!(json!(transmissions), golden["delivery_radio"]);

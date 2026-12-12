@@ -1894,16 +1894,23 @@ fn ra2_capture_commences_guard_on_a_moving_attacking_victim() {
     let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
     let target = spawn(&mut sim, &rules, "E1", "YuriCountry", 14, 10);
     {
-        let entity = sim.substrate.entities.get_mut(victim).unwrap();
+        let (entity, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(victim)
+            .unwrap();
         entity
             .mission
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
-        entity
-            .attack_target
-            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
-        let next = entity.body_facing.destination().wrapping_add(0x4000);
-        assert!(entity.body_facing.set(next, now));
-        assert!(entity.body_facing.is_rotating(now));
+        attack_target.set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
+        let body_facing = sim
+            .substrate
+            .entities
+            .body_facing_mut_for_test(victim)
+            .unwrap();
+        let next = body_facing.destination().wrapping_add(0x4000);
+        assert!(body_facing.set(next, now));
+        assert!(body_facing.is_rotating(now));
     }
 
     assert!(sim.capture_unit(
@@ -1914,7 +1921,7 @@ fn ra2_capture_commences_guard_on_a_moving_attacking_victim() {
         &mut FrameEffects::default()
     ));
     let entity = sim.substrate.entities.get(victim).unwrap();
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.substrate.entities.attack_target_of(victim), None);
     assert_eq!(entity.mission.current().known(), Some(MissionType::Guard));
 }
 

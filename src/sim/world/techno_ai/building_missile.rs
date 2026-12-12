@@ -417,11 +417,12 @@ fn emp_cannon(
                 id,
                 cell,
             );
-            let Some(entity) = sim.substrate.entities.get_mut(id) else {
+            let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(id)
+            else {
                 return 1;
             };
-            if entity.body_facing.current(now) != body {
-                entity.body_facing.set(body, now);
+            if body_facing.current(now) != body {
+                body_facing.set(body, now);
             } else if let Some(barrel) = barrel
                 && entity.barrel_elevation().current(now) != barrel
             {
@@ -451,6 +452,7 @@ fn emp_cannon(
             } else {
                 (Some(PULSE_BALL_ANIM.to_owned()), PULSE_BALL_DELAY)
             };
+            let hot = sim.substrate.entities.hot_of(id).unwrap_or_default();
             let flh = fire_coordinate(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -458,7 +460,7 @@ fn emp_cannon(
                 sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 rules,
-                &FireSource::of_entity(entity),
+                &FireSource::of_entity(entity, hot.body_facing(), hot.attack_target().target()),
                 object,
                 0,
                 0,
@@ -708,7 +710,7 @@ fn emp_arc_pitch(
         None => true,
         Some(weapon) => {
             let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
-            let tar_com = entity.attack_target.target().and_then(|target| {
+            let tar_com = entities.attack_target_of(entity.stable_id()).and_then(|target| {
                 crate::sim::movement::ground_pose::target_get_coords(
                     target,
                     entities,
@@ -869,9 +871,10 @@ fn emp_shot<'r>(
     {
         entity.set_barrel_elevation(barrel, now);
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((slot, entity)) = substrate.entities.get_in_hot_slot(id) else {
         return EmpShot::Parked(1);
     };
+    let hot = substrate.entities.hot_at(slot);
     let flh = fire_coordinate(
         &substrate.entities,
         &*interner,
@@ -879,7 +882,7 @@ fn emp_shot<'r>(
         terrain,
         session.binary_frame(),
         rules,
-        &FireSource::of_entity(entity),
+        &FireSource::of_entity(entity, hot.body_facing(), hot.attack_target().target()),
         object,
         0,
         0,
@@ -1170,7 +1173,8 @@ fn launch_missile(
     id: u64,
     warning: Option<crate::sim::anim_class::AnimId>,
 ) -> Option<ProjectileCoord> {
-    let entity = substrate.entities.get(id)?;
+    let (slot, entity) = substrate.entities.get_in_hot_slot(id)?;
+    let hot = substrate.entities.hot_at(slot);
     let firing = entity
         .mission_leaf
         .as_building()
@@ -1198,7 +1202,7 @@ fn launch_missile(
         map.resolved_terrain.as_ref(),
         binary_frame,
         rules,
-        &FireSource::of_entity(entity),
+        &FireSource::of_entity(entity, hot.body_facing(), hot.attack_target().target()),
         object,
         0,
         0,

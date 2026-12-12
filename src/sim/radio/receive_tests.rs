@@ -96,7 +96,7 @@ fn infantry_output_link(weapons_factory: bool) -> (Simulation, crate::rules::rul
     building.lifecycle.set_cell_marked_for_test(true);
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("E1");
-    let mut infantry = GameEntity::new_at_frame_zero_for_test(
+    let (mut infantry, infantry_hot) = GameEntity::new_at_frame_with_hot_for_test(
         1,
         15,
         16,
@@ -109,11 +109,14 @@ fn infantry_output_link(weapons_factory: bool) -> (Simulation, crate::rules::rul
         0,
         5,
         false,
+        0,
     );
     infantry.lifecycle.set_in_limbo_for_test(false);
     infantry.lifecycle.set_cell_marked_for_test(true);
     infantry.seldom.radio_contacts.set_capacity(3);
-    sim.substrate.entities.insert(infantry);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(infantry, infantry_hot);
     assert_eq!(hello(&mut sim, 1, 2), RadioResponse::Roger);
     assert_eq!(
         transmit(
@@ -542,7 +545,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
                 .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
         }
         let carrier_type = sim.intern("TRAN");
-        let mut carrier = GameEntity::new_at_frame_zero_for_test(
+        let (mut carrier, carrier_hot) = GameEntity::new_at_frame_with_hot_for_test(
             1,
             10,
             10,
@@ -555,6 +558,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             0,
             5,
             false,
+            0,
         );
         let mut cargo = PassengerCargo::new(capacity.max(0) as u32, limit);
         for (index, entry) in input["cargo_sizes"].as_array().unwrap().iter().enumerate() {
@@ -565,9 +569,11 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             carrier
                 .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(99));
         }
-        sim.substrate.entities.insert(carrier);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(carrier, carrier_hot);
         let passenger_type = sim.intern("E1");
-        let mut passenger = GameEntity::new_at_frame_zero_for_test(
+        let (mut passenger, passenger_hot) = GameEntity::new_at_frame_with_hot_for_test(
             2,
             10,
             10,
@@ -584,6 +590,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             0,
             5,
             false,
+            0,
         );
         if input["controlled"].as_bool().unwrap_or(false) {
             passenger.seldom.mind_control = MindControlLink::controlled_by_for_test(99);
@@ -606,7 +613,9 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
                 ),
             ));
         }
-        sim.substrate.entities.insert(passenger);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(passenger, passenger_hot);
         if input["building"].as_bool().unwrap_or(false) {
             sim.substrate.occupancy.add(
                 10,
@@ -676,7 +685,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
     let mut sim = Simulation::with_seed(31);
     let own = sim.intern("Americans");
     let plane_type = sim.intern("SHAD");
-    let mut plane = GameEntity::new_at_frame_zero_for_test(
+    let (mut plane, plane_hot) = GameEntity::new_at_frame_with_hot_for_test(
         1,
         10,
         10,
@@ -689,27 +698,32 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
         0,
         5,
         false,
+        0,
     );
     plane.set_passenger_role_for_test(PassengerRole::transport(PassengerCargo::new(2, 0.0)));
-    sim.substrate.entities.insert(plane);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(plane, plane_hot);
     for (id, name) in [(2, "E1"), (3, "E2")] {
         let gi_type = sim.intern(name);
+        let (gi, gi_hot) = GameEntity::new_at_frame_with_hot_for_test(
+            id,
+            11,
+            10,
+            128,
+            128,
+            own,
+            Health::new(100),
+            gi_type,
+            EntityCategory::Infantry,
+            0,
+            5,
+            false,
+            0,
+        );
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
-                id,
-                11,
-                10,
-                128,
-                128,
-                own,
-                Health::new(100),
-                gi_type,
-                EntityCategory::Infantry,
-                0,
-                5,
-                false,
-            ));
+            .insert_with_hot_for_test(gi, gi_hot);
     }
     assert_eq!(
         super::can_load_query(

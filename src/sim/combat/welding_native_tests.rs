@@ -288,9 +288,8 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
         let input = &row["input"];
         sim.substrate
             .entities
-            .get_mut(roles["owner"])
+            .attack_target_mut_for_test(roles["owner"])
             .unwrap()
-            .attack_target
             .set_for_test(target(&roles, &input["tarcom"]));
         if input["cell_bridge"] == true {
             sim.map
@@ -346,9 +345,8 @@ fn birth(rules: &RuleSet, row: &Value) -> (Simulation, Roles, u64) {
     let owner = roles["owner"];
     sim.substrate
         .entities
-        .get_mut(owner)
+        .attack_target_mut_for_test(owner)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(roles["target"])));
     let id = spawn_particle_system(
         &mut sim.substrate,
@@ -417,7 +415,12 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
     let object = rules.object("FV").unwrap();
     let target = TargetKind::Entity(roles["target"]);
     let shot = AdmittedFire {
-        snap: build_attacker_snapshot(actor, target, None),
+        snap: build_attacker_snapshot(
+            actor,
+            sim.entities().body_facing(roles["owner"]).unwrap(),
+            target,
+            None,
+        ),
         obj: object,
         selected: combat_weapon::resolve_weapon_index(
             rules,
@@ -526,7 +529,7 @@ fn original_welding_pointer_expiry_and_target_setters_preserve_their_distinct_au
                 .unwrap();
                 let actor = sim.entities().get(roles["owner"]).unwrap();
                 assert_eq!(
-                    target_role(&roles, actor.attack_target.target()),
+                    target_role(&roles, sim.entities().attack_target_of(roles["owner"])),
                     expected["target"]
                 );
                 assert_eq!(
@@ -562,7 +565,7 @@ fn original_welding_pointer_expiry_and_target_setters_preserve_their_distinct_au
             ));
             let actor = sim.entities().get(roles["owner"]).unwrap();
             assert_eq!(
-                target_role(&roles, actor.attack_target.target()),
+                target_role(&roles, sim.entities().attack_target_of(roles["owner"])),
                 row["after"]["target"]
             );
             assert_eq!(
@@ -888,6 +891,7 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
         let object = rules.object("FV").unwrap();
         let snap = build_attacker_snapshot(
             sim.substrate.entities.get(owner).unwrap(),
+            sim.substrate.entities.body_facing(owner).unwrap(),
             TargetKind::Entity(roles["target"]),
             None,
         );
@@ -913,20 +917,25 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
                 1,
             );
             let rearm = fireat_rearm_frames(tail_rof, row["input"]["berserk"].as_bool().unwrap());
-            let actor = sim.substrate.entities.get_mut(owner).unwrap();
-            actor.rearm_after_fire(int(&row["input"]["frame"]), rearm);
+            let (actor, rearm_timer) = sim
+                .substrate
+                .entities
+                .get_mut_with_rearm_timer(owner)
+                .unwrap();
+            actor.rearm_after_fire(rearm_timer, int(&row["input"]["frame"]), rearm);
             actor.seldom.weapon_burst.complete_shot(weapon.burst.max(1));
             (rof, rearm)
         });
         assert_eq!(rof, int(&row["get_rof"]));
         assert_eq!(rearm, int(&row["rearm"]["rof"]));
         let actor = sim.substrate.entities.get(owner).unwrap();
+        let rearm_timer = sim.substrate.entities.rearm_timer(owner).unwrap().timer();
         assert_eq!(
-            actor.seldom.rearm_timer.timer().start_frame(),
+            rearm_timer.start_frame(),
             int(&row["rearm"]["rearm"][0])
         );
         assert_eq!(
-            actor.seldom.rearm_timer.timer().duration(),
+            rearm_timer.duration(),
             int(&row["rearm"]["rearm"][2])
         );
         assert_eq!(

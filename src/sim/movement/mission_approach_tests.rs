@@ -49,9 +49,8 @@ fn start_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
 fn target(sim: &mut Simulation, id: u64, target: u64) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .attack_target_mut_for_test(id)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
 }
 
@@ -374,8 +373,7 @@ fn a_rhino_stops_short_of_its_approach_cell_when_its_target_closes_in() {
         "came to rest at {cell:?}, stopped at {:?}",
         (x, y)
     );
-    let entity = sim.substrate.entities.get(rhino).unwrap();
-    assert!(entity.attack_target.target().is_some());
+    assert!(sim.substrate.entities.attack_target_of(rhino).is_some());
 }
 
 /// A Rhino on Area Guard with a Target out of range approaches it the same

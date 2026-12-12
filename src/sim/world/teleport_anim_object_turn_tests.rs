@@ -555,9 +555,6 @@ fn the_warp_restores_its_attackers_suspended_missions() {
     let rules = rules(false);
     let mut sim = relocating_legionnaire((8, 9));
     let mut attacker = GameEntity::test_default(2, "CMON", "Russians", 4, 5);
-    attacker
-        .attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(1)));
     attacker.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Attack),
         suspended: MissionId::from_known(MissionType::Guard),
@@ -574,12 +571,17 @@ fn the_warp_restores_its_attackers_suspended_missions() {
         .passive_scan_mut_for_test(2)
         .unwrap()
         .set_passively_acquired_target_for_test(true);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(2)
+        .unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(1)));
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
     let attacker = sim.substrate.entities.get(2).unwrap();
-    assert!(attacker.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(2).is_none());
     assert!(!sim.substrate.entities.passive_scan(2).unwrap().acquired());
     assert_eq!(
         attacker.mission.current(),

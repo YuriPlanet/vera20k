@@ -352,7 +352,11 @@ fn await_stopped_deck_pose(
             "accepted Stop clears NavCom"
         );
         if actor.passive_acquire_mission() == crate::sim::mission::MissionType::Guard
-            && !actor.body_facing.is_rotating(sim.test_parts().session.binary_frame())
+            && !sim
+                .entities()
+                .body_facing(id)
+                .unwrap()
+                .is_rotating(sim.test_parts().session.binary_frame())
             && crate::sim::movement::motion_query::is_moving(actor) == Some(false)
         {
             return;
@@ -540,7 +544,12 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
         assert_eq!(entity.position.z(), 6);
         assert!(entity.navigation.nav_com().is_none());
     }
-    assert!(!parked.body_facing.is_rotating(sim.test_parts().session.binary_frame()));
+    assert!(
+        !sim.entities()
+            .body_facing(blocker)
+            .unwrap()
+            .is_rotating(sim.test_parts().session.binary_frame())
+    );
     assert_eq!(
         crate::sim::movement::motion_query::is_moving(parked),
         Some(false)

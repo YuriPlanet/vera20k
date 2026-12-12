@@ -140,8 +140,14 @@ impl Simulation {
                 .entities
                 .get(id)
                 .ok_or("simple deploy receiver retired")?;
+            let body_facing = self
+                .substrate
+                .entities
+                .body_facing(id)
+                .ok_or("simple deploy receiver retired")?;
             if crate::sim::movement::motion_query::is_moving_now(
                 entity,
+                body_facing,
                 crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses),
                 self.session.binary_frame(),
             ) {
@@ -437,17 +443,23 @@ fn ares_simple_deploy_turning(
             || ((((rules.general.deploy_dir as u16) >> 4) + 1) >> 1) & 7,
             u16::from,
         );
-        let current = entity.body_facing_current(frame);
+        let Some(body_facing) = entities.body_facing(id) else {
+            return false;
+        };
+        let current = body_facing.current(frame);
         if (((current >> 12) + 1) >> 1) & 7 == dir {
             return false;
         }
         let moving = crate::sim::movement::motion_query::is_moving_now(
             entity,
+            body_facing,
             crate::sim::movement::SpeedRules::new(rules, interner, houses),
             frame,
         );
-        if !moving && let Some(entity) = entities.get_mut(id) {
-            crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
+        if !moving
+            && let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id)
+        {
+            crate::sim::movement::locomotor_do_turn(entity, body_facing, dir << 13, frame);
         }
         true
     } else {

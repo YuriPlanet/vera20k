@@ -350,6 +350,11 @@ impl Simulation {
                 .interner
                 .object_type(source.type_ref(), rules)
                 .expect("Disk source type");
+            let source_hot = self
+                .substrate
+                .entities
+                .hot_of(source.stable_id())
+                .unwrap_or_default();
             let muzzle = fire_coordinate(
                 &self.substrate.entities,
                 &self.interner,
@@ -357,7 +362,11 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 rules,
-                &FireSource::of_entity(source),
+                &FireSource::of_entity(
+                    source,
+                    source_hot.body_facing(),
+                    source_hot.attack_target().target(),
+                ),
                 obj,
                 0,
                 source.seldom.weapon_burst.index(),

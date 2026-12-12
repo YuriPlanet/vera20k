@@ -747,7 +747,7 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
     assert!(source.building.pending_building_fire.pending().is_none());
     assert_eq!(source.building.prism_support_count.count(), 0);
     assert_eq!(
-        source.seldom.rearm_timer.timer(),
+        sim.substrate.entities.rearm_timer(tower).unwrap().timer(),
         CdTimer::from_raw(
             expected["actor_after"]["rearm"][0].as_i64().unwrap() as i32,
             expected["actor_after"]["rearm"][1].as_i64().unwrap() as i32,

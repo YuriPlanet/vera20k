@@ -26,6 +26,7 @@ const DEFAULT_SLOWDOWN_DISTANCE: i32 = 500;
 /// them in `FlyLocomotionClass::UpdateFlightMotion` (`0x004CD600`), `0x004CE145..0x004CE2DB`.
 pub(crate) fn fly_speed_facts(
     entity: &crate::sim::game_entity::GameEntity,
+    has_target: bool,
     distance: i32,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules_context: Option<(
@@ -62,7 +63,7 @@ pub(crate) fn fly_speed_facts(
             ammo: entity.ammo().map_or(-1, |a| a.current()),
         },
         hunter_seeker: object.is_some_and(|o| o.hunter_seeker),
-        target: entity.attack_target.target().is_some(),
+        target: has_target,
         slowdown_distance: object.map_or(DEFAULT_SLOWDOWN_DISTANCE, |o| o.slowdown_distance),
     }
 }

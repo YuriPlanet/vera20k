@@ -77,6 +77,7 @@ impl Simulation {
     pub(super) fn unlimbo_authored_techno(
         &mut self,
         entity: GameEntity,
+        hot: crate::sim::entity_store::HotRow,
         authored: i32,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -93,6 +94,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.planning,
             entity,
+            hot,
             rules,
             &mut super::FrameEffects::default(),
         );

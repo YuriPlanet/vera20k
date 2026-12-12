@@ -1194,7 +1194,7 @@ fn update_unit_final_facing(
     terrain: &ResolvedTerrainGrid,
     native_frame: u32,
 ) {
-    let Some(entity) = entities.get_mut(entity_id) else {
+    let Some((entity, body_facing)) = entities.get_mut_with_body_facing(entity_id) else {
         return;
     };
     let Some(tube) = terrain
@@ -1205,7 +1205,7 @@ fn update_unit_final_facing(
         return;
     };
     let q32 = tube.direction.wrapping_shl(13).wrapping_sub(0x6001) & 0xffff_e000_u32 as i32;
-    entity.body_facing.snap(q32 as u16, native_frame);
+    body_facing.snap(q32 as u16, native_frame);
 }
 
 fn live_z_step(terrain: &ResolvedTerrainGrid, tube: &TubeFact) -> Option<i32> {

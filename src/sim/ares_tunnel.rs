@@ -459,15 +459,17 @@ impl Simulation {
             return;
         };
         let now = self.session.binary_frame();
-        let Some((owner, cell, z, facing, on_bridge)) =
-            self.substrate.entities.get(building).map(|entity| {
+        let Some((owner, cell, z, facing, on_bridge)) = self
+            .substrate
+            .entities
+            .get(building)
+            .zip(self.substrate.entities.body_facing_dir(building, now))
+            .map(|(entity, facing)| {
                 (
                     entity.owner(),
                     (entity.position.rx(), entity.position.ry()),
                     entity.position.z(),
-                    crate::util::direction_tables::round_facing16_to_8(
-                        entity.body_facing_current(now),
-                    ),
+                    facing,
                     entity.on_bridge(),
                 )
             })

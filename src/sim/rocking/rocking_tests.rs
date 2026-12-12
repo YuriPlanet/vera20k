@@ -227,13 +227,18 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
         .expect("ordinary stock ship admission");
     let object = rules.object("DEST").unwrap();
     let frame = sim.session.binary_frame();
+    let facing = sim
+        .substrate
+        .entities
+        .body_facing_current(ship, frame)
+        .unwrap();
     let entity = sim.substrate.entities.get_mut(ship).unwrap();
     assert!(entity.rocking.is_none());
     assert!(!super::update(
         entity,
         object,
         rules.general.fallback_coefficient,
-        frame
+        facing,
     ));
     assert!(
         entity.rocking.is_none(),
@@ -247,15 +252,20 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
         ship,
     );
     sim.apply_call_follow_ups_for_test(&rules);
+    let facing = sim
+        .substrate
+        .entities
+        .body_facing_current(ship, frame)
+        .unwrap();
+    assert_eq!(facing, 0);
     let entity = sim.substrate.entities.get_mut(ship).unwrap();
     assert!(entity.sinking.is_active());
     assert!(entity.rocking.is_none());
-    assert_eq!(entity.body_facing_current(frame), 0);
     assert!(!super::update(
         entity,
         object,
         rules.general.fallback_coefficient,
-        frame
+        facing,
     ));
     let actual = entity
         .rocking

@@ -1186,7 +1186,7 @@ pub fn resolve_weapon_index<'a>(
         index,
         entities,
         interner,
-        entity.attack_target.target(),
+        entities.attack_target_of(entity.stable_id()),
     )
 }
 
@@ -1952,7 +1952,7 @@ pub(crate) fn get_weapon_record<'r>(
         entities,
         rules,
         interner,
-        entity.attack_target.target(),
+        entities.attack_target_of(entity.stable_id()),
     )
 }
 

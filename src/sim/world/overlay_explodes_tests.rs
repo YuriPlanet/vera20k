@@ -157,7 +157,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
             TargetKind::Cell(12, 12),
             true,
         ),
-        sim.entities().get(tank).unwrap().attack_target.target(),
+        sim.entities().attack_target(tank).unwrap().target(),
         sim.entities().get(tank).unwrap().barrel_facing,
         sim.entities().turret_rotation_latch(tank).unwrap(),
     );

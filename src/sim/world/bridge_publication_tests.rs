@@ -111,9 +111,8 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
     sim.reveal(attacker);
     sim.substrate
         .entities
-        .get_mut(attacker)
+        .attack_target_mut_for_test(attacker)
         .unwrap()
-        .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Cell(4, 4)));
     let mut hit = event(&mut sim, (4, 4));
     let before = sim.scenario_rng.logical_state();
@@ -145,9 +144,8 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
     assert!(
         sim.substrate
             .entities
-            .get(attacker)
+            .attack_target(attacker)
             .unwrap()
-            .attack_target
             .target()
             .is_some()
     );
@@ -156,9 +154,8 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
     assert!(
         sim.substrate
             .entities
-            .get(attacker)
+            .attack_target(attacker)
             .unwrap()
-            .attack_target
             .target()
             .is_none()
     );
@@ -191,9 +188,8 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
         restored
             .substrate
             .entities
-            .get(attacker)
+            .attack_target(attacker)
             .unwrap()
-            .attack_target
             .target()
             .is_none()
     );

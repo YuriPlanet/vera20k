@@ -99,8 +99,8 @@ fn retaliates(case: RetaliationCase) -> bool {
     victim.set_type_ref_for_test(interner.intern("VICTIM"));
     victim.lifecycle.set_cell_marked_for_test(true);
     set_mission(&mut victim, case.mission, MissionId::NONE);
-    victim.body_facing.snap(0xC000, 0);
     entities.insert(victim);
+    entities.body_facing_mut_for_test(2).unwrap().snap(0xC000, 0);
 
     let mut occupancy = OccupancyGrid::new();
     for (id, rx) in [(1, source_rx), (2, victim_rx)] {
@@ -139,8 +139,7 @@ fn retaliates(case: RetaliationCase) -> bool {
     );
     let source = if case.rider { 3 } else { 1 };
     entities
-        .get(2)
-        .and_then(|victim| victim.attack_target.target())
+        .attack_target_of(2)
         .is_some_and(|attack| attack == TargetKind::Entity(source))
 }
 
@@ -351,7 +350,7 @@ fn gsi_04_07_damage_retaliation_peek_rejects_limbo_attacker() {
             victim.seldom.ai_sell_repair.was_attacked_by_enemy(),
             victim.mission.current(),
             victim.mission.suspended(),
-            victim.attack_target.target(),
+            entities.attack_target_of(2),
         )
     }
 
@@ -686,7 +685,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             health: victim.health.current(),
             mission: victim.mission.current(),
             suspended: victim.mission.suspended(),
-            target: victim.attack_target.target(),
+            target: entities.attack_target_of(2),
             links: victim
                 .capture_manager()
                 .expect("manager retained")

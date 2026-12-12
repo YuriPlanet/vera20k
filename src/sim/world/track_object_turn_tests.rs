@@ -248,8 +248,8 @@ fn accepted_chain_runs_sensor_callback_and_consumes_more_paid_points_in_same_obj
     );
     let selection = drive_track::select_drive_track(32, 64, false).unwrap();
     assert!(selection.entry_index > 0);
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.body_facing.snap(0x2000, 0);
+    let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
+    body_facing.snap(0x2000, 0);
     entity
         .navigation
         .set_path_replay_for_test(FootPathQueue::for_test(vec![2, 3], 0, Some((10, 10))));

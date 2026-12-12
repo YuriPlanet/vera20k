@@ -975,10 +975,15 @@ fn turning_unload_uses_the_turret_latch_and_native_cadence() {
             .substrate
             .mission_assign_exact(carrier, MissionId::from_known(MissionType::Unload), 100)
             .unwrap();
-        let entity = fx.sim.substrate.entities.get_mut(carrier).unwrap();
-        entity.body_facing = FacingClass::new(0, 5);
+        let (entity, body_facing) = fx
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(carrier)
+            .unwrap();
+        *body_facing = FacingClass::new(0, 5);
         if hull_turning {
-            entity.body_facing.set(0x2000, 100);
+            body_facing.set(0x2000, 100);
         }
         entity.mission.set_handler_state(super::STATE_TURNING);
         fx.sim
@@ -992,9 +997,8 @@ fn turning_unload_uses_the_turret_latch_and_native_cadence() {
             fx.sim
                 .substrate
                 .entities
-                .get(carrier)
+                .body_facing(carrier)
                 .unwrap()
-                .body_facing
                 .is_rotating(101),
             hull_turning
         );
@@ -1079,7 +1083,14 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
     }
     let entity = fx.sim.substrate.entities.get(carrier).unwrap();
     assert_eq!(entity.mission.handler_state(), super::STATE_TURNING);
-    assert!(entity.body_facing.is_rotating(fx.frame()));
+    assert!(
+        fx.sim
+            .substrate
+            .entities
+            .body_facing(carrier)
+            .unwrap()
+            .is_rotating(fx.frame())
+    );
     let bytes = crate::sim::snapshot::GameSnapshot::save_validated(&fx.sim, 17, 23, "unload", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load_validated(&bytes, 17, 23, "")
         .unwrap()
@@ -1133,7 +1144,12 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
                 if order.is_empty() {
                     let entity = fx.sim.substrate.entities.get(carrier).unwrap();
                     assert!(
-                        entity.body_facing.is_rotating(fx.frame()),
+                        fx.sim
+                            .substrate
+                            .entities
+                            .body_facing(carrier)
+                            .unwrap()
+                            .is_rotating(fx.frame()),
                         "turretless BFRT must eject at its mid-turn heading (frame {})",
                         fx.frame()
                     );
@@ -1148,7 +1164,13 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
                     // advance_tick has advanced the public clock. Compare
                     // the heading actually consumed during the object turn.
                     assert_eq!(
-                        u64::from(entity.body_facing_current(fx.frame() - 1)),
+                        u64::from(
+                            fx.sim
+                                .substrate
+                                .entities
+                                .body_facing_current(carrier, fx.frame() - 1)
+                                .unwrap()
+                        ),
                         ejection["ejection_heading"].as_u64().unwrap()
                     );
                     let position = ejection["passenger_position"].as_array().unwrap();
@@ -1239,7 +1261,12 @@ fn retail_aligned_transports_wait_only_for_their_turrets() {
             fx.tick();
             let entity = fx.sim.substrate.entities.get(carrier).unwrap();
             assert!(
-                !entity.body_facing.is_rotating(fx.frame()),
+                !fx.sim
+                    .substrate
+                    .entities
+                    .body_facing(carrier)
+                    .unwrap()
+                    .is_rotating(fx.frame()),
                 "{kind}: aligned hull"
             );
             if entity.mission.handler_state() == super::STATE_TURNING

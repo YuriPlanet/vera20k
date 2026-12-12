@@ -293,14 +293,14 @@ fn teleporter_bound_for_its_refinery(
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
-    let e = sim.substrate.entities.get_mut(miner).unwrap();
+    let (e, body_facing) = sim.substrate.entities.get_mut_with_body_facing(miner).unwrap();
     assert_eq!(
         e.locomotor.as_ref().map(|loco| loco.active_kind()),
         Some(LocomotorKind::Drive)
     );
     e.seldom.radio_contacts.set_slot(0, refinery);
     // Facing the route's east words, so a clear step is taken in the call.
-    e.body_facing = FacingClass::with_rate_of(2 << 13, &e.body_facing);
+    *body_facing = FacingClass::with_rate_of(2 << 13, body_facing);
     sim.session.set_binary_frame_for_test(100);
     (sim, rules, registry, miner)
 }
@@ -803,9 +803,8 @@ fn drive_to_first_head(
     use crate::sim::movement::track_head::committed_track_head;
     sim.substrate
         .entities
-        .get_mut(id)
+        .body_facing_mut_for_test(id)
         .unwrap()
-        .body_facing
         .snap(0x4000, 0);
     order(sim, rules, id, (20, 10));
     for frame in 101..200 {
@@ -870,9 +869,8 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
     order(&mut sim, &rules, id, (10, 16));
     sim.substrate
         .entities
-        .get_mut(id)
+        .attack_target_mut_for_test(id)
         .unwrap()
-        .attack_target
         .set_for_test(None);
     assert!(
         sim.mission_restore_represented(
@@ -930,9 +928,8 @@ fn queued_waypoint_arrival_returns_before_the_continuation() {
     let (mut sim, rules, registry, id) = unit(&json!({"family": "drive", "mission": 2}));
     sim.substrate
         .entities
-        .get_mut(id)
+        .body_facing_mut_for_test(id)
         .unwrap()
-        .body_facing
         .snap(0x4000, 0);
     order(&mut sim, &rules, id, (12, 10));
     sim.substrate

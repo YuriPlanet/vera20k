@@ -258,10 +258,8 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
     let (mut sim, rules, id) = spawned_sub();
     sim.substrate
         .entities
-        .get_mut(id)
+        .rearm_timer_mut_for_test(id)
         .unwrap()
-        .seldom
-        .rearm_timer
         .set_for_test(crate::sim::timer::CdTimer::started(0, 20));
 
     for frame in 0..20 {

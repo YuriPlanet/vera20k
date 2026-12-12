@@ -1446,7 +1446,7 @@ mod tests {
 
     /// Insert a vehicle on the bridge deck at (5,5) with deck_level=3.
     fn spawn_deck_unit(entities: &mut EntityStore) -> u64 {
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_with_hot_for_test(
             1,
             5,
             5,
@@ -1459,12 +1459,13 @@ mod tests {
             0,
             5,
             true,
+            0,
         );
         entity.set_on_bridge(true);
         entity.lifecycle.set_in_limbo_for_test(false);
         entity.lifecycle.set_cell_marked_for_test(true);
         entity.locomotor = Some(drive_loco_on_bridge());
-        entities.insert(entity);
+        entities.insert_with_hot_for_test(entity, hot);
         1
     }
 

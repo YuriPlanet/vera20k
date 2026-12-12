@@ -838,7 +838,11 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     // The scan starts behind the facing; a foundation cell refuses the Foot
     // (its NavCom went with its entry, `0x004DF0D0`), so the first exit is
     // the first octant off the foundation.
-    let facing = entity(&sim, reactor).body_facing_current(sim.session.binary_frame());
+    let facing = sim
+        .substrate
+        .entities
+        .body_facing_current(reactor, sim.session.binary_frame())
+        .unwrap();
     let start = usize::from(crate::util::direction_tables::dir_from_facing16(
         facing.wrapping_add(0x7FFF),
     ));
@@ -956,9 +960,8 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
     let owner = entity(&sim, reactor).owner();
     sim.substrate
         .entities
-        .get_mut(reactor)
+        .body_facing_mut_for_test(reactor)
         .unwrap()
-        .body_facing
         .set(0, sim.session.binary_frame());
 
     // The first strict pair is north: Location (16,10), exit (16,9),

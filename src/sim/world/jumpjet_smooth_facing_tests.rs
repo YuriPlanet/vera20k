@@ -52,7 +52,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
 
     let facing = |sim: &Simulation| {
         let frame = sim.session().binary_frame();
-        sim.entities().get(hawk).unwrap().body_facing.current(frame)
+        sim.entities().body_facing_current(hawk, frame).unwrap()
     };
     let landed = |sim: &Simulation| {
         let entity = sim.entities().get(hawk).unwrap();

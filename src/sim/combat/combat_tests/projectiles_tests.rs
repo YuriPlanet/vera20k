@@ -297,11 +297,11 @@ fn gsi_08_06_homing_launch_uses_one_lepton_and_stores_speed_as_the_ceiling() {
 
     let mut store = EntityStore::new();
     let mut shooter = make_entity_owned(1, "LNCHR", 5, 5, 300, "Soviet");
-    shooter.body_facing.snap(0x0000, 0);
     shooter.barrel_facing = Some(crate::sim::movement::facing_class::FacingClass::new(
         0x4000, 0,
     ));
     store.insert(shooter);
+    store.body_facing_mut_for_test(1).unwrap().snap(0x0000, 0);
     let _ = test_intern("HTNK");
     store.insert(make_entity_owned(2, "HTNK", 8, 5, 2000, "Americans"));
     let mut interner = test_interner();

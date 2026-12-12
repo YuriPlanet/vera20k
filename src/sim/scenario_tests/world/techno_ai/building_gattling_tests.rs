@@ -492,7 +492,11 @@ fn gattling_attack_matches_the_original() {
             "{name} queue"
         );
         assert_eq!(
-            entity.attack_target.target().is_some(),
+            sim.test_parts()
+                .substrate
+                .entities
+                .attack_target_of(building)
+                .is_some(),
             row["target"].is_string(),
             "{name} target"
         );
@@ -585,12 +589,11 @@ fn building_fire_finishes_before_the_mission_returns() {
         &mut ObjectAiCtx::default(),
     );
     assert!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(building)
+            .rearm_timer(building)
             .unwrap()
-            .seldom
-            .rearm_timer
             .remaining(FRAME as i32)
             > 0,
         "FireAt must rearm before returning to the mission, not after Logic"
@@ -919,12 +922,11 @@ fn gattling_cadence_matches_the_original() {
             );
             if let Some(weapon) = native_shot {
                 shots_compared += 1;
-                sim.test_parts_mut().substrate
+                sim.test_parts_mut()
+                    .substrate
                     .entities
-                    .get_mut(building)
+                    .rearm_timer_mut_for_test(building)
                     .unwrap()
-                    .seldom
-                    .rearm_timer
                     .start((base + k as i64) as i32, ROF[weapon]);
             }
             loops_compared += count(native_events, "play_at", None);
@@ -1012,10 +1014,11 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
     let ground = ["AGGattling", "AGGattling2", "AGGattling3"];
     let owner = gattling_sound_owner(cannon);
     let state = |scenario: &crate::headless_scenario::HeadlessScenario| {
-        let entity = scenario.sim().test_parts().substrate.entities.get(cannon).unwrap();
+        let entities = scenario.sim().entities();
+        let entity = entities.get(cannon).unwrap();
         (
             entity.mission.current().known(),
-            entity.attack_target.target().is_some(),
+            entities.attack_target_of(cannon).is_some(),
             entity.gattling.stage(),
             entity.gattling.value(),
         )

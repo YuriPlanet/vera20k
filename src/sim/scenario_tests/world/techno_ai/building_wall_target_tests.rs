@@ -97,10 +97,20 @@ impl WallScene {
     }
 
     fn old_target(&mut self) {
-        let entity = self.sim.test_parts_mut().substrate.entities.get_mut(self.building).unwrap();
-        entity
-            .attack_target
+        self.sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .attack_target_mut_for_test(self.building)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(self.target)));
+        let entity = self
+            .sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut(self.building)
+            .unwrap();
         for _ in 0..7 {
             entity.seldom.weapon_burst_mut_for_test().advance();
         }
@@ -108,12 +118,10 @@ impl WallScene {
 
     fn target(&self) -> Option<TargetKind> {
         self.sim
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(self.building)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(self.building)
     }
 }
 
@@ -295,7 +303,7 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             Some(TargetKind::Entity(scene.target))
         );
         assert_eq!(
-            entity.attack_target.target(),
+            scene.target(),
             (!blocked).then_some(TargetKind::Entity(scene.target))
         );
         assert_eq!(

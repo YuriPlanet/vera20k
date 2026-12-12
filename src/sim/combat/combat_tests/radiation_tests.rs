@@ -168,15 +168,7 @@ fn rad_damage_fires_on_application_delay_boundary_only() {
         native_row(16, 5)["final_health"].as_i64().unwrap()
     );
     // Sourceless damage must not arm retaliation.
-    assert!(
-        sim.substrate
-            .entities
-            .get(inf)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_none()
-    );
+    assert!(sim.substrate.entities.attack_target_of(inf).is_none());
 
     // Frame 17: off-boundary again.
     assert_eq!(native_row(17, 0)["admitted"], false);
@@ -215,7 +207,7 @@ fn gsi_04_07_damage_periodic_radiation_enters_direct_receiver_once() {
         "raw 100 / VeteranArmor 1.5 = 66; ftol(66 x heavy 10%) = 6 once"
     );
     assert!(
-        target.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(tank).is_none(),
         "periodic radiation cannot arm retaliation"
     );
     assert!(
@@ -614,13 +606,7 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     let events = guard_visit(&mut sim, 2);
     assert_eq!(events.len(), 0, "gate closed after re-arm");
     assert!(
-        sim.substrate
-            .entities
-            .get(deso)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_none(),
+        sim.substrate.entities.attack_target_of(deso).is_none(),
         "synthesized self-target is cleared once the gate closes"
     );
 

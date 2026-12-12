@@ -1295,10 +1295,10 @@ impl Simulation {
                         .and_then(|record| {
                             crate::rules::infantry_sequence::completion_facing(record.facing_hint)
                         })
-                        && let Some(actor) = self.substrate.entities.get_mut(id)
+                        && let Some(body_facing) = self.substrate.entities.body_facing_mut(id)
                     {
                         crate::sim::animation::snap_completion_facing(
-                            &mut actor.body_facing,
+                            body_facing,
                             facing,
                             self.session.binary_frame(),
                         );
@@ -2008,6 +2008,7 @@ impl Simulation {
         };
         let moving_now = super::motion_query::is_really_moving_now(
             actor,
+            self.substrate.entities.body_facing(id).unwrap_or_default(),
             super::SpeedRules::new(rules, &self.interner, &self.houses),
             self.session.binary_frame(),
         );
@@ -2294,7 +2295,11 @@ fn infantry_default_action(
     let Some(actor) = substrate.entities.get(id) else {
         return;
     };
-    let arm = default_arm_request(actor, action);
+    let arm = default_arm_request(
+        actor,
+        substrate.entities.attack_target_of(id).is_some(),
+        action,
+    );
     let (DefaultArm::Designation(requested) | DefaultArm::Request(requested)) = arm;
     let result = infantry_do_action(
         playfield_bounds,
@@ -2359,13 +2364,9 @@ pub(crate) enum DefaultArm {
 /// ordinary Teleport requests; Rocket keeps its false fallback until its
 /// destination producer supplies the common query. The designation repeat
 /// uses Is_Moving alone, without the walk arm's speed threshold.
-pub(crate) fn default_arm_request(actor: &GameEntity, action: i32) -> DefaultArm {
+pub(crate) fn default_arm_request(actor: &GameEntity, has_target: bool, action: i32) -> DefaultArm {
     let is_moving = super::motion_query::is_moving(actor) == Some(true);
-    if matches!(action, 40 | 41)
-        && actor.airstrike_link().is_some()
-        && actor.attack_target.target().is_some()
-        && !is_moving
-    {
+    if matches!(action, 40 | 41) && actor.airstrike_link().is_some() && has_target && !is_moving {
         return DefaultArm::Designation(if is_prone(actor) { 41 } else { 40 });
     }
     let moving = is_moving && actor.foot_speed.above_tenth();

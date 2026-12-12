@@ -265,15 +265,17 @@ fn approach_retargets_a_destroyable_cliff_cell_to_its_nearest_imaged_cell() {
         .expect("tank spawns");
     sim.substrate
         .entities
-        .get_mut(tank)
+        .attack_target_mut_for_test(tank)
         .unwrap()
-        .attack_target
         .set_for_test(Some(combat::TargetKind::Cell(10, 10)));
 
     sim.approach_target(tank, &rules, None, &mut FrameEffects::default());
 
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(tank),
+        Some(TargetKind::Cell(8, 10))
+    );
     let tank = sim.substrate.entities.get(tank).unwrap();
-    assert_eq!(tank.attack_target.target(), Some(TargetKind::Cell(8, 10)));
     assert!(
         matches!(tank.navigation.nav_com(), Some(NavTargetRef::Cell { .. })),
         "{:?}",
@@ -296,11 +298,17 @@ fn approach_takes_the_first_queued_destination_of_any_kind() {
     let enemy = spawn(&mut sim, "Russians", 20);
     let escort = spawn(&mut sim, "Americans", 8);
     let queued = [NavTargetRef::object(escort), NavTargetRef::cell(5, 5)];
-    let actor = sim.substrate.entities.get_mut(tank).unwrap();
-    actor
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(tank)
+        .unwrap()
         .set_for_test(Some(combat::TargetKind::Entity(enemy)));
-    actor.navigation.set_nav_queue_for_test(queued.to_vec());
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .unwrap()
+        .navigation
+        .set_nav_queue_for_test(queued.to_vec());
 
     let answer = sim
         .approach_foot_target(tank, &rules, None, &mut FrameEffects::default())
@@ -355,9 +363,8 @@ fn the_approach_search_memo_answers_as_reading_again() {
                 }
                 sim.substrate
                     .entities
-                    .get_mut(mover)
+                    .attack_target_mut_for_test(mover)
                     .unwrap()
-                    .attack_target
                     .set_for_test(Some(combat::TargetKind::Entity(enemy)));
                 let dummy = sim
                     .map
@@ -396,11 +403,15 @@ fn batched_approach_matches_serial_and_rejects_occupied_cell() {
         let enemy = sim
             .spawn_object_at_height("TANK", "Russians", 20, 10, 0, 0, &rules)
             .expect("enemy");
-        let actor = sim.substrate.entities.get_mut(mover).unwrap();
-        actor
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(mover)
+            .unwrap()
             .set_for_test(Some(combat::TargetKind::Entity(enemy)));
-        actor
+        sim.substrate
+            .entities
+            .get_mut(mover)
+            .unwrap()
             .mission
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
         (sim, mover, enemy)
@@ -523,11 +534,15 @@ fn batched_approach_rejects_second_choice_when_first_candidate_vacates() {
         let enemy = sim
             .spawn_object_at_height("TANK", "Russians", 20, 10, 0, 0, &rules)
             .expect("enemy");
-        let actor = sim.substrate.entities.get_mut(mover).unwrap();
-        actor
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(mover)
+            .unwrap()
             .set_for_test(Some(combat::TargetKind::Entity(enemy)));
-        actor
+        sim.substrate
+            .entities
+            .get_mut(mover)
+            .unwrap()
             .mission
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
         (sim, mover, enemy)

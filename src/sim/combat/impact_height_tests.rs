@@ -350,8 +350,8 @@ fn force_fire_on_raised_ground_places_the_explosion_at_the_terrain_height() {
     // native body gate compares (`UnitClass::GetFireError @ 0x00740FD0`
     // step 17). Face it south at the force-fire cell so this test measures
     // impact height, not turn-to-fire.
-    firer.body_facing.snap(0x8000, 0);
     store.insert(firer);
+    store.body_facing_mut_for_test(1).unwrap().snap(0x8000, 0);
     let mut interner = test_interner();
     assert!(
         install_cell_attack_target_for_test(&mut store, 1, 5, 6, Some(&rules), &interner),

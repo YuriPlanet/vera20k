@@ -687,8 +687,9 @@ impl OracleTeam {
                 entity.seldom.radio_contacts.insert(zone);
             }
             entity.set_archive_target(flag(&member["archive"]).then_some(ORACLE_ARCHIVE));
-            entity
-                .attack_target
+            sim.entities_mut_for_test()
+                .attack_target_mut_for_test(id)
+                .unwrap()
                 .set_for_test(Some(crate::sim::combat::TargetKind::Cell(2, 2)));
             members.push(id);
         }
@@ -854,7 +855,7 @@ impl OracleTeam {
                     "{at}: NavCom"
                 );
                 assert_eq!(
-                    entity.attack_target.target(),
+                    self.sim.entities().attack_target_of(id),
                     (!untargeted[index]).then_some(crate::sim::combat::TargetKind::Cell(2, 2)),
                     "{at}: target"
                 );

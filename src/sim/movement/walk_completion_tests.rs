@@ -124,10 +124,10 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
         z: 0,
     };
     let body = FacingClass::new(0x3FFF, 0);
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
     actor.position.set_sub_x_for_test(SimFixed::from_num(184));
     actor.position.set_sub_y_for_test(SimFixed::from_num(64));
-    actor.body_facing = body;
+    *body_facing = body;
     actor
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(6, 6)));
@@ -153,7 +153,8 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
     assert_eq!(actor.navigation.path_replay().remaining_directions(), &[4]);
     assert_eq!(actor.locomotor.as_ref().unwrap().step_head(), None);
     assert_eq!(
-        actor.body_facing, body,
+        sim.substrate.entities.body_facing(id).unwrap(),
+        body,
         "completion must not anticipate the corner"
     );
 
@@ -176,17 +177,17 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
             &mut sim.scenario_rng,
         );
         assert_eq!(accepted, !blocked);
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        assert_eq!(actor.body_facing, body);
+        let (actor, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
+        assert_eq!(*body_facing, body);
         if accepted {
             let next = actor.locomotor.as_ref().unwrap().step_head().unwrap();
             let desired = crate::util::direction_tables::facing16_from_delta(
                 next.x - head.x,
                 next.y - head.y,
             );
-            assert!(walk_head::finish_fresh_head(actor, 101));
+            assert!(walk_head::finish_fresh_head(actor, body_facing, 101));
             assert_ne!(desired, body.current(101));
-            assert_eq!(actor.body_facing.current(101), desired);
+            assert_eq!(body_facing.current(101), desired);
         }
     }
 }

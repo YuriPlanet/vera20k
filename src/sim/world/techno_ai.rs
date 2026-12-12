@@ -189,13 +189,16 @@ pub(crate) fn wave_update_context(
         let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
         ProjectileCoord::new(location.x, location.y, location.z)
     });
-    let owner_current_target = owner.and_then(|entity| entity.attack_target.target());
+    let owner_current_target = wave
+        .owner_id()
+        .and_then(|owner_id| entities.attack_target_of(owner_id));
     let owner_fire_coordinate = owner.and_then(|entity| {
         let object = interner.object_type(entity.type_ref(), rules)?;
         // GetFLH(0, null) still mirrors by the owner's current burst
         // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does; the full
         // burst index also selects a Phobos extra turret.
         let burst_index = entity.seldom.weapon_burst.index();
+        let body_facing = entities.body_facing(entity.stable_id())?;
         Some(
             crate::sim::combat::fire_coord::fire_coordinate(
                 entities,
@@ -204,7 +207,11 @@ pub(crate) fn wave_update_context(
                 terrain,
                 session.binary_frame(),
                 rules,
-                &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
+                &crate::sim::combat::fire_coord::FireSource::of_entity(
+                    entity,
+                    body_facing,
+                    owner_current_target,
+                ),
                 object,
                 flh_index(entity),
                 burst_index,

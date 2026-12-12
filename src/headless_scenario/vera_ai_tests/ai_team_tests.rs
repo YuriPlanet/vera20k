@@ -86,7 +86,7 @@ fn retail_skirmish_plays_the_same_frames_with_idle_sleep_off() {
 
 /// Whether `entity` aims at an object of another house.
 fn aims_at_another_house(sim: &Simulation, entity: &crate::sim::game_entity::GameEntity) -> bool {
-    match entity.attack_target.target() {
+    match sim.entities().attack_target_of(entity.stable_id()) {
         Some(crate::sim::combat::TargetKind::Entity(id)) => sim
             .entities()
             .get(id)
@@ -257,7 +257,7 @@ fn retail_yuri_teams_attack() {
         };
         aims_at_another_house(sim, entity)
             && matches!(
-                entity.attack_target.target(),
+                sim.entities().attack_target_of(id),
                 Some(crate::sim::combat::TargetKind::Entity(target))
                     if sim.entities().get(target).is_some_and(|target| {
                         target.category() == EntityCategory::Structure

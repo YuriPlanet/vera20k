@@ -442,9 +442,13 @@ impl Simulation {
         // write goes through the class setter, which raises it.
         if drop_tarcom {
             let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
-            let entity = self.substrate.entities.get_mut(id).unwrap();
+            let (entity, attack_target) = self
+                .substrate
+                .entities
+                .get_mut_with_attack_target(id)
+                .unwrap();
             let note = entity.note_names();
-            entity.attack_target.set(None, note);
+            attack_target.set(None, note);
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
                 &self.substrate.entities,
@@ -465,11 +469,12 @@ impl Simulation {
         if !found {
             let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
             if let Some(target) = fallback
-                && let Some(entity) = self.substrate.entities.get_mut(id)
+                && let Some((entity, attack_target)) =
+                    self.substrate.entities.get_mut_with_attack_target(id)
             {
                 // `0x004DF4A5`.
                 let note = entity.note_names();
-                entity.attack_target.set(target, note);
+                attack_target.set(target, note);
             }
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
@@ -522,7 +527,7 @@ pub(crate) fn foot_arrival_step(
 ) -> Option<ArrivalStep> {
     let entity = entities.get(id)?;
     let mega = entity.seldom.mega_mission;
-    let tarcom = entity.attack_target.target();
+    let tarcom = entities.attack_target_of(id);
     let in_reach = |target| {
         foot_in_auxiliary_search_range(
             occupancy,

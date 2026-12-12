@@ -1765,12 +1765,13 @@ fn infantry_per_cell_idle_commence(
     binary_frame: u32,
     id: u64,
 ) {
+    let has_target = entities.attack_target_of(id).is_some();
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
     let idle = entity.mission.queued() == MissionId::NONE
         && entity.navigation.nav_com().is_none()
-        && entity.attack_target.target().is_none()
+        && !has_target
         && entity.seldom.radio_contacts.is_empty();
     if idle {
         call_follow_ups.idle(id);
@@ -1863,7 +1864,7 @@ impl Simulation {
             _ => None,
         };
         let targeted = matches!(
-            infantry.attack_target.target(),
+            self.substrate.entities.attack_target_of(id),
             Some(crate::sim::combat::TargetKind::Entity(target)) if target == candidate
         );
         if !nav_com_is(infantry, candidate)

@@ -966,17 +966,10 @@ impl Run<'_, '_, '_, '_> {
                     TargetKind::Entity(other)
                 }
                 Target::Object(_) => return status(Status::Gone),
-                Target::None => {
-                    let held = self
-                        .sim
-                        .entities()
-                        .get(id)
-                        .and_then(|entity| entity.attack_target.target());
-                    match held {
-                        Some(held) => held,
-                        None => return status(Status::Gone),
-                    }
-                }
+                Target::None => match self.sim.entities().attack_target_of(id) {
+                    Some(held) => held,
+                    None => return status(Status::Gone),
+                },
                 other => return invalid(format!("{other:?} is not a FireWeapon target")),
             }
         };

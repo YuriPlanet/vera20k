@@ -311,8 +311,16 @@ fn set_facing_turns_the_tank() {
         scene.runtime.simulation.module_set_facing(tank, 64),
         Status::Ok
     );
-    let entity = scene.sim().entities().get(tank).expect("tank");
-    assert_eq!(entity.body_facing.destination() >> 8, 64);
+    assert_eq!(
+        scene
+            .sim()
+            .entities()
+            .body_facing(tank)
+            .expect("tank")
+            .destination()
+            >> 8,
+        64
+    );
 }
 
 #[test]

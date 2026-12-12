@@ -333,7 +333,9 @@ fn compare(s: &Scene, native: &Value, context: &str) {
             ])
         },
     );
-    let stage = s.sim.substrate.entities.stage(e.stable_id()).unwrap();
+    let hot = s.sim.substrate.entities.hot_of(e.stable_id()).unwrap();
+    let stage = hot.stage();
+    let body_facing = hot.body_facing();
     let stage_raw = serde_json::to_value(stage).unwrap();
     let house = s.sim.houses.get(&e.owner()).unwrap();
     let view = s.sim.scenario_rng.logical_view();
@@ -344,7 +346,7 @@ fn compare(s: &Scene, native: &Value, context: &str) {
         "dispatch_timer":[e.mission.dispatch_timer().start_frame(),e.mission.dispatch_timer().delay()],
         "nav_queue_count":e.navigation.nav_queue().len(), "miner_nav":nav_name(s,e.navigation.nav_com()),
         "archive":nav_name(s,archive), "pending_entry":pending,
-        "target":e.attack_target.target().map_or(Value::Null, |t| match t { TargetKind::Entity(id)=>s.name(id), TargetKind::Cell(rx,ry)=>json!([rx,ry]) }),
+        "target":hot.attack_target().target().map_or(Value::Null, |t| match t { TargetKind::Entity(id)=>s.name(id), TargetKind::Cell(rx,ry)=>json!([rx,ry]) }),
         "health":e.health.current(),"strength":s.sim.object_type(e.type_ref(),&s.rules).unwrap().strength,
         "locomotor_powered":u8::from(e.locomotor.as_ref().unwrap().is_powered()),
         "locomotor_kind":if e.locomotor.as_ref().unwrap().active_kind()==crate::rules::locomotor_type::LocomotorKind::Hover {"hover"} else {"drive"},
@@ -352,7 +354,7 @@ fn compare(s: &Scene, native: &Value, context: &str) {
         "refinery_queued":b.mission.queued().raw(), "building_repairing":b.building_ready_latch(),
         "stage":[stage.value(),stage.timer().start_frame(),stage.timer().duration(),stage.rate()],
         "stage_changed":stage_raw["changed"],"stage_step":stage_raw["increment"],
-        "facing":{"desired":e.body_facing.destination(),"start":e.body_facing.start_word(),"timer_start":e.body_facing.timer_start_frame().map_or(-1,|n|n as i32),"duration":e.body_facing.timer_duration()},
+        "facing":{"desired":body_facing.destination(),"start":body_facing.start_word(),"timer_start":body_facing.timer_start_frame().map_or(-1,|n|n as i32),"duration":body_facing.timer_duration()},
         "unloading":u8::from(s.sim.miner_of(e).is_some_and(|m|m.unload_active())),
         "harvesting":u8::from(s.sim.miner_of(e).is_some_and(|m|m.harvesting())),
         "storage":storage,"balance":house.economy().credits(),"score":house.economy().score(),

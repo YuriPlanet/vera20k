@@ -525,12 +525,7 @@ pub(crate) fn spawn_particle_system(
     // 62DE35..62DE5A: the target pointer and its frozen coordinate are
     // distinct. An owner Techno contributes its current TarCom; without
     // an owner the constructor retains the supplied target itself.
-    let target_ref = owner_entity.map_or(target, |owner| {
-        substrate
-            .entities
-            .get(owner)
-            .and_then(|owner| owner.attack_target.target())
-    });
+    let target_ref = owner_entity.map_or(target, |owner| substrate.entities.attack_target_of(owner));
     // Constructor62DE6D..62DEAF: retain Location - owner GetCoords,
     // not the current type's DamageSmokeOffset. Smoke62ED49 consumes
     // this stored world-lepton displacement; other behaviors retain it.

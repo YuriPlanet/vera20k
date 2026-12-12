@@ -435,7 +435,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                 e.mission.current(),
                 e.mission.queued(),
                 e.navigation.nav_com(),
-                e.attack_target.target(),
+                s.sim.substrate.entities.attack_target_of(s.miner),
             )),
             s.sim.substrate.entities.get(victim).map(|e| (
                 e.health.current(),

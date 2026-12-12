@@ -81,9 +81,8 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, cell: (
 fn target(sim: &mut Simulation, actor: u64, target: u64) {
     sim.substrate
         .entities
-        .get_mut(actor)
+        .attack_target_mut_for_test(actor)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
 }
 

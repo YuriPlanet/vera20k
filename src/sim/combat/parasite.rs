@@ -389,14 +389,17 @@ impl Simulation {
         if !mega_mission(&self.substrate.entities, owner).is_attack_move() {
             let before =
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, owner);
-            if let Some((entity, passive_scan)) =
-                self.substrate.entities.get_mut_with_passive_scan(owner)
+            if let Some((entity, attack_target, passive_scan)) = self
+                .substrate
+                .entities
+                .get_mut_with_target_and_passive_scan(owner)
             {
                 if clear_archive {
                     entity.set_archive_target(None);
                 }
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    attack_target,
                     passive_scan,
                     None,
                     rules.ares_form(),
@@ -560,13 +563,15 @@ impl Simulation {
             .class_mut()
             .unwrap()
             .arm_damage_timer(frame, rof);
-        let Some(victim_entity) = self.substrate.entities.get_mut(victim) else {
+        let Some((victim_entity, victim_facing)) =
+            self.substrate.entities.get_mut_with_body_facing(victim)
+        else {
             return;
         };
         victim_entity.parasite.arm_paralysis(frame, paralyzes);
         let infantry = victim_entity.category() == EntityCategory::Infantry;
         let location = ground_pose::position_world_coord(&victim_entity.position);
-        let raw = victim_entity.body_facing_current(frame);
+        let raw = victim_facing.current(frame);
         let (amount, ignore_defenses) = if infantry {
             // 0x0062A0AF: an Infantry victim takes its own current Health,
             // ignoring defenses: one bite kills unless ReceiveDamage refuses.
@@ -737,10 +742,14 @@ impl Simulation {
         let (speed_type, movement_zone) = (owner_object.speed_type, owner_object.movement_zone);
         let rof =
             weapon_zero(rules, owner_object, owner_entity.veterancy.rank()).map_or(0, |w| w.rof);
-        let Some(victim_entity) = self.substrate.entities.get(victim) else {
+        let Some((victim_slot, victim_entity)) = self.substrate.entities.get_in_hot_slot(victim)
+        else {
             return;
         };
-        let raw = victim_entity.body_facing_current(frame);
+        let raw = self
+            .substrate
+            .entities
+            .body_facing_current_at(victim_slot, frame);
         let released = if dir_from_facing16(raw) <= 2 {
             raw.wrapping_add(0x3FFF)
         } else {
@@ -996,8 +1005,8 @@ impl Simulation {
         let victim_raw = self
             .substrate
             .entities
-            .get(victim)
-            .map_or(0, |v| v.body_facing_current(frame));
+            .body_facing_current(victim, frame)
+            .unwrap_or(0);
         let coords = parasite_release_coords(
             &mut self.substrate,
             &self.interner,
@@ -1143,7 +1152,7 @@ fn parasite_release_coords(
     rules: &RuleSet,
     air_eject: bool,
 ) -> Option<DriveCoord> {
-    let victim_entity = substrate.entities.get(victim)?;
+    let (victim_slot, victim_entity) = substrate.entities.get_in_hot_slot(victim)?;
     let owner_is_unit = substrate
         .entities
         .get(owner)
@@ -1195,7 +1204,7 @@ fn parasite_release_coords(
         return Some(coords);
     }
     let frame = binary_frame;
-    let raw = victim_entity.body_facing_current(frame);
+    let raw = substrate.entities.body_facing_current_at(victim_slot, frame);
     let victim_cell = (
         victim_entity.position.rx() as i16,
         victim_entity.position.ry() as i16,
@@ -1708,11 +1717,14 @@ impl Simulation {
             let before = source.and_then(|id| {
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, id)
             });
-            if let Some((source, passive_scan)) =
-                source.and_then(|id| self.substrate.entities.get_mut_with_passive_scan(id))
-            {
+            if let Some((source, attack_target, passive_scan)) = source.and_then(|id| {
+                self.substrate
+                    .entities
+                    .get_mut_with_target_and_passive_scan(id)
+            }) {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     source,
+                    attack_target,
                     passive_scan,
                     None,
                     rules.ares_form(),

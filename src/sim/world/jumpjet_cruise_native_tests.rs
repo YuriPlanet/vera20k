@@ -316,10 +316,6 @@ fn supplied_world(
             .navigation
             .path_runtime_mut()
             .set_retries_left_for_test(state["retries"].as_u64().unwrap() as u32);
-        actor.body_facing.snap(
-            signed(&state["body_facing"]["destination_word"]) as u16,
-            sim.session.binary_frame(),
-        );
         let runtime = actor
             .locomotor
             .as_mut()
@@ -333,6 +329,14 @@ fn supplied_world(
         );
         *runtime = runtime.clone().with_flight_for_test(flight);
     }
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(id)
+        .unwrap()
+        .snap(
+            signed(&state["body_facing"]["destination_word"]) as u16,
+            sim.session.binary_frame(),
+        );
     // make_fixture supplies zeroed Unit storage, retaining Foot+6B6=0.
     // All initial raw boundaries in jumpjet_states.raw.json.gz confirm
     // this byte; these supplied-world controls do not execute Unit's
@@ -556,7 +560,12 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         "{label}: bob phase"
     );
     assert_eq!(
-        facing_fields(actor.body_facing),
+        facing_fields(
+            sim.substrate
+                .entities
+                .body_facing(actor.stable_id())
+                .unwrap()
+        ),
         state["body_facing"],
         "{label}: body facing"
     );
@@ -648,9 +657,8 @@ fn assert_world_boundary(
     let actual_target = sim
         .substrate
         .entities
-        .get(actor)
+        .attack_target(actor)
         .unwrap()
-        .attack_target
         .target()
         .map_or(Value::Null, |target| match target {
             TargetKind::Entity(id) => json!(owner_name(id, actor, foreign)),
@@ -825,6 +833,15 @@ fn execute_step(
         }
         "retained_handler_inputs" => {
             let inputs = &step["supplied_inputs"];
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(actor)
+                .unwrap()
+                .set_for_test(match inputs["tarcom_owner"].as_str() {
+                    None => None,
+                    Some("foreign") => Some(TargetKind::Entity(foreign.unwrap())),
+                    unknown => panic!("undeclared target input {unknown:?}"),
+                });
             let entity = sim.substrate.entities.get_mut(actor).unwrap();
             entity
                 .navigation
@@ -832,13 +849,6 @@ fn execute_step(
                     let at = cell(&inputs["nav_cell"]);
                     NavTargetRef::cell(at.0, at.1)
                 }));
-            entity
-                .attack_target
-                .set_for_test(match inputs["tarcom_owner"].as_str() {
-                    None => None,
-                    Some("foreign") => Some(TargetKind::Entity(foreign.unwrap())),
-                    unknown => panic!("undeclared target input {unknown:?}"),
-                });
             let runtime = entity
                 .locomotor
                 .as_mut()

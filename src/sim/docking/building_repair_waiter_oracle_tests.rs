@@ -338,7 +338,12 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
     );
     {
         // Exact pre-Process native route/facing priors; no prior travel claim.
-        let actor = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
+        let (actor, body_facing) = scene
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(scene.tank)
+            .unwrap();
         actor.navigation.set_path_replay_for_test({
             let mut value = FootPathQueue::default();
             value.set_directions_for_test(
@@ -351,7 +356,7 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
             );
             value
         });
-        actor.body_facing = crate::sim::movement::FacingClass::new(0x8000, 0);
+        *body_facing = crate::sim::movement::FacingClass::new(0x8000, 0);
     }
     compare_foot(&scene, &native["foot_before"]);
     scene.compare(&native["before"], "blocked-goal prepared prestate");

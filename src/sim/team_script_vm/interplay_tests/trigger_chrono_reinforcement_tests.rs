@@ -65,9 +65,9 @@ fn assert_member(sim: &Simulation, id: u64, native: &Value) {
     assert_eq!(actor.mission.queued().raw(), number(&native["queued"]));
     if native.get("target_id").is_some() {
         let expected = native["target_id"].as_i64().unwrap_or(0);
-        let target = actor
-            .attack_target
-            .target()
+        let target = sim
+            .entities()
+            .attack_target_of(actor.stable_id())
             .and_then(|target| match target {
                 crate::sim::combat::TargetKind::Entity(id) => {
                     sim.entities().get(id).map(|actor| actor.native_unique_id())

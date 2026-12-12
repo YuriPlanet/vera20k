@@ -318,10 +318,12 @@ fn phobos_discard_facts(
     let is_building = category == EntityCategory::Structure;
     let frame = session.binary_frame();
     let (is_moving, is_really_moving) = if is_foot {
+        let body_facing = entities.body_facing(id).unwrap_or_default();
         (
             crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false),
             crate::sim::movement::motion_query::is_really_moving_now(
                 entity,
+                body_facing,
                 crate::sim::movement::SpeedRules::new(rules, interner, houses),
                 frame,
             ),
@@ -340,7 +342,7 @@ fn phobos_discard_facts(
         })
         .flatten();
     let target = if needs_range {
-        entity.attack_target.target().and_then(|target| {
+        entities.attack_target_of(id).and_then(|target| {
             let target_coords = match target {
                 crate::sim::combat::TargetKind::Entity(id) => {
                     let target = entities.get(id)?;
@@ -1004,15 +1006,12 @@ impl Simulation {
             if effect.rof_multiplier <= 0.0 || !effect.rof_multiplier_apply_on_current_timer {
                 continue;
             }
-            let Some(entity) = self.substrate.entities.get_mut(id) else {
+            let Some(rearm_timer) = self.substrate.entities.rearm_timer_mut(id) else {
                 continue;
             };
-            let remaining = entity.seldom.rearm_timer.remaining(frame);
+            let remaining = rearm_timer.remaining(frame);
             if remaining > 0 {
-                entity
-                    .seldom
-                    .rearm_timer
-                    .start(frame, scale_i32(remaining, effect.rof_multiplier));
+                rearm_timer.start(frame, scale_i32(remaining, effect.rof_multiplier));
             }
         }
         // `HasExpired || (IsActiveIgnorePowered && ShouldBeDiscardedNow)`:

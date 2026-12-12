@@ -329,7 +329,8 @@ fn whole_unit_fixture(
             .set_cell_marked_for_test(before["limbo"] == 0);
         entity.set_in_playfield(before["limbo"] == 0);
         entity.locomotor = Some(LocomotorState::from_object_type(object, frame));
-        entity.set_body_facing_rot(object.turret_rot);
+        let mut hot = crate::sim::entity_store::HotRow::default();
+        hot.configure_body_facing_rot(entity.category(), object.turret_rot);
         if role == "mirage" {
             fixture.actor = id;
             let foot = &first["foot_before"];
@@ -347,7 +348,7 @@ fn whole_unit_fixture(
                 ),
             });
             entity.set_on_bridge(foot["on_bridge"] != 0);
-            entity.body_facing.snap(
+            hot.body_facing_mut().snap(
                 signed(&foot["body_facing_words"][0]) as u16,
                 signed(&foot["body_facing_words"][2]) as u32,
             );
@@ -367,7 +368,7 @@ fn whole_unit_fixture(
             assert_eq!(before["limbo"], 1);
             entity.infantry = Some(InfantryRuntime::new());
         }
-        fixture.sim.substrate.entities.insert(entity);
+        fixture.sim.substrate.entities.insert_with_hot_for_test(entity, hot);
         if before["limbo"] == 0 {
             let foot = &first["before"];
             fixture
@@ -534,17 +535,23 @@ fn assert_whole_unit_state(
             "{name}: retained Drive {field}"
         );
     }
+    let body_facing = fixture
+        .sim
+        .substrate
+        .entities
+        .body_facing(fixture.actor)
+        .unwrap();
     assert_eq!(
-        actor.body_facing_current(fixture.sim.session.binary_frame()),
+        body_facing.current(fixture.sim.session.binary_frame()),
         signed(&foot["body_facing_words"][0]) as u16,
         "{name}: standing facing"
     );
     assert_eq!(
         json!([
-            actor.body_facing.destination(),
-            actor.body_facing.start_word(),
-            actor.body_facing.timer_duration(),
-            actor.body_facing.rot_per_frame(),
+            body_facing.destination(),
+            body_facing.start_word(),
+            body_facing.timer_duration(),
+            body_facing.rot_per_frame(),
         ]),
         json!([
             foot["body_facing_words"][0],

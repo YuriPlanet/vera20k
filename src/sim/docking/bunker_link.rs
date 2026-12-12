@@ -2130,17 +2130,21 @@ mod tests {
         // again while the bunker is held stores the bunker again.
         for _ in 0..2 {
             let held = stored(&sim, 3, &rules);
-            let (receiver, passive_scan) =
-                sim.substrate.entities.get_mut_with_passive_scan(3).unwrap();
+            let (receiver, attack_target, passive_scan) = sim
+                .substrate
+                .entities
+                .get_mut_with_target_and_passive_scan(3)
+                .unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                 receiver,
+                attack_target,
                 passive_scan,
                 tank,
                 held,
                 rules.ares_form(),
                 rules.keeps_interrupted_burst(),
             );
-            assert_eq!(receiver.attack_target.target(), Some(TargetKind::Entity(2)));
+            assert_eq!(attack_target.target(), Some(TargetKind::Entity(2)));
         }
         // An object only approaching its bunker (no +0x2E4) is not redirected.
         sim.substrate

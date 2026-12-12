@@ -156,7 +156,7 @@ pub(crate) fn greatest_threat_for_entity(
     fire_world: Option<super::greatest_threat::ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
 ) -> super::greatest_threat::ThreatScanOutcome {
-    let Some(entity) = entities.get(attacker_id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(attacker_id) else {
         return super::greatest_threat::ThreatScanOutcome::default();
     };
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
@@ -165,7 +165,12 @@ pub(crate) fn greatest_threat_for_entity(
     // Dummy target: no current target when acquiring fresh.
     let snapshot = AttackerSnapshot {
         scan_mission: mask,
-        ..build_attacker_snapshot(entity, TargetKind::Entity(0), None)
+        ..build_attacker_snapshot(
+            entity,
+            entities.body_facing_at(slot),
+            TargetKind::Entity(0),
+            None,
+        )
     };
     super::greatest_threat::greatest_threat(
         entities,
@@ -299,9 +304,12 @@ pub(crate) fn should_retaliate(
     use crate::rules::object_type::Ability;
     let entities = entity_store;
     let interner = string_interner;
-    let (Some(victim), Some(source)) = (entities.get(victim_id), entities.get(source_id)) else {
+    let (Some((victim_slot, victim)), Some(source)) =
+        (entities.get_in_hot_slot(victim_id), entities.get(source_id))
+    else {
         return false;
     };
+    let victim_target = entities.attack_target_at(victim_slot).target();
     // The receiver asks only in its surviving arms; a victim the represented
     // lifecycle already retired cannot be one.
     if !victim.is_alive()
@@ -342,7 +350,7 @@ pub(crate) fn should_retaliate(
     // has a Target; `0x00708867` the mission's `Retaliate=`.
     if capture_manager_is_full(entities, interner, victim.stable_id(), rules)
         || victim.spawn_manager().is_some()
-        || ((human || rules.npatch_fixes()) && victim.attack_target.target().is_some())
+        || ((human || rules.npatch_fixes()) && victim_target.is_some())
         || crate::sim::mission::control::current_control(rules, &victim.mission)
             .is_some_and(|entry| !entry.retaliate)
     {
@@ -464,7 +472,7 @@ pub(crate) fn should_retaliate(
         .get(&victim.owner())
         .and_then(|house| house.enemy_house());
     if !human
-        && let Some(TargetKind::Entity(current_id)) = victim.attack_target.target()
+        && let Some(TargetKind::Entity(current_id)) = victim_target
         && let (Some(current_score), Some(source_score)) = (
             calculate_ai_threat_score(
                 entities,
@@ -531,6 +539,7 @@ pub(super) fn retaliation_score_refuses(current: MaskedX87Value, attacker: Maske
 /// field reads.
 pub(crate) fn build_attacker_snapshot(
     entity: &GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
     target: TargetKind,
     garrison: Option<GarrisonSnapshot>,
 ) -> AttackerSnapshot {
@@ -548,7 +557,7 @@ pub(crate) fn build_attacker_snapshot(
         type_id: entity.type_ref(),
         veterancy: entity.veterancy.rank(),
         barrel_facing: entity.barrel_facing,
-        hull_facing: entity.body_facing,
+        hull_facing: body_facing,
         garrison,
         scan_mission: threat_range::scan_mission_for(entity),
         building_shot: None,

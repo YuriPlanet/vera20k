@@ -171,6 +171,7 @@ impl<'a> EntryReadContext<'a> {
                     Some(BlockerFacts::of(
                         entity,
                         self.entities.mover_facts_at(slot),
+                        self.entities.body_facing_at(slot),
                         self.entities.foot_occupation_enabled_at(slot),
                         frame,
                     ))
@@ -182,6 +183,7 @@ impl<'a> EntryReadContext<'a> {
                 Blocker::Live(
                     entity,
                     self.entities.mover_facts_at(slot),
+                    self.entities.body_facing_at(slot),
                     self.entities.foot_occupation_enabled_at(slot),
                     frame,
                 )
@@ -1295,7 +1297,7 @@ impl<'a> EntryMover<'a> {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
         };
-        let attack_target_entity = match e.attack_target.target() {
+        let attack_target_entity = match live.entities.attack_target_of(id) {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
         };
@@ -1331,7 +1333,7 @@ impl<'a> EntryMover<'a> {
             tethered: e.seldom.tether.partner().is_some(),
             infantry_tests_targets,
             mover_dir: crate::util::direction_tables::dir_from_facing16(
-                e.body_facing_current(frame),
+                live.entities.body_facing_current(id, frame).unwrap_or(0),
             ),
             owner: e.owner(),
             asker_allies: live.alliances.asker_allies(live.interner, e.owner()),
@@ -3111,9 +3113,8 @@ mod tests {
             .set_nav_com_for_test(None);
         sim.substrate
             .entities
-            .get_mut(infantry)
+            .attack_target_mut_for_test(infantry)
             .unwrap()
-            .attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(hut)));
         sim.map
             .resolved_terrain

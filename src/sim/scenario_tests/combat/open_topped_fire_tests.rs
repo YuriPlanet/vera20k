@@ -215,7 +215,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
         gis.iter()
             .map(|&id| {
                 let entities = &fortress.scenario.sim().test_parts().substrate.entities;
-                entities.get(id).unwrap().attack_target.target()
+                entities.attack_target_of(id)
             })
             .collect()
     };
@@ -288,9 +288,8 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let passive = |fortress: &Fortress| {
         gis.iter().all(|&id| {
             let entities = &fortress.scenario.sim().test_parts().substrate.entities;
-            let gi = entities.get(id).unwrap();
             entities.passive_scan(id).unwrap().acquired()
-                && gi.attack_target.target() == Some(TargetKind::Entity(apocalypse))
+                && entities.attack_target_of(id) == Some(TargetKind::Entity(apocalypse))
         })
     };
     for _ in 0..120 {
@@ -304,14 +303,16 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let stop_order = order(&fortress, Command::Stop { entity_id: bfrt });
     retail_frame(&mut fortress.scenario, vec![stop_order]);
     assert_eq!(targets(&fortress), vec![None; 5], "Stop clears the riders");
-    let transport = fortress
-        .scenario
-        .sim()
-        .test_parts().substrate
-        .entities
-        .get(bfrt)
-        .unwrap();
-    assert!(transport.attack_target.target().is_none());
+    assert!(
+        fortress
+            .scenario
+            .sim()
+            .test_parts()
+            .substrate
+            .entities
+            .attack_target_of(bfrt)
+            .is_none()
+    );
 }
 
 /// A loaded Battle Fortress force-fired at the ground: the order hands the
@@ -331,7 +332,7 @@ fn retail_dustbowl_battle_fortress_riders_force_fire_at_the_ground() {
         gis.iter()
             .map(|&id| {
                 let entities = &fortress.scenario.sim().test_parts().substrate.entities;
-                entities.get(id).unwrap().attack_target.target()
+                entities.attack_target_of(id)
             })
             .collect()
     };
@@ -748,9 +749,21 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     ));
                     stop_issued = true;
                 }
-                if stop_issued && actor.attack_target.target().is_none() && !stop_observed {
+                if stop_issued
+                    && sim
+                        .test_parts()
+                        .substrate
+                        .entities
+                        .attack_target_of(actor.stable_id())
+                        .is_none()
+                    && !stop_observed
+                {
                     assert_eq!(
-                        actor.attack_target.target().is_none(),
+                        sim.test_parts()
+                            .substrate
+                            .entities
+                            .attack_target_of(actor.stable_id())
+                            .is_none(),
                         native_stop["target_is_null"].as_bool().unwrap()
                     );
                     assert_eq!(
@@ -801,7 +814,10 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     actor.is_warping_in(),
                     actor.mission.current(),
                     actor.mission.queued(),
-                    actor.attack_target,
+                    sim.test_parts()
+                        .substrate
+                        .entities
+                        .attack_target(actor.stable_id()),
                     actor.temporal.warp_target(),
                     actor.foot_speed.applied_fraction(),
                     actor.mission_leaf.as_infantry().map(|leaf| leaf.doing())

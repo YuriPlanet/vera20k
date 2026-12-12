@@ -208,7 +208,11 @@ pub(crate) fn process_mech_head(
         .as_ref()
         .filter(|l| l.active_kind() == LocomotorKind::Mech)?;
     let frame = session.binary_frame();
-    if actor.body_facing.is_rotating(frame) {
+    if substrate
+        .entities
+        .body_facing(id)
+        .is_some_and(|facing| facing.is_rotating(frame))
+    {
         return Some(MechHead::Paid);
     }
     let head = loco.step_head()?;
@@ -222,7 +226,7 @@ pub(crate) fn process_mech_head(
         houses,
     );
     let current = ground_pose::position_world_coord(&actor.position);
-    let Some(actor) = substrate.entities.get_mut(id) else {
+    let Some((actor, body_facing)) = substrate.entities.get_mut_with_body_facing(id) else {
         return Some(MechHead::Paid);
     };
     actor.foot_speed.set_speed_fraction(SIM_ONE);
@@ -235,8 +239,8 @@ pub(crate) fn process_mech_head(
         head.x.wrapping_sub(current.x),
         head.y.wrapping_sub(current.y),
     );
-    super::drive_do_turn(actor, facing, frame);
-    if actor.body_facing.is_rotating(frame) {
+    super::drive_do_turn(body_facing, facing, frame);
+    if body_facing.is_rotating(frame) {
         return Some(MechHead::Paid);
     }
     if substrate.entities.foot_occupation_enabled(id) {

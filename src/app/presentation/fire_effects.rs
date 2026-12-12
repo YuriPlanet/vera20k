@@ -219,7 +219,9 @@ mod tests {
                 TargetKind::Entity(target),
             )
             .unwrap();
-            sim.entity_mut_for_test(gun).unwrap().body_facing = FacingClass::new(facing, 0);
+            *sim.entities_mut_for_test()
+                .body_facing_mut_for_test(gun)
+                .unwrap() = FacingClass::new(facing, 0);
             sim.assign_target_represented(
                 gun,
                 Some(TargetKind::Entity(target)),

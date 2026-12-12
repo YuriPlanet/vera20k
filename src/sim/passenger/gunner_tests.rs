@@ -517,7 +517,7 @@ fn retail_gi_ifv_fires_its_selected_weapon_without_changing_the_turret() {
             .find(|event| event.attacker_id == ifv)
         {
             assert_eq!(sim.interner.resolve(event.weapon_id), "CRM60");
-            assert!(entity(&sim, ifv).seldom.rearm_timer.duration() > 0);
+            assert!(sim.substrate.entities.rearm_timer(ifv).unwrap().duration() > 0);
             fired = true;
             break;
         }
@@ -658,7 +658,7 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
         "the boarded CLEG IFV must fire through ordinary Attack"
     );
     let frame = sim.session.binary_frame() as i32;
-    assert!(entity(&sim, ifv).seldom.rearm_timer.remaining(frame) > 0);
+    assert!(sim.substrate.entities.rearm_timer(ifv).unwrap().remaining(frame) > 0);
     assert!(entity(&sim, target).temporal.is_warped());
     (sim, grid, ifv, passenger, target)
 }

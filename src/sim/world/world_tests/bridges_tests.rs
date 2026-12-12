@@ -352,7 +352,7 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
         e.death.is_dying(),
         "direct receiver completed death before returning"
     );
-    assert!(e.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(id).is_none());
     assert!(crate::sim::movement::motion_query::is_moving(&e) != Some(true));
 }
 

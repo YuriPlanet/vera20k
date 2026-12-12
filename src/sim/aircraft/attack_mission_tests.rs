@@ -749,9 +749,6 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
             });
         plane.install_ammo_for_test(Some(TechnoAmmo::new(1)));
         plane.ammo_mut().unwrap().set_current_for_test(0);
-        plane
-            .attack_target
-            .set_for_test(Some(TargetKind::Cell(45, 40)));
         plane.locomotor = Some(LocomotorState::from_object_type(
             rules.object(plane_type).unwrap(),
             0,
@@ -760,7 +757,13 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
         // landed arm, and an unmarked one is not in the air (vt+0x54).
         plane.position.set_exact_z_leptons_for_test(Some(1500));
         plane.lifecycle.set_cell_marked_for_test(true);
+        let plane_id = plane.stable_id();
         sim.substrate.entities.insert(plane);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(plane_id)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Cell(45, 40)));
         set_logic_order_for_test(
             &mut sim.substrate,
             &mut sim.terrain_objects,
@@ -788,7 +791,7 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
     let (sim, edge) = exit("ORCA", true, false);
     let plane = sim.substrate.entities.get(1).unwrap();
     assert!(
-        plane.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(1).is_none(),
         "a human house lets go"
     );
     assert_eq!(
@@ -805,7 +808,7 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
     let (sim, _) = exit("ORCA", false, false);
     let plane = sim.substrate.entities.get(1).unwrap();
     assert!(
-        plane.attack_target.target().is_some(),
+        sim.substrate.entities.attack_target_of(1).is_some(),
         "a computer house keeps its target"
     );
     assert_eq!(

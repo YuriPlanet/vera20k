@@ -17,7 +17,7 @@ use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 fn guard_with_target(sim: &mut Simulation, id: u64, target: u64, mission: MissionType) {
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let (entity, attack_target) = sim.substrate.entities.get_mut_with_attack_target(id).unwrap();
     entity.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(mission),
         queued: MissionId::NONE,
@@ -28,9 +28,7 @@ fn guard_with_target(sim: &mut Simulation, id: u64, target: u64, mission: Missio
         ai_counter: 0,
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
-    entity
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(target)));
+    attack_target.set_for_test(Some(TargetKind::Entity(target)));
 }
 
 /// On retail rules a landed Rocketeer (`JUMPJET`, `HoverAttack=yes`) holding
@@ -223,9 +221,8 @@ fn failed_hover_attack_reanchor_keeps_the_original_jumpjet_handoff() {
             let target = Some(TargetKind::Cell(50, 50));
             sim.substrate
                 .entities
-                .get_mut(actor)
+                .attack_target_mut_for_test(actor)
                 .unwrap()
-                .attack_target
                 .set_for_test(target);
             assert_eq!(
                 techno_nearby_location(
@@ -294,7 +291,7 @@ fn failed_hover_attack_reanchor_keeps_the_original_jumpjet_handoff() {
                 entity.navigation.path_runtime().movement_timer().duration(),
                 expected["movement_timer"][1].as_i64().unwrap() as i32
             );
-            assert_eq!(entity.attack_target.target(), target);
+            assert_eq!(sim.substrate.entities.attack_target_of(actor), target);
             assert!(expected["rng_unchanged"].as_bool().unwrap());
             assert_eq!(
                 sim.scenario_rng.native_state_hex(),
@@ -316,9 +313,8 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
     guard_with_target(&mut sim, actor, actor, MissionType::Guard);
     sim.substrate
         .entities
-        .get_mut(actor)
+        .attack_target_mut_for_test(actor)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Cell(50, 50)));
     crate::sim::world::dispatch_foot_mission(&mut sim, actor, &rules, &mut ObjectAiCtx::default())
         .unwrap();

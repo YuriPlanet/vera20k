@@ -34,7 +34,12 @@ fn sample(s: &Scene, id: u64) -> Sample {
         contact: miner.seldom.radio_contacts.slot(0),
         tethered: miner.seldom.tether.partner().is_some(),
         unloading: state.unload_active(),
-        facing: miner.body_facing_current(s.sim.session.binary_frame()),
+        facing: s
+            .sim
+            .substrate
+            .entities
+            .body_facing_current(id, s.sim.session.binary_frame())
+            .unwrap(),
         ore: state
             .cargo()
             .iter()

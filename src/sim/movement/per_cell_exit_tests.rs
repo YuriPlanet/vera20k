@@ -64,12 +64,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     )
     .unwrap();
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(observer)
-            .unwrap()
-            .attack_target
-            .target(),
+        sim.substrate.entities.attack_target_of(observer),
         Some(TargetKind::Entity(id)),
     );
     sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
@@ -106,15 +101,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     assert!(!actor.lifecycle.cell_marked());
     assert_eq!(actor.health.current(), health, "this is not a killing hit");
     assert_eq!(sim.substrate.pending_delete.object_ids(), [id]);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(observer)
-            .unwrap()
-            .attack_target
-            .target(),
-        None,
-    );
+    assert_eq!(sim.substrate.entities.attack_target_of(observer), None);
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng

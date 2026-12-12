@@ -137,7 +137,12 @@ impl Encounter {
                 );
                 assert_eq!(serde_json::json!(entity.health.current()), prior["health"]);
                 assert_eq!(
-                    serde_json::json!(entity.body_facing_current(sim.session.binary_frame())),
+                    serde_json::json!(
+                        sim.substrate
+                            .entities
+                            .body_facing_current(actor, sim.session.binary_frame())
+                            .unwrap()
+                    ),
                     prior["primary_current_raw"]
                 );
                 let coord = position_world_coord(&entity.position);
@@ -461,10 +466,7 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
             .sim
             .substrate
             .entities
-            .get(scene.squid)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(scene.squid)
             .is_none(),
         "native FIRE_ILLEGAL gives up the refused Attack"
     );
@@ -1119,7 +1121,14 @@ fn compare_native_grapple_state(scene: &Encounter, expected: &serde_json::Value)
         assert_eq!(json!([coord.x, coord.y, coord.z]), native["location"]);
         if let Some(facing) = native.get("primary_current_raw") {
             assert_eq!(
-                json!(entity.body_facing_current(scene.sim.session.binary_frame())),
+                json!(
+                    scene
+                        .sim
+                        .substrate
+                        .entities
+                        .body_facing_current(entity.stable_id(), scene.sim.session.binary_frame())
+                        .unwrap()
+                ),
                 *facing
             );
         }

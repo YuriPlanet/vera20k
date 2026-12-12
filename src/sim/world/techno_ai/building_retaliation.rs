@@ -311,7 +311,7 @@ pub(crate) fn building_hit_retaliation(
     if building.mission.current().known() == Some(MissionType::Selling)
         || is_ally_by_object(Some(alliances), interner, building.owner(), source_owner)
         || !building_weapon0_aims(&*entities, interner, rules, id)
-        || building.attack_target.target().is_some_and(|attack| {
+        || entities.attack_target_of(id).is_some_and(|attack| {
             let weapon = select_weapon(
                 &*entities,
                 interner,
@@ -351,7 +351,9 @@ pub(crate) fn building_hit_retaliation(
     let human = owner_is_human(session, houses, building.owner());
     if source_category == EntityCategory::Aircraft || (human && !rules.general.player_return_fire) {
         let frame = session.binary_frame();
-        let rotating = building.body_facing.is_rotating(frame);
+        let rotating = entities
+            .body_facing(id)
+            .is_some_and(|facing| facing.is_rotating(frame));
         if !rotating
             && building_operational_state(
                 &*entities,
@@ -363,8 +365,8 @@ pub(crate) fn building_hit_retaliation(
             ) == Some(true)
         {
             let direction = ((rng.next_u32() & 0xFF) as u16) << 8;
-            if let Some(building) = entities.get_mut(id) {
-                building.body_facing.set(direction, frame);
+            if let Some(body_facing) = entities.body_facing_mut(id) {
+                body_facing.set(direction, frame);
             }
         }
     } else {

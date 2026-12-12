@@ -639,7 +639,7 @@ impl SimTeamAttack for Simulation {
                     };
                     entity = attacking;
                 }
-                if entity.attack_target.target().is_none() {
+                if self.entities().attack_target_of(member).is_none() {
                     self.team_member_assign_target(member, target, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     let Some(aimed) = self.entities().get(member) else {

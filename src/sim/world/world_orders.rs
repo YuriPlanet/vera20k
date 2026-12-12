@@ -3024,9 +3024,11 @@ fn infantry_per_cell_building_admission(
         return InfantryPerCellBuildingAdmission::NoMatchingGroundBuilding;
     };
     if nav_object == Some(building_id)
-        || infantry.attack_target.target().is_some_and(|attack| {
-            matches!(attack, crate::sim::combat::TargetKind::Entity(id) if id == building_id)
-        })
+        || entities
+            .attack_target_of(infantry.stable_id())
+            .is_some_and(|attack| {
+                matches!(attack, crate::sim::combat::TargetKind::Entity(id) if id == building_id)
+            })
     {
         InfantryPerCellBuildingAdmission::GroundBuilding(building_id)
     } else {

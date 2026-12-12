@@ -211,11 +211,23 @@ fn a_dying_target_stops_the_fire_sweep() {
         .spawn_object("E2", "Russians", 19, 16, 0, rules)
         .unwrap();
     let frame = sim.session.binary_frame();
-    let tank = sim.substrate.entities.get_mut(owner).unwrap();
-    tank.attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(owner)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(target)));
-    tank.body_facing.set(0x8000, frame);
-    assert!(tank.body_facing.is_rotating(frame));
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(owner)
+        .unwrap()
+        .set(0x8000, frame);
+    assert!(
+        sim.substrate
+            .entities
+            .body_facing(owner)
+            .unwrap()
+            .is_rotating(frame)
+    );
     let launch = glam::IVec3::new(2048, 2048, 0);
     let system = spawn_particle_system(
         &mut sim.substrate,

@@ -309,7 +309,9 @@ impl ScannerKey {
             cell: (position.rx(), position.ry(), position.z()),
             exact_z: position.exact_z_leptons(),
             sub_cell: (position.sub_x(), position.sub_y()),
-            body_facing: entity.body_facing,
+            body_facing: entities
+                .body_facing(entity.stable_id())
+                .unwrap_or_default(),
             barrel_facing: entity.barrel_facing,
             mission: entity.mission.current(),
             retarget_after_stop: entity.seldom.foot_retarget_after_stop,
@@ -457,7 +459,12 @@ impl PassScans<'_> {
                     #[cfg(debug_assertions)]
                     if let Some(entity) = entities.get_slot(slot) {
                         debug_assert!(
-                            !scan_may_be_due(entity, passive_scan, self.now),
+                            !scan_may_be_due(
+                                entity,
+                                entities.attack_target_at(slot),
+                                passive_scan,
+                                self.now,
+                            ),
                             "SteadySummary missed due scan for {id}"
                         );
                     }
@@ -467,7 +474,7 @@ impl PassScans<'_> {
         }
         let entity = entities.get_slot(slot)?;
         let quiet = entities.is_quiet_at(slot);
-        if !scan_may_be_due(entity, passive_scan, self.now) {
+        if !scan_may_be_due(entity, entities.attack_target_at(slot), passive_scan, self.now) {
             return None;
         }
         self.scan(
@@ -943,7 +950,7 @@ fn scan_ahead(
     ) {
         return Some((ScanMission::Hunt, None));
     }
-    let unheld = entity.attack_target.target().is_none();
+    let unheld = entities.attack_target_of(id).is_none();
     let scans = match super::target_scan::targeting_slot(
         entity,
         passive_scan,
@@ -1302,11 +1309,12 @@ impl ScanBatch {
 /// lookups (VERA-only; the same answers).
 fn scan_may_be_due(
     entity: &GameEntity,
+    attack_target: crate::sim::combat::TarCom,
     passive_scan: crate::sim::world::PassiveScan,
     now: u32,
 ) -> bool {
     use crate::sim::mission::MissionType;
-    let unheld = entity.attack_target.target().is_none();
+    let unheld = attack_target.target().is_none();
     let handler_scans = unheld
         && matches!(
             entity.mission.current().known(),

@@ -406,11 +406,11 @@ impl Simulation {
             &substrate.entities,
             Some((rules, interner)),
         );
-        let entity = substrate
+        let (entity, body_facing) = substrate
             .entities
-            .get_mut(id)
+            .get_mut_with_body_facing(id)
             .expect("admitted Fly callback");
-        entity.ensure_fly_secondary_facing();
+        entity.ensure_fly_secondary_facing(*body_facing);
         let state = entity
             .locomotor
             .as_mut()
@@ -421,7 +421,7 @@ impl Simulation {
         match state.complete_takeoff(height, landing_base) {
             TakeoffFacing::Unchanged => {}
             TakeoffFacing::SecondaryToPrimaryDestination => {
-                let desired = entity.body_facing.destination();
+                let desired = body_facing.destination();
                 entity
                     .barrel_facing
                     .as_mut()
@@ -435,7 +435,7 @@ impl Simulation {
                     destination.x.wrapping_sub(xy[0]),
                     destination.y.wrapping_sub(xy[1]),
                 );
-                entity.body_facing.set(desired, session.binary_frame());
+                body_facing.set(desired, session.binary_frame());
                 entity
                     .locomotor
                     .as_mut()

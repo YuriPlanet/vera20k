@@ -157,7 +157,7 @@ fn ctrl_click_fires_at_the_players_own_airborne_unit() {
         let health = sim.entities().get(kirov).unwrap().health.current();
         assert!(sim.apply_command("Americans", &click[0], Some(rules)));
         assert_eq!(
-            sim.entities().get(defense).unwrap().attack_target.target(),
+            sim.entities().attack_target_of(defense),
             Some(target),
             "{kind} must retain the manual target"
         );

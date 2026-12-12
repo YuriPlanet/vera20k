@@ -930,7 +930,10 @@ impl TacticalCaptureSession {
                 owner: sim.interner().resolve(entity.owner()).to_owned(),
                 type_id: sim.interner().resolve(entity.type_ref()).to_owned(),
                 cell: (entity.position.rx(), entity.position.ry()),
-                facing: entity.body_facing_byte(sim.session().binary_frame()),
+                facing: sim
+                    .entities()
+                    .body_facing_byte(entity.stable_id(), sim.session().binary_frame())
+                    .unwrap_or(0),
                 active: entity.is_active(),
                 dying: entity.death.is_dying(),
                 building_up: entity.building_up(),

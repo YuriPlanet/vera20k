@@ -1131,8 +1131,10 @@ impl GuardZoneState {
                         cell: actor_cell,
                         mission: entity.mission.current().known(),
                         has_nav_com: entity.navigation.nav_com().is_some(),
-                        current_target: entity.attack_target.target().and_then(
-                            |target| match target {
+                        current_target: sim
+                            .entities()
+                            .attack_target_of(entity.stable_id())
+                            .and_then(|target| match target {
                                 TargetKind::Entity(id) => Some(id),
                                 TargetKind::Cell(_, _) => None,
                             },

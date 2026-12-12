@@ -2365,7 +2365,7 @@ mod tests {
         let tank = sim.entities().get(1).unwrap();
         assert_eq!(tank.bunker.link().installed_in(), Some(2));
         assert_eq!(
-            tank.attack_target.target(),
+            sim.entities().attack_target_of(1),
             Some(crate::sim::combat::TargetKind::Entity(3))
         );
         assert_eq!(sim.entities().get(2).unwrap().bunker.occupant(), Some(1));

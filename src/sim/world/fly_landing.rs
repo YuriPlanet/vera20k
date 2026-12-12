@@ -57,12 +57,12 @@ impl Simulation {
         rules: &RuleSet,
     ) {
         Self::aircraft_tracker_add(session, substrate, id);
-        let Some(e) = substrate.entities.get_mut(id) else {
+        let Some((e, body_facing)) = substrate.entities.get_mut_with_body_facing(id) else {
             return;
         };
-        e.ensure_fly_secondary_facing();
+        e.ensure_fly_secondary_facing(*body_facing);
         if air_movement::current_fly_height(e, resolved_terrain.as_ref()) == 0 {
-            e.body_facing.snap(
+            body_facing.snap(
                 e.barrel_facing.unwrap().destination(),
                 session.binary_frame(),
             );
@@ -86,9 +86,7 @@ impl Simulation {
 /// Whether the hunter `id` holds a Target (`+0x2B4`), which its landing
 /// and Process block test before and after the search (1004D8A0).
 fn hunter_has_target(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(|entity| entity.attack_target.target().is_some())
+    entities.attack_target_of(id).is_some()
 }
 
 pub(super) fn fly_building_at(
@@ -1159,8 +1157,8 @@ mod tests {
                 facing.set(target, 90);
                 facing
             };
-            e.body_facing = facing(0x4000, 0xC000);
             e.barrel_facing = Some(facing(0x6000, 0x2000));
+            *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing(0x4000, 0xC000);
             let rng = sim.scenario_rng.logical_state();
             if input["move"].as_bool().unwrap() {
                 Simulation::move_air_coordinate(
@@ -1227,7 +1225,8 @@ mod tests {
                 expected["state"]["destination"],
                 "{input}"
             );
-            for (facing, expected) in [e.body_facing, e.barrel_facing.unwrap()]
+            let body_facing = sim.substrate.entities.body_facing(1).unwrap();
+            for (facing, expected) in [body_facing, e.barrel_facing.unwrap()]
                 .into_iter()
                 .zip(expected["facings"].as_array().unwrap())
             {

@@ -63,8 +63,10 @@ fn fixture(input: &Value, other_flags: &str) -> (Simulation, RuleSet) {
     infantry
         .navigation
         .set_nav_com_for_test(identity(&input["nav_com"]).map(NavTargetRef::object));
-    infantry
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(INFANTRY)
+        .unwrap()
         .set_for_test(identity(&input["attack_target"]).map(|id| TargetKind::Entity(id)));
     let ground = input["ground_list"]
         .as_array()

@@ -481,15 +481,7 @@ fn an_area_guard_that_approached_its_target_skips_the_idle_action() {
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .attack_target
-            .target(),
-        target
-    );
+    assert_eq!(sim.substrate.entities.attack_target_of(id), target);
 
     crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
         .unwrap();
@@ -497,7 +489,7 @@ fn an_area_guard_that_approached_its_target_skips_the_idle_action() {
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(entity.archive_target().is_some());
     assert_eq!(
-        entity.attack_target.target(),
+        sim.substrate.entities.attack_target_of(id),
         None,
         "Approach dropped the Target"
     );

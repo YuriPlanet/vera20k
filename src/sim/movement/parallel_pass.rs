@@ -501,12 +501,13 @@ pub(crate) fn evaluate_post_move_resolved(
     admitted: bool,
 ) -> (PostMovePlan, bool, bool) {
     let quiet_now = candidate.entered_quiet && entities.is_quiet_at(slot);
+    let movement = entities.movement_columns();
     let before = match candidate.body_frame_before_process {
         Some(c) => Some(c),
-        None if !quiet_now => Some(entities.body_frame_counter_at(slot).get()),
+        None if !quiet_now => Some(movement.body_frame_counter(slot).get()),
         None => None,
     };
-    let move_sound_before = entities.move_sound_at(slot);
+    let move_sound_before = movement.move_sound(slot);
     let Some(before_counter) = before else {
         return (
             PostMovePlan {
@@ -520,6 +521,8 @@ pub(crate) fn evaluate_post_move_resolved(
     };
     let (body_frame_due, move_sound, move_sound_active_after) = detached.scope_detached(|| {
         let object = interner.object_type(entity.type_ref(), rules);
+        let body_facing = movement.body_facing(slot);
+        let has_attack_target = movement.has_attack_target(slot);
         let (body_frame_due, cached_moving) = if admitted && entity.category().is_foot() {
             object.map_or((false, None), |object| {
                 let air_rate = if air_enabled {
@@ -529,6 +532,8 @@ pub(crate) fn evaluate_post_move_resolved(
                 };
                 crate::sim::animation::foot_body_frame_due_cached(
                     entity,
+                    body_facing,
+                    has_attack_target,
                     speed_rules,
                     crate::sim::animation::FootBodyCadence {
                         walk_rate: object.walk_rate,
@@ -547,6 +552,7 @@ pub(crate) fn evaluate_post_move_resolved(
         let after_counter = before_counter.wrapping_add(u32::from(body_frame_due));
         let (move_sound, active_after) = plan_move_sound_with_facts(
             entity,
+            body_facing,
             move_sound_before,
             before_counter,
             after_counter,
@@ -1048,7 +1054,8 @@ fn compute_walk(
     }
 
     // Active Walk step (`step_head.is_some()`).
-    if entity.category() != EntityCategory::Infantry && entity.body_facing.is_rotating(frame) {
+    let body_facing = view.entities.body_facing_at(slot);
+    if entity.category() != EntityCategory::Infantry && body_facing.is_rotating(frame) {
         return MovePlan::Pure {
             slot,
             update: PureMove::NoOp,
@@ -1080,6 +1087,7 @@ fn compute_walk(
     );
     let step = super::walk_step::advance_pure(
         entity,
+        body_facing,
         adjusted_speed,
         prone_crawls,
         prone_multiplier,
@@ -1334,7 +1342,7 @@ fn compute_track(
     {
         return MovePlan::Deferred;
     }
-    let rotating = entity.body_facing.is_rotating(frame);
+    let rotating = view.entities.body_facing_at(slot).is_rotating(frame);
     let mut latched = was_latched;
     let completed = super::track_turn::sample(&mut latched, rotating);
     let latch = (latched != was_latched).then_some(latched);
@@ -1579,7 +1587,10 @@ fn compute_track(
     if cell_has_gate(view, cell, id) {
         return MovePlan::Deferred;
     }
-    if !super::track_fresh::fresh_heading_ready(entity.body_facing_current(frame), direction) {
+    if !super::track_fresh::fresh_heading_ready(
+        view.entities.body_facing_current_at(slot, frame),
+        direction,
+    ) {
         return MovePlan::Pure {
             slot,
             update: PureMove::TrackFreshDoTurn {
@@ -1875,6 +1886,7 @@ fn step_track_same_cell(
     view: &ParallelMoveView<'_>,
     id: u64,
     entity: &GameEntity,
+    body_facing: FacingClass,
     mut occ_enabled: bool,
     family: TrackFamily,
     mut progress: TrackProgress,
@@ -1892,7 +1904,7 @@ fn step_track_same_cell(
             });
 
     let mut pos = entity.position;
-    let mut facing = entity.body_facing;
+    let mut facing = body_facing;
     let mut on_bridge = entity.on_bridge();
     let frame = view.session.binary_frame();
     let mut moved_steps = 0u32;
@@ -2375,6 +2387,7 @@ fn compute_track_fresh_accept(
         view,
         id,
         entity,
+        view.entities.body_facing_at(slot),
         view.entities.foot_occupation_enabled_at(slot),
         family,
         progress,
@@ -2487,6 +2500,7 @@ fn compute_active_track(
         view,
         id,
         entity,
+        view.entities.body_facing_at(slot),
         view.entities.foot_occupation_enabled_at(slot),
         family,
         progress,
@@ -2782,20 +2796,26 @@ fn apply_pure_one(
             moved_xy,
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            entities.with_steady_preserving_mut_at_slot(slot, id, true, resolved_terrain, |entity| {
-                if let Some(loco) = entity.locomotor.as_mut() {
-                    loco.begin_walk_motion();
-                }
-                entity.foot_speed.set_speed_fraction(SIM_ONE);
-                entity.body_facing = new_facing;
-                entity.position = new_pos;
-                let runtime = entity.navigation.path_runtime_mut();
-                runtime.clear_blockage();
-                runtime.clear_scold_latch();
-                if moved_xy {
+            entities.with_steady_preserving_mut_and_facing_at_slot(
+                slot,
+                id,
+                true,
+                resolved_terrain,
+                |entity, body_facing| {
+                    if let Some(loco) = entity.locomotor.as_mut() {
+                        loco.begin_walk_motion();
+                    }
+                    entity.foot_speed.set_speed_fraction(SIM_ONE);
+                    *body_facing = new_facing;
+                    entity.position = new_pos;
+                    let runtime = entity.navigation.path_runtime_mut();
                     runtime.clear_blockage();
-                }
-            });
+                    runtime.clear_scold_latch();
+                    if moved_xy {
+                        runtime.clear_blockage();
+                    }
+                },
+            );
         }
         &PureMove::WalkCrossCell {
             old_cell,
@@ -2809,17 +2829,17 @@ fn apply_pure_one(
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
             occupancy.remove_on_layer(old_cell.0, old_cell.1, id, old_layer);
-            entities.with_steady_preserving_mut_at_slot(
+            entities.with_steady_preserving_mut_and_facing_at_slot(
                 slot,
                 id,
                 cell_unhidden(new_cell),
                 resolved_terrain,
-                |entity| {
+                |entity, body_facing| {
                     if let Some(loco) = entity.locomotor.as_mut() {
                         loco.begin_walk_motion();
                     }
                     entity.foot_speed.set_speed_fraction(SIM_ONE);
-                    entity.body_facing = new_facing;
+                    *body_facing = new_facing;
                     entity.position = new_pos;
                     super::movement_bridge::apply_bridge_layer_state(
                         &mut entity.locomotor,
@@ -2915,26 +2935,32 @@ fn apply_pure_one(
                 resolved_terrain,
                 path_grid,
             );
-            entities.with_steady_preserving_mut_at_slot(slot, id, true, resolved_terrain, |entity| {
-                if install_batched_path {
-                    install_batched_route(
-                        path_batch,
-                        occupancy,
-                        entity,
-                        slot,
-                        id,
-                        binary_frame,
-                        BatchedPathInstall::FreshRoute,
-                    );
-                }
-                if bridge_mismatch {
-                    entity.seldom.runtime_bridge_transition.latch();
-                }
-                if let Some(loco) = entity.locomotor.as_mut() {
-                    loco.set_step_head(Some(head));
-                }
-                super::walk_head::finish_fresh_head(entity, binary_frame);
-            });
+            entities.with_steady_preserving_mut_and_facing_at_slot(
+                slot,
+                id,
+                true,
+                resolved_terrain,
+                |entity, body_facing| {
+                    if install_batched_path {
+                        install_batched_route(
+                            path_batch,
+                            occupancy,
+                            entity,
+                            slot,
+                            id,
+                            binary_frame,
+                            BatchedPathInstall::FreshRoute,
+                        );
+                    }
+                    if bridge_mismatch {
+                        entity.seldom.runtime_bridge_transition.latch();
+                    }
+                    if let Some(loco) = entity.locomotor.as_mut() {
+                        loco.set_step_head(Some(head));
+                    }
+                    super::walk_head::finish_fresh_head(entity, body_facing, binary_frame);
+                },
+            );
         }
         &PureMove::TrackNotAdmitted {
             family,
@@ -2994,39 +3020,45 @@ fn apply_pure_one(
             }
             let preserve_steady = crossing.is_none_or(|c| cell_unhidden(c.new_cell));
             let crossing_sub_cell = entities
-                .with_steady_preserving_mut_at_slot(slot, id, preserve_steady, resolved_terrain, |entity| {
-                    if let Some(sampled) = slope {
-                        super::slope_transition::sample_process_entry(
-                            entity,
-                            sampled,
-                            binary_frame,
-                        );
-                    }
-                    if unmark_start.is_some() {
-                        entity.navigation.path_runtime_mut().clear_blockage();
-                    }
-                    if let Some(loco) = entity.locomotor.as_mut() {
-                        if let Some(target) = new_target {
-                            loco.store_track_target_fraction_native(family, target);
+                .with_steady_preserving_mut_and_facing_at_slot(
+                    slot,
+                    id,
+                    preserve_steady,
+                    resolved_terrain,
+                    |entity, body_facing| {
+                        if let Some(sampled) = slope {
+                            super::slope_transition::sample_process_entry(
+                                entity,
+                                sampled,
+                                binary_frame,
+                            );
                         }
-                        loco.store_track_progress(family, new_progress);
-                    }
-                    if let Some(bits) = new_applied_bits {
-                        entity.foot_speed.set_speed_fraction_native_bits(bits);
-                    }
-                    entity.position = new_pos;
-                    entity.body_facing = new_facing;
-                    if let Some(c) = crossing {
-                        super::movement_bridge::apply_bridge_layer_state(
-                            &mut entity.locomotor,
-                            &mut entity.on_bridge,
-                            c.bridge_update,
-                        );
-                        entity.sub_cell()
-                    } else {
-                        None
-                    }
-                })
+                        if unmark_start.is_some() {
+                            entity.navigation.path_runtime_mut().clear_blockage();
+                        }
+                        if let Some(loco) = entity.locomotor.as_mut() {
+                            if let Some(target) = new_target {
+                                loco.store_track_target_fraction_native(family, target);
+                            }
+                            loco.store_track_progress(family, new_progress);
+                        }
+                        if let Some(bits) = new_applied_bits {
+                            entity.foot_speed.set_speed_fraction_native_bits(bits);
+                        }
+                        entity.position = new_pos;
+                        *body_facing = new_facing;
+                        if let Some(c) = crossing {
+                            super::movement_bridge::apply_bridge_layer_state(
+                                &mut entity.locomotor,
+                                &mut entity.on_bridge,
+                                c.bridge_update,
+                            );
+                            entity.sub_cell()
+                        } else {
+                            None
+                        }
+                    },
+                )
                 .flatten();
             if let Some(c) = crossing {
                 occupancy.add_with_slot(
@@ -3188,41 +3220,47 @@ fn apply_pure_one(
                 return false;
             }
             stats.movers_total = stats.movers_total.saturating_add(1);
-            entities.with_steady_preserving_mut_at_slot(slot, id, true, resolved_terrain, |entity| {
-                if let Some(sampled) = slope {
-                    super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
-                }
-                if let Some(new_latched) = latch
-                    && let Some(loco) = entity.locomotor.as_mut()
-                {
-                    loco.store_track_turn_latched(family, new_latched);
-                }
-                if install_batched_path {
-                    install_batched_route(
-                        path_batch,
-                        occupancy,
-                        entity,
-                        slot,
-                        id,
-                        binary_frame,
-                        BatchedPathInstall::FreshRoute,
-                    );
-                }
-                if bridge_mismatch {
-                    entity.seldom.runtime_bridge_transition.latch();
-                }
-                if let Some(loco) = entity.locomotor.as_mut()
-                    && let Some(mut progress) = loco.track_progress(family)
-                    && progress.residual() != 0
-                {
-                    progress.clear_residual();
-                    loco.store_track_progress(family, progress);
-                }
-                super::drive_do_turn(entity, target_dir, binary_frame);
-                if rest_speed_zero {
-                    entity.foot_speed.set_speed_fraction(SIM_ZERO);
-                }
-            });
+            entities.with_steady_preserving_mut_and_facing_at_slot(
+                slot,
+                id,
+                true,
+                resolved_terrain,
+                |entity, body_facing| {
+                    if let Some(sampled) = slope {
+                        super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
+                    }
+                    if let Some(new_latched) = latch
+                        && let Some(loco) = entity.locomotor.as_mut()
+                    {
+                        loco.store_track_turn_latched(family, new_latched);
+                    }
+                    if install_batched_path {
+                        install_batched_route(
+                            path_batch,
+                            occupancy,
+                            entity,
+                            slot,
+                            id,
+                            binary_frame,
+                            BatchedPathInstall::FreshRoute,
+                        );
+                    }
+                    if bridge_mismatch {
+                        entity.seldom.runtime_bridge_transition.latch();
+                    }
+                    if let Some(loco) = entity.locomotor.as_mut()
+                        && let Some(mut progress) = loco.track_progress(family)
+                        && progress.residual() != 0
+                    {
+                        progress.clear_residual();
+                        loco.store_track_progress(family, progress);
+                    }
+                    super::drive_do_turn(body_facing, target_dir, binary_frame);
+                    if rest_speed_zero {
+                        entity.foot_speed.set_speed_fraction(SIM_ZERO);
+                    }
+                },
+            );
         }
         &PureMove::TrackBlockedCode2 {
             family,
@@ -3435,26 +3473,32 @@ fn apply_pure_one(
                 occupancy.remove_on_layer(c.old_cell.0, c.old_cell.1, id, c.old_layer);
             }
             let crossing_sub_cell = entities
-                .with_steady_preserving_mut_at_slot(slot, id, preserve_steady, resolved_terrain, |entity| {
-                    if unmark_start.is_some() {
-                        entity.navigation.path_runtime_mut().clear_blockage();
-                    }
-                    if let Some(bits) = new_applied_bits {
-                        entity.foot_speed.set_speed_fraction_native_bits(bits);
-                    }
-                    entity.position = new_pos;
-                    entity.body_facing = new_facing;
-                    if let Some(c) = crossing {
-                        super::movement_bridge::apply_bridge_layer_state(
-                            &mut entity.locomotor,
-                            &mut entity.on_bridge,
-                            c.bridge_update,
-                        );
-                        entity.sub_cell()
-                    } else {
-                        None
-                    }
-                })
+                .with_steady_preserving_mut_and_facing_at_slot(
+                    slot,
+                    id,
+                    preserve_steady,
+                    resolved_terrain,
+                    |entity, body_facing| {
+                        if unmark_start.is_some() {
+                            entity.navigation.path_runtime_mut().clear_blockage();
+                        }
+                        if let Some(bits) = new_applied_bits {
+                            entity.foot_speed.set_speed_fraction_native_bits(bits);
+                        }
+                        entity.position = new_pos;
+                        *body_facing = new_facing;
+                        if let Some(c) = crossing {
+                            super::movement_bridge::apply_bridge_layer_state(
+                                &mut entity.locomotor,
+                                &mut entity.on_bridge,
+                                c.bridge_update,
+                            );
+                            entity.sub_cell()
+                        } else {
+                            None
+                        }
+                    },
+                )
                 .flatten();
             if let Some(c) = crossing {
                 occupancy.add_with_slot(
@@ -3546,10 +3590,14 @@ mod tests {
             .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
             .expect("tank");
         {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, body_facing) = sim
+                .substrate
+                .entities
+                .get_mut_with_body_facing(id)
+                .unwrap();
             // Facing East (dir 2 -> 0x4000), queued East (2) then North (0):
             // 2-node turning track passing through corner (11, 10) to head (11, 9).
-            entity.body_facing.snap(0x4000, sim.session.binary_frame());
+            body_facing.snap(0x4000, sim.session.binary_frame());
             entity
                 .navigation
                 .path_replay_mut()
@@ -3819,7 +3867,7 @@ mod tests {
             new_applied_bits: None,
             new_progress: TrackProgress::for_test(0, 0, false, 0),
             new_pos: sim.substrate.entities.get(t1).unwrap().position,
-            new_facing: sim.substrate.entities.get(t1).unwrap().body_facing,
+            new_facing: sim.substrate.entities.body_facing(t1).unwrap(),
             moved_steps: 0,
             unmark_start: None,
             unmark_handoff: None,
@@ -4299,8 +4347,12 @@ mod tests {
             Some(rules.overlay_registry()),
         );
         {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.body_facing.snap(0x4000, sim.session.binary_frame());
+            let (entity, body_facing) = sim
+                .substrate
+                .entities
+                .get_mut_with_body_facing(id)
+                .unwrap();
+            body_facing.snap(0x4000, sim.session.binary_frame());
             entity
                 .navigation
                 .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 13, ry: 10 }));
@@ -4585,7 +4637,7 @@ mod tests {
         let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
         let mut new_pos = sim.substrate.entities.get(id).unwrap().position;
         new_pos.put_location(DriveCoord::cell(11, 10, 0));
-        let facing = sim.substrate.entities.get(id).unwrap().body_facing;
+        let facing = sim.substrate.entities.body_facing(id).unwrap();
         let candidates = [MoveCandidate {
             id,
             slot,

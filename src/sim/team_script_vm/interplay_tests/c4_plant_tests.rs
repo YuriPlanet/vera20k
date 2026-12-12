@@ -201,8 +201,9 @@ fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
     let flash = sim.entities().flashing(building).unwrap().frames();
     assert!((12..=13).contains(&flash), "flash {flash}");
     let planter = sim.entities().get(tanya).unwrap();
-    assert_eq!(planter.seldom.rearm_timer.start_frame(), planted as i32);
-    assert!((3..=5).contains(&planter.seldom.rearm_timer.duration()));
+    let rearm = sim.entities().rearm_timer(tanya).unwrap();
+    assert_eq!(rearm.start_frame(), planted as i32);
+    assert!((3..=5).contains(&rearm.duration()));
     assert_eq!(planter.navigation.nav_com(), None, "the planter stopped");
     assert!(
         (16..18).contains(&planter.position.rx()) && (10..12).contains(&planter.position.ry()),
@@ -215,9 +216,9 @@ fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
         let frame = sim.session().binary_frame();
         step(&mut sim, &rules, &grid);
         let planter = sim.entities().get(tanya).unwrap();
-        let on_building = planter
-            .attack_target
-            .target()
+        let on_building = sim
+            .entities()
+            .attack_target_of(tanya)
             .is_some_and(|attack| attack == crate::sim::combat::TargetKind::Entity(building));
         overridden |= planter.mission.current() == attack && on_building;
         sent_back |= overridden

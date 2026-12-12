@@ -171,7 +171,10 @@ pub(crate) fn sample_building_turret_rotation(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
-    object.has_turret && entity.body_facing.is_rotating(binary_frame)
+    object.has_turret
+        && entities
+            .body_facing(id)
+            .is_some_and(|facing| facing.is_rotating(binary_frame))
 }
 
 /// `TechnoClass::AI_Update`'s turret block (`0x006F9FA9..0x006FA04F`) for

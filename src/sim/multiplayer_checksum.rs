@@ -351,7 +351,7 @@ pub fn compute_multiplayer_frame_checksum(
     for house in houses.in_order() {
         checksum.fold_value(house.economy().credits() as u32);
     }
-    for entity in entities.values_sorted() {
+    for entity in entities.checksum_columns().values_sorted() {
         checksum.fold_value(entity.health.current() as u32);
     }
     triggers.fold_match_checksum(binary_frame as i32, &mut checksum);
@@ -386,26 +386,26 @@ fn fold_checksum_objects(
     let mut checksum = RetailChecksumAccumulator::new();
 
     // Native class-array order is constructor/registration order. Stable
-    // object IDs are monotonic construction IDs, so filtering the ordered
-    // store preserves each class array's order without a second registry.
-    // Each walk picks its class from the store's category column and loads
-    // only that class's records, as native walks only that class's array.
-    for entity in entities.values_of_category(EntityCategory::Infantry) {
+    // object IDs are monotonic construction IDs, so walking the dense
+    // checksum columns in slot order preserves each class array's order and
+    // reads body facing by slot without per-entity ID lookups.
+    let cols = entities.checksum_columns();
+    for (body_facing, entity) in cols.iter_category(EntityCategory::Infantry) {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-        checksum.fold_infantry(x, y, entity.body_facing_current(frame));
+        checksum.fold_infantry(x, y, body_facing.current(frame));
     }
-    for entity in entities.values_of_category(EntityCategory::Unit) {
+    for (body_facing, entity) in cols.iter_category(EntityCategory::Unit) {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
         checksum.fold_unit(
             x,
             y,
-            entity.body_facing_current(frame),
+            body_facing.current(frame),
             secondary_facing(entity, frame),
         );
     }
-    for entity in entities.values_of_category(EntityCategory::Structure) {
+    for (body_facing, entity) in cols.iter_category(EntityCategory::Structure) {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-        checksum.fold_building(x, y, entity.body_facing_current(frame));
+        checksum.fold_building(x, y, body_facing.current(frame));
     }
 
     if houses.order().len() != houses.len() {

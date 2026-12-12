@@ -481,7 +481,15 @@ fn retail_dustbowl_rocketeer_flies_hovers_and_fires_in_its_airborne_poses() {
         let shooter = sim.test_parts().substrate.entities.get(rocketeer).expect("rocketeer");
         let in_range = shooter.position.rx().abs_diff(target.position.rx()) <= 4
             && shooter.position.ry().abs_diff(target.position.ry()) <= 1;
-        if in_range && now.fraction > 6553 && shooter.attack_target.target().is_some() {
+        if in_range
+            && now.fraction > 6553
+            && sim
+                .test_parts()
+                .substrate
+                .entities
+                .attack_target_of(rocketeer)
+                .is_some()
+        {
             held_by_speed += 1;
         }
         for event in output
@@ -588,7 +596,11 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
             (Some(action), DO_READY) => {
                 fidgets.push((
                     action,
-                    entity.body_facing_byte(sim.test_parts().session.binary_frame() - 1),
+                    sim.test_parts()
+                        .substrate
+                        .entities
+                        .body_facing_byte(1, sim.test_parts().session.binary_frame() - 1)
+                        .unwrap(),
                 ));
                 playing = None;
             }
@@ -749,10 +761,14 @@ fn rocketeer_crash_fixture(
     sim.remove_entity_occupancy(1);
     let height = input["height"].as_i64().unwrap_or(500) as i32;
     {
+        *sim.test_parts_mut()
+            .substrate
+            .entities
+            .body_facing_mut_for_test(1)
+            .unwrap() = crate::sim::movement::FacingClass::new(0x4000, 127);
         let entity = sim.test_parts_mut().substrate.entities.get_mut(1).unwrap();
         entity.health.set_for_test(125);
         entity.position.set_exact_z_leptons_for_test(Some(height));
-        entity.body_facing = crate::sim::movement::FacingClass::new(0x4000, 127);
         entity
             .foot_speed
             .set_speed_fraction_native_bits(input["fraction"].as_f64().unwrap_or(0.0).to_bits());

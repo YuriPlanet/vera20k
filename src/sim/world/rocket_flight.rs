@@ -214,11 +214,20 @@ impl RocketHost for RocketProcessHost<'_> {
         self.owner().health.current()
     }
     fn facing(&self) -> u16 {
-        self.owner().body_facing_current(self.frame)
+        self.sim
+            .substrate
+            .entities
+            .body_facing_current(self.id, self.frame)
+            .unwrap_or(0)
     }
     fn set_facing(&mut self, facing: u16) {
         let frame = self.frame;
-        self.owner_mut().body_facing.set(facing, frame);
+        self.sim
+            .substrate
+            .entities
+            .body_facing_mut(self.id)
+            .unwrap()
+            .set(facing, frame);
     }
     fn anim(&mut self, name: &str, coord: [i32; 3], delay: i32, z_adjust: i32) {
         let [x, y, z] = coord;

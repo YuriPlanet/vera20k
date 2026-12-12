@@ -327,8 +327,8 @@ fn paid_walk_progress_clears_only_blocked_latch_and_retains_timer_words() {
     let mut sim = fixture(LocomotorKind::Walk);
     sim.session.set_binary_frame_for_test(107);
     sim.session.set_tick_for_test(107);
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.body_facing.snap(0x4000, 0);
+    let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
+    body_facing.snap(0x4000, 0);
     entity
         .locomotor
         .as_mut()

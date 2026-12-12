@@ -196,11 +196,9 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
         native["random_phase_raw_u16"],
         "{name}: retained constructor phase"
     );
+    let body_facing = sim.substrate.entities.body_facing(id).unwrap();
     assert_eq!(
-        json!([
-            actor.body_facing.destination(),
-            actor.body_facing.start_word()
-        ]),
+        json!([body_facing.destination(), body_facing.start_word()]),
         native["primary_facing"],
         "{name}: body facing words"
     );
@@ -365,11 +363,13 @@ fn assert_radio_pair(sim: &Simulation, ids: (u64, u64), native: &Value, name: &s
             expected["dispatch"],
             "{name}: {role} Mission dispatch timer"
         );
+        let endpoint_facing = sim
+            .substrate
+            .entities
+            .body_facing(endpoint.stable_id())
+            .unwrap();
         assert_eq!(
-            json!([
-                endpoint.body_facing.destination(),
-                endpoint.body_facing.start_word()
-            ]),
+            json!([endpoint_facing.destination(), endpoint_facing.start_word()]),
             expected["primary_facing"],
             "{name}: {role} retained body facing"
         );
@@ -1078,11 +1078,9 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             row["after"]["dispatch"],
             "{name}: original ExitObject mission timer"
         );
+        let rearm = sim.substrate.entities.rearm_timer(id).unwrap();
         assert_eq!(
-            json!([
-                actor.seldom.rearm_timer.start_frame(),
-                actor.seldom.rearm_timer.duration()
-            ]),
+            json!([rearm.start_frame(), rearm.duration()]),
             row["after"]["rearm"],
             "{name}: original ExitObject rearm timer"
         );

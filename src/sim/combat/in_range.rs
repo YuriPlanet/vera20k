@@ -1312,11 +1312,13 @@ pub(crate) fn assign_target_fire_teardown(
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) {
-    let Some(target) = entities
-        .get(id)
-        .filter(|entity| entity.seldom.fire_particle_system.system().is_some())
-        .and_then(|entity| entity.attack_target.target())
-    else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
+        return;
+    };
+    if entity.seldom.fire_particle_system.system().is_none() {
+        return;
+    }
+    let Some(target) = entities.attack_target_at(slot).target() else {
         return;
     };
     if !techno_can_fire_at_target(

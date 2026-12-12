@@ -193,9 +193,8 @@ fn mission_attacks_c4_arm_sends_a_demolition_man_to_sabotage() {
         let actor = spawn(&mut sim, &rules, kind, owner, 10, 10);
         sim.substrate
             .entities
-            .get_mut(actor)
+            .attack_target_mut_for_test(actor)
             .unwrap()
-            .attack_target
             .set_for_test(Some(TargetKind::Entity(target)));
         let now = sim.session.binary_frame();
         sim.substrate
@@ -238,7 +237,7 @@ fn a_hunting_demolition_man_whose_scan_finds_a_building_sabotages_it() {
     let entity = sim.substrate.entities.get(actor).unwrap();
     assert!(
         matches!(
-            entity.attack_target.target(),
+            sim.substrate.entities.attack_target_of(actor),
             Some(crate::sim::combat::TargetKind::Entity(id)) if id == target
         ),
         "the scan holds the building"
@@ -325,11 +324,9 @@ fn a_second_planter_leaves_the_first_charge_alone() {
         "no second flash"
     );
     let planter = sim.substrate.entities.get(second).unwrap();
+    let rearm = sim.substrate.entities.rearm_timer(second).unwrap();
     assert_eq!(
-        (
-            planter.seldom.rearm_timer.start_frame(),
-            planter.seldom.rearm_timer.duration()
-        ),
+        (rearm.start_frame(), rearm.duration()),
         (sim.session.binary_frame() as i32, rof)
     );
     assert_ne!(
@@ -381,8 +378,7 @@ fn a_sold_or_curtained_building_takes_no_charge() {
             0,
             "curtained {curtained}"
         );
-        let planter = sim.substrate.entities.get(tanya).unwrap();
-        assert_eq!(planter.seldom.rearm_timer.duration(), rof);
+        assert_eq!(sim.substrate.entities.rearm_timer(tanya).unwrap().duration(), rof);
         assert_eq!(sim.scenario_rng.logical_state(), after);
     }
 }

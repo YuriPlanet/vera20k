@@ -681,7 +681,12 @@ fn compare_drone_actor(sim: &Simulation, rules: &RuleSet, id: u64, native: &serd
     );
     if let Some(expected) = native.get("primary_current_raw") {
         assert_eq!(
-            json!(entity.body_facing_current(sim.session.binary_frame())),
+            json!(
+                sim.substrate
+                    .entities
+                    .body_facing_current(id, sim.session.binary_frame())
+                    .unwrap()
+            ),
             *expected
         );
     }
@@ -702,7 +707,10 @@ fn compare_drone_actor(sim: &Simulation, rules: &RuleSet, id: u64, native: &serd
                 native["secondary_current_raw"],
                 native["primary_current_raw"]
             );
-            entity.body_facing_current(sim.session.binary_frame())
+            sim.substrate
+                .entities
+                .body_facing_current(id, sim.session.binary_frame())
+                .unwrap()
         };
         assert_eq!(json!(secondary), *expected);
     }
@@ -966,12 +974,18 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
             .collect();
         let anim_count = scene.sim.anims().count();
         let (_, draws) = crate::sim::rng::trace_draws(|| {
+            let body_facing = scene
+                .sim
+                .substrate
+                .entities
+                .body_facing_current(scene.tank, frame)
+                .unwrap();
             let target = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
             assert!(!crate::sim::rocking::update(
                 target,
                 scene.rules.object("MTNK").unwrap(),
                 scene.rules.general.fallback_coefficient,
-                frame
+                body_facing
             ));
             scene.sim.parasite_ai_for_victim(
                 scene.tank,
@@ -1047,6 +1061,8 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
                 );
             }
             let target = scene.sim.substrate.entities.get(scene.tank).unwrap();
+            let body_facing = scene.sim.substrate.entities.body_facing(scene.tank).unwrap();
+            let attack_target = scene.sim.substrate.entities.attack_target_of(scene.tank);
             let flh = crate::sim::combat::fire_coord::fire_coordinate(
                 &scene.sim.substrate.entities,
                 &scene.sim.interner,
@@ -1054,7 +1070,11 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
                 scene.sim.map.resolved_terrain.as_ref(),
                 scene.sim.session.binary_frame(),
                 &scene.rules,
-                &crate::sim::combat::fire_coord::FireSource::of_entity(target),
+                &crate::sim::combat::fire_coord::FireSource::of_entity(
+                    target,
+                    body_facing,
+                    attack_target,
+                ),
                 scene.rules.object("MTNK").unwrap(),
                 0,
                 0,

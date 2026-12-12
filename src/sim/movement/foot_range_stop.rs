@@ -54,7 +54,7 @@ pub(super) fn foot_per_cell_range_stop(
         return false;
     };
     let reached = (|| {
-        let target = actor.attack_target.target()?;
+        let target = entities.attack_target_of(id)?;
         let actor_type = interner.object_type(actor.type_ref(), rules)?;
         let (index, selected) = foot_target_weapon(
             entities,

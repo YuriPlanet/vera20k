@@ -444,8 +444,12 @@ fn assert_apc_matches(actual: &Simulation, expected: &Simulation, apc_id: u64) {
     assert_eq!(apc_world_xy(actual, apc_id), apc_world_xy(expected, apc_id));
     assert_eq!(got.health.current(), want.health.current());
     assert_eq!(
-        got.body_facing.current(actual.session().binary_frame()),
-        want.body_facing.current(expected.session().binary_frame())
+        actual
+            .entities()
+            .body_facing_current(apc_id, actual.session().binary_frame()),
+        expected
+            .entities()
+            .body_facing_current(apc_id, expected.session().binary_frame())
     );
     assert_eq!(got.mission.current(), want.mission.current());
     assert_eq!(got.owner(), want.owner());

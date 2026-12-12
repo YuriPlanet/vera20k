@@ -328,9 +328,12 @@ fn launch_cases_five_and_six_match_native() {
         let planes = planes(&sim);
         assert_eq!(planes.len(), sends.len(), "{row}");
         for (&plane, send) in planes.iter().zip(&sends) {
-            let entity = sim.substrate.entities.get(plane).unwrap();
             let sent_to = TargetKind::Cell(int(&send[4][0]) as u16, int(&send[4][1]) as u16);
-            assert_eq!(entity.attack_target.target(), Some(sent_to), "{row}");
+            assert_eq!(
+                sim.substrate.entities.attack_target_of(plane),
+                Some(sent_to),
+                "{row}"
+            );
             // The counts RESIDUAL in `paradrop`'s module doc: a count read
             // past the list or a negative one sends the plane empty.
             let num = int(&send[7]);
@@ -442,13 +445,7 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
     let [plane] = planes(&sim)[..] else {
         panic!("one plane");
     };
-    let target = sim
-        .substrate
-        .entities
-        .get(plane)
-        .unwrap()
-        .attack_target
-        .target();
+    let target = sim.substrate.entities.attack_target_of(plane);
     let Some(TargetKind::Cell(x, y)) = target else {
         panic!("a cell target: {target:?}");
     };
@@ -568,7 +565,7 @@ fn send_paradrop_planes_matches_native() {
         );
         assert_eq!(entity.mission.queued(), MissionId::NONE);
         assert_eq!(
-            entity.attack_target.target(),
+            sim.substrate.entities.attack_target_of(plane),
             Some(TargetKind::Cell(TARGET.0, TARGET.1))
         );
         assert_eq!(entity.navigation.nav_com(), None);
@@ -581,7 +578,13 @@ fn send_paradrop_planes_matches_native() {
             (entity.position.sub_x(), entity.position.sub_y()),
             (SimFixed::from_num(128), SimFixed::from_num(128))
         );
-        assert_eq!(entity.body_facing_current(sim.session.binary_frame()), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(plane, sim.session.binary_frame())
+                .unwrap(),
+            0
+        );
         let mut infantry: Vec<u64> = sim
             .substrate
             .entities

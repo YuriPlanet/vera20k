@@ -396,7 +396,12 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
     arena.hit(&rules, tank, None, 4, "SonicWarhead");
     let actor = arena.sim.substrate.entities.get(drone).unwrap();
     assert!(actor.lifecycle.object_alive() && !actor.lifecycle.in_limbo());
-    let facing = actor.body_facing_byte(arena.frame());
+    let facing = arena
+        .sim
+        .substrate
+        .entities
+        .body_facing_byte(drone, arena.frame())
+        .unwrap();
     let native = crate::test_fixture::json("tools/spatial_oracle/unit_shp_fire_frames.json");
     let expected = u16::try_from(
         native["first_by_facing"][usize::from(facing)]
@@ -442,7 +447,7 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
             rules.animation_sequence("DRON").unwrap(),
             crate::sim::animation::shp_vehicle_facing_slot(
                 8,
-                u16::from(actor.body_facing_byte(arena.frame())) << 8,
+                u16::from(hot.body_facing_byte(arena.frame())) << 8,
                 false,
                 false,
             ),

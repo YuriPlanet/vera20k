@@ -417,7 +417,7 @@ impl<'a> FireSubject<'a> {
             .entities
             .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
-        let body_facing_now = firer.body_facing_current(frame);
+        let body_facing_now = self.entities.body_facing_current_at(firer_slot, frame);
         let firer_facts = FirerFacts {
             enslaved: firer.seldom.slave.owner().is_some(),
             warped_out: firer.is_warped_out(),
@@ -498,9 +498,9 @@ impl<'a> FireSubject<'a> {
             // FireError reads the actual Techno+314 Railgun pointer too.
             railgun_particles_live: firer.seldom.railgun_particle_system.system().is_some(),
             // T45: the object's own rearm countdown (`+0x2EC`).
-            rearming: firer
-                .seldom
-                .rearm_timer
+            rearming: self
+                .entities
+                .rearm_timer_at(firer_slot)
                 .remaining(self.session.binary_frame() as i32)
                 != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
@@ -1283,6 +1283,10 @@ impl FireQuery for WorldQuery<'_, '_> {
     fn locomotor_moving(&mut self) -> bool {
         crate::sim::movement::motion_query::is_moving_now(
             self.subject.firer,
+            self.subject
+                .entities
+                .body_facing(self.subject.firer.stable_id())
+                .unwrap_or_default(),
             self.subject.speed_rules(),
             self.subject.frame(),
         )
@@ -1292,6 +1296,10 @@ impl FireQuery for WorldQuery<'_, '_> {
         self.target.entity.is_some_and(|target| {
             crate::sim::movement::motion_query::is_moving_now(
                 target,
+                self.subject
+                    .entities
+                    .body_facing(target.stable_id())
+                    .unwrap_or_default(),
                 self.subject.speed_rules(),
                 self.subject.frame(),
             )

@@ -143,7 +143,12 @@ impl PrismScene {
         )
         .unwrap();
         let shot = world_fire::AdmittedFire {
-            snap: build_attacker_snapshot(actor, target, None),
+            snap: build_attacker_snapshot(
+                actor,
+                self.world.substrate.entities.body_facing(source).unwrap(),
+                target,
+                None,
+            ),
             obj: object,
             selected,
             target_coords,

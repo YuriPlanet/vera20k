@@ -81,13 +81,13 @@ pub(crate) fn landing_direction(
 ) -> i32 {
     let dir8 = |facing: u16| i32::from(crate::util::direction_tables::dir_from_facing16(facing));
     if !entity.seldom.radio_contacts.is_empty()
-        && let Some(contact) = entity
+        && let Some(facing) = entity
             .seldom
             .radio_contacts
             .slot(0)
-            .and_then(|id| entities.get(id))
+            .and_then(|id| entities.body_facing_current(id, frame))
     {
-        return dir8(contact.body_facing.current(frame));
+        return dir8(facing);
     }
     if entity
         .passenger_role()

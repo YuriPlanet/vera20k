@@ -416,11 +416,15 @@ impl Fixture {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
+            sim.substrate
+                .entities
+                .body_facing_mut_for_test(unit)
+                .unwrap()
+                .snap(
+                    int(&attacker["body_facing_words"][0]) as u16,
+                    int(&prior["frame"]) as u32,
+                );
             let actor = sim.substrate.entities.get_mut(unit).unwrap();
-            actor.body_facing.snap(
-                int(&attacker["body_facing_words"][0]) as u16,
-                int(&prior["frame"]) as u32,
-            );
             actor.barrel_facing.as_mut().unwrap().snap(
                 int(&attacker["turret_facing_words"][0]) as u16,
                 int(&prior["frame"]) as u32,
@@ -440,14 +444,15 @@ impl Fixture {
                         int(&attacker["mission_timer"][2]),
                     ),
                 });
-            actor
-                .seldom
-                .rearm_timer
+            let actor_id = actor.stable_id();
+            sim.substrate
+                .entities
+                .rearm_timer_mut_for_test(actor_id)
+                .unwrap()
                 .set_for_test(crate::sim::timer::CdTimer::from_raw(
                     int(&attacker["rearm_timer"][0]),
                     int(&attacker["rearm_timer"][2]),
                 ));
-            let actor_id = actor.stable_id();
             sim.substrate
                 .entities
                 .last_fire_frame_mut_for_test(actor_id)
@@ -763,17 +768,17 @@ impl Fixture {
                 route["before"]["attacker"]["target"].as_u64().unwrap()
             );
         }
-        assert_eq!(
-            attacker.attack_target.target(),
-            (target != 0).then_some(TargetKind::Entity(self.building)),
-            "{boundary}: firer target expiry",
-        );
         let attacker_hot = self
             .sim
             .substrate
             .entities
             .hot_of(attacker.stable_id())
             .unwrap();
+        assert_eq!(
+            attacker_hot.attack_target().target(),
+            (target != 0).then_some(TargetKind::Entity(self.building)),
+            "{boundary}: firer target expiry",
+        );
         assert_eq!(
             [
                 attacker_hot.passive_scan().timer().start_frame() as i32,
@@ -786,7 +791,7 @@ impl Fixture {
             "{boundary}: firer passive targeting timer",
         );
         assert_eq!(
-            attacker.body_facing.destination(),
+            attacker_hot.body_facing().destination(),
             int(&expected["body_facing_words"][0]) as u16,
             "{boundary}: body facing"
         );
@@ -797,8 +802,8 @@ impl Fixture {
         );
         assert_eq!(
             [
-                attacker.seldom.rearm_timer.start_frame(),
-                attacker.seldom.rearm_timer.duration()
+                attacker_hot.rearm_timer().start_frame(),
+                attacker_hot.rearm_timer().duration()
             ],
             [
                 int(&expected["rearm_timer"][0]),

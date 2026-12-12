@@ -446,6 +446,8 @@ pub fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
 /// `air_rate` is the type's Ares `AirRate` (0 in a stock game).
 pub fn foot_body_frame_due(
     entity: &crate::sim::game_entity::GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
+    has_attack_target: bool,
     rules: crate::sim::movement::SpeedRules<'_>,
     cadence: FootBodyCadence,
     hover_attack: bool,
@@ -456,6 +458,8 @@ pub fn foot_body_frame_due(
 ) -> bool {
     foot_body_frame_due_cached(
         entity,
+        body_facing,
+        has_attack_target,
         rules,
         cadence,
         hover_attack,
@@ -472,6 +476,8 @@ pub fn foot_body_frame_due(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn foot_body_frame_due_cached(
     entity: &crate::sim::game_entity::GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
+    has_attack_target: bool,
     rules: crate::sim::movement::SpeedRules<'_>,
     cadence: FootBodyCadence,
     hover_attack: bool,
@@ -519,10 +525,15 @@ pub(crate) fn foot_body_frame_due_cached(
             None,
         );
     }
-    let moving = crate::sim::movement::motion_query::is_moving_now(entity, rules, binary_frame);
+    let moving = crate::sim::movement::motion_query::is_moving_now(
+        entity,
+        body_facing,
+        rules,
+        binary_frame,
+    );
     let walking = moving
         || (entity.category() == crate::map::entities::EntityCategory::Unit
-            && entity.attack_target.target().is_some()
+            && has_attack_target
             && hover_attack
             && !entity.is_fully_deployed());
     let due = (walking && (binary_frame as i32) % cadence.walk_rate == 0)
@@ -699,6 +710,7 @@ fn tick_animations_impl(
     if !tick_dying {
         entities.debug_assert_animation_column_matches(animated);
     }
+    let mut completion_facings: Vec<(u64, u8)> = Vec::new();
     let visit = |entry: crate::sim::entity_store::EntryMut<'_>| {
             let id = entry.id();
             let entity = entry.get();
@@ -780,7 +792,7 @@ fn tick_animations_impl(
 
             if let Some(next) = advance_animation(anim, def, game_options) {
                 if let Some(facing) = def.completion_facing {
-                    snap_completion_facing(&mut entity.body_facing, facing, binary_frame);
+                    completion_facings.push((id, facing));
                 }
                 anim.switch_to(next);
             }
@@ -789,6 +801,11 @@ fn tick_animations_impl(
         entities.for_each_entry_mut(|_| true, visit);
     } else {
         entities.for_each_animated_entry_mut(animated, visit);
+    }
+    for (id, facing) in completion_facings {
+        if let Some(body_facing) = entities.body_facing_mut(id) {
+            snap_completion_facing(body_facing, facing, binary_frame);
+        }
     }
 
     dying_finished

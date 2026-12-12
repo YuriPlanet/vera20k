@@ -2394,12 +2394,7 @@ impl Simulation {
                     target,
                     registry,
                 } => {
-                    let target = target.or_else(|| {
-                        self.substrate
-                            .entities
-                            .get(id)
-                            .and_then(|entity| entity.attack_target.target())
-                    });
+                    let target = target.or_else(|| self.substrate.entities.attack_target_of(id));
                     if let Some(target) = target {
                         let registry = registry.then(|| rules.overlay_registry());
                         let _ = self.commit_fire_visit(

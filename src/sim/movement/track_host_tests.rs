@@ -783,7 +783,11 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             y: integer(&at[1]),
             z: integer(&at[2]),
         };
-        let unit = sim.substrate.entities.get_mut(tank).unwrap();
+        let (unit, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(tank)
+            .unwrap();
         unit.position.set_rx_for_test((coordinate.x / 256) as u16);
         unit.position.set_ry_for_test((coordinate.y / 256) as u16);
         unit.position
@@ -800,8 +804,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
                 .then_some(NavTargetRef::Object { id: depot }),
         );
         unit.navigation.set_nav_com_aux_for_test(None);
-        unit.attack_target
-            .set_for_test(other.map(TargetKind::Entity));
+        attack_target.set_for_test(other.map(TargetKind::Entity));
         let destination = &before["locomotor_destination"];
         let destination = DriveCoord {
             x: integer(&destination[0]),
@@ -960,12 +963,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         }
         compare(&sim, tank, depot, other, &row["after"], context);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(tank)
-                .unwrap()
-                .attack_target
-                .target(),
+            sim.substrate.entities.attack_target_of(tank),
             (row["supplied_after"]["target"] == "other")
                 .then(|| TargetKind::Entity(other.unwrap())),
             "{context}: retained target"

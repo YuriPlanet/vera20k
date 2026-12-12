@@ -478,7 +478,7 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
         let before = runtime.simulation.entities().get(house).unwrap();
         let before_mission = before.mission.current();
         assert_eq!(
-            before.attack_target.target().is_some(),
+            runtime.simulation.entities().attack_target_of(house).is_some(),
             fired_before_d,
             "actual NULL and legal fired-target controls"
         );
@@ -513,7 +513,7 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                 received = true;
                 let building = runtime.simulation.entities().get(house).unwrap();
                 assert_eq!(
-                    building.attack_target.target().is_some(),
+                    runtime.simulation.entities().attack_target_of(house).is_some(),
                     expected["target_is_set"].as_bool().unwrap(),
                     "native Event9 target after real receipt, fired={fired_before_d}"
                 );

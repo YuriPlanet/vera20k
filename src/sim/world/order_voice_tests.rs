@@ -952,7 +952,7 @@ fn attack_voice_selects_for_the_committed_target_without_retargeting_the_actor()
         );
         assert_eq!(request, Some(expected), "committed target {target:?}");
         assert_eq!(
-            sim.entities().get(actor).unwrap().attack_target.target(),
+            sim.entities().attack_target(actor).unwrap().target(),
             Some(TargetKind::Entity(2))
         );
         assert_eq!(

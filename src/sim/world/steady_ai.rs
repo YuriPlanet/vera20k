@@ -368,7 +368,7 @@ pub(super) fn steady_visit_acts(
                 rules,
             ))
         || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&id))
-        || (entity.attack_target.target().is_some()
+        || (entities.attack_target_at(slot).target().is_some()
             && ((!target_check && illegal_target_drop_frame(frame))
                 || illegal_target_drops(
                     occupancy,
@@ -541,9 +541,7 @@ pub(super) const fn planned_target_check() -> bool {
 /// returned first (an unresolved target, Capture or Sabotage).
 pub(super) fn counted_target_check(entities: &EntityStore, binary_frame: u32, id: u64) -> bool {
     super::techno_ai::illegal_target_drop_frame(binary_frame)
-        && entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target().is_some())
+        && entities.attack_target_of(id).is_some()
 }
 
 /// Check mode: what steady `id`'s visit must leave, and whether its check
@@ -626,7 +624,7 @@ pub(super) fn steady_candidate(
         bombs.has_bomb(id),
     )
         // The healer drops (`0x006FA9D8`): only a healer's target goes.
-        && (entity.attack_target.target().is_none()
+        && (entities.attack_target_at(slot).target().is_none()
             || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
         // The Behind indicator: no Cell of its that could hide it, whatever stands there.
         && super::techno_ai::behind_indicator_coord(
@@ -741,7 +739,14 @@ fn resting_candidate_at(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let (quiet, quiet_imp) = if quiet_done {
         (None, false)
-    } else if quiet_impossible(entity, object, rules, slave_managers, miners) {
+    } else if quiet_impossible(
+        entity,
+        entities.attack_target_at(slot),
+        object,
+        rules,
+        slave_managers,
+        miners,
+    ) {
         debug_assert!(
             quiet_candidate(
                 entities,
@@ -818,8 +823,9 @@ fn resting_candidate_at(
         );
         (s, false)
     };
-    let steady_summary =
-        steady.then(|| crate::sim::entity_store::SteadySummary::of(entity, object, terrain));
+    let steady_summary = steady.then(|| {
+        crate::sim::entity_store::SteadySummary::of(entity, entities.hot_at(slot), object, terrain)
+    });
     (quiet.is_some() || steady || quiet_imp || steady_imp).then_some((
         slot,
         id,
@@ -938,7 +944,11 @@ fn ai_rests(
                     == 0))
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
-        && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
+        && !super::techno_ai::off_mission_clear_drops(
+            entity,
+            entities.attack_target_at(slot),
+            entities.passive_scan_at(slot),
+        )
         // The visit's own gates: alive, not dying, no tube.
         && entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
@@ -971,7 +981,7 @@ fn ai_rests(
         && !entity.veterancy.rank_changed()
         && !crate::sim::rocking::updates(entity)
         && !entity.voxel_recoil_moves()
-        && entity.charge_turret_rests(frame as i32, object)
+        && entity.charge_turret_rests(frame as i32, object, entities.rearm_timer_at(slot))
         && entity.door_rests()
         && entity.behind_anim().is_none()
         // ObjectClass::AI's fall block.

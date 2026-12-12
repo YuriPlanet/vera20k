@@ -257,7 +257,9 @@ fn pick_exit_octant(
     let owner = entity.owner();
     let base = (entity.position.rx(), entity.position.ry());
     // `0x00740B9F..BAD`: the body's `Current()` (`+0x388`), full 16 bits.
-    let facing16 = entity.body_facing_current(binary_frame);
+    let facing16 = entities
+        .body_facing_current(entity.stable_id(), binary_frame)
+        .unwrap_or(0);
     let rear16 = facing16.wrapping_add(0x7FFF);
     let rear8 = i32::from(round_facing16_to_8(rear16) as i8);
 
@@ -460,7 +462,10 @@ fn eject_head_passenger(
                 (
                     (transport.position.rx(), transport.position.ry()),
                     // `0x0073D8E0..D8F4`: the hull's `Current()`, full 16 bits.
-                    transport.body_facing_current(now),
+                    sim.substrate
+                        .entities
+                        .body_facing_current(transport_id, now)
+                        .expect("transport resolved before the head pop"),
                     transport.position.z(),
                     height,
                     obj.and_then(|o| o.leave_transport_sound.as_deref())
@@ -865,7 +870,7 @@ pub(crate) fn building_mission_unload_absorber(
             let height = object_cell_height(sim.map.resolved_terrain.as_ref(), building);
             Some((
                 base,
-                building.body_facing_current(now),
+                sim.substrate.entities.body_facing_current(id, now)?,
                 building.owner(),
                 // Native Type+0xEE8 is `ExtraPower`: BuildingType::ReadINI
                 // passes the raw `ExtraPower` string at 0x81A7B0 to the
@@ -1194,7 +1199,7 @@ pub(crate) fn ares_tunnel_unload_one(
             let object = sim.object_type(building.type_ref(), rules)?;
             Some((
                 (building.position.rx(), building.position.ry()),
-                building.body_facing_current(now),
+                sim.substrate.entities.body_facing_current(id, now)?,
                 object_cell_height(sim.map.resolved_terrain.as_ref(), building),
                 building.position.z(),
                 object
@@ -1504,7 +1509,9 @@ pub(crate) fn unit_mission_unload(
                         locomotor.active_kind()
                             == crate::rules::locomotor_type::LocomotorKind::Jumpjet
                     });
-                if let Some(entity) = sim.substrate.entities.get_mut(id) {
+                if let Some((entity, body_facing)) =
+                    sim.substrate.entities.get_mut_with_body_facing(id)
+                {
                     if turreted {
                         entity.seldom.transport_unload_keep_count.count =
                             if cargo == 1 { 0 } else { 1 };
@@ -1515,9 +1522,9 @@ pub(crate) fn unit_mission_unload(
                     // turns it at its ROT instead.
                     let desired = (face_octant as u16) << 13;
                     if smooth_jumpjet_turn {
-                        entity.body_facing.set(desired, now);
+                        body_facing.set(desired, now);
                     } else {
-                        crate::sim::movement::locomotor_do_turn(entity, desired, now);
+                        crate::sim::movement::locomotor_do_turn(entity, body_facing, desired, now);
                     }
                     entity.mission.set_handler_state(STATE_TURNING);
                 }

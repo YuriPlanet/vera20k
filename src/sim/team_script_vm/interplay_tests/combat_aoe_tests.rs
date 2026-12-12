@@ -157,6 +157,10 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             ai_counter: 0,
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
+        let snap_live_setter_facing = fixture
+            .entry_case
+            .as_ref()
+            .is_some_and(|c| c["live_setter"] == true);
         if let Some(case) = fixture
             .entry_case
             .as_ref()
@@ -164,7 +168,6 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         {
             use crate::sim::components::{DriveCoord, FootPathQueue};
             use crate::sim::timer::CdTimer;
-            victim.body_facing.snap(0x4000, 0);
             victim
                 .infantry_mut_for_test()
                 .unwrap()
@@ -230,7 +233,14 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 );
             }
         }
+        let victim_id = victim.stable_id();
         entities.insert(victim);
+        if snap_live_setter_facing {
+            entities
+                .body_facing_mut_for_test(victim_id)
+                .unwrap()
+                .snap(0x4000, 0);
+        }
 
         let mut occupancy = OccupancyGrid::new();
         occupancy.add(
@@ -400,7 +410,13 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                     "queue": victim.navigation.path_replay().directions().iter().map(|&v| if v == 255 { -1 } else { i32::from(v) }).collect::<Vec<_>>(),
                     "reference": victim.navigation.path_replay().reference_cell(),
                     "queued_mission": victim.mission.queued().raw(),
-                    "facing": u32::from(victim.body_facing.destination()) * 65537,
+                    "facing": u32::from(
+                        world
+                            .entities()
+                            .body_facing(victim.stable_id())
+                            .unwrap()
+                            .destination()
+                    ) * 65537,
                     "moving": u8::from(loco.walk_is_moving().unwrap()), "powered": u8::from(loco.is_powered()),
                     "blocked": u8::from(path.path_blocked()),
                     "movement_timer": [path.movement_timer().start_frame(), path.movement_timer().duration()],

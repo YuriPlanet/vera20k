@@ -219,7 +219,7 @@ mod tests {
             assert!(plane.seldom.spawn_owner_id.owner().is_none());
             assert!(plane.is_mission_only());
             assert_eq!(
-                plane.attack_target.target(),
+                sim.substrate.entities.attack_target_of(id),
                 Some(TargetKind::Cell((at.x / 256) as u16, (at.y / 256) as u16))
             );
             // TechnoUnlimbo6F6E2A calls AircraftEnterIdle4176F0. Its
@@ -254,9 +254,9 @@ mod tests {
             &mut FrameEffects::default(),
         );
         assert_eq!(sortie.count, 1);
-        let plane = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
+        let plane_id = sortie.aircraft[0];
         assert_eq!(
-            plane.attack_target.target(),
+            sim.substrate.entities.attack_target(plane_id).unwrap().target(),
             Some(TargetKind::Entity(target)),
             "Phobos keeps a non-building target as the object"
         );
@@ -283,9 +283,9 @@ mod tests {
             &mut FrameEffects::default(),
         );
         assert_eq!(sortie.count, 1);
-        let plane = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
+        let plane_id = sortie.aircraft[0];
         assert_eq!(
-            plane.attack_target.target(),
+            sim.substrate.entities.attack_target(plane_id).unwrap().target(),
             Some(TargetKind::Cell((at.x / 256) as u16, (at.y / 256) as u16)),
             "without Phobos the aircraft keep the vanilla cell target"
         );
@@ -332,12 +332,14 @@ mod tests {
                 let plane = sim.substrate.entities.get_mut(id).unwrap();
                 assert!(plane.seldom.spawn_owner_id.owner().is_none());
                 plane
-                    .attack_target
-                    .set_for_test(Some(TargetKind::Cell(40, 40)));
-                plane
                     .mission
                     .set_current_for_test(MissionId::from_known(MissionType::Attack), 5);
                 plane.ammo_mut().unwrap().set_current_for_test(2);
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(Some(TargetKind::Cell(40, 40)));
                 sim.assign_target_represented(id, target, &rules, &mut FrameEffects::default())
                     .unwrap();
                 let plane = sim.substrate.entities.get(id).unwrap();
@@ -350,7 +352,7 @@ mod tests {
                     "{name}, {target:?}"
                 );
                 assert_eq!(
-                    plane.attack_target.target(),
+                    sim.substrate.entities.attack_target_of(id),
                     if should_clear { None } else { target },
                     "{name}, {target:?}"
                 );

@@ -61,15 +61,18 @@ fn sonic_fire_event(
     attacker_id: u64,
     target_id: u64,
 ) -> SimFireEvent {
-    let entity = sim.substrate.entities.get_mut(attacker_id).unwrap();
+    let attack_target = sim
+        .substrate
+        .entities
+        .attack_target_mut_for_test(attacker_id)
+        .unwrap();
     // These fixtures supply a successful FireAt caller, whose TarCom is
     // already admitted. Preserve the explicit Cell-target fixture.
-    if entity.attack_target.target().is_none() {
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(target_id)));
+    if attack_target.target().is_none() {
+        attack_target.set_for_test(Some(TargetKind::Entity(target_id)));
     }
-    let entity = sim.substrate.entities.get(attacker_id).unwrap();
+    let (slot, entity) = sim.substrate.entities.get_in_hot_slot(attacker_id).unwrap();
+    let hot = sim.substrate.entities.hot_at(slot);
     let object = sim.interner.object_type(entity.type_ref(), rules).unwrap();
     let fire_coord = crate::sim::combat::fire_coord::fire_coordinate(
         &sim.substrate.entities,
@@ -78,7 +81,11 @@ fn sonic_fire_event(
         sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
-        &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
+        &crate::sim::combat::fire_coord::FireSource::of_entity(
+            entity,
+            hot.body_facing(),
+            hot.attack_target().target(),
+        ),
         object,
         0,
         0,
@@ -377,10 +384,12 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     firer.set_type_ref_for_test(firer_type);
     firer.position.set_sub_x_for_test(SimFixed::from_num(0));
     firer.position.set_sub_y_for_test(SimFixed::from_num(0));
-    firer
-        .attack_target
-        .set_for_test(Some(TargetKind::Cell(u16::MAX, 7)));
     sim.substrate.entities.insert(firer);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(firer_id)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Cell(u16::MAX, 7)));
 
     let mut event = sonic_fire_event(&mut sim, &rules, firer_id, u64::MAX);
     event.target = crate::sim::combat::TargetKind::Cell(u16::MAX, 7);

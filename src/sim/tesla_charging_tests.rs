@@ -239,7 +239,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         .unwrap()
         .health
         .current();
-    let rearm = f.sim.substrate.entities.get(a).unwrap().seldom.rearm_timer;
+    let rearm = f.sim.substrate.entities.rearm_timer(a).unwrap();
     for source in [a, b, c, a] {
         f.hit(source, f.coil);
     }
@@ -265,10 +265,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         .substrate
         .electric_assault_detonation(a, Some(f.coil), f.rules.ares());
     assert_eq!(f.sim.scenario_rng.logical_state(), rng);
-    assert_eq!(
-        f.sim.substrate.entities.get(a).unwrap().seldom.rearm_timer,
-        rearm
-    );
+    assert_eq!(f.sim.substrate.entities.rearm_timer(a).unwrap(), rearm);
 
     let tank = f
         .sim
@@ -629,13 +626,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         .insert("Russians".into());
     assert!(f.acquire(foot));
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(foot)
-            .unwrap()
-            .attack_target
-            .target(),
+        f.sim.substrate.entities.attack_target_of(foot),
         Some(TargetKind::Entity(east))
     );
     assert!(
@@ -666,13 +657,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
     f.assign(foot, None);
     assert!(f.acquire(foot));
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(foot)
-            .unwrap()
-            .attack_target
-            .target(),
+        f.sim.substrate.entities.attack_target_of(foot),
         Some(TargetKind::Entity(north))
     );
 }
@@ -732,16 +717,14 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
         f.sim
             .substrate
             .entities
-            .get_mut(source)
+            .rearm_timer_mut_for_test(source)
             .unwrap()
-            .seldom
-            .rearm_timer
             .start(now as i32, 7);
         let rng = f.sim.scenario_rng.logical_state();
         f.dispatch(source, mission);
         let actor = f.sim.substrate.entities.get(source).unwrap();
         assert_eq!(
-            actor.attack_target.target(),
+            f.sim.substrate.entities.attack_target_of(source),
             Some(TargetKind::Entity(f.coil))
         );
         assert!(actor.seldom.tesla_charger.is_active());
@@ -778,13 +761,7 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     let passive = f.sim.substrate.entities.passive_scan(source).unwrap();
     f.dispatch(source, MissionType::Attack);
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(source)
-            .unwrap()
-            .attack_target
-            .target(),
+        f.sim.substrate.entities.attack_target_of(source),
         Some(TargetKind::Entity(f.coil))
     );
     assert!(
@@ -811,17 +788,17 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     let owner = f.sim.substrate.entities.get(source).unwrap().owner();
     f.sim.fog.reveal_all_for_owner(owner);
     f.dispatch(source, MissionType::Attack);
-    let source = f.sim.substrate.entities.get(source).unwrap();
+    let source_entity = f.sim.substrate.entities.get(source).unwrap();
     assert_eq!(
-        source.attack_target.target(),
+        f.sim.substrate.entities.attack_target_of(source),
         Some(TargetKind::Entity(enemy))
     );
-    assert!(!source.seldom.tesla_charger.is_active());
+    assert!(!source_entity.seldom.tesla_charger.is_active());
     assert_eq!(
         f.sim
             .substrate
             .entities
-            .passive_scan(source.stable_id())
+            .passive_scan(source_entity.stable_id())
             .unwrap()
             .timer(),
         passive.timer(),
@@ -862,7 +839,7 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
             .temporal_ai_prologue(source, &f.rules, &mut ObjectAiCtx::default(), &mut false,)
     );
     let actor = f.sim.substrate.entities.get(source).unwrap();
-    assert!(actor.attack_target.target().is_none());
+    assert!(f.sim.substrate.entities.attack_target_of(source).is_none());
     // Infantry51BBEF calls its concrete +3C8 setter, whose reached tail
     // clears +68E at51B33F before the frozen object returns from AI.
     assert!(!actor.seldom.tesla_charger.is_active());
@@ -886,14 +863,7 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
     assert!(!f.sim.substrate.entities.get(source).unwrap().ai_frozen());
     f.dispatch(source, MissionType::Attack);
     assert!(
-        f.sim
-            .substrate
-            .entities
-            .get(source)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_none(),
+        f.sim.substrate.entities.attack_target_of(source).is_none(),
         "released Attack takes the ordinary no-target idle path, not the charger scan",
     );
 }

@@ -445,7 +445,13 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
             );
             assert_eq!(json!([coord.x, coord.y, coord.z]), head_input["source_xyz"]);
             assert_eq!(
-                u64::from(actor.body_facing_current(visit_frame)),
+                u64::from(
+                    scene
+                        .sim()
+                        .entities()
+                        .body_facing_current(ship, visit_frame)
+                        .unwrap()
+                ),
                 head_input["facing_raw"]
             );
             assert_eq!(actor.lifecycle.cell_marked(), head_input["initial_marked"]);

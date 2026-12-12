@@ -158,7 +158,7 @@ pub(crate) fn unit_update_visceroid(
                 continue;
             }
             if other_entity.navigation.nav_com().is_some()
-                || other_entity.attack_target.target().is_some()
+                || entities.attack_target_of(other).is_some()
             {
                 return;
             }
@@ -185,7 +185,7 @@ pub(crate) fn unit_update_visceroid(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.navigation.nav_com().is_some() || entity.attack_target.target().is_some() {
+    if entity.navigation.nav_com().is_some() || entities.attack_target_of(id).is_some() {
         return;
     }
     let kept = entity.seldom.idle_wander.direction;

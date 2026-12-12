@@ -147,7 +147,10 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         actor.locomotor.as_ref().unwrap().active_kind(),
         LocomotorKind::Hover
     );
-    assert_eq!(actor.body_facing.rot_per_frame(), 8 << 8);
+    assert_eq!(
+        sim.entities().body_facing(members[0]).unwrap().rot_per_frame(),
+        8 << 8
+    );
     assert!(!actor.is_harvester(sim.miner_of(actor)));
     let storage = sim.miner_of(actor).unwrap();
     assert_eq!(storage.capacity_bales(), 2);
@@ -167,7 +170,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         "equal CLSIDs retain the instance"
     );
     assert_eq!(
-        foot.body_facing.rot_per_frame(),
+        sim.entities().body_facing(members[1]).unwrap().rot_per_frame(),
         6 << 8,
         "not Infantry constructor ROT127"
     );
@@ -240,9 +243,8 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .install_cloak(old_cloak);
     assert!(sim.building_spotlight(light_id, None, &rules).is_some());
     sim.entities_mut_for_test()
-        .get_mut(foot_id)
+        .body_facing_mut_for_test(foot_id)
         .unwrap()
-        .body_facing
         .snap(0x4000, frame);
     visit(&mut sim, light_id);
     let after_turn = sim.building_spotlight(light_id, None, &rules).unwrap();

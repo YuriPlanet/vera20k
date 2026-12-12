@@ -110,11 +110,16 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
             TargetKind::Entity(2)
         }
     };
-    source.attack_target.set_for_test(Some(match target {
-        TargetKind::Entity(id) => TargetKind::Entity(id),
-        TargetKind::Cell(x, y) => TargetKind::Cell(x, y),
-    }));
+    let source_id = source.stable_id();
     sim.substrate.entities.insert(source);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(source_id)
+        .unwrap()
+        .set_for_test(Some(match target {
+            TargetKind::Entity(id) => TargetKind::Entity(id),
+            TargetKind::Cell(x, y) => TargetKind::Cell(x, y),
+        }));
     sim.interner = test_interner();
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
     set_logic_order_for_test(
@@ -155,7 +160,7 @@ fn selected_strafe_range_branch_matches_native_and_dispatches_when_in_range() {
     for row in rows {
         let (mut sim, rules) = fixture(&row);
         let aircraft = sim.substrate.entities.get(1).unwrap();
-        let target = aircraft.attack_target.target().unwrap();
+        let target = sim.substrate.entities.attack_target_of(1).unwrap();
         let distance = crate::sim::combat::object_distance_to(
             aircraft.stable_id(),
             &target,

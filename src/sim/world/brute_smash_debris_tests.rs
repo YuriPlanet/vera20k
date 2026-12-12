@@ -130,7 +130,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
     let source = sim.substrate.entities.get(brute).unwrap();
     let owner = source.owner();
     assert!(sim.houses.get(&owner).unwrap().is_human());
-    assert_eq!(source.attack_target.target(), None);
+    assert_eq!(sim.substrate.entities.attack_target_of(brute), None);
     let target = sim.substrate.entities.get(tank).unwrap();
     let target_owner = target.owner();
     // Unit EnterIdle738B67..738BD3 picks AreaGuard for this arena's armed,

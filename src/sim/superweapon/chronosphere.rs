@@ -1601,9 +1601,9 @@ fn ares_chrono_warp_put_back(
     if entity.temporal.is_warped() {
         return;
     }
-    let dir = crate::util::direction_tables::quantize::round_facing16_to_8(
-        entity.body_facing_current(frame),
-    );
+    let Some(dir) = sim.substrate.entities.body_facing_dir(id, frame) else {
+        return;
+    };
     let Some(object) = sim.object_type(entity.type_ref(), rules) else {
         return;
     };

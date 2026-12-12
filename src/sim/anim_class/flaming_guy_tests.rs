@@ -595,7 +595,10 @@ fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames()
             (
                 actor.health.current(),
                 actor.lifecycle.object_alive(),
-                format!("{:?}", actor.attack_target),
+                format!(
+                    "{:?}",
+                    sim.substrate.entities.attack_target(id).unwrap()
+                ),
             )
         })
     };

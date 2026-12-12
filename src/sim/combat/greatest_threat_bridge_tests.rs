@@ -309,8 +309,12 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     let firer = world.substrate.entities.get(1).unwrap();
     let candidate = world.substrate.entities.get(2).unwrap();
     let interner = &world.interner;
-    let snapshot =
-        super::super::build_attacker_snapshot(firer, super::super::TargetKind::Entity(2), None);
+    let snapshot = super::super::build_attacker_snapshot(
+        firer,
+        world.substrate.entities.body_facing(1).unwrap(),
+        super::super::TargetKind::Entity(2),
+        None,
+    );
     let context = ScanContext {
         entities: &world.substrate.entities,
         scanner: firer,
@@ -401,7 +405,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     };
     let rng_before = world.scenario_rng.native_state_hex();
     assert_eq!(
-        evaluate_candidate(&context, &mut ScanState::default(), walk, candidate),
+        evaluate_candidate(&context, &mut ScanState::default(), walk, candidate, None),
         None
     );
     let expected = &row["after"]["dummy_coord"];

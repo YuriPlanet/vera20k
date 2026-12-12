@@ -648,11 +648,9 @@ impl Simulation {
             }
             self.substrate.replace_foot_marked_byte(id, marked);
             if let Some(facing) = paid_facing
-                && let Some(entity) = self.substrate.entities.get_mut(id)
+                && let Some(body_facing) = self.substrate.entities.body_facing_mut(id)
             {
-                entity
-                    .body_facing
-                    .snap(u16::from(facing) << 8, self.session.binary_frame());
+                body_facing.snap(u16::from(facing) << 8, self.session.binary_frame());
             }
             let Some((live, _, _)) = Self::track_state(&self.substrate, id, family) else {
                 return Ok(pass);
@@ -2029,7 +2027,7 @@ fn track_navigation_idles(entities: &EntityStore, id: u64) -> bool {
     // (Foot+0x520, 0x004D83F8..0x004D8440). Fresh scenarios cannot
     // populate the player's legacy path table; see aircraft::move_mission.
     entities.get(id).is_some_and(|entity| {
-        entity.navigation.nav_com().is_none() && entity.attack_target.target().is_none()
+        entity.navigation.nav_com().is_none() && entities.attack_target_of(id).is_none()
     })
 }
 

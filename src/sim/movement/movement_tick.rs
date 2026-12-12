@@ -520,7 +520,7 @@ fn advance_ordinary_mover(
         prone_multiplier,
         walk_retry_allowed,
     } = visit;
-    let Some(entity) = entities.get_mut(entity_id) else {
+    let Some((entity, body_facing)) = entities.get_mut_with_body_facing(entity_id) else {
         return;
     };
     if entity
@@ -549,7 +549,7 @@ fn advance_ordinary_mover(
     // Steering / rotation: rotate in place, then move. ROT=0 means an
     // instant turn.
     if snap.category != EntityCategory::Infantry {
-        match movement_step::handle_vehicle_rotation(&entity.body_facing, native_frame) {
+        match movement_step::handle_vehicle_rotation(body_facing, native_frame) {
             movement_step::RotationResult::StillRotating => return,
             movement_step::RotationResult::ReadyToMove => {}
         }
@@ -583,6 +583,7 @@ fn advance_ordinary_mover(
         super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
     super::walk_step::advance(
         entity,
+        body_facing,
         adjusted_speed,
         prone_crawls,
         prone_multiplier,

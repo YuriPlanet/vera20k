@@ -1245,11 +1245,13 @@ fn cell_attack_target_round_trips_through_snapshot() {
     use crate::sim::game_entity::GameEntity;
 
     let mut sim = Simulation::new();
-    let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
-    entity
-        .attack_target
-        .set_for_test(Some(TargetKind::Cell(50, 50)));
+    let entity = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Cell(50, 50)));
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let loaded = GameSnapshot::load(&bytes).expect("load should succeed");
@@ -1257,10 +1259,7 @@ fn cell_attack_target_round_trips_through_snapshot() {
         .sim
         .substrate
         .entities
-        .get(1)
-        .expect("entity should be restored")
-        .attack_target
-        .target()
+        .attack_target_of(1)
         .expect("attack_target should be restored");
     assert!(matches!(restored, TargetKind::Cell(50, 50)));
 }

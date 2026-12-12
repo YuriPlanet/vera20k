@@ -134,16 +134,6 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
                 integer(&before["dispatch_timer"][0]),
                 integer(&before["dispatch_timer"][2]),
             );
-            actor
-                .seldom
-                .rearm_timer
-                .set_for_test(timer(&before["rearm_timer"]));
-            actor
-                .attack_target
-                .set_for_test(target(&before["target"], targets).map(|value| match value {
-                    TargetKind::Entity(id) => TargetKind::Entity(id),
-                    _ => unreachable!(),
-                }));
             actor.set_archive_target(target(&before["archive"], targets));
             actor
                 .navigation
@@ -182,6 +172,17 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
                 integer(&before["sequence_timer"][3]),
                 1,
             );
+            sim.entities_mut_for_test()
+                .rearm_timer_mut_for_test(id)
+                .unwrap()
+                .set_for_test(timer(&before["rearm_timer"]));
+            sim.entities_mut_for_test()
+                .attack_target_mut_for_test(id)
+                .unwrap()
+                .set_for_test(target(&before["target"], targets).map(|value| match value {
+                    TargetKind::Entity(id) => TargetKind::Entity(id),
+                    _ => unreachable!(),
+                }));
             id
         })
         .collect::<Vec<_>>();
@@ -252,7 +253,7 @@ fn assert_boundary(
     {
         let actor = sim.entities().get(id).unwrap();
         assert_eq!(
-            label(actor.attack_target.target(), targets),
+            label(sim.entities().attack_target_of(id), targets),
             after["target"],
             "{name}: target"
         );
@@ -284,7 +285,7 @@ fn assert_boundary(
             "{name}: burst"
         );
         assert_eq!(
-            actor.seldom.rearm_timer.timer(),
+            sim.entities().rearm_timer(id).unwrap().timer(),
             timer(&after["rearm_timer"]),
             "{name}: rearm"
         );
@@ -395,7 +396,12 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
         assert_eq!(row["rng_calls"], json!([]));
         let (mut sim, members, targets, team) = fixture(row, &retail.rules);
         let source = sim.entities().get(members[0]).unwrap();
-        let snap = build_attacker_snapshot(source, TargetKind::Entity(targets[0]), None);
+        let snap = build_attacker_snapshot(
+            source,
+            sim.entities().body_facing(members[0]).unwrap(),
+            TargetKind::Entity(targets[0]),
+            None,
+        );
         let object = retail
             .rules
             .object(row["supplied"]["source"].as_str().unwrap())

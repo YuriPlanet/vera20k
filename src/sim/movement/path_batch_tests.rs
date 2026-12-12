@@ -86,9 +86,9 @@ fn send(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) {
 
 /// A Foot rolling at full speed along `facing`.
 fn rolling(sim: &mut Simulation, id: u64, facing: u16) {
-    let foot = sim.substrate.entities.get_mut(id).unwrap();
+    let (foot, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
     foot.foot_speed.set_speed_fraction(SIM_ONE);
-    foot.body_facing = FacingClass::new(facing, 0);
+    *body_facing = FacingClass::new(facing, 0);
 }
 
 /// A tank at (10,10) and an infantryman at (10,14), both rolling east toward
@@ -696,7 +696,7 @@ fn a_drive_retry_recursion_batches_and_routes_next_frame() {
         "the new route goes round the enemy: {route:?}"
     );
     assert_eq!(
-        foot.body_facing_current(frame),
+        sim.substrate.entities.body_facing_current(tank, frame).unwrap(),
         u16::from(route[0]) << 13,
         "the tank turns toward the new route's first step"
     );
@@ -1110,11 +1110,22 @@ fn answered_as(
     request: WaitingRequest,
     set: impl FnOnce(&mut GameEntity, [u64; 2]),
 ) -> (Simulation, u64, [u64; 2]) {
+    answered_as_store(rules, type_name, request, |entities, foot, huts| {
+        set(entities.get_mut(foot).unwrap(), huts)
+    })
+}
+
+fn answered_as_store(
+    rules: &RuleSet,
+    type_name: &str,
+    request: WaitingRequest,
+    set: impl FnOnce(&mut crate::sim::entity_store::EntityStore, u64, [u64; 2]),
+) -> (Simulation, u64, [u64; 2]) {
     let (mut sim, _) = arena(rules);
     let huts = [(5, 5), (5, 15)].map(|cell| spawn(&mut sim, rules, "HUT", cell));
     let foot = spawn(&mut sim, rules, type_name, (10, 10));
     send(&mut sim, rules, foot, (20, 10));
-    set(sim.substrate.entities.get_mut(foot).unwrap(), huts);
+    set(&mut sim.substrate.entities, foot, huts);
     batch_path_searches(&mut sim.path_batch);
     register_as(&mut sim, &[foot], request);
     sim.answer_searches_within(rules, RepathBounds::PASS);
@@ -1254,12 +1265,27 @@ fn a_released_tether_refuses_an_infantrymans_answer() {
 #[test]
 fn only_a_new_direction_refuses_a_units_answer() {
     let rules = rules();
-    let facing = |to| move |foot: &mut GameEntity| foot.body_facing = FacingClass::new(to, 0);
-    let (mut sim, tank, _) = answered(&rules, "TANK", |foot, _| facing(EAST)(foot));
-    assert!(!takes_answer(&mut sim, &rules, tank, facing(EAST + 0x1000)));
-    assert!(takes_answer(&mut sim, &rules, tank, facing(EAST - 0x0800)));
-    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| facing(EAST)(foot));
-    assert!(takes_answer(&mut sim, &rules, infantry, facing(WEST)));
+    let set_facing = |entities: &mut crate::sim::entity_store::EntityStore, id: u64, to: u16| {
+        *entities.body_facing_mut_for_test(id).unwrap() = FacingClass::new(to, 0);
+    };
+    let (mut sim, tank, _) = answered_as_store(
+        &rules,
+        "TANK",
+        WaitingRequest::NoQueue,
+        |entities, id, _| set_facing(entities, id, EAST),
+    );
+    set_facing(&mut sim.substrate.entities, tank, EAST + 0x1000);
+    assert!(!takes_answer(&mut sim, &rules, tank, |_| {}));
+    set_facing(&mut sim.substrate.entities, tank, EAST - 0x0800);
+    assert!(takes_answer(&mut sim, &rules, tank, |_| {}));
+    let (mut sim, infantry, _) = answered_as_store(
+        &rules,
+        "E1",
+        WaitingRequest::NoQueue,
+        |entities, id, _| set_facing(entities, id, EAST),
+    );
+    set_facing(&mut sim.substrate.entities, infantry, WEST);
+    assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
 }
 
 /// An infantryman's code-2 re-path at urgency 1 reads the 8-way direction of
@@ -1269,10 +1295,15 @@ fn only_a_new_direction_refuses_a_units_answer() {
 #[test]
 fn a_new_direction_refuses_an_infantrymans_repath() {
     let rules = rules();
-    let facing = |to| move |foot: &mut GameEntity| foot.body_facing = FacingClass::new(to, 0);
-    let (mut sim, infantry, _) = answered_as(&rules, "E1", CODE2, |foot, _| facing(EAST)(foot));
+    let (mut sim, infantry, _) = answered_as_store(&rules, "E1", CODE2, |entities, id, _| {
+        *entities.body_facing_mut_for_test(id).unwrap() = FacingClass::new(EAST, 0);
+    });
     let takes = |sim: &mut Simulation, to| {
-        takes_answer_to(sim, &rules, infantry, CODE2, |goal| goal, facing(to))
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(infantry)
+            .unwrap() = FacingClass::new(to, 0);
+        takes_answer_to(sim, &rules, infantry, CODE2, |goal| goal, |_| {})
     };
     assert!(!takes(&mut sim, WEST));
     assert!(takes(&mut sim, EAST + 0x0800));
@@ -1347,19 +1378,29 @@ fn a_new_nav_com_refuses_only_an_entering_units_answer() {
 fn a_new_target_refuses_only_an_engineers_answer() {
     let rules = rules();
     for (type_name, engineer) in [("ENGR", true), ("E1", false)] {
-        let aim = |hut| {
-            move |foot: &mut GameEntity| {
-                foot.attack_target
-                    .set_for_test(Some(TargetKind::Entity(hut)));
-            }
-        };
-        let (mut sim, infantry, huts) = answered(&rules, type_name, |foot, huts| {
-            foot.mission
-                .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
-            aim(huts[0])(foot);
-        });
+        let (mut sim, infantry, huts) = answered_as_store(
+            &rules,
+            type_name,
+            WaitingRequest::NoQueue,
+            |entities, id, huts| {
+                entities
+                    .get_mut(id)
+                    .unwrap()
+                    .mission
+                    .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+                entities
+                    .attack_target_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(Some(TargetKind::Entity(huts[0])));
+            },
+        );
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(infantry)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(huts[1])));
         assert_eq!(
-            takes_answer(&mut sim, &rules, infantry, aim(huts[1])),
+            takes_answer(&mut sim, &rules, infantry, |_| {}),
             !engineer,
             "{type_name}"
         );

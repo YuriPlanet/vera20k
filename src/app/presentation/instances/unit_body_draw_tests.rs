@@ -155,7 +155,6 @@ Turret=yes
     assert_eq!(draw(&sim, plain), Ok(Some(("PLAIN".to_string(), false))));
     latch_unloading_image(&mut sim, plain, "GUNNED");
     assert_eq!(draw(&sim, plain), Ok(Some(("GUNNED".to_string(), true))));
-    let entity = sim.entities().get(plain).unwrap();
     let frame = sim.session().binary_frame();
     let ground = EntityDrawBand::Ground;
     let record = ObjectRecord::of_test_sim(&sim, &rules, plain);
@@ -169,7 +168,7 @@ Turret=yes
         None,
     )
     .expect("the miner is not in a deploy transition");
-    let hull = entity.body_facing_current(frame);
+    let hull = sim.entities().body_facing_current(plain, frame).unwrap();
     assert!(matches!(body, BodyDraw::Turret { turret, .. } if turret == hull));
 }
 
@@ -382,6 +381,9 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
             .is_none_or(|c| c.get() == 0)
             || !crate::sim::movement::motion_query::is_moving_now(
                 plane,
+                sim.entities()
+                    .body_facing(plane.stable_id())
+                    .unwrap_or_default(),
                 crate::sim::movement::SpeedRules::new(
                     &scene.runtime.resources.rules,
                     sim.interner(),

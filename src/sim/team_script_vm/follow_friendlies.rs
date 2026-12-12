@@ -165,12 +165,12 @@ impl SimTeamFollowFriendlies for Simulation {
             if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
                 continue;
             }
-            let Some(followed) = self.entities().get(friendly) else {
+            let Some(_) = self.entities().get(friendly) else {
                 return;
             };
-            let target = followed.attack_target.target();
+            let target = self.entities().attack_target_of(friendly);
             // Script10/6EDBDD compares TarCom allocation identity.
-            if let Some(held) = entity.attack_target.target()
+            if let Some(held) = self.entities().attack_target_of(id)
                 && !target.is_some_and(|target| {
                     NavTargetRef::from(held).same_pointer(target.into(), self.resolved_terrain())
                 })
@@ -178,11 +178,7 @@ impl SimTeamFollowFriendlies for Simulation {
                 self.team_member_clear_target(id, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
             }
-            let Some(target) = self
-                .entities()
-                .get(friendly)
-                .and_then(|e| e.attack_target.target())
-            else {
+            let Some(target) = self.entities().attack_target_of(friendly) else {
                 continue;
             };
             let Some(entity) = self.entities().get(id) else {

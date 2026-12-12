@@ -74,7 +74,7 @@ pub fn led_target_coordinate(
     let target_coord = ProjectileCoord::new(target_coords.x, target_coords.y, target_coords.z);
     // Only a Unit can reach 70BD44's moving-target lead. A resolved Terrain
     // Object returns its +58 point without asking for a locomotor or weapon.
-    let Some(target) = entities.get(target_id) else {
+    let Some((target_slot, target)) = entities.get_in_hot_slot(target_id) else {
         return target_coord;
     };
     if target.category() != EntityCategory::Unit || motion_query::is_moving(target) != Some(true) {
@@ -114,7 +114,7 @@ pub fn led_target_coordinate(
             });
     lead_aim(
         target_coord,
-        target.body_facing_current(binary_frame),
+        entities.body_facing_current_at(target_slot, binary_frame),
         distance,
         weapon_launch_speed(
             current_weapon.speed,

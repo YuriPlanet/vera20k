@@ -98,7 +98,11 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                     .expect("retail Unit layout"),
                 crate::sim::animation::shp_vehicle_facing_slot(
                     8,
-                    u16::from(entity.body_facing_byte(sim.session().binary_frame())) << 8,
+                    u16::from(
+                        sim.entities()
+                            .body_facing_byte(entity.stable_id(), sim.session().binary_frame())
+                            .unwrap(),
+                    ) << 8,
                     false,
                     false,
                 ),

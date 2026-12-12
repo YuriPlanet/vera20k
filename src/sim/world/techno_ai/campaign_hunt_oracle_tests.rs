@@ -198,14 +198,7 @@ fn campaign_hunt_no_target_join_matches_original_destination_queue_and_cadence()
         let mapgen = sim.mapgen_rng.state();
         let result = super::evaluate_foot_hunt(&mut sim, ACTOR, &rules, &mut Default::default());
         assert_eq!(state(&sim), row["after"], "{name}: branch effects");
-        assert!(
-            sim.entities()
-                .get(ACTOR)
-                .unwrap()
-                .attack_target
-                .target()
-                .is_none()
-        );
+        assert!(sim.entities().attack_target_of(ACTOR).is_none());
         if row["idle_boundary"] == false {
             assert_eq!(result.delay(), signed(&row["returned"]), "{name}: cadence");
             assert_eq!(

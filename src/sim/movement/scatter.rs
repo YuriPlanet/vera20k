@@ -83,6 +83,7 @@ pub(super) fn mission_permits_scatter(entity: &GameEntity, rules: &RuleSet) -> b
 pub(super) fn unit_scatter_admitted(
     interner: &StringInterner,
     unit: &GameEntity,
+    body_facing: super::FacingClass,
     flags: ScatterFlags,
     rules: &RuleSet,
     binary_frame: u32,
@@ -107,7 +108,7 @@ pub(super) fn unit_scatter_admitted(
     };
     locomotor.active_kind() != LocomotorKind::Teleport
         && (flags.forced || mission_permits_scatter(unit, rules))
-        && !unit.body_facing.is_rotating(binary_frame)
+        && !body_facing.is_rotating(binary_frame)
         && (flags.no_kidding || unit.navigation.nav_com().is_none())
         && !unit.is_deployed()
         && locomotor.is_powered()
@@ -246,6 +247,7 @@ pub(crate) enum DamageRetaliation {
 /// draws RNG or writes state.
 fn receive_damage_scatter_admitted(
     entity: &GameEntity,
+    has_target: bool,
     retaliation: DamageRetaliation,
     human: bool,
     rules: &RuleSet,
@@ -266,7 +268,7 @@ fn receive_damage_scatter_admitted(
     {
         return Ok(false);
     }
-    if entity.attack_target.target().is_some() || entity.navigation.nav_com().is_some() {
+    if has_target || entity.navigation.nav_com().is_some() {
         return Ok(false);
     }
     if refused {
@@ -320,7 +322,8 @@ pub(crate) fn receive_damage_scatter(
         return Ok(());
     }
     let human = owner_is_human(session, houses, entity.owner());
-    if !receive_damage_scatter_admitted(entity, retaliation, human, rules, interner)? {
+    let has_target = entities.attack_target_of(id).is_some();
+    if !receive_damage_scatter_admitted(entity, has_target, retaliation, human, rules, interner)? {
         return Ok(());
     }
     call_follow_ups.scatter(id, None, RECEIVE_DAMAGE_SCATTER_FLAGS);
@@ -491,7 +494,14 @@ fn unit_scatter_null(
     let Some(unit) = entities.get(id) else {
         return;
     };
-    if !unit_scatter_admitted(interner, unit, flags, rules, binary_frame) {
+    if !unit_scatter_admitted(
+        interner,
+        unit,
+        entities.body_facing(id).unwrap_or_default(),
+        flags,
+        rules,
+        binary_frame,
+    ) {
         return;
     }
     if let Some(cell) = scatter_nearby_cell(
@@ -570,16 +580,25 @@ pub(super) fn unit_scatter_from(
         return Ok(());
     };
     let turret_latched = entities.turret_rotation_latch_at(unit_slot).is_set();
-    if !unit_scatter_admitted(interner, unit, flags, rules, session.binary_frame())
-        || crate::sim::mission::control::current_control(rules, &unit.mission)
-            .is_some_and(|entry| entry.paralyzed)
+    if !unit_scatter_admitted(
+        interner,
+        unit,
+        entities.body_facing_at(unit_slot),
+        flags,
+        rules,
+        session.binary_frame(),
+    ) || crate::sim::mission::control::current_control(rules, &unit.mission)
+        .is_some_and(|entry| entry.paralyzed)
         || miners.get(id).is_some_and(|miner| miner.unload_active())
         || (unit.navigation.nav_com().is_some() && turret_latched)
     {
         return Ok(());
     }
-    if crate::sim::combat::target_present(unit.attack_target.target(), &*entities, terrain_objects)
-        && !flags.forced
+    if crate::sim::combat::target_present(
+        entities.attack_target_at(unit_slot).target(),
+        &*entities,
+        terrain_objects,
+    ) && !flags.forced
         && rng.next_range_u32_inclusive(1, 4) != 1
     {
         return Ok(());

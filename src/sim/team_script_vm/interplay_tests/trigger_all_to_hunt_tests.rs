@@ -475,9 +475,10 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
         actors.iter().all(|id| {
             let actor = sim.entities().get(*id).unwrap();
             if let Some(enemy) = enemy {
-                actor.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(enemy))
+                sim.entities().attack_target_of(*id)
+                    == Some(crate::sim::combat::TargetKind::Entity(enemy))
             } else {
-                actor.attack_target.target().is_none()
+                sim.entities().attack_target_of(*id).is_none()
                     && actor.navigation.nav_com()
                         == Some(crate::sim::components::NavTargetRef::cell(20, 10))
                     && actor.mission.current().known() == Some(MissionType::Move)

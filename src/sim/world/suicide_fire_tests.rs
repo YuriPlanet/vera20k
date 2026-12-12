@@ -166,14 +166,17 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
         "marked": u8::from(source.lifecycle.cell_marked()),
         "logic": sim.live_object_order_snapshot().contains(&scene.source),
         "location": [location.x, location.y, location.z],
-        "target": if source.attack_target.target().is_none() { "null" } else { "target" },
+        "target": if sim.substrate.entities.attack_target_of(source.stable_id()).is_none() { "null" } else { "target" },
         "current_weapon": source.current_weapon_number(),
         "mission": source.mission.current().raw(),
         "pending": source.mission_leaf.foot_firing_sequence_latch(),
         "doing": source.mission_leaf.as_infantry().unwrap().doing(),
         "stage": stage.value(),
         "sequence": {"start":stage.timer().start_frame(), "duration":stage.timer().duration(), "rate":stage.rate()},
-        "rearm": {"start":source.seldom.rearm_timer.start_frame(), "duration":source.seldom.rearm_timer.duration()},
+        "rearm": {
+            "start": sim.substrate.entities.rearm_timer(source.stable_id()).unwrap().start_frame(),
+            "duration": sim.substrate.entities.rearm_timer(source.stable_id()).unwrap().duration(),
+        },
         "burst": source.seldom.weapon_burst.index(),
         "last_fire": sim.substrate.entities.last_fire_frame(source.stable_id()).unwrap().frame(),
         "target_health": target.health.current(),
@@ -424,7 +427,12 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
     }
     let source = scene.sim.substrate.entities.get(scene.source).unwrap();
     let owner = source.owner();
-    let rearm = source.seldom.rearm_timer;
+    let rearm = scene
+        .sim
+        .substrate
+        .entities
+        .rearm_timer(scene.source)
+        .unwrap();
     let last_fire = scene
         .sim
         .substrate
@@ -478,7 +486,10 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                 saw_die2 = true;
                 assert!(!source.death.is_dying() && source.lifecycle.object_alive());
                 assert_eq!(source.mission_leaf.as_infantry().unwrap().doing(), 12);
-                assert_eq!(source.seldom.rearm_timer, rearm);
+                assert_eq!(
+                    scene.sim.substrate.entities.rearm_timer(scene.source).unwrap(),
+                    rearm
+                );
                 assert_eq!(
                     scene
                         .sim
@@ -489,7 +500,7 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                         .frame(),
                     last_fire.frame()
                 );
-                assert!(source.attack_target.target().is_none());
+                assert!(scene.sim.substrate.entities.attack_target_of(scene.source).is_none());
             }
             Some(source) => assert_eq!(source.health.current(), 75),
             None => {

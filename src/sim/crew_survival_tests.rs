@@ -727,17 +727,19 @@ fn survivor_direction_matches_the_original() {
         if let Some(target) = input["target"].as_u64() {
             facing.set(target as u16, number("set_frame") as u32);
         }
-        let mut building =
+        let building =
             crate::sim::game_entity::GameEntity::test_default(1, "GAPILE", "Americans", 5, 5);
-        building.body_facing = facing;
+        let mut store = crate::sim::entity_store::EntityStore::new();
+        store.insert(building);
+        *store.body_facing_mut_for_test(1).unwrap() = facing;
         let frame = number("sample_frame") as u32;
         assert_eq!(
-            u64::from(building.body_facing_current(frame)),
+            u64::from(store.body_facing_current(1, frame).unwrap()),
             row["current"].as_u64().unwrap(),
             "{input}"
         );
         assert_eq!(
-            u64::from(building.body_facing_dir(frame)),
+            u64::from(store.body_facing_dir(1, frame).unwrap()),
             row["direction"].as_u64().unwrap(),
             "{input}"
         );

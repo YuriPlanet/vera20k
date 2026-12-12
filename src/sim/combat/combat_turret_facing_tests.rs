@@ -120,7 +120,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
     );
     let actor = sim.substrate.entities.get(ifv).unwrap();
     assert_eq!(
-        actor.attack_target.target(),
+        sim.substrate.entities.attack_target_of(ifv),
         Some(TargetKind::Entity(second))
     );
     assert!(
@@ -252,9 +252,8 @@ fn unit_authoritative_fire_kills_target_via_advance_tick() {
     let rules = rules_with_mtnk_rot(100);
     sim.substrate
         .entities
-        .get_mut(1)
+        .attack_target_mut_for_test(1)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(2)));
 
     sim.substrate
@@ -290,7 +289,7 @@ fn unit_authoritative_fire_kills_target_via_advance_tick() {
         "repeated fire should have killed and despawned the target"
     );
     let survivor = sim.substrate.entities.get(1).unwrap();
-    assert!(survivor.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(1).is_none());
     assert!(!survivor.has_live_contact_with(2));
 }
 
@@ -337,9 +336,8 @@ fn save_load_round_trip_on_kill_tick() {
     let rules = rules_with_mtnk_rot(100);
     sim.substrate
         .entities
-        .get_mut(1)
+        .attack_target_mut_for_test(1)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(2)));
     let toward_target = {
         let e = sim.substrate.entities.get(1).unwrap();
@@ -437,9 +435,8 @@ fn gsi_08_03_homing_projectile_widens_the_fire_tolerance_to_0x1000() {
         spawn_target(&mut sim, 2, 5, 9); // due south -> 0x8000
         sim.substrate
             .entities
-            .get_mut(1)
+            .attack_target_mut_for_test(1)
             .unwrap()
-            .attack_target
             .set_for_test(Some(TargetKind::Entity(2)));
         sim.substrate.entities.get_mut(1).unwrap().barrel_facing = Some(FacingClass::new(
             facing_from_5_5_to_5_9().wrapping_add(offset),
@@ -507,11 +504,14 @@ TurretAnimIsVoxel={}\n\n\
             crate::map::entities::EntityCategory::Structure,
         );
         tower.lifecycle.set_in_limbo_for_test(false);
-        tower.body_facing = FacingClass::new(facing_from_5_5_to_5_9().wrapping_add(offset), rot);
-        tower
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(2)));
         sim.substrate.entities.insert(tower);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() =
+            FacingClass::new(facing_from_5_5_to_5_9().wrapping_add(offset), rot);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
         let target = GameEntity::test_default(2, "TGT", "Soviet", 5, 9); // due south -> 0x8000
         sim.substrate.entities.insert(target);
         use_test_interner(&mut sim);
@@ -641,7 +641,6 @@ fn turret_cadence_matches_the_original() {
         let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 0, 0);
         place(&mut unit, coord(&input["unit_coord"]));
         let hull_init = int("hull_init") as u16;
-        unit.body_facing = FacingClass::new(hull_init, rot);
         unit.barrel_facing = Some(FacingClass::new(int("turret_init") as u16, rot));
         unit.set_unit_simple_deploy_for_test(int("deployed") != 0, false, false);
         unit.lift.set_swap_active_for_test(int("magnetron") != 0);
@@ -652,11 +651,20 @@ fn turret_cadence_matches_the_original() {
                 .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(3)));
         }
         let mut target = GameEntity::test_default(2, "GAPILE", "Soviet", 0, 0);
-        if !input["target_coord"].is_null() {
+        let has_target = !input["target_coord"].is_null();
+        if has_target {
             place(&mut target, coord(&input["target_coord"]));
-            unit.attack_target.set_for_test(Some(TargetKind::Entity(2)));
         }
         sim.substrate.entities.insert(unit);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() =
+            FacingClass::new(hull_init, rot);
+        if has_target {
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(Some(TargetKind::Entity(2)));
+        }
         sim.substrate
             .entities
             .last_fire_frame_mut_for_test(1)
@@ -681,17 +689,15 @@ fn turret_cadence_matches_the_original() {
                         place(sim.substrate.entities.get_mut(2).unwrap(), coord(value));
                         sim.substrate
                             .entities
-                            .get_mut(1)
+                            .attack_target_mut_for_test(1)
                             .unwrap()
-                            .attack_target
                             .set_for_test(Some(TargetKind::Entity(2)));
                     }
                     "clear_target" => {
                         sim.substrate
                             .entities
-                            .get_mut(1)
+                            .attack_target_mut_for_test(1)
                             .unwrap()
-                            .attack_target
                             .set_for_test(None);
                     }
                     "navcom_coord" => {
@@ -721,8 +727,11 @@ fn turret_cadence_matches_the_original() {
                             .set_for_test(value.as_i64().unwrap());
                     }
                     "hull_set" => {
-                        let unit = sim.substrate.entities.get_mut(1).unwrap();
-                        unit.body_facing.set(value.as_u64().unwrap() as u16, frame);
+                        sim.substrate
+                            .entities
+                            .body_facing_mut_for_test(1)
+                            .unwrap()
+                            .set(value.as_u64().unwrap() as u16, frame);
                     }
                     other => panic!("unmodelled event {other}"),
                 }

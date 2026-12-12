@@ -289,7 +289,8 @@ fn fixture(rules: &RuleSet, ini: &IniFile) -> Fixture {
     }
 }
 
-fn actor_input(actor: &mut GameEntity, native: &Value) {
+fn actor_input(entities: &mut crate::sim::entity_store::EntityStore, id: u64, native: &Value) {
+    let actor = entities.get_mut(id).unwrap();
     actor.position.put_location(coord(&native["position"]));
     actor
         .position
@@ -308,10 +309,6 @@ fn actor_input(actor: &mut GameEntity, native: &Value) {
     actor.set_in_playfield(native["in_playfield"] == 1);
     actor.set_on_bridge(native["on_bridge"] == 1);
     actor.health.set_for_test(int(&native["health"]));
-    actor.body_facing.snap(
-        native["primary_facing"][0].as_u64().unwrap() as u16,
-        int(&native["frame"]) as u32,
-    );
     if let Some(barrel) = actor.barrel_facing.as_mut() {
         barrel.snap(
             native["turret_facing"][0].as_u64().unwrap() as u16,
@@ -319,7 +316,6 @@ fn actor_input(actor: &mut GameEntity, native: &Value) {
         );
     }
     assert_eq!(native["target"], "0x0");
-    actor.attack_target.set_for_test(None);
     actor.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(int(&native["mission"])),
         suspended: MissionId::NONE,
@@ -333,6 +329,17 @@ fn actor_input(actor: &mut GameEntity, native: &Value) {
             int(&native["dispatch"][1]),
         ),
     });
+    entities
+        .body_facing_mut_for_test(id)
+        .unwrap()
+        .snap(
+            native["primary_facing"][0].as_u64().unwrap() as u16,
+            int(&native["frame"]) as u32,
+        );
+    entities
+        .attack_target_mut_for_test(id)
+        .unwrap()
+        .set_for_test(None);
 }
 
 fn native_nav(native: &Value) -> Option<NavTargetRef> {
@@ -354,14 +361,8 @@ fn fixture_input(fixture: &mut Fixture, rules: &RuleSet, native: &Value) {
     } = fixture;
     sim.session
         .set_binary_frame_for_test(native["product"]["frame"].as_u64().unwrap() as u32);
-    actor_input(
-        sim.substrate.entities.get_mut(*product).unwrap(),
-        &native["product"],
-    );
-    actor_input(
-        sim.substrate.entities.get_mut(*producer).unwrap(),
-        &native["producer"],
-    );
+    actor_input(&mut sim.substrate.entities, *product, &native["product"]);
+    actor_input(&mut sim.substrate.entities, *producer, &native["producer"]);
     let drive = &native["drive"];
     let runtime = DriveLocomotionRuntime::default()
         .with_destination_for_test(
@@ -451,7 +452,12 @@ fn fixture_input(fixture: &mut Fixture, rules: &RuleSet, native: &Value) {
     let _ = radio::take_transmit_log();
 }
 
-fn assert_actor(actor: &GameEntity, native: &Value, name: &str) {
+fn assert_actor(
+    actor: &GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
+    native: &Value,
+    name: &str,
+) {
     assert_eq!(
         xyz(ground_pose::position_world_coord(&actor.position)),
         native["position"],
@@ -491,10 +497,7 @@ fn assert_actor(actor: &GameEntity, native: &Value, name: &str) {
         "{name}: retained original constructor phase"
     );
     assert_eq!(
-        json!([
-            actor.body_facing.destination(),
-            actor.body_facing.start_word()
-        ]),
+        json!([body_facing.destination(), body_facing.start_word()]),
         native["primary_facing"],
         "{name}: body facing"
     );
@@ -511,8 +514,21 @@ fn assert_snapshot(fixture: &Fixture, native: &Value, name: &str) {
     let sim = &fixture.sim;
     let product = sim.substrate.entities.get(fixture.product).unwrap();
     let producer = sim.substrate.entities.get(fixture.producer).unwrap();
-    assert_actor(product, &native["product"], name);
-    assert_actor(producer, &native["producer"], name);
+    assert_actor(
+        product,
+        sim.substrate.entities.body_facing(fixture.product).unwrap(),
+        &native["product"],
+        name,
+    );
+    assert_actor(
+        producer,
+        sim.substrate
+            .entities
+            .body_facing(fixture.producer)
+            .unwrap(),
+        &native["producer"],
+        name,
+    );
     assert_door(
         producer.door_phase(),
         producer.door_timer_fields(),

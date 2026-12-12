@@ -1743,7 +1743,9 @@ pub(crate) fn aim_building_turret_anim(
     if !has_turret {
         return;
     }
-    let facing = entity.body_facing_current(binary_frame);
+    let Some(facing) = entities.body_facing_current(id, binary_frame) else {
+        return;
+    };
     let frame = crate::util::direction_tables::DRAGON_FRAME_TABLE
         [usize::from(crate::util::direction_tables::step32_from_facing16(facing))];
     if let Some(anim) = anims.get_mut(anim_id) {

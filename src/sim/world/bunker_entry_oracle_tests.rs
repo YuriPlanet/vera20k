@@ -503,11 +503,14 @@ impl NativeScene {
                 ),
                 !unarmed
             );
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.body_facing = crate::sim::movement::facing_class::FacingClass::new(
+            *sim.substrate
+                .entities
+                .body_facing_mut_for_test(id)
+                .unwrap() = crate::sim::movement::facing_class::FacingClass::new(
                 int(&inputs["unit"]["facing"]) as u16,
                 int(&inputs["unit"]["rot"]),
             );
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.navigation.set_nav_com_for_test(None);
             entity.navigation.set_nav_com_aux_for_test(None);
             entity

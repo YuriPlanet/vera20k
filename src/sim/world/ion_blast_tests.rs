@@ -234,9 +234,8 @@ fn retail_loaded_tank_uses_the_shared_numeric_kernel_and_frame_table() {
     let id = place(&mut sim, &rules, "MTNK", (21, 20), 0, false, false);
     assert_eq!(
         sim.entities()
-            .get(id)
-            .unwrap()
-            .body_facing_current(sim.session.binary_frame()),
+            .body_facing_current(id, sim.session.binary_frame())
+            .unwrap(),
         0
     );
     apply_ion_blast_forces(

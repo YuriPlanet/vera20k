@@ -240,7 +240,10 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         assert_eq!(actor.mission.current().known(), Some(MissionType::Harvest));
         assert_eq!(actor.mission.queued(), MissionId::NONE);
         assert_eq!(actor.mission.handler_state(), 0);
-        assert!(actor.attack_target.target().is_none() && actor.navigation.nav_com().is_none());
+        assert!(
+            scene.sim().entities().attack_target_of(tank).is_none()
+                && actor.navigation.nav_com().is_none()
+        );
         let timer = actor.mission.dispatch_timer();
         assert_eq!(timer.delay(), 450);
         if timer.start_frame() != first_dispatch.start_frame() {

@@ -655,9 +655,9 @@ fn retail_damage_scatter_tail_follows_the_retaliation_answer() {
         );
         let tanya = sim.substrate.entities.get(ids[0]).unwrap();
         (
-            tanya
-                .attack_target
-                .target()
+            sim.substrate
+                .entities
+                .attack_target_of(ids[0])
                 .is_some_and(|target| target == TargetKind::Entity(ids[1])),
             tanya.navigation.nav_com().is_some(),
             sim.scenario_rng.state() != rng,
@@ -806,9 +806,12 @@ fn retail_gassed_infantry_drops_its_fire_and_path() {
         false,
         ("PsychGasCreate", 600),
         |sim, ids| {
-            let man = sim.substrate.entities.get_mut(ids[0]).unwrap();
-            man.attack_target
-                .set_for_test(Some(TargetKind::Entity(ids[1])));
+            let (man, attack_target) = sim
+                .substrate
+                .entities
+                .get_mut_with_attack_target(ids[0])
+                .unwrap();
+            attack_target.set_for_test(Some(TargetKind::Entity(ids[1])));
             man.mission_leaf.set_infantry_doing_verified(0).unwrap();
             man.mission_leaf.set_foot_firing_sequence(1);
             man.navigation
@@ -819,7 +822,7 @@ fn retail_gassed_infantry_drops_its_fire_and_path() {
     );
     let man = sim.substrate.entities.get(ids[0]).unwrap();
     assert!(man.berserk.is_active());
-    assert!(man.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(ids[0]).is_none());
     assert_eq!(man.mission_leaf.foot_firing_sequence_latch(), 0);
     assert!(
         man.navigation

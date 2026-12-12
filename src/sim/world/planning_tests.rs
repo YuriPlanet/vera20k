@@ -522,8 +522,10 @@ fn native_commit_admission_rows_match_production_mission_and_target_query() {
             crate::sim::mission::MissionId::from_raw(row["mission"].as_i64().unwrap() as i32),
             0,
         );
-        entity
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
             .set_for_test(match row["target_kind"].as_str().unwrap() {
                 "none" => None,
                 "cell" => Some(crate::sim::combat::TargetKind::Cell(10, 12)),
@@ -1732,9 +1734,8 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
     assert_eq!(
         sim.substrate
             .entities
-            .get(1)
+            .attack_target(1)
             .unwrap()
-            .attack_target
             .target(),
         Some(crate::sim::combat::TargetKind::Entity(2))
     );
@@ -2442,13 +2443,15 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
         actor.current_leg.as_ref().unwrap().target
     );
     {
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         entity
             .mission
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(2)));
         entity.seldom.mega_mission =
             MegaMission::for_test(true, Some(TargetKind::Cell(16, 15)), None, true);
     }

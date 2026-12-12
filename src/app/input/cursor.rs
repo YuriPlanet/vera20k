@@ -2769,10 +2769,9 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     .set_bunker_link_for_test(BunkerLink::Installed(99));
             }
             // Active rearm never belongs to WhatAction's control/range gate.
-            sim.entity_mut_for_test(actor)
+            sim.entities_mut_for_test()
+                .rearm_timer_mut_for_test(actor)
                 .unwrap()
-                .seldom
-                .rearm_timer
                 .set_for_test(crate::sim::timer::CdTimer::started(0, 999));
             let x = if case["in_range"].as_bool().unwrap() {
                 4

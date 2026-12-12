@@ -3318,7 +3318,7 @@ mod tests {
         use crate::rules::ruleset::RuleSet;
         use crate::sim::game_entity::GameEntity;
 
-        let mut entity = GameEntity::test_default_of_category(
+        let entity = GameEntity::test_default_of_category(
             1,
             "TANK",
             "Americans",
@@ -3327,8 +3327,10 @@ mod tests {
             EntityCategory::Unit,
         );
         let interner = crate::sim::intern::test_interner();
-        entity.body_facing = crate::sim::movement::FacingClass::new(0x1000, 0);
-        let record = ObjectRecord::of_test(&entity);
+        let record = ObjectRecord::of_test_with_body_facing(
+            &entity,
+            crate::sim::movement::FacingClass::new(0x1000, 0),
+        );
         let art = IniFile::from_str("[TANK]\nVoxel=no\nFacings=16\nWalkFrames=4\n");
         let draw = |ares_key: &str| {
             let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
@@ -3367,7 +3369,7 @@ mod tests {
         use crate::rules::ruleset::RuleSet;
         use crate::sim::game_entity::GameEntity;
 
-        let mut entity = GameEntity::test_default_of_category(
+        let entity = GameEntity::test_default_of_category(
             1,
             "LIMPET",
             "Americans",
@@ -3375,8 +3377,11 @@ mod tests {
             0,
             EntityCategory::Unit,
         );
-        entity.body_facing = crate::sim::movement::FacingClass::new(0x4000, 0);
-        let record = ObjectRecord::of_test_with_stage_value(&entity, 7);
+        let record = ObjectRecord::of_test_with_stage_and_body_facing(
+            &entity,
+            7,
+            crate::sim::movement::FacingClass::new(0x4000, 0),
+        );
         let art = IniFile::from_str("[LIMPET]\nVoxel=no\nFacings=8\n");
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str(

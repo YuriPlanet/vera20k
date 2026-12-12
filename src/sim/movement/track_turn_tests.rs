@@ -235,11 +235,11 @@ fn live_facing_sampler_matches_108_representable_native_rows() {
 fn setup_turn(sim: &mut Simulation, kind: LocomotorKind, live: bool, latch: bool, active: bool) {
     sim.session
         .set_binary_frame_for_test(if live { 101 } else { 132 });
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
     let mut facing = FacingClass::new(0, 1);
     facing.set(0x2000, 100);
     assert_eq!(facing.is_rotating(sim.session.binary_frame()), live);
-    entity.body_facing = facing;
+    *body_facing = facing;
     set_retained(
         entity,
         kind,
@@ -435,7 +435,10 @@ fn both_family_latches_survive_serde_snapshot_and_change_current_hash() {
                 .and_then(|r| r.retained())
                 .cloned()
         );
-        assert_eq!(after.body_facing, before.body_facing);
+        assert_eq!(
+            restored.substrate.entities.body_facing(1),
+            sim.substrate.entities.body_facing(1)
+        );
         assert_eq!(restored.state_hash(), latched_hash);
     }
 }
@@ -471,11 +474,12 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     .mover_facts_mut_for_test(1)
                     .unwrap()
                     .set_drive_accelerates_for_test(false);
-                let entity = sim.substrate.entities.get_mut(1).unwrap();
+                let (entity, body_facing) =
+                    sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
                 entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
                 // Facing the path's east octant, the refused mover reaches
                 // Can_Enter_Cell; facing north, the other turns first.
-                entity.body_facing = FacingClass::new(if refused { 0x4000 } else { 0 }, 0);
+                *body_facing = FacingClass::new(if refused { 0x4000 } else { 0 }, 0);
                 entity.foot_speed.set_speed_fraction(SimFixed::lit("0.25"));
                 let speed_before = entity.foot_speed.clone();
                 entity
@@ -594,7 +598,10 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     0
                 );
                 if !refused {
-                    assert_eq!(entity.body_facing.destination(), 0x4000);
+                    assert_eq!(
+                        sim.substrate.entities.body_facing(1).unwrap().destination(),
+                        0x4000
+                    );
                     assert_eq!(
                         entity.navigation.path_replay().remaining_directions(),
                         &[2, 2]
@@ -639,7 +646,7 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
                 .slope_type,
             5
         );
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
         entity
             .locomotor
             .as_mut()
@@ -654,7 +661,7 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
             .navigation
             .set_path_replay_for_test(FootPathQueue::for_test(vec![0, 0], 0, Some((8, 8))));
         let before_position = super::super::ground_pose::position_world_coord(&entity.position);
-        let before_facing = serde_json::to_value(entity.body_facing).unwrap();
+        let before_facing = serde_json::to_value(*body_facing).unwrap();
         let before_queue = entity.navigation.path_replay().clone();
         let before_track = retained(entity, kind).2;
         sim.substrate
@@ -675,7 +682,7 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
             before_position
         );
         assert_eq!(
-            serde_json::to_value(entity.body_facing).unwrap(),
+            serde_json::to_value(sim.substrate.entities.body_facing(1).unwrap()).unwrap(),
             before_facing
         );
         assert_eq!(entity.navigation.path_replay().clone(), before_queue);

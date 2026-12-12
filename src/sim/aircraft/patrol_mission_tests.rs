@@ -318,7 +318,7 @@ fn patrol_scan_preserves_the_aircraft_class_mask_and_clears_empty_scan_latch() {
         let entity = sim.substrate.entities.get(plane).unwrap();
         assert_eq!(entity.mission.current().known(), Some(MissionType::Patrol));
         assert_eq!(entity.mission.suspended(), MissionId::NONE);
-        assert_eq!(entity.attack_target.target(), None);
+        assert_eq!(sim.substrate.entities.attack_target_of(plane), None);
         assert_eq!(entity.navigation.nav_com(), destination);
         assert!(
             !entity.seldom.foot_retarget_after_stop.get(),

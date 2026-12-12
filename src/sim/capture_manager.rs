@@ -605,6 +605,10 @@ fn capture_link_coordinates_inner(
     let Some(controller) = entities.get(id) else {
         return Vec::new();
     };
+    let Some(controller_body_facing) = entities.body_facing(id) else {
+        return Vec::new();
+    };
+    let controller_attack_target = entities.attack_target_of(id);
     let Some(manager) = controller.capture_manager() else {
         return Vec::new();
     };
@@ -649,7 +653,12 @@ fn capture_link_coordinates_inner(
                     terrain,
                     binary_frame,
                     rules,
-                    &FireSource::of_entity_at(controller, origin_entity),
+                    &FireSource::of_entity_at(
+                        controller,
+                        origin_entity,
+                        controller_body_facing,
+                        controller_attack_target,
+                    ),
                     object,
                     -1 - (index % 5) as i32,
                     controller.seldom.weapon_burst.index(),

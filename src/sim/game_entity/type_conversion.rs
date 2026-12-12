@@ -303,6 +303,11 @@ impl Simulation {
             id,
             destination.turret_rot,
         );
+        let body_facing_dest = self
+            .substrate
+            .entities
+            .body_facing(id)
+            .map_or(0, |facing| facing.destination());
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
         };
@@ -313,7 +318,7 @@ impl Simulation {
         // an Aircraft reads its Secondary. Keep construction's rule so a
         // turretless destination aims its body, not a phantom turret.
         if GameEntity::type_has_secondary_facing(destination, actor.category()) {
-            let seed = actor.body_facing.destination();
+            let seed = body_facing_dest;
             actor
                 .barrel_facing
                 .get_or_insert_with(|| FacingClass::new(seed, 0))

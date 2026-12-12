@@ -490,7 +490,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     }
     /// `Techno+0x2B4`, TarCom, is set.
     fn has_target(&self) -> bool {
-        self.owner().attack_target.target().is_some()
+        self.sim
+            .substrate
+            .entities
+            .attack_target_of(self.stable_id)
+            .is_some()
     }
     /// `Foot+0x6AD`: a Magnetron lifted the owner.
     fn piggyback_active(&self) -> bool {
@@ -565,9 +569,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         self.sim
             .substrate
             .entities
-            .get_mut(self.stable_id)
+            .body_facing_mut(self.stable_id)
             .unwrap()
-            .body_facing
             .snap(facing, self.frame);
     }
     /// `0x0054D636..0x0054D684`: only a type with `JumpJetTurn=` (`+0xECB`)
@@ -579,7 +582,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .filter(|object| object.jumpjet_turn)?;
         crate::sim::movement::turret::facing_toward_target(
             owner,
-            &owner.attack_target.target()?,
+            &self
+                .sim
+                .substrate
+                .entities
+                .attack_target_of(self.stable_id)?,
             &self.sim.substrate.entities,
             &self.sim.terrain_objects,
             self.sim.map.resolved_terrain.as_ref(),
@@ -589,7 +596,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         (lepton_to_cell_packed(xy[0]), lepton_to_cell_packed(xy[1]))
     }
     fn body_facing(&self) -> u16 {
-        self.owner().body_facing_current(self.frame)
+        self.sim
+            .substrate
+            .entities
+            .body_facing_current(self.stable_id, self.frame)
+            .unwrap_or(0)
     }
     fn random_direction(&mut self) -> u32 {
         self.sim.scenario_rng.next_range_i32_inclusive(0, 7) as u32
@@ -1370,7 +1381,6 @@ mod tests {
         }
         let mut entity = GameEntity::test_default(1, "JUMPJETUNIT", "Americans", 10, 10);
         entity.set_category_for_test(EntityCategory::Unit);
-        entity.body_facing.snap(u16::from(body_facing) << 8, 0);
         entity.position.set_sub_x_for_test(SimFixed::from_num(128));
         entity.position.set_sub_y_for_test(SimFixed::from_num(128));
         let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
@@ -1405,6 +1415,11 @@ mod tests {
         }
         entity.locomotor = Some(locomotor);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(1)
+            .unwrap()
+            .snap(u16::from(body_facing) << 8, 0);
         sim.interner = crate::sim::intern::test_interner();
         Simulation::set_object_height_unmarked(
             &mut sim.substrate,

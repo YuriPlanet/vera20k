@@ -68,11 +68,13 @@ fn country_and_spy_starting_veterancy_follow_original_class_gates() {
         actor.veterancy.set_raw_for_test(NativeF32Bits::from_bits(
             row["raw_before"].as_u64().unwrap() as u32,
         ));
+        let mut hot = crate::sim::entity_store::HotRow::default();
         Simulation::install_techno_components(
             &mut sim.interner,
             &sim.session,
             &sim.houses,
             &mut actor,
+            &mut hot,
             Some(object),
             &rules,
             construction::ComponentOrigin::Runtime,
@@ -202,11 +204,13 @@ fn ares_country_building_rank_matches_native_init_manager_hook() {
         actor.veterancy.set_raw_for_test(NativeF32Bits::from_bits(
             row["initial_bits"].as_u64().unwrap() as u32,
         ));
+        let mut hot = crate::sim::entity_store::HotRow::default();
         Simulation::install_techno_components(
             &mut sim.interner,
             &sim.session,
             &sim.houses,
             &mut actor,
+            &mut hot,
             rules.object("MATCH"),
             &rules,
             construction::ComponentOrigin::Runtime,

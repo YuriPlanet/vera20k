@@ -218,7 +218,7 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 "{name}:{label}"
             );
             assert_eq!(
-                actor.attack_target.target(),
+                sim.entities().attack_target_of(actor.stable_id()),
                 target(&state["target"]),
                 "{name}:{label}"
             );

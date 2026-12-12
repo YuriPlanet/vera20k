@@ -318,7 +318,7 @@ pub fn insert_synthetic_techno_for_diagnostics(
     let techno_ctor_random_word =
         resolve_techno_constructor_word(&mut *rng, TechnoConstructorInit::FreshScenario, None)
             .expect("fresh Techno constructor initialization cannot fail");
-    let entity = GameEntity::new_at_frame_from_constructor_word(
+    let (entity, hot) = GameEntity::new_at_frame_from_constructor_word(
         stable_id,
         // This deliberately lifecycle-free diagnostic is not a native
         // concrete constructor and must not spend the gameplay cursor.
@@ -337,7 +337,7 @@ pub fn insert_synthetic_techno_for_diagnostics(
         binary_frame,
         techno_ctor_random_word,
     );
-    substrate.entities.insert(entity);
+    substrate.entities.insert_with_hot(entity, hot);
     stable_id
 }
 
@@ -694,7 +694,7 @@ impl Simulation {
                 );
 
                 // Build the GameEntity with all required fields.
-                let mut ge = GameEntity::new_at_frame_from_constructor_word(
+                let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
                     stable_id,
                     native_unique_id,
                     map_ent.cell_x,
@@ -757,6 +757,7 @@ impl Simulation {
                     &self.session,
                     &self.houses,
                     &mut ge,
+                    &mut hot,
                     authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules),
                     rules,
                     construction::ComponentOrigin::Authored {
@@ -810,8 +811,13 @@ impl Simulation {
                     ge.stable_id(),
                     map_ent.trigger_tag.as_deref(),
                 );
-                let (stable_id, outcome) =
-                    self.unlimbo_authored_techno(ge, map_ent.health, rules, overlay_registry);
+                let (stable_id, outcome) = self.unlimbo_authored_techno(
+                    ge,
+                    hot,
+                    map_ent.health,
+                    rules,
+                    overlay_registry,
+                );
                 // What its Unlimbo's sight left for the world lands with it,
                 // before the next line's reader, as gamemd runs it inside.
                 if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups)
@@ -1523,7 +1529,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> Option<u64> {
-        let ge = construct_resolved_runtime_techno(
+        let (ge, hot) = construct_resolved_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -1547,6 +1553,7 @@ impl Simulation {
         let (stable_id, outcome) = self.with_buildup_bypass(|sim| {
             let (stable_id, outcome) = sim.unlimbo_after_constructor_managers(
                 ge,
+                hot,
                 rules,
                 overlay_registry,
                 &mut FrameEffects::default(),
@@ -1744,7 +1751,7 @@ fn spawn_resolved_object_limbo_at_height_with_init(
     init: TechnoConstructorInit,
     frame_effects: &mut FrameEffects<'_>,
 ) -> Result<Option<u64>, GeneratedTechnoInitError> {
-    let Some(ge) = construct_resolved_runtime_techno(
+    let Some((ge, hot)) = construct_resolved_runtime_techno(
         substrate,
         interner,
         session,
@@ -1766,7 +1773,7 @@ fn spawn_resolved_object_limbo_at_height_with_init(
         return Ok(None);
     };
 
-    let stable_id = Simulation::create_limbo(substrate, houses, ge, Some(obj));
+    let stable_id = Simulation::create_limbo(substrate, houses, ge, hot, Some(obj));
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -2587,6 +2594,7 @@ impl Simulation {
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         mut ge: GameEntity,
+        mut hot: crate::sim::entity_store::HotRow,
         obj: Option<&ObjectType>,
     ) -> u64 {
         let stable_id = ge.stable_id();
@@ -2606,10 +2614,7 @@ impl Simulation {
         ge.seldom.in_logic_vector.mark(false);
         ge.seldom.kill_record.reset_constructed();
 
-        let mut hot = crate::sim::entity_store::HotRow::constructed(
-            ge.construction_frame_hint(),
-            ge.health.current(),
-        );
+        hot.sync_constructed_estimated_health(ge.health.current());
         if let Some(object) = obj {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
@@ -2699,9 +2704,10 @@ impl Simulation {
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         ge: GameEntity,
+        hot: crate::sim::entity_store::HotRow,
         obj: Option<&ObjectType>,
     ) -> u64 {
-        Self::store_spawned_limbo(substrate, houses, ge, obj)
+        Self::store_spawned_limbo(substrate, houses, ge, hot, obj)
     }
 
     /// Store a new object, then place it through active
@@ -2712,7 +2718,12 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn unlimbo(&mut self, ge: GameEntity) -> (u64, RevealOutcome) {
         let position = ge.position;
-        let stable_id = Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge, None);
+        let hot = crate::sim::entity_store::HotRow::constructed(
+            ge.construction_frame_hint(),
+            ge.health.current(),
+        );
+        let stable_id =
+            Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge, hot, None);
         let outcome = self.try_reveal_entity(
             stable_id,
             RevealRequest {
@@ -2731,6 +2742,7 @@ impl Simulation {
     fn unlimbo_after_constructor_managers(
         &mut self,
         ge: GameEntity,
+        hot: crate::sim::entity_store::HotRow,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -2745,6 +2757,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.planning,
             ge,
+            hot,
             rules,
             frame_effects,
         );
@@ -2769,12 +2782,13 @@ fn store_with_constructor_managers(
     houses: &mut Houses,
     planning: &mut PlanningState,
     ge: GameEntity,
+    hot: crate::sim::entity_store::HotRow,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> (u64, RevealPosition) {
     let position = ge.position;
     let obj = entity_object_type(interner, &ge, rules);
-    let stable_id = Simulation::store_spawned_limbo(substrate, houses, ge, obj);
+    let stable_id = Simulation::store_spawned_limbo(substrate, houses, ge, hot, obj);
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -2928,8 +2942,7 @@ impl Simulation {
         let facing = self
             .substrate
             .entities
-            .get(stable_id)
-            .map(|entity| entity.body_facing_dir(self.session.binary_frame()));
+            .body_facing_dir(stable_id, self.session.binary_frame());
         let outcome = self.try_reveal_entity_with_context(
             stable_id,
             RevealRequest {
@@ -3621,10 +3634,13 @@ impl Simulation {
                     entity.seldom.selection.is_selected(),
                     entity.veterancy.clone(),
                     entity.object_group_copy(),
-                    entity.attack_target.target(),
+                    self.substrate.entities.attack_target_of(stable_id),
                 ),
                 // Native rounds FacingClass::Current, including wrap at 0xff80.
-                entity.body_facing_dir(self.session.binary_frame()),
+                self.substrate
+                    .entities
+                    .body_facing_dir(stable_id, self.session.binary_frame())
+                    .unwrap_or(0),
                 yard_obj.construction_yard,
                 // Both editions play at the source vehicle's Location.
                 deploy_sound.filter(|sound| !sound.is_empty()).map(|sound| {
@@ -3800,14 +3816,16 @@ impl Simulation {
             // `0x007395EF..0x0073965F`: Do_Turn unless already turning, OVER_OUT
             // to radio contact 0, then +0x68C.
             let now = self.session.binary_frame();
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id)
+            if let Some((entity, body_facing)) =
+                self.substrate.entities.get_mut_with_body_facing(stable_id)
                 && !crate::sim::movement::motion_query::is_moving_now(
                     entity,
+                    *body_facing,
                     crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses),
                     now,
                 )
             {
-                crate::sim::movement::drive_do_turn(entity, u16::from(deploy_facing) << 8, now);
+                crate::sim::movement::drive_do_turn(body_facing, u16::from(deploy_facing) << 8, now);
             }
             crate::sim::radio::transmit_object_message_to_contact(
                 &mut self.substrate,
@@ -3953,7 +3971,7 @@ impl Simulation {
             false,
             rules.ares_form(),
         );
-        let Some(mut destination) = construct_runtime_techno(
+        let Some((mut destination, destination_hot)) = construct_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -4040,8 +4058,13 @@ impl Simulation {
                 crate::sim::mission::MissionType::Construction,
             ),
         );
-        let (new_sid, outcome) =
-            self.unlimbo_after_constructor_managers(destination, rules, registry, frame_effects);
+        let (new_sid, outcome) = self.unlimbo_after_constructor_managers(
+            destination,
+            destination_hot,
+            rules,
+            registry,
+            frame_effects,
+        );
         if !matches!(
             outcome,
             RevealOutcome::Revealed { .. } | RevealOutcome::Consumed
@@ -4113,9 +4136,10 @@ impl Simulation {
                 *id != stable_id
                     && *id != new_sid
                     && entity.lifecycle.object_alive()
-                    && entity
-                        .attack_target
-                        .target()
+                    && self
+                        .substrate
+                        .entities
+                        .attack_target_of(*id)
                         .is_some_and(|target| target == TargetKind::Entity(stable_id))
             })
             .map(|(id, entity)| {
@@ -4438,7 +4462,7 @@ impl Simulation {
         else {
             return;
         };
-        let Some(unit) = construct_runtime_techno(
+        let Some((unit, unit_hot)) = construct_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -4488,6 +4512,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.planning,
             unit,
+            unit_hot,
             rules,
             frame_effects,
         );
@@ -4511,9 +4536,10 @@ impl Simulation {
                 *id != sid
                     && *id != new_sid
                     && entity.lifecycle.object_alive()
-                    && entity
-                        .attack_target
-                        .target()
+                    && self
+                        .substrate
+                        .entities
+                        .attack_target_of(*id)
                         .is_some_and(|target| target == TargetKind::Entity(sid))
             })
             .map(|(id, _)| id)

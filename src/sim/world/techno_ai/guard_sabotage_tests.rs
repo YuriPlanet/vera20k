@@ -40,7 +40,7 @@ fn a_computer_tanya_guarding_with_a_building_target_queues_sabotage() {
     let rifleman = spawn("E1", "Russians", 10, 14);
     let human_tanya = spawn("TANY", "Americans", 14, 10);
     let mut queued = |id, mission| {
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, attack_target) = sim.substrate.entities.get_mut_with_attack_target(id).unwrap();
         entity.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(mission),
             queued: MissionId::NONE,
@@ -51,9 +51,7 @@ fn a_computer_tanya_guarding_with_a_building_target_queues_sabotage() {
             ai_counter: 0,
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(barracks)));
+        attack_target.set_for_test(Some(TargetKind::Entity(barracks)));
         crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
             .unwrap();
         sim.substrate
@@ -93,7 +91,11 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
     let post = TargetKind::Cell(60, 60);
     let target = TargetKind::Entity(building);
     let now = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(tanya).unwrap();
+    let (entity, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(tanya)
+        .unwrap();
     entity.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::AreaGuard),
         queued: MissionId::NONE,
@@ -105,7 +107,7 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
         dispatch_timer: MissionDispatchTimer::at_frame(now),
     });
     entity.set_archive_target(Some(post));
-    entity.attack_target.set_for_test(Some(target));
+    attack_target.set_for_test(Some(target));
     let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
     crate::sim::world::dispatch_foot_mission(&mut sim, tanya, &rules, &mut ObjectAiCtx::default())
@@ -118,7 +120,7 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
     );
     assert_eq!(entity.mission.queued().known(), Some(MissionType::Sabotage));
     assert_eq!(entity.mission.dispatch_timer().delay(), 1);
-    assert_eq!(entity.attack_target.target(), Some(target));
+    assert_eq!(sim.substrate.entities.attack_target_of(tanya), Some(target));
     assert_eq!(entity.navigation.nav_com(), None);
     assert_eq!(entity.archive_target(), Some(post));
     assert_eq!(

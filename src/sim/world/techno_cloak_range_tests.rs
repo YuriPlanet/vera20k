@@ -46,7 +46,14 @@ fn placed_sub_with_attack(
     assert_eq!(actor.health.current(), sub_type.strength);
     assert_eq!(actor.cloak().unwrap().state(), 0);
     let frame = sim.session.binary_frame() as i32;
-    assert!(actor.seldom.rearm_timer.timer().expired(frame));
+    assert!(
+        sim.substrate
+            .entities
+            .rearm_timer(sub)
+            .unwrap()
+            .timer()
+            .expired(frame)
+    );
     assert!(actor.cloak().unwrap().recloak_delay().expired(frame));
     assert!(sim.houses[&owner].is_human());
     assert!(sim.apply_command(
@@ -58,12 +65,7 @@ fn placed_sub_with_attack(
         Some(rules),
     ));
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(sub)
-            .unwrap()
-            .attack_target
-            .target(),
+        sim.substrate.entities.attack_target_of(sub),
         Some(TargetKind::Entity(target)),
         "ordinary Attack must retain the naval target"
     );
@@ -143,7 +145,7 @@ fn retail_sub_finishes_cloak_with_distant_attack_retained() {
     let actor = sim.substrate.entities.get(sub).unwrap();
     assert_eq!(actor.cloak().unwrap().state(), 2);
     assert_eq!(
-        actor.attack_target.target(),
+        sim.substrate.entities.attack_target_of(sub),
         Some(TargetKind::Entity(target))
     );
     assert!(!techno_can_fire_at_target(

@@ -73,11 +73,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     entity
         .veterancy
         .set_rank_for_test((input["veterancy"].as_u64().unwrap_or(0) * 100) as u16);
-    entity.body_facing = FacingClass::new(0, 5);
     entity.barrel_facing = Some(FacingClass::new(0, 5));
-    entity
-        .attack_target
-        .set_for_test(Some(TargetKind::Cell(10, 9)));
     entity.locomotor = Some(LocomotorState::from_object_type(
         rules.object("ORCA").unwrap(),
         0,
@@ -88,6 +84,12 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
     }
     sim.substrate.entities.insert(entity);
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0, 5);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Cell(10, 9)));
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     sim.interner = test_interner();
     if passenger {
@@ -200,20 +202,16 @@ fn aircraft_request_preserves_rearm_and_state3_does_not_fire_early() {
     let frame = sim.session.binary_frame() as i32;
     sim.substrate
         .entities
-        .get_mut(1)
+        .rearm_timer_mut_for_test(1)
         .unwrap()
-        .seldom
-        .rearm_timer
         .set_for_test(crate::sim::timer::CdTimer::started(frame, 4));
     assert!(dispatch(&mut sim, &rules).is_empty());
     // The request leaves the object's own reload running.
     assert_eq!(
         sim.substrate
             .entities
-            .get(1)
+            .rearm_timer(1)
             .unwrap()
-            .seldom
-            .rearm_timer
             .remaining(frame),
         4
     );
@@ -297,9 +295,8 @@ fn a_fighter_out_of_range_cycles_back_to_its_search() {
     let (mut sim, rules) = fixture(&serde_json::json!({"burst": 1, "fighter": true}));
     sim.substrate
         .entities
-        .get_mut(1)
+        .attack_target_mut_for_test(1)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Cell(10, 60)));
     assert!(dispatch(&mut sim, &rules).is_empty());
     let entity = sim.substrate.entities.get(1).unwrap();

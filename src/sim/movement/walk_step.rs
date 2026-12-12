@@ -60,6 +60,7 @@ pub(super) struct PureWalkStep {
 /// Pure read-only evaluation of one paid Walk step for parallel movement.
 pub(super) fn advance_pure(
     entity: &GameEntity,
+    body_facing: super::facing_class::FacingClass,
     adjusted_speed: SimFixed,
     prone_crawls: Option<bool>,
     prone_multiplier: Option<f64>,
@@ -88,7 +89,7 @@ pub(super) fn advance_pure(
         head.x.wrapping_sub(current[0]),
         head.y.wrapping_sub(current[1]),
     );
-    let mut new_facing = entity.body_facing;
+    let mut new_facing = body_facing;
     new_facing.snap(desired, native_frame);
     let proposed = crate::util::native_trig::facing_step_world_xy(current, desired, speed);
     let mut new_pos = entity.position;
@@ -116,6 +117,7 @@ pub(super) fn advance_pure(
 /// here before that continuation. No new retained movement representation.
 pub(super) fn advance(
     entity: &mut GameEntity,
+    body_facing: &mut super::facing_class::FacingClass,
     adjusted_speed: SimFixed,
     prone_crawls: Option<bool>,
     // Phobos `ProneSpeed`: the resolved multiplier, `None` for the retail
@@ -127,6 +129,7 @@ pub(super) fn advance(
 ) {
     let step = advance_pure(
         entity,
+        *body_facing,
         adjusted_speed,
         prone_crawls,
         prone_multiplier,
@@ -136,7 +139,7 @@ pub(super) fn advance(
     );
     entity.foot_speed.set_speed_fraction(SIM_ONE); // owner +578 / Foot4D3710
     entity.navigation.path_runtime_mut().clear_blockage(); //75BFD1; retain grace timer.
-    entity.body_facing = step.new_facing;
+    *body_facing = step.new_facing;
     entity.position = step.new_pos;
     if step.same_cell {
         //75C22F follows the same-cell SetCoords/SetHeight callbacks. A

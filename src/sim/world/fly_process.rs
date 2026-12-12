@@ -208,10 +208,11 @@ impl Simulation {
         let mut stats = AirMovementTickStats::default();
         let flight_level =
             fly_type_flight_level(&self.substrate.entities, &self.interner, id, rules);
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        let Some((entity, body_facing)) = self.substrate.entities.get_mut_with_body_facing(id)
+        else {
             return stats;
         };
-        entity.ensure_fly_secondary_facing();
+        entity.ensure_fly_secondary_facing(*body_facing);
         let living = entity.health.current() > 0;
         let Some(state) = entity
             .locomotor
@@ -365,9 +366,9 @@ impl Simulation {
 /// [`FlyRuntime::spin_step`]: crate::sim::movement::fly_height::FlyRuntime::spin_step
 fn fly_spin_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     let frame = binary_frame;
-    let Some(entity) = entities
-        .get_mut(id)
-        .filter(|entity| entity.health.current() > 0)
+    let Some((entity, body_facing)) = entities
+        .get_mut_with_body_facing(id)
+        .filter(|(entity, _)| entity.health.current() > 0)
     else {
         return;
     };
@@ -379,8 +380,8 @@ fn fly_spin_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     }) else {
         return;
     };
-    let current = entity.body_facing.current(frame);
-    entity.body_facing.snap(current.wrapping_add(turn), frame);
+    let current = body_facing.current(frame);
+    body_facing.snap(current.wrapping_add(turn), frame);
 }
 
 /// `0x004CD600`, the flight itself:
@@ -586,7 +587,7 @@ fn fly_flight_step(
     if speed > 0 {
         let [x, y] = crate::util::native_trig::facing_step_world_xy(
             [location.x, location.y],
-            entity.body_facing.current(frame),
+            substrate.entities.body_facing_current(id, frame).unwrap_or(0),
             speed,
         );
         candidate = DriveCoord { x, y, ..location };
@@ -630,8 +631,9 @@ fn fly_flight_step(
     }
     let terrain = map.resolved_terrain.as_ref();
     let rules_context = Some((rules, interner));
+    let has_target = substrate.entities.attack_target_of(id).is_some();
     let entity = substrate.entities.get_mut(id).unwrap();
-    let facts = air_movement::fly_speed_facts(entity, distance, terrain, rules_context);
+    let facts = air_movement::fly_speed_facts(entity, has_target, distance, terrain, rules_context);
     if let Some(state) = entity
         .locomotor
         .as_mut()
@@ -892,7 +894,7 @@ fn fly_landing_trigger(
         && !state.has_phase_callback()
         && coord_cell(state.destination()) == coord_cell(location)
         && state.target_speed_is_zero()
-        && (entity.attack_target.target().is_none()
+        && (entities.attack_target_of(id).is_none()
             || entity.ammo().map_or(-1, |ammo| ammo.current()) == 0)
 }
 
@@ -972,7 +974,7 @@ fn fly_horizontal_step(
             .mission_leaf
             .as_aircraft()
             .is_some_and(|leaf| leaf.action_latch() != 0);
-    let target = entity.attack_target.target();
+    let target = entities.attack_target_of(id);
     let ammo = entity.ammo().map_or(-1, |ammo| ammo.current());
     let hunter_seeker = object.is_some_and(|object| object.hunter_seeker);
     let armed = target.is_some() && ammo != 0;
@@ -1047,7 +1049,10 @@ fn fly_horizontal_step(
                 owner.x.wrapping_sub(coord.x),
                 owner.y.wrapping_sub(coord.y),
             ) <= STRAFE_HOLD_DISTANCE
-            && i32::from(toward.wrapping_sub(entity.body_facing.current(frame)) as i16).abs()
+            && i32::from(
+                toward.wrapping_sub(entities.body_facing_current(id, frame).unwrap_or(0)) as i16,
+            )
+            .abs()
                 > STRAFE_HOLD_ANGLE))
         .then_some(toward);
 
@@ -1105,12 +1110,12 @@ fn fly_horizontal_step(
             crate::sim::hunter_seeker::HunterSeekerHeight::Stock => None,
             crate::sim::hunter_seeker::HunterSeekerHeight::Level(level) => Some(level),
             crate::sim::hunter_seeker::HunterSeekerHeight::Detonate => {
-                let entity = entities.get_mut(id).unwrap();
+                let (entity, body_facing) = entities.get_mut_with_body_facing(id).unwrap();
                 if let Some(primary) = primary {
-                    entity.body_facing.set(primary, frame);
+                    body_facing.set(primary, frame);
                 }
                 if let Some(secondary) = secondary {
-                    entity.ensure_fly_secondary_facing();
+                    entity.ensure_fly_secondary_facing(*body_facing);
                     if let Some(facing) = entity.barrel_facing.as_mut() {
                         facing.set(secondary, frame);
                     }
@@ -1159,6 +1164,7 @@ fn fly_horizontal_step(
     let level = ares_level.unwrap_or(level);
     let slow = air_movement::fly_speed_facts(
         entity,
+        entities.attack_target_of(id).is_some(),
         distance,
         map.resolved_terrain.as_ref(),
         Some((rules, &*interner)),
@@ -1170,12 +1176,12 @@ fn fly_horizontal_step(
         && !cruise
         && state.current_speed_below_landing_threshold();
 
-    let entity = entities.get_mut(id).unwrap();
+    let (entity, body_facing) = entities.get_mut_with_body_facing(id).unwrap();
     if let Some(primary) = primary {
-        entity.body_facing.set(primary, frame);
+        body_facing.set(primary, frame);
     }
     if let Some(secondary) = secondary {
-        entity.ensure_fly_secondary_facing();
+        entity.ensure_fly_secondary_facing(*body_facing);
         if let Some(facing) = entity.barrel_facing.as_mut() {
             facing.set(secondary, frame);
         }

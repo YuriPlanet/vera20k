@@ -366,9 +366,12 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
     let mut locomotors = BTreeMap::new();
     for id in [c, b, a] {
         delays.insert(id, expected.next_range_u32_inclusive(4, 8));
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .unwrap()
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(hut)));
+        let e = sim.substrate.entities.get_mut(id).unwrap();
         e.navigation
             .set_nav_com_aux_for_test(Some(NavTargetRef::Cell { rx: 19, ry: 19 }));
         e.navigation
@@ -415,7 +418,7 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
                 .duration(),
             delays[&id]
         );
-        assert!(e.attack_target.target().is_none());
+        assert!(sim.substrate.entities.attack_target_of(id).is_none());
         assert_eq!(e.navigation.nav_com(), None);
         assert_eq!(e.navigation.nav_com_aux(), None, "native clears the pair");
         assert_eq!(

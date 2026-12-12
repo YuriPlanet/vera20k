@@ -303,12 +303,13 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
         for (&harrier, seen) in &mut seen {
             let entity = sim.entities().get(harrier).expect("Harrier survives");
             let ammo = entity.ammo().unwrap();
-            seen.took_miner |= entity.attack_target.target() == Some(TargetKind::Entity(miner));
+            let target = sim.entities().attack_target_of(harrier);
+            seen.took_miner |= target == Some(TargetKind::Entity(miner));
             seen.fired |= output.fire_events.iter().any(|event| {
                 event.attacker_id == harrier && event.target == TargetKind::Entity(miner)
             });
             seen.spent |= ammo.current() < ammo.max();
-            seen.cleared_target |= seen.spent && entity.attack_target.target().is_none();
+            seen.cleared_target |= seen.spent && target.is_none();
             seen.entered |= seen.fired && mission(sim, harrier) == Some(MissionType::Enter);
             let linked = ammo
                 .dock()
@@ -329,7 +330,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                     "first refill follows return and landing"
                 );
                 assert!(
-                    entity.attack_target.target().is_none(),
+                    target.is_none(),
                     "refill requires a cleared target"
                 );
                 seen.reloaded = true;

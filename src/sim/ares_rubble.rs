@@ -68,7 +68,10 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
         );
         // `Facing.current().value256()` (`((raw >> 7) + 1) >> 1`).
-        let facing = building.body_facing_dir(self.session.binary_frame());
+        let facing = self
+            .substrate
+            .entities
+            .body_facing_dir(building_id, self.session.binary_frame())?;
         let context = UninitContext::new(rules).with_effects(effects);
         let _ = self.techno_limbo_with_context(building_id, context);
         clear_all_building_anim_slots(

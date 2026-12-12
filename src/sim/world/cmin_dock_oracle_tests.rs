@@ -374,7 +374,13 @@ fn compare_cmin(s: &Scene, state: &Value, context: &str, mission_body_executed: 
         location,
         "{context}: location"
     );
-    let desired = entity.body_facing.destination();
+    let desired = s
+        .sim
+        .substrate
+        .entities
+        .body_facing(s.miner)
+        .unwrap()
+        .destination();
     assert_eq!(
         u64::from(desired),
         state["facing"]["desired"].as_u64().unwrap(),

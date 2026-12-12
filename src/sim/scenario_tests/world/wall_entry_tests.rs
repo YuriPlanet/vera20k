@@ -591,12 +591,7 @@ fn assert_retail_wall_fire_profile(
                 "ordinary fire first damages the connected source"
             );
             assert!(
-                sim.entities()
-                    .get(attacker_id)
-                    .unwrap()
-                    .attack_target
-                    .target()
-                    .is_none(),
+                sim.entities().attack_target_of(attacker_id).is_none(),
                 "AreaDamage4896BA restores targets synchronously after wall cleanup"
             );
             assert!(sim.test_parts().dirty_cells.radar().contains(&source));
@@ -632,7 +627,7 @@ fn assert_retail_wall_fire_profile(
         "the tank stops firing at the expired Cell target"
     );
     let tank = scene.sim().entities().get(attacker_id).unwrap();
-    assert!(tank.attack_target.target().is_none());
+    assert!(scene.sim().entities().attack_target_of(attacker_id).is_none());
     assert_eq!(
         tank.mission.current().known(),
         Some(crate::rules::mission_data::MissionType::Guard)

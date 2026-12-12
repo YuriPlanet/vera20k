@@ -490,7 +490,11 @@ fn render_original_body_pixels(
             let gi = runtime.simulation.entity_mut_for_test(1).unwrap();
             gi.berserk
                 .set_active_for_test(input["berserk"].as_bool().unwrap());
-            gi.body_facing = FacingClass::new(int(&input["facing"]) as u16, 0);
+            *runtime
+                .simulation
+                .entities_mut_for_test()
+                .body_facing_mut_for_test(1)
+                .unwrap() = FacingClass::new(int(&input["facing"]) as u16, 0);
             let sim = &runtime.simulation;
             let gi = sim.entities().get(1).unwrap();
             let presented = crate::app::presentation::frame::PresentationFrame::capture(
@@ -509,7 +513,9 @@ fn render_original_body_pixels(
                 .unwrap();
             let frame = u16::try_from(animation::resolve_shp_frame(
                 record,
-                gi.body_facing_byte(sim.session().binary_frame()),
+                sim.entities()
+                    .body_facing_byte(1, sim.session().binary_frame())
+                    .unwrap(),
                 int(&actor["stage"]),
             ))
             .unwrap();

@@ -7,7 +7,6 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::animation::*;
-use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::game_options::GameOptions;
@@ -22,6 +21,7 @@ use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 /// advances on that answer.
 fn tick_body_frame(
     entity: &GameEntity,
+    has_attack_target: bool,
     counter: &mut BodyFrameCounter,
     rules: SpeedRules<'_>,
     cadence: FootBodyCadence,
@@ -33,6 +33,8 @@ fn tick_body_frame(
 ) {
     let due = foot_body_frame_due(
         entity,
+        crate::sim::movement::FacingClass::default(),
+        has_attack_target,
         rules,
         cadence,
         hover_attack,
@@ -656,11 +658,6 @@ fn unit_body_counter_matches_original_foot_cadence() {
                     flags[2].as_u64().unwrap() != 0,
                 );
             }
-            if flag("target") {
-                entity
-                    .attack_target
-                    .set_for_test(Some(TargetKind::Entity(42)));
-            }
             entity.lift.set_swap_active_for_test(flag("locomotor_swap"));
             // BeingWarpedOut (`+0x270`) through a Temporal chain's head,
             // WarpingIn (`+0x271`) through the teleport's warp-in.
@@ -679,6 +676,7 @@ fn unit_body_counter_matches_original_foot_cadence() {
             }
             tick_body_frame(
                 &entity,
+                flag("target"),
                 &mut body_frame_counter,
                 speed.rules(),
                 FootBodyCadence {
@@ -771,11 +769,6 @@ fn foot_body_counter_matches_original_concrete_classes() {
         };
         let mut body_frame_counter = crate::sim::animation::BodyFrameCounter::default();
         body_frame_counter.set_for_test(integer("counter", 0) as u32);
-        if flag("target") {
-            entity
-                .attack_target
-                .set_for_test(Some(TargetKind::Entity(42)));
-        }
         entity.lift.set_swap_active_for_test(flag("locomotor_swap"));
         if flag("warp_out") {
             entity
@@ -791,6 +784,7 @@ fn foot_body_counter_matches_original_concrete_classes() {
         }
         tick_body_frame(
             &entity,
+            flag("target"),
             &mut body_frame_counter,
             speed.rules(),
             FootBodyCadence {

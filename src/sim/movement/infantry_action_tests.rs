@@ -820,7 +820,11 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                     &rules,
                 );
                 let object = sim.interner.object_type(actor.type_ref(), &rules).unwrap();
-                let DefaultArm::Request(requested) = default_arm_request(actor, doing) else {
+                let DefaultArm::Request(requested) = default_arm_request(
+                    actor,
+                    sim.substrate.entities.attack_target_of(id).is_some(),
+                    doing,
+                ) else {
                     panic!("Doing {doing}: no designator here");
                 };
                 let answer = forced_do_action_refused(

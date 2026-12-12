@@ -15,20 +15,22 @@ fn sonic_active_wave_gate_precedes_target_resolution_and_all_shot_work() {
     .expect("Sonic whole-shot gate fixture");
     let mut entities = EntityStore::new();
     let mut firer = GameEntity::test_default(1, "DLPH", "Americans", 4, 5);
-    firer
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(999)));
     firer.set_gunner_selection_for_test(1, -1);
     entities.insert(firer);
+    entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(999)));
     let mut interner = test_interner();
     let snap = build_attacker_snapshot(
         entities.get(1).expect("Dolphin"),
+        entities.body_facing(1).unwrap(),
         TargetKind::Entity(999),
         None,
     );
     let mut rng = SimRng::new(0x50_4e_49_43);
     let rng_before = rng.logical_state();
-    let rearm_before = entities.get(1).unwrap().seldom.rearm_timer.timer();
+    let rearm_before = entities.rearm_timer(1).unwrap().timer();
     let mut hooks: Option<&mut FixtureTrace> = None;
     let mut emit = CombatEmit::default();
 
@@ -57,10 +59,7 @@ fn sonic_active_wave_gate_precedes_target_resolution_and_all_shot_work() {
 
     assert!(emit.fire_events.is_empty());
     assert!(emit.damage_events.is_empty());
-    assert_eq!(
-        entities.get(1).unwrap().seldom.rearm_timer.timer(),
-        rearm_before
-    );
+    assert_eq!(entities.rearm_timer(1).unwrap().timer(), rearm_before);
     assert!(emit.remove_attack.is_empty());
     assert_eq!(rng.logical_state(), rng_before);
     assert_eq!(entities.get(1).unwrap().current_weapon_number(), 1);
@@ -121,20 +120,17 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
             "not the fire frame"
         );
         let rearm = crate::sim::timer::CdTimer::started(0, 40);
-        let (shooter, stage) = sim.substrate.entities.get_mut_with_stage(gi).unwrap();
         if refused {
-            shooter.seldom.rearm_timer.set_for_test(rearm);
+            sim.substrate
+                .entities
+                .rearm_timer_mut_for_test(gi)
+                .unwrap()
+                .set_for_test(rearm);
         }
+        let (_, stage) = sim.substrate.entities.get_mut_with_stage(gi).unwrap();
         stage.set_value(2);
         fire(&mut sim);
-        let rearm_after = sim
-            .substrate
-            .entities
-            .get(gi)
-            .unwrap()
-            .seldom
-            .rearm_timer
-            .timer();
+        let rearm_after = sim.substrate.entities.rearm_timer(gi).unwrap().timer();
         if refused {
             assert_eq!(rearm_after, rearm, "Speed={speed}: the shot is refused");
         } else {
@@ -197,7 +193,7 @@ fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
     assert_eq!(store.get(2).unwrap().health.current(), 0);
     assert!(result.consequences.fire_events().is_empty());
     assert!(
-        store.get(1).unwrap().attack_target.target().is_none(),
+        store.attack_target_of(1).is_none(),
         "dead target should cancel delayed shot instead of spawning stale damage"
     );
 }

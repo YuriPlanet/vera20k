@@ -99,9 +99,13 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
         ));
         let origin_z = i32::from(origin_level) * 104 + 600;
         let destination_ground = i32::from(destination_level) * 104;
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(1)
+            .unwrap()
+            .snap(0x0000, 0);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         entity.position.set_exact_z_leptons_for_test(Some(origin_z));
-        entity.body_facing.snap(0x0000, 0);
         let loco = entity.locomotor.as_mut().unwrap();
         loco.set_fly_target_height(600);
 

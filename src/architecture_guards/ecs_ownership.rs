@@ -33,6 +33,9 @@ const EXTRACTED_HOT_COLUMNS: &[&str] = &[
     "ion_blast_lift",
     "flashing",
     "stage",
+    "rearm_timer",
+    "body_facing",
+    "attack_target",
 ];
 
 /// Narrow-component ECS modules and parallel pass phases that must never take
@@ -42,6 +45,7 @@ const HOT_PARALLEL_ECS_MODULES: &[&str] = &[
     "sim/combat/parallel_bullets.rs",
     "sim/combat/parallel_fire.rs",
     "sim/entity_store/components.rs",
+    "sim/entity_store/views.rs",
     "sim/movement/parallel_pass.rs",
     "sim/team_script_vm/parallel_team.rs",
     "sim/world/parallel_ai.rs",
@@ -90,6 +94,12 @@ fn ecs_hot_component_columns_have_closed_ownership() {
     for (rel, struct_name) in [
         ("sim/entity_store/components.rs", "HotComponents"),
         ("sim/entity_store/components.rs", "HotRow"),
+        ("sim/entity_store/views.rs", "ChecksumColumns"),
+        ("sim/entity_store/views.rs", "CombatColumns"),
+        ("sim/entity_store/views.rs", "MovementColumns"),
+        ("sim/entity_store/views.rs", "AiColumns"),
+        ("sim/entity_store/views.rs", "PresentationHot"),
+        ("sim/entity_store/views.rs", "PresentationColumns"),
         ("sim/entity_store.rs", "Columns"),
         ("sim/projectile.rs", "ProjectileStore"),
         ("sim/tesla_charging.rs", "BuildingCharge"),

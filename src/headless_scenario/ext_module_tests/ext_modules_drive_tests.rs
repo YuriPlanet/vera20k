@@ -309,9 +309,8 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
             .runtime
             .simulation
             .entities_mut_for_test()
-            .get_mut(attacker)
+            .attack_target_mut_for_test(attacker)
             .expect("attacker")
-            .attack_target
             .set_for_test(Some(TargetKind::Entity(at)));
     };
     aim(&mut scene, far);

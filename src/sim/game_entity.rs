@@ -20,7 +20,7 @@ use crate::sim::ammo::TechnoAmmo;
 use crate::sim::animation::Animation;
 use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
-use crate::sim::combat::{Health, TarCom};
+use crate::sim::combat::Health;
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
@@ -178,24 +178,6 @@ pub struct GameEntity {
     emp: Sparse<emp::EmpState>,
     /// World position in isometric cell coordinates + cached screen position.
     pub position: Position,
-    /// The body heading, `TechnoClass+0x388` (PrimaryFacing), and its only
-    /// copy: every class has one (the TechnoClass constructor builds it at
-    /// `0x006F2EEB`), a building included — its `+0x388` is what its turret
-    /// or its body aims. 16-bit DirStruct, 0 = north on screen, 0x4000 = east.
-    ///
-    /// Readers sample `current(frame)` (`FacingClass::Current @ 0x004C93D0`),
-    /// writers turn it (`Set @ 0x004C9220`) or snap it (`Set_Current @
-    /// 0x004C9300`). Its rate is written once, by the class constructor
-    /// ([`Self::set_body_facing_rot`]); Ares' conversion and Carryall drop
-    /// rewrite it through `Simulation::set_body_rot`, and a Wasm module
-    /// `ROTMultiplier` rescales it when its modifiers change
-    /// (`ext_modules::modifiers`). The image's only other `+0x39C` write
-    /// is AircraftClass::AI's Carryall copy (`0x00415146..0x00415184`, the
-    /// carrier's `+0x3A0` over its cargo's `+0x388` and `+0x3A0`), gated on
-    /// AircraftType `+0xDFC` (`Carryall=`, read at `0x0041CCA2`). Retail sets
-    /// that key only on `[HIND]`, a VehicleType, so the copy is dormant and not
-    /// ported.
-    pub body_facing: crate::sim::movement::FacingClass,
     /// The owning house (`TechnoClass+0x21C`), interned.
     /// `TechnoClass::ChangeOwner @ 0x007014A0` moves it; here only the store's
     /// owner-change path does ([`Self::set_owner_from_store`]).
@@ -265,15 +247,12 @@ pub struct GameEntity {
     /// [`LocomotorLift`]: crate::sim::locomotor_lift::LocomotorLift
     #[serde(default)]
     pub lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
-    /// The object's target (`TechnoClass+0x2B4`), a [`TarCom`] that the class
-    /// target setter (`mission::concrete_effects`) writes.
-    pub attack_target: TarCom,
     /// The turret heading, `TechnoClass+0x3A0` (SecondaryFacing), a
     /// [`FacingClass`] that moves only through its own methods. VERA keeps
     /// one for a `Turret=yes` unit and every aircraft: construction installs
     /// it (`world_spawn::construction`) and a Fly order installs it on an
     /// aircraft built without one ([`Self::ensure_fly_secondary_facing`]).
-    /// A building aims its [`Self::body_facing`] instead.
+    /// A building aims its primary facing (`EntityStore::body_facing`) instead.
     ///
     /// [`FacingClass`]: crate::sim::movement::FacingClass
     pub barrel_facing: Option<crate::sim::movement::FacingClass>,
@@ -825,12 +804,6 @@ pub struct Seldom {
     /// [`DeployVoiceSuppression`]: crate::sim::world::DeployVoiceSuppression
     #[serde(default)]
     pub suppress_deploy_voice: crate::sim::world::DeployVoiceSuppression,
-    /// The rearm countdown (`TechnoClass+0x2EC`), a [`RearmTimer`] whose
-    /// writers `combat::rof` documents.
-    ///
-    /// [`RearmTimer`]: crate::sim::combat::rof::RearmTimer
-    #[serde(default)]
-    pub rearm_timer: crate::sim::combat::rof::RearmTimer,
     /// The radar combat flash countdown (`TechnoClass+0x174`). The
     /// constructor starts it at the current frame with no duration
     /// (`0x006F2C1C..0x006F2C28`); ReceiveDamage restarts it with
@@ -1762,7 +1735,6 @@ impl GameEntity {
         }
         prefetch(&self.foot_speed);
         prefetch(&self.position);
-        prefetch(&self.body_facing);
         prefetch(self.navigation.path_runtime());
     }
 
@@ -2342,33 +2314,6 @@ impl GameEntity {
         self.seldom.foot_retarget_after_stop.get()
     }
 
-    /// The body heading at `frame`: `FacingClass::Current @ 0x004C93D0` on
-    /// `+0x388`.
-    pub fn body_facing_current(&self, frame: u32) -> u16 {
-        self.body_facing.current(frame)
-    }
-
-    /// The body heading at `frame` as Ares reads it: its own copy of Current
-    /// (Ares.dll `0x10009CC0`) on `+0x388`.
-    pub fn body_facing_current_ares(&self, frame: u32) -> u16 {
-        self.body_facing.current_ares(frame)
-    }
-
-    /// The body heading's high byte at `frame`, the 8-bit direction a reader
-    /// that drops the DirStruct's low byte sees.
-    pub fn body_facing_byte(&self, frame: u32) -> u8 {
-        (self.body_facing.current(frame) >> 8) as u8
-    }
-
-    /// The body heading at `frame` as a rounded DirType byte,
-    /// `((raw >> 7) + 1) >> 1`: the conversion gamemd applies when it passes
-    /// `Current()` on as a direction argument (an Unlimbo's, a Do_Turn
-    /// comparison's), wrapping 0xFF80.. to 0.
-    /// `+0x388` (PrimaryFacing) through `FacingClass::Current @ 0x004C93D0`.
-    pub(crate) fn body_facing_dir(&self, frame: u32) -> u8 {
-        crate::util::direction_tables::round_facing16_to_8(self.body_facing.current(frame))
-    }
-
     /// The barrel elevation (`+0x370`); its readers sample `current(frame)`
     /// (`FacingClass::Current @ 0x004C93D0`).
     pub fn barrel_elevation(&self) -> &crate::sim::movement::FacingClass {
@@ -2405,29 +2350,15 @@ impl GameEntity {
             .set(unlimbo_barrel_target(fire_angle), frame);
     }
 
-    /// The class constructor's one rate write on `+0x388` (`Set_ROT @
-    /// 0x004C9680`): the constant 127 for infantry (`0x00517BC5`), `ROT=`
-    /// (`Type+0x71C`) for a unit (`0x00735579`), an aircraft (`0x00413FE7`)
-    /// and a building (`BuildingClass::Init` at `0x00442CA5`).
-    pub(crate) fn set_body_facing_rot(&mut self, type_rot: i32) {
-        self.body_facing
-            .set_rot(if self.category == EntityCategory::Infantry {
-                127
-            } else {
-                type_rot
-            });
-    }
-
     /// Spawn owns Aircraft initialization. Legacy/headless movers may lack the
     /// Secondary controller; initialize it once from the body's heading without
     /// replacing an existing live turn. The body's rate stands in for `ROT=`:
-    /// the Aircraft constructor (`0x00413FD2..0x00414015`) gives both
-    /// controllers that one value.
-    pub fn ensure_fly_secondary_facing(&mut self) {
-        let initial = self.body_facing.destination();
-        let body = &self.body_facing;
-        self.barrel_facing
-            .get_or_insert_with(|| crate::sim::movement::FacingClass::with_rate_of(initial, body));
+    /// the Aircraft constructor gives both controllers that one value.
+    pub fn ensure_fly_secondary_facing(&mut self, body_facing: crate::sim::movement::FacingClass) {
+        let initial = body_facing.destination();
+        self.barrel_facing.get_or_insert_with(|| {
+            crate::sim::movement::FacingClass::with_rate_of(initial, &body_facing)
+        });
     }
 
     pub(crate) fn set_owner_from_store(
@@ -2522,7 +2453,7 @@ impl GameEntity {
         is_voxel: bool,
         construction_frame: u32,
         techno_ctor_random_word: u16,
-    ) -> Self {
+    ) -> (Self, crate::sim::entity_store::HotRow) {
         // Infantry spawn at sub-cell 2 (top of diamond) instead of cell center
         // so they don't overlap with other units at the same position.
         let (init_sub_x, init_sub_y) = if category == EntityCategory::Infantry {
@@ -2533,12 +2464,15 @@ impl GameEntity {
                 crate::util::lepton::CELL_CENTER_LEPTON,
             )
         };
-        Self {
+        let hot = crate::sim::entity_store::HotRow::constructed_with_facing(
+            construction_frame,
+            health.current(),
+            facing,
+        );
+        let entity = Self {
             stable_id,
             emp: Default::default(),
             position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
-            // The Unlimbo direction; the class constructor supplies the rate.
-            body_facing: crate::sim::movement::FacingClass::new(u16::from(facing) << 8, 0),
             owner,
             health,
             type_ref,
@@ -2554,7 +2488,6 @@ impl GameEntity {
             foot_speed: crate::sim::components::FootSpeedState::default(),
             flight_attitude: Default::default(),
             lift: Default::default(),
-            attack_target: TarCom::default(),
             barrel_facing: None,
             gattling: Default::default(),
             voxel_recoil: None,
@@ -2642,9 +2575,6 @@ impl GameEntity {
                 radio_contacts: Sparse::default(),
                 tether: crate::sim::radio::Tether::default(),
                 ai_sell_repair: Default::default(),
-                // `TechnoClass` constructor `0x006F2E81..0x006F2E8C`: started
-                // at the construction frame with no duration.
-                rearm_timer: crate::sim::combat::rof::RearmTimer::new(construction_frame as i32),
                 radar_combat_flash: crate::sim::timer::CdTimer::started(
                     construction_frame as i32,
                     0,
@@ -2697,7 +2627,45 @@ impl GameEntity {
                 passenger_deletion_timer: Default::default(),
                 phobos_revert_on_exit_latch: Default::default(),
             }),
-        }
+        };
+        (entity, hot)
+    }
+
+    /// Explicit zero-word constructor returning both cold entity and initial
+    /// hot SoA row (for tests that need a non-zero initial facing).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_at_frame_with_hot_for_test(
+        stable_id: u64,
+        rx: u16,
+        ry: u16,
+        z: u8,
+        facing: u8,
+        owner: InternedId,
+        health: Health,
+        type_ref: InternedId,
+        category: EntityCategory,
+        veterancy: u16,
+        vision_range: u16,
+        is_voxel: bool,
+        construction_frame: u32,
+    ) -> (Self, crate::sim::entity_store::HotRow) {
+        Self::new_at_frame_from_constructor_word(
+            stable_id,
+            0,
+            rx,
+            ry,
+            z,
+            facing,
+            owner,
+            health,
+            type_ref,
+            category,
+            veterancy,
+            vision_range,
+            is_voxel,
+            construction_frame,
+            0,
+        )
     }
 
     /// Explicit zero-word constructor for tests that exercise construction
@@ -2718,9 +2686,12 @@ impl GameEntity {
         is_voxel: bool,
         construction_frame: u32,
     ) -> Self {
-        Self::new_at_frame_from_constructor_word(
+        assert_eq!(
+            facing, 0,
+            "use new_at_frame_with_hot_for_test + insert_with_hot_for_test for non-zero initial facing"
+        );
+        Self::new_at_frame_with_hot_for_test(
             stable_id,
-            0,
             rx,
             ry,
             z,
@@ -2733,8 +2704,8 @@ impl GameEntity {
             vision_range,
             is_voxel,
             construction_frame,
-            0,
         )
+        .0
     }
 
     /// Explicit frame-zero constructor for tests that do not exercise

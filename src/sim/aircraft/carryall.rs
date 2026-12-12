@@ -540,9 +540,9 @@ pub(crate) fn carryall_carry_cargo(
     let location =
         crate::sim::movement::ground_pose::object_location(carrier, resolved_terrain.as_ref());
     if let Some(facing) = facing
-        && let Some(cargo) = substrate.entities.get_mut(cargo)
+        && let Some((cargo, body_facing)) = substrate.entities.get_mut_with_body_facing(cargo)
     {
-        cargo.body_facing = facing;
+        *body_facing = facing;
         if cargo.barrel_facing.is_some() {
             cargo.barrel_facing = Some(facing);
         }

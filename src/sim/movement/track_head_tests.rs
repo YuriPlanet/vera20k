@@ -71,7 +71,6 @@ fn first_process_publishes_raw_head_and_matching_progress_for_drive_and_ship() {
         entity
             .position
             .set_exact_z_leptons_for_test(Some(initial.z));
-        entity.body_facing.snap(0x4000, 0);
         entity.lifecycle.set_in_limbo_for_test(false);
         entity.lifecycle.set_cell_marked_for_test(true);
         let rules =
@@ -83,6 +82,11 @@ fn first_process_publishes_raw_head_and_matching_progress_for_drive_and_ship() {
         sim.interner = crate::sim::intern::test_interner();
         let grid = crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(1)
+            .unwrap()
+            .snap(0x4000, 0);
         assert!(sim.set_unit_destination(
             1,
             crate::sim::components::NavTargetRef::cell(11, 8),

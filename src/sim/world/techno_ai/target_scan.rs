@@ -491,8 +491,8 @@ pub(crate) fn passive_target_acquire(
     let Some(before) = sim
         .substrate
         .entities
-        .get(id)
-        .map(|entity| entity.attack_target.target())
+        .attack_target(id)
+        .map(crate::sim::combat::TarCom::target)
     else {
         return false;
     };
@@ -505,8 +505,8 @@ pub(crate) fn passive_target_acquire(
         && sim
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target() != before)
+            .attack_target(id)
+            .is_some_and(|tar| tar.target() != before)
         && let Some(scan) = sim.substrate.entities.passive_scan_mut(id)
     {
         scan.mark_acquired();
@@ -531,12 +531,13 @@ const PASSIVE_SCAN: (ScanMission, Option<[i32; 3]>) = (ScanMission::Guard, None)
 /// ([`commit_empty_passive_scan`]); `world::parallel_ai` plans them.
 pub(in crate::sim::world) fn passive_scan_finds_nothing(
     entity: &crate::sim::game_entity::GameEntity,
+    attack_target: crate::sim::combat::TarCom,
     scan_batch: Option<&ScanBatch>,
     rules: &RuleSet,
 ) -> bool {
     !rules.kratos()
         && !entity.seldom.mega_mission.is_attack_move()
-        && entity.attack_target.target().is_none()
+        && attack_target.target().is_none()
         && super::scan_batch::turn_scan_finds_nothing(
             scan_batch,
             entity.stable_id(),
@@ -685,7 +686,7 @@ pub(super) fn passive_acquire_gate(
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     );
     if mission == MissionType::Move
-        && entity.attack_target.target().is_none()
+        && entities.attack_target_of(id).is_none()
         && is_foot
         && !owner_is_human(session, houses, entity.owner())
         && teams
@@ -712,7 +713,7 @@ pub(super) fn passive_acquire_gate(
         return false;
     }
     let (slot, _) = combat_weapon::deploy_weapon(obj, entity.veterancy.rank());
-    let target = entity.attack_target.target();
+    let target = entities.attack_target_of(id);
     let area_fire = fire_subject(
         occupancy,
         entities,
@@ -1479,7 +1480,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
 
     /// TarCom `+0x2B4`, as `Retaliate_And_Scan @ 0x00709820` reads it.
     fn target(&self) -> Option<TargetKind> {
-        self.entity().attack_target.target()
+        self.sim.substrate.entities.attack_target_of(self.id)
     }
 
     fn passively_acquired(&self) -> bool {
@@ -2193,9 +2194,8 @@ mod tests {
                 ..ObjectAiCtx::default()
             };
             passive_acquire_step(&mut sim, scanner, rules, &mut ctx);
-            let actor = sim.substrate.entities.get(scanner).unwrap();
             assert_eq!(
-                actor.attack_target.target(),
+                sim.substrate.entities.attack_target_of(scanner),
                 Some(TargetKind::Entity(victim))
             );
             assert!(
@@ -2273,7 +2273,7 @@ mod tests {
             assert_eq!(sim.main_rng.state(), main);
             assert_eq!(sim.mapgen_rng.state(), mapgen);
             assert_eq!(
-                actor.attack_target.target(),
+                sim.substrate.entities.attack_target_of(scanner),
                 (!blocked).then_some(TargetKind::Entity(victim)),
                 "a passive target behind an unbreakable wall must be dropped, blocked={blocked}",
             );
@@ -2349,7 +2349,11 @@ mod tests {
             );
             let entity = sim.substrate.entities.get(scanner).unwrap();
             assert!(!held, "{scanner}: no class bit, no pick");
-            assert_eq!(entity.attack_target.target(), None, "{scanner}");
+            assert_eq!(
+                sim.substrate.entities.attack_target_of(scanner),
+                None,
+                "{scanner}"
+            );
             assert!(
                 !entity.foot_retarget_after_stop(),
                 "{scanner}: the Foot scan ran and cleared +0x688"

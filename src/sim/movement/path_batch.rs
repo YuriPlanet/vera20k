@@ -1855,8 +1855,13 @@ fn foot_search_key(
             let location = super::ground_pose::position_world_coord(&actor.position);
             (location.x, location.y, location.z)
         }),
-        direction: (!infantry || is_train || request.urgency != 0)
-            .then(|| dir_from_facing16(actor.body_facing.current(session.binary_frame()))),
+        direction: (!infantry || is_train || request.urgency != 0).then(|| {
+            dir_from_facing16(
+                entities
+                    .body_facing_current(id, session.binary_frame())
+                    .unwrap_or(0),
+            )
+        }),
         category,
         type_ref: actor.type_ref(),
         movement_zone: request.snapshot().movement_zone,
@@ -1885,9 +1890,8 @@ fn foot_search_key(
         .ok()?,
         mission,
         nav_com: actor.navigation.nav_com().filter(|_| reads.nav_com),
-        attack_target: actor
-            .attack_target
-            .target()
+        attack_target: entities
+            .attack_target_of(id)
             .and_then(TargetKind::object_id)
             .filter(|_| reads.target),
         archive_target: actor

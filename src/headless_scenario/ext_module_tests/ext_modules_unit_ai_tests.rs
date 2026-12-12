@@ -414,7 +414,8 @@ fn mission_step_picks_the_target_of_an_attacking_gi() {
         // the target, so only a later Attack body's answer passes here.
         if asked >= 1
             && gi.mission.current().known() == Some(crate::sim::mission::MissionType::Attack)
-            && gi.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(second))
+            && scene.sim().entities().attack_target_of(attacker)
+                == Some(crate::sim::combat::TargetKind::Entity(second))
         {
             picked = true;
             break;
@@ -456,7 +457,8 @@ fn mission_step_picks_the_target_of_a_hunting_gi() {
         );
         if asked >= 1
             && hunting
-            && gi.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(second))
+            && scene.sim().entities().attack_target_of(attacker)
+                == Some(crate::sim::combat::TargetKind::Entity(second))
         {
             picked = true;
             break;

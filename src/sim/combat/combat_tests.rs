@@ -152,10 +152,10 @@ fn infantry_fire_frame_rules_with(patch: &str) -> RuleSet {
 fn align_attackers_to_targets(store: &mut EntityStore) {
     for id in store.keys_sorted() {
         let desired = {
-            let Some(entity) = store.get(id) else {
+            let Some((slot, entity)) = store.get_in_hot_slot(id) else {
                 continue;
             };
-            let Some(attack) = entity.attack_target.target() else {
+            let Some(attack) = store.attack_target_at(slot).target() else {
                 continue;
             };
             // Author this phase fixture's guaranteed Techno/Cell aim through
@@ -181,8 +181,8 @@ fn align_attackers_to_targets(store: &mut EntityStore) {
                 sub_y,
             )
         };
-        if let Some(entity) = store.get_mut(id) {
-            entity.body_facing.snap(desired & 0xFF00, 0);
+        if let Some((entity, body_facing)) = store.get_mut_with_body_facing(id) {
+            body_facing.snap(desired & 0xFF00, 0);
             if let Some(ref mut barrel) = entity.barrel_facing {
                 barrel.snap(desired, 0);
             }

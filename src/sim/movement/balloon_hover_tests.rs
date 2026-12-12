@@ -76,9 +76,6 @@ fn world(input: &Value, facing: u16) -> (Simulation, RuleSet) {
     .unwrap();
     let mut actor = unit(ACTOR, "KIROV", (10, 10), (128, 128));
     let target = target(input);
-    if input["target"] != false {
-        actor.attack_target.set_for_test(Some(target));
-    }
     actor
         .navigation
         .set_nav_com_for_test(match input["nav"].as_str().unwrap_or("none") {
@@ -87,7 +84,6 @@ fn world(input: &Value, facing: u16) -> (Simulation, RuleSet) {
             "other" => Some(NavTargetRef::object(OTHER)),
             _ => Some(NavTargetRef::cell(11, 10)),
         });
-    actor.body_facing = FacingClass::new(facing, 0);
     actor.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(input["mission"].as_i64().unwrap_or(1) as i32),
         suspended: MissionId::NONE,
@@ -100,6 +96,17 @@ fn world(input: &Value, facing: u16) -> (Simulation, RuleSet) {
     });
     let mut sim = Simulation::new();
     sim.substrate.entities.insert(actor);
+    if input["target"] != false {
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(ACTOR)
+            .unwrap()
+            .set_for_test(Some(target));
+    }
+    *sim.substrate
+        .entities
+        .body_facing_mut_for_test(ACTOR)
+        .unwrap() = FacingClass::new(facing, 0);
     let at = input["target_at"].as_array().map_or([3388, 2388], |at| {
         [0, 1].map(|i| at[i].as_i64().unwrap() as i32)
     });
@@ -293,7 +300,10 @@ fn stop_clears_an_attacking_balloons_destination() {
             sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
-        sim.substrate.entities.get_mut(ACTOR).unwrap().body_facing = FacingClass::new(direction, 0);
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(ACTOR)
+            .unwrap() = FacingClass::new(direction, 0);
 
         assert!(sim.apply_command(
             "Americans",
@@ -302,7 +312,7 @@ fn stop_clears_an_attacking_balloons_destination() {
         ));
         let actor = sim.substrate.entities.get(ACTOR).unwrap();
         assert_eq!(actor.navigation.nav_com(), None, "balloon {balloon}");
-        assert!(actor.attack_target.target().is_none());
+        assert!(sim.substrate.entities.attack_target_of(ACTOR).is_none());
         let attack = MissionId::from_known(crate::sim::mission::MissionType::Attack);
         let guard = MissionId::from_known(crate::sim::mission::MissionType::Guard);
         assert_eq!(

@@ -4206,10 +4206,9 @@ mod tests {
             let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 10, 10);
             entity.set_category_for_test(EntityCategory::Aircraft);
             entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
-            entity
-                .body_facing
-                .snap(input["primary"].as_u64().unwrap() as u16, 0);
-            entity.ensure_fly_secondary_facing();
+            let mut body_facing = crate::sim::movement::FacingClass::default();
+            body_facing.snap(input["primary"].as_u64().unwrap() as u16, 0);
+            entity.ensure_fly_secondary_facing(body_facing);
             entity
                 .barrel_facing
                 .as_mut()
@@ -4217,7 +4216,11 @@ mod tests {
                 .snap(input["secondary"].as_u64().unwrap() as u16, 0);
             assert_eq!(
                 crate::render::vxl_raster::voxel_facing_step_u16(
-                    crate::app::presentation::render_pose::body_draw_facing(&entity, 0)
+                    crate::app::presentation::render_pose::body_draw_facing(
+                        &entity,
+                        body_facing,
+                        0,
+                    )
                 ) * 8,
                 native_key as u8,
                 "{input}"

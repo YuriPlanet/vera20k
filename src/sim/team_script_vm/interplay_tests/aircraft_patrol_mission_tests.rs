@@ -99,7 +99,7 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         "changed team target releases the old leg"
     );
     assert_eq!(
-        wing.attack_target.target(),
+        sim.entities().attack_target_of(wing.stable_id()),
         None,
         "changed team target releases the old aim"
     );

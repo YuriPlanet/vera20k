@@ -182,14 +182,11 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             .unwrap()
             .set_is_prone_for_test(before["prone"].as_u64().unwrap() != 0);
         actor.set_falling_down_for_test(input["falling"].as_u64().unwrap() != 0);
-        actor
-            .attack_target
-            .set_for_test(
-                target(before["target"].as_str().unwrap()).map(|target| match target {
-                    TargetKind::Entity(id) => TargetKind::Entity(id),
-                    _ => unreachable!(),
-                }),
-            );
+        let initial_target =
+            target(before["target"].as_str().unwrap()).map(|target| match target {
+                TargetKind::Entity(id) => TargetKind::Entity(id),
+                _ => unreachable!(),
+            });
         actor
             .navigation
             .path_replay_mut()
@@ -209,6 +206,11 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         );
         let actor_id = actor.stable_id();
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(actor_id)
+            .unwrap()
+            .set_for_test(initial_target);
         sim.substrate
             .entities
             .install_native_stage_fixture(actor_id, stage_fixture);
@@ -411,7 +413,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             "{name}",
         );
         assert_eq!(
-            actor.attack_target.target(),
+            sim.substrate.entities.attack_target_of(1),
             target(after["target"].as_str().unwrap()),
             "{name}",
         );

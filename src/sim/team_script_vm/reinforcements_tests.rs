@@ -877,7 +877,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         let native_id = |id| sim.entities().get(id).unwrap().native_unique_id();
         assert_eq!(
-            plane.attack_target.target().unwrap(),
+            sim.entities().attack_target_of(plane.stable_id()).unwrap(),
             crate::sim::combat::TargetKind::Cell(
                 int(&row["plane"]["target_cell"][0]) as u16,
                 int(&row["plane"]["target_cell"][1]) as u16

@@ -618,11 +618,14 @@ impl Simulation {
                     target,
                     Some((rules, &self.interner)),
                 );
-                if let Some((survivor, passive_scan)) =
-                    self.substrate.entities.get_mut_with_passive_scan(id)
+                if let Some((survivor, attack_target, passive_scan)) = self
+                    .substrate
+                    .entities
+                    .get_mut_with_target_and_passive_scan(id)
                 {
                     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                         survivor,
+                        attack_target,
                         passive_scan,
                         target,
                         stored,
@@ -755,7 +758,9 @@ impl Simulation {
             // `0x00442F3C..0x00442F63`: the building's `+0x388` Current() as a
             // rounded DirType is the Unlimbo direction.
             let frame = self.session.binary_frame();
-            let facing = building.body_facing_dir(frame);
+            let Some(facing) = self.substrate.entities.body_facing_dir(building_id, frame) else {
+                break 'placement;
+            };
             let requested = building.position;
             let positioned = if infantry && !no_survivor {
                 self.infantry_unlimbo_position(requested, rules)
@@ -1100,7 +1105,9 @@ impl Simulation {
         let location = position_world_coord(&unit.position);
         // `0x007380C5..0x007380E6`: FacingClass::Current (`0x004C93D0`) as a
         // rounded DirType.
-        let facing = unit.body_facing_dir(frame);
+        let Some(facing) = self.substrate.entities.body_facing_dir(unit_id, frame) else {
+            return;
+        };
         let open_topped = self
             .object_type(unit.type_ref(), rules)
             .is_some_and(|object| object.open_topped);
@@ -1457,12 +1464,7 @@ fn unlimbo_crew_request(
         // any deck.
         entity.on_bridge.store(on_bridge);
     }
-    let facing = facing.or_else(|| {
-        substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.body_facing_dir(binary_frame))
-    });
+    let facing = facing.or_else(|| substrate.entities.body_facing_dir(id, binary_frame));
     Some((
         RevealRequest {
             position: RevealPosition::new(rx, ry, z, requested_z, sub_x, sub_y),

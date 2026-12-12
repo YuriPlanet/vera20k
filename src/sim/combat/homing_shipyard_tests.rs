@@ -71,7 +71,16 @@ impl Scene {
         assert_eq!(selected.weapon.id, "HoverMissile");
         let target = self.world.substrate.entities.get(self.target).unwrap();
         let shot = world_fire::AdmittedFire {
-            snap: build_attacker_snapshot(actor, TargetKind::Entity(self.target), None),
+            snap: build_attacker_snapshot(
+                actor,
+                self.world
+                    .substrate
+                    .entities
+                    .body_facing(self.source)
+                    .unwrap(),
+                TargetKind::Entity(self.target),
+                None,
+            ),
             obj: object,
             selected,
             target_coords: super::target_coords(target),

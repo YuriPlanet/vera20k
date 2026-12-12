@@ -1677,10 +1677,15 @@ mod tests {
                 .set_exact_z_leptons_for_test(Some(z - if voxel { 300 } else { 0 }));
             assert!(sim.substrate.entities.get(source).unwrap().in_playfield());
             assert!(sim.substrate.entities.get(target).unwrap().in_playfield());
-            let firer = sim.substrate.entities.get_mut(source).unwrap();
-            firer.body_facing.snap(0x4000, 0);
-            firer
-                .attack_target
+            sim.substrate
+                .entities
+                .body_facing_mut_for_test(source)
+                .unwrap()
+                .snap(0x4000, 0);
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(source)
+                .unwrap()
                 .set_for_test(Some(TargetKind::Entity(target)));
             let mut runtime = SimRuntime::from_simulation(sim);
             runtime.resources_mut().rules = make_rules();
@@ -1708,7 +1713,7 @@ mod tests {
                 "normal runtime FireAt must create one projectile, voxel={voxel}, fire_events={:?}, attack={:?}, logic={:?}",
                 output.fire_events,
                 runtime.simulation.substrate.entities.get(source).map(|e| (
-                    &e.attack_target,
+                    runtime.simulation.substrate.entities.attack_target(source),
                     e.lifecycle,
                     e.in_playfield(),
                     e.mission.current()
@@ -1749,9 +1754,8 @@ mod tests {
                 .simulation
                 .substrate
                 .entities
-                .get_mut(source)
+                .attack_target_mut_for_test(source)
                 .unwrap()
-                .attack_target
                 .set_for_test(None);
             let snapshot = GameSnapshot::save(&runtime.simulation, 0, 0, "native motion", 0);
             let mut restored = GameSnapshot::load(&snapshot).unwrap().sim;

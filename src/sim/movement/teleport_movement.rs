@@ -1430,8 +1430,8 @@ impl crate::sim::world::Simulation {
         if self
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target().is_none())
+            .attack_target(id)
+            .is_some_and(|tar_com| tar_com.target().is_none())
         {
             self.shorten_passive_scan_timer(id);
             if !crate::sim::world::passive_target_acquire(self, id, rules, ctx) {
@@ -1659,11 +1659,6 @@ mod tests {
                     crate::sim::passenger::PassengerRole::inside_for_test(3, true),
                 );
             }
-            // Like the native control, a non-null TarCom avoids the separate
-            // scan/idle callback path. Production boarding tests cover it.
-            actor
-                .attack_target
-                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
             actor.install_teleport_state_for_test(Some(TeleportState::new(
                 TeleportPhase::ChronoDelay,
                 Some(DriveCoord::cell(5, 5, 0)),
@@ -1675,6 +1670,13 @@ mod tests {
             sim.session
                 .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
             sim.substrate.entities.insert(actor);
+            // Like the native control, a non-null TarCom avoids the separate
+            // scan/idle callback path. Production boarding tests cover it.
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
             let mut bridge_changed = false;
             assert!(!sim.temporal_ai_prologue(
                 1,
@@ -1689,7 +1691,7 @@ mod tests {
                 "{row}"
             );
             assert_eq!(
-                actor.attack_target.target().unwrap(),
+                sim.substrate.entities.attack_target_of(1).unwrap(),
                 crate::sim::combat::TargetKind::Entity(2)
             );
             assert_eq!((actor.position.rx(), actor.position.ry()), (5, 5));

@@ -1597,9 +1597,11 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         sim.substrate
             .entities
             .get(self.owner_id)
-            .is_some_and(|owner| {
+            .zip(sim.substrate.entities.body_facing(self.owner_id))
+            .is_some_and(|(owner, body_facing)| {
                 crate::sim::movement::motion_query::is_moving_now(
                     owner,
+                    body_facing,
                     crate::sim::movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
                     sim.session.binary_frame(),
                 )
@@ -1740,7 +1742,14 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         let owner_position = owner.position;
         // The Unlimbo direction: the owner's PrimaryFacing `Current()` rounded
         // to a DirType (`0x006B74E9..0x006B74FC`).
-        let launch_dir = owner.body_facing_dir(frame);
+        let Some(launch_dir) = self
+            .sim
+            .substrate
+            .entities
+            .body_facing_dir(self.owner_id, frame)
+        else {
+            return;
+        };
         let Some(launch) = launch_coordinate(
             &self.sim.substrate.entities,
             &self.sim.interner,
@@ -2167,7 +2176,9 @@ impl<'r> ChildOrder<'r> {
         let owner = substrate.entities.get(owner_id)?;
         let house = owner.owner();
         let (rx, ry, z) = (owner.position.rx(), owner.position.ry(), owner.position.z());
-        let facing = owner.body_facing_byte(session.binary_frame());
+        let facing = substrate
+            .entities
+            .body_facing_byte(owner_id, session.binary_frame())?;
         let object = rules.object_in_category(
             crate::rules::object_type::ObjectCategory::Aircraft,
             interner.resolve(spawn_type),
@@ -2269,6 +2280,8 @@ fn launch_coordinate(
         .and_then(|owner| owner.spawn_manager())?
         .spawn_type;
     let owner = entities.get(owner_id)?;
+    let owner_body_facing = entities.body_facing(owner_id)?;
+    let owner_attack_target = entities.attack_target_of(owner_id);
     let obj = interner.object_type(owner.type_ref(), rules)?;
     let weapon = crate::sim::combat::combat_weapon::primary_for_tier(obj, owner.veterancy.rank())
         .and_then(|id| rules.weapon(id));
@@ -2286,7 +2299,7 @@ fn launch_coordinate(
         terrain,
         binary_frame,
         rules,
-        &fire_coord::FireSource::of_entity(owner),
+        &fire_coord::FireSource::of_entity(owner, owner_body_facing, owner_attack_target),
         obj,
         if weapon.is_some_and(|weapon| weapon.spawner) {
             0

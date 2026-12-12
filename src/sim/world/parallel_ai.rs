@@ -397,7 +397,7 @@ fn compute_pre_move_one(
                                 "steady entity {stable_id} failed basic steady invariants"
                             );
                             debug_assert!(!entity.mission_handler_due(frame));
-                            debug_assert!(entity.attack_target.target().is_none());
+                            debug_assert!(view.entities.attack_target_at(slot).target().is_none());
                             debug_assert_eq!(entity.mission.queued(), MissionId::NONE);
                             debug_assert_eq!(entity.health.current(), actual_health);
                             debug_assert_eq!(actual_health < object.strength, summary.is_hurt());
@@ -612,7 +612,13 @@ fn compute_pre_move_one(
         view.rules,
     );
     if passive_scan
-        && (serial_scan || !passive_scan_finds_nothing(entity, view.scan_batch, view.rules))
+        && (serial_scan
+            || !passive_scan_finds_nothing(
+                entity,
+                view.entities.attack_target_at(slot),
+                view.scan_batch,
+                view.rules,
+            ))
     {
         return PreMovePlan::DeferredFullAi;
     }
@@ -671,7 +677,7 @@ fn compute_pre_move_one(
         .estimated_health_at(slot)
         .recovers(actual_health, frame);
     let recover_health = recovers.then_some(actual_health);
-    let attack_target = entity.attack_target.target();
+    let attack_target = view.entities.attack_target_at(slot).target();
     let has_target = attack_target.is_some();
     let watch_target_id = match attack_target {
         Some(crate::sim::combat::TargetKind::Entity(tid)) => Some(tid),
@@ -705,7 +711,12 @@ fn compute_pre_move_one(
         cached_object
             .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
             .map(|object| {
-                crate::sim::entity_store::SteadySummary::of(entity, object, view.resolved_terrain)
+                crate::sim::entity_store::SteadySummary::of(
+                    entity,
+                    view.entities.hot_at(slot),
+                    object,
+                    view.resolved_terrain,
+                )
             })
     } else {
         None
@@ -2649,9 +2660,8 @@ mod tests {
         );
         sim.substrate
             .entities
-            .get_mut(watcher_id)
+            .attack_target_mut_for_test(watcher_id)
             .expect("watcher")
-            .attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target_id)));
         let target_slot = sim.substrate.entities.slot_of(target_id).unwrap();
         let watcher_slot = sim.substrate.entities.slot_of(watcher_id).unwrap();

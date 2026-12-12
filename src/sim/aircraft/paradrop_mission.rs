@@ -63,10 +63,10 @@ pub(super) fn approach(
     id: u64,
     rules: &RuleSet,
 ) -> i32 {
-    let Some(entity) = substrate.entities.get(id) else {
+    if !substrate.entities.contains(id) {
         return APPROACH_FRAMES;
-    };
-    match entity.attack_target.target() {
+    }
+    match substrate.entities.attack_target_of(id) {
         None => {
             let notes = &mut substrate.call_follow_ups;
             notes.push(CallFollowUp::AircraftDestination { id, target: None });
@@ -123,11 +123,11 @@ pub(super) fn overfly(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
+    let target = sim.substrate.entities.attack_target_of(id);
     let Some(entity) = sim.substrate.entities.get_mut(id) else {
         return OVERFLY_FRAMES;
     };
     entity.mission_leaf.set_aircraft_action_latch(true);
-    let target = entity.attack_target.target();
     let carrying = entity
         .passenger_role()
         .cargo()
@@ -186,10 +186,15 @@ pub(super) fn overfly(
 /// queued.
 fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
     let before = module_target_before(&sim.substrate.entities, &sim.trigger_runtime, id);
-    if let Some((entity, passive_scan)) = sim.substrate.entities.get_mut_with_passive_scan(id) {
+    if let Some((entity, attack_target, passive_scan)) = sim
+        .substrate
+        .entities
+        .get_mut_with_target_and_passive_scan(id)
+    {
         entity.mission_leaf.set_aircraft_action_latch(false);
         crate::sim::mission::concrete_effects::represented_assign_target(
             entity,
+            attack_target,
             passive_scan,
             None,
             rules.ares_form(),

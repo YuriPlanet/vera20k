@@ -2052,15 +2052,20 @@ fn unit_prepare_to_dock(
         .entities
         .turret_rotation_latch(unit)
         .is_some_and(|latch| latch.is_set());
-    let Some(entity) = sim.substrate.entities.get_mut(unit) else {
+    let Some(current_facing) = sim.substrate.entities.body_facing_current(unit, frame) else {
         return RadioResponse::Roger;
     };
     // Ares 3.0 10014970 (hook 0x007376D9) compares and turns to the dock's
     // DockUnloadFacing ([`dock_unload_facing`]).
-    if !turret_latched && entity.body_facing_current(frame) != facing {
-        crate::sim::movement::drive_do_turn(entity, facing, frame);
+    if !turret_latched && current_facing != facing {
+        if let Some(body_facing) = sim.substrate.entities.body_facing_mut(unit) {
+            crate::sim::movement::drive_do_turn(body_facing, facing, frame);
+        }
         return RadioResponse::Roger;
     }
+    let Some(entity) = sim.substrate.entities.get(unit) else {
+        return RadioResponse::Roger;
+    };
     if crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false) {
         return RadioResponse::Roger;
     }
@@ -2315,7 +2320,7 @@ fn aircraft_object_arms(
                 == Some(&sender)
                 || entity.navigation.nav_com() == Some(NavTargetRef::object(sender))
         });
-    let target = entity.attack_target.target().is_some();
+    let target = substrate.entities.attack_target_of(aircraft).is_some();
     match msg {
         // 0x00419109: half its type's Ammo or more and a Target, it does not
         // need the round; otherwise Techno takes it (`0x006F4C9C`).

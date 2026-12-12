@@ -453,9 +453,8 @@ fn phobos_attack_house_threat_follows_the_current_target_owner() {
         .expect("infantry targeting the leader");
     sim.substrate
         .entities
-        .get_mut(threat)
+        .attack_target_mut_for_test(threat)
         .unwrap()
-        .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(hunter)));
     let target = greatest_threat_represented(
         sim.playfield_bounds(),

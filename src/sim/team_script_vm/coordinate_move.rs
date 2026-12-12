@@ -214,7 +214,7 @@ impl SimTeamCoordinateMove for Simulation {
                                 || crate::sim::movement::motion_query::is_moving(entity)
                                     == Some(true)
                         });
-                        if !still_moving && entity.attack_target.target().is_none() {
+                        if !still_moving && self.entities().attack_target_of(member).is_none() {
                             self.team_member_set_destination(member, None, rules);
                             self.apply_call_follow_ups(rules, frame_effects);
                             crate::sim::world::enter_idle_mode(
@@ -232,7 +232,7 @@ impl SimTeamCoordinateMove for Simulation {
                         }
                     }
                 } else {
-                    if aggressive && entity.attack_target.target().is_some() {
+                    if aggressive && self.entities().attack_target_of(member).is_some() {
                         if !entity.tesla_charger_active() {
                             continue;
                         }

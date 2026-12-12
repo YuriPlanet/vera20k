@@ -409,7 +409,11 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        let facing = entity.body_facing_current(self.session.binary_frame());
+        let facing = self
+            .substrate
+            .entities
+            .body_facing_current(id, self.session.binary_frame())
+            .unwrap_or(0);
         let (dx, dy) = DRIFT[super::ice::facing_eighth(facing)];
         let on_bridge = entity.on_bridge();
         let mut coord = position_world_coord(&entity.position);

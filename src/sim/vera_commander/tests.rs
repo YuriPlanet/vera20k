@@ -4589,7 +4589,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
             t.position.rx(),
             t.position.ry(),
             t.mission.effective().known(),
-            t.attack_target.target(),
+            sim.entities().attack_target_of(tank),
             t.navigation.nav_com(),
         );
     }

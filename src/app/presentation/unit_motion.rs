@@ -733,8 +733,9 @@ mod tests {
         let mut to = old.hud.location;
         to.x += 128;
         gi.position.put_location(to);
-        gi.body_facing.snap(0x4000, 3);
-        let next = ObjectRecord::of_test_with_stage_value(&gi, 2);
+        let mut body_facing = crate::sim::movement::FacingClass::default();
+        body_facing.snap(0x4000, 3);
+        let next = ObjectRecord::of_test_with_stage_and_body_facing(&gi, 2, body_facing);
         motion.begin_draw(3, Some(0.5), 1.);
         let sample = motion.sample(&next, band, air).unwrap();
         let pose = motion.pose(sample, next.pose);
@@ -749,7 +750,7 @@ mod tests {
         to.x += 32;
         gi.position.put_location(to);
         gi.mission_leaf.set_infantry_doing_verified(4).unwrap(); // FireUp
-        let shooting = ObjectRecord::of_test(&gi);
+        let shooting = ObjectRecord::of_test_with_body_facing(&gi, body_facing);
         motion.begin_draw(4, Some(0.), 1.);
         let sample = motion.sample(&shooting, band, air).unwrap();
         assert_eq!(motion.pose(sample, shooting.pose), shooting.pose);
@@ -877,9 +878,10 @@ mod tests {
         tank.lifecycle.set_in_limbo_for_test(false);
         tank.position.put_location(DriveCoord::cell(10, 10, 0));
         tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-        tank.body_facing.snap(0xf000, 0);
+        let mut body_facing = crate::sim::movement::FacingClass::default();
+        body_facing.snap(0xf000, 0);
         let motion = &mut UnitMotion::default();
-        let old = ObjectRecord::of_test(&tank);
+        let old = ObjectRecord::of_test_with_body_facing(&tank, body_facing);
         let id = tank.stable_id();
         motion.begin_draw(10, Some(1.0), 1.0);
         motion.drawn(
@@ -893,8 +895,8 @@ mod tests {
         let mut to = old.hud.location;
         to.x += 256;
         tank.position.put_location(to);
-        tank.body_facing.snap(0x1000, 1);
-        let new = ObjectRecord::of_test(&tank);
+        body_facing.snap(0x1000, 1);
+        let new = ObjectRecord::of_test_with_body_facing(&tank, body_facing);
         motion.begin_draw(11, Some(0.5), 1.0);
         let half = motion
             .sample(&new, EntityDrawBand::Ground, AirPose::default())

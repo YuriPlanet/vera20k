@@ -175,7 +175,7 @@ pub fn techno_intent_psychically_detected(
             cells,
         ),
     };
-    let target = entity.attack_target.target().and_then(coords);
+    let target = entities.attack_target_of(id).and_then(coords);
     let destination = entity
         .category()
         .is_foot()
@@ -229,9 +229,8 @@ pub fn psychic_sensor_watch_fixture(rules: &RuleSet) -> (Simulation, u64, Intern
     sim.advance_tick(&commands, Some(rules), None, None, 33);
     sim.substrate
         .entities
-        .get_mut(tank)
+        .attack_target_mut_for_test(tank)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Cell(18, 18)));
     sim.session.set_current_house_for_test(Some(americans));
     (sim, tank, americans)

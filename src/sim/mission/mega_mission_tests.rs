@@ -181,11 +181,15 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         assert!(locomotor.install_drive_state_for_test(Some(Default::default())));
     }
     entity.locomotor = Some(locomotor);
-    entity
-        .attack_target
-        .set_for_test(target(int(&state["current_target"]))?);
+    let current_target = target(int(&state["current_target"]))?;
     entity.seldom.mega_mission = mega_mission(state, unread_mission)?;
+    let entity_id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(entity_id)
+        .unwrap()
+        .set_for_test(current_target);
     let target_type = sim.interner.intern("U00");
     for id in 2..=4 {
         sim.substrate
@@ -272,7 +276,7 @@ fn compare_after(sim: &Simulation, row: &Value, unread_mission: Option<i64>, con
                 let target = target(int(&event["args"][0]))
                     .unwrap_or_else(|| panic!("{context}: target token"));
                 assert_eq!(
-                    entity.attack_target.target(),
+                    sim.substrate.entities.attack_target_of(OWNER),
                     target,
                     "{context}: Assign_Target"
                 );

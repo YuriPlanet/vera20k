@@ -358,7 +358,7 @@ fn approach_crush(
     rules: &RuleSet,
 ) -> Option<(ApproachCrush, u64)> {
     let actor = entities.get(id)?;
-    let TargetKind::Entity(target) = actor.attack_target.target()? else {
+    let TargetKind::Entity(target) = entities.attack_target_of(id)? else {
         return None;
     };
     if actor.category() != EntityCategory::Unit || !entities.contains(target) {
@@ -545,7 +545,7 @@ pub(crate) fn balloon_hover_approach(
     rules: &RuleSet,
 ) -> Option<NavTargetRef> {
     let actor = entities.get(id)?;
-    let target = actor.attack_target.target()?;
+    let target = entities.attack_target_of(id)?;
     let object = interner.object_type(actor.type_ref(), rules)?;
     if actor.category() != EntityCategory::Unit || !object.balloon_hover {
         return None;
@@ -742,9 +742,13 @@ impl Simulation {
         }
         // 0x0052234C..0x0052236A: an infantryman with a Target in a deploy
         // action (Doing 27..30) takes the deploy arm and never the Foot body.
-        if self.substrate.entities.get(id).is_some_and(|actor| {
-            actor.attack_target.target().is_some() && actor.infantry_deploy_doing()
-        }) {
+        if self.substrate.entities.attack_target_of(id).is_some()
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|actor| actor.infantry_deploy_doing())
+        {
             approach_infantry_deploy_arm(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -943,7 +947,7 @@ fn approach_infantry_deploy_arm(
     // CanFireAt answers true for a null Target (`0x006F77BB..0x006F77C6`),
     // which only the Phobos re-entry after a Foot body that cleared it
     // can bring here.
-    let in_reach = actor.attack_target.target().is_none_or(|target| {
+    let in_reach = substrate.entities.attack_target_of(id).is_none_or(|target| {
         crate::sim::world::can_fire_at(
             &substrate.occupancy,
             &substrate.entities,
@@ -1117,7 +1121,7 @@ pub(crate) fn owns_foot_approach(
     let Some(actor) = entities.get(id) else {
         return false;
     };
-    let Some(target) = actor.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return false;
     };
     matches!(
@@ -1187,7 +1191,7 @@ pub(crate) fn approach_target_is_noop(
     let Some(actor) = entities.get(id) else {
         return true;
     };
-    let Some(target) = actor.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return true;
     };
     if actor.infantry_deploy_doing() {
@@ -1367,7 +1371,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return Ok(None);
         };
-        let Some(target) = actor.attack_target.target() else {
+        let Some(target) = self.substrate.entities.attack_target_of(id) else {
             return Ok(None);
         };
         // 4D56A1..56B1: a Magnetron holding its target (+2AC == TarCom)
@@ -2805,8 +2809,8 @@ fn plan_foot_approach_readonly(
     {
         return None;
     }
+    let target = entities.attack_target_at(slot).target()?;
     let actor = entities.get_slot(slot)?;
-    let target = actor.attack_target.target()?;
     if actor.infantry_deploy_doing()
         || !actor.navigation.nav_queue().is_empty()
         || matches!(target, TargetKind::Entity(tid) if actor.lift.target() == Some(tid))
@@ -3306,10 +3310,10 @@ pub(crate) fn answer_batched_approaches(
         if !matches!(cat, EntityCategory::Unit | EntityCategory::Infantry) {
             continue;
         }
-        let Some(entity) = entities.get_slot(slot) else {
+        let Some(target) = entities.attack_target_at(slot).target() else {
             continue;
         };
-        let Some(target) = entity.attack_target.target() else {
+        let Some(entity) = entities.get_slot(slot) else {
             continue;
         };
         if !entity.lifecycle.object_alive()
@@ -3486,7 +3490,7 @@ fn take_validated_batched_approach(
         return None;
     }
     let actor = entities.get(id)?;
-    let target = actor.attack_target.target()?;
+    let target = entities.attack_target_of(id)?;
     if actor.infantry_deploy_doing() {
         return None;
     }

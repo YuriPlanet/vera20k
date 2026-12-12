@@ -151,7 +151,11 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
         y: 2624,
         z: 260,
     });
-    let e = sim.substrate.entities.get_mut(id).unwrap();
+    let (e, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(id)
+        .unwrap();
     e.position.set_rx_for_test((current.x / 256) as u16);
     e.position.set_ry_for_test((current.y / 256) as u16);
     e.position
@@ -193,7 +197,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
     e.navigation
         .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 10, ry: 10 }));
     e.navigation.set_suspended_nav_com_for_test(None);
-    e.attack_target
+    attack_target
         .set_for_test((input["attack_target"] == true).then_some(TargetKind::Cell(11, 10)));
     e.seldom.suspended_attack_target.set_for_test(None);
     e.navigation
@@ -318,7 +322,7 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
         ("nav", json!(nav(e.navigation.nav_com()))),
         (
             "target",
-            json!(native_target(e.attack_target.target(), other)),
+            json!(native_target(sim.substrate.entities.attack_target_of(id), other)),
         ),
         (
             "suspended_nav",

@@ -188,7 +188,7 @@ fn an_attack_move_click_on_an_enemy_attacks_it_as_the_mega_target() {
         MissionId::from_known(MissionType::Attack)
     );
     assert_eq!(
-        attacker.attack_target.target(),
+        sim.substrate.entities.attack_target_of(attacker.stable_id()),
         Some(crate::sim::combat::TargetKind::Entity(2))
     );
     assert_eq!(attacker.navigation.nav_com(), None);
@@ -298,7 +298,7 @@ fn an_attack_move_click_over_an_object_keeps_it_the_mega_destination() {
         MissionId::from_known(MissionType::Attack)
     );
     assert!(attacker.seldom.mega_mission.is_attack_move());
-    assert!(attacker.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(1).is_none());
 }
 
 /// `TechnoClass::PointerExpired @ 0x007077C0` clears a listener's Target and,
@@ -335,8 +335,8 @@ fn test_lethal_hit_restore_refuses_the_dying_archived_target() {
         .health
         .set_for_test(50);
     {
-        let tank = sim.substrate.entities.get_mut(1).unwrap();
-        tank.attack_target.set_for_test(Some(TargetKind::Entity(2)));
+        let (tank, attack_target) = sim.substrate.entities.get_mut_with_attack_target(1).unwrap();
+        attack_target.set_for_test(Some(TargetKind::Entity(2)));
         tank.seldom
             .suspended_attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
@@ -374,7 +374,7 @@ fn test_lethal_hit_restore_refuses_the_dying_archived_target() {
     assert!(victim.lifecycle.object_alive());
     let tank = sim.substrate.entities.get(1).expect("the killer survives");
     assert!(
-        tank.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(1).is_none(),
         "Assign_Target refuses the dying archived target the Restore names"
     );
     assert_eq!(tank.mission.current().known(), Some(MissionType::Guard));
@@ -406,8 +406,8 @@ fn test_lethal_hit_stuns_the_dying_infantry() {
         Some(&rules),
     );
     {
-        let gi = sim.substrate.entities.get_mut(1).unwrap();
-        gi.attack_target.set_for_test(Some(TargetKind::Entity(2)));
+        let (gi, attack_target) = sim.substrate.entities.get_mut_with_attack_target(1).unwrap();
+        attack_target.set_for_test(Some(TargetKind::Entity(2)));
         gi.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::Cell {
                 rx: 9,
@@ -442,7 +442,7 @@ fn test_lethal_hit_stuns_the_dying_infantry() {
     assert_eq!(gi.health.current(), 0);
     assert!(gi.lifecycle.object_alive());
     assert!(
-        gi.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(1).is_none(),
         "TechnoClass::Stun Assign_Target(NULL)"
     );
     assert!(
@@ -476,18 +476,12 @@ fn test_stunning_a_building_detaches_its_attackers() {
     );
     sim.substrate
         .entities
-        .get_mut(2)
+        .attack_target_mut_for_test(2)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(1)));
     sim.stun(1, UninitContext::new(&rules));
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(2)
-            .unwrap()
-            .attack_target
-            .target(),
+        sim.substrate.entities.attack_target_of(2),
         None,
         "Detach_All(1) clears the tank's Target"
     );
@@ -518,10 +512,10 @@ fn test_area_guard_keeps_its_post_when_displaced_inside_the_native_leash() {
     let _ = sim.advance_tick(&[guard_cmd], Some(&rules), Some(&grid), None, 100);
 
     sim.remove_entity_occupancy(1);
-    if let Some(e) = sim.substrate.entities.get_mut(1) {
+    if let Some((e, attack_target)) = sim.substrate.entities.get_mut_with_attack_target(1) {
         e.position.set_rx_for_test(5);
         e.position.set_ry_for_test(2);
-        e.attack_target.set_for_test(None);
+        attack_target.set_for_test(None);
         e.navigation.set_nav_com_for_test(None);
     }
     sim.add_entity_occupancy(1);

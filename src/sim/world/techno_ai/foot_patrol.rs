@@ -256,13 +256,7 @@ pub(super) fn mission_patrol(
             }
         }
         1 => {
-            let held = sim
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .attack_target
-                .target();
+            let held = sim.substrate.entities.attack_target_of(id);
             let object = held
                 .filter(|target| is_object(&sim.substrate.entities, &sim.terrain_objects, *target));
             let weapon = target_scan::select_weapon(
@@ -313,15 +307,7 @@ pub(super) fn mission_patrol(
                     rules,
                 ) {
                     sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
-                    if sim
-                        .substrate
-                        .entities
-                        .get(id)
-                        .unwrap()
-                        .attack_target
-                        .target()
-                        .is_none()
-                    {
+                    if sim.substrate.entities.attack_target_of(id).is_none() {
                         let archive = sim.substrate.entities.get(id).unwrap().archive_target();
                         let _ = sim.assign_destination_represented(
                             id,
@@ -340,15 +326,7 @@ pub(super) fn mission_patrol(
             }
             //4D465F rereads the raw pointer: an out-of-leash held target
             //does not scan, but an engineer setter which cleared it does.
-            if sim
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .attack_target
-                .target()
-                .is_none()
-            {
+            if sim.substrate.entities.attack_target_of(id).is_none() {
                 let point = post_coords(
                     &sim.substrate.entities,
                     sim.map.resolved_terrain.as_ref(),

@@ -99,15 +99,21 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         signed(&words[3]),
         signed(&words[4]),
     );
-    actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
-        signed(&before["rearm_timer_words"][0]),
-        signed(&before["rearm_timer_words"][2]),
-    ));
     actor.health = Health::new(signed(&before["health"]));
     actor.lifecycle.set_in_limbo_for_test(before["limbo"] != 0);
     actor
         .lifecycle
         .set_object_alive_for_test(before["alive"] != 0);
+    fixture
+        .sim
+        .substrate
+        .entities
+        .rearm_timer_mut_for_test(fixture.actor)
+        .unwrap()
+        .set_for_test(CdTimer::from_raw(
+            signed(&before["rearm_timer_words"][0]),
+            signed(&before["rearm_timer_words"][2]),
+        ));
     let target_id = fixture.id(&case["input"]["target"]).unwrap();
     let target = fixture.sim.substrate.entities.get_mut(target_id).unwrap();
     let before = &case["target_before"];
@@ -255,8 +261,14 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         ),
         "{name}: dispatch clock"
     );
+    let actor_hot = fixture
+        .sim
+        .substrate
+        .entities
+        .hot_of(fixture.actor)
+        .unwrap();
     assert_eq!(
-        actor.attack_target.target(),
+        actor_hot.attack_target().target(),
         fixture.target(&expected["target"]),
         "{name}: target"
     );
@@ -271,19 +283,19 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: NavCom"
     );
     assert_eq!(
-        actor.body_facing_current(fixture.sim.session.binary_frame()),
+        actor_hot.body_facing_current(fixture.sim.session.binary_frame()),
         signed(&expected["body_facing_words"][0]) as u16,
         "{name}: primary facing"
     );
     assert_eq!(
-        actor.body_facing.destination(),
+        actor_hot.body_facing().destination(),
         signed(&expected["body_facing_words"][0]) as u16,
         "{name}: desired primary facing"
     );
     assert_eq!(
         (
-            actor.seldom.rearm_timer.start_frame(),
-            actor.seldom.rearm_timer.duration()
+            actor_hot.rearm_timer().start_frame(),
+            actor_hot.rearm_timer().duration()
         ),
         (
             signed(&expected["rearm_timer_words"][0]),
@@ -651,7 +663,7 @@ fn assert_target(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: MTNK queue"
     );
     assert_eq!(
-        target.attack_target.target(),
+        fixture.sim.substrate.entities.attack_target_of(id),
         fixture.target(&expected["target"]),
         "{name}: synchronous MTNK retaliation target"
     );

@@ -348,7 +348,7 @@ pub(super) fn hash_entity_owed(
     entity.position.sub_x().hash(hasher);
     entity.position.sub_y().hash(hasher);
     // The body FacingClass (`+0x388`), each Techno's one heading.
-    entity.body_facing.hash(hasher);
+    hot.body_facing().hash(hasher);
     // The barrel elevation (`+0x370`), tagged, once an Unlimbo moved
     // it off its constructor value.
     if !entity.barrel_elevation_is_constructed() {
@@ -780,15 +780,15 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    if let Some(target) = entity.attack_target.target() {
+    if let Some(target) = hot.attack_target().target() {
         1u8.hash(hasher);
 
         target.hash(hasher);
     } else {
         0u8.hash(hasher);
     }
-    entity.seldom.rearm_timer.start_frame().hash(hasher);
-    entity.seldom.rearm_timer.duration().hash(hasher);
+    hot.rearm_timer().start_frame().hash(hasher);
+    hot.rearm_timer().duration().hash(hasher);
     entity.seldom.weapon_burst.hash(hasher);
     entity.building.pending_building_fire.pending().hash(hasher);
     if entity.building.prism_support_count.count() != 0 {

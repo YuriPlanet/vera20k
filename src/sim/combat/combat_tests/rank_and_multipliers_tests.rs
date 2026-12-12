@@ -43,8 +43,8 @@ fn gsi_08_05_elite_rof_and_firepower_abilities_reach_the_fire_path() {
         );
         let dealt = 400 - store.get(2).expect("target").health.current();
         let reload = store
-            .get(1)
-            .map(|attacker| attacker.seldom.rearm_timer.duration() as u16)
+            .rearm_timer(1)
+            .map(|timer| timer.duration() as u16)
             .expect("the shot armed a reload");
         (dealt, reload)
     };
@@ -218,7 +218,7 @@ fn gsi_08_05_a_mixed_garrison_rearms_with_the_next_occupants_weapon() {
     );
     // SlowGun's 120 over two occupants is about 60 frames; FastGun's 10 would
     // be about 5.
-    let rearm = building.seldom.rearm_timer.duration();
+    let rearm = store.rearm_timer(10).unwrap().duration();
     assert!(rearm > 40, "rearm {rearm} follows the slow gun");
 }
 

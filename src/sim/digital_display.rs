@@ -159,10 +159,8 @@ pub fn values_for_display(
             ) {
                 return None;
             }
-            (
-                entity.seldom.rearm_timer.remaining(frame),
-                entity.seldom.rearm_timer.duration(),
-            )
+            let rearm = sim.entities().rearm_timer(entity.stable_id())?;
+            (rearm.remaining(frame), rearm.duration())
         }
         DigitalInfoType::Reload => {
             if object.ammo <= 0 {

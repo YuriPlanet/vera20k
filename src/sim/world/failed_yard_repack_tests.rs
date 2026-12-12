@@ -177,7 +177,12 @@ fn assert_retained(sim: &Simulation, owner: InternedId, id: u64) {
     // successful Unlimbo (`TechnoClass::Unlimbo @ 0x006F6CA0` returns at
     // `0x006F6CB1`'s refusal before its Set_Current), so its kept unit keeps
     // the constructor's facing; the unit stays in limbo, where none shows.
-    assert_eq!(unit.body_facing_byte(sim.session().binary_frame()), 0x80);
+    assert_eq!(
+        sim.entities()
+            .body_facing_byte(id, sim.session().binary_frame())
+            .unwrap(),
+        0x80
+    );
     assert!(!sim.logic_order().contains(&id));
     let tracked = sim.houses.get(&owner).unwrap().tracking();
     assert_eq!(

@@ -1086,17 +1086,14 @@ pub(crate) mod tests {
             insert_captured_player_owned_garrison(&mut sim, &rules, 20, 21);
             // No Walk locomotor: isolate successful Unlimbo from Scatter's
             // later movement, using the existing placement/facing owner.
-            sim.substrate.entities.get_mut(21).unwrap().body_facing = FacingClass::new(0x4000, 0);
+            *sim.substrate.entities.body_facing_mut_for_test(21).unwrap() =
+                FacingClass::new(0x4000, 0);
             assert_eq!(
                 sell_building_occupants(&mut sim, &rules, 20, mode, &mut FrameEffects::default()),
                 1
             );
             assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(21)
-                    .unwrap()
-                    .body_facing_current(0),
+                sim.substrate.entities.body_facing_current(21, 0).unwrap(),
                 expected,
                 "{mode:?}: successful Unlimbo must use the caller's direction"
             );

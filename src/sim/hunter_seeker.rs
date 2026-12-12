@@ -58,7 +58,7 @@ pub(crate) fn acquire_hunter_seeker_target(
     };
     // Other locomotors' virtual method is a no-op, even when the SW uses
     // them as a helper. Do not turn stationary helper units into seekers.
-    if hunter.attack_target.target().is_some()
+    if entities.attack_target_of(id).is_some()
         || hunter
             .locomotor
             .as_ref()
@@ -231,7 +231,7 @@ fn is_hunter_seeker(
 
 /// The hunter's Target when it is a Techno (`generic_cast<TechnoClass*>`).
 fn hunter_seeker_techno_target(entities: &EntityStore, id: u64) -> Option<u64> {
-    match entities.get(id)?.attack_target.target()? {
+    match entities.attack_target_of(id)? {
         crate::sim::combat::TargetKind::Entity(target) if entities.contains(target) => Some(target),
         _ => None,
     }
@@ -321,10 +321,7 @@ pub(crate) fn ares_hunter_seeker_update_target(
     if !is_hunter_seeker(&*entities, interner, id, rules) {
         return;
     }
-    let Some(target) = entities
-        .get(id)
-        .and_then(|entity| entity.attack_target.target())
-    else {
+    let Some(target) = entities.attack_target_of(id) else {
         return;
     };
     let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -345,7 +342,7 @@ pub(crate) fn ares_hunter_seeker_update_target(
     at.z = at.z.max(floor);
     let frame = binary_frame;
     let terrain = resolved_terrain;
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) else {
         return;
     };
     let source = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
@@ -359,8 +356,8 @@ pub(crate) fn ares_hunter_seeker_update_target(
     {
         fly.hunt_destination(at);
     }
-    entity.body_facing.snap(facing, frame);
-    entity.ensure_fly_secondary_facing();
+    body_facing.snap(facing, frame);
+    entity.ensure_fly_secondary_facing(*body_facing);
     if let Some(turret) = entity.barrel_facing.as_mut() {
         turret.snap(facing, frame);
     }
@@ -400,7 +397,7 @@ pub(crate) fn ares_hunter_seeker_height(
     else {
         return HunterSeekerHeight::Stock;
     };
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return HunterSeekerHeight::Stock;
     };
     let Some(fly) = entity
@@ -470,8 +467,10 @@ pub(crate) fn ares_hunter_seeker_height(
         return HunterSeekerHeight::Stock;
     }
     let frame = binary_frame;
-    let radians =
-        crate::util::direction_tables::radians_from_facing16(entity.body_facing.current(frame));
+    let Some(current_facing) = entities.body_facing_current(id, frame) else {
+        return HunterSeekerHeight::Stock;
+    };
+    let radians = crate::util::direction_tables::radians_from_facing16(current_facing);
     let trig = crate::util::retail_trig::TrigTable::embedded();
     let radians = X::load_f64(radians).expect("a facing's radians are finite");
     let step = |value| X::ftol_i64(X::mul(value, X::load_i32(speed))).unwrap_or(0) as i32;
@@ -657,8 +656,12 @@ mod tests {
         let hunter = sim.spawn_object("TEST", "A", 10, 10, 0, &rules).unwrap();
         let prey = sim.spawn_object("PREY", "B", 20, 10, 0, &rules).unwrap();
         let height_at = |sim: &mut Simulation, dx: i32, target: Option<TargetKind>| {
-            let entity = sim.substrate.entities.get_mut(hunter).unwrap();
-            entity.attack_target.set_for_test(target);
+            let (entity, attack_target) = sim
+                .substrate
+                .entities
+                .get_mut_with_attack_target(hunter)
+                .unwrap();
+            attack_target.set_for_test(target);
             let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
             entity
                 .locomotor

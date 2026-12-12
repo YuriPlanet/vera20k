@@ -250,14 +250,17 @@ fn forced_gates_and_draw_match_original_hut_caller() {
         man.mission_leaf
             .set_infantry_doing_verified(input["doing"].as_i64().unwrap() as i32)
             .unwrap();
-        if flag("attack") {
-            man.attack_target
-                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
-        }
         let mut loco = LocomotorState::for_test_kind(LocomotorKind::Walk);
         loco.set_walk_destination(flag("moving").then(|| DriveCoord::cell(6, 5, 0)));
         man.locomotor = Some(loco);
         let mut sim = sim_with(man);
+        if flag("attack") {
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
+        }
         sim.scenario_rng = crate::sim::rng::SimRng::new(31);
         assert!(
             !sim.infantry_scatter_null(
@@ -319,10 +322,6 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
                     MissionType::Sleep
                 },
             );
-            if flag("has_target") {
-                man.attack_target
-                    .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
-            }
             let mut loco = LocomotorState::for_test_kind(kind);
             if let Some(state) = loco.jumpjet_runtime_mut() {
                 *state = state
@@ -335,6 +334,13 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
             man.locomotor = Some(loco);
             let before = serde_json::to_value(&man).unwrap();
             let mut sim = sim_with(man);
+            if flag("has_target") {
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(1)
+                    .unwrap()
+                    .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
+            }
             let rng = sim.scenario_rng.state();
             let flags = ScatterFlags::new(flag("first_bool"), flag("second_bool"));
             let admitted = sim

@@ -25,14 +25,12 @@ mod retained_cell_hash_tests {
         // Every cell is deliberately unallocated. These different requested
         // coordinates retain the same process object; hashing may not stamp it.
         for retained_field in 0..8 {
-            entity.attack_target.set_for_test(None);
+            let mut attack_target = None;
             entity.seldom.suspended_attack_target.set_for_test(None);
             entity.set_archive_target(None);
             entity.navigation = Default::default();
             match retained_field {
-                0 => entity
-                    .attack_target
-                    .set_for_test(Some(TargetKind::Cell(1, 2))),
+                0 => attack_target = Some(TargetKind::Cell(1, 2)),
                 1 => entity
                     .seldom
                     .suspended_attack_target
@@ -56,6 +54,11 @@ mod retained_cell_hash_tests {
                 _ => unreachable!(),
             }
             sim.substrate.entities.insert(entity.clone());
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(attack_target);
             dummy.stamp_coord(99, 98);
             let before = sim.state_hash();
             assert_eq!(dummy.snapshot().coord, (99, 98));

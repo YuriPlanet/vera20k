@@ -950,8 +950,16 @@ fn retail_launches(
                     sim.map.resolved_terrain.as_ref(),
                 ),
                 owner: position_world_coord(&owner_entity.position),
-                owner_facing: owner_entity.body_facing.current(frame),
-                owner_dir: owner_entity.body_facing_dir(frame),
+                owner_facing: sim
+                    .substrate
+                    .entities
+                    .body_facing_current(owner, frame)
+                    .unwrap(),
+                owner_dir: sim
+                    .substrate
+                    .entities
+                    .body_facing_dir(owner, frame)
+                    .unwrap(),
                 owner_burst: owner_entity.seldom.weapon_burst.index(),
             },
         ));

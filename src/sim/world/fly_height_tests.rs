@@ -481,18 +481,22 @@ fn destination_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         .unwrap();
     target_cell.level = input["level"].as_u64().unwrap_or(0) as u8;
     target_cell.slope_type = input["slope"].as_u64().unwrap_or(0) as u8;
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(
+            input["target"]
+                .as_bool()
+                .unwrap_or(false)
+                .then(|| TargetKind::Entity(2)),
+        );
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.position.set_rx_for_test(40);
     entity.position.set_ry_for_test(64);
     entity.install_ammo_for_test(Some(TechnoAmmo::new(
         input["ammo"].as_i64().unwrap_or(2) as i32
     )));
-    entity.attack_target.set_for_test(
-        input["target"]
-            .as_bool()
-            .unwrap_or(false)
-            .then(|| TargetKind::Entity(2)),
-    );
     entity
         .mission_leaf
         .set_aircraft_action_latch(input["ready"].as_bool().unwrap_or(false));
@@ -656,7 +660,6 @@ fn takeoff_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         .cloned()
         .unwrap_or(serde_json::json!(1500));
     let (mut sim, rules) = fixture(&height_row);
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
     let rot = input["rot"].as_i64().unwrap_or(5) as i32;
     let facing = |initial, destination| {
         let mut facing = crate::sim::movement::FacingClass::new(initial, rot);
@@ -664,7 +667,8 @@ fn takeoff_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         facing.set(destination, 90);
         facing
     };
-    entity.body_facing = facing(0x4000, 0xC000);
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing(0x4000, 0xC000);
+    let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.barrel_facing = Some(facing(0x6000, 0x2000));
     let loco = entity.locomotor.as_mut().unwrap();
     *loco.fly_runtime_mut().unwrap() = serde_json::from_value(serde_json::json!({
@@ -707,7 +711,8 @@ fn assert_native_takeoff_result(sim: &Simulation, row: &serde_json::Value) {
         row["on_bridge"].as_bool().unwrap(),
         "{row}"
     );
-    for (facing, expected) in [entity.body_facing, entity.barrel_facing.unwrap()]
+    let body_facing = sim.substrate.entities.body_facing(1).unwrap();
+    for (facing, expected) in [body_facing, entity.barrel_facing.unwrap()]
         .into_iter()
         .zip(row["facings"].as_array().unwrap())
     {
@@ -1160,7 +1165,7 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
         .as_mut()
         .unwrap()
         .set_fly_target_height(900);
-    let primary = sim.substrate.entities.get(1).unwrap().body_facing;
+    let primary = sim.substrate.entities.body_facing(1).unwrap();
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Fly takeoff continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -1188,7 +1193,8 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
                 .unwrap();
             let entity = instance.substrate.entities.get(1).unwrap();
             assert_eq!(
-                entity.body_facing, primary,
+                instance.substrate.entities.body_facing(1).unwrap(),
+                primary,
                 "callback copies Primary destination to Secondary"
             );
             assert_eq!(
@@ -1282,8 +1288,8 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
         entity
             .position
             .set_sub_y_for_test(SimFixed::from_num(current[1] % 256));
-        entity.body_facing = primary;
         entity.veterancy.set_rank_for_test(2); // Fly's getter bypasses Foot's FASTER path
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = primary;
         sim.add_entity_occupancy(1);
         assert!(issue_coordinate(
             &mut sim,

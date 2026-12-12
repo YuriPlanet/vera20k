@@ -610,11 +610,9 @@ impl Simulation {
         // Its original6F6CA0 body is retained in the shared Unlimbo evidence.
         if techno_alive_on_entry
             && let Some(facing) = context.requested_facing
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
+            && let Some(body_facing) = self.substrate.entities.body_facing_mut(stable_id)
         {
-            entity
-                .body_facing
-                .snap(u16::from(facing) << 8, self.session.binary_frame());
+            body_facing.snap(u16::from(facing) << 8, self.session.binary_frame());
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,

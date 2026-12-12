@@ -804,9 +804,13 @@ fn idle_action_ready(entity: &GameEntity, frame: u32) -> Result<bool, String> {
 /// `0x0051D014`/`0x0051D092`) — the same no-smoothing path spawn and deploy
 /// use, which is why an idle man appears to have simply turned rather than
 /// rotated.
-fn set_idle_facing(entity: &mut GameEntity, facing_index: u8, frame: u32) {
+fn set_idle_facing(
+    body_facing: &mut crate::sim::movement::FacingClass,
+    facing_index: u8,
+    frame: u32,
+) {
     let facing_byte = facing_index.wrapping_mul(IDLE_FACING_STEP);
-    entity.body_facing.snap(u16::from(facing_byte) << 8, frame);
+    body_facing.snap(u16::from(facing_byte) << 8, frame);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -823,6 +827,7 @@ enum IdleTurn {
 /// and leaves the stream unwritten.
 fn select_idle_action(
     entity: &mut GameEntity,
+    body_facing: &mut crate::sim::movement::FacingClass,
     object: &ObjectType,
     controlled_by_human: bool,
     frequency: f64,
@@ -869,7 +874,7 @@ fn select_idle_action(
         IdleAction::Fidget2 => IdleTurn::Fidget(DO_IDLE2),
         IdleAction::TurnInPlace => {
             let index = rng.next_range_u32_inclusive(0, IDLE_FACING_MAX) as u8;
-            set_idle_facing(entity, index, frame);
+            set_idle_facing(body_facing, index, frame);
             if roll == 8 && (biased_type || (object.fraidycat && !controlled_by_human)) {
                 IdleTurn::NullSourceScatter
             } else {
@@ -905,11 +910,14 @@ impl crate::sim::world::Simulation {
             .object_type(actor.type_ref(), rules)
             .ok_or("Infantry idle action requires its native type")?;
         let controlled_by_human = owner_is_human(&self.session, &self.houses, actor.owner());
+        let (actor, body_facing) = self
+            .substrate
+            .entities
+            .get_mut_with_body_facing(id)
+            .expect("retained Infantry");
         let turn = select_idle_action(
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("retained Infantry"),
+            actor,
+            body_facing,
             object,
             controlled_by_human,
             rules.general.idle_action_frequency,

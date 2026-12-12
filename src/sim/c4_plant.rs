@@ -637,8 +637,8 @@ impl Simulation {
         let octant = crate::util::direction_tables::dir_from_facing16(
             self.substrate
                 .entities
-                .get(id)
-                .map_or(0, |infantry| infantry.body_facing_current(frame)),
+                .body_facing_current(id, frame)
+                .unwrap_or(0),
         );
         let (dx, dy) = crate::util::direction_tables::LEPTON_DELTAS[usize::from(octant)];
         let away_from = DriveCoord {
@@ -833,6 +833,9 @@ impl Simulation {
         let Some(planter) = substrate.entities.get(id) else {
             return;
         };
+        let Some(body_facing) = substrate.entities.body_facing(id) else {
+            return;
+        };
         let Some(obj) = interner.object_type(planter.type_ref(), rules) else {
             return;
         };
@@ -846,6 +849,7 @@ impl Simulation {
         );
         let snap = crate::sim::combat::build_attacker_snapshot(
             planter,
+            body_facing,
             TargetKind::Entity(building),
             None,
         );
@@ -863,8 +867,8 @@ impl Simulation {
             burst_index,
         );
         let frame = session.binary_frame() as i32;
-        if let Some(planter) = substrate.entities.get_mut(id) {
-            planter.seldom.rearm_timer.start(frame, rof);
+        if let Some(rearm_timer) = substrate.entities.rearm_timer_mut(id) {
+            rearm_timer.start(frame, rof);
         }
     }
 }

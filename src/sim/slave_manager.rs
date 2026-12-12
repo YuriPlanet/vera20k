@@ -574,7 +574,7 @@ pub(crate) fn slave_manager_plan<'r>(
         count,
         owner: parent.owner(),
         cell: (parent.position.rx(), parent.position.ry()),
-        facing: parent.body_facing_byte(session.binary_frame()),
+        facing: entities.body_facing_byte(master, session.binary_frame())?,
         z: parent.position.z(),
         regen_rate: object.slave_regen_rate,
         reload_rate: object.slave_reload_rate,
@@ -3036,9 +3036,8 @@ mod tests {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(slave)
+            .body_facing_mut(slave)
             .unwrap()
-            .body_facing
             .snap(0x4000, 0);
         sim.substrate.raw_cell_occupation.mark_ground(15, 15, 0x20);
         let before = sim.scenario_rng.logical_state();
@@ -3061,10 +3060,8 @@ mod tests {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(slave)
-                .unwrap()
-                .body_facing
-                .current(0),
+                .body_facing_current(slave, 0)
+                .unwrap(),
             0x4000
         );
         assert_eq!(sim.scenario_rng.logical_state(), before);
@@ -3083,7 +3080,13 @@ mod tests {
             (entity.position.sub_x(), entity.position.sub_y()),
             (centre, centre)
         );
-        assert_eq!(entity.body_facing.current(0), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(slave, 0)
+                .unwrap(),
+            0
+        );
         assert_eq!(sim.scenario_rng.logical_state(), before);
         assert!(!sim.object_placement_scope_active());
     }

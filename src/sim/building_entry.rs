@@ -314,7 +314,10 @@ impl Simulation {
             return false;
         };
         let nav_matches = foot.navigation.nav_com() == Some(NavTargetRef::object(building_id));
-        if !nav_matches && foot.attack_target.target() != Some(TargetKind::Entity(building_id)) {
+        if !nav_matches
+            && self.substrate.entities.attack_target_of(id)
+                != Some(TargetKind::Entity(building_id))
+        {
             return false;
         }
         let unit = foot.category() == crate::map::entities::EntityCategory::Unit;

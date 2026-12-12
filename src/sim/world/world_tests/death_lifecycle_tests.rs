@@ -93,10 +93,12 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         attacker.set_type_ref_for_test(sim.interner.intern("SHOOTER"));
         sim.substrate.entities.insert(attacker);
         let _ = sim.reveal(20);
-        let attacker = sim.substrate.entities.get_mut(20).unwrap();
-        attacker
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(10)));
+        let (attacker, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(20)
+            .unwrap();
+        attack_target.set_for_test(Some(TargetKind::Entity(10)));
         attacker.seldom.radio_contacts.insert(10);
         attacker
             .mission
@@ -195,7 +197,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     assert!(!fatal.substrate.occupancy.contains_entity(8, 5, 10));
     let attacker = fatal.substrate.entities.get(20).unwrap();
     assert!(!attacker.seldom.radio_contacts.contains(10));
-    assert!(attacker.attack_target.target().is_none());
+    assert!(fatal.substrate.entities.attack_target_of(20).is_none());
     assert!(
         result
             .consequences
@@ -582,7 +584,6 @@ fn combat_death_after_its_repair_visit_is_freed_at_end_of_tick() {
     // (`UnitClass::GetFireError @ 0x00740FD0` step 17) compares its HULL
     // `+0x388`. Face it east at the building so the death/drain ordering under
     // test happens on the first tick instead of after a turn-to-fire.
-    atk.body_facing.snap(0x4000, 0);
     atk.health = Health::new(300);
     // Damaged, auto-repairing enemy building MTNK destroys this tick in the
     // object pass.
@@ -603,9 +604,13 @@ fn combat_death_after_its_repair_visit_is_freed_at_end_of_tick() {
     sim.reveal_entity_with_rules(2, &rules);
     sim.substrate
         .entities
-        .get_mut(1)
+        .body_facing_mut_for_test(1)
         .unwrap()
-        .attack_target
+        .snap(0x4000, 0);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
 
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 100);

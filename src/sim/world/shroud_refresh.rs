@@ -3904,7 +3904,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
     effects: &mut FrameEffects<'_>,
 ) {
     let frame = session.binary_frame();
-    let Some(entity) = entities.get(stable_id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(stable_id) else {
         return;
     };
     if entity.death.is_dying()
@@ -3915,6 +3915,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
         )
         || !crate::sim::movement::motion_query::is_moving_now(
             entity,
+            entities.body_facing_at(slot),
             crate::sim::movement::SpeedRules::new(rules, interner, &*houses),
             frame,
         )

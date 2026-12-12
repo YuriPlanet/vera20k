@@ -538,9 +538,10 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
         .spawn_object_at_height("TANK", "Americans", 16, 10, 0, 0, &rules)
         .expect("TANK");
     let frame = sim.session.binary_frame();
-    let attacker = sim.substrate.entities.get_mut(tank).unwrap();
-    attacker
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(tank)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(refinery)));
     let scan = sim
         .substrate
@@ -588,9 +589,8 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
         })
         .expect("the Slave Miner")
         .stable_id();
-    let attacker = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(
-        attacker.attack_target.target(),
+        sim.substrate.entities.attack_target_of(tank),
         Some(TargetKind::Entity(miner))
     );
     // The Slave Miner's TechnoClass word and its one slave's, then the

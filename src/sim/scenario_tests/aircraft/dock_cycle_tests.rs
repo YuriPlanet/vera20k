@@ -64,11 +64,11 @@ fn advance_until_dispatch_leads(
 }
 
 fn set_target(sim: &mut Simulation, id: u64, target: u64) {
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .attack_target_mut_for_test(id)
         .unwrap()
-        .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
 }
 
@@ -248,7 +248,11 @@ fn an_airfield_guard_first_puts_a_guarding_aircraft_with_a_target_to_sleep() {
         let entity = sim.test_parts().substrate.entities.get(orca).expect("aircraft survives");
         assert_eq!(mission(&sim, orca), Some(MissionType::Sleep));
         assert!(
-            entity.attack_target.target().is_some(),
+            sim.test_parts()
+                .substrate
+                .entities
+                .attack_target_of(orca)
+                .is_some(),
             "it holds its Target"
         );
         assert_eq!(
@@ -560,10 +564,17 @@ fn a_guarding_aircraft_scans_passively_unless_its_type_may_not_and_takes_nothing
         let mut scans = std::collections::BTreeSet::new();
         for _ in 0..300 {
             let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
-            let entity = sim.test_parts().substrate.entities.get(orca).expect("aircraft survives");
+            assert!(
+                sim.test_parts().substrate.entities.get(orca).is_some(),
+                "aircraft survives"
+            );
             assert_eq!(mission(&sim, orca), Some(MissionType::Guard));
             assert!(
-                entity.attack_target.target().is_none(),
+                sim.test_parts()
+                    .substrate
+                    .entities
+                    .attack_target_of(orca)
+                    .is_none(),
                 "the scan takes nothing"
             );
             scans.insert(

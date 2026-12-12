@@ -828,7 +828,7 @@ pub(crate) fn foot_null_destination(
     let attack = MissionId::from_known(MissionType::Attack);
     let attacking_aircraft = entity.category() == crate::map::entities::EntityCategory::Aircraft
         && (entity.mission.current() == attack || entity.mission.queued() == attack)
-        && entity.attack_target.target().is_some();
+        && substrate.entities.attack_target_of(id).is_some();
     if !attacking_aircraft {
         let left = substrate.call_follow_ups.len();
         locomotor_stop_moving(

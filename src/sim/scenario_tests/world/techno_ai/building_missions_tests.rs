@@ -140,11 +140,11 @@ fn set_mission(sim: &mut Simulation, id: u64, mission: MissionId, status: u32) {
 }
 
 pub(super) fn aim_at(sim: &mut Simulation, id: u64, target: u64) {
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .attack_target_mut_for_test(id)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
 }
 
@@ -210,12 +210,7 @@ fn set_target_matches_the_original() {
         )
         .unwrap();
         assert_eq!(
-            sim.test_parts().substrate
-                .entities
-                .get(building)
-                .unwrap()
-                .attack_target
-                .target(),
+            sim.test_parts().substrate.entities.attack_target_of(building),
             row["target"].as_str().map(|_| TargetKind::Entity(target)),
             "{name}"
         );
@@ -402,12 +397,10 @@ fn the_update_tail_drops_a_target_out_of_range() {
     ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(building)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(building)
             .is_none()
     );
 
@@ -434,12 +427,10 @@ fn the_update_tail_drops_a_target_out_of_range() {
     ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(building)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(building)
             .is_some()
     );
 }
@@ -575,7 +566,11 @@ fn building_dispatch_cadence_matches_the_original() {
             if !matches!(events.get(&(k + 1)), Some(Event::Order)) {
                 assert_eq!(entity.mission.queued(), MissionId::NONE, "{at} queue");
                 assert_eq!(
-                    entity.attack_target.target().is_some(),
+                    sim.test_parts()
+                        .substrate
+                        .entities
+                        .attack_target_of(building)
+                        .is_some(),
                     frame["target"].is_string(),
                     "{at} target"
                 );
@@ -608,12 +603,11 @@ fn building_dispatch_cadence_matches_the_original() {
                 .any(|event| event.attacker_id == building);
             if shot {
                 let rof = input["rof"].as_i64().unwrap() as i32;
-                sim.test_parts_mut().substrate
+                sim.test_parts_mut()
+                    .substrate
                     .entities
-                    .get_mut(building)
+                    .rearm_timer_mut_for_test(building)
                     .unwrap()
-                    .seldom
-                    .rearm_timer
                     .start((base + k as i64) as i32, rof);
             }
             let native_shot = events.iter().any(|event| event[0] == "fire_at");
@@ -1045,11 +1039,11 @@ fn turret_building_opens_slot_9_and_holds_the_frame_of_its_heading() {
     // North is bucket 0, east bucket 8: table entries 28 and 20.
     assert_eq!(held(&sim), (28, 0));
     let frame = sim.test_parts().session.binary_frame();
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .body_facing_mut_for_test(id)
         .unwrap()
-        .body_facing
         .snap(0x4000, frame);
     { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); update_animation(
         __h_0_object_placement_scope_depth,

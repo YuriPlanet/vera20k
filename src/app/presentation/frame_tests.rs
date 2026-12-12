@@ -196,14 +196,16 @@ fn an_shp_body_reads_primary_facing_through_the_games_current() {
     ))
     .unwrap();
     assert!(ares.ares());
-    let mut entity =
+    let entity =
         GameEntity::test_default_of_category(1, "TANK", "Americans", 0, 0, EntityCategory::Unit);
-    entity.body_facing = FacingClass::new(0, 5);
-    entity.body_facing.snap(0x4000, 0);
-    entity.body_facing.set(0, 0);
+    let mut body_facing = FacingClass::new(0, 5);
+    body_facing.snap(0x4000, 0);
+    body_facing.set(0, 0);
     assert_eq!(
-        [RuleSet::empty_for_test(), &ares]
-            .map(|rules| ObjectRecord::of_test_in(&entity, None, rules).shp_body_facing),
+        [RuleSet::empty_for_test(), &ares].map(|rules| {
+            ObjectRecord::of_test_in_with_body_facing(&entity, body_facing, None, rules)
+                .shp_body_facing
+        }),
         [0x3FFC, 0x4000]
     );
 }

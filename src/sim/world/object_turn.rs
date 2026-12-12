@@ -3503,37 +3503,43 @@ impl Simulation {
                     let frame = sim.session.binary_frame();
                     let speed_rules =
                         crate::sim::movement::SpeedRules::new(rules, &sim.interner, &sim.houses);
-                    let due = sim.substrate.entities.get(stable_id).is_some_and(|entity| {
-                        if !entity.category().is_foot() {
-                            return false;
-                        }
-                        let Some(object) = sim.interner.object_type(entity.type_ref(), rules)
-                        else {
-                            return false;
-                        };
-                        let air_rate = if rules.ares() {
-                            object.techno_combat().movement().air_rate()
-                        } else {
-                            0
-                        };
-                        // The predicate is pure: it reads this entity, this frame and
-                        // this state, and nothing changes between the admission and
-                        // the counter it admits. Ask it once and advance on its
-                        // answer, so a foot is asked one time per frame.
-                        crate::sim::animation::foot_body_frame_due(
-                            entity,
-                            speed_rules,
-                            crate::sim::animation::FootBodyCadence {
-                                walk_rate: object.walk_rate,
-                                idle_rate: object.idle_rate,
-                            },
-                            object.hover_attack,
-                            object.deploy_to_land,
-                            air_rate,
-                            sim.map.resolved_terrain.as_ref(),
-                            frame,
-                        )
-                    });
+                    let due = sim
+                        .substrate
+                        .entities
+                        .get_in_hot_slot(stable_id)
+                        .is_some_and(|(slot, entity)| {
+                            if !entity.category().is_foot() {
+                                return false;
+                            }
+                            let Some(object) = sim.interner.object_type(entity.type_ref(), rules)
+                            else {
+                                return false;
+                            };
+                            let air_rate = if rules.ares() {
+                                object.techno_combat().movement().air_rate()
+                            } else {
+                                0
+                            };
+                            // The predicate is pure: it reads this entity, this frame and
+                            // this state, and nothing changes between the admission and
+                            // the counter it admits. Ask it once and advance on its
+                            // answer, so a foot is asked one time per frame.
+                            crate::sim::animation::foot_body_frame_due(
+                                entity,
+                                sim.substrate.entities.body_facing_at(slot),
+                                sim.substrate.entities.attack_target_at(slot).target().is_some(),
+                                speed_rules,
+                                crate::sim::animation::FootBodyCadence {
+                                    walk_rate: object.walk_rate,
+                                    idle_rate: object.idle_rate,
+                                },
+                                object.hover_attack,
+                                object.deploy_to_land,
+                                air_rate,
+                                sim.map.resolved_terrain.as_ref(),
+                                frame,
+                            )
+                        });
                     // Only a due foot is handed out, so a foot that is not due
                     // stays out of the touch logs as before.
                     if due

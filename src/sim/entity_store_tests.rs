@@ -1067,7 +1067,12 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     store.insert(entity);
 
     let slot = store.slot_of(10).unwrap();
-    let summary = SteadySummary::of(store.get_slot(slot).unwrap(), obj, None);
+    let summary = SteadySummary::of(
+        store.get_slot(slot).unwrap(),
+        store.hot_at(slot),
+        obj,
+        None,
+    );
     assert!(summary.is_valid());
     assert_eq!(summary.health(), 300);
     assert!(!summary.is_hurt());
@@ -1130,7 +1135,12 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
             y: 128,
             z: 0,
         });
-    let offmap_summary = SteadySummary::of(&offmap, obj, Some(&terrain));
+    let offmap_summary = SteadySummary::of(
+        &offmap,
+        crate::sim::entity_store::HotRow::default(),
+        obj,
+        Some(&terrain),
+    );
     assert!(offmap_summary.may_be_high_or_offmap());
     assert_eq!(terrain.dummy_cell_requested_coord(), (-9, -9));
 }

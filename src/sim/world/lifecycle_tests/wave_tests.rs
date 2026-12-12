@@ -40,8 +40,10 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
         let owner = sim.substrate.entities.get_mut(owner_id).unwrap();
         owner.position.set_rx_for_test(0);
         owner.position.set_ry_for_test(0);
-        owner
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(owner_id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(target_id)));
     }
     {
@@ -153,9 +155,8 @@ fn wave_pointer_expiry_ignores_unrelated_object_and_preserves_owner_link() {
     }
     sim.substrate
         .entities
-        .get_mut(owner_id)
+        .attack_target_mut_for_test(owner_id)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target_id)));
     let wave_id = sim.substrate.allocate_stable_id();
     admit_wave(
@@ -193,8 +194,10 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
     {
         let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
         firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
-        firer
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(firer_id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Cell(4, 5)));
     }
     let wave_id = sim.substrate.allocate_stable_id();
@@ -293,8 +296,10 @@ fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
         let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
         firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
         firer.veterancy.set_rank_for_test(200);
-        firer
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(firer_id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(next_id)));
     }
 
@@ -439,8 +444,10 @@ fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
     {
         let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
         firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
-        firer
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(firer_id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(second_id)));
     }
     let wave_id = sim.substrate.allocate_stable_id();
@@ -513,8 +520,10 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: boo
     {
         let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
         firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
-        firer
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(firer_id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Cell(4, 1)));
     }
 
@@ -667,8 +676,10 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
         insert_entity(&mut sim, firer_id, EntityCategory::Unit);
         let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
         firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
-        firer
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(firer_id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(victim_id)));
         let wave_id = sim.substrate.allocate_stable_id();
         let mut wave = Wave::new_owned(

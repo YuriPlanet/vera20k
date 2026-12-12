@@ -241,8 +241,11 @@ fn visit(sim: &mut Simulation, rules: &RuleSet, id: u64, step: &Value, context: 
     let body_before = sim.test_parts_mut().substrate.entities.body_frame_counter(id).unwrap().get();
     let object = rules.object("SQD").unwrap();
     let (_, draws) = crate::sim::rng::trace_draws(|| {
+        let entities = sim.entities();
         let due = crate::sim::animation::foot_body_frame_due(
-            sim.test_parts().substrate.entities.get(id).unwrap(),
+            entities.get(id).unwrap(),
+            entities.body_facing(id).unwrap(),
+            entities.attack_target_of(id).is_some(),
             crate::sim::movement::SpeedRules::new(rules, &sim.test_parts().interner, &sim.test_parts().houses),
             crate::sim::animation::FootBodyCadence {
                 walk_rate: object.walk_rate,
@@ -577,6 +580,7 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
     assert!(
         crate::sim::movement::motion_query::is_moving_now(
             entity,
+            sim.test_parts().substrate.entities.body_facing(actor).unwrap(),
             crate::sim::movement::SpeedRules::new(&rules, &sim.test_parts().interner, &sim.test_parts().houses),
             63,
         ),

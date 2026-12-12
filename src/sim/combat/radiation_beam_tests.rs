@@ -609,7 +609,11 @@ fn npatch_radiation_beam_anchor_reads_the_firing_index_with(npatch: bool, fix: b
         sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &rules,
-        &crate::sim::combat::fire_coord::FireSource::of_entity(owner),
+        &crate::sim::combat::fire_coord::FireSource::of_entity(
+            owner,
+            sim.substrate.entities.body_facing(source).unwrap(),
+            sim.substrate.entities.attack_target_of(source),
+        ),
         object,
         1,
         0,

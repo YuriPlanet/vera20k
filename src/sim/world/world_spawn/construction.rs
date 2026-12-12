@@ -84,7 +84,7 @@ pub(super) fn construct_runtime_techno<'k>(
     z: u8,
     rules: &RuleSet,
     init: TechnoConstructorInit,
-) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
+) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
     let type_id = type_id.into();
     let Some(obj) = interner.key_object_type(type_id, rules) else {
         return Ok(None);
@@ -184,7 +184,7 @@ pub(super) fn construct_resolved_runtime_techno(
     z: u8,
     rules: &RuleSet,
     init: TechnoConstructorInit,
-) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
+) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
     // Native class constructors copy signed type Strength unchanged.
     // Original copy slices: object_health corpus / constructors.
     let health = Health::new(obj.strength);
@@ -198,7 +198,7 @@ pub(super) fn construct_resolved_runtime_techno(
     let techno_ctor_random_word = super::resolve_techno_constructor_word(&mut *rng, init, None)?;
     let native_unique_id = next_native_runtime_id(native_unique_ids_slot);
 
-    let mut ge = GameEntity::new_at_frame_from_constructor_word(
+    let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
         stable_id,
         native_unique_id,
         rx,
@@ -221,6 +221,7 @@ pub(super) fn construct_resolved_runtime_techno(
         session,
         houses,
         &mut ge,
+        &mut hot,
         Some(obj),
         rules,
         ComponentOrigin::Runtime,
@@ -249,7 +250,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    Ok(Some(ge))
+    Ok(Some((ge, hot)))
 }
 
 impl Simulation {
@@ -258,12 +259,13 @@ impl Simulation {
         session: &ScenarioSession,
         houses: &Houses,
         ge: &mut GameEntity,
+        hot: &mut crate::sim::entity_store::HotRow,
         obj: Option<&ObjectType>,
         rules: &RuleSet,
         origin: ComponentOrigin,
     ) {
         let category = ge.category();
-        let initial = ge.body_facing.destination();
+        let initial = hot.body_facing().destination();
         let uses_voxel = ge.is_voxel();
         // Phobos attaches the type's AttachEffect.AttachTypes at creation,
         // before the object can be observed or act. The list mutably borrows
@@ -356,7 +358,7 @@ impl Simulation {
         // turretless building's `+0x388` is the body Mission_Attack aims and
         // ReceiveDamage's retaliation turns); 127 for infantry (`0x00517BC5`).
         if let Some(obj) = obj {
-            ge.set_body_facing_rot(obj.turret_rot);
+            hot.configure_body_facing_rot(category, obj.turret_rot);
         }
         if let Some(obj) = obj.filter(|obj| GameEntity::type_has_secondary_facing(obj, category)) {
             // Ares 3.0 UnitClass_CTOR_TurretROT (1004BC40, hook 0x735584) and
@@ -375,7 +377,7 @@ impl Simulation {
                 // Unlimbo414310 -> Foot4D7170 -> Techno6F6DAA snaps Primary;
                 // Aircraft414417 snaps Secondary. Both timers retain this frame.
                 let frame = session.binary_frame();
-                ge.body_facing.snap(initial, frame);
+                hot.body_facing_mut().snap(initial, frame);
                 secondary.snap(initial, frame);
             }
             ge.barrel_facing = Some(secondary);

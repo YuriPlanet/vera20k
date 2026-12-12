@@ -37,21 +37,29 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 mod components;
+mod views;
 
 pub(crate) use components::EntitySlot;
 use components::HotComponents;
 pub use components::HotRow;
+pub use views::{
+    AiColumns, ChecksumColumns, CombatColumns, MovementColumns, PresentationColumns,
+    PresentationHot,
+};
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
 use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::combat::rof::RearmTimer;
 use crate::sim::combat::world_fire::LastFireFrame;
+use crate::sim::combat::{TarCom, TargetKind};
 use crate::sim::credit_income::ProduceCash;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::flashing::Flashing;
 use crate::sim::game_entity::{GameEntity, GameEntityWire, GameEntityWireRef};
 use crate::sim::house_threat::SpatialThreat;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::FacingClass;
 use crate::sim::movement::foot_mark::OccupationEnable;
 use crate::sim::stage::StageClass;
 use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
@@ -315,12 +323,13 @@ impl SteadySummary {
     /// without touching `SharedCellDummy`.
     pub(crate) fn of(
         entity: &GameEntity,
+        hot: HotRow,
         object: &crate::rules::object_type::ObjectType,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) -> Self {
         use crate::sim::mission::{MissionId, MissionType};
         let health = entity.health.current();
-        let has_target = entity.attack_target.target().is_some();
+        let has_target = hot.attack_target().target().is_some();
         let has_queued = entity.mission.queued() != MissionId::NONE;
         let is_hurt = health < object.strength;
         let on_bridge = entity.on_bridge();
@@ -693,6 +702,30 @@ impl<'a> LiveSlot<'a> {
     #[inline]
     pub fn entity(&self) -> Option<&'a GameEntity> {
         self.store.get_slot(self.slot)
+    }
+
+    /// The object's hot SoA row.
+    #[inline]
+    pub fn hot(&self) -> HotRow {
+        self.store.hot_at(self.slot)
+    }
+
+    /// The object's attack target from the dense `attack_targets` column.
+    #[inline]
+    pub fn attack_target(&self) -> TarCom {
+        self.store.attack_target_at(self.slot)
+    }
+
+    /// The object's body facing from the dense `body_facings` column.
+    #[inline]
+    pub fn body_facing(&self) -> FacingClass {
+        self.store.body_facing_at(self.slot)
+    }
+
+    /// The object's rearm countdown from the dense `rearm_timers` column.
+    #[inline]
+    pub fn rearm_timer(&self) -> RearmTimer {
+        self.store.rearm_timer_at(self.slot)
     }
 }
 
@@ -1120,7 +1153,9 @@ impl EntityStore {
         if !crate::util::prefetch::ENABLED || !self.slot_matches(slot) {
             return;
         }
-        if let Some(entity) = self.cols.entities[slot.index()].as_deref() {
+        let idx = slot.index();
+        crate::util::prefetch::prefetch(self.cols.hot.body_facing_ref(idx));
+        if let Some(entity) = self.cols.entities[idx].as_deref() {
             entity.warm_movement_writes();
         }
     }
@@ -2085,6 +2120,30 @@ impl EntityStore {
         self.read_col_at(slot, HotComponents::stage)
     }
 
+    /// Single-column `RearmTimer` read at `slot`.
+    #[inline]
+    pub(crate) fn rearm_timer_at(&self, slot: EntitySlot) -> RearmTimer {
+        self.read_col_at(slot, HotComponents::rearm_timer)
+    }
+
+    /// Single-column `FacingClass` body facing read at `slot`.
+    #[inline]
+    pub(crate) fn body_facing_at(&self, slot: EntitySlot) -> FacingClass {
+        self.read_col_at(slot, HotComponents::body_facing)
+    }
+
+    /// Single-column body facing current 16-bit direction read at `slot`.
+    #[inline]
+    pub(crate) fn body_facing_current_at(&self, slot: EntitySlot, frame: u32) -> u16 {
+        self.body_facing_at(slot).current(frame)
+    }
+
+    /// Single-column `TarCom` read at `slot`.
+    #[inline]
+    pub(crate) fn attack_target_at(&self, slot: EntitySlot) -> TarCom {
+        self.read_col_at(slot, HotComponents::attack_target)
+    }
+
     /// Snapshot of `stable_id`'s hot per-frame SoA components.
     #[inline]
     pub fn hot_of(&self, stable_id: u64) -> Option<HotRow> {
@@ -2206,6 +2265,56 @@ impl EntityStore {
     #[inline]
     pub fn stage(&self, stable_id: u64) -> Option<StageClass> {
         self.read_col_of(stable_id, HotComponents::stage)
+    }
+
+    /// `stable_id`'s weapon rearm countdown.
+    #[inline]
+    pub fn rearm_timer(&self, stable_id: u64) -> Option<RearmTimer> {
+        self.read_col_of(stable_id, HotComponents::rearm_timer)
+    }
+
+    /// `stable_id`'s primary body facing controller.
+    #[inline]
+    pub fn body_facing(&self, stable_id: u64) -> Option<FacingClass> {
+        self.read_col_of(stable_id, HotComponents::body_facing)
+    }
+
+    /// `stable_id`'s body heading at `frame` (16-bit DirStruct).
+    #[inline]
+    pub fn body_facing_current(&self, stable_id: u64, frame: u32) -> Option<u16> {
+        Some(self.body_facing(stable_id)?.current(frame))
+    }
+
+    /// `stable_id`'s body heading at `frame` using Ares's current formula.
+    #[inline]
+    pub fn body_facing_current_ares(&self, stable_id: u64, frame: u32) -> Option<u16> {
+        Some(self.body_facing(stable_id)?.current_ares(frame))
+    }
+
+    /// `stable_id`'s body heading high byte at `frame`.
+    #[inline]
+    pub fn body_facing_byte(&self, stable_id: u64, frame: u32) -> Option<u8> {
+        Some((self.body_facing(stable_id)?.current(frame) >> 8) as u8)
+    }
+
+    /// `stable_id`'s rounded 8-bit direction byte at `frame`.
+    #[inline]
+    pub(crate) fn body_facing_dir(&self, stable_id: u64, frame: u32) -> Option<u8> {
+        Some(crate::util::direction_tables::round_facing16_to_8(
+            self.body_facing(stable_id)?.current(frame),
+        ))
+    }
+
+    /// `stable_id`'s attack target (`TarCom`).
+    #[inline]
+    pub fn attack_target(&self, stable_id: u64) -> Option<TarCom> {
+        self.read_col_of(stable_id, HotComponents::attack_target)
+    }
+
+    /// `stable_id`'s held attack target kind, if present and non-null.
+    #[inline]
+    pub fn attack_target_of(&self, stable_id: u64) -> Option<TargetKind> {
+        self.attack_target(stable_id)?.target()
     }
 
     /// `stable_id`'s native `StageClass` value (`+0xF8`).
@@ -2611,8 +2720,10 @@ impl EntityStore {
             if write.facing_changed() {
                 self.note_hand_out_without_expiry(stable_id, idx);
                 self.wake_slot_preserving_steady(idx);
-                if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
-                    entity.body_facing = write.hull();
+                *self.cols.hot.body_facing_mut(idx) = write.hull();
+                if write.barrel().is_some()
+                    && let Some(entity) = self.cols.entities[idx].as_deref_mut()
+                {
                     entity.barrel_facing = write.barrel();
                 }
             }
@@ -2626,9 +2737,9 @@ impl EntityStore {
             return;
         }
         if write.facing_changed()
-            && let Some(entity) = self.get_mut(stable_id)
+            && let Some((entity, body_facing)) = self.get_mut_with_body_facing(stable_id)
         {
-            entity.body_facing = write.hull();
+            *body_facing = write.hull();
             entity.barrel_facing = write.barrel();
         }
         if write.latch_changed()
@@ -2677,7 +2788,7 @@ impl EntityStore {
             }
             if let Some(facing) = snap_facing {
                 crate::sim::animation::snap_completion_facing(
-                    &mut entity.body_facing,
+                    self.cols.hot.body_facing_mut(idx),
                     facing,
                     binary_frame,
                 );
@@ -2697,6 +2808,112 @@ impl EntityStore {
                     .restart(0, binary_frame as i32, rate);
             }
         }
+    }
+
+    #[inline]
+    pub(super) fn rearm_timer_mut(&mut self, stable_id: u64) -> Option<&mut RearmTimer> {
+        let slot = self.slot(stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.rearm_timer_mut(slot))
+    }
+
+    /// Borrow both the entity and its `RearmTimer` column disjointly.
+    #[inline]
+    pub(super) fn get_mut_with_rearm_timer(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut RearmTimer)> {
+        let slot = self.slot(stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = self.cols.entities[slot].as_deref_mut()?;
+        Some((entity, self.cols.hot.rearm_timer_mut(slot)))
+    }
+
+    #[inline]
+    pub(super) fn body_facing_mut(&mut self, stable_id: u64) -> Option<&mut FacingClass> {
+        let slot = self.slot(stable_id)? as usize;
+        self.note_hand_out_without_expiry(stable_id, slot);
+        self.wake_slot(slot);
+        Some(self.cols.hot.body_facing_mut(slot))
+    }
+
+    /// Direct-slot `FacingClass` mutator avoiding id-index hashing when `slot`
+    /// still matches its live generation.
+    #[inline]
+    pub(super) fn body_facing_mut_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+    ) -> Option<&mut FacingClass> {
+        if self.slot_matches(slot) {
+            let idx = slot.index();
+            debug_assert_eq!(self.cols.ids[idx], stable_id);
+            self.note_hand_out_without_expiry(stable_id, idx);
+            self.cols.sleep[idx].wake_quiet_only(self.pass);
+            return Some(self.cols.hot.body_facing_mut(idx));
+        }
+        self.body_facing_mut(stable_id)
+    }
+
+    /// Borrow both the entity and its `FacingClass` column disjointly.
+    #[inline]
+    pub(super) fn get_mut_with_body_facing(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut FacingClass)> {
+        let slot = self.slot(stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = self.cols.entities[slot].as_deref_mut()?;
+        Some((entity, self.cols.hot.body_facing_mut(slot)))
+    }
+
+    /// Borrow both the entity and its `TarCom` column disjointly, noting the
+    /// hand-out in `ExpiryListeners` so pointer-expiry refreshes see new names.
+    #[inline]
+    pub(super) fn get_mut_with_attack_target(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut TarCom)> {
+        let slot = self.slot(stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = self.cols.entities[slot].as_deref_mut()?;
+        Some((entity, self.cols.hot.attack_target_mut(slot)))
+    }
+
+    /// Borrow the entity, `TarCom`, and `PassiveScan` disjointly for target
+    /// assignment admission.
+    #[inline]
+    pub(super) fn get_mut_with_target_and_passive_scan(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut TarCom, &mut PassiveScan)> {
+        let slot = self.slot(stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = self.cols.entities[slot].as_deref_mut()?;
+        let (target, scan) = self.cols.hot.attack_target_and_passive_scan_mut(slot);
+        Some((entity, target, scan))
+    }
+
+    /// Configure an entity's body ROT directly in the dense column, preserving
+    /// infantry's fixed turn rate.
+    #[inline]
+    pub(crate) fn configure_body_facing_rot(&mut self, stable_id: u64, type_rot: i32) {
+        let Some(slot) = self.slot(stable_id) else {
+            return;
+        };
+        let idx = slot as usize;
+        let rot = if self.cols.categories[idx] == EntityCategory::Infantry {
+            127
+        } else {
+            type_rot
+        };
+        self.note_hand_out_without_expiry(stable_id, idx);
+        self.wake_slot(idx);
+        self.cols.hot.body_facing_mut(idx).set_rot(rot);
     }
 
     #[inline]
@@ -3043,6 +3260,32 @@ impl EntityStore {
         self.produce_cash_mut(stable_id)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn rearm_timer_mut_for_test(&mut self, stable_id: u64) -> Option<&mut RearmTimer> {
+        self.rearm_timer_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn body_facing_mut_for_test(&mut self, stable_id: u64) -> Option<&mut FacingClass> {
+        self.body_facing_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn attack_target_mut_for_test(&mut self, stable_id: u64) -> Option<&mut TarCom> {
+        let slot = self.slot(stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        if let Some(entity) = self.cols.entities[slot].as_deref_mut() {
+            let _ = entity.note_names();
+        }
+        Some(self.cols.hot.attack_target_mut(slot))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_with_hot_for_test(&mut self, entity: GameEntity, hot: HotRow) -> u64 {
+        self.insert_with_hot(entity, hot)
+    }
+
     /// One more than the highest slot: [`Self::live_slot`] reads any below it.
     pub fn slot_count(&self) -> usize {
         self.cols.entities.len()
@@ -3117,6 +3360,26 @@ impl EntityStore {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         f: impl FnOnce(&mut GameEntity) -> R,
     ) -> Option<R> {
+        self.with_steady_preserving_mut_and_facing_at_slot(
+            slot,
+            stable_id,
+            preserve_steady,
+            terrain,
+            |entity, _| f(entity),
+        )
+    }
+
+    /// Direct-slot steady-preserving mutation handing out both the entity and
+    /// its dense `body_facing` column disjointly.
+    #[inline]
+    pub(crate) fn with_steady_preserving_mut_and_facing_at_slot<R>(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        preserve_steady: bool,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        f: impl FnOnce(&mut GameEntity, &mut FacingClass) -> R,
+    ) -> Option<R> {
         let idx = if self.slot_matches(slot) {
             debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
             slot.index()
@@ -3143,7 +3406,7 @@ impl EntityStore {
         });
         #[cfg(debug_assertions)]
         let was_unread = entity.names_unread();
-        let out = f(entity);
+        let out = f(entity, self.cols.hot.body_facing_mut(idx));
         #[cfg(debug_assertions)]
         debug_assert_eq!(
             entity.names_unread(),

@@ -113,7 +113,7 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         sim.team_coordinate_move(team, &rules, None, &mut FrameEffects::default());
         let actor = sim.entities().get(source).unwrap();
         if automatic {
-            assert_eq!(actor.attack_target.target(), None);
+            assert_eq!(sim.entities().attack_target_of(source), None);
             assert!(!actor.tesla_charger_for_test().is_active());
             assert_eq!(
                 actor.mission.effective(),
@@ -121,7 +121,10 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
             );
             assert!(actor.navigation.nav_com().is_some());
         } else {
-            assert_eq!(actor.attack_target.target(), Some(TargetKind::Entity(coil)));
+            assert_eq!(
+                sim.entities().attack_target_of(source),
+                Some(TargetKind::Entity(coil))
+            );
             assert!(actor.navigation.nav_com().is_none());
         }
     }
@@ -696,7 +699,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
             );
             for &member in &members {
                 assert_eq!(
-                    sim.entities().get(member).unwrap().attack_target.target(),
+                    sim.entities().attack_target_of(member),
                     Some(crate::sim::combat::TargetKind::Entity(buildings[0])),
                     "{input}: existing CoordinateAttack consumer"
                 );
@@ -846,7 +849,7 @@ fn the_team_attacks_the_building_its_first_member_finds() {
         // passable cell nearest the plant as its destination
         // (`0x004D68E7..0x004D6A58`).
         assert_eq!(
-            first.attack_target.target(),
+            sim.entities().attack_target_of(members[0]),
             None,
             "mode {mode}: the unarmed first member drops its target"
         );

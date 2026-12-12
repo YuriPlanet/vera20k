@@ -302,7 +302,12 @@ fn a_ruled_start_facing_survives_the_construction_mission() {
             "{extra_general:?}: the ready step queued Guard"
         );
         assert_eq!(
-            entity.body_facing_dir(sim.session.binary_frame()),
+            crate::util::direction_tables::round_facing16_to_8(
+                sim.substrate
+                    .entities
+                    .body_facing_current(id, sim.session.binary_frame())
+                    .unwrap()
+            ),
             expected,
             "{extra_general:?}: the direction after the buildup"
         );

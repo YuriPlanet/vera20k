@@ -337,12 +337,13 @@ pub(crate) fn calculate_threat_score(
     frame: i32,
 ) -> Option<MaskedX87Value> {
     let scorer = entities.get(scorer_id)?;
-    let candidate = entities.get(candidate_id)?;
+    let (candidate_slot, candidate) = entities.get_in_hot_slot(candidate_id)?;
     let pair = ThreatPair {
         frame,
         scorer,
         scorer_type: interner.object_type(scorer.type_ref(), rules)?,
         candidate,
+        candidate_slot: Some(candidate_slot),
         candidate_type: interner.object_type(candidate.type_ref(), rules)?,
         candidate_allies_scorer: is_ally_by_object(
             alliances,
@@ -391,6 +392,7 @@ struct ThreatPair<'e, 'r> {
     scorer: &'e GameEntity,
     scorer_type: &'r ObjectType,
     candidate: &'e GameEntity,
+    candidate_slot: Option<crate::sim::entity_store::EntitySlot>,
     candidate_type: &'r ObjectType,
     candidate_allies_scorer: bool,
 }
@@ -414,6 +416,7 @@ fn threat_score(
         scorer,
         scorer_type,
         candidate,
+        candidate_slot,
         candidate_type,
         candidate_allies_scorer,
     } = pair;
@@ -460,9 +463,11 @@ fn threat_score(
                 .multiplier(),
         );
         let mut term = ScoreX87::mul(coeff_b, verses);
-        if candidate
-            .attack_target
-            .target()
+        let candidate_target = candidate_slot.map_or_else(
+            || entities.attack_target_of(candidate.stable_id()),
+            |slot| entities.attack_target_at(slot).target(),
+        );
+        if candidate_target
             .is_some_and(|target| target == super::TargetKind::Entity(scorer.stable_id()))
         {
             term = ScoreX87::neg(term);
@@ -1964,7 +1969,7 @@ pub(crate) fn greatest_threat(
         if candidate_id == attacker.stable_id {
             continue;
         }
-        let Some(candidate) = entities.get(candidate_id) else {
+        let Some((candidate_slot, candidate)) = entities.get_in_hot_slot(candidate_id) else {
             continue;
         };
         //6F91FB..6F9267: tracker membership does not bypass live layer/gates.
@@ -1975,7 +1980,9 @@ pub(crate) fn greatest_threat(
         {
             continue;
         }
-        let Some(score) = evaluate_candidate(&ctx, &mut state, air_walk, candidate) else {
+        let Some(score) =
+            evaluate_candidate(&ctx, &mut state, air_walk, candidate, Some(candidate_slot))
+        else {
             continue;
         };
         //6F92B9..6F9363 append every accepted score before the best keep.
@@ -2047,10 +2054,12 @@ pub(crate) fn greatest_threat(
         }
         if let Some((slot_hint, candidate_id)) =
             scan_cell_for_target(&ctx, state, coord, scanner_zone, interior_cells)
-            && let Some((_, candidate)) = entities.get_with_slot_hint(slot_hint, candidate_id)
+            && let Some((candidate_slot, candidate)) =
+                entities.get_with_slot_hint(slot_hint, candidate_id)
             // `0x006F9459..0x006F9497`, after `Scan_Cell_For_Target`.
-            && let Some(score) = evaluate_candidate(&ctx, state, walk, candidate)
-                .filter(|_| ctx.house_gates_admit(state, candidate))
+            && let Some(score) =
+                evaluate_candidate(&ctx, state, walk, candidate, Some(candidate_slot))
+                    .filter(|_| ctx.house_gates_admit(state, candidate))
         {
             //6F94A7/6F9654/6F9839/6F99ED: ring append points. Flat
             //6F9B6E..6F9DA1 deliberately has no corresponding collection.
@@ -2090,9 +2099,11 @@ pub(crate) fn greatest_threat(
         }
         if let Some((slot_hint, candidate_id)) =
             scan_occupied_cell_for_target(&ctx, state, rx, ry, (rx, ry), occ, scanner_zone)
-            && let Some((_, candidate)) = entities.get_with_slot_hint(slot_hint, candidate_id)
-            && let Some(score) = evaluate_candidate(&ctx, state, walk, candidate)
-                .filter(|_| ctx.house_gates_admit(state, candidate))
+            && let Some((candidate_slot, candidate)) =
+                entities.get_with_slot_hint(slot_hint, candidate_id)
+            && let Some(score) =
+                evaluate_candidate(&ctx, state, walk, candidate, Some(candidate_slot))
+                    .filter(|_| ctx.house_gates_admit(state, candidate))
         {
             if let Some(entries) = collected {
                 entries.push(DistributedFireCandidate {
@@ -2705,7 +2716,8 @@ fn phobos_target_matches(
         PhobosTargetType::Factories => non_neutral && building && object.has_factory(),
         PhobosTargetType::BaseDefenses => non_neutral && building && object.is_base_defense,
         PhobosTargetType::HouseThreats => {
-            if let Some(super::TargetKind::Entity(id)) = candidate.attack_target.target()
+            if let Some(super::TargetKind::Entity(id)) =
+                ctx.entities.attack_target_of(candidate.stable_id())
                 && ctx
                     .entities
                     .get(id)
@@ -3161,7 +3173,7 @@ fn global_list_scan(
             {
                 continue;
             }
-            if let Some(score) = evaluate_candidate(ctx, state, walk, candidate) {
+            if let Some(score) = evaluate_candidate(ctx, state, walk, candidate, None) {
                 keep(candidate, score);
             }
         }
@@ -3193,7 +3205,7 @@ fn global_list_scan(
         // The walk's gates are done: the scores take the state back.
         drop(admitted);
         for candidate in short.into_iter().flatten() {
-            if let Some(score) = evaluate_candidate(ctx, state, walk, candidate) {
+            if let Some(score) = evaluate_candidate(ctx, state, walk, candidate, None) {
                 keep(candidate, score);
             }
         }
@@ -3258,7 +3270,7 @@ fn flat_scores(
             crate::sim::parallel::map_with(candidates, state.clone(), |state, candidate| {
                 let draws = state.scenario_draws;
                 let (score, stamped) =
-                    dummy.detached_stamps(|| evaluate_candidate(ctx, state, walk, candidate));
+                    dummy.detached_stamps(|| evaluate_candidate(ctx, state, walk, candidate, None));
                 let drew = state.scenario_draws != draws;
                 (
                     score,
@@ -3281,8 +3293,8 @@ fn flat_scores(
                     if !drew {
                         return Some(score);
                     }
-                    let (score, stamped) =
-                        dummy.detached_stamps(|| evaluate_candidate(ctx, state, walk, candidate));
+                    let (score, stamped) = dummy
+                        .detached_stamps(|| evaluate_candidate(ctx, state, walk, candidate, None));
                     (!stamped).then_some(score)
                 })
                 .collect();
@@ -3298,7 +3310,7 @@ fn flat_scores(
     }
     candidates
         .iter()
-        .map(|candidate| evaluate_candidate(ctx, state, walk, candidate))
+        .map(|candidate| evaluate_candidate(ctx, state, walk, candidate, None))
         .collect()
 }
 
@@ -3692,6 +3704,7 @@ fn evaluate_candidate(
     state: &mut ScanState,
     walk: WalkArgs,
     candidate: &GameEntity,
+    candidate_slot: Option<crate::sim::entity_store::EntitySlot>,
 ) -> Option<f64> {
     // G1/G2/G4 — select the weapon this attacker would use against this
     // candidate, then refuse the candidate when that weapon's Verses against
@@ -4191,9 +4204,11 @@ fn evaluate_candidate(
     // the passive-house and Insignificant gates are skipped (`0x006F8483`).
     let considered_enemy = ctx.rules.ares()
         && (candidate_obj.techno_combat().combat().civilian_enemy()
-            || (candidate
-                .attack_target
-                .target()
+            || (candidate_slot
+                .map_or_else(
+                    || ctx.entities.attack_target_of(candidate.stable_id()),
+                    |slot| ctx.entities.attack_target_at(slot).target(),
+                )
                 .is_some_and(|target| match target {
                     super::TargetKind::Entity(id) => ctx
                         .entities
@@ -4439,6 +4454,7 @@ fn evaluate_candidate(
         scorer: ctx.scanner,
         scorer_type: ctx.attacker_obj,
         candidate,
+        candidate_slot,
         candidate_type: candidate_obj,
         candidate_allies_scorer: ctx.allies_scanner(state, candidate.owner()),
     };

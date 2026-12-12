@@ -77,7 +77,11 @@ fn a_hunter_without_a_target_idles_unless_a_campaign_computer_owns_it() {
         .unwrap();
 
         let entity = sim.substrate.entities.get(hunter).unwrap();
-        assert_eq!(entity.attack_target.target(), None, "no enemy to hunt");
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(hunter),
+            None,
+            "no enemy to hunt"
+        );
         assert_eq!(entity.mission.current().known(), Some(MissionType::Hunt));
         assert_eq!(
             !entity
@@ -161,7 +165,7 @@ fn campaign_hunt_marches_to_the_current_players_primary_or_alternate_base() {
         .unwrap();
 
         let actor = sim.entities().get(hunter).unwrap();
-        assert_eq!(actor.attack_target.target(), None);
+        assert_eq!(sim.entities().attack_target_of(hunter), None);
         assert_eq!(
             actor.navigation.nav_com(),
             destination.map(|(x, y)| NavTargetRef::cell(x, y))

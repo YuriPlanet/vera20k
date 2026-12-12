@@ -385,7 +385,7 @@ fn send_spy_planes_matches_native() {
         );
         assert_eq!(plane.mission.queued(), MissionId::NONE);
         assert_eq!(
-            plane.attack_target.target(),
+            sim.substrate.entities.attack_target_of(id),
             Some(TargetKind::Cell(TARGET.0, TARGET.1))
         );
         assert_eq!(plane.navigation.nav_com(), None);
@@ -398,7 +398,13 @@ fn send_spy_planes_matches_native() {
             (plane.position.sub_x(), plane.position.sub_y()),
             (SimFixed::from_num(128), SimFixed::from_num(128))
         );
-        assert_eq!(plane.body_facing_current(sim.session.binary_frame()), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(id, sim.session.binary_frame())
+                .unwrap(),
+            0
+        );
     }
     assert_eq!(authored_replayed, 1);
 }
@@ -561,7 +567,7 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
         MissionId::from_known(MissionType::SpyplaneApproach)
     );
     assert_eq!(
-        entity.attack_target.target(),
+        sim.substrate.entities.attack_target_of(plane),
         Some(TargetKind::Cell(TARGET.0, TARGET.1))
     );
     assert_eq!(entity.position.rx() + entity.position.ry(), 36);
@@ -699,7 +705,7 @@ fn retail_computer_sends_its_spy_plane_past_the_enemy_base() {
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(entity.owner(), russians);
     assert_eq!(
-        entity.attack_target.target(),
+        sim.substrate.entities.attack_target_of(plane),
         Some(TargetKind::Cell(TARGET.0 + 2, TARGET.1 + 2))
     );
 }

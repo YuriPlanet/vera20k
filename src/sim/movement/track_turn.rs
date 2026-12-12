@@ -198,7 +198,11 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return Ok(TrackProcessEntry::Return);
         }
-        let rotating = entity.body_facing.is_rotating(frame);
+        let rotating = self
+            .substrate
+            .entities
+            .body_facing(id)
+            .is_some_and(|facing| facing.is_rotating(frame));
         let was_latched = latched;
         let completed = sample(&mut latched, rotating);
         if latched != was_latched {

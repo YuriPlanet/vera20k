@@ -1526,7 +1526,7 @@ fn build_planning_draw_graph(
         let area_guard_idle = mission == Some(MissionType::AreaGuard)
             && (entity.category() == crate::map::entities::EntityCategory::Structure
                 || (entity.navigation.nav_com().is_none()
-                    && entity.attack_target.target().is_none()));
+                    && entities.attack_target_of(actor_id).is_none()));
         let current_leg = (mission != Some(MissionType::Guard) && !area_guard_idle)
             .then(|| {
                 crate::sim::movement::ground_pose::current_destination_coords(
@@ -3304,13 +3304,11 @@ fn planning_commit_starts(entities: &EntityStore, actor: u64) -> bool {
     };
     match entity.mission.effective().known() {
         Some(MissionType::Guard) => true,
-        Some(MissionType::Attack) => entity
-            .attack_target
-            .target()
+        Some(MissionType::Attack) => entities
+            .attack_target_of(actor)
             .is_some_and(|target| matches!(target, TargetKind::Cell(..))),
-        Some(MissionType::AreaGuard) => entity
-            .attack_target
-            .target()
+        Some(MissionType::AreaGuard) => entities
+            .attack_target_of(actor)
             .is_none_or(|target| matches!(target, TargetKind::Cell(..))),
         _ => false,
     }

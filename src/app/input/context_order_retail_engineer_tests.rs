@@ -278,9 +278,8 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
             && runtime
                 .simulation
                 .entities()
-                .get(tank)
+                .attack_target(tank)
                 .unwrap()
-                .attack_target
                 .target()
                 .is_none()
         {

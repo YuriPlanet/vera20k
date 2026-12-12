@@ -696,7 +696,6 @@ impl SuppliedFootFixture {
                 });
                 let target = |pointer: &Value| supplied_target(&pointers, &cells, pointer);
                 entity.set_archive_target(target(&before["archive"]));
-                entity.attack_target.set_for_test(target(&before["target"]));
                 // The oracle writes raw NavCom without Move_To. A supplied
                 // nonnull NavCom therefore does not arm Walk's moving byte.
                 entity
@@ -780,9 +779,6 @@ impl SuppliedFootFixture {
                         .mission_leaf
                         .set_infantry_doing_verified(signed(&before["doing"]))
                         .unwrap();
-                    if let Some(words) = before["primary_facing_words"].as_array() {
-                        entity.body_facing.snap(signed(&words[0]) as u16, 1);
-                    }
                     entity
                         .infantry
                         .as_mut()
@@ -802,7 +798,20 @@ impl SuppliedFootFixture {
             sim.substrate.entities.insert(entity);
             if id == actor {
                 let before = &row["before"];
+                let target = |pointer: &Value| supplied_target(&pointers, &cells, pointer);
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(inserted_id)
+                    .unwrap()
+                    .set_for_test(target(&before["target"]));
                 if infantry {
+                    if let Some(words) = before["primary_facing_words"].as_array() {
+                        sim.substrate
+                            .entities
+                            .body_facing_mut_for_test(inserted_id)
+                            .unwrap()
+                            .snap(signed(&words[0]) as u16, 1);
+                    }
                     let words = before["sequence_timer_words"].as_array();
                     let word = |index| words.and_then(|w| w.get(index)).map_or(0, signed);
                     sim.substrate.entities.install_native_stage_fixture(
@@ -1125,7 +1134,7 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         "{name}: archive"
     );
     assert_eq!(
-        actor.attack_target.target(),
+        fixture.sim.substrate.entities.attack_target_of(fixture.actor),
         fixture.target(&expected["target"]),
         "{name}: TarCom"
     );
@@ -1209,7 +1218,12 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         }
         if expected["primary_facing_words"].is_array() {
             assert_eq!(
-                actor.body_facing_current(1),
+                fixture
+                    .sim
+                    .substrate
+                    .entities
+                    .body_facing_current(fixture.actor, 1)
+                    .unwrap(),
                 signed(&expected["primary_facing_words"][0]) as u16,
                 "{name}: primary facing"
             );

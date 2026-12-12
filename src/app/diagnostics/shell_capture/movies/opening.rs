@@ -1072,7 +1072,7 @@ impl OpeningCapture {
             if !actor.is_active()
                 || actor.lifecycle.in_limbo()
                 || sim.interner().resolve(actor.owner()) != "Russians"
-                || actor.attack_target.target().is_some()
+                || sim.entities().attack_target_of(id).is_some()
             {
                 continue;
             }
@@ -1297,14 +1297,14 @@ impl OpeningCapture {
             } else { None },
             "encounter_entities": if matches!(self.target, OpeningTarget::SovietTick(_) | OpeningTarget::SovietNavy(_) | OpeningTarget::SovietGroups(_) | OpeningTarget::SovietFortresses(_)) {
                 let sim = &match_state.sim_runtime.runtime().context("encounter runtime")?.simulation;
-                Some(sim.entities().iter_sorted().map(|(_, entity)| json!({
+                Some(sim.entities().iter_sorted().map(|(id, entity)| json!({
                     "id": entity.stable_id(), "type": sim.interner().resolve(entity.type_ref()),
                     "owner": sim.interner().resolve(entity.owner()), "active": entity.is_active(),
                     "limbo": entity.lifecycle.in_limbo(),
                     "cell": [entity.position.rx(), entity.position.ry()],
                     "health": entity.health.current(), "mission": format!("{:?}", entity.mission),
                     "group": entity.object_group(),
-                    "target": format!("{:?}", entity.attack_target),
+                    "target": format!("{:?}", sim.entities().attack_target(id).unwrap_or_default()),
                     "spawn_manager": entity.spawn_manager(),
                 })).collect::<Vec<_>>())
             } else { None },

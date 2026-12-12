@@ -55,7 +55,6 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
 
     let mut dead = make_entity(1, "MTNK", 5, 5, 0);
     dead.seldom.selection.set_selected_for_test(true);
-    dead.attack_target.set_for_test(Some(TargetKind::Entity(2)));
     dead.navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
     dead.seldom.in_logic_vector.set_for_test(true);
@@ -63,12 +62,17 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
     dead.lifecycle.set_cell_marked_for_test(true);
     dead.seldom.radio_contacts.insert(2);
     store.insert(dead);
+    store
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(2)));
 
-    let mut observer = make_entity(2, "MTNK", 6, 5, 300);
-    observer
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(1)));
+    let observer = make_entity(2, "MTNK", 6, 5, 300);
     store.insert(observer);
+    store
+        .attack_target_mut_for_test(2)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(1)));
 
     let mut interner = test_interner();
     let result = run_combat_death_handoff(&mut store, &rules, &mut interner, &[1], &[]);
@@ -88,7 +92,7 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
         "UnInit owns deselection"
     );
     assert!(
-        dead.attack_target.target().is_some(),
+        store.attack_target_of(1).is_some(),
         "UnInit owns attack cleanup"
     );
     assert!(
@@ -111,7 +115,7 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
         "world lifecycle owns count release"
     );
     assert!(
-        store.get(2).unwrap().attack_target.target().is_some(),
+        store.attack_target_of(2).is_some(),
         "combat must not bulk-clear other objects' targets"
     );
 }
@@ -133,12 +137,13 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     ));
     passenger.seldom.selection.set_selected_for_test(true);
     passenger
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(3)));
-    passenger
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
     store.insert(passenger);
+    store
+        .attack_target_mut_for_test(2)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(3)));
     store.insert(make_entity(3, "MTNK", 6, 5, 300));
 
     let mut interner = test_interner();
@@ -155,7 +160,7 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     assert!(!passenger.death.is_dying());
     assert_eq!(passenger.passenger_role().inside_transport_id(), Some(1));
     assert!(passenger.seldom.selection.is_selected());
-    assert!(passenger.attack_target.target().is_some());
+    assert!(store.attack_target_of(2).is_some());
     assert!(passenger.navigation.nav_com().is_some());
 }
 

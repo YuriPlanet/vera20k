@@ -219,9 +219,8 @@ fn npatch_capture_drops_attackers_that_still_target_the_building_with(npatch: bo
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(tanya)
+        .attack_target_mut_for_test(tanya)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(building)));
     let americans = sim.interner.intern("Americans");
     sim.change_owner_with_rules(
@@ -232,13 +231,7 @@ fn npatch_capture_drops_attackers_that_still_target_the_building_with(npatch: bo
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        sim.substrate
-            .entities
-            .get(tanya)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_none(),
+        sim.substrate.entities.attack_target_of(tanya).is_none(),
         "the stale attacker target was cleared"
     );
 }

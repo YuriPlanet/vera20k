@@ -180,7 +180,7 @@ pub(crate) fn dispatch_foot_mission(
             mission,
             refinery_dock_miner,
             moving_or_queued: moving || entity.mission.queued() != MissionId::NONE,
-            has_attack_target: entity.attack_target.target().is_some(),
+            has_attack_target: sim.substrate.entities.attack_target_of(id).is_some(),
             // The destination slot alone, NOT the wider "is this object in
             // motion" test above: the idle-mode selector branches on exactly
             // that one field.
@@ -612,11 +612,7 @@ pub(crate) fn dispatch_foot_mission(
                     .tesla_charger
                     .clear();
             }
-            let has_attack_target = sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.attack_target.target().is_some());
+            let has_attack_target = sim.substrate.entities.attack_target_of(id).is_some();
             // MissionAttack4D4E6A calls Approach before its Scenario cadence
             // draw. The accepted destination is visible to this object's
             // subsequent Drive Process, and is retained while it fires.
@@ -817,7 +813,7 @@ pub(crate) fn dispatch_foot_mission(
                     let _ =
                         sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);
                     let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
-                    let actual_target = actor.attack_target.target();
+                    let actual_target = sim.substrate.entities.attack_target_of(id);
                     let error = crate::sim::combat::fire_error_world::FireSubject {
                         occupancy: &sim.substrate.occupancy,
                         entities: &sim.substrate.entities,
@@ -1587,7 +1583,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                     if observe_fire_visit {
                         return None;
                     }
-                    if entity.infantry_deploy_doing() || entity.attack_target.target().is_none() {
+                    if entity.infantry_deploy_doing() || entities.attack_target_of(id).is_none() {
                         return None;
                     }
                     let auto_deploy_skips = !object.deployer
@@ -1625,7 +1621,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                 }
                 _ => return None,
             }
-            let target_id = if let Some(target) = entity.attack_target.target() {
+            let target_id = if let Some(target) = entities.attack_target_of(id) {
                 if object.hover_attack
                     && crate::sim::movement::air_movement::current_fly_height(
                         entity,
@@ -1653,7 +1649,9 @@ pub(in crate::sim::world) fn steady_due_handler(
                 }
                 None
             };
-            let rearm = entity.seldom.rearm_timer.remaining(frame as i32);
+            let rearm = entities
+                .rearm_timer(id)
+                .map_or(0, |timer| timer.remaining(frame as i32));
             if rearm != 0 {
                 return Some(SteadyHandler::FixedDelay {
                     delay: rearm,
@@ -1678,7 +1676,7 @@ pub(in crate::sim::world) fn steady_due_handler(
             if module_mission_step_active {
                 return None;
             }
-            let target = entity.attack_target.target()?;
+            let target = entities.attack_target_of(id)?;
             let target_id = match target {
                 crate::sim::combat::TargetKind::Entity(tid) => {
                     if !entities.contains(tid) {
@@ -2110,7 +2108,7 @@ impl Simulation {
             return saved_base_return;
         }
         if entity.mission.effective().known() != Some(MissionType::Deliberate)
-            && entity.attack_target.target().is_none()
+            && self.substrate.entities.attack_target_of(id).is_none()
         {
             handle_navigation_list(
                 &self.substrate.entities,
@@ -2134,7 +2132,7 @@ impl Simulation {
             rules,
             entity.category(),
             entity.mission.current().known(),
-            entity.attack_target.target().is_some(),
+            self.substrate.entities.attack_target_of(id).is_some(),
             entity.navigation.nav_com().is_some(),
             entity.mission.effective().known(),
             infantry_idle_guard_pick(
@@ -2610,7 +2608,7 @@ pub(super) fn foot_hunt_scans_ahead(
         return false;
     };
     entity.mission.current().known() == Some(MissionType::Hunt)
-        && entity.attack_target.target().is_none()
+        && entities.attack_target_of(id).is_none()
         && !entity.infantry_deploy_doing()
         && foot_mission_handler_due(entities, id, session.binary_frame())
         && hunt_scans(entities, interner, id, rules)
@@ -2659,7 +2657,7 @@ fn hunt_infantry_arm(
         return;
     };
     let c4 = crate::sim::combat::veterancy::holds_c4(entity.veterancy.rank_kind(), object);
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = sim.substrate.entities.attack_target_of(id) else {
         return;
     };
     let building_target = match target {
@@ -2802,7 +2800,7 @@ fn c4_sabotage_building(
     if !crate::sim::combat::veterancy::holds_c4(entity.veterancy.rank_kind(), object) {
         return None;
     }
-    let crate::sim::combat::TargetKind::Entity(building) = entity.attack_target.target()? else {
+    let crate::sim::combat::TargetKind::Entity(building) = entities.attack_target_of(id)? else {
         return None;
     };
     let target = entities.get(building)?;
@@ -2916,7 +2914,7 @@ fn computer_capture_building(
     {
         return None;
     }
-    let crate::sim::combat::TargetKind::Entity(building) = entity.attack_target.target()? else {
+    let crate::sim::combat::TargetKind::Entity(building) = entities.attack_target_of(id)? else {
         return None;
     };
     let target = entities.get(building)?;
@@ -3124,7 +3122,7 @@ pub(super) fn foot_area_guard_scan_ahead(
 ) -> Option<[i32; 3]> {
     let entity = entities.get(id)?;
     if entity.mission.current().known() != Some(MissionType::AreaGuard)
-        || entity.attack_target.target().is_some()
+        || entities.attack_target_of(id).is_some()
         || entity.infantry_deploy_doing()
         || entity.is_harvester(miners.get(id))
         || !foot_mission_handler_due(entities, id, session.binary_frame())
@@ -3347,11 +3345,7 @@ pub(super) fn evaluate_foot_area_guard(
         let destination = post.into();
         let _ = sim.assign_destination_represented(id, Some(destination), rules, &mut ctx.effects);
     }
-    let needs_target = sim
-        .substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.attack_target.target().is_none());
+    let needs_target = sim.substrate.entities.attack_target_of(id).is_none();
     // `0x004D6ED1..0x004D6F32`: with a Target the body approaches it instead
     // of scanning; without a post it does neither (`0x004D6E66`).
     if !needs_target && archive.is_some() {
@@ -3632,12 +3626,7 @@ pub(super) fn evaluate_foot_guard_cadence(
     // FootGuard4D50DB: a held Target takes the HoverAttack arm (4D51E0);
     // none, the adjacency scan and idle action. Both precede the rearm-timer
     // early return.
-    if sim
-        .substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.attack_target.target().is_some())
-    {
+    if sim.substrate.entities.attack_target_of(id).is_some() {
         hover_attack_reanchor(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
@@ -3690,12 +3679,11 @@ pub(super) fn evaluate_foot_guard_cadence(
         rules,
     )
     .then_some(MissionType::Sabotage);
-    let rearm = sim.substrate.entities.get(id).map_or(0, |entity| {
-        entity
-            .seldom
-            .rearm_timer
-            .remaining(sim.session.binary_frame() as i32)
-    });
+    let rearm = sim
+        .substrate
+        .entities
+        .rearm_timer(id)
+        .map_or(0, |timer| timer.remaining(sim.session.binary_frame() as i32));
     if rearm != 0 {
         return MissionHandlerEvaluation {
             delay: rearm,
@@ -3756,7 +3744,7 @@ fn guard_queues_sabotage(
     }
     // A dying building is the null Target native's detach leaves.
     matches!(
-        entity.attack_target.target(),
+        entities.attack_target_of(id),
         Some(crate::sim::combat::TargetKind::Entity(target)) if entities
             .get(target)
             .is_some_and(|target| target.category() == EntityCategory::Structure
@@ -4094,7 +4082,7 @@ fn foot_dispatch_in_cadence_band(
     if !foot_type_takes_cadence_band(interner, rules, attacker, CLOSE_PRIMARY_RANGE_LEPTONS) {
         return false;
     };
-    let Some(target) = attacker.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return false;
     };
     //4D4F22..4D4F44 asks the target's virtual+48, including Terrain's
@@ -4210,11 +4198,7 @@ fn infantry_deployed_attack_reacquire(
         id,
         None,
     );
-    let target = sim
-        .substrate
-        .entities
-        .get(id)
-        .and_then(|actor| actor.attack_target.target());
+    let target = sim.substrate.entities.attack_target_of(id);
     if target.is_some_and(|target| {
         super::target_scan::can_fire_at(
             &sim.substrate.occupancy,
@@ -4293,10 +4277,7 @@ fn attack_target_is_stale(
     terrain_objects: &TerrainObjectStore,
     id: u64,
 ) -> bool {
-    let Some(attacker) = entities.get(id) else {
-        return false;
-    };
-    let Some(crate::sim::combat::TargetKind::Entity(target_id)) = attacker.attack_target.target()
+    let Some(crate::sim::combat::TargetKind::Entity(target_id)) = entities.attack_target_of(id)
     else {
         return false;
     };
@@ -4353,13 +4334,6 @@ mod guard_rearm_tests {
             let mut entity = GameEntity::test_default(1, "TEST", "Americans", 5, 5);
             entity.set_type_ref_for_test(sim.interner.intern("TEST"));
             entity.set_owner_for_test(sim.interner.intern("Americans"));
-            entity
-                .seldom
-                .rearm_timer
-                .set_for_test(crate::sim::timer::CdTimer::from_raw(
-                    field("rearm_start"),
-                    field("rearm_duration"),
-                ));
             entity.replace_distributed_fire_candidates(
                 (0..field("candidate_count"))
                     .map(|_| DistributedFireCandidate {
@@ -4369,6 +4343,14 @@ mod guard_rearm_tests {
                     .collect(),
             );
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .rearm_timer_mut_for_test(1)
+                .unwrap()
+                .set_for_test(crate::sim::timer::CdTimer::from_raw(
+                    field("rearm_start"),
+                    field("rearm_duration"),
+                ));
             sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
                 row["rng_before_hex"].as_str().unwrap(),
             );
@@ -4421,14 +4403,15 @@ mod guard_rearm_tests {
             // timer tail. Keep the fixture's null weapon, with valid identities.
             entity.set_type_ref_for_test(sim.interner.intern("TEST"));
             entity.set_owner_for_test(sim.interner.intern("Americans"));
-            entity
-                .seldom
-                .rearm_timer
+            sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .rearm_timer_mut_for_test(1)
+                .unwrap()
                 .set_for_test(crate::sim::timer::CdTimer::from_raw(
                     field("start"),
                     field("duration"),
                 ));
-            sim.substrate.entities.insert(entity);
             let before = sim.scenario_rng.logical_state();
 
             let evaluation = evaluate_foot_guard_cadence(
@@ -4469,10 +4452,12 @@ mod terrain_target_tests {
         let mut sim = Simulation::new();
         let mut actor = GameEntity::test_default(1, "TEST", "Americans", 5, 5);
         actor.set_type_ref_for_test(sim.interner.intern("TEST"));
-        actor
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(2)));
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
         let tree_type = sim.interner.intern("TREE01");
         sim.terrain_objects
             .objects_mut_for_test()

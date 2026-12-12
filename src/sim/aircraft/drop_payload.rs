@@ -324,10 +324,13 @@ fn drop_passenger(
     let Some(plane_entity) = substrate.entities.get(plane) else {
         return Err(DepartureFailure::Placement);
     };
+    let Some(plane_facing) = substrate.entities.body_facing_current(plane, frame) else {
+        return Err(DepartureFailure::Placement);
+    };
     // GetCoords (`0x00415C93`): the landing point keeps the plane's Z.
     let [x, y] = drop_world_xy(
         ground_pose::position_world_xy(&plane_entity.position),
-        plane_entity.body_facing_current(frame),
+        plane_facing,
         ammo,
     );
     let z = ground_pose::object_world_z_leptons(plane_entity, terrain);
@@ -748,9 +751,9 @@ fn restore_plane_passes(
     plane: u64,
 ) {
     let frame = binary_frame as i32;
-    if let Some(plane_entity) = entities.get_mut(plane) {
+    if let Some((plane_entity, rearm_timer)) = entities.get_mut_with_rearm_timer(plane) {
         plane_entity.mission_leaf.restore_paradrop_passes();
-        plane_entity.seldom.rearm_timer.start(frame, 0);
+        rearm_timer.start(frame, 0);
     }
 }
 
@@ -824,12 +827,16 @@ mod tests {
         );
         aircraft.set_owner_for_test(sim.interner.intern("Americans"));
         aircraft.set_type_ref_for_test(sim.interner.intern("PDPLANE"));
-        aircraft.body_facing.snap(0x8000, 0);
         aircraft.install_ammo_for_test(Some(TechnoAmmo::new(4)));
         let mut cargo = PassengerCargo::new(8, 0.0);
         cargo.board_forced_chain(&[(passenger_id, 1.0)]);
         aircraft.set_passenger_role_for_test(PassengerRole::transport(cargo));
         sim.substrate.entities.insert(aircraft);
+        sim.substrate
+            .entities
+            .body_facing_mut(aircraft_id)
+            .unwrap()
+            .snap(0x8000, 0);
 
         let mut passenger = GameEntity::new_at_frame_zero_for_test(
             passenger_id,
@@ -921,11 +928,10 @@ mod tests {
             for row in sweep["samples"].as_array().unwrap() {
                 let mut sim = Simulation::new();
                 insert_loaded_paradrop_pair(&mut sim, 1, 2);
-                let plane = sim.substrate.entities.get_mut(1).unwrap();
+                let (plane, body_facing) =
+                    sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
                 plane.position.put_world_xy([12928, 5248]);
-                plane
-                    .body_facing
-                    .snap(row["facing"].as_u64().unwrap() as u16, 0);
+                body_facing.snap(row["facing"].as_u64().unwrap() as u16, 0);
                 set_ammo(
                     &mut sim.substrate.entities,
                     1,
@@ -1016,9 +1022,8 @@ mod tests {
             insert_loaded_paradrop_pair(&mut sim, 1, 2);
             sim.substrate
                 .entities
-                .get_mut(1)
+                .body_facing_mut(1)
                 .unwrap()
-                .body_facing
                 .snap(0x7F, 0);
             // An even Ammo after the decrement turns right.
             set_ammo(&mut sim.substrate.entities, 1, 1);
@@ -1195,10 +1200,8 @@ mod tests {
             let rearm = sim
                 .substrate
                 .entities
-                .get(aircraft_id)
+                .rearm_timer(aircraft_id)
                 .unwrap()
-                .seldom
-                .rearm_timer
                 .timer();
 
             drop_payload(
@@ -1219,7 +1222,14 @@ mod tests {
                 plane.mission_leaf.as_aircraft().unwrap().paradrop_passes(),
                 2
             );
-            assert_eq!(plane.seldom.rearm_timer.timer(), rearm);
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .rearm_timer(aircraft_id)
+                    .unwrap()
+                    .timer(),
+                rearm
+            );
             let passenger = sim.substrate.entities.get(passenger_id).unwrap();
             assert_eq!(
                 passenger.passenger_role().inside_transport_id(),

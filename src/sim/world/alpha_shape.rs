@@ -733,7 +733,11 @@ pub fn alpha_shape_draws<'a>(
             // The frame picker (Ares.dll `0x100431A0`) reads PrimaryFacing
             // through Ares' own FacingClass::Current (`0x10009CC0`).
             draw.frame = rules.alpha_image(&shape.image).map_or(0, |image| {
-                image.facing_frame(techno.body_facing_current_ares(frame))
+                image.facing_frame(
+                    entities
+                        .body_facing_current_ares(shape.object, frame)
+                        .unwrap_or(0),
+                )
             });
         }
         Some(draw)

@@ -129,10 +129,9 @@ fn bomb_and_fire_snapshots_read_retained_owners_without_advancing_state() {
         .body_frame_counter_mut_for_test(planter)
         .unwrap()
         .set_for_test(u32::MAX);
-    let entity = sim.entity_mut_for_test(planter).unwrap();
-    entity
-        .seldom
-        .rearm_timer
+    sim.entities_mut_for_test()
+        .rearm_timer_mut_for_test(planter)
+        .unwrap()
         .set_for_test(CdTimer::from_raw(16, 50));
     let hash = sim.state_hash();
     let rng = sim.rng_state();

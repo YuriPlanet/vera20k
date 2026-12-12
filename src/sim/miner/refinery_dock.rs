@@ -191,7 +191,9 @@ pub(crate) fn mission_unload(
     }
     // B 0x0073DF56: the hull must sit in the 8-bit East window
     // (raw 0x3F80..=0x407F); otherwise turn (unless the turret is mid-swing).
-    let raw = entity.body_facing_current(now);
+    let Some(raw) = sim.substrate.entities.body_facing_current(id, now) else {
+        return 1;
+    };
     let turret_latched = sim
         .substrate
         .entities
@@ -207,14 +209,16 @@ pub(crate) fn mission_unload(
             rules,
         );
         if raw != facing && !turret_latched {
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                crate::sim::movement::drive_do_turn(entity, facing, now);
+            if let Some(body_facing) = sim.substrate.entities.body_facing_mut(id) {
+                crate::sim::movement::drive_do_turn(body_facing, facing, now);
             }
             return 5;
         }
     } else if (((u32::from(raw) >> 7) + 1) & 0x1FE) != 0x80 {
-        if !turret_latched && let Some(entity) = sim.substrate.entities.get_mut(id) {
-            crate::sim::movement::drive_do_turn(entity, UNLOAD_FACING, now);
+        if !turret_latched
+            && let Some(body_facing) = sim.substrate.entities.body_facing_mut(id)
+        {
+            crate::sim::movement::drive_do_turn(body_facing, UNLOAD_FACING, now);
         }
         return 5;
     }

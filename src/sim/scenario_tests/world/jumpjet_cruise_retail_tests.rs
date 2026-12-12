@@ -205,9 +205,16 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
             MissionId::from_known(MissionType::Hunt),
             "frame {frame}"
         );
-        held_target |= entity.attack_target.target()
+        held_target |= sim.test_parts().substrate.entities.attack_target_of(kirov)
             == Some(crate::sim::combat::TargetKind::Entity(plant));
-        fired |= entity.seldom.rearm_timer.duration() > 0;
+        fired |= sim
+            .test_parts()
+            .substrate
+            .entities
+            .rearm_timer(kirov)
+            .unwrap()
+            .duration()
+            > 0;
         let at = center(sim, kirov);
         closest = closest.min(((at.x - goal.x) as f64).hypot((at.y - goal.y) as f64) as i32);
         damaged |= sim

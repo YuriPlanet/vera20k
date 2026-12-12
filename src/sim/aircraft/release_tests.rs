@@ -217,15 +217,17 @@ fn aircraft_pending_charge_is_hashed_and_init_does_not_clear_it() {
 fn failed_strike_fire_error_releases_nothing() {
     let input = serde_json::json!({"ammo":1,"pending":false,"latch_6d2":false});
     let (mut sim, rules) = fixture(&input);
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(1)
+        .unwrap();
     entity.mission.set_handler_state(4);
-    entity
-        .attack_target
-        .set_for_test(Some(TargetKind::Cell(10, 9)));
+    attack_target.set_for_test(Some(TargetKind::Cell(10, 9)));
     tick_aircraft_missions(&mut sim, &rules);
     let entity = sim.substrate.entities.get(1).unwrap();
     assert_eq!(entity.ammo().unwrap().current(), 1);
     assert!(!entity.ammo().unwrap().release_pending());
     assert_eq!(crate::sim::aircraft::attack_state(entity), Some(5));
-    assert!(entity.attack_target.target().is_some());
+    assert!(sim.substrate.entities.attack_target_of(1).is_some());
 }

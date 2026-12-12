@@ -79,7 +79,6 @@ fn mover(sim: &mut Simulation, kind: LocomotorKind) -> GameEntity {
     entity.set_owner_for_test(sim.intern("Americans"));
     entity.set_type_ref_for_test(sim.intern("MOVER"));
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
-    entity.body_facing.snap(0x0000, 0);
     entity.position.set_exact_z_leptons_for_test(Some(731));
     match kind {
         LocomotorKind::Drive => {
@@ -279,6 +278,11 @@ fn moving_ramp_snapshot_continues_residual_bridge_crossing_through_paid_points()
         set_track_budget(&mut entity, 7);
         seed_track(&mut entity, kind, 11, DriveCoord::cell(3, 2, 731));
         insert(&mut sim, entity);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(1)
+            .unwrap()
+            .snap(0x0000, 0);
         tick(&mut sim, &terrain, &grid, 0);
         sim.session.set_tick_for_test(1);
         sim.session.set_binary_frame_for_test(1);

@@ -121,7 +121,7 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
     assert!(e.navigation.nav_com().is_none());
     assert!(crate::sim::movement::motion_query::is_moving(&e) != Some(true));
     // 0x4D4149 Assign_Target(NULL).
-    assert!(e.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(e.stable_id()).is_none());
     // A Clear current cell answers 0 at 0x51DBAC.
     assert!(!e.infantry.as_ref().unwrap().cell_entry_blocked());
     // The failure tail never touches +64C; the oracle far row keeps 10.
@@ -351,17 +351,20 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
             sim.session.binary_frame(),
         )
         .unwrap();
-    let e = sim.substrate.entities.get_mut(victim).unwrap();
+    let (e, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(victim)
+        .unwrap();
     e.mission_leaf.set_infantry_doing_verified(-1).unwrap();
     // A Target for the hit, so TechnoClass::ReceiveDamage's own scatter tail
     // refuses (`0x00702C58`) and the source Scatter is the only one. That
     // Scatter reads it only in a non-Fraidycat gate (`0x0051D19A`) and in
     // Can_Enter_Cell against candidate occupants (`0x0051C3C2`); the
     // attacker is two cells away.
-    e.attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(attacker)));
+    attack_target.set_for_test(Some(crate::sim::combat::TargetKind::Entity(attacker)));
     let before = position_world_coord(&e.position);
-    let facing = e.body_facing;
+    let facing = sim.substrate.entities.body_facing(victim).unwrap();
     let attacker_house = sim.substrate.entities.get(attacker).unwrap().owner();
     let warhead = sim.interner.intern("SA");
     let event = EntityDamageEvent::area(victim, 10, 0, attacker, Some(attacker_house), warhead);
@@ -376,7 +379,11 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
     );
     let e = sim.substrate.entities.get(victim).unwrap();
     assert_eq!(e.health.current(), 65);
-    assert_eq!(e.body_facing, facing, "Scatter setter does not snap facing");
+    assert_eq!(
+        sim.substrate.entities.body_facing(victim).unwrap(),
+        facing,
+        "Scatter setter does not snap facing"
+    );
     assert_eq!(
         position_world_coord(&e.position),
         before,
@@ -399,9 +406,13 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
     // Isolate the damage-created destination's ordinary Walk continuation.
     // The independently native-compared5200B0 panic tail can issue another
     // NULL Scatter immediately on arrival while this Fraidycat's fear>50.
-    let e = sim.substrate.entities.get_mut(victim).unwrap();
+    let (e, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(victim)
+        .unwrap();
     e.infantry.as_mut().unwrap().set_fear_level_for_test(0);
-    e.attack_target.set_for_test(None);
+    attack_target.set_for_test(None);
     // The same production tick host that handles normal orders must consume
     // the damage-created request. The native corpus proves the first FindPath
     // boundary; this regression continues through our real search/head/step.

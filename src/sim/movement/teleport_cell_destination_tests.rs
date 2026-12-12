@@ -320,9 +320,8 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             assert_ne!(before["actor"]["target"], "0x0");
             sim.substrate
                 .entities
-                .get_mut(id)
+                .attack_target_mut_for_test(id)
                 .unwrap()
-                .attack_target
                 .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
         }
         assert_eq!((cell.0, cell.1), pair(&row["transport_input"]["mapcoords"]));

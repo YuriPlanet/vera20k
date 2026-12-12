@@ -296,7 +296,11 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             70 => (11, 11),
             _ => unreachable!(),
         };
-        let entity = sim.substrate.entities.get_mut(UNIT).unwrap();
+        let (entity, body_facing) = sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(UNIT)
+            .unwrap();
         entity.position.put_location(DriveCoord {
             x: x * 256 + 128,
             y: y * 256 + 128,
@@ -310,7 +314,7 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             70 => 0xE000,
             _ => unreachable!(),
         };
-        entity.body_facing = FacingClass::new(current, 5);
+        *body_facing = FacingClass::new(current, 5);
         let before_owner = owner_state(entity, true);
         let mut building = GameEntity::test_default_of_category(
             2,

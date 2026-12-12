@@ -314,7 +314,11 @@ impl Simulation {
                 digest(|h| {
                     let entities: Vec<_> = self.substrate.entities.values().collect();
                     let retained = cells_anchor_dummy(self.map.resolved_terrain.as_ref())
-                        || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
+                        || entities_target_dummy(
+                            self.map.resolved_terrain.as_ref(),
+                            &self.substrate.entities,
+                            &entities,
+                        );
                     hash_shared_cell_dummy(
                         &self.projectiles,
                         &*self.team_script_vm,
@@ -400,7 +404,11 @@ impl Simulation {
                 );
                 cells_or_entities_retain_dummy =
                     cells_anchor_dummy(self.map.resolved_terrain.as_ref())
-                        || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
+                        || entities_target_dummy(
+                            self.map.resolved_terrain.as_ref(),
+                            &self.substrate.entities,
+                            &entities,
+                        );
             },
             || {
                 #[cfg(feature = "unit-ai-split")]
@@ -653,7 +661,7 @@ pub(super) fn shared_cell_dummy_retained(
 ) -> bool {
     let entities: Vec<_> = entity_store.values().collect();
     cells_anchor_dummy(terrain)
-        || entities_target_dummy(terrain, &entities)
+        || entities_target_dummy(terrain, entity_store, &entities)
         || dummy_retained_beyond_cells_and_entities(
             projectiles,
             teams,
@@ -762,6 +770,7 @@ fn cells_anchor_dummy(resolved_terrain: Option<&ResolvedTerrainGrid>) -> bool {
 /// a cell the shared dummy stands for.
 fn entities_target_dummy(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
+    entity_store: &EntityStore,
     entities: &[&GameEntity],
 ) -> bool {
     resolved_terrain.is_some_and(|terrain| {
@@ -776,7 +785,7 @@ fn entities_target_dummy(
                 return true;
             }
             [
-                entity.attack_target.target(),
+                entity_store.attack_target_of(entity.stable_id()),
                 entity.seldom.suspended_attack_target.target(),
                 entity.archive_target(),
             ]

@@ -6,8 +6,7 @@
 //! Milestone 2+ source layouts once added here.
 
 use super::{
-    GameSnapshot, GameSnapshotHeader, SNAPSHOT_ENVELOPE_VERSION, SnapshotError, save_codec,
-    snapshot_layout,
+    GameSnapshot, GameSnapshotHeader, SnapshotError, save_codec, snapshot_layout,
 };
 
 /// Sentinel rules digest for a converted save: the loader uses the game's
@@ -59,8 +58,9 @@ pub fn migrate_named(mut bytes: Vec<u8>, _description: &str) -> Result<Vec<u8>, 
 #[cfg(all(test, tests_sim_snapshot))]
 mod tests {
     use super::*;
-    use crate::sim::snapshot::GameSnapshotPreamble;
-    use crate::sim::snapshot::SNAPSHOT_PRODUCT_MAGIC;
+    use crate::sim::snapshot::{
+        GameSnapshotPreamble, SNAPSHOT_ENVELOPE_VERSION, SNAPSHOT_PRODUCT_MAGIC,
+    };
     use crate::sim::world::Simulation;
 
     #[test]

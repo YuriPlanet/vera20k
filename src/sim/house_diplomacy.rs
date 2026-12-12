@@ -1263,7 +1263,7 @@ fn make_ally_with(
             if entity.owner() != owner || !entity.is_ai_alive() || entity.lifecycle.in_limbo() {
                 continue;
             }
-            let Some(TargetKind::Entity(target)) = entity.attack_target.target() else {
+            let Some(TargetKind::Entity(target)) = substrate.entities.attack_target_of(id) else {
                 continue;
             };
             if let Some(target_owner) = substrate.entities.get(target).map(|t| t.owner())
@@ -1334,7 +1334,7 @@ fn may_drop_targets(logic: &LogicVector, entities: &EntityStore, owner: Interned
             entity.owner() == owner
                 && entity.is_ai_alive()
                 && !entity.lifecycle.in_limbo()
-                && matches!(entity.attack_target.target(), Some(TargetKind::Entity(_)))
+                && matches!(entities.attack_target_of(id), Some(TargetKind::Entity(_)))
         })
     })
 }

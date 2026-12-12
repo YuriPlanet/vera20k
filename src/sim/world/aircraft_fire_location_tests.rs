@@ -365,6 +365,14 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         rules.object("TEST").unwrap(),
         0,
     ));
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(
+            (!input["null_target"].as_bool().unwrap_or(false))
+                .then(|| crate::sim::combat::TargetKind::Entity(2)),
+        );
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity
         .mission
@@ -379,10 +387,6 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
             dispatch_timer: MissionDispatchTimer::at_frame(100),
         });
     entity.mission_leaf = MissionLeafState::aircraft_raw_for_test(1, 1);
-    entity.attack_target.set_for_test(
-        (!input["null_target"].as_bool().unwrap_or(false))
-            .then(|| crate::sim::combat::TargetKind::Entity(2)),
-    );
     let mut ammo = TechnoAmmo::new(2);
     ammo.set_current_for_test(input["ammo"].as_i64().unwrap_or(2) as i32);
     if input["pending"].as_bool().unwrap_or(false) {

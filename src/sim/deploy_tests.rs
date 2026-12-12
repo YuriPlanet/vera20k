@@ -590,8 +590,10 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(11, 10)));
     }
     if before["target"].as_i64().unwrap_or(0) != 0 {
-        actor
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Cell(10, 10)));
     }
     sim.substrate.entities.install_native_stage_fixture(
@@ -771,7 +773,7 @@ pub(crate) fn assert_native_deploy_state(sim: &Simulation, id: u64, row: &serde_
             expected["archive"] != 0,
             "{name}: archive identity retained"
         );
-        let target = actor.attack_target.target();
+        let target = sim.substrate.entities.attack_target_of(id);
         assert_eq!(
             target,
             (expected["target"] != 0).then_some(TargetKind::Cell(10, 10)),

@@ -205,18 +205,22 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         )
         .unwrap();
     }
-    let source = sim.test_parts_mut().substrate.entities.get_mut(1).unwrap();
     if let Some(timer) = input["rearm"].as_array() {
-        source.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
-            timer[0].as_i64().unwrap() as i32,
-            timer[1].as_i64().unwrap() as i32,
-        ));
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .rearm_timer_mut_for_test(1)
+            .unwrap()
+            .set_for_test(CdTimer::from_raw(
+                timer[0].as_i64().unwrap() as i32,
+                timer[1].as_i64().unwrap() as i32,
+            ));
     }
     if let Some(timer) = input["timer"].as_array() {
-        let source_id = source.stable_id();
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .passive_scan_mut_for_test(source_id)
+            .passive_scan_mut_for_test(1)
             .unwrap()
             .set_passive_scan_timer_for_test(MissionTimer::armed(
                 timer[0].as_i64().unwrap() as u32,
@@ -236,7 +240,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
 fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     use crate::sim::combat::TargetKind;
     let source = sim.test_parts().substrate.entities.get(1).unwrap();
-    let name = match source.attack_target.target() {
+    let name = match sim.test_parts().substrate.entities.attack_target_of(1) {
         None => "null",
         Some(TargetKind::Entity(1)) => "source",
         Some(TargetKind::Entity(2)) => "target",
@@ -487,10 +491,13 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
                 after_hot.passive_scan().timer()
             );
             assert_eq!(
-                before.seldom.rearm_timer.timer(),
-                after.seldom.rearm_timer.timer()
+                before_hot.rearm_timer().timer(),
+                after_hot.rearm_timer().timer()
             );
-            assert_eq!(json!(before.attack_target), json!(after.attack_target));
+            assert_eq!(
+                json!(before_hot.attack_target()),
+                json!(after_hot.attack_target())
+            );
             assert_eq!(
                 before_hot.passive_scan().acquired(),
                 after_hot.passive_scan().acquired()
@@ -623,19 +630,17 @@ pub(super) fn retail_hills_collapsed_scene(
             .unwrap()
             .timer_mut_for_test()
             .clear();
-        let entity = runtime
-            .simulation
-            .test_parts_mut().substrate
-            .entities
-            .get_mut(source)
-            .unwrap();
         // Native composed deck-to-ground rearm boundary: ready weapons
         // reject earlier in T58; the busy deck source reaches Evaluate's G27.
         // The reverse direction rejects in InRange before G27.
-        entity.seldom.rearm_timer.set_for_test(CdTimer::started(
-            frame as i32,
-            10,
-        ));
+        runtime
+            .simulation
+            .test_parts_mut()
+            .substrate
+            .entities
+            .rearm_timer_mut_for_test(source)
+            .unwrap()
+            .set_for_test(CdTimer::started(frame as i32, 10));
         passive_acquire_step(
             &mut runtime.simulation,
             source,
@@ -648,12 +653,10 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(
             runtime
                 .simulation
-                .test_parts().substrate
+                .test_parts()
+                .substrate
                 .entities
-                .get(source)
-                .unwrap()
-                .attack_target
-                .target()
+                .attack_target_of(source)
                 .is_none()
         );
         assert!(
@@ -727,12 +730,10 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(
             runtime
                 .simulation
-                .test_parts().substrate
+                .test_parts()
+                .substrate
                 .entities
-                .get(source)
-                .unwrap()
-                .attack_target
-                .target()
+                .attack_target_of(source)
                 .is_none()
         );
         std::mem::swap(&mut runtime.simulation, &mut first);

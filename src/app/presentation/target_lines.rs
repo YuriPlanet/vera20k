@@ -376,7 +376,7 @@ pub(crate) fn action_line_endpoints(
     cells: Option<&NativeCellQuery<'_>>,
 ) -> Option<SelectedActionLine> {
     let project = |x, y, z| crate::util::lepton::absolute_leptons_to_screen(x, y, z).into();
-    if let Some(target) = entity.attack_target.target() {
+    if let Some(target) = sim.entities().attack_target_of(entity.stable_id()) {
         let [start, end] = attack_line_points(entity, sim, rules?)?;
         return Some(SelectedActionLine {
             start,
@@ -438,7 +438,7 @@ fn attack_line_points(
     sim: &Simulation,
     rules: &RuleSet,
 ) -> Option<[ScreenPoint; 2]> {
-    let attack = entity.attack_target.target()?;
+    let attack = sim.entities().attack_target_of(entity.stable_id())?;
     let start = crate::sim::combat::fire_coord::turret_pivot_coordinate(
         sim.entities(),
         sim.interner(),
@@ -733,11 +733,14 @@ mod tests {
             .set_current_house_for_test(Some(unit.owner()));
         unit.navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(25, 25)));
-        unit.attack_target.set_for_test(Some(TargetKind::Entity(2)));
         let mut target = GameEntity::test_default(2, "HTNK", "Soviet", 14, 10);
         target.set_owner_for_test(sim.intern("Soviet"));
         target.set_type_ref_for_test(sim.intern("HTNK"));
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
         sim.entities_mut_for_test().insert(target);
         sim
     }

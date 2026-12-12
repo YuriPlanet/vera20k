@@ -172,7 +172,7 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
                 Some(MissionType::Retreat)
             );
         } else {
-            assert!(aircraft.attack_target.target().is_none());
+            assert!(sim.substrate.entities.attack_target_of(plane).is_none());
             assert!(aircraft.navigation.nav_com().is_none());
             assert_eq!(
                 aircraft.mission.queued(),
@@ -223,13 +223,13 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
             aircraft.door_timer_fields(),
             (now as i32, door_ticks, door_ticks)
         );
-        assert_eq!(aircraft.attack_target.target(), Some(target));
+        assert_eq!(sim.substrate.entities.attack_target_of(plane), Some(target));
         assert_eq!(aircraft.navigation.nav_com(), Some(destination));
         assert_eq!(aircraft.mission.queued(), queued);
     }
     assert_eq!(dock(&mut sim, Some(civilian)), RadioResponse::Code5);
     let aircraft = sim.substrate.entities.get(plane).unwrap();
-    assert!(aircraft.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(plane).is_none());
     assert!(aircraft.navigation.nav_com().is_none());
     assert_eq!(
         aircraft.mission.queued(),
@@ -246,7 +246,7 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
         aircraft.door_phase(),
         crate::sim::door::DoorPhase::OpenStable
     );
-    assert!(aircraft.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(plane).is_none());
     assert!(aircraft.navigation.nav_com().is_none());
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),

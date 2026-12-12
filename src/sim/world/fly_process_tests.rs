@@ -89,7 +89,7 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
         let frame = sim.session.binary_frame();
         let before = sim.entities().get(plane).unwrap();
         let before_xyz = ground_pose::object_location(before, sim.map.resolved_terrain.as_ref());
-        let before_facing = before.body_facing.current(frame);
+        let before_facing = sim.entities().body_facing_current(plane, frame).unwrap();
         let before_fly = before.locomotor.as_ref().unwrap().fly_runtime().unwrap();
         let before_paid = crate::sim::movement::air_movement::current_fly_speed(
             type_speed,
@@ -309,6 +309,19 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let [x, y] = ints(&input["cell"], [60, 64]);
     assert_eq!(sim.substrate.allocate_stable_id(), AIRCRAFT);
     insert_entity(&mut sim, AIRCRAFT, EntityCategory::Aircraft);
+    let facing = int(input, "facing", 0x4000) as u16;
+    let rot = int(input, "rot", 3) as i32;
+    *sim.substrate
+        .entities
+        .body_facing_mut_for_test(AIRCRAFT)
+        .unwrap() = FacingClass::new(facing, rot);
+    if input["target"].is_array() {
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(AIRCRAFT)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(TARGET)));
+    }
     let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
     entity.lifecycle.set_object_alive_for_test(true);
     entity.lifecycle.set_in_limbo_for_test(false);
@@ -320,9 +333,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         .position
         .set_exact_z_leptons_for_test(Some(int(input, "z", 1500) as i32));
     entity.health.set_for_test(int(input, "health", 150) as i32);
-    let facing = int(input, "facing", 0x4000) as u16;
-    let rot = int(input, "rot", 3) as i32;
-    entity.body_facing = FacingClass::new(facing, rot);
     entity.barrel_facing = Some(FacingClass::new(facing, rot));
     entity.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(int(input, "mission", 2) as i32),
@@ -337,11 +347,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let mut ammo = TechnoAmmo::new(1);
     ammo.set_current_for_test(int(input, "ammo", 1) as i32);
     entity.install_ammo_for_test(Some(ammo));
-    if input["target"].is_array() {
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(TARGET)));
-    }
     entity
         .navigation
         .set_nav_com_for_test(match &input["nav_com"] {
@@ -608,13 +613,14 @@ fn frame_mismatch(
     idle_calls: u32,
 ) -> Option<String> {
     let entity = sim.substrate.entities.get(AIRCRAFT)?;
+    let body_facing = sim.substrate.entities.body_facing(AIRCRAFT)?;
     let fly = entity.locomotor.as_ref()?.fly_runtime()?;
     let xyz = ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
     let secondary = entity.barrel_facing.as_ref()?;
     let destination = fly.destination();
     let actual = serde_json::json!({
         "xyz": [xyz.x, xyz.y, xyz.z],
-        "primary": [entity.body_facing.current(frame), entity.body_facing.destination()],
+        "primary": [body_facing.current(frame), body_facing.destination()],
         "secondary": [secondary.current(frame), secondary.destination()],
         "flight_level": fly.target_height(),
         "destination": [destination.x, destination.y, destination.z],
@@ -813,8 +819,10 @@ fn fly_map_edge_gate_matches_native_rows() {
         }
         entity.set_in_playfield(flag(input, "in_playfield", true));
         if flag(input, "target", false) {
-            entity
-                .attack_target
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(AIRCRAFT)
+                .unwrap()
                 .set_for_test(Some(TargetKind::Entity(TARGET)));
             let mut target = GameEntity::new_at_frame_zero_for_test(
                 TARGET,
@@ -960,8 +968,10 @@ fn fly_death_stun_matches_native_rows() {
         let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
         entity.health.set_for_test(0);
         if let Some(n) = input["target"].as_u64() {
-            entity
-                .attack_target
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(AIRCRAFT)
+                .unwrap()
                 .set_for_test(Some(TargetKind::Entity(10 + n)));
         }
         clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
@@ -1029,11 +1039,7 @@ fn a_harrier_powered_off_while_moving_spins_until_power_returns() {
     };
     let facing = |sim: &Simulation| {
         let frame = sim.session.binary_frame();
-        sim.entities()
-            .get(plane)
-            .unwrap()
-            .body_facing
-            .current(frame)
+        sim.entities().body_facing_current(plane, frame).unwrap()
     };
     let step = |sim: &mut Simulation| {
         let grid = path_grid_snapshot(&sim.map.path_grid);

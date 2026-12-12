@@ -595,19 +595,22 @@ fn mission_construction(
             // body facing; the three hooks keep it through the missions.
             Some(
                 if structure_start_facing_applies(object, entity.category(), rules) {
-                    entity.body_facing_dir(now)
+                    sim.substrate
+                        .entities
+                        .body_facing_dir(id, now)
+                        .unwrap_or(crate::rules::object_type::ObjectType::BUILDING_FACING)
                 } else {
                     crate::rules::object_type::ObjectType::BUILDING_FACING
                 },
             )
         });
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        if let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
                 MissionId::from_known(MissionType::Guard),
             );
             if let Some(facing) = facing {
-                entity.body_facing.snap(u16::from(facing) << 8, now);
+                body_facing.snap(u16::from(facing) << 8, now);
             }
         }
         //465AF0 clears the shared type's loaded Buildup cache in native; VERA
@@ -1217,7 +1220,7 @@ pub fn mission_guard(
     // vt+0x2AC, `BuildingClass::Is_Armed 0x00458DB0`.
     if combat_weapon::is_armed(entity, obj, &substrate.entities, rules, interner) {
         let empty_garrison = obj.can_be_occupied && entity.passenger_role().occupants().is_empty();
-        let has_target = entity.attack_target.target().is_some();
+        let has_target = substrate.entities.attack_target_of(id).is_some();
         if let Some(entity) = substrate.entities.get_mut(id) {
             // `0x00449701`.
             entity.mission_leaf.set_building_ready_latch(1);
@@ -1540,8 +1543,8 @@ pub fn attack_prelude(
     id: u64,
     rules: &RuleSet,
 ) -> Option<(TargetKind, i32)> {
-    let entity = substrate.entities.get(id)?;
-    let Some(target) = entity.attack_target.target() else {
+    let _ = substrate.entities.get(id)?;
+    let Some(target) = substrate.entities.attack_target_of(id) else {
         let _ = crate::sim::mission::authority::leave_target_represented(
             &substrate.entities,
             &mut substrate.call_follow_ups,
@@ -2442,9 +2445,10 @@ fn prism_arm(
         master.building.prism_support_count.recruit();
     }
     // `vt+0xB0(out, 0, {0, 0, 0})` (`0x0044B4F6`): the master's weapon-0 FLH.
-    let Some(master) = substrate.entities.get(id) else {
+    let Some((slot, master)) = substrate.entities.get_in_hot_slot(id) else {
         return;
     };
+    let master_hot = substrate.entities.hot_at(slot);
     let to = fire_coord::fire_coordinate(
         &substrate.entities,
         &*interner,
@@ -2452,7 +2456,11 @@ fn prism_arm(
         resolved_terrain.as_ref(),
         session.binary_frame(),
         rules,
-        &fire_coord::FireSource::of_entity(master),
+        &fire_coord::FireSource::of_entity(
+            master,
+            master_hot.body_facing(),
+            master_hot.attack_target().target(),
+        ),
         obj,
         0,
         master.seldom.weapon_burst.index(),
@@ -2536,7 +2544,9 @@ fn prism_supporter(
         // the build state.
         let admitted = candidate.lifecycle.object_alive()
             && candidate.type_ref() == master.type_ref()
-            && candidate.seldom.rearm_timer.remaining(now) == 0
+            && entities
+                .rearm_timer(candidate_id)
+                .is_some_and(|timer| timer.remaining(now) == 0)
             && candidate.building.pending_building_fire.remaining_ticks() == 0
             && candidate.drain.draining_me().is_none()
             && candidate.mission.effective() != attack
@@ -2646,7 +2656,7 @@ fn stock_delayed_fire(
     let fire = entity.building.pending_building_fire.count_down()?;
     match fire {
         DelayedFire::Weapon(slot) => {
-            let target = entity.attack_target.target()?;
+            let target = entities.attack_target_of(id)?;
             let weapon = slot.index();
             let fires = fire_error_at(
                 occupancy,
@@ -2686,12 +2696,11 @@ fn stock_delayed_fire(
                 id,
                 to,
             );
-            let entity = entities.get_mut(id).expect("live support source");
+            let (entity, rearm_timer) = entities
+                .get_mut_with_rearm_timer(id)
+                .expect("live support source");
             entity.building.prism_support_count.reset();
-            entity
-                .seldom
-                .rearm_timer
-                .start(now, rules.general.prism_support.delay);
+            rearm_timer.start(now, rules.general.prism_support.delay);
             None
         }
     }
@@ -2760,13 +2769,18 @@ fn voxel_turret_snaps(
     ) else {
         return false;
     };
-    let delta = i32::from(entity.body_facing_current(now).wrapping_sub(direction) as i16);
+    let delta = i32::from(
+        entities
+            .body_facing_current(id, now)
+            .unwrap_or(0)
+            .wrapping_sub(direction) as i16,
+    );
     let rot_step = i32::from(((obj.turret_rot as u8 as u16) << 8) as i16).abs();
     if obj.turret_rot != 0 && delta.abs() > rot_step {
         return false;
     }
-    if let Some(entity) = entities.get_mut(id) {
-        entity.body_facing.snap(direction, now);
+    if let Some(body_facing) = entities.body_facing_mut(id) {
+        body_facing.snap(direction, now);
     }
     true
 }
@@ -2800,8 +2814,8 @@ fn aim_turret(
     ) else {
         return;
     };
-    if let Some(entity) = entities.get_mut(id) {
-        entity.body_facing.set(desired, now);
+    if let Some(body_facing) = entities.body_facing_mut(id) {
+        body_facing.set(desired, now);
     }
 }
 
@@ -2836,7 +2850,7 @@ pub fn range_drop(
     if entity.death.is_dying() || entity.health.current() == 0 {
         return;
     }
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return;
     };
     let weapon = select_weapon(
@@ -3004,12 +3018,7 @@ impl Simulation {
             overlay_registry,
             ..Default::default()
         };
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target().is_some())
-        {
+        if self.substrate.entities.attack_target_of(id).is_some() {
             let _ = mission_attack(self, id, rules, &mut ctx);
         }
         process_delayed_fire(self, id, rules, &mut ctx, &mut false);

@@ -411,7 +411,7 @@ fn retail_ai_engineer_hunt_acquires_enters_repairs_and_is_consumed() {
     panic!(
         "Engineer did not repair: mission={:?}, target={:?}, nav={:?}, position=({}, {})",
         actor.mission.current(),
-        actor.attack_target.target(),
+        sim.substrate.entities.attack_target_of(engineer),
         actor.navigation.nav_com(),
         actor.position.rx(),
         actor.position.ry()

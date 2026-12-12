@@ -314,22 +314,14 @@ fn make_ally_drops_the_targets_on_the_new_ally() {
     let aim = |sim: &mut Simulation, id, target| {
         sim.substrate
             .entities
-            .get_mut(id)
+            .attack_target_mut_for_test(id)
             .unwrap()
-            .attack_target
             .set_for_test(Some(TargetKind::Entity(target)));
     };
     aim(&mut sim, first, second);
     aim(&mut sim, second, player);
     paranoid(&mut sim, &rules);
-    let target = |id| {
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .attack_target
-            .target()
-    };
+    let target = |id| sim.substrate.entities.attack_target_of(id);
     assert_eq!(target(first), None);
     assert_eq!(
         target(second),

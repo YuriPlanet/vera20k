@@ -228,13 +228,7 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             expected_rng.next_range_u32_inclusive(0, 99);
         }
         respond(&mut sim, &rules);
-        let selected = sim
-            .substrate
-            .entities
-            .get(3)
-            .unwrap()
-            .attack_target
-            .target();
+        let selected = sim.substrate.entities.attack_target_of(3);
         assert_eq!(
             selected,
             recruits.then_some(TargetKind::Entity(2)),
@@ -374,13 +368,7 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
             sim.substrate.entities.get(victim).unwrap().health.current() < health,
             "{name}: real damage commit"
         );
-        let selected = sim
-            .substrate
-            .entities
-            .get(defender)
-            .unwrap()
-            .attack_target
-            .target();
+        let selected = sim.substrate.entities.attack_target_of(defender);
         assert_eq!(
             selected,
             row["output"]["reachable"]
@@ -438,13 +426,7 @@ fn defender_answers(ra2: bool, defender: &str) -> bool {
     sim.substrate.entities.insert(candidate);
     sim.scenario_rng = SimRng::new(0x708080);
     respond(&mut sim, &rules);
-    sim.substrate
-        .entities
-        .get(3)
-        .unwrap()
-        .attack_target
-        .target()
-        == Some(TargetKind::Entity(2))
+    sim.substrate.entities.attack_target_of(3) == Some(TargetKind::Entity(2))
 }
 
 /// game.exe's RespondToBaseAttack (`0x006D3400`) admits a candidate whose
@@ -517,7 +499,7 @@ fn commander_control_suppresses_native_base_defense_response() {
     );
     sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(
-        sim.entities().get(defender).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(defender),
         None,
         "Brutal VERA commander suppresses native RespondToBaseAttack target assignment"
     );
@@ -537,7 +519,7 @@ fn commander_control_suppresses_native_base_defense_response() {
     );
     sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(
-        sim.entities().get(defender).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(defender),
         Some(crate::sim::combat::TargetKind::Entity(attacker)),
         "Original AI keeps native RespondToBaseAttack target assignment"
     );

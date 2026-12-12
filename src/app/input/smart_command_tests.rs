@@ -68,7 +68,7 @@ fn add_entity(
         .object(name)
         .unwrap_or_else(|| panic!("missing type {name}"));
     let owner = sim.intern("Americans");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_with_hot_for_test(
         id,
         cell_x,
         cell_y,
@@ -81,12 +81,14 @@ fn add_entity(
         0,
         5,
         false,
+        0,
     );
     entity
         .seldom
         .type_facts
         .set_foundation_for_test(object.foundation.clone());
-    sim.entities_mut_for_test().insert(entity);
+    sim.entities_mut_for_test()
+        .insert_with_hot_for_test(entity, hot);
 }
 
 /// Load `count` soldiers into a reactor's cargo hold, mirroring the app-side

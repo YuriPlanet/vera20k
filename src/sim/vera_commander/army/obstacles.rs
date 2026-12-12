@@ -106,10 +106,7 @@ impl<'a> StructureAvoidance<'a> {
     /// `MOVE_DESTROYABLE` blocker). Reading a unit's own active target never
     /// leaks fog of war.
     pub(crate) fn unit_attacking_passive_structure(&self, unit_id: u64) -> bool {
-        let Some(unit) = self.entities.get(unit_id) else {
-            return false;
-        };
-        match unit.attack_target.target() {
+        match self.entities.attack_target_of(unit_id) {
             Some(TargetKind::Entity(target_id)) => self.is_live_passive_structure(target_id),
             Some(TargetKind::Cell(rx, ry)) => self.occupancy.get(rx, ry).is_some_and(|cell_occ| {
                 cell_occ

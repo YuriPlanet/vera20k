@@ -153,9 +153,9 @@ fn the_players_apocalypse_marks_its_target_for_fourteen_frames() {
     assert_eq!(lit(shot + 14), second, "the 14th render");
     assert!(at(shot + 15).is_empty(), "the timer ran out");
 
-    sim.entity_mut_for_test(apoc)
+    sim.entities_mut_for_test()
+        .attack_target_mut_for_test(apoc)
         .unwrap()
-        .attack_target
         .set_for_test(None);
     let presentation = PresentationFrame::of_test(&sim, rules);
     let record = presentation.object(apoc).unwrap();
@@ -186,8 +186,7 @@ fn neither_a_computer_apocalypse_nor_the_players_rhino_draws_a_laser() {
     for (kind, shooter) in [("APOC", "Russians"), ("HTNK", "Americans")] {
         let (mut sim, firer, target) = duel(rules, kind, shooter);
         first_shot(&mut sim, rules, shooter, firer, target);
-        let entity = sim.entities().get(firer).unwrap();
-        assert!(entity.attack_target.target().is_some());
+        assert!(sim.entities().attack_target_of(firer).is_some());
         let presentation = PresentationFrame::of_test(&sim, rules);
         let record = presentation.object(firer).unwrap();
         assert!(

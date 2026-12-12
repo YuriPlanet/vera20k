@@ -2005,6 +2005,7 @@ const WAKE_DRAW_FLAGS: u32 = 0x600;
 /// `TechnoTypeExt::Wake`, else `[General] Wake`.
 pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
     object: &'a crate::rules::object_type::ObjectType,
     rules: &'a RuleSet,
     rules_context: crate::sim::movement::SpeedRules<'_>,
@@ -2040,11 +2041,17 @@ pub(crate) fn wake_anchor_for<'a>(
         crate::rules::locomotor_type::LocomotorKind::Walk => {
             crate::sim::movement::motion_query::is_really_moving_now(
                 entity,
+                body_facing,
                 rules_context,
                 binary_frame,
             )
         }
-        _ => crate::sim::movement::motion_query::is_moving_now(entity, rules_context, binary_frame),
+        _ => crate::sim::movement::motion_query::is_moving_now(
+            entity,
+            body_facing,
+            rules_context,
+            binary_frame,
+        ),
     };
     if !moving {
         return None;

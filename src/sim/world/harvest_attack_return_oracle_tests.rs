@@ -251,9 +251,12 @@ impl Replay {
             json!([native["targeting_words"][0], native["targeting_words"][2]]),
             "{context}: passive timer"
         );
-        let target = e
-            .attack_target
-            .target()
+        let target = self
+            .scene
+            .sim
+            .substrate
+            .entities
+            .attack_target_of(e.stable_id())
             .map(|t| match t {
                 TargetKind::Entity(id) if id == self.first => "0x200c2000",
                 TargetKind::Entity(id) if id == self.second => "0x200c2800",

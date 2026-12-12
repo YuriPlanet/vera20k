@@ -64,7 +64,7 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
         if blocker.is_none()
             && actor.mission.current().known() == Some(MissionType::Attack)
             && actor.mission.suspended().known() == Some(MissionType::Move)
-            && let Some(TargetKind::Cell(x, y)) = actor.attack_target.target()
+            && let Some(TargetKind::Cell(x, y)) = sim.substrate.entities.attack_target_of(tank)
         {
             assert_eq!(x, 16);
             assert_eq!(actor.navigation.suspended_nav_com(), Some(goal));
@@ -99,7 +99,7 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
         actor.position,
         actor.mission.current(),
         actor.navigation.nav_com(),
-        actor.attack_target.target()
+        sim.substrate.entities.attack_target_of(tank)
     );
 }
 
@@ -168,15 +168,7 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
     );
     assert_eq!(removed.cell_target_detaches.len(), 1);
     assert_eq!(removed.cell_target_detaches[0].listener_id, tank);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .attack_target
-            .target(),
-        None
-    );
+    assert_eq!(sim.substrate.entities.attack_target_of(tank), None);
 
     sim.assign_target_represented(tank, target, rules, &mut effects)
         .unwrap();
@@ -194,13 +186,5 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
         &mut effects,
     );
     assert!(empty.cell_target_detaches.is_empty());
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .attack_target
-            .target(),
-        target
-    );
+    assert_eq!(sim.substrate.entities.attack_target_of(tank), target);
 }

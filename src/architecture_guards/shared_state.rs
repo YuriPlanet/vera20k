@@ -101,6 +101,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          here); its own debug check reads held Anims only",
     ),
     (
+        "sim/entity_store/views.rs",
+        2,
+        "defines `PresentationColumns::par_map`, whose closure is its caller's \
+         (pinned in app/presentation/frame.rs)",
+    ),
+    (
         "sim/house_threat.rs",
         1,
         "detached: each threat contribution runs inside `detached_stamps`, and the \

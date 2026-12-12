@@ -68,9 +68,6 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
             ai_counter: 0,
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
-        e.attack_target.set_for_test(
-            (input["target"] == true).then(|| crate::sim::combat::TargetKind::Cell(11, 10)),
-        );
         e.navigation
             .set_nav_com_for_test((input["nav"] != false).then(|| NavTargetRef::cell(11, 10)));
         e.lift.set_swap_active_for_test(input["swap"] == true);
@@ -85,6 +82,13 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
             ));
         }
         sim.substrate.entities.insert(e);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(
+                (input["target"] == true).then(|| crate::sim::combat::TargetKind::Cell(11, 10)),
+            );
         if aircraft {
             sim.assign_null_destination(1, &rules);
         } else {

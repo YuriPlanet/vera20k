@@ -11,13 +11,17 @@
 
 use std::num::NonZeroU32;
 
+use crate::map::entities::EntityCategory;
 use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
+use crate::sim::combat::TarCom;
 use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::combat::rof::RearmTimer;
 use crate::sim::combat::world_fire::LastFireFrame;
 use crate::sim::credit_income::ProduceCash;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::flashing::Flashing;
 use crate::sim::house_threat::SpatialThreat;
+use crate::sim::movement::FacingClass;
 use crate::sim::movement::foot_mark::OccupationEnable;
 use crate::sim::stage::StageClass;
 use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
@@ -88,12 +92,25 @@ pub struct HotRow {
     ion_blast_lift: i8,
     flashing: Flashing,
     stage: StageClass,
+    rearm_timer: RearmTimer,
+    body_facing: FacingClass,
+    attack_target: TarCom,
 }
 
 impl HotRow {
     /// Initial hot component row for a freshly constructed object at
-    /// `construction_frame` with admitted `actual_health`.
+    /// `construction_frame` with admitted `actual_health` and facing 0.
     pub(in crate::sim) fn constructed(construction_frame: u32, actual_health: i32) -> Self {
+        Self::constructed_with_facing(construction_frame, actual_health, 0)
+    }
+
+    /// Initial hot component row for a freshly constructed object at
+    /// `construction_frame` with admitted `actual_health` and initial 8-bit `facing`.
+    pub(in crate::sim) fn constructed_with_facing(
+        construction_frame: u32,
+        actual_health: i32,
+        facing: u8,
+    ) -> Self {
         Self {
             body_frame_counter: BodyFrameCounter::default(),
             unit_firing_counter: UnitFiringCounter::default(),
@@ -113,6 +130,9 @@ impl HotRow {
             ion_blast_lift: 0,
             flashing: Flashing::default(),
             stage: StageClass::constructed(construction_frame as i32),
+            rearm_timer: RearmTimer::new(construction_frame as i32),
+            body_facing: FacingClass::new(u16::from(facing) << 8, 0),
+            attack_target: TarCom::default(),
         }
     }
 
@@ -137,6 +157,9 @@ impl HotRow {
         ion_blast_lift: i8,
         flashing: Flashing,
         stage: StageClass,
+        rearm_timer: RearmTimer,
+        body_facing: FacingClass,
+        attack_target: TarCom,
     ) -> Self {
         Self {
             body_frame_counter,
@@ -157,6 +180,9 @@ impl HotRow {
             ion_blast_lift,
             flashing,
             stage,
+            rearm_timer,
+            body_facing,
+            attack_target,
         }
     }
 
@@ -255,6 +281,57 @@ impl HotRow {
         self.stage
     }
 
+    #[inline]
+    pub const fn rearm_timer(self) -> RearmTimer {
+        self.rearm_timer
+    }
+
+    #[inline]
+    pub const fn body_facing(self) -> FacingClass {
+        self.body_facing
+    }
+
+    #[inline]
+    pub fn body_facing_current(self, frame: u32) -> u16 {
+        self.body_facing.current(frame)
+    }
+
+    #[inline]
+    pub fn body_facing_current_ares(self, frame: u32) -> u16 {
+        self.body_facing.current_ares(frame)
+    }
+
+    #[inline]
+    pub fn body_facing_byte(self, frame: u32) -> u8 {
+        (self.body_facing.current(frame) >> 8) as u8
+    }
+
+    #[inline]
+    pub const fn attack_target(self) -> TarCom {
+        self.attack_target
+    }
+
+    /// Borrow the row's body facing during entity construction before insertion.
+    #[inline]
+    pub(in crate::sim) fn body_facing_mut(&mut self) -> &mut FacingClass {
+        &mut self.body_facing
+    }
+
+    /// Configure the class constructor's body turn rate on the row before insertion.
+    #[inline]
+    pub(in crate::sim) fn configure_body_facing_rot(
+        &mut self,
+        category: EntityCategory,
+        type_rot: i32,
+    ) {
+        self.body_facing
+            .set_rot(if category == EntityCategory::Infantry {
+                127
+            } else {
+                type_rot
+            });
+    }
+
     /// Advance the row's stage clock, as a counted steady visit leaves it.
     pub(in crate::sim) fn advance_stage(&mut self, now: i32) -> bool {
         self.stage.advance(now)
@@ -263,6 +340,12 @@ impl HotRow {
     /// Construction stamp for `MoverFacts` before insertion into `EntityStore`.
     pub(in crate::sim) fn stamp_mover_facts(&mut self, facts: MoverFacts) {
         self.mover_facts = facts;
+    }
+
+    /// Re-seed `estimated_health` from `actual_health` right before storing a
+    /// newly constructed entity whose pre-store health may have been converted.
+    pub(in crate::sim) fn sync_constructed_estimated_health(&mut self, actual_health: i32) {
+        self.estimated_health = EstimatedHealth::from_raw(actual_health);
     }
 
     /// [`EstimatedHealth::recover`] on the row's estimate, as a counted
@@ -306,6 +389,9 @@ pub(super) struct HotComponents {
     ion_blast_lifts: Vec<i8>,
     flashings: Vec<Flashing>,
     stages: Vec<StageClass>,
+    rearm_timers: Vec<RearmTimer>,
+    body_facings: Vec<FacingClass>,
+    attack_targets: Vec<TarCom>,
 }
 
 impl HotComponents {
@@ -328,6 +414,9 @@ impl HotComponents {
         self.ion_blast_lifts.reserve(additional);
         self.flashings.reserve(additional);
         self.stages.reserve(additional);
+        self.rearm_timers.reserve(additional);
+        self.body_facings.reserve(additional);
+        self.attack_targets.reserve(additional);
     }
 
     pub(super) fn push(&mut self, row: HotRow) {
@@ -350,6 +439,9 @@ impl HotComponents {
         self.ion_blast_lifts.push(row.ion_blast_lift);
         self.flashings.push(row.flashing);
         self.stages.push(row.stage);
+        self.rearm_timers.push(row.rearm_timer);
+        self.body_facings.push(row.body_facing);
+        self.attack_targets.push(row.attack_target);
     }
 
     pub(super) fn insert(&mut self, slot: usize, row: HotRow) {
@@ -378,6 +470,9 @@ impl HotComponents {
         self.ion_blast_lifts.insert(slot, row.ion_blast_lift);
         self.flashings.insert(slot, row.flashing);
         self.stages.insert(slot, row.stage);
+        self.rearm_timers.insert(slot, row.rearm_timer);
+        self.body_facings.insert(slot, row.body_facing);
+        self.attack_targets.insert(slot, row.attack_target);
     }
 
     #[inline]
@@ -400,6 +495,9 @@ impl HotComponents {
         self.ion_blast_lifts[slot] = row.ion_blast_lift;
         self.flashings[slot] = row.flashing;
         self.stages[slot] = row.stage;
+        self.rearm_timers[slot] = row.rearm_timer;
+        self.body_facings[slot] = row.body_facing;
+        self.attack_targets[slot] = row.attack_target;
     }
 
     #[inline]
@@ -423,6 +521,9 @@ impl HotComponents {
             ion_blast_lift: self.ion_blast_lifts[slot],
             flashing: self.flashings[slot],
             stage: self.stages[slot],
+            rearm_timer: self.rearm_timers[slot],
+            body_facing: self.body_facings[slot],
+            attack_target: self.attack_targets[slot],
         }
     }
 
@@ -445,6 +546,9 @@ impl HotComponents {
         self.ion_blast_lifts.swap(a, b);
         self.flashings.swap(a, b);
         self.stages.swap(a, b);
+        self.rearm_timers.swap(a, b);
+        self.body_facings.swap(a, b);
+        self.attack_targets.swap(a, b);
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -466,6 +570,9 @@ impl HotComponents {
         self.ion_blast_lifts.truncate(len);
         self.flashings.truncate(len);
         self.stages.truncate(len);
+        self.rearm_timers.truncate(len);
+        self.body_facings.truncate(len);
+        self.attack_targets.truncate(len);
     }
 
     #[inline]
@@ -637,5 +744,100 @@ impl HotComponents {
     #[inline]
     pub(super) fn stage_mut(&mut self, slot: usize) -> &mut StageClass {
         &mut self.stages[slot]
+    }
+
+    #[inline]
+    pub(super) fn rearm_timer(&self, slot: usize) -> RearmTimer {
+        self.rearm_timers[slot]
+    }
+    #[inline]
+    pub(super) fn rearm_timer_mut(&mut self, slot: usize) -> &mut RearmTimer {
+        &mut self.rearm_timers[slot]
+    }
+
+    #[inline]
+    pub(super) fn body_facing(&self, slot: usize) -> FacingClass {
+        self.body_facings[slot]
+    }
+    #[inline]
+    pub(super) fn body_facing_ref(&self, slot: usize) -> &FacingClass {
+        &self.body_facings[slot]
+    }
+    #[inline]
+    pub(super) fn body_facing_mut(&mut self, slot: usize) -> &mut FacingClass {
+        &mut self.body_facings[slot]
+    }
+
+    #[inline]
+    pub(super) fn attack_target(&self, slot: usize) -> TarCom {
+        self.attack_targets[slot]
+    }
+    #[inline]
+    pub(super) fn attack_target_mut(&mut self, slot: usize) -> &mut TarCom {
+        &mut self.attack_targets[slot]
+    }
+    #[inline]
+    pub(super) fn attack_target_and_passive_scan_mut(
+        &mut self,
+        slot: usize,
+    ) -> (&mut TarCom, &mut PassiveScan) {
+        (&mut self.attack_targets[slot], &mut self.passive_scans[slot])
+    }
+
+    #[inline]
+    pub(super) fn body_frame_counters_slice(&self) -> &[BodyFrameCounter] {
+        &self.body_frame_counters
+    }
+    #[inline]
+    pub(super) fn unit_firing_counters_slice(&self) -> &[UnitFiringCounter] {
+        &self.unit_firing_counters
+    }
+    #[inline]
+    pub(super) fn unit_death_counters_slice(&self) -> &[UnitDeathCounter] {
+        &self.unit_death_counters
+    }
+    #[inline]
+    pub(super) fn turret_rotation_latches_slice(&self) -> &[TurretRotationLatch] {
+        &self.turret_rotation_latches
+    }
+    #[inline]
+    pub(super) fn last_fire_frames_slice(&self) -> &[LastFireFrame] {
+        &self.last_fire_frames
+    }
+    #[inline]
+    pub(super) fn airstrike_tints_slice(&self) -> &[AirstrikeTintState] {
+        &self.airstrike_tints
+    }
+    #[inline]
+    pub(super) fn move_sounds_slice(&self) -> &[MoveSoundState] {
+        &self.move_sounds
+    }
+    #[inline]
+    pub(super) fn turret_anim_frames_slice(&self) -> &[TurretAnimCounter] {
+        &self.turret_anim_frames
+    }
+    #[inline]
+    pub(super) fn foot_occupation_enableds_slice(&self) -> &[OccupationEnable] {
+        &self.foot_occupation_enableds
+    }
+    #[inline]
+    pub(super) fn ion_blast_lifts_slice(&self) -> &[i8] {
+        &self.ion_blast_lifts
+    }
+    #[inline]
+    pub(super) fn flashings_slice(&self) -> &[Flashing] {
+        &self.flashings
+    }
+    #[inline]
+    pub(super) fn stages_slice(&self) -> &[StageClass] {
+        &self.stages
+    }
+    #[inline]
+    pub(super) fn body_facings_slice(&self) -> &[FacingClass] {
+        &self.body_facings
+    }
+    #[inline]
+    pub(super) fn attack_targets_slice(&self) -> &[TarCom] {
+        &self.attack_targets
     }
 }

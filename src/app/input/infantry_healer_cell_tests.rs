@@ -90,7 +90,7 @@ fn retail_healing_infantry_ctrl_cell_guards_the_clicked_post() {
         actor.navigation.nav_com(),
         Some(TargetKind::Cell(5, 6).into())
     );
-    assert!(actor.attack_target.target().is_none());
+    assert!(sim.entities().attack_target_of(actor.stable_id()).is_none());
 }
 
 #[test]

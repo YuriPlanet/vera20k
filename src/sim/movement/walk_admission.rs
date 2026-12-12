@@ -278,13 +278,17 @@ impl Simulation {
                     rules,
                 );
             }
-            let actor = self
+            let (actor, body_facing) = self
                 .substrate
                 .entities
-                .get_mut(id)
+                .get_mut_with_body_facing(id)
                 .ok_or("retired Walk head owner")?;
             if selected {
-                super::walk_head::finish_fresh_head(actor, self.session.binary_frame());
+                super::walk_head::finish_fresh_head(
+                    actor,
+                    body_facing,
+                    self.session.binary_frame(),
+                );
             } else {
                 //75BCC0..75BCD5: failed subcell selection only zeros speed.
                 actor.foot_speed.set_speed_fraction(SIM_ZERO);
@@ -1091,7 +1095,10 @@ mod tests {
             walker.mission.effective().known(),
             Some(MissionType::Attack)
         );
-        assert_eq!(walker.attack_target.target(), Some(TargetKind::Entity(900)));
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(id),
+            Some(TargetKind::Entity(900))
+        );
         assert_eq!(
             walker.foot_speed.applied_fraction(),
             crate::util::fixed_math::SIM_ZERO

@@ -333,15 +333,21 @@ impl SlotScene {
             );
             eprintln!(
                 "{boundary}: attack_target={:?} navigation={:?} locomotor={:?} rearm={:?} last_fire={} facing={} pose={:?} GetFireError={error:?}",
-                actor.attack_target,
+                sim.entities()
+                    .attack_target(actor.stable_id())
+                    .unwrap_or_default(),
                 actor.navigation,
                 actor.locomotor,
-                actor.seldom.rearm_timer,
+                sim.entities()
+                    .rearm_timer(actor.stable_id())
+                    .unwrap_or_default(),
                 sim.entities()
                     .last_fire_frame(actor.stable_id())
                     .unwrap_or_default()
                     .frame(),
-                actor.body_facing_byte(sim.session().binary_frame()),
+                sim.entities()
+                    .body_facing_byte(actor.stable_id(), sim.session().binary_frame())
+                    .unwrap_or_default(),
                 sim.entities().infantry_sprite_pose(actor.stable_id())
             );
         }

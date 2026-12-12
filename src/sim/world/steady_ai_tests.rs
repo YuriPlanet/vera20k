@@ -313,7 +313,12 @@ fn steady_movers_with_a_queued_mission_match_their_twins_frame_by_frame() {
                 if steady.steady_for_test(id) {
                     steady_queued += 1;
                 }
-                if crate::sim::movement::motion_query::is_moving_now(entity, speed, now) {
+                if crate::sim::movement::motion_query::is_moving_now(
+                    entity,
+                    steady.substrate.entities.body_facing(id).unwrap(),
+                    speed,
+                    now,
+                ) {
                     waited_moving.insert(id);
                 }
             }

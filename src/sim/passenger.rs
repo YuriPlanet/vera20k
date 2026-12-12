@@ -1824,16 +1824,12 @@ pub(crate) fn receive_gunner(
     if transport.category() != crate::map::entities::EntityCategory::Unit || !object.gunner {
         return;
     }
-    let Some(passenger) = substrate.entities.get(pax_id) else {
+    let Some(rearm_timer) = substrate.entities.rearm_timer(pax_id) else {
         return;
     };
     // 74643A..746460 samples the donor before moving its manager. Native
     // tests nonzero, including a paused signed duration, rather than >0.
-    let donor_rearming = passenger
-        .seldom
-        .rearm_timer
-        .remaining(session.binary_frame() as i32)
-        != 0;
+    let donor_rearming = rearm_timer.remaining(session.binary_frame() as i32) != 0;
     if substrate.temporal_receive_gunner(transport_id, pax_id) {
         if let Some(transport) = substrate.entities.get_mut(transport_id) {
             transport.set_gunner_weapon(7, object, rules.ares());
@@ -1988,11 +1984,10 @@ pub(crate) fn remove_gunner(
     }
     // 746502..746528 samples the IFV before transfer/LetGo. The receiving
     // passenger's current burst/rank/House are read after LetGo below.
-    let donor_rearming = transport
-        .seldom
-        .rearm_timer
-        .remaining(session.binary_frame() as i32)
-        != 0;
+    let donor_rearming = substrate
+        .entities
+        .rearm_timer(transport_id)
+        .is_some_and(|timer| timer.remaining(session.binary_frame() as i32) != 0);
     if let Some(pax_id) = pax_id
         && Simulation::temporal_remove_gunner(
             &mut *substrate,
@@ -2114,6 +2109,7 @@ fn rearm_transferred_gunner(
     };
     let burst_index = actor.seldom.weapon_burst.advance();
     let actor = substrate.entities.get(receiver).unwrap();
+    let body_facing = substrate.entities.body_facing(receiver).unwrap();
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return;
     };
@@ -2127,14 +2123,15 @@ fn rearm_transferred_gunner(
     );
     // GetROF reads the firer's context, never its target. Keep the existing
     // snapshot adapter used by FireAt/C4; an untargeted actor uses its cell.
-    let target = actor
-        .attack_target
-        .target()
+    let target = substrate
+        .entities
+        .attack_target_of(receiver)
         .unwrap_or(crate::sim::combat::TargetKind::Cell(
             actor.position.rx(),
             actor.position.ry(),
         ));
-    let snapshot = crate::sim::combat::build_attacker_snapshot(actor, target, None);
+    let snapshot =
+        crate::sim::combat::build_attacker_snapshot(actor, body_facing, target, None);
     let live = actor.live_particles();
     let rof = crate::sim::combat::world_fire::snapshot_get_rof(
         scenario_rng,
@@ -2148,8 +2145,8 @@ fn rearm_transferred_gunner(
         burst_index,
     );
     let frame = session.binary_frame() as i32;
-    if let Some(actor) = substrate.entities.get_mut(receiver) {
-        actor.seldom.rearm_timer.start(frame, rof);
+    if let Some(rearm_timer) = substrate.entities.rearm_timer_mut(receiver) {
+        rearm_timer.start(frame, rof);
     }
 }
 
@@ -2674,13 +2671,15 @@ ConditionYellow=50%
         let transport = spawn_transport(&mut sim, &rules, "BFRT", "Americans", 10, 10);
         let passenger =
             spawn_entering_infantry(&mut sim, &rules, "E1", "Americans", transport, 10, 10);
-        let actor = sim.substrate.entities.get_mut(passenger).unwrap();
+        let (actor, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(passenger)
+            .unwrap();
         actor
             .health
             .set_for_test(row["input"]["health"].as_i64().unwrap() as i32);
-        actor
-            .attack_target
-            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(transport)));
+        attack_target.set_for_test(Some(crate::sim::combat::TargetKind::Entity(transport)));
         actor
             .mission_leaf
             .set_foot_firing_sequence(row["before"]["firing_latch"].as_u64().unwrap() as u8);
@@ -2692,7 +2691,7 @@ ConditionYellow=50%
             actor.passenger_role().inside_transport(),
             Some((transport, true))
         );
-        assert!(actor.attack_target.target().is_none());
+        assert!(sim.substrate.entities.attack_target_of(passenger).is_none());
         // Original51B20E clears68D on a changed live target before any Doing
         // admission. Limbo51DF10 has already forced Ready during boarding;
         // therefore only this independent native latch output is transported

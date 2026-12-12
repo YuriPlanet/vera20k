@@ -159,7 +159,11 @@ pub struct FireSource {
 impl FireSource {
     /// The fire facts of a stored object, read as the attacker snapshot
     /// reads them (`combat::build_attacker_snapshot`).
-    pub fn of_entity(entity: &crate::sim::game_entity::GameEntity) -> Self {
+    pub fn of_entity(
+        entity: &crate::sim::game_entity::GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        attack_target: Option<TargetKind>,
+    ) -> Self {
         Self {
             stable_id: entity.stable_id(),
             category: entity.category(),
@@ -169,11 +173,11 @@ impl FireSource {
             sub_y: entity.position.sub_y(),
             level: entity.position.z(),
             exact_z_leptons: entity.position.exact_z_leptons(),
-            hull_facing: entity.body_facing,
+            hull_facing: body_facing,
             barrel_facing: entity.barrel_facing,
             veterancy: entity.veterancy.rank(),
             garrison_fire_index: None,
-            tar_com: entity.attack_target.target(),
+            tar_com: attack_target,
         }
     }
 
@@ -184,8 +188,10 @@ impl FireSource {
     pub(crate) fn of_entity_at(
         entity: &crate::sim::game_entity::GameEntity,
         origin: &crate::sim::game_entity::GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        attack_target: Option<TargetKind>,
     ) -> Self {
-        let mut source = Self::of_entity(entity);
+        let mut source = Self::of_entity(entity, body_facing, attack_target);
         source.rx = origin.position.rx();
         source.ry = origin.position.ry();
         source.sub_x = origin.position.sub_x();
@@ -260,7 +266,12 @@ pub fn turret_pivot_coordinate(
     weapon_index: i32,
 ) -> Option<ProjectileCoord> {
     let obj = interner.object_type(entity.type_ref(), rules)?;
-    let source = FireSource::of_entity(entity);
+    let hot = entities.hot_of(entity.stable_id());
+    let source = FireSource::of_entity(
+        entity,
+        hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+        hot.and_then(|hot| hot.attack_target().target()),
+    );
     if entity.category() == EntityCategory::Infantry {
         return Some(
             fire_coordinate(
@@ -1170,9 +1181,13 @@ fn open_topped_port_coordinate(
         .then(|| outermost_transporter(entity_store, transport_id))
         .flatten()
         .and_then(|id| entities.get(id));
+    let transport_hot = entities.hot_of(transport_id);
+    let transport_facing =
+        transport_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing);
+    let transport_target = transport_hot.and_then(|hot| hot.attack_target().target());
     let source = outer.map_or_else(
-        || FireSource::of_entity(transport),
-        |outer| FireSource::of_entity_at(transport, outer),
+        || FireSource::of_entity(transport, transport_facing, transport_target),
+        |outer| FireSource::of_entity_at(transport, outer, transport_facing, transport_target),
     );
     let base = fire_coordinate_base(
         entity_store,
@@ -1550,9 +1565,13 @@ mod tests {
                 crate::rules::locomotor_type::LocomotorKind::Drive,
             ),
         );
-        entity.body_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
         entity.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
         world.substrate.entities.insert(entity);
+        *world
+            .substrate
+            .entities
+            .body_facing_mut_for_test(1)
+            .unwrap() = crate::sim::movement::FacingClass::new(0x3FFF, 0);
         world.interner = crate::sim::intern::test_interner();
         let pivot = |world: &Simulation| {
             turret_pivot_coordinate(
@@ -1995,8 +2014,11 @@ mod tests {
                     category,
                 ),
             );
-            world.substrate.entities.get_mut(id).unwrap().body_facing =
-                crate::sim::movement::FacingClass::new(0x4000, 0);
+            *world
+                .substrate
+                .entities
+                .body_facing_mut_for_test(id)
+                .unwrap() = crate::sim::movement::FacingClass::new(0x4000, 0);
         }
         {
             let mut outer_cargo = PassengerCargo::new(1, 0.0);
@@ -2020,7 +2042,12 @@ mod tests {
         world.interner = crate::sim::intern::test_interner();
         let rider = world.substrate.entities.get(RIDER_ID).unwrap();
         let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
-        let snap = FireSource::of_entity(rider);
+        let rider_hot = world.substrate.entities.hot_of(RIDER_ID).unwrap();
+        let snap = FireSource::of_entity(
+            rider,
+            rider_hot.body_facing(),
+            rider_hot.attack_target().target(),
+        );
         fire_coordinate(
             &world.substrate.entities,
             &world.interner,
@@ -2086,9 +2113,13 @@ mod tests {
         let mut cargo = PassengerCargo::new(rider_count as u32, 0.0);
         cargo.set_passengers_for_test(rider_ids.clone());
         {
-            let carrier = world.substrate.entities.get_mut(CARRIER_ID).unwrap();
+            let (carrier, carrier_facing) = world
+                .substrate
+                .entities
+                .get_mut_with_body_facing(CARRIER_ID)
+                .unwrap();
             carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
-            carrier.body_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
+            *carrier_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
             carrier.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
         }
         for &rider_id in &rider_ids {
@@ -2117,7 +2148,12 @@ mod tests {
         let (world, rider_id) = carried_world(carrier_type, rider_type, rider_category);
         let rider = world.substrate.entities.get(rider_id).unwrap();
         let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
-        let snap = FireSource::of_entity(rider);
+        let rider_hot = world.substrate.entities.hot_of(rider_id).unwrap();
+        let snap = FireSource::of_entity(
+            rider,
+            rider_hot.body_facing(),
+            rider_hot.attack_target().target(),
+        );
         fire_coordinate(
             &world.substrate.entities,
             &world.interner,
@@ -2156,7 +2192,12 @@ mod tests {
         );
         let rider = world.substrate.entities.get(rider_id).unwrap();
         let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
-        let snap = FireSource::of_entity(rider);
+        let rider_hot = world.substrate.entities.hot_of(rider_id).unwrap();
+        let snap = FireSource::of_entity(
+            rider,
+            rider_hot.body_facing(),
+            rider_hot.attack_target().target(),
+        );
         fire_coordinate(
             &world.substrate.entities,
             &world.interner,
@@ -2531,8 +2572,12 @@ mod tests {
             }
             let frame = input["frame"].as_u64().unwrap() as u32;
             world.session.set_binary_frame_for_test(frame);
-            let source = world.substrate.entities.get_mut(ids[0]).unwrap();
-            source.body_facing = crate::sim::movement::FacingClass::new(
+            let (source, source_facing) = world
+                .substrate
+                .entities
+                .get_mut_with_body_facing(ids[0])
+                .unwrap();
+            *source_facing = crate::sim::movement::FacingClass::new(
                 input["primary_facing"].as_u64().unwrap() as u16,
                 100,
             );
@@ -2559,6 +2604,7 @@ mod tests {
                 [source_coord.x, source_coord.y, source_coord.z],
                 triple(&row["source_coords"])
             );
+            let source_hot = world.substrate.entities.hot_of(ids[0]).unwrap();
             let muzzle = fire_coordinate(
                 &world.substrate.entities,
                 &world.interner,
@@ -2566,7 +2612,11 @@ mod tests {
                 world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 rules,
-                &FireSource::of_entity(source),
+                &FireSource::of_entity(
+                    source,
+                    source_hot.body_facing(),
+                    source_hot.attack_target().target(),
+                ),
                 obj,
                 int(&input["weapon_index"]),
                 input["burst"].as_u64().unwrap() as i32,
@@ -2832,7 +2882,12 @@ mod control_link_port_tests {
                     &mut FrameEffects::default(),
                 )
                 .unwrap();
-            let actor = sim.substrate.entities.get_mut(id).unwrap();
+            let actor_target = sim.substrate.entities.attack_target_of(id);
+            let (actor, actor_facing) = sim
+                .substrate
+                .entities
+                .get_mut_with_body_facing(id)
+                .unwrap();
             actor.position.put_world_xy([2688, 2688]);
             actor.position.set_exact_z_leptons_for_test(Some(416));
             let pose = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
@@ -2840,9 +2895,9 @@ mod control_link_port_tests {
                 [pose.x, pose.y, pose.z],
                 std::array::from_fn(|i| origin[i].as_i64().unwrap() as i32)
             );
-            actor.body_facing = crate::sim::movement::FacingClass::new(heading, 0);
+            *actor_facing = crate::sim::movement::FacingClass::new(heading, 0);
             actor.barrel_facing = Some(crate::sim::movement::FacingClass::new(heading, 0));
-            let source = FireSource::of_entity(actor);
+            let source = FireSource::of_entity(actor, *actor_facing, actor_target);
             let result = fire_coordinate(
                 &sim.substrate.entities,
                 &sim.interner,

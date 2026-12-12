@@ -415,9 +415,16 @@ impl Simulation {
 /// false without a locomotor.
 fn module_turn(entities: &mut EntityStore, binary_frame: u32, id: u64, facing: u8) -> bool {
     let frame = binary_frame;
-    entities.get_mut(id).is_some_and(|entity| {
-        crate::sim::movement::locomotor_do_turn(entity, u16::from(facing) << 8, frame)
-    })
+    entities
+        .get_mut_with_body_facing(id)
+        .is_some_and(|(entity, body_facing)| {
+            crate::sim::movement::locomotor_do_turn(
+                entity,
+                body_facing,
+                u16::from(facing) << 8,
+                frame,
+            )
+        })
 }
 
 /// One module step of mover `id` by `delta` (module docs), up to the

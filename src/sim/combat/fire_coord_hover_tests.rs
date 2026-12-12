@@ -27,7 +27,11 @@ fn muzzle(sim: &Simulation, rules: &RuleSet, id: u64) -> [ProjectileCoord; 2] {
         sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
-        &FireSource::of_entity(entity),
+        &FireSource::of_entity(
+            entity,
+            sim.substrate.entities.body_facing(id).unwrap(),
+            sim.substrate.entities.attack_target_of(id),
+        ),
         object,
         0,
         0,

@@ -1595,7 +1595,7 @@ impl SimTeamActions for Simulation {
             match crate::sim::movement::motion_query::is_moving(entity) {
                 Some(true) => finished = false,
                 Some(false) => {
-                    if entity.body_facing_current(frame) != desired {
+                    if self.entities().body_facing_current(member, frame) != Some(desired) {
                         self.team_member_turn(member, desired);
                     }
                 }
@@ -1785,7 +1785,7 @@ impl SimTeamActions for Simulation {
                 entity,
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                 self.object_placement_scope_active(),
-            ) || entity.attack_target.target().is_some()
+            ) || self.entities().attack_target_of(member).is_some()
             {
                 continue;
             }
@@ -1822,7 +1822,9 @@ impl SimTeamActions for Simulation {
             let Some(entity) = self.entities().get(member) else {
                 continue;
             };
-            if entity.attack_target.target().is_some() || entity.navigation.nav_com().is_some() {
+            if self.entities().attack_target_of(member).is_some()
+                || entity.navigation.nav_com().is_some()
+            {
                 continue;
             }
             let current = entity.mission.effective().raw();

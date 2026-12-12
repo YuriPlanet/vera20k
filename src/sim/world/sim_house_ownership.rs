@@ -2135,10 +2135,8 @@ impl Simulation {
                 .into_iter()
                 .filter(|&id| {
                     id != stable_id
-                        && self.substrate.entities.get(id).is_some_and(|entity| {
-                            entity.attack_target.target()
-                                == Some(crate::sim::combat::TargetKind::Entity(stable_id))
-                        })
+                        && self.substrate.entities.attack_target_of(id)
+                            == Some(crate::sim::combat::TargetKind::Entity(stable_id))
                 })
                 .collect();
             for attacker in attackers {

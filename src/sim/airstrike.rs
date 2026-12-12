@@ -841,6 +841,8 @@ pub fn airstrike_designation_coordinates(
     use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
     use crate::sim::movement::ground_pose::object_get_coords;
     let source = entities.get(owner)?;
+    let source_body_facing = entities.body_facing(owner)?;
+    let source_attack_target = entities.attack_target_of(owner);
     if !source.seldom.airstrike.links_to(owner) {
         return None;
     }
@@ -857,7 +859,7 @@ pub fn airstrike_designation_coordinates(
             terrain,
             binary_frame,
             rules,
-            &FireSource::of_entity(source),
+            &FireSource::of_entity(source, source_body_facing, source_attack_target),
             obj,
             0,
             source.seldom.weapon_burst.index(),

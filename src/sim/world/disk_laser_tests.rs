@@ -97,9 +97,12 @@ impl Scene {
             actors.push(id);
         }
         let [source, target, different] = actors.try_into().unwrap();
-        let entity = sim.substrate.entities.get_mut(source).unwrap();
-        entity.body_facing =
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(source)
+            .unwrap() =
             FacingClass::new(input["primary_facing"].as_u64().unwrap() as u16, 100);
+        let entity = sim.substrate.entities.get_mut(source).unwrap();
         entity.barrel_facing = Some(FacingClass::new(
             input["secondary_facing"].as_u64().unwrap() as u16,
             100,

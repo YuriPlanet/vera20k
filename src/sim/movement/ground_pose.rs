@@ -605,7 +605,7 @@ pub(crate) fn current_destination_coords(
     use crate::sim::{combat::TargetKind, mission::MissionType};
     let attacking = entity.mission.effective().known() == Some(MissionType::Attack);
     let target = if attacking {
-        entity.attack_target.target()
+        entities.attack_target_of(entity.stable_id())
     } else if entity.category() != crate::map::entities::EntityCategory::Structure {
         entity
             .navigation

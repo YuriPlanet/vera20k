@@ -55,7 +55,7 @@ fn until(
                 e.unit_deploying(),
                 e.landing_for_deploy(),
                 e.navigation.nav_com(),
-                e.attack_target.target()
+                sim.substrate.entities.attack_target_of(e.stable_id())
             ))
             .collect::<Vec<_>>()
     );
@@ -277,7 +277,7 @@ fn deployed(extra_clear: bool) -> Option<(Simulation, RuleSet, u64, u64)> {
         0x20
     );
     assert_eq!(e.navigation.nav_com(), None);
-    assert_eq!(e.attack_target.target(), None);
+    assert_eq!(sim.substrate.entities.attack_target_of(id), None);
     let nearby = techno_nearby_location(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -336,7 +336,7 @@ fn assert_reverse_lifts(extra_clear: bool) {
         |sim| {
             let e = sim.substrate.entities.get(id).unwrap();
             assert_eq!(
-                e.attack_target.target(),
+                sim.substrate.entities.attack_target_of(id),
                 None,
                 "Guard must not mask the missing handoff"
             );
@@ -363,15 +363,7 @@ fn assert_reverse_lifts(extra_clear: bool) {
         120,
         "positive height after reverse completion",
         |sim| {
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .attack_target
-                    .target(),
-                None
-            );
+            assert_eq!(sim.substrate.entities.attack_target_of(id), None);
             altitude(sim, id) > 0
         },
     );

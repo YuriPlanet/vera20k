@@ -229,7 +229,7 @@ impl Reader<'_> {
                     View::default(),
                 );
             }
-            "Target" => match entity.attack_target.target() {
+            "Target" => match self.entities.attack_target_of(id) {
                 None => 0,
                 Some(TargetKind::Entity(target)) => target as i64,
                 Some(TargetKind::Cell(x, y)) => cell_ref(x, y),
@@ -299,13 +299,21 @@ impl Reader<'_> {
             "Moving" => {
                 i64::from(crate::sim::movement::motion_query::is_moving(entity) == Some(true))
             }
-            "Facing" => i64::from(entity.body_facing_byte(frame)),
+            "Facing" => i64::from(
+                self.entities
+                    .body_facing_byte(id, frame)
+                    .unwrap_or_default(),
+            ),
             "TurretFacing" => {
                 if !object().is_some_and(|o| o.has_turret) {
                     return (0, Status::Unsupported);
                 }
                 match (&entity.barrel_facing, entity.category()) {
-                    (_, EntityCategory::Structure) => i64::from(entity.body_facing_byte(frame)),
+                    (_, EntityCategory::Structure) => i64::from(
+                        self.entities
+                            .body_facing_byte(id, frame)
+                            .unwrap_or_default(),
+                    ),
                     (Some(turret), _) => i64::from(turret.current(frame) >> 8),
                     (None, _) => return (0, Status::Unsupported),
                 }
@@ -319,7 +327,13 @@ impl Reader<'_> {
                 Some(NavTargetRef::Cell { rx, ry }) => cell_ref(rx, ry),
                 Some(NavTargetRef::Object { id }) => id as i64,
             },
-            "WeaponReady" => i64::from(entity.seldom.rearm_timer.remaining(frame as i32) == 0),
+            "WeaponReady" => i64::from(
+                self.entities
+                    .rearm_timer(id)
+                    .unwrap_or_default()
+                    .remaining(frame as i32)
+                    == 0,
+            ),
             "Deployed" => i64::from(entity.is_fully_deployed()),
             // Alive and out of limbo: not in its factory, a transport, a
             // building it garrisons, or anything else that holds it off
@@ -331,7 +345,7 @@ impl Reader<'_> {
             "Parasite" => entity.parasite.eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other| Some(other.owner())),
-            "TargetInRange" | "CanFireAtTarget" => match entity.attack_target.target() {
+            "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
                 None => 0,
                 Some(target) => {
                     let (in_range, can_fire) = target_check(

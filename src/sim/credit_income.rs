@@ -1604,7 +1604,7 @@ mod tests {
             "the order queues Attack"
         );
         assert_eq!(
-            disc.attack_target.target(),
+            sim.substrate.entities.attack_target_of(disk),
             Some(TargetKind::Entity(refinery)),
             "the order installs the Target"
         );
@@ -1629,7 +1629,7 @@ mod tests {
             "Attack is committed on the linking tick (tick {linked_at})"
         );
         assert!(
-            disc.attack_target.target().is_none(),
+            sim.substrate.entities.attack_target_of(disk).is_none(),
             "Assign_Target(NULL) at 0x006FDF97 leaves no Target on the same tick (tick {linked_at})"
         );
         assert!(

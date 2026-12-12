@@ -286,7 +286,7 @@ pub(super) fn infantry_scatter_admitted(
         moving,
         mission_scatter: mission_permits_scatter(infantry, rules),
         fraidycat: object.fraidycat,
-        has_target: infantry.attack_target.target().is_some(),
+        has_target: substrate.entities.attack_target_of(id).is_some(),
         player_scatter: rules.general.player_scatter,
         scatter_ability: crate::sim::combat::veterancy::has_weapon_ability(
             infantry.veterancy.rank_kind(),
@@ -364,7 +364,10 @@ impl Simulation {
         let coord = super::foot_coordinate::current_coordinate(infantry);
         let start = super::scatter_cell::null_start_direction(
             (coord.x, coord.y),
-            infantry.body_facing.current(self.session.binary_frame()),
+            self.substrate
+                .entities
+                .body_facing_current(id, self.session.binary_frame())
+                .unwrap_or(0),
             &mut self.scenario_rng,
         );
         if let Some(cell) = scatter_nearby_cell(

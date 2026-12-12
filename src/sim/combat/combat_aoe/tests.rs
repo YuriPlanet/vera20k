@@ -394,9 +394,6 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
 
         let saved = Some(TargetKind::Entity(100));
         let mut listener = GameEntity::test_default(20, "MTNK", "Americans", 2, 2);
-        listener
-            .attack_target
-            .set_for_test(Some(TargetKind::Cell(8, 8)));
         listener.seldom.suspended_attack_target.set_for_test(saved);
         listener.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Attack),
@@ -409,6 +406,12 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
         world.substrate.entities.insert(listener);
+        world
+            .substrate
+            .entities
+            .attack_target_mut_for_test(20)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Cell(8, 8)));
         if present {
             // Explicit admission controls, not a simulated death/limbo
             // transition. Terrain remains in its real owning store.
@@ -453,7 +456,7 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
         );
         let listener = world.substrate.entities.get(20).unwrap();
         assert_eq!(
-            listener.attack_target.target(),
+            world.substrate.entities.attack_target_of(20),
             admitted.then_some(saved.unwrap()),
             "{label}"
         );

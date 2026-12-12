@@ -500,7 +500,7 @@ fn apply_ion_blast_forces(
                     let radius = ion_blast::projected_radius(blast.coord, position);
                     if radius < 256 {
                         let sample = RippleFrames::shared().force_sample(blast.frame, radius);
-                        let facing = entity.body_facing_current(binary_frame);
+                        let facing = entities.body_facing_current(id, binary_frame).unwrap_or(0);
                         let loaded = interner
                             .type_handle(entity.type_ref(), rules)
                             .is_some_and(|handle| rules.object_has_loaded_voxel(handle));

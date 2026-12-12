@@ -683,7 +683,7 @@ fn replay_hash_stable_through_slice6() {
                 "Stop clears the live path head"
             );
             assert!(
-                tank.attack_target.target().is_none(),
+                sim.entities().attack_target_of(tank.stable_id()).is_none(),
                 "Stop retires the previous attack"
             );
         }
@@ -765,9 +765,8 @@ fn replay_hash_stable_through_slice6() {
         sim_parts
             .substrate
             .entities
-            .get(3)
+            .body_facing(3)
             .unwrap()
-            .body_facing
             .rot_per_frame(),
         0x7F00
     );

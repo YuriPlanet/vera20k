@@ -363,7 +363,7 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
         Some(&rules),
     );
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Ship));
         assert!(
             entity
@@ -372,7 +372,7 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
                 .unwrap()
                 .install_ship_state_for_test(Some(ShipLocomotionRuntime::default()))
         );
-        entity.body_facing.snap(0x4000, 0);
+        body_facing.snap(0x4000, 0);
     }
 
     install_rectangular_test_map(&mut sim, 16, 16);

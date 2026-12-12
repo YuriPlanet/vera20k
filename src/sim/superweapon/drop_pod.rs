@@ -492,10 +492,10 @@ fn finish_create_with_drop_pod(
     id: u64,
 ) -> bool {
     // Facing.set(DirStruct()) (`0x100440D9..0x100440F3`).
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, body_facing)) = substrate.entities.get_mut_with_body_facing(id) else {
         return false;
     };
-    entity.body_facing.snap(0, binary_frame);
+    body_facing.snap(0, binary_frame);
     if entity.lifecycle.in_limbo() {
         return false;
     }
@@ -657,8 +657,8 @@ impl Simulation {
             registry,
         );
         let frame = self.session.binary_frame();
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.body_facing.snap(0x8000, frame);
+        if let Some(body_facing) = self.substrate.entities.body_facing_mut(id) {
+            body_facing.snap(0x8000, frame);
         }
         if let Some(anim) = locomotor.atmosphere_entry.as_deref() {
             super::spawn_super_anim(

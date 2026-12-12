@@ -636,10 +636,6 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         if input["miner_tether"] == true {
             entity.seldom.tether.set_for_test(Some(refinery));
         }
-        let raw = input["facing"].as_u64().unwrap_or(0xC000) as u16;
-        let mut body = FacingClass::new(raw, 5);
-        body.set(raw, frame);
-        entity.body_facing = body;
         // refinery_dock.py supplies this paused state when `stage` is absent;
         // it is declared corpus input, separate from the native constructor.
         let raw_stage = input["stage"].as_array().map_or([0, -1, 0, 0], |stage| {
@@ -657,6 +653,16 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
             raw_stage[3],
             1,
         );
+    }
+    {
+        let raw = input["facing"].as_u64().unwrap_or(0xC000) as u16;
+        let mut body = FacingClass::new(raw, 5);
+        body.set(raw, frame);
+        *s.sim
+            .substrate
+            .entities
+            .body_facing_mut_for_test(miner)
+            .unwrap() = body;
     }
     s.sim
         .substrate
@@ -799,7 +805,13 @@ fn compare_state(s: &Scene, row: &Value, context: &str) {
         expected["refinery_tether"].as_u64().unwrap(),
         "{context}: refinery tether"
     );
-    let desired = miner.body_facing.destination();
+    let desired = s
+        .sim
+        .substrate
+        .entities
+        .body_facing(miner.stable_id())
+        .unwrap()
+        .destination();
     assert_eq!(
         u64::from(desired),
         expected["facing"]["desired"].as_u64().unwrap(),

@@ -217,7 +217,7 @@ fn capture_by_walking(scene: &mut HeadlessScenario, owner: InternedId, plant: u6
             entity.mission.current(),
             entity.mission.queued(),
             entity.navigation.nav_com(),
-            entity.attack_target.target(),
+            scene.sim().entities().attack_target_of(engineer),
         )
     });
     panic!("stock Engineer did not capture after {FRAME_LIMIT} frames: {engineer_state:?}");

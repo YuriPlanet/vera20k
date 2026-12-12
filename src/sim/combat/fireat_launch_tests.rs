@@ -161,14 +161,7 @@ fn assert_read_only_native_aim(duel: &Duel, source_id: u64, row: &serde_json::Va
     let hash = duel.sim.state_hash();
     let main_rng = duel.sim.main_rng.logical_state();
     let scenario_rng = duel.sim.scenario_rng.logical_state();
-    let tarcom = duel
-        .sim
-        .substrate
-        .entities
-        .get(source_id)
-        .unwrap()
-        .attack_target
-        .target();
+    let tarcom = duel.sim.substrate.entities.attack_target_of(source_id);
     let actual = super::aim_coord::led_target_coordinate(
         &duel.sim.substrate.entities,
         &duel.sim.substrate.voxel_anims,
@@ -217,13 +210,13 @@ fn original_aim_query_reads_live_motion_rank_and_facing_without_mutation() {
         (0x4000, "moving_target_aim_16384"),
         (0xc000, "moving_target_aim_49152"),
     ] {
+        let frame = duel.sim.session.binary_frame();
         duel.sim
             .substrate
             .entities
-            .get_mut(target)
+            .body_facing_mut_for_test(target)
             .unwrap()
-            .body_facing
-            .snap(facing, duel.sim.session.binary_frame());
+            .snap(facing, frame);
         assert_read_only_native_aim(&duel, source, attack_aim_row(&corpus, "aim_cases", name));
     }
     duel.sim
@@ -263,10 +256,14 @@ fn original_direct_fireat_keeps_argument_speed_separate_from_live_tarcom_aim() {
         return;
     };
     begin_native_aim_motion(&mut duel, target);
-    let actor = duel.sim.substrate.entities.get_mut(target).unwrap();
-    actor
-        .body_facing
-        .snap(0xc000, duel.sim.session.binary_frame());
+    let frame = duel.sim.session.binary_frame();
+    let (actor, body_facing) = duel
+        .sim
+        .substrate
+        .entities
+        .get_mut_with_body_facing(target)
+        .unwrap();
+    body_facing.snap(0xc000, frame);
     actor.veterancy.set_veteran();
     let row = attack_aim_row(
         &corpus,
@@ -455,10 +452,7 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
         duel.sim
             .substrate
             .entities
-            .get(source)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(source)
             .is_none(),
         "PointerExpired clears the live reference first"
     );
@@ -577,7 +571,7 @@ impl Duel {
             self.location(id),
             actor.health.current(),
             actor.mission,
-            actor.attack_target,
+            self.sim.substrate.entities.attack_target(id).unwrap(),
             actor.navigation.nav_com(),
             crate::sim::movement::motion_query::is_moving(actor),
             actor.foot_speed.applied_fraction(),
@@ -716,9 +710,8 @@ fn a_chaos_drone_gasses_its_own_cell() {
             super::TargetKind::Cell(16, 16),
             "the gas is fired at the drone's own cell"
         );
-        let actor = duel.sim.substrate.entities.get(drone).unwrap();
         assert_eq!(
-            actor.attack_target.target(),
+            duel.sim.substrate.entities.attack_target_of(drone),
             Some(super::TargetKind::Entity(target)),
             "TarCom keeps the GI"
         );

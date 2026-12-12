@@ -145,7 +145,7 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
             entity.lifecycle.object_alive(),
             entity.health.current(),
             entity.mission.current(),
-            entity.attack_target.target(),
+            sim.substrate.entities.attack_target_of(controller),
             entity.position
         )),
         sim.substrate.entities.get(captive).map(|entity| (

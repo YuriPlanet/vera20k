@@ -487,7 +487,7 @@ fn retail_magnetron_pulls_a_tank_beside_itself_and_lets_go() {
     let holder = entity(&sim, magnetron);
     assert_eq!(holder.lift.target(), None);
     assert!(
-        holder.attack_target.target().is_none(),
+        sim.entities().attack_target_of(magnetron).is_none(),
         "the release clears its target"
     );
     let offset = (

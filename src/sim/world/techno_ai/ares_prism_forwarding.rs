@@ -192,7 +192,8 @@ fn weapon0_flh(
     rules: &RuleSet,
     id: u64,
 ) -> Option<ProjectileCoord> {
-    let entity = entities.get(id)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let hot = entities.hot_at(slot);
     let object = interner.object_type(entity.type_ref(), rules)?;
     Some(
         fire_coord::fire_coordinate(
@@ -202,7 +203,11 @@ fn weapon0_flh(
             terrain,
             binary_frame,
             rules,
-            &fire_coord::FireSource::of_entity(entity),
+            &fire_coord::FireSource::of_entity(
+                entity,
+                hot.body_facing(),
+                hot.attack_target().target(),
+            ),
             object,
             0,
             entity.seldom.weapon_burst.index(),
@@ -1323,11 +1328,7 @@ pub(super) fn update_prism(
         }
         DelayedFire::Weapon(slot) => {
             let weapon = slot.index();
-            if let Some(target) = sim
-                .substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.attack_target.target())
+            if let Some(target) = sim.substrate.entities.attack_target_of(id)
                 && fire_error_at(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,

@@ -119,10 +119,8 @@ pub(crate) fn substitute_building_fire(
         if let Some(rof) = stub.rearm {
             substrate
                 .entities
-                .get_mut(id)
+                .rearm_timer_mut(id)
                 .unwrap()
-                .seldom
-                .rearm_timer
                 .start(session.binary_frame() as i32, rof);
         }
         stub.calls.push((id, shot, multiplier));
@@ -173,6 +171,9 @@ pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
                 "actor": actor,
                 "passive_scan": world.substrate.entities.passive_scan(id),
                 "stage": world.substrate.entities.stage(id),
+                "rearm_timer": world.substrate.entities.rearm_timer(id),
+                "body_facing": world.substrate.entities.body_facing(id),
+                "attack_target": world.substrate.entities.attack_target(id),
                 "rng_streams": {
                     "main": world.main_rng.native_state_hex(),
                     "scenario": world.scenario_rng.native_state_hex(),

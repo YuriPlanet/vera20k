@@ -184,11 +184,17 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, u64, Option<u64>) {
         dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
     });
     if input["target"].as_bool().unwrap_or(false) {
-        entity
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(building)
+            .unwrap()
             .set_for_test(source.map(TargetKind::Entity));
     }
-    let facing = &mut entity.body_facing;
+    let facing = sim
+        .substrate
+        .entities
+        .body_facing_mut_for_test(building)
+        .unwrap();
     if let Some(desired) = input["initial_desired"].as_u64() {
         // The oracle writes the desired word alone; a snap leaves the same
         // settled facing (the start word only matters while rotating).
@@ -238,7 +244,7 @@ fn the_block_matches_the_original() {
             row["frame"].as_u64().unwrap() as u32
         );
         let before = sim.substrate.entities.get(building).unwrap().clone();
-        let facing_before = before.body_facing;
+        let facing_before = sim.substrate.entities.body_facing(building).unwrap();
         let mut expected_rng = sim.scenario_rng.clone();
         assert_eq!(indices(&sim.scenario_rng), row["rng"][0], "{name} indices");
 
@@ -286,7 +292,7 @@ fn the_block_matches_the_original() {
             "{name} ping"
         );
         assert_eq!(
-            after.attack_target.target(),
+            sim.substrate.entities.attack_target_of(building),
             row["target"]
                 .as_str()
                 .map(|_| TargetKind::Entity(source.unwrap())),
@@ -319,7 +325,7 @@ fn the_block_matches_the_original() {
         );
         assert_eq!(indices(&sim.scenario_rng), row["rng"][1], "{name} indices");
 
-        let facing = after.body_facing;
+        let facing = sim.substrate.entities.body_facing(building).unwrap();
         let native = &row["facing_after"];
         if *native == row["facing_before"] {
             assert_eq!(facing, facing_before, "{name} +0x388 untouched");
@@ -502,13 +508,12 @@ fn a_computer_defence_drops_its_out_of_range_target_when_hit_by_it() {
     let (mut sim, building, source) = production_fixture(&rules, "DEF", false, OUT_OF_RANGE);
     sim.substrate
         .entities
-        .get_mut(building)
+        .attack_target_mut_for_test(building)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(source)));
     assert_eq!(hit(&mut sim, &rules, building, source), 1);
     let entity = sim.substrate.entities.get(building).unwrap();
-    assert!(entity.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(building).is_none());
     assert_eq!(
         entity.seldom.suspended_attack_target.target(),
         Some(TargetKind::Entity(source)),

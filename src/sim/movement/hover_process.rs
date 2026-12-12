@@ -1194,7 +1194,7 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|entity| hover_is_powered(entity, cells.as_ref()));
-        let Some(entity) = substrate.entities.get_mut(id) else {
+        let Some((entity, body_facing)) = substrate.entities.get_mut_with_body_facing(id) else {
             return;
         };
         let Some(hover) = runtime_mut(entity) else {
@@ -1212,10 +1212,8 @@ impl Simulation {
         let steps = hover.shove_steps();
         let paid = steps.signum();
         hover.pay_shove_steps(paid);
-        let current = entity.body_facing.current(frame);
-        entity
-            .body_facing
-            .snap(current.wrapping_add((steps << 8) as u16), frame);
+        let current = body_facing.current(frame);
+        body_facing.snap(current.wrapping_add((steps << 8) as u16), frame);
     }
 
     /// 0x00513D20 on the Foot: GetHeight, the controller, SetHeight with the
@@ -1295,10 +1293,10 @@ impl Simulation {
             }
             _ => head,
         };
-        let entity = self
+        let (entity, body_facing) = self
             .substrate
             .entities
-            .get_mut(id)
+            .get_mut_with_body_facing(id)
             .expect("same Hover Foot");
         let Some(hover) = runtime_mut(entity) else {
             return Ok(());
@@ -1313,7 +1311,7 @@ impl Simulation {
                 look_ahead.x.wrapping_sub(foot.x),
                 look_ahead.y.wrapping_sub(foot.y),
             );
-            entity.body_facing.set(look, frame);
+            body_facing.set(look, frame);
         }
         Ok(())
     }

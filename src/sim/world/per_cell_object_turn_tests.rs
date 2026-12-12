@@ -337,7 +337,7 @@ fn a_jumpjet_touchdown_without_a_target_runs_the_class_null_setter() {
     assert_eq!(runtime.phase(), STATE_GROUND);
     assert!(!runtime.moving());
     assert!(
-        entity.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(id).is_none(),
         "no conditional range stop"
     );
     assert_eq!(entity.navigation.nav_com(), None);

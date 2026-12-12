@@ -62,11 +62,12 @@ impl Simulation {
     /// `0x007258D0` broadcast skips entities; the listener's fields are the truth.
     pub(in crate::sim::world) fn entity_expiry_holds(
         listener: &GameEntity,
+        attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, listener_id, spawn_managers, |id| {
+        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
             name(id);
             ControlFlow::Continue(())
         });
@@ -76,13 +77,14 @@ impl Simulation {
     /// The ids [`Self::entity_expiry_holds`] names, to `name` until it breaks.
     fn entity_expiry_names(
         listener: &GameEntity,
+        attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         listener.held_anims().try_for_each(&mut name)?;
         for target in [
-            listener.attack_target.target(),
+            attack_target.target(),
             listener.seldom.suspended_attack_target.target(),
             listener.archive_target(),
         ] {
@@ -187,13 +189,14 @@ impl Simulation {
     /// every expiry. The walk stops at the first match.
     pub(in crate::sim::world) fn entity_expiry_listener_acts(
         listener: &GameEntity,
+        attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, listener_id, spawn_managers, |id| {
+            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
                 } else {
@@ -435,8 +438,7 @@ fn listener_targets(
     target: TargetKind,
 ) -> bool {
     entities
-        .get(listener_id)
-        .and_then(|listener| listener.attack_target.target())
+        .attack_target_of(listener_id)
         .is_some_and(|held| {
             //70D539 compares pointers, including fixed512 aliases and
             //the one shared Dummy. Reading an already held Cell never
@@ -599,9 +601,10 @@ impl Simulation {
         let Some(listener) = self.substrate.entities.get(listener_id) else {
             return;
         };
-        let current_target_matches = listener
-            .attack_target
-            .target()
+        let current_target_matches = self
+            .substrate
+            .entities
+            .attack_target_of(listener_id)
             .is_some_and(|target| matches!(target, TargetKind::Entity(id) if id == expired_id));
         let listener_owner = listener.owner();
         let mission_is_suspended =
@@ -1637,10 +1640,11 @@ impl Simulation {
                 ObjectKind::Entity => {
                     self.substrate
                         .entities
-                        .get(listener_id)
-                        .is_some_and(|listener| {
+                        .get_in_hot_slot(listener_id)
+                        .is_some_and(|(slot, listener)| {
                             entity_acts = Self::entity_expiry_listener_acts(
                                 listener,
+                                self.substrate.entities.attack_target_at(slot),
                                 listener_id,
                                 expired_id,
                                 &self.substrate.spawn_managers,

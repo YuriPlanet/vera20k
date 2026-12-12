@@ -241,10 +241,6 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         signed(&before["stage"][2]),
         signed(&before["stage"][3]),
     );
-    actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
-        signed(&before["rearm"][0]),
-        signed(&before["rearm"][1]),
-    ));
     actor.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(signed(&before["mission"])),
         suspended: MissionId::from_raw(signed(&before["suspended"])),
@@ -255,9 +251,6 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         ai_counter: 0,
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
-    actor
-        .attack_target
-        .set_for_test(target(&before["target"], row));
     actor
         .navigation
         .set_nav_com_for_test(target(&before["nav"], row).map(|target| match target {
@@ -286,10 +279,22 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         let mut target_coord = ground_pose::position_world_coord(&actor.position);
         target_coord.x = target_coord.x.wrapping_add(signed(&input["delta"]));
         supplied_target.position.put_location(target_coord);
-        supplied_target.attack_target.set_for_test(None);
         supplied_target.mission_leaf = MissionLeafState::infantry_raw_for_test(0, 0);
         sim.substrate.entities.insert(supplied_target);
     }
+    sim.substrate
+        .entities
+        .rearm_timer_mut_for_test(id)
+        .unwrap()
+        .set_for_test(CdTimer::from_raw(
+            signed(&before["rearm"][0]),
+            signed(&before["rearm"][1]),
+        ));
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(id)
+        .unwrap()
+        .set_for_test(target(&before["target"], row));
     sim.substrate
         .entities
         .passive_scan_mut_for_test(id)
@@ -306,6 +311,8 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert_actor(
         sim.substrate.entities.get(id).unwrap(),
+        sim.substrate.entities.attack_target(id).unwrap(),
+        sim.substrate.entities.rearm_timer(id).unwrap(),
         sim.substrate.entities.passive_scan(id).unwrap(),
         sim.substrate.entities.stage(id).unwrap(),
         before,
@@ -322,6 +329,8 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
 
 fn assert_actor(
     actor: &GameEntity,
+    attack_target: crate::sim::combat::TarCom,
+    rearm_timer: crate::sim::combat::rof::RearmTimer,
     passive_scan: crate::sim::world::PassiveScan,
     stage: StageClass,
     expected: &Value,
@@ -368,7 +377,7 @@ fn assert_actor(
         "{name}: retained destination"
     );
     assert_eq!(
-        actor.attack_target.target(),
+        attack_target.target(),
         target(&expected["target"], row),
         "{name}: TarCom"
     );
@@ -381,10 +390,7 @@ fn assert_actor(
     assert_eq!(expected["archive"], 0);
     if rearm {
         assert_eq!(
-            json!([
-                actor.seldom.rearm_timer.start_frame(),
-                actor.seldom.rearm_timer.duration()
-            ]),
+            json!([rearm_timer.start_frame(), rearm_timer.duration()]),
             expected["rearm"],
             "{name}: rearm"
         );
@@ -428,6 +434,8 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
         dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default()).unwrap();
         assert_actor(
             sim.substrate.entities.get(id).unwrap(),
+            sim.substrate.entities.attack_target(id).unwrap(),
+            sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
             sim.substrate.entities.stage(id).unwrap(),
             &row["guard_after"],
@@ -532,6 +540,8 @@ fn native_deployed_guard_predicate_matches_all47_signed_controls() {
         );
         assert_actor(
             actor,
+            sim.substrate.entities.attack_target(id).unwrap(),
+            sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
             sim.substrate.entities.stage(id).unwrap(),
             &row["guard_after"],
@@ -585,11 +595,17 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         );
         let shim = observation(&observations, "guard-shim-return", row);
         let shim_actor: GameEntity = serde_json::from_value(shim["actor"].clone()).unwrap();
+        let shim_target: crate::sim::combat::TarCom =
+            serde_json::from_value(shim["attack_target"].clone()).unwrap();
+        let shim_rearm: crate::sim::combat::rof::RearmTimer =
+            serde_json::from_value(shim["rearm_timer"].clone()).unwrap();
         let shim_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(shim["passive_scan"].clone()).unwrap();
         let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
         assert_actor(
             &shim_actor,
+            shim_target,
+            shim_rearm,
             shim_scan,
             shim_stage,
             &row["guard_after"],
@@ -615,6 +631,8 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         }
         assert_actor(
             actor,
+            sim.substrate.entities.attack_target(id).unwrap(),
+            sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
             sim.substrate.entities.stage(id).unwrap(),
             &row["guard_after"],
@@ -656,11 +674,17 @@ fn native_deployed_guard_accepted_prefix_matches_actual_fireat_entry() {
         let _return = observation(&observations, "return", row);
         let _shim = observation(&observations, "guard-shim-return", row);
         let actor: GameEntity = serde_json::from_value(entry["actor"].clone()).unwrap();
+        let entry_target: crate::sim::combat::TarCom =
+            serde_json::from_value(entry["attack_target"].clone()).unwrap();
+        let entry_rearm: crate::sim::combat::rof::RearmTimer =
+            serde_json::from_value(entry["rearm_timer"].clone()).unwrap();
         let entry_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(entry["passive_scan"].clone()).unwrap();
         let entry_stage: StageClass = serde_json::from_value(entry["stage"].clone()).unwrap();
         assert_actor(
             &actor,
+            entry_target,
+            entry_rearm,
             entry_scan,
             entry_stage,
             &row["guard_after"],
@@ -696,11 +720,17 @@ fn native_deployed_guard_callback_tail_matches_projected_class_effects() {
         let _return = observation(&observations, "return", row);
         let shim = observation(&observations, "guard-shim-return", row);
         let actor: GameEntity = serde_json::from_value(shim["actor"].clone()).unwrap();
+        let shim_target: crate::sim::combat::TarCom =
+            serde_json::from_value(shim["attack_target"].clone()).unwrap();
+        let shim_rearm: crate::sim::combat::rof::RearmTimer =
+            serde_json::from_value(shim["rearm_timer"].clone()).unwrap();
         let shim_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(shim["passive_scan"].clone()).unwrap();
         let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
         assert_actor(
             &actor,
+            shim_target,
+            shim_rearm,
             shim_scan,
             shim_stage,
             &row["guard_after"],

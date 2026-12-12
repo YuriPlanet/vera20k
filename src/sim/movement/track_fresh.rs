@@ -412,12 +412,12 @@ impl Simulation {
         }
         //4B3408..4B3458: the exact body facing gate; a mismatch turns
         //(Do_Turn 0x4B0EF0 -> Facing Set 0x4C9220) and returns.
-        let actor = self
+        let body_facing_current = self
             .substrate
             .entities
-            .get(id)
+            .body_facing_current(id, frame)
             .ok_or("retired Drive/Ship fresh owner")?;
-        if !fresh_heading_ready(actor.body_facing_current(frame), direction) {
+        if !fresh_heading_ready(body_facing_current, direction) {
             Self::track_do_turn(
                 &self.session,
                 &mut self.substrate,
@@ -1631,10 +1631,10 @@ impl Simulation {
         desired: u16,
     ) {
         let frame = session.binary_frame();
-        let Some(actor) = substrate.entities.get_mut(id) else {
+        let Some(body_facing) = substrate.entities.body_facing_mut(id) else {
             return;
         };
-        super::drive_do_turn(actor, desired, frame);
+        super::drive_do_turn(body_facing, desired, frame);
     }
 }
 
@@ -2218,8 +2218,12 @@ mod tests {
             &mut effects
         ));
         let frame = sim.session.binary_frame();
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.body_facing.snap(0x4000, frame);
+        let (actor, body_facing) = sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(id)
+            .unwrap();
+        body_facing.snap(0x4000, frame);
         actor
             .navigation
             .path_replay_mut()
@@ -2435,7 +2439,10 @@ mod tests {
 
         let actor = sim.substrate.entities.get(tank).unwrap();
         assert_eq!(actor.mission.effective().known(), Some(MissionType::Attack));
-        assert_eq!(actor.attack_target.target(), Some(TargetKind::Entity(tree)));
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(tank),
+            Some(TargetKind::Entity(tree))
+        );
         assert_eq!(actor.mission.suspended().known(), Some(MissionType::Move));
         assert_eq!(actor.navigation.suspended_nav_com(), Some(destination));
         assert_eq!(actor.navigation.nav_com(), None);
@@ -2459,7 +2466,10 @@ mod tests {
         restored.rebuild_caches_after_load(terrain, speed_config, &rules);
         assert!(restored.rebuild_dynamic_navigation(&rules));
         let actor = restored.substrate.entities.get(tank).unwrap();
-        assert_eq!(actor.attack_target.target(), Some(TargetKind::Entity(tree)));
+        assert_eq!(
+            restored.substrate.entities.attack_target_of(tank),
+            Some(TargetKind::Entity(tree))
+        );
         assert_eq!(actor.mission.suspended().known(), Some(MissionType::Move));
         assert_eq!(actor.navigation.suspended_nav_com(), Some(destination));
 
@@ -2484,7 +2494,7 @@ mod tests {
                 "the existing Terrain receiver takes the cannon's Wood damage"
             );
             let actor = sim.substrate.entities.get(tank).unwrap();
-            assert_eq!(actor.attack_target.target(), None);
+            assert_eq!(sim.substrate.entities.attack_target_of(tank), None);
             assert_eq!(actor.mission.suspended(), MissionId::NONE);
             // Foot Restore4D8F80..4D8FA6 reads +5A8 into the destination
             // setter without clearing the retained archive.

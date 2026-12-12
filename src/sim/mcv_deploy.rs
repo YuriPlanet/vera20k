@@ -215,7 +215,7 @@ pub(crate) fn hunt_deploys(
     };
     deploys_into(interner, entity, rules).is_some_and(|yard| {
         yard.build_const_eligible()
-            || entity.attack_target.target().is_some()
+            || entities.attack_target_of(id).is_some()
             || owner_is_human(session, houses, entity.owner())
     })
 }

@@ -84,8 +84,14 @@ fn unit_refusals_match_native_and_leave_orders_and_rng_untouched() {
         if flag("turn") {
             facing.set(0x4000, frame);
         }
-        actor.body_facing = facing;
-        let admitted = unit_scatter_admitted(&StringInterner::new(), &actor, flags, &rules, now);
+        let admitted = unit_scatter_admitted(
+            &StringInterner::new(),
+            &actor,
+            facing,
+            flags,
+            &rules,
+            now,
+        );
         assert_eq!(admitted, row["admitted"].as_bool().unwrap(), "{input}");
         if !admitted {
             // The production receiver, not only the predicate: a refusal
@@ -94,6 +100,7 @@ fn unit_refusals_match_native_and_leave_orders_and_rng_untouched() {
             let mut sim = Simulation::new();
             sim.session.set_binary_frame_for_test(now);
             sim.substrate.entities.insert(actor);
+            *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing;
             let rng = sim.scenario_rng.state();
             assert!(
                 !sim.scatter(
@@ -129,6 +136,7 @@ fn unit_checks_active_locomotor_and_body_rotation_not_stashed_slot_or_turret() {
     assert!(!unit_scatter_admitted(
         &StringInterner::new(),
         &actor,
+        FacingClass::default(),
         flags,
         &rules,
         100
@@ -148,7 +156,14 @@ fn unit_checks_active_locomotor_and_body_rotation_not_stashed_slot_or_turret() {
             ))
     );
     assert!(
-        unit_scatter_admitted(&StringInterner::new(), &actor, flags, &rules, 100),
+        unit_scatter_admitted(
+            &StringInterner::new(),
+            &actor,
+            FacingClass::default(),
+            flags,
+            &rules,
+            100
+        ),
         "no moving or turret gate, and no-kidding passes the NavCom"
     );
 }
@@ -466,11 +481,6 @@ fn receive_damage_scatter_gates_match_original_execution() {
         if flag("tether") {
             actor.seldom.tether.set_for_test(Some(9));
         }
-        if flag("target") {
-            actor
-                .attack_target
-                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
-        }
         if flag("nav") {
             actor
                 .navigation
@@ -488,6 +498,13 @@ fn receive_damage_scatter_gates_match_original_execution() {
             ),
         );
         sim.substrate.entities.insert(actor);
+        if flag("target") {
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
+        }
         let retaliation = match input["retaliation"].as_str().unwrap() {
             "accepted" => DamageRetaliation::Accepted,
             "refused" => DamageRetaliation::Refused,
@@ -496,6 +513,7 @@ fn receive_damage_scatter_gates_match_original_execution() {
         let human = owner_is_human(&sim.session, &sim.houses, owner);
         let admitted = receive_damage_scatter_admitted(
             sim.substrate.entities.get(1).unwrap(),
+            sim.substrate.entities.attack_target_of(1).is_some(),
             retaliation,
             human,
             &rules,
@@ -610,16 +628,18 @@ fn unit_source_arm_matches_original_execution() {
             miner.set_unload_active_for_test(true);
             sim.substrate.install_miner_record(unit, miner);
         }
-        let actor = sim.substrate.entities.get_mut(unit).unwrap();
+        let (actor, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(unit)
+            .unwrap();
         if flag("nav") {
             actor
                 .navigation
                 .set_nav_com_for_test(Some(NavTargetRef::cell(8, 8)));
         }
         if flag("target") {
-            actor
-                .attack_target
-                .set_for_test(Some(TargetKind::Cell(5, 5)));
+            attack_target.set_for_test(Some(TargetKind::Cell(5, 5)));
         }
         let head = coord("head", [0, 0, 0]);
         if head != [0, 0, 0] {

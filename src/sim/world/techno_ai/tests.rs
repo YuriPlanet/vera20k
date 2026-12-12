@@ -383,7 +383,7 @@ fn update_mission_test_fixture(
 }
 
 fn target_of(entities: &EntityStore, id: u64) -> Option<TargetKind> {
-    entities.get(id).unwrap().attack_target.target()
+    entities.attack_target_of(id)
 }
 
 /// Commit `current` with its dispatch timer due from `frame`.
@@ -596,13 +596,11 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             .register(crate::sim::house_state::HouseState::new(
                 soviet, 0, None, human, 0, 10,
             ));
-        let actor = sim.substrate.entities.get_mut(1).unwrap();
+        let (actor, attack_target) = sim.substrate.entities.get_mut_with_attack_target(1).unwrap();
         actor
             .mission
             .apply_test_fixture(fixture_with_current(&actor.mission, MissionType::Move));
-        actor
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(2)));
+        attack_target.set_for_test(Some(TargetKind::Entity(2)));
         actor.berserk.set_active_for_test(true);
         actor.berserk.set_timer_for_test(2);
         let step = |sim: &mut Simulation| {
@@ -625,7 +623,7 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             (
                 actor.berserk.is_active(),
                 actor.berserk.timer(),
-                actor.attack_target.target().is_some(),
+                sim.substrate.entities.attack_target_of(1).is_some(),
                 actor.mission.queued().known(),
             )
         };
@@ -755,10 +753,14 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
     let mut sim = Simulation::with_seed(0x7389);
     let rules = move_cadence_rules();
     let mut unit = entity_of(1, EntityCategory::Unit);
-    unit.attack_target.set_for_test(Some(TargetKind::Entity(2)));
     unit.seldom.weapon_burst.complete_shot(2);
     commit_due_mission(&mut unit.mission, MissionType::Move, 0);
     register_entity(&mut sim.substrate.entities, &mut sim.interner, unit);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(2)));
     sim.substrate
         .entities
         .passive_scan_mut_for_test(1)
@@ -774,7 +776,7 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
         MissionId::from_known(MissionType::Guard)
     );
     assert!(
-        entity.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(1).is_none(),
         "Assign_Target(NULL) on arrival"
     );
     assert!(!sim.substrate.entities.passive_scan(1).unwrap().acquired());
@@ -1195,7 +1197,7 @@ fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
     target_reach_step(&mut sim, mcv, &rules, None, &mut FrameEffects::default());
     let entity = sim.substrate.entities.get(mcv).unwrap();
     assert_eq!(
-        entity.attack_target.target(),
+        sim.substrate.entities.attack_target_of(mcv),
         None,
         "the exhausted arm dropped the Target"
     );

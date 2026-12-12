@@ -138,12 +138,23 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
     }
     let sim = &mut scene.runtime.simulation;
     for &id in &actors {
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .rearm_timer_mut_for_test(id)
+            .unwrap()
+            .set_for_test(CdTimer::from_raw(0, 0));
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .unwrap()
+            .set_for_test(
+                (id == primary && input["target_impact"] == true)
+                    .then(|| TargetKind::Cell(115, 59)),
+            );
         let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
         actor.set_on_bridge(false);
-        actor
-            .seldom
-            .rearm_timer
-            .set_for_test(CdTimer::from_raw(0, 0));
         actor.navigation.set_nav_com_for_test(None);
         actor.navigation.set_suspended_nav_com_for_test(None);
         actor.mission.apply_test_fixture(MissionTestFixture {
@@ -160,9 +171,6 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
             ai_counter: 0,
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
-        actor.attack_target.set_for_test(
-            (id == primary && input["target_impact"] == true).then(|| TargetKind::Cell(115, 59)),
-        );
         actor.seldom.suspended_attack_target.set_for_test(
             (id == primary)
                 .then(|| input.get("restore_target"))
@@ -251,7 +259,7 @@ fn snapshot(
         json!({"health":member.health.current(),"alive":u8::from(member.lifecycle.object_alive()),
             "limbo":u8::from(member.lifecycle.in_limbo()),"marked":u8::from(member.lifecycle.cell_marked()),
             "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.test_parts().substrate.occupancy, &sim.test_parts().substrate.entities, &sim.test_parts().terrain_objects, sim.test_parts().map.resolved_terrain.as_ref(), CellObjectMember::Entity(id)),actors),
-            "target":target_name(member.attack_target.target().as_ref())})
+            "target":target_name(sim.test_parts().substrate.entities.attack_target_of(id).as_ref())})
     });
     let current = (actor.position.rx(), actor.position.ry());
     let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
@@ -264,6 +272,12 @@ fn snapshot(
         .unwrap()
         .head_to()
         .map_or([0; 3], |head| [head.x, head.y, head.z]);
+    let rearm = sim
+        .test_parts()
+        .substrate
+        .entities
+        .rearm_timer(actors[0])
+        .unwrap();
     json!({
         "second":second,"health":actor.health.current(),"alive":u8::from(actor.lifecycle.object_alive()),
         "marked":u8::from(actor.lifecycle.cell_marked()),"limbo":u8::from(actor.lifecycle.in_limbo()),
@@ -277,12 +291,12 @@ fn snapshot(
         "owner_active_units":sim.test_parts().houses[&owner].tracking().active_for_test().0-other_active_units,
         "current_land":terrain.cell(current.0,current.1).unwrap().land_type,
         "impact_land":terrain.cell(115,59).unwrap().land_type,
-        "target":target_name(actor.attack_target.target().as_ref()),
+        "target":target_name(sim.test_parts().substrate.entities.attack_target_of(actors[0]).as_ref()),
         "mission":actor.mission.current().raw(),"suspended":actor.mission.suspended().raw(),
         "suspended_target":target_name(actor.seldom.suspended_attack_target.target().as_ref()),
         "nav":if actor.navigation.nav_com().is_none(){"null"}else{"unexpected nav"},
         "head":head,"xyz":[xyz.x,xyz.y,xyz.z],
-        "timer":[actor.seldom.rearm_timer.start_frame(),0,actor.seldom.rearm_timer.duration()],
+        "timer":[rearm.start_frame(),0,rearm.duration()],
     })
 }
 

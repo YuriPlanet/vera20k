@@ -78,12 +78,13 @@ fn rng_sha(hex: String) -> String {
 
 fn mission_state(entities: &crate::sim::entity_store::EntityStore, id: u64) -> Value {
     let actor = entities.get(id).unwrap();
+    let rearm = entities.rearm_timer(id).unwrap();
     let dispatch = actor.mission.dispatch_timer();
     json!({"mission":actor.mission.current().raw(),
         "queued":actor.mission.queued().raw(),"status":actor.mission.handler_state(),
         "mission_visit_count":entities.mission_ai_counter(id).unwrap(),
         "dispatch":[dispatch.start_frame(),dispatch.delay()],
-        "rearm":[actor.seldom.rearm_timer.start_frame(),actor.seldom.rearm_timer.duration()]})
+        "rearm":[rearm.start_frame(),rearm.duration()]})
 }
 
 fn passive_scan_state(passive_scan: crate::sim::world::PassiveScan) -> Value {
@@ -185,6 +186,7 @@ fn paid_snapshot(
                 "constructor_reverse":a.runtime().constructor_reverse,"inactive":a.runtime().inactive,
                 "paused":a.runtime().paused}}))
         .collect();
+    let rearm = sim.test_parts().substrate.entities.rearm_timer(id).unwrap();
     json!({
         "next_frame":sim.test_parts().session.binary_frame(),
         "game_speed":sim.test_parts().session.game_options().game_speed,
@@ -196,12 +198,12 @@ fn paid_snapshot(
             "health":actor.health.current(),"mission":actor.mission.current().raw(),
             "queued":actor.mission.queued().raw(),
             "dispatch":[dispatch.start_frame(),dispatch.delay()],
-            "rearm":[actor.seldom.rearm_timer.start_frame(),actor.seldom.rearm_timer.duration()]},
+            "rearm":[rearm.start_frame(),rearm.duration()]},
         "nav_cell":nav(actor.navigation.nav_com()),
         "drive_destination":coordinate(actor.locomotor.as_ref().and_then(|l| l.selected_drive_runtime()).and_then(|r| r.retained()).and_then(|d| d.destination())),
         "drive_head":coordinate(actor.locomotor.as_ref().and_then(|l| l.selected_drive_runtime()).and_then(|r| r.retained()).and_then(|d| d.head_to())),
         "track_state":track_state,
-        "target_present":actor.attack_target.target().is_some(),
+        "target_present":sim.test_parts().substrate.entities.attack_target_of(id).is_some(),
         "live_bullet_positions":bullets.iter().map(|b|b["position"].clone()).collect::<Vec<_>>(),
         "bullets":bullets,"anims":anims,
         "anim_count":sim.test_parts().substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id)).count(),
@@ -617,10 +619,13 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 .unwrap_or(&runtime.resources.rules);
             let sim = &mut runtime.simulation;
             sim.resolve_type_handles(rules);
-            let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-            actor
-                .attack_target
+            sim.test_parts_mut()
+                .substrate
+                .entities
+                .attack_target_mut_for_test(id)
+                .unwrap()
                 .set_for_test(Some(TargetKind::Cell(87, 54)));
+            let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
             actor.set_in_playfield(row["input"].get("in_playfield").is_none_or(|v| v == 1));
             actor.mission.apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(row["before"]["mission"].as_i64().unwrap() as i32),
@@ -689,13 +694,12 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 sim.test_parts().scenario_rng.logical_state(),
                 sim.test_parts().mapgen_rng.logical_state(),
             );
-            let actor = sim.test_parts().substrate.entities.get(id).unwrap();
             assert_eq!(
                 mission_state(&sim.test_parts().substrate.entities, id),
                 row["before_mission_state"],
                 "{name} supplied mission state"
             );
-            let target_before = actor.attack_target.target();
+            let target_before = sim.test_parts().substrate.entities.attack_target_of(id);
             let result = sim
                 .approach_foot_target(
                     id,
@@ -705,18 +709,19 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 )
                 .unwrap();
             let actor = sim.test_parts().substrate.entities.get(id).unwrap();
+            let target_after = sim.test_parts().substrate.entities.attack_target_of(id);
             assert_eq!(
                 mission_state(&sim.test_parts().substrate.entities, id),
                 row["before_mission_state"],
                 "{name} direct Approach preserves mission/rearm state"
             );
             assert_eq!(
-                actor.attack_target.target().is_some(),
+                target_after.is_some(),
                 row["target_present"].as_bool().unwrap(),
                 "{name} target presence"
             );
             assert_eq!(
-                actor.attack_target.target() == target_before,
+                target_after == target_before,
                 row["target_unchanged"].as_bool().unwrap(),
                 "{name} target identity"
             );
@@ -767,9 +772,7 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 "{name} blockage timer"
             );
             if let Some(expected) = row.get("target_cell") {
-                let actual = actor
-                    .attack_target
-                    .target()
+                let actual = target_after
                     .map(|a| match a {
                         crate::sim::combat::TargetKind::Cell(x, y) => json!([x, y]),
                         other => panic!("unexpected target {other:?}"),
@@ -879,7 +882,13 @@ fn retail_fv_approaches_a_firing_cell_before_its_first_paid_step() {
         "native MissionAttack chooses a firing cell before the same object's Drive Process"
     );
     assert_eq!(
-        actor.attack_target.target().unwrap(),
+        runtime
+            .simulation
+            .test_parts()
+            .substrate
+            .entities
+            .attack_target_of(id)
+            .unwrap(),
         crate::sim::combat::TargetKind::Cell(87, 54)
     );
     assert!(

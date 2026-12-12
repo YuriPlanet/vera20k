@@ -225,9 +225,8 @@ fn undeployed_unit_faces_the_building_types_deploy_facing() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(unit)
-                .unwrap()
-                .body_facing_byte(frame),
+                .body_facing_byte(unit, frame)
+                .unwrap(),
             expected
         );
     }

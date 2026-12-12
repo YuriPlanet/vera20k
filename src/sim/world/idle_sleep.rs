@@ -745,7 +745,7 @@ fn building_sleep(
             == crate::sim::estimated_health::EstimatedHealth::from_raw(health)
         && entity.mission.current().known() == Some(MissionType::Guard)
         && entity.mission.queued() == MissionId::NONE
-        && entity.attack_target.target().is_none()
+        && entities.attack_target_at(slot).target().is_none()
         // UpdateAnimation sets `+0x6DD` every visit until a Commence
         // clears it (`0x0043FE4D`): set is its resting value.
         && entity.building_ready_latch() == 1
@@ -1002,6 +1002,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && !entity.seldom.mega_mission.is_attack_move()
         && !crate::sim::movement::motion_query::is_moving_now(
             entity,
+            entities.body_facing_at(slot),
             crate::sim::movement::SpeedRules::new(rules, interner, houses),
             now,
         )
@@ -1094,7 +1095,7 @@ fn infantry_rests(
     bombed: bool,
 ) -> bool {
     object.idle_rate == 0
-        && entity.attack_target.target().is_none()
+        && entities.attack_target_at(slot).target().is_none()
         && entity.navigation.nav_com().is_none()
         && !entity.navigation.destination_setter_owed()
         && entity.health.current() == object.strength

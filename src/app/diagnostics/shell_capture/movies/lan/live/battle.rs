@@ -1122,7 +1122,10 @@ impl BattleOpening {
                     >= 10
                     && [actor, target].iter().all(|entity| {
                         entity.navigation.nav_com().is_none()
-                            && entity.attack_target.target().is_none()
+                            && sim
+                                .entities()
+                                .attack_target_of(entity.stable_id())
+                                .is_none()
                     })
                 {
                     let index = usize::from(!host);
@@ -1425,14 +1428,17 @@ impl BattleOpening {
         };
         let [actor, target] = self.fighter_ids()?;
         let sim = simulation(sim_runtime)?;
-        let actor = sim.entities().get(actor).context("firing paid GI")?;
+        let actor_id = actor;
+        let _ = sim.entities().get(actor_id).context("firing paid GI")?;
+        let actor_rearm = sim.entities().rearm_timer(actor_id).unwrap_or_default();
         let target = sim.entities().get(target).context("shot paid GI")?;
         if target.health.current() < self.attack_health.context("Attack health baseline")?
-            && actor.seldom.rearm_timer.start_frame() >= admitted as i32
-            && actor.seldom.rearm_timer.duration() > 0
+            && actor_rearm.start_frame() >= admitted as i32
+            && actor_rearm.duration() > 0
         {
             ensure!(
-                actor.attack_target.target() == Some(TargetKind::Entity(target.stable_id())),
+                sim.entities().attack_target_of(actor_id)
+                    == Some(TargetKind::Entity(target.stable_id())),
                 "observed damage after the attacker lost its manual target"
             );
             let snapshot = combat_snapshot(sim_runtime, self.fighter_ids()?, frame)?;
@@ -1517,7 +1523,7 @@ impl BattleOpening {
                     "manual Attack actor was not an upright GI"
                 );
                 ensure!(
-                    entity.attack_target.target() == Some(TargetKind::Entity(target))
+                    sim.entities().attack_target_of(actor) == Some(TargetKind::Entity(target))
                         && (entity.mission.current().raw() == 1
                             || entity.mission.queued().raw() == 1),
                     "executed raw Attack did not install its target and current/queued mission"
@@ -1550,12 +1556,10 @@ impl BattleOpening {
                     self.hit_observation.is_some(),
                     "Host Stop executed before the manual Attack's shot"
                 );
-                let entity = simulation(sim_runtime)?
-                    .entities()
-                    .get(actor)
-                    .context("stopped GI")?;
+                let sim = simulation(sim_runtime)?;
+                let entity = sim.entities().get(actor).context("stopped GI")?;
                 ensure!(
-                    entity.attack_target.target().is_none()
+                    sim.entities().attack_target_of(actor).is_none()
                         && entity.navigation.nav_com().is_none()
                         && entity.navigation.suspended_nav_com().is_none()
                         && entity.seldom.suspended_attack_target.target().is_none()
@@ -1623,10 +1627,9 @@ impl BattleOpening {
                     .context("rallied repair GAPILE")?
                     .entity_id,
             )?;
-            let gi = sim
-                .entities()
-                .get(u64::try_from(attack.source_id)?)
-                .context("friendly-fire GI")?;
+            let gi_id = u64::try_from(attack.source_id)?;
+            let gi = sim.entities().get(gi_id).context("friendly-fire GI")?;
+            let gi_rearm = sim.entities().rearm_timer(gi_id).unwrap_or_default();
             let current = repair_snapshot(&match_state.sim_runtime, producer, frame)?;
             ensure!(
                 current.health > 0 && gi.is_alive(),
@@ -1641,7 +1644,7 @@ impl BattleOpening {
                     "capture missed friendly force-fire execution boundary"
                 );
                 ensure!(
-                    gi.attack_target.target() == Some(TargetKind::Entity(producer))
+                    sim.entities().attack_target_of(gi_id) == Some(TargetKind::Entity(producer))
                         && (gi.mission.current().raw() == 1 || gi.mission.queued().raw() == 1),
                     "executed friendly force-fire did not install GAPILE target/Attack"
                 );
@@ -1653,11 +1656,11 @@ impl BattleOpening {
                 && observation
                     .attack_health
                     .is_some_and(|health| current.health < health)
-                && gi.seldom.rearm_timer.start_frame() >= attack_due as i32
-                && gi.seldom.rearm_timer.duration() > 0
+                && gi_rearm.start_frame() >= attack_due as i32
+                && gi_rearm.duration() > 0
             {
                 ensure!(
-                    gi.attack_target.target() == Some(TargetKind::Entity(producer)),
+                    sim.entities().attack_target_of(gi_id) == Some(TargetKind::Entity(producer)),
                     "GAPILE damage observed after losing friendly force-fire target"
                 );
                 observation.damage = Some(json!({"state":current,
@@ -1679,7 +1682,7 @@ impl BattleOpening {
                         "friendly-fire Stop preceded real rifle damage"
                     );
                     ensure!(
-                        gi.attack_target.target().is_none()
+                        sim.entities().attack_target_of(gi_id).is_none()
                             && gi.seldom.suspended_attack_target.target().is_none()
                             && gi.navigation.nav_com().is_none()
                             && gi.navigation.suspended_nav_com().is_none()
@@ -3289,15 +3292,16 @@ fn combat_snapshot(sim_runtime: &SimHost, ids: [u64; 2], frame: u32) -> Result<V
     let mut entities = Vec::new();
     for id in ids {
         let entity = sim.entities().get(id).context("paid encounter GI")?;
+        let rearm = sim.entities().rearm_timer(id).unwrap_or_default();
         entities.push(json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
             "alive":entity.is_alive(),"position":entity.position,"health":entity.health.current(),
             "deployed":entity.is_deployed(),"deploying":entity.infantry_deploy_doing(),
             "mission":entity.mission.current().raw(),"queued_mission":entity.mission.queued().raw(),
-            "target":entity.attack_target.target(),"destination":entity.navigation.nav_com(),
+            "target":sim.entities().attack_target_of(id),"destination":entity.navigation.nav_com(),
             "suspended_target":entity.seldom.suspended_attack_target.target(),
             "suspended_destination":entity.navigation.suspended_nav_com(),
             "nav_queue":entity.navigation.nav_queue(),
-            "rearm_start":entity.seldom.rearm_timer.start_frame(),"rearm_duration":entity.seldom.rearm_timer.duration()}));
+            "rearm_start":rearm.start_frame(),"rearm_duration":rearm.duration()}));
     }
     Ok(json!({"native_frame":frame,"entities":entities}))
 }

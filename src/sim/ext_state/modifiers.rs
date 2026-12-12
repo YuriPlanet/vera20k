@@ -861,7 +861,7 @@ impl ModifierStore {
             self.refresh_house(houses, house, target);
             return;
         }
-        let Some(entity) = entities.get_mut(target) else {
+        let Some((entity, body_facing)) = entities.get_mut_with_body_facing(target) else {
             return;
         };
         let mut stats: [Terms; Stat::COUNT] = std::array::from_fn(|_| Terms::NONE);
@@ -891,7 +891,7 @@ impl ModifierStore {
                 group_counts,
             })
         });
-        self.apply_rot(entity, target, rot_held);
+        self.apply_rot(entity, body_facing, target, rot_held);
     }
 
     /// Recomposes house `index`'s `BuildTimeMultiplier` (target `target`)
@@ -947,36 +947,38 @@ impl ModifierStore {
     /// The `ROTMultiplier` write after `target`'s terms changed: while the
     /// property holds, the native word (taken from the body the first time)
     /// scaled; when it stops, the native word back.
-    fn apply_rot(&mut self, entity: &mut GameEntity, target: u64, rot_held: bool) {
+    fn apply_rot(
+        &mut self,
+        entity: &GameEntity,
+        body_facing: &mut crate::sim::movement::FacingClass,
+        target: u64,
+        rot_held: bool,
+    ) {
         if !rot_held {
             if let Some(native) = self.native_rots.remove(&target) {
-                entity.body_facing.set_rate_word(native);
+                body_facing.set_rate_word(native);
             }
             return;
         }
         let native = *self
             .native_rots
             .entry(target)
-            .or_insert_with(|| entity.body_facing.rot_per_frame());
+            .or_insert_with(|| body_facing.rot_per_frame());
         let factor = entity.with_module_modifiers(Stat::Rot, 1.0);
-        entity
-            .body_facing
-            .set_rate_word(scaled_rate(native, factor));
+        body_facing.set_rate_word(scaled_rate(native, factor));
     }
 
     /// `Set_ROT` from a type `ROT=` on `id`'s body facing, through the
     /// module `ROTMultiplier`: the native word without one.
     fn set_body_rot(&mut self, entities: &mut EntityStore, id: u64, rot: i32) {
-        let Some(entity) = entities.get_mut(id) else {
+        let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) else {
             return;
         };
-        entity.body_facing.set_rot(rot);
+        body_facing.set_rot(rot);
         if let Some(native) = self.native_rots.get_mut(&id) {
-            *native = entity.body_facing.rot_per_frame();
+            *native = body_facing.rot_per_frame();
             let factor = entity.with_module_modifiers(Stat::Rot, 1.0);
-            entity
-                .body_facing
-                .set_rate_word(scaled_rate(*native, factor));
+            body_facing.set_rate_word(scaled_rate(*native, factor));
         }
     }
 }

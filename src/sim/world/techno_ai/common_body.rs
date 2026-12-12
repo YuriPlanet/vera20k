@@ -620,9 +620,7 @@ pub(super) fn drop_airborne_target_step(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(crate::sim::combat::TargetKind::Entity(target_id)) = entities
-        .get(id)
-        .and_then(|entity| entity.attack_target.target())
+    let Some(crate::sim::combat::TargetKind::Entity(target_id)) = entities.attack_target_of(id)
     else {
         return false;
     };
@@ -687,7 +685,7 @@ pub(super) fn drop_unsensed_cloaked_target_step(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    let Some(crate::sim::combat::TargetKind::Entity(target_id)) = entity.attack_target.target()
+    let Some(crate::sim::combat::TargetKind::Entity(target_id)) = entities.attack_target_of(id)
     else {
         return;
     };
@@ -1102,6 +1100,12 @@ pub(super) fn techno_common_steps(
                 .then(|| rules.object_by_handle(object))
         });
     if let Some(object) = rocking_type {
+        let body_facing_current = sim
+            .substrate
+            .entities
+            .body_facing(id)
+            .unwrap_or_default()
+            .current(sim.session.binary_frame());
         let needs_self_damage = sim
             .substrate
             .entities
@@ -1111,7 +1115,7 @@ pub(super) fn techno_common_steps(
                     entity,
                     object,
                     rules.general.fallback_coefficient,
-                    sim.session.binary_frame(),
+                    body_facing_current,
                 )
             });
         if needs_self_damage {
@@ -1349,8 +1353,8 @@ fn charge_turret_step(
     else {
         return;
     };
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.update_charge_turret(session.binary_frame() as i32, object);
+    if let Some((entity, rearm_timer)) = substrate.entities.get_mut_with_rearm_timer(id) {
+        entity.update_charge_turret(session.binary_frame() as i32, object, *rearm_timer);
     }
 }
 
@@ -1451,7 +1455,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return false;
     };
     // A target that no longer resolves never reaches this check natively
@@ -1567,7 +1571,7 @@ pub(super) fn target_reach_step(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = sim.substrate.entities.attack_target_of(id) else {
         return;
     };
     if !target_reach_asks(&*sim.team_script_vm, id, entity) {
@@ -1622,7 +1626,7 @@ pub(super) fn target_reach_step(
     if entity.navigation.nav_com().is_some() {
         return;
     }
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = sim.substrate.entities.attack_target_of(id) else {
         return;
     };
     let weapon = target_scan::select_weapon(
@@ -1695,7 +1699,7 @@ pub(in crate::sim::world) fn target_reach_acts(
     rules: &RuleSet,
 ) -> bool {
     use crate::sim::combat::TargetKind;
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return false;
     };
     if !target_reach_asks(teams, id, entity) {
@@ -1845,7 +1849,7 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
     use crate::sim::combat::{TargetKind, combat_weapon};
     // The target is read before the house only to spare an object without
     // one the house lookups; neither test writes (VERA-only order).
-    let Some(target_kind) = entity.attack_target.target() else {
+    let Some(target_kind) = entities.attack_target_of(id) else {
         return false;
     };
     let house = if entity.passenger_role().transporter().is_some() {
@@ -2492,11 +2496,7 @@ pub(super) fn healer_target_drop_step(
                 .is_some_and(|kind| combat_damage_heals(entities, interner, entity, kind, rules))
         })
     };
-    let target = |entities: &EntityStore| {
-        entities
-            .get(id)
-            .and_then(|entity| entity.attack_target.target())
-    };
+    let target = |entities: &EntityStore| entities.attack_target_of(id);
     let allied = |entities: &EntityStore,
                   interner: &StringInterner,
                   alliances: &HouseAlliances,
@@ -2846,7 +2846,11 @@ pub(super) fn clear_passive_target_off_mission(
     rules: &RuleSet,
 ) {
     if !entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
-        off_mission_clear_drops(entity, entities.passive_scan_at(slot))
+        off_mission_clear_drops(
+            entity,
+            entities.attack_target_at(slot),
+            entities.passive_scan_at(slot),
+        )
     }) {
         return;
     }
@@ -2876,9 +2880,10 @@ pub(super) fn clear_passive_target_off_mission(
 /// (`world::steady_ai`).
 pub(in crate::sim::world) fn off_mission_clear_drops(
     entity: &GameEntity,
+    attack_target: crate::sim::combat::TarCom,
     passive_scan: crate::sim::world::PassiveScan,
 ) -> bool {
-    entity.attack_target.target().is_some()
+    attack_target.target().is_some()
         && passive_scan.acquired()
         && PASSIVE_TARGET_CLEAR_MISSIONS.contains(&entity.passive_acquire_mission())
 }

@@ -168,10 +168,6 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 crate::sim::mission::mega_mission::MegaMission::attack_move(Some(
                     crate::sim::combat::TargetKind::Cell(2, 0),
                 ));
-        } else {
-            entity
-                .attack_target
-                .set_for_test(Some(TargetKind::Cell(0, 0)));
         }
         entity.locomotor = Some(LocomotorState::for_test_kind(match category {
             EntityCategory::Unit => LocomotorKind::Drive,
@@ -206,6 +202,11 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         let entity_id = entity.stable_id();
         sim.substrate.entities.insert(entity);
         if category != EntityCategory::Unit {
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(entity_id)
+                .unwrap()
+                .set_for_test(Some(TargetKind::Cell(0, 0)));
             sim.substrate
                 .entities
                 .passive_scan_mut_for_test(entity_id)
@@ -283,7 +284,12 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 "{category:?} final Tube leaf runs exactly once and restores occupancy"
             );
             if category == EntityCategory::Unit {
-                assert!(entity.attack_target.target().is_none());
+                assert!(
+                    sim.substrate
+                        .entities
+                        .attack_target_of(entity.stable_id())
+                        .is_none()
+                );
                 assert!(
                     !sim.substrate
                         .entities
@@ -306,7 +312,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                         .acquired()
                 );
                 assert!(matches!(
-                    entity.attack_target.target(),
+                    sim.substrate.entities.attack_target_of(entity.stable_id()),
                     Some(crate::sim::combat::TargetKind::Cell(0, 0))
                 ));
                 assert_eq!(
@@ -347,10 +353,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             // fact this Tube-ordering test is not about.
             sim.foot_arrival_target_handler(1, &rules, &mut ObjectAiCtx::default());
             assert!(matches!(
-                sim.substrate
-                    .entities
-                    .get(1)
-                    .and_then(|entity| entity.attack_target.target()),
+                sim.substrate.entities.attack_target_of(1),
                 Some(crate::sim::combat::TargetKind::Entity(2))
             ));
         }

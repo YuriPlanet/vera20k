@@ -66,6 +66,8 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
             "the stock Unit arm reverses the magnetic beam's endpoints",
         );
         let firer = sim.substrate.entities.get(source).unwrap();
+        let firer_body_facing = sim.substrate.entities.body_facing(source).unwrap();
+        let firer_attack_target = sim.substrate.entities.attack_target_of(source);
         let object = sim.interner.object_type(firer.type_ref(), &rules).unwrap();
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
             &sim.substrate.entities,
@@ -74,7 +76,11 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
             sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
-            &crate::sim::combat::fire_coord::FireSource::of_entity(firer),
+            &crate::sim::combat::fire_coord::FireSource::of_entity(
+                firer,
+                firer_body_facing,
+                firer_attack_target,
+            ),
             object,
             0,
             0,

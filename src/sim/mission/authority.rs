@@ -308,9 +308,9 @@ fn evaluate_ready(
     rules: &RuleSet,
 ) -> ReadyResult {
     {
-        let entity = world
+        let (slot, entity) = world
             .entities
-            .get(receiver)
+            .get_in_hot_slot(receiver)
             .ok_or(ReadyUnavailable::WorldLookup)?;
         // Derived here, at the gate, rather than read from a per-tick cache:
         // native's readiness virtual performs a fresh locomotor call every time
@@ -319,11 +319,12 @@ fn evaluate_ready(
         // the second call with the first call's state.
         let locomotor = crate::sim::movement::ready_producer::ready_state_for(
             entity,
+            world.entities.body_facing_at(slot),
             crate::sim::movement::SpeedRules::new(rules, world.interner, world.houses),
             world.binary_frame,
         )
         .or(Some(DEGRADED_NOT_MOVING));
-        let attack_target_present = entity.attack_target.target().is_some();
+        let attack_target_present = world.entities.attack_target_at(slot).target().is_some();
 
         match entity.category() {
             EntityCategory::Unit => {
@@ -1355,13 +1356,13 @@ fn override_before_setters<E: ConcreteMissionEffects>(
         receiver,
         request,
     )?;
+    let target = entities.attack_target_of(receiver);
     let entity = entities
         .get_mut(receiver)
         .expect("preflight cannot remove receiver");
     if category != EntityCategory::Structure {
         entity.navigation.suspend_nav_com();
     }
-    let target = entity.attack_target.target();
     let note = entity.note_names();
     entity.seldom.suspended_attack_target.archive(target, note);
     verb::override_base(&mut entity.mission, packet.mission);
@@ -1740,9 +1741,6 @@ mod tests {
                 let prior_target =
                     (before["target"] == "new_target").then_some(TargetKind::Entity(2));
                 actor
-                    .attack_target
-                    .set_for_test(prior_target.map(|_| TargetKind::Entity(2)));
-                actor
                     .navigation
                     .set_nav_com_for_test(Some(NavTargetRef::cell(12, 10)));
                 actor
@@ -1768,6 +1766,11 @@ mod tests {
                     0,
                 );
                 sim.substrate.entities.insert(actor);
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(1)
+                    .unwrap()
+                    .set_for_test(prior_target.map(|_| TargetKind::Entity(2)));
                 sim.substrate
                     .entities
                     .install_native_stage_fixture(1, stage_fixture);
@@ -1859,7 +1862,7 @@ mod tests {
                     "{name}",
                 );
                 assert_eq!(
-                    actor.attack_target.target(),
+                    sim.substrate.entities.attack_target_of(1),
                     (after["target"] == "new_target").then_some(TargetKind::Entity(2)),
                     "{name}",
                 );
@@ -1919,14 +1922,16 @@ mod tests {
         let mut aircraft = entity(EntityCategory::Aircraft, MissionId::from_raw(4));
         aircraft.mission_leaf = MissionLeafState::aircraft_raw_for_test(9, 1);
         aircraft
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(7)));
-        aircraft
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(1, 2)));
         let before =
             crate::util::save_codec::serialize(&aircraft).expect("serialize blocked Aircraft");
         let mut sim = sim_with(aircraft);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(7)));
         let mut effects = RecordingConcreteMissionEffects::available();
 
         sim.mission_override_exact_with_effects(
@@ -1943,6 +1948,10 @@ mod tests {
         let after = crate::util::save_codec::serialize(sim.substrate.entities.get(1).unwrap())
             .expect("serialize result");
         assert_eq!(after, before);
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(1),
+            Some(TargetKind::Entity(7))
+        );
         assert!(effects.events.is_empty());
     }
 

@@ -580,7 +580,13 @@ impl StructureArt {
 
 impl Place {
     /// `world_z_leptons` is `object_world_z_leptons` on the live map.
-    fn of(entity: &GameEntity, pose: &RenderPose, world_z_leptons: i32, at: &Capture<'_>) -> Self {
+    fn of(
+        entity: &GameEntity,
+        attack_target: Option<crate::sim::combat::TargetKind>,
+        pose: &RenderPose,
+        world_z_leptons: i32,
+        at: &Capture<'_>,
+    ) -> Self {
         use crate::rules::locomotor_type::LocomotorKind;
         let sim = at.sim;
         let locomotor = entity.locomotor.as_ref().map(|loco| loco.active_kind());
@@ -599,7 +605,7 @@ impl Place {
             || (entity.seldom.selection.is_selected()
                 && entity.category() != EntityCategory::Structure)
             || (entity.category() == EntityCategory::Unit
-                && entity.attack_target.target().is_some()
+                && attack_target.is_some()
                 && at
                     .rules()
                     .object(sim.interner().resolve(entity.type_ref()))
@@ -647,9 +653,7 @@ impl Place {
             world_z_leptons_off_map: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity, None,
             ),
-            jumpjet_target_facing: entity
-                .attack_target
-                .target()
+            jumpjet_target_facing: attack_target
                 .filter(|_| {
                     entity.category() == EntityCategory::Infantry
                         && locomotor == Some(LocomotorKind::Jumpjet)
@@ -762,14 +766,14 @@ impl Seen {
 }
 
 impl ObjectRecord {
-    fn capture(entity: &GameEntity, at: &Capture<'_>) -> Self {
-        let hot = at
-            .sim
-            .entities()
-            .hot_of(entity.stable_id())
-            .expect("captured entity is stored");
+    fn capture(
+        entity: &GameEntity,
+        hot: crate::sim::entity_store::PresentationHot,
+        at: &Capture<'_>,
+    ) -> Self {
         let pose = RenderPose::read(
             entity,
+            hot.body_facing(),
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
             at.high_terrain,
@@ -779,7 +783,7 @@ impl ObjectRecord {
         // radar all read.
         let location =
             crate::sim::movement::ground_pose::object_location(entity, at.sim.resolved_terrain());
-        let place = Place::of(entity, &pose, location.z, at);
+        let place = Place::of(entity, hot.attack_target(), &pose, location.z, at);
         let seen = Seen::of(entity, at);
         let hud = crate::app::presentation::ui_overlays::HudFacts::capture(entity, at, location);
 
@@ -796,7 +800,7 @@ impl ObjectRecord {
             on_bridge: entity.on_bridge(),
             ion_blast_lift: hot.ion_blast_lift_pixels(),
             position: entity.position,
-            body_facing: entity.body_facing,
+            body_facing: hot.body_facing(),
             body_frame_counter: hot.body_frame_counter(),
             unit_firing_counter: hot.unit_firing_counter(),
             unit_death_counter: hot.unit_death_counter(),
@@ -835,6 +839,7 @@ impl ObjectRecord {
                 harvesting_at_rest: miner.harvesting()
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
+                        hot.body_facing(),
                         crate::sim::movement::SpeedRules::new(
                             at.rules(),
                             at.sim.interner(),
@@ -889,9 +894,9 @@ impl ObjectRecord {
             scene,
             pose,
             shp_body_facing: if at.rules().ares() {
-                entity.body_facing_current_ares(at.binary_frame)
+                hot.body_facing_current_ares(at.binary_frame)
             } else {
-                entity.body_facing_current(at.binary_frame)
+                hot.body_facing_current(at.binary_frame)
             },
             tether_draw,
         }
@@ -1629,7 +1634,8 @@ impl PresentationFrame {
         let record = || {
             let objects = sim
                 .entities()
-                .par_map(|_, entity| ObjectRecord::capture(entity, &at));
+                .presentation_columns()
+                .par_map(|_, entity, hot| ObjectRecord::capture(entity, hot, &at));
             records = Some((Listed::of(&objects), objects));
         };
         crate::sim::parallel::alongside(
@@ -1835,9 +1841,38 @@ impl ObjectRecord {
     }
 
     /// The record of a test-built `entity` alone in an empty world under
+    /// empty rules, with `body_facing` installed in the dense SoA column
+    /// before presentation capture.
+    pub(crate) fn of_test_with_body_facing(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+    ) -> Self {
+        Self::of_test_in_with_body_facing(
+            entity,
+            body_facing,
+            None,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        )
+    }
+
+    /// The record of a test-built `entity` alone in an empty world under
     /// empty rules, with `stage_value` installed in the dense `StageClass`
     /// column before presentation capture.
     pub(crate) fn of_test_with_stage_value(entity: &GameEntity, stage_value: i32) -> Self {
+        Self::of_test_with_stage_and_body_facing(
+            entity,
+            stage_value,
+            crate::sim::movement::FacingClass::default(),
+        )
+    }
+
+    /// [`Self::of_test_with_stage_value`] with `body_facing` installed in the
+    /// dense SoA column before presentation capture.
+    pub(crate) fn of_test_with_stage_and_body_facing(
+        entity: &GameEntity,
+        stage_value: i32,
+        body_facing: crate::sim::movement::FacingClass,
+    ) -> Self {
         let mut sim = Simulation::new();
         *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
         let needed = entity.type_ref().index().max(entity.owner().index()) as usize + 1;
@@ -1847,6 +1882,9 @@ impl ObjectRecord {
             interner.intern(&format!("TEST-FILLER-{filler}"));
         }
         sim.entities_mut_for_test().insert(entity.clone());
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(entity.stable_id())
+            .unwrap() = body_facing;
         sim.entities_mut_for_test()
             .set_native_stage_value_for_test(entity.stable_id(), stage_value);
         PresentationFrame::of_test(&sim, &crate::rules::ruleset::RuleSet::empty_for_test())
@@ -1887,6 +1925,22 @@ impl ObjectRecord {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Self {
+        Self::of_test_in_with_body_facing(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            terrain,
+            rules,
+        )
+    }
+
+    /// [`Self::of_test_in`] with `body_facing` installed in the dense SoA
+    /// column before presentation capture.
+    pub(crate) fn of_test_in_with_body_facing(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Self {
         let mut sim = Simulation::new();
         *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
         // A fixture may have interned the entity's names elsewhere: give the
@@ -1899,6 +1953,9 @@ impl ObjectRecord {
         }
         *sim.resolved_terrain_mut_for_test() = terrain.cloned();
         sim.entities_mut_for_test().insert(entity.clone());
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(entity.stable_id())
+            .unwrap() = body_facing;
         PresentationFrame::of_test(&sim, rules)
             .object(entity.stable_id())
             .cloned()

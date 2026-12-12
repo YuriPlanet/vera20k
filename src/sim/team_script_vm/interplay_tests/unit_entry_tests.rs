@@ -355,11 +355,13 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                         .navigation
                         .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
                 }
-                if node["turn"].as_bool().unwrap_or(false) {
+                let turning_facing = if node["turn"].as_bool().unwrap_or(false) {
                     let mut facing = crate::sim::movement::FacingClass::new(0, 5);
                     facing.set(0x4000, 100);
-                    blocker.body_facing = facing;
-                }
+                    Some(facing)
+                } else {
+                    None
+                };
                 if node["gate"].as_bool().unwrap_or(false) {
                     let opened = node["open"].as_bool().unwrap_or(false);
                     blocker.building.install_gate_for_test();
@@ -381,6 +383,11 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     blocker.install_cloak(Some(Box::new(cloak)));
                 }
                 sim.entities_mut_for_test().insert(blocker);
+                if let Some(facing) = turning_facing {
+                    *sim.entities_mut_for_test()
+                        .body_facing_mut_for_test(id)
+                        .unwrap() = facing;
+                }
                 sim.entities_mut_for_test()
                     .set_foot_occupation_enabled_for_test(
                         id,

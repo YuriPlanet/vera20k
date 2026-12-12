@@ -363,12 +363,7 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
     );
     let head = wait_for_walk_head(&mut sim, &rules, actor);
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(actor)
-            .unwrap()
-            .attack_target
-            .target(),
+        sim.substrate.entities.attack_target_of(actor),
         Some(crate::sim::combat::TargetKind::Entity(victim)),
         "the real first-step path retains the visible attack target"
     );

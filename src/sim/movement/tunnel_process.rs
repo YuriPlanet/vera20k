@@ -891,10 +891,10 @@ fn tunnel_pre_dig_in(
     rules: &RuleSet,
 ) {
     let frame = session.binary_frame();
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some(body_facing) = substrate.entities.body_facing(id) else {
         return;
     };
-    if entity.body_facing.is_rotating(frame) {
+    if body_facing.is_rotating(frame) {
         return;
     }
     let destination =
@@ -910,9 +910,13 @@ fn tunnel_pre_dig_in(
         return;
     };
     let facing = tunnel_movement::facing_toward(location, destination);
-    let entity = substrate.entities.get_mut(id).expect("same owner");
-    if facing != entity.body_facing.current(frame) {
-        super::drive_do_turn(entity, facing, frame);
+    let current_facing = substrate
+        .entities
+        .body_facing_current(id, frame)
+        .expect("same owner");
+    if facing != current_facing {
+        let body_facing = substrate.entities.body_facing_mut(id).expect("same owner");
+        super::drive_do_turn(body_facing, facing, frame);
         return;
     }
     let frames = tunnel_movement::dig_in_frames(

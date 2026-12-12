@@ -1115,9 +1115,9 @@ fn only_temporal_fire_reaches_a_warped_target() {
     assert_eq!(head_of(&sim, tank), Some(cleg), "still warped");
     assert_eq!(entity(&sim, tank).health.current(), 400);
     assert!(
-        entity(&sim, gi)
-            .attack_target
-            .target()
+        sim.substrate
+            .entities
+            .attack_target_of(gi)
             .is_none_or(|attack| attack != crate::sim::combat::TargetKind::Entity(tank)),
         "the illegal target is dropped"
     );

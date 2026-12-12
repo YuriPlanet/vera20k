@@ -174,11 +174,7 @@ impl Simulation {
                 .building
                 .tesla_charge
                 .chargers[index];
-            if !substrate
-                .entities
-                .get(charger)
-                .is_some_and(|entity| entity.attack_target.target() == Some(TargetKind::Entity(id)))
-            {
+            if substrate.entities.attack_target_of(charger) != Some(TargetKind::Entity(id)) {
                 substrate
                     .entities
                     .get_mut(id)
@@ -237,7 +233,7 @@ pub fn acquire_adjacent_tesla_coil(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.attack_target.target().is_some()
+    if entities.attack_target_of(id).is_some()
         || !crate::sim::world::weapon_at_index(entities, interner, rules, id, 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault)

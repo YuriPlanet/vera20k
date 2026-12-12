@@ -60,7 +60,7 @@ fn map_authored_patrol_acquires_and_returns_during_ordinary_frames() {
             && actor.mission.handler_state() == 1
         {
             assert_eq!(
-                actor.attack_target.target(),
+                sim.substrate.entities.attack_target_of(id),
                 Some(TargetKind::Entity(enemy))
             );
             assert!(actor.seldom.patrol_post.cell().is_some());
@@ -86,7 +86,7 @@ fn map_authored_patrol_acquires_and_returns_during_ordinary_frames() {
             && actor.navigation.nav_com().is_none()
             && (actor.position.rx(), actor.position.ry()) == (12, 14)
         {
-            assert_eq!(actor.attack_target.target(), None);
+            assert_eq!(sim.substrate.entities.attack_target_of(id), None);
             assert!(matches!(actor.mission.handler_state(), 0 | 3));
             returned = true;
             break;
@@ -148,7 +148,7 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.mission.handler_state(), 1, "{kind}");
         assert_eq!(
-            actor.attack_target.target(),
+            sim.substrate.entities.attack_target_of(id),
             Some(TargetKind::Entity(enemy)),
             "{kind}"
         );
@@ -166,7 +166,7 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.mission.handler_state(), 1, "{kind}");
         assert_eq!(
-            actor.attack_target.target(),
+            sim.substrate.entities.attack_target_of(id),
             Some(TargetKind::Entity(enemy)),
             "{kind}"
         );
@@ -197,11 +197,13 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
         .native_fixed_cell_index(10, 10)
         .map(NativeCellIdentity::Real);
     set_patrol(&mut sim, id, state);
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(id)
+        .unwrap();
     actor.seldom.patrol_post.cell = post;
-    actor
-        .attack_target
-        .set_for_test((state == 1).then_some(TargetKind::Entity(target)));
+    attack_target.set_for_test((state == 1).then_some(TargetKind::Entity(target)));
     actor.set_archive_target(Some(TargetKind::Cell(15, 15)));
     actor.navigation.set_nav_com_for_test(None);
     actor
@@ -292,7 +294,10 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
                 "the due Patrol handler must actually run"
             );
             assert_eq!(a.seldom.patrol_post, b.seldom.patrol_post, "state{state}");
-            assert_eq!(a.attack_target.target(), b.attack_target.target());
+            assert_eq!(
+                live.substrate.entities.attack_target_of(id),
+                restored.substrate.entities.attack_target_of(id)
+            );
             assert_eq!(a.archive_target(), b.archive_target());
             assert_eq!(a.navigation.nav_com(), b.navigation.nav_com());
             assert_eq!(a.mission.handler_state(), b.mission.handler_state());

@@ -72,7 +72,7 @@ fn run_mission(sim: &mut Simulation, rules: &RuleSet, hunter: u64) -> Option<Tar
     .unwrap();
     let actor = sim.substrate.entities.get(hunter).unwrap();
     assert!(actor.mission.dispatch_timer().delay() > 0, "Hunt ran");
-    actor.attack_target.target()
+    sim.substrate.entities.attack_target_of(hunter)
 }
 
 /// An object whose scan cannot be due ([`scan_may_be_due`]) costs the pass's
@@ -160,9 +160,8 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
         let outcome = batched.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         assert!(outcome.frame_committed);
     }
-    let actor = batched.substrate.entities.get(hunter).unwrap();
     assert_eq!(
-        actor.attack_target.target(),
+        batched.substrate.entities.attack_target_of(hunter),
         Some(TargetKind::Entity(hostile))
     );
     assert_eq!(
@@ -308,9 +307,8 @@ fn a_deployed_gi_rescans_live_beside_its_slots_answer() {
         &mut ObjectAiCtx::default(),
     )
     .unwrap();
-    let actor = sim.substrate.entities.get(gi).unwrap();
     assert_eq!(
-        actor.attack_target.target(),
+        sim.substrate.entities.attack_target_of(gi),
         Some(TargetKind::Entity(hostile))
     );
     assert_eq!(slot_answer(&sim), waiting, "the answer waits for the slot");
@@ -552,11 +550,12 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     // Even while rearming, an unmoved GuardRange pick beyond weapon range is
     // still reused (`check_range == false`), whereas a moved one is rejected
     // via CanFireAt despite Rearm preceding T61.
-    sim.substrate
+    let (entity, rearm_timer) = sim
+        .substrate
         .entities
-        .get_mut(scanner)
-        .unwrap()
-        .rearm_after_fire(100, 30);
+        .get_mut_with_rearm_timer(scanner)
+        .unwrap();
+    entity.rearm_after_fire(rearm_timer, 100, 30);
     run_direct(&mut sim);
     let rearm_unmoved = take_batched_scan(
         &sim.substrate.occupancy,
@@ -727,11 +726,12 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
     on_mission(&mut sim, turret, MissionType::Guard);
     on_mission(&mut sim, flyer, MissionType::Sleep);
     // Keep the turret actively rearming so GetFireError returns Rearm before T61.
-    sim.substrate
+    let (entity, rearm_timer) = sim
+        .substrate
         .entities
-        .get_mut(turret)
-        .unwrap()
-        .rearm_after_fire(100, 16);
+        .get_mut_with_rearm_timer(turret)
+        .unwrap();
+    entity.rearm_after_fire(rearm_timer, 100, 16);
     batch_target_scans(&mut sim.scan_batch);
     let scan_coord = {
         let e = sim.substrate.entities.get(turret).unwrap();

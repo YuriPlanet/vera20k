@@ -39,10 +39,11 @@ pub fn firing_occupant_id_for_test(entity: &GameEntity, obj: &ObjectType) -> Opt
 /// [`crate::sim::combat::build_attacker_snapshot`].
 pub fn build_attacker_snapshot_for_test(
     entity: &GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
     target: TargetKind,
     garrison: Option<GarrisonSnapshot>,
 ) -> AttackerSnapshot {
-    crate::sim::combat::build_attacker_snapshot(entity, target, garrison)
+    crate::sim::combat::build_attacker_snapshot(entity, body_facing, target, garrison)
 }
 
 /// [`crate::sim::movement::ground_pose::ground_surface_z_at`].
@@ -78,6 +79,7 @@ pub fn assign_target_stored_for_test(
 /// [`crate::sim::mission::concrete_effects::represented_assign_target_admitted`].
 pub fn represented_assign_target_admitted_for_test(
     entity: &mut crate::sim::game_entity::GameEntity,
+    attack_target: &mut crate::sim::combat::TarCom,
     passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
     stored: Option<TargetKind>,
@@ -86,6 +88,7 @@ pub fn represented_assign_target_admitted_for_test(
 ) -> bool {
     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
         entity,
+        attack_target,
         passive_scan,
         requested,
         stored,

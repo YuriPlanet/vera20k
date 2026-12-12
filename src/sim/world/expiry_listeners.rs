@@ -212,16 +212,26 @@ impl ExpiryListeners {
         found.dedup();
         let mut reached: Vec<(u64, ObjectKind)> = Vec::with_capacity(found.len() + 1);
         for id in found {
-            if entities.get(id).is_some_and(|entity| {
-                Simulation::entity_expiry_listener_acts(entity, id, expired, spawn_managers)
+            if entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
+                Simulation::entity_expiry_listener_acts(
+                    entity,
+                    entities.attack_target_at(slot),
+                    id,
+                    expired,
+                    spawn_managers,
+                )
             }) {
                 reached.push((id, ObjectKind::Entity));
             } else {
                 self.entities.reread(&[id], |id, names| {
-                    entities.get(id).map(|entity| {
-                        Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| {
-                            names.push(name)
-                        })
+                    entities.get_in_hot_slot(id).map(|(slot, entity)| {
+                        Simulation::entity_expiry_holds(
+                            entity,
+                            entities.attack_target_at(slot),
+                            id,
+                            spawn_managers,
+                            |name| names.push(name),
+                        )
                     })
                 });
             }
@@ -255,7 +265,13 @@ impl ExpiryListeners {
         let mut reached: Vec<(u64, ObjectKind)> = stores
             .entities
             .par_select(|id, entity| {
-                Simulation::entity_expiry_listener_acts(entity, id, expired, stores.spawn_managers)
+                Simulation::entity_expiry_listener_acts(
+                    entity,
+                    stores.entities.attack_target(id).unwrap_or_default(),
+                    id,
+                    expired,
+                    stores.spawn_managers,
+                )
             })
             .into_iter()
             .map(|id| (id, ObjectKind::Entity))
@@ -312,8 +328,14 @@ impl ExpiryListeners {
                 entities.keys_sorted()
             });
         self.entities.reread_pooled(&ids, |id, names| {
-            entities.get(id).map(|entity| {
-                Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| names.push(name))
+            entities.get_in_hot_slot(id).map(|(slot, entity)| {
+                Simulation::entity_expiry_holds(
+                    entity,
+                    entities.attack_target_at(slot),
+                    id,
+                    spawn_managers,
+                    |name| names.push(name),
+                )
             })
         });
     }
@@ -661,25 +683,47 @@ mod tests {
 
     /// Retarget a stored entity through the class setter's store.
     fn retarget(entities: &mut EntityStore, id: u64, target: u64) {
-        let entity = entities.get_mut(id).unwrap();
+        let (entity, attack_target) = entities.get_mut_with_attack_target(id).unwrap();
         let note = entity.note_names();
-        entity
-            .attack_target
-            .set(Some(TargetKind::Entity(target)), note);
+        attack_target.set(Some(TargetKind::Entity(target)), note);
     }
 
-    fn attacker(id: u64, target: u64) -> GameEntity {
-        let mut entity = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(target)));
-        entity
+    fn attacker(id: u64, target: u64) -> (GameEntity, crate::sim::entity_store::HotRow) {
+        let entity = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
+        let base = crate::sim::entity_store::HotRow::constructed(0, entity.health.current());
+        let mut attack_target = crate::sim::combat::TarCom::default();
+        attack_target.set_for_test(Some(TargetKind::Entity(target)));
+        let hot = crate::sim::entity_store::HotRow::from_parts(
+            base.body_frame_counter(),
+            base.unit_firing_counter(),
+            base.unit_death_counter(),
+            base.estimated_health(),
+            base.turret_rotation_latch(),
+            base.last_fire_frame(),
+            base.turret_rotate_latch(),
+            base.airstrike_tint(),
+            base.mover_facts(),
+            base.move_sound(),
+            base.passive_scan(),
+            base.produce_cash(),
+            base.turret_anim_frame(),
+            base.cached_spatial_threat(),
+            base.foot_occupation_enabled(),
+            base.ion_blast_lift_pixels(),
+            base.flashing(),
+            base.stage(),
+            base.rearm_timer(),
+            base.body_facing(),
+            attack_target,
+        );
+        (entity, hot)
     }
 
     #[test]
     fn the_index_reaches_what_asking_every_entity_reaches() {
         let mut entities = EntityStore::new();
-        entities.insert(attacker(1, 3));
+        let (e1, hot1) = attacker(1, 3);
+        entities.insert_with_hot_for_test(e1, hot1);
         let mut controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
         controller.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
             3,
@@ -688,9 +732,9 @@ mod tests {
         )));
         entities.insert(controller);
         entities.insert(GameEntity::test_default(3, "HTNK", "Russians", 14, 14));
-        let mut docked = attacker(4, 3);
+        let (mut docked, docked_hot) = attacker(4, 3);
         docked.mark_live_contact_with(3);
-        entities.insert(docked);
+        entities.insert_with_hot_for_test(docked, docked_hot);
         let mut infested = GameEntity::test_default(6, "HTNK", "Russians", 16, 16);
         infested.parasite.set_eater_for_test(Some(8));
         entities.insert(infested);
@@ -709,7 +753,8 @@ mod tests {
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 4, 6]);
         assert_eq!(reach(&mut index, &mut stores, 4), [1, 4, 6]);
         // An entity inserted after the index was built.
-        stores.entities.insert(attacker(5, 3));
+        let (e5, hot5) = attacker(5, 3);
+        stores.entities.insert_with_hot_for_test(e5, hot5);
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 4, 5, 6]);
         // A removed entity reaches nothing and is no listener itself.
         stores.entities.remove(4);

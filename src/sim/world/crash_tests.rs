@@ -767,12 +767,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     });
     assert_eq!((xyz[0], xyz[1]), (START, START));
     let frame = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-    entity.health.set_for_test(int(input, "health", 0) as i32);
-    entity
-        .crash
-        .set_crashing_for_test(int(input, "crashing", 1) != 0);
     let mut facing = FacingClass::new(
         int(input, "facing", 0x4000) as u16,
         int(input, "rot", 5) as i32,
@@ -780,7 +774,13 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     if let Some(turn_to) = input["turn_to"].as_i64() {
         facing.set(turn_to as u16, frame - int(input, "turn_age", 0) as u32);
     }
-    entity.body_facing = facing;
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing;
+    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
+    entity.health.set_for_test(int(input, "health", 0) as i32);
+    entity
+        .crash
+        .set_crashing_for_test(int(input, "crashing", 1) != 0);
     let loco = entity.locomotor.as_mut().unwrap();
     loco.set_fly_target_height(int(input, "target_height", 1500) as i32);
     loco.fly_runtime_mut()

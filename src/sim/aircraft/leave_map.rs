@@ -63,16 +63,16 @@ impl Simulation {
             return;
         }
         for nav_com in [true, false] {
-            let pointer = self.substrate.entities.get(id).and_then(|entity| {
-                if nav_com {
+            let pointer = if nav_com {
+                self.substrate.entities.get(id).and_then(|entity| {
                     entity
                         .navigation
                         .nav_com()
                         .map(crate::sim::combat::TargetKind::from)
-                } else {
-                    entity.attack_target.target()
-                }
-            });
+                })
+            } else {
+                self.substrate.entities.attack_target_of(id)
+            };
             let dummy = pointer
                 .zip(self.map.resolved_terrain.as_ref())
                 .and_then(|(pointer, terrain)| pointer.cell_identity(terrain))
@@ -178,7 +178,7 @@ pub(crate) fn aircraft_may_leave_map(
         return false;
     };
     let target = crate::sim::combat::target_present(
-        entity.attack_target.target(),
+        entities.attack_target_of(id),
         entities,
         terrain_objects,
     );

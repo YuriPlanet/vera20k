@@ -303,7 +303,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         "MissionRepairAndProduce sets the native +0x6DD ready latch after On_Sold"
     );
     assert_eq!(
-        sim.entities().get(targeter).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(targeter),
         None,
         "Techno Stun Detach_All expires external targeters"
     );

@@ -182,7 +182,10 @@ impl TacticalCaptureSession {
                     "last_operational": entity.building.building_last_operational,
                     "animation_slots": slots,
                     "voxel_gun": {
-                        "facing": entity.body_facing_current(sim.session().binary_frame()),
+                        "facing": sim
+                            .entities()
+                            .body_facing_current(entity.stable_id(), sim.session().binary_frame())
+                            .unwrap_or(0),
                         "elevation": entity.barrel_elevation().current(sim.session().binary_frame()),
                         "hva_counter": sim
                             .entities()
@@ -256,7 +259,7 @@ impl TacticalCaptureSession {
                         "effective": entity.mission.effective().raw(), "handler_state": entity.mission.handler_state(),
                         "start_frame": entity.mission.mission_start_frame(), "ai_counter": sim.entities().mission_ai_counter(id).unwrap_or_else(|| entity.mission.ai_counter()),
                         "dispatch_timer": {"start_frame": timer.start_frame(), "delay": timer.delay()}},
-                    "target": entity.attack_target.target(),
+                    "target": sim.entities().attack_target_of(id),
                     "archive": entity.archive_target(), "nav": entity.navigation.nav_com(), "foot": foot,
                     "retask": retask_observation(entity),
                     "jumpjet": jumpjet,
@@ -271,8 +274,11 @@ impl TacticalCaptureSession {
                 if profile.observe_lasers == Some(true)
                     || profile.observe_electric_bolts == Some(true)
                 {
-                    observation["prism"] =
-                        prism_observation(entity, sim.session().binary_frame() as i32);
+                    observation["prism"] = prism_observation(
+                        sim.entities(),
+                        entity,
+                        sim.session().binary_frame() as i32,
+                    );
                 }
                 if profile.observe_electric_bolts == Some(true) {
                     observation["damage_smoke_system_id"] =
@@ -311,7 +317,10 @@ impl TacticalCaptureSession {
                         // off as native doubles. Native comparisons establish
                         // each getter before consuming these prepared inputs.
                         json!({
-                            "body_facing": entity.body_facing_current(sim.session().binary_frame()),
+                            "body_facing": sim
+                                .entities()
+                                .body_facing_current(id, sim.session().binary_frame())
+                                .unwrap_or(0),
                             "turret_facing": entity.barrel_facing.as_ref()
                                 .map(|facing| facing.current(sim.session().binary_frame())),
                             "locomotor": entity.locomotor.as_ref().map(|loco| loco.active_kind()),

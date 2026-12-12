@@ -32,15 +32,17 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     let victim_owner = sim.substrate.entities.get(target_id).unwrap().owner();
     register_computer_houses(&mut sim.houses, &[source_owner, victim_owner]);
     let arm_source_target = |sim: &mut crate::sim::world::Simulation| {
-        let source = sim.substrate.entities.get_mut(source_id).unwrap();
+        let (source, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(source_id)
+            .unwrap();
         set_mission(
             source,
             MissionType::Attack,
             MissionId::from_known(MissionType::Guard),
         );
-        source
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(target_id)));
+        attack_target.set_for_test(Some(TargetKind::Entity(target_id)));
     };
     arm_source_target(&mut sim);
     sim.substrate
@@ -98,7 +100,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     );
     let source = sim.substrate.entities.get(source_id).unwrap();
     assert_eq!(source.mission.current().known(), Some(MissionType::Guard));
-    assert!(source.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(source_id).is_none());
     assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 1);
     assert_eq!(sim.houses[&source_owner].stats().buildings_killed(), 1);
     assert_eq!(sim.houses[&source_owner].economy().score(), 700);
@@ -198,10 +200,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     assert!(
         sim.substrate
             .entities
-            .get(source_id)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(source_id)
             .is_none()
     );
 }

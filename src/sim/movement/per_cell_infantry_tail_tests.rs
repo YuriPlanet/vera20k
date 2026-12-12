@@ -244,9 +244,8 @@ fn an_idle_arrival_guards_and_a_queued_mission_commences_at_once() {
             "target" | "queued" | "sticky" => {
                 sim.substrate
                     .entities
-                    .get_mut(man)
+                    .attack_target_mut_for_test(man)
                     .unwrap()
-                    .attack_target
                     .set_for_test(Some(TargetKind::Entity(barracks)));
             }
             "contact" => send(&mut sim, &rules, man, barracks, RadioMessage::Hello),

@@ -406,7 +406,7 @@ pub fn astar_code2_chain(
             return clears(chain);
         };
         chain.named |= Code2Chain::name_bit(id);
-        let (_, foot) = entities
+        let (slot, foot) = entities
             .get_with_slot_hint(slot_hint, id)
             .ok_or("a cell list names a retired object")?;
         if !foot.category().is_foot() {
@@ -418,7 +418,7 @@ pub fn astar_code2_chain(
             };
             word & 7
         } else {
-            dir_from_facing16(foot.body_facing_current(frame))
+            dir_from_facing16(entities.body_facing_current_at(slot, frame))
         };
         let (dx, dy) = DIRECTION_DELTAS[usize::from(direction)];
         let own = (foot.position.rx() as i16, foot.position.ry() as i16);
@@ -1473,13 +1473,14 @@ pub(super) fn foot_core_search(
     }
     .reading(entities, raw_occupation);
     let actor = entities.get(id).expect("live path requester");
+    let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
     let unlisted = (lift == MoverLift::Emulated).then_some(id);
     let marker_search = marker_context.defer_search(
         occupancy,
         id,
         own_cell,
-        actor.body_facing.current(frame),
+        body_facing_current,
         actor.on_bridge(),
         request.urgency,
         unlisted,
@@ -1527,7 +1528,7 @@ pub(super) fn foot_core_search(
         read_own_cell: std::cell::Cell::new(false),
         previous: LastRealCell::default(),
         train_pose: is_train.then(|| TrainSearchPose {
-            facing_octant: dir_from_facing16(actor.body_facing.current(frame)),
+            facing_octant: dir_from_facing16(body_facing_current),
             level: ground_pose::position_world_coord(&actor.position).z
                 / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
         }),
@@ -3069,9 +3070,8 @@ mod tests {
         let frame = sim.session.binary_frame();
         sim.substrate
             .entities
-            .get_mut(id)
+            .body_facing_mut_for_test(id)
             .unwrap()
-            .body_facing
             .snap(0x4000, frame);
         for (x, reachable) in [(16, true), (14, false)] {
             let goal = DriveCoord::cell(x, 15, 0);

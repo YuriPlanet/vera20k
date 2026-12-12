@@ -30,7 +30,7 @@ pub struct GameEntityWireRef<'a> {
     emp: &'a Sparse<emp::EmpState>,
     stage: crate::sim::stage::StageClass,
     position: &'a Position,
-    body_facing: &'a crate::sim::movement::FacingClass,
+    body_facing: crate::sim::movement::FacingClass,
     body_frame_counter: crate::sim::animation::BodyFrameCounter,
     unit_firing_counter: crate::sim::animation::UnitFiringCounter,
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
@@ -53,10 +53,11 @@ pub struct GameEntityWireRef<'a> {
     ion_blast_lift: i8,
     foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable,
     lift: &'a Sparse<crate::sim::locomotor_lift::LocomotorLift>,
-    attack_target: &'a TarCom,
+    attack_target: TarCom,
     barrel_facing: &'a Option<crate::sim::movement::FacingClass>,
     turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
     last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
+    rearm_timer: crate::sim::combat::rof::RearmTimer,
     turret_rotate_latch: crate::sim::world::TurretRotateLatch,
     gattling: &'a Sparse<crate::sim::combat::gattling::GattlingState>,
     voxel_recoil: Option<&'a voxel_recoil::VoxelRecoil>,
@@ -114,7 +115,7 @@ impl<'a> GameEntityWireRef<'a> {
             emp: &entity.emp,
             stage: hot.stage(),
             position: &entity.position,
-            body_facing: &entity.body_facing,
+            body_facing: hot.body_facing(),
             body_frame_counter: hot.body_frame_counter(),
             unit_firing_counter: hot.unit_firing_counter(),
             unit_death_counter: hot.unit_death_counter(),
@@ -141,10 +142,11 @@ impl<'a> GameEntityWireRef<'a> {
             ion_blast_lift: hot.ion_blast_lift_pixels(),
             foot_occupation_enabled: hot.foot_occupation_enabled(),
             lift: &entity.lift,
-            attack_target: &entity.attack_target,
+            attack_target: hot.attack_target(),
             barrel_facing: &entity.barrel_facing,
             turret_rotation_latch: hot.turret_rotation_latch(),
             last_fire_frame: hot.last_fire_frame(),
+            rearm_timer: hot.rearm_timer(),
             turret_rotate_latch: hot.turret_rotate_latch(),
             gattling: &entity.gattling,
             voxel_recoil: entity.voxel_recoil.as_deref(),
@@ -243,6 +245,8 @@ pub struct GameEntityWire {
     #[serde(default)]
     last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
     #[serde(default)]
+    rearm_timer: crate::sim::combat::rof::RearmTimer,
+    #[serde(default)]
     turret_rotate_latch: crate::sim::world::TurretRotateLatch,
     #[serde(default)]
     gattling: Sparse<crate::sim::combat::gattling::GattlingState>,
@@ -335,6 +339,9 @@ impl GameEntityWire {
             self.ion_blast_lift,
             self.flashing,
             self.stage,
+            self.rearm_timer,
+            self.body_facing,
+            self.attack_target,
         );
         let mut rare_links = Sparse::<RareEntityLinks>::default();
         if self.ares_super_weapon.is_some()
@@ -353,7 +360,6 @@ impl GameEntityWire {
             stable_id: self.stable_id,
             emp: self.emp,
             position: self.position,
-            body_facing: self.body_facing,
             owner: self.owner,
             health: self.health,
             type_ref: self.type_ref,
@@ -369,7 +375,6 @@ impl GameEntityWire {
             foot_speed: self.foot_speed,
             flight_attitude: self.flight_attitude,
             lift: self.lift,
-            attack_target: self.attack_target,
             barrel_facing: self.barrel_facing,
             gattling: self.gattling,
             voxel_recoil: self.voxel_recoil,

@@ -187,11 +187,9 @@ fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) 
         "timer": [stage.timer().start_frame(), stage.timer().duration()],
     });
     assert_eq!(building, frame["building"], "{context}: building");
+    let body_facing = sim.substrate.entities.body_facing(id).unwrap();
     assert_eq!(
-        json!([
-            entity.body_facing.destination(),
-            entity.body_facing.start_word(),
-        ]),
+        json!([body_facing.destination(), body_facing.start_word(),]),
         frame["body_facing"],
         "{context}: both native FacingClass words"
     );

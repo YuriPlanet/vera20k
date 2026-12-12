@@ -783,8 +783,8 @@ impl SimTeamAi for Simulation {
             }
             let stray = team_stray(self.team_script_vm().vm(), team_id, rules);
             let mission = entity.mission.effective().known();
-            let area_guarding_target =
-                mission == Some(MissionType::AreaGuard) && entity.attack_target.target().is_some();
+            let area_guarding_target = mission == Some(MissionType::AreaGuard)
+                && self.entities().attack_target_of(member).is_some();
             if team_member_distance(
                 self.entities(),
                 self.voxel_anims(),
