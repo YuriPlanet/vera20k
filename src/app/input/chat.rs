@@ -150,6 +150,8 @@ pub enum SkirmishCommand {
     ToggleMoney,
     /// `/build`: toggles instant build.
     ToggleBuild,
+    /// `/reveal`: toggles persistent full-map visibility.
+    ToggleReveal,
     /// `/ore`: toggles the trainer's infinite ore.
     ToggleOre,
     /// `/elite`: promotes the selected units to Elite.
@@ -178,6 +180,11 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         }
     } else if name.eq_ignore_ascii_case("build") || name.eq_ignore_ascii_case("instantbuild") {
         SkirmishCommand::ToggleBuild
+    } else if name.eq_ignore_ascii_case("reveal")
+        || name.eq_ignore_ascii_case("map")
+        || name.eq_ignore_ascii_case("fullmap")
+    {
+        SkirmishCommand::ToggleReveal
     } else if name.eq_ignore_ascii_case("spawn") || name.eq_ignore_ascii_case("rhino") {
         let type_id = if name.eq_ignore_ascii_case("rhino") {
             "HTNK"
@@ -1542,6 +1549,14 @@ mod tests {
         assert_eq!(
             parse_skirmish_command("/build"),
             Ok(SkirmishCommand::ToggleBuild)
+        );
+        assert_eq!(
+            parse_skirmish_command("/reveal"),
+            Ok(SkirmishCommand::ToggleReveal)
+        );
+        assert_eq!(
+            parse_skirmish_command("/fullmap"),
+            Ok(SkirmishCommand::ToggleReveal)
         );
         assert_eq!(
             parse_skirmish_command("/ore"),

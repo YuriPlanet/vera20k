@@ -15,6 +15,7 @@ already entered.
 | `/money 10000` | Adds 10,000 credits to your current balance. |
 | `/money` | Toggles infinite money (keeps the balance topped up). |
 | `/build` | Toggles instant build for your house. |
+| `/reveal` | Toggles persistent full-map visibility; `/spysat` is the one-shot reveal. |
 | `/ai easy` | Moves every computer player to that difficulty. |
 | `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |
 | `/ore` | Toggles infinite ore: a cut fills the harvester but does not lower the cell. |
@@ -24,7 +25,7 @@ already entered.
 | `/spawn ZEP 100` | Places up to 100 Kirov Airships where you click. |
 | `/help` | Lists the commands. |
 
-`/ai`, `/ore` and `/elite` are trainer writes: they need **Allow cheat codes**,
+`/money`, `/build`, `/ore`, `/reveal`, `/elite` and `/ai` are trainer writes: they need **Allow cheat codes**,
 close replay recording for the match, and never enter a network match. `/ai`
 applies at once: the house reads the selected row's combat multipliers and
 every difficulty-indexed AI table, and leaving Hard drops the Brutal VERA

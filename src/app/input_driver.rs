@@ -612,6 +612,7 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::ToggleOre => skirmish_toggle_ore(state),
         SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
         SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
+        SkirmishCommand::ToggleReveal => skirmish_toggle_reveal(state),
         SkirmishCommand::Elite => skirmish_promote_selected(state),
         SkirmishCommand::Place(order) => {
             let rt = state
@@ -817,6 +818,20 @@ fn skirmish_toggle_instant_build(state: &mut AppState) -> Result<String, &'stati
             flags.instant_build
         },
         "Instant build",
+    )
+}
+
+/// `/reveal` toggles persistent full-map visibility: the renderer, radar and
+/// selection treat every cell as seen and every unit as visible while the
+/// trainer admits the match. `/spysat` stays the one-shot reveal.
+fn skirmish_toggle_reveal(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_toggle_trainer_flag(
+        state,
+        |flags| {
+            flags.reveal_map = !flags.reveal_map;
+            flags.reveal_map
+        },
+        "Full map",
     )
 }
 
