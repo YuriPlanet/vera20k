@@ -773,3 +773,19 @@ instead of silently passing or skipping. For just one, set `VERA20K_TEST_RETAIL=
 and run its fully qualified unittest name. Platform-unavailable symlink creation
 may also skip its rejection test with an explicit OS reason. The generated matrix
 check now creates its own artifact, so it runs without a session-local target file.
+
+### Shared worktree assets on macOS
+
+From a trusted checkout, preview the static data an idle linked checkout could
+share with the primary checkout on APFS. Add `--apply` only for a newly created
+or confirmed idle, clean checkout.
+
+```sh
+python -m tools.share_worktree_assets /path/to/linked-checkout
+```
+
+The optional local `post-checkout` hook runs this once on worktree creation.
+It checks both copies against the linked checkout's Git blob and keeps the
+checkout's timestamps and permissions. Clones have separate inodes and edits
+stay private. Linked, modified and already shared files are skipped. The sum
+is logical bytes, measure real savings with free space on the volume.
