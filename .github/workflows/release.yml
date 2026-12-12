@@ -225,11 +225,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Use ThinLTO on Windows and both Macs to parallelize the two
+          # instrumented links and the final optimized game link.
           - os: windows-latest
             target: windows-x64
             rust-target: x86_64-pc-windows-msvc
             program: vera20k.exe
-            lto: fat
+            lto: thin
           # Built in Ubuntu 22.04, so the game needs no glibc newer than its
           # 2.35 and runs on Ubuntu 22.04, Debian 12 and other distributions
           # with a glibc older than the runner's. GitHub retires its 22.04
@@ -261,12 +263,10 @@ jobs:
             target: macos-arm64
             rust-target: aarch64-apple-darwin
             program: vera20k
-            lto: fat
+            lto: thin
           # Intel Macs, built and started on GitHub's last Intel image, which
-          # it supports until about August 2027. Use thin LTO (with
-          # codegen-units = 1 and full PGO, matching linux-arm64) so the three
-          # PGO links parallelize instead of pushing the build to ~3 hours on
-          # the slower Intel hosted runner.
+          # it supports until about August 2027. Fat LTO took nearly three
+          # hours here on v0.4.9.
           - os: macos-15-intel
             target: macos-x64
             rust-target: x86_64-apple-darwin
