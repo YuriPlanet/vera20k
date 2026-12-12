@@ -1059,15 +1059,17 @@ mod tests {
 
     #[test]
     fn play_preferences_keep_valid_zero_values_and_distinct_mode_choices() {
-        let mut cfg = LauncherConfig::default();
-        cfg.play_preferences = PlayPreferences {
-            campaign_speed: Some(0),
-            campaign_difficulty: Some(0),
-            campaign_cheats: Some(false),
-            skirmish_cheats: Some(true),
-            quick_match_country: Some("France".into()),
-            quick_match_color: Some(0),
-            host_rules: Some(serde_json::json!({"speed":"12 FPS","shortGame":false})),
+        let cfg = LauncherConfig {
+            play_preferences: PlayPreferences {
+                campaign_speed: Some(0),
+                campaign_difficulty: Some(0),
+                campaign_cheats: Some(false),
+                skirmish_cheats: Some(true),
+                quick_match_country: Some("France".into()),
+                quick_match_color: Some(0),
+                host_rules: Some(serde_json::json!({"speed":"12 FPS","shortGame":false})),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let value = serde_json::to_value(&cfg).unwrap();
