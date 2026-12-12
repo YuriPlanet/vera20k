@@ -227,6 +227,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   document.documentElement.lang = 'en';
   app.state.topSection = 'multiplayer';
   app.state.subTab = 'lobbies';
+  app.state.socialPanels = { multiplayer: 'chat', other: null };
   app.state.showSpawnOverlay = true;
   app.state.user.activeMod = null;
   app.state.user.isGuest = false;

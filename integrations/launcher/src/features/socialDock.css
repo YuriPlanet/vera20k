@@ -1,11 +1,12 @@
-/* Keep the input and match controls in their own row. The middle track
-   collapses when neither chat nor the player list is open. */
+/* Lobby and room chat always use the third column. The other screens
+   keep their expandable bottom panel when the window is narrow. */
 #play-workspace { container:workspace / size; }
+#play-workspace:has(#main-stage:is([data-view=lobbies], [data-view=room])) { container-name:multiplayer; }
 #play-layout {
   display:grid;
-  grid-template-areas:"stage" "dock" "bar";
+  grid-template-areas:"stage" "bar";
   grid-template-columns:minmax(0, 1fr);
-  grid-template-rows:minmax(0, 1fr) auto 2.75rem;
+  grid-template-rows:minmax(0, 1fr) 2.75rem;
   height:100%;
   max-width:1680px;
   margin-inline:auto;
@@ -14,14 +15,27 @@
 @media (max-height:750px) {
   #play-layout { padding-inline:20px; }
 }
+#play-layout:has(> .chat-drawer-panel:not(.hidden)) {
+  --social-width:clamp(370px, var(--dock-width, min(25cqw, 480px)), min(560px, 100cqw - 1220px));
+  grid-template-areas:"stage dock" "bar bar";
+  grid-template-columns:minmax(0, 1fr) var(--social-width);
+  column-gap:20px;
+  max-width:2120px;
+  padding-inline:clamp(24px, 2cqw, 48px);
+}
 #social-bar { grid-area:bar; min-width:0; }
-#chat-controls { width:clamp(464px, 40cqw, 640px); flex:none; container:composer / inline-size; }
+#chat-controls { width:var(--social-width, clamp(464px, 40cqw, 620px)); flex:none; container:composer / inline-size; }
 #bottom-chat-input { text-overflow:ellipsis; }
 @container composer (width < 460px) {
   #chat-controls > button { width:40px; }
   #chat-channel-prefix { padding-inline:6px; gap:4px; }
   #bottom-chat-input { padding-inline:7px; font-size:clamp(14px, .7rem, 16px); }
   #bottom-chat-form button[type=submit] { width:30px; }
+}
+@container composer (width < 350px) {
+  #chat-channel-prefix { display:none; }
+  #chat-controls > button { width:34px; }
+  #bottom-chat-form button[type=submit] { width:26px; }
 }
 #social-bar button:focus-visible, .chat-drawer-panel button:focus-visible {
   outline:2px solid #9ed5ff; outline-offset:-2px;
@@ -31,32 +45,45 @@
   position:relative;
   min-width:0;
   min-height:0;
-  /* Even at the minimum window size leave room for the roster and actions. */
-  --default-height:clamp(152px, 22.5cqh, 300px);
-  --max-height:clamp(136px, 100cqh - 396px, 560px);
-  height:clamp(120px, var(--dock-height, var(--default-height)), var(--max-height));
-  padding-block-start:8px;
+  margin-block:clamp(12px, 2vh, 26px) 10px;
+  padding-left:8px;
 }
 .chat-resize-handle {
-  position:absolute; inset:0 0 auto; height:12px;
+  position:absolute; inset:0 auto 0 0; width:12px;
   display:grid; place-items:center;
-  touch-action:none; cursor:ns-resize;
+  touch-action:none; cursor:ew-resize;
 }
 .chat-resize-handle span {
-  width:42px; height:3px;
+  height:42px; width:3px;
   background:#659ad280; border-radius:3px;
 }
 .chat-resize-handle:focus-visible { outline:1px solid #90caff; outline-offset:-2px; }
 .chat-resize-handle:is(:hover, :active, :focus-visible) span { background:#90caff; }
-.dock-heading { padding-inline:14px 8px; min-height:40px; }
-.chat-tabs { height:40px; gap:1em; }
+.dock-heading { padding-inline:8px; min-height:42px; }
+.chat-tabs { height:42px; gap:12px; }
+.chat-tabs button { white-space:normal; flex-shrink:1; line-height:1.15; font-size:clamp(13px, .7rem, 16px); }
 #chat-drawer { container:conversation / inline-size; }
-#chat-translate-sel { width:8em; font-size:clamp(12px, .66rem, 16px); }
+#chat-translate-sel { width:8em; font-size:13px; }
 .chat-tabs .short-channel { display:none; }
 @container conversation (width < 460px) {
   .chat-tabs .short-channel { display:inline; }
   .chat-tabs .full-channel { display:none; }
 }
+@container conversation (width < 340px) {
+  .dock-heading { gap:4px; padding-inline:5px; }
+  .chat-tabs { gap:10px; }
+  .chat-tabs button { font-size:14px; gap:4px; }
+  #chat-translate-sel { width:86px; font-size:12px; padding-inline:4px 20px; }
+  #chat-close-btn { width:26px; }
+  #chat-messages { padding-inline:10px; }
+}
+@container conversation (width < 285px) {
+  .chat-tabs button { font-size:13px; letter-spacing:0; }
+}
+#players-drawer-title { white-space:normal; min-width:0; font-size:clamp(14px, .7rem, 16px); }
+#social-filter { min-width:0; }
+#social-list [data-social-player] { padding-inline:7px; font-size:clamp(13px, .7rem, 16px); }
+#social-list [data-social-player] > :first-child { gap:6px; }
 .players-search { height:36px; padding-inline:14px; }
 #chat-messages, #social-list { overscroll-behavior:contain; }
 #chat-messages { padding:8px 16px; overflow-wrap:anywhere; }
@@ -71,7 +98,36 @@
   height:auto; min-height:100%; padding-block:6px; gap:5px;
 }
 
+@container multiplayer (width < 1620px) {
+  #play-layout:has(> .chat-drawer-panel:not(.hidden)) {
+    --social-width:clamp(268px, var(--dock-width, max(286px, 25cqw)), 32cqw);
+    column-gap:clamp(12px, 1.2cqw, 20px);
+    padding-inline:1.5cqw;
+  }
+}
 @container workspace (width < 1620px) {
+  #play-layout:has(> .chat-drawer-panel:not(.hidden)) {
+    grid-template-areas:"stage" "dock" "bar";
+    grid-template-columns:minmax(0, 1fr);
+    grid-template-rows:minmax(0, 1fr) auto 2.75rem;
+    padding-inline:clamp(20px, 3.7vw, 80px);
+  }
+  @media (max-height:750px) {
+    #play-layout:has(> .chat-drawer-panel:not(.hidden)) { padding-inline:20px; }
+  }
+  .chat-drawer-panel {
+    --default-height:clamp(152px, 22.5cqh, 300px);
+    --max-height:clamp(136px, 100cqh - 396px, 560px);
+    height:clamp(120px, var(--dock-height, var(--default-height)), var(--max-height));
+    margin:0;
+    padding:8px 0 0;
+  }
+  .chat-resize-handle { inset:0 0 auto; width:auto; height:12px; cursor:ns-resize; }
+  .chat-resize-handle span { height:3px; width:42px; }
+  .dock-heading { padding-inline:14px 8px; min-height:40px; }
+  .chat-tabs { height:40px; gap:1em; }
+  .chat-tabs button { font-size:.75rem; }
+  #chat-translate-sel { font-size:clamp(12px, .66rem, 16px); }
   #play-layout:has(> .chat-drawer-panel:not(.hidden)) #chat-controls { flex:1; min-width:440px; }
   #social-bar > :first-child:not(:has(> :not(.hidden))) { display:none; }
   #chat-messages [data-chat-block=group] { display:flex; align-items:baseline; gap:12px; }
@@ -95,32 +151,6 @@
     align-content:start; column-gap:12px; border-top:1px solid #52a0f22e;
   }
   #social-list > :not([data-social-player]) { grid-column:1 / -1; }
-}
-
-/* Use a column when the two game panels still have room beside it.
-   The same track width keeps the input directly below the conversation. */
-@container workspace (min-width:1620px) {
-  #play-layout:has(> .chat-drawer-panel:not(.hidden)) {
-    --social-width:clamp(370px, var(--dock-width, min(25cqw, 480px)), min(560px, 100cqw - 1220px));
-    grid-template-areas:"stage dock" "bar bar";
-    grid-template-columns:minmax(0, 1fr) var(--social-width);
-    grid-template-rows:minmax(0, 1fr) 2.75rem;
-    column-gap:20px;
-    max-width:2120px;
-    padding-inline:clamp(24px, 2cqw, 48px);
-  }
-  .chat-drawer-panel {
-    height:auto;
-    margin-block:clamp(12px, 2vh, 26px) 10px;
-    padding:0 0 0 8px;
-  }
-  .chat-resize-handle { inset:0 auto 0 0; width:12px; height:auto; cursor:ew-resize; }
-  .chat-resize-handle span { height:42px; width:3px; }
-  .dock-heading { padding-inline:8px; }
-  .chat-tabs { gap:12px; }
-  .chat-tabs button { white-space:normal; flex-shrink:1; line-height:1.15; font-size:clamp(13px, .7rem, 16px); }
-  #chat-translate-sel { font-size:13px; }
-  #chat-controls { width:var(--social-width, 620px); }
 }
 
 /* The dock can shorten the stage even in tall windows. Use the actual
@@ -176,4 +206,115 @@
 /* Preserve the entire live preview when its grid has to scroll. */
 #play-layout:has(> .chat-drawer-panel:not(.hidden)) #main-stage[data-view=watch] > .grid {
   grid-auto-rows:max-content;
+}
+
+/* The lobby browser and active room keep their two panels beside chat.
+   Respond to the width left after resizing the conversation. */
+@container game-panels (width < 1080px) {
+  #main-stage .match-columns :is(#lobby-filter-input, #lobby-cat-select) {
+    font-size:14px; min-width:0; max-width:none; width:100%;
+  }
+  #main-stage :has(> #lobby-cat-select) { padding:8px; gap:7px; }
+  #main-stage .match-columns #lobby-cat-select { width:35%; }
+  #main-stage #refresh-lobbies-btn { width:36px; }
+  #main-stage .match-columns :is(#lobby-filter-input, #lobby-cat-select, #refresh-lobbies-btn) { height:36px; }
+  #main-stage :is(.lobby-headings, [data-lobby-row]) {
+    grid-template-columns:minmax(0, 1.12fr) minmax(0, 1fr) 4em;
+    gap:2px 8px; padding-inline:9px; font-size:clamp(13px, .65rem, 15px);
+  }
+  #main-stage :is(.lobby-headings, [data-lobby-row]) > div { grid-column:auto; }
+  .lobby-headings > :nth-child(n+4) { display:none; }
+  [data-lobby-row] > :first-child { grid-row:1 / 3; gap:7px; }
+  [data-lobby-row] > :first-child img { width:42px; height:32px; }
+  [data-lobby-row] > :nth-child(4), [data-lobby-row] > [data-lobby-ping] { font-size:12px; }
+  [data-lobby-row] > [data-lobby-ping] { text-align:center; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] { padding:10px; gap:9px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] > .grid:first-child {
+    grid-template-columns:minmax(0, 1fr); gap:8px; flex:none;
+  }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] > .grid:first-child > div { grid-column:auto; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .text-base { font-size:17px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .text-xs { font-size:13px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .inspector-tab { height:32px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] > :last-child { flex:none; }
+  #main-stage .lobby-team-list { grid-template-columns:minmax(0, 1fr); min-height:0; }
+  .lobby-team-list .team-column > div { padding:6px 10px; }
+  #main-stage .lobby-team-list .truncate { font-size:13px; }
+  #main-stage :is([data-scroll-key=room-options-scroll], [data-scroll-key=room-more-options-scroll]) .recessed-panel > .grid {
+    grid-template-columns:minmax(0, 1fr); row-gap:6px;
+  }
+  #main-stage[data-view=room] .recessed-panel label { grid-column:auto; }
+  #main-stage[data-view=room] .recessed-panel :is(label, select, [data-opt-toggle]) {
+    font-size:clamp(13px, .68rem, 15px); min-height:27px;
+  }
+  #main-stage[data-view=room] .recessed-panel .truncate { white-space:normal; overflow-wrap:anywhere; }
+  #main-stage[data-view=room] .recessed-panel select { min-width:0; max-width:65%; }
+  #main-stage [data-scroll-key=room-more-options-scroll] { padding:10px; font-size:14px; }
+  #main-stage [data-scroll-key=room-more-options-scroll] .recessed-panel { padding:10px; }
+  #main-stage :has(> #room-more-options-back) { gap:5px; padding:6px 9px; }
+  #main-stage :has(> #room-more-options-back) > * { font-size:13px; white-space:normal; }
+  #main-stage :has(> #room-more-options-back) > span { text-align:center; letter-spacing:.03em; }
+  #main-stage #room-reset-rules { padding:3px; white-space:nowrap; }
+  #main-stage #room-team-bar { padding:5px 8px; gap:3px; }
+  #room-team-bar .inline-select, #room-team-bar .name-sized-select-name { font-size:13px; }
+  #room-team-bar .inline-select { height:30px; }
+  #main-stage [data-scroll-key=room-roster-scroll] { padding:6px 8px; gap:8px; }
+  #main-stage [data-room-seat-row] { padding:6px 8px; gap:4px; }
+  #main-stage [data-room-seat-row] > :last-child { gap:4px; flex-wrap:wrap; max-width:100%; }
+  #main-stage [data-room-seat-row] > :first-child { min-width:160px; gap:5px; }
+  #main-stage [data-room-seat-row] .inline-select { font-size:13px; }
+  #main-stage [data-scroll-key=room-roster-scroll] + div {
+    padding:5px 8px; row-gap:3px; font-size:13px; max-height:72px; overflow-y:auto;
+  }
+  #room-spec-toggle { height:29px; font-size:13px; }
+  #main-stage [data-scroll-key=room-options-scroll] { padding:10px; gap:8px; }
+  #main-stage[data-view=room] .rule-strip { padding-inline:8px; }
+  #main-stage [data-scroll-key=room-options-scroll] .text-sm { font-size:16px; }
+  #main-stage [data-scroll-key=room-options-scroll] .text-sm[title] { white-space:normal; overflow-wrap:anywhere; }
+}
+
+/* Both grids use the same three rows. The title sets the top of the
+   panels, and the message field lines up with the match actions. */
+@supports (grid-template-rows:subgrid) {
+  #play-layout:has(> .chat-drawer-panel:not(.hidden)):has(> #main-stage > .match-columns) {
+    grid-template-areas:"stage ." "stage dock" "stage input" "bar bar";
+    grid-template-rows:auto minmax(0, 1fr) auto auto;
+    padding-block:clamp(10px, 1.8cqh, 20px) 10px;
+    & > #main-stage {
+      /* Size containment would prevent these rows from participating in the parent grid. */
+      container-type:normal;
+      display:grid;
+      grid-template-columns:minmax(0, 1fr);
+      grid-template-rows:subgrid;
+      padding-block:0;
+    }
+    & .match-columns {
+      container:game-panels / size;
+      min-width:0; max-height:none;
+      column-gap:clamp(12px, 1.2cqw, 20px);
+    }
+    & .chat-drawer-panel { margin:0; }
+    & .match-columns + div { margin-block-start:10px; }
+    & #social-bar { display:contents; }
+    & #social-bar > :first-child { grid-area:bar; align-self:center; }
+    & #social-bar > :first-child:has(> :not(.hidden)) { margin-top:10px; }
+    & #chat-controls { grid-area:input; align-self:center; margin-top:10px; }
+  }
+}
+
+@container multiplayer (width < 1550px) {
+  #play-layout:has(> .chat-drawer-panel:not(.hidden)) {
+    & .match-heading > div:has(h1) { margin-bottom:10px; gap:8px; }
+    & .match-heading > div:has(h1) > div {
+      gap:14px; padding:5px 9px; color:#d5e8ff; background:#020b1ebd; border-radius:3px; font-size:14px;
+    }
+    & [data-room-studio-root] { align-items:center; gap:8px; margin-bottom:10px; }
+    & [data-room-studio-root] .title-glow { font-size:clamp(18px, 1.9cqw, 25px); overflow-wrap:anywhere; }
+    & [data-room-studio-root] p { font-size:14px; margin-top:4px; flex-wrap:wrap; }
+    & #room-copy-invite-btn { height:34px; font-size:13px; }
+    & .match-columns + div { gap:10px; }
+    & .match-columns + div > button {
+      height:clamp(40px, 2rem, 48px); padding-inline:16px; font-size:clamp(13px, .7rem, 16px);
+    }
+  }
 }

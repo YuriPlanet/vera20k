@@ -372,6 +372,8 @@ export interface ActiveRoomState {
   spectatorQueue: string[];
 }
 
+type SocialPanel = 'chat' | 'players' | null;
+
 export interface LauncherState {
   lang: UiLang;
   /** Explicitly persisted UI language from config.json or user choice (`null` = follow OS locale). */
@@ -382,8 +384,9 @@ export interface LauncherState {
   showSpawnOverlay: boolean;
   showLargeMapStarts: boolean;
   planetView: boolean;
-  chatOpen: boolean;
-  playersOpen: boolean;
+  socialPanels: { multiplayer: SocialPanel; other: SocialPanel };
+  readonly chatOpen: boolean;
+  readonly playersOpen: boolean;
   chatChannel: 'lobby' | 'room';
   chatUnread: { lobby: boolean; room: boolean };
   translateLang: string;
@@ -444,6 +447,13 @@ export interface LauncherState {
   replays: DemoReplayEntry[];
 }
 
+// A connected lobby and its room share one column. Opening or collapsing
+// that column must not change the player's drawers on other screens.
+export function socialPanelGroup(s: LauncherState): keyof LauncherState['socialPanels'] {
+  const lobby = s.topSection === 'multiplayer' && (s.subTab === 'lobbies' || s.subTab === 'room');
+  return lobby && (!isLiveOnline() || s.online.connected) ? 'multiplayer' : 'other';
+}
+
 export function createInitialLauncherState(): LauncherState {
   return {
     lang: detectSystemUiLang(),
@@ -454,8 +464,9 @@ export function createInitialLauncherState(): LauncherState {
     showSpawnOverlay: true,
     showLargeMapStarts: false,
     planetView: false,
-    chatOpen: false,
-    playersOpen: false,
+    socialPanels: { multiplayer: 'chat', other: null },
+    get chatOpen() { return this.socialPanels[socialPanelGroup(this)] === 'chat'; },
+    get playersOpen() { return this.socialPanels[socialPanelGroup(this)] === 'players'; },
     chatChannel: 'lobby',
     chatUnread: { lobby: false, room: false },
     translateLang: 'en',

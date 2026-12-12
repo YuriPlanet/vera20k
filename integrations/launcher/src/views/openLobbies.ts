@@ -351,22 +351,24 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
   setHtmlPreservingImages(
     stage,
     `
-    ${statusAlertsHtml}
-    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-      <div class="flex items-center gap-4 text-xs text-[#b8d8f8]">
-        <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
-          <input id="chk-hide-full" type="checkbox" ${state.lobbyFilter.hideFull ? 'checked' : ''} class="accent-[#48a8ff]" />
-          ${esc(t.hideFull)}
-        </label>
-        <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
-          <input id="chk-hide-locked" type="checkbox" ${state.lobbyFilter.hideLocked ? 'checked' : ''} class="accent-[#48a8ff]" />
-          ${esc(t.hideLocked)}
-        </label>
+    <div class="match-heading">
+      ${statusAlertsHtml}
+      <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+        <div class="flex items-center gap-4 text-xs text-[#b8d8f8]">
+          <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
+            <input id="chk-hide-full" type="checkbox" ${state.lobbyFilter.hideFull ? 'checked' : ''} class="accent-[#48a8ff]" />
+            ${esc(t.hideFull)}
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
+            <input id="chk-hide-locked" type="checkbox" ${state.lobbyFilter.hideLocked ? 'checked' : ''} class="accent-[#48a8ff]" />
+            ${esc(t.hideLocked)}
+          </label>
+        </div>
       </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
+    <div class="match-columns grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[4px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
         <div class="shrink-0 p-2.5 flex items-center gap-2 border-b border-[#52a0f2]/28 bg-[#050d1c]/55">
           <div class="relative flex-1 min-w-0">
@@ -385,7 +387,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
           </button>
         </div>
 
-        <div class="shrink-0 grid grid-cols-12 gap-2 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-[#98c2ee] border-b border-[#52a0f2]/28 bg-[#061124]/60">
+        <div class="lobby-headings shrink-0 grid grid-cols-12 gap-2 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-[#98c2ee] border-b border-[#52a0f2]/28 bg-[#061124]/60">
           <div class="col-span-4">${esc(t.colMap)}</div>
           <div class="col-span-4">${esc(t.colLobby)}</div>
           <div class="col-span-1 text-center"><svg class="w-3.5 h-3.5 mx-auto" viewBox="0 0 24 24" fill="currentColor"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></div>
@@ -540,7 +542,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
             <span class="text-xs font-bold uppercase tracking-widest text-white">${esc(t.lobbyHeading)}</span>
             <span class="text-xs font-mono text-[#84c4ff]">${esc(localizePreviewOdds(sel.odds, sel.oddsZh, sel.oddsDe))}</span>
           </div>
-          <div class="grid grid-cols-3 gap-2 flex-1 min-h-[130px]">
+          <div class="lobby-team-list grid grid-cols-3 gap-2 flex-1 min-h-[130px]">
             ${sel.previewTeams
               .map(
                 (col) => `

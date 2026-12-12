@@ -448,7 +448,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
+    <div class="match-columns grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
         <!-- Quiet, uncluttered header bar: it wraps onto a second row rather than hide tools in a narrow window -->
         <div id="room-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">

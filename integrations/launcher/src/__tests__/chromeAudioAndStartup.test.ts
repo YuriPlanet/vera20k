@@ -2703,6 +2703,45 @@ describe('Docked chat and online players', () => {
   const key = (target: HTMLElement, key: string) =>
     target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
+  it('opens a third column in multiplayer and remembers its visibility independently of Skirmish', async () => {
+    await app.boot();
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    expect(el('main-stage').querySelectorAll('.match-columns > .floating-glass')).toHaveLength(2);
+    app.setTopSection('skirmish');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(el('main-stage').querySelector('.match-columns')).toBeNull();
+    app.setTopSection('multiplayer', 'room');
+    expect(el('main-stage').querySelectorAll('.match-columns > .floating-glass')).toHaveLength(2);
+    expect(el('ctab-room').getAttribute('aria-pressed')).toBe('true');
+    el('chat-close-btn').click();
+    app.renderAll();
+    app.setTopSection('skirmish');
+    el('players-toggle-btn').click();
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(el('players-drawer').classList.contains('hidden')).toBe(true);
+    app.setTopSection('skirmish');
+    expect(el('players-drawer').classList.contains('hidden')).toBe(false);
+  });
+
+  it('adds chat after connecting without duplicating the sign-in prompt or discarding a collapsed column', () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.isSimulatedLobby.mockReturnValue(false);
+    app.state.online.connected = false;
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    app.state.online.connected = true;
+    app.renderAll();
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    app.toggleChatDrawer(false);
+    app.state.online.connected = false;
+    app.renderAll();
+    app.state.online.connected = true;
+    app.renderAll();
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+  });
+
   it('shares space with the current page and preserves a draft through switching, rerenders and Escape', async () => {
     await app.boot();
     app.setTopSection('multiplayer', 'lobbies');
@@ -2729,6 +2768,8 @@ describe('Docked chat and online players', () => {
     expect(el('main-stage')).toBe(stage);
     expect(el('bottom-chat-input')).toBe(input);
     expect(input.value).toBe('Next map?');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    el('chat-toggle-btn').click();
     el('sk-change-map').click();
     expect(el('modal-root').classList.contains('hidden')).toBe(false);
     key(window.document.body, 'Escape');

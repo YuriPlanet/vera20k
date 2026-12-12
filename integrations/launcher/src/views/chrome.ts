@@ -771,7 +771,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
     cTrans.classList.toggle('text-[#6f93ba]', normLang === 'Off');
     cTrans.classList.toggle('text-[#cbe6ff]', normLang !== 'Off');
   }
-  const dragResizeTitle = L('Drag to resize', '拖动调整高度', 'Ziehen zum Ändern der Größe', 'ลากเพื่อปรับขนาด', 'Kéo để đổi kích thước');
+  const dragResizeTitle = L('Drag to resize', '拖动调整大小', 'Ziehen zum Ändern der Größe', 'ลากเพื่อปรับขนาด', 'Kéo để đổi kích thước');
   document.getElementById('chat-resize-handle')?.setAttribute('title', dragResizeTitle);
   document.getElementById('players-resize-handle')?.setAttribute('title', dragResizeTitle);
   document.getElementById('chat-close-btn')?.setAttribute('aria-label', L('Close chat', '关闭聊天', 'Chat schließen', 'ปิดแชต', 'Đóng khung chat'));

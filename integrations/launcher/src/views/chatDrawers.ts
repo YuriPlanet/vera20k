@@ -1,6 +1,6 @@
 import { renderRankBadgeSvg } from '../features/rankBadges';
 import type { ChatMessage } from '../state/catalog';
-import { L, esc, isLiveOnline, state, tr } from '../state/store';
+import { L, esc, isLiveOnline, socialPanelGroup, state, tr } from '../state/store';
 import { launcherViewportScale, rankChevronSvg, resolveEventElement, wireOncePerElement } from '../ui/dom';
 import { lookupLadderEntry, resolvePlayerBadgeForDisplay } from '../ui/rosterAndLobbyFormat';
 import type { OnlineAuthTab, SignInInput } from './modals/authAndPlayerModals';
@@ -195,6 +195,7 @@ function channelName(channel: 'lobby' | 'room'): string {
 
 export function renderChatHeaderIndicators(): void {
   const t = tr().chat;
+  if (state.chatOpen) state.chatUnread[state.chatChannel] = false;
   for (const kind of ['chat', 'players'] as const) {
     const open = kind === 'chat' ? state.chatOpen : state.playersOpen;
     const drawer = document.getElementById(`${kind}-drawer`);
@@ -228,18 +229,15 @@ export function renderChatHeaderIndicators(): void {
 }
 
 export function toggleChatDrawer(ctx: ChatDrawersContext, force?: boolean): void {
-  state.chatOpen = typeof force === 'boolean' ? force : !state.chatOpen;
-  if (state.chatOpen) {
-    state.playersOpen = false;
-    state.chatUnread[state.chatChannel] = false;
-  }
+  const open = force ?? !state.chatOpen;
+  if (open || state.chatOpen) state.socialPanels[socialPanelGroup(state)] = open ? 'chat' : null;
   renderChatHeaderIndicators();
   if (state.chatOpen) renderChatDrawer(ctx);
 }
 
 export function togglePlayersDrawer(ctx: ChatDrawersContext, force?: boolean): void {
-  state.playersOpen = typeof force === 'boolean' ? force : !state.playersOpen;
-  if (state.playersOpen) state.chatOpen = false;
+  const open = force ?? !state.playersOpen;
+  if (open || state.playersOpen) state.socialPanels[socialPanelGroup(state)] = open ? 'players' : null;
   renderChatHeaderIndicators();
   if (state.playersOpen) {
     renderSocialList((document.getElementById('social-filter') as HTMLInputElement | null)?.value || '', ctx);
