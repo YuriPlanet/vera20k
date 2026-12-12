@@ -848,8 +848,8 @@ impl MatchScenario {
         runtime
             .simulation
             .entities()
-            .get(id)
-            .is_some_and(|entity| entity.is_alive() && !entity.in_limbo())
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| entity.is_alive() && !status.in_limbo())
     }
 
     /// The `nth` living house on `house`'s fronts, counting round them.
@@ -1086,18 +1086,18 @@ impl MatchScenario {
                 };
                 let fresh: Vec<(u64, bool)> = sim
                     .entities()
-                    .values()
-                    .filter(|entity| {
+                    .values_with_status()
+                    .filter(|(entity, status)| {
                         entity.owner() == id
                             && entity.is_alive()
-                            && !entity.in_limbo()
+                            && !status.in_limbo()
                             && entity.category() != EntityCategory::Structure
                             && sim.miner_of(entity).is_none()
                             && Some(entity.type_ref()) != slave
                             && !house.known.contains(&entity.stable_id())
                             && selectable(entity.type_ref())
                     })
-                    .map(|entity| {
+                    .map(|(entity, _)| {
                         (
                             entity.stable_id(),
                             entity.category() == EntityCategory::Aircraft,
@@ -1153,8 +1153,8 @@ impl MatchScenario {
         let sim = &runtime.simulation;
         let ids: BTreeSet<InternedId> = self.houses.iter().map(|house| house.id).collect();
         let mut counts = [0usize; 4];
-        for entity in sim.entities().values() {
-            if entity.is_alive() && !entity.in_limbo() && ids.contains(&entity.owner()) {
+        for (entity, status) in sim.entities().values_with_status() {
+            if entity.is_alive() && !status.in_limbo() && ids.contains(&entity.owner()) {
                 counts[match entity.category() {
                     EntityCategory::Infantry => 0,
                     EntityCategory::Unit => 1,

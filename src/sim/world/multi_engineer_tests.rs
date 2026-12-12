@@ -74,10 +74,7 @@ fn enter(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         .infantry_per_cell_building_entry(engineer, rules, None, &mut FrameEffects::default())
         .unwrap();
     assert!(result.return_before_foot);
-    sim.substrate
-        .entities
-        .get(engineer)
-        .is_some_and(|engineer| engineer.is_object_alive())
+    sim.substrate.entities.is_object_alive(engineer)
 }
 
 fn health_and_owner(sim: &Simulation, building: u64) -> (i32, &str) {

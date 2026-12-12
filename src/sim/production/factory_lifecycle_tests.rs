@@ -150,7 +150,7 @@ fn captured_derelict_primary_barracks_delivers_infantry() {
         .unwrap();
     for _ in 0..1500 {
         let sim = &mut runtime.simulation;
-        if !sim.entities().get(product).unwrap().lifecycle.in_limbo() {
+        if !sim.entities().in_limbo(product) {
             break;
         }
         let visits = sim.production.factories().strip_visits_for_test(owner);
@@ -164,8 +164,8 @@ fn captured_derelict_primary_barracks_delivers_infantry() {
             .unwrap();
     }
     let sim = &runtime.simulation;
-    let conscript = sim.entities().get(product).unwrap();
-    assert!(!conscript.lifecycle.in_limbo());
+    let (conscript, conscript_status) = sim.entities().get_with_status(product).unwrap();
+    assert!(!conscript_status.in_limbo());
     assert!(sim.houses[&owner].economy().spent_credits() > 0);
     let exit = (conscript.position.rx(), conscript.position.ry());
     assert!(

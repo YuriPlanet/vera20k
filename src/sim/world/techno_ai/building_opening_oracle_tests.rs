@@ -648,11 +648,15 @@ fn place_selects_the_original_house_order_and_primary_factory() {
     for row in controls["find"].as_array().unwrap() {
         let (mut sim, rules, owner, ids) = fixture(row["naval"] == 1);
         for (index, id) in ids.into_iter().enumerate() {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             // These controls supply flags and House insertion order. They
             // compare FindFactory, not the separate Limbo/sale producers.
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(row["limbo"][index] == 1);
             match row["selling"][index].as_u64().unwrap() {
                 1 => {

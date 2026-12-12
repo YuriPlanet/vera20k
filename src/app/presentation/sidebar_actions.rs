@@ -585,8 +585,12 @@ fn centre_placement_on_factory(
     use crate::app::match_runtime::sim_tick::FoundationCentre;
     let Some(cell) = match_state.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
-        let location =
-            crate::sim::movement::ground_pose::object_location(sim.entities().get(factory)?, None);
+        let (entity, status) = sim.entities().get_with_status(factory)?;
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            None,
+        );
         Some((
             crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
             crate::util::lepton::lepton_to_cell_packed(location.y) as u16,

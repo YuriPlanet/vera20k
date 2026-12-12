@@ -373,9 +373,9 @@ pub(crate) fn deselect_over_player_shroud(
     let (Some(player), Some(terrain)) = (session.current_house(), resolved_terrain) else {
         return;
     };
-    let Some(entity) = entities
-        .get(id)
-        .filter(|entity| entity.seldom.selection.is_selected())
+    let Some((entity, status)) = entities
+        .get_with_status(id)
+        .filter(|(entity, _)| entity.seldom.selection.is_selected())
     else {
         return;
     };
@@ -389,7 +389,11 @@ pub(crate) fn deselect_over_player_shroud(
     ) {
         return;
     }
-    let location = crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
+    let location = crate::sim::movement::ground_pose::object_location(
+        entity,
+        status.on_bridge(),
+        Some(terrain),
+    );
     let cells = crate::map::resolved_terrain::NativeCellQuery::for_local_input(
         terrain,
         session.execution_topology().is_lockstep(),
@@ -1207,11 +1211,12 @@ pub(crate) fn reveal_talk_bubble_actor(
     actor: u64,
     mut context: UninitContext<'_>,
 ) {
-    let Some(entity) = entities.get(actor) else {
+    let Some((entity, status)) = entities.get_with_status(actor) else {
         return;
     };
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         entity,
+        status.on_bridge(),
         context.terrain().or(resolved_terrain.as_ref()),
     );
     let config = sight_reveal_config(
@@ -3843,8 +3848,8 @@ impl Simulation {
     /// sits only on objects whose UnInit native has already run (its Limbo,
     /// or the SHP death sequence that stands for it, [`vision::holds_sight`]),
     /// so they are skipped too.
-    fn in_ally_bracket_walk(entity: &crate::sim::game_entity::GameEntity) -> bool {
-        !entity.lifecycle.in_limbo() && !entity.death.is_dying()
+    fn in_ally_bracket_walk(status: crate::sim::entity_store::HotStatus) -> bool {
+        !status.in_limbo() && !status.is_dying()
     }
 }
 
@@ -3907,8 +3912,9 @@ pub(super) fn refresh_high_flying_sight_before_process(
     let Some((slot, entity)) = entities.get_in_hot_slot(stable_id) else {
         return;
     };
-    if entity.death.is_dying()
-        || entity.lifecycle.in_limbo()
+    let status = entities.status_at(slot);
+    if status.is_dying()
+        || status.in_limbo()
         || !matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
@@ -3924,6 +3930,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
     }
     let high = crate::sim::movement::air_movement::is_high_flying(
         entity,
+        status,
         resolved_terrain.as_ref(),
         Some((rules, interner)),
     );
@@ -3995,14 +4002,18 @@ pub(super) fn refresh_high_flying_sight_before_process(
         context.reborrow(),
     );
     for viewer in due {
-        let Some(entity) = entities.get(stable_id) else {
+        let Some((entity, status)) = entities.get_with_status(stable_id) else {
             break;
         };
         let terrain = context.terrain().or(resolved_terrain.as_ref());
         let _seat = seat_map_walk(session, &*houses, terrain, viewer);
         // Foot4DA710..4DA77B rereads height, current XYZ and cached260
         // after both sight callbacks, even if UpdateReveal refused sight.
-        let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);
+        let height = crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         let radius = fog
             .source_sight(stable_id, viewer)
             .map_or(0, |source| source.radius);
@@ -4014,7 +4025,11 @@ pub(super) fn refresh_high_flying_sight_before_process(
         let origin = (
             entity.position.rx(),
             entity.position.ry(),
-            crate::sim::movement::ground_pose::object_world_z_leptons(entity, terrain),
+            crate::sim::movement::ground_pose::object_world_z_leptons(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ),
         );
         crate::sim::world::Simulation::refresh_sight_border_range(
             &mut *fog,
@@ -4025,13 +4040,14 @@ pub(super) fn refresh_high_flying_sight_before_process(
             inner,
             context.reborrow(),
         );
-        let Some(entity) = entities.get(stable_id) else {
+        let Some((entity, status)) = entities.get_with_status(stable_id) else {
             break;
         };
         //4DA784..4DA7AA samples relative height again after the border's
         //canonical cell queries, stores264, then reloads the countdown.
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             context.terrain().or(resolved_terrain.as_ref()),
         );
         let now = session.binary_frame();

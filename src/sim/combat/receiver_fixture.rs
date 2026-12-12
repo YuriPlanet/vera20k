@@ -286,13 +286,13 @@ fn with_world<R>(
     let unmarked: Vec<u64> = world
         .substrate
         .entities
-        .values()
-        .filter(|entity| !entity.lifecycle.in_limbo() && !entity.lifecycle.cell_marked())
-        .map(|entity| entity.stable_id())
+        .values_with_status()
+        .filter(|(_, status)| !status.in_limbo() && !status.cell_marked())
+        .map(|(entity, _)| entity.stable_id())
         .collect();
     for &id in &unmarked {
-        if let Some(entity) = world.substrate.entities.get_mut(id) {
-            entity.lifecycle.set_cell_marked_for_test(true);
+        if let Some(status) = world.substrate.entities.status_mut_for_test(id) {
+            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
         }
     }
     world.substrate.occupancy = std::mem::take(occupancy);
@@ -371,8 +371,10 @@ fn with_world<R>(
         *handled = run.handled_deaths;
     }
     for id in unmarked {
-        if let Some(entity) = world.substrate.entities.get_mut(id) {
-            entity.lifecycle.set_cell_marked_for_test(false);
+        if let Some(status) = world.substrate.entities.status_mut_for_test(id) {
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(false);
         }
     }
     *entities = world.substrate.entities;
@@ -920,11 +922,15 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                 .keys_sorted()
                 .into_iter()
                 .filter(|&id| {
-                    world.substrate.entities.get(id).is_some_and(|entity| {
-                        entity.category() == EntityCategory::Structure
-                            && entity.health.current() > 0
-                            && !entity.lifecycle.in_limbo()
-                    })
+                    world
+                        .substrate
+                        .entities
+                        .get_with_status(id)
+                        .is_some_and(|(entity, status)| {
+                            entity.category() == EntityCategory::Structure
+                                && entity.health.current() > 0
+                                && !status.in_limbo()
+                        })
                 })
                 .collect();
             let first_tail_id = world.next_stable_object_id();

@@ -320,17 +320,20 @@ fn whole_unit_fixture(
             .position
             .set_sub_y_for_test(SimFixed::from_num(y % 256));
         entity.position.set_exact_z_leptons_for_test(Some(z));
-        entity.lifecycle.set_in_limbo_for_test(before["limbo"] != 0);
-        entity
-            .lifecycle
-            .set_object_alive_for_test(before["alive"] != 0);
-        entity
-            .lifecycle
-            .set_cell_marked_for_test(before["limbo"] == 0);
-        entity.set_in_playfield(before["limbo"] == 0);
-        entity.locomotor = Some(LocomotorState::from_object_type(object, frame));
         let mut hot = crate::sim::entity_store::HotRow::default();
         hot.configure_body_facing_rot(entity.category(), object.turret_rot);
+        let status = hot.status_mut_for_test();
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(before["limbo"] != 0);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(before["alive"] != 0);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(before["limbo"] == 0);
+        status.set_in_playfield_for_test(before["limbo"] == 0);
+        entity.locomotor = Some(LocomotorState::from_object_type(object, frame));
         if role == "mirage" {
             fixture.actor = id;
             let foot = &first["foot_before"];
@@ -347,7 +350,8 @@ fn whole_unit_fixture(
                     signed(&foot["dispatch"][1]),
                 ),
             });
-            entity.set_on_bridge(foot["on_bridge"] != 0);
+            hot.status_mut_for_test()
+                .set_on_bridge_for_test(foot["on_bridge"] != 0);
             hot.body_facing_mut().snap(
                 signed(&foot["body_facing_words"][0]) as u16,
                 signed(&foot["body_facing_words"][2]) as u32,
@@ -439,14 +443,14 @@ fn whole_unit_fixture(
     );
     for (role, before) in actors.as_object().unwrap() {
         let id = pointers[roles[role].as_str().unwrap()];
-        let entity = fixture.sim.substrate.entities.get(id).unwrap();
+        let (entity, status) = fixture.sim.substrate.entities.get_with_status(id).unwrap();
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             before["alive"] != 0,
             "{role}: alive"
         );
         assert_eq!(
-            entity.lifecycle.in_limbo(),
+            status.in_limbo(),
             before["limbo"] != 0,
             "{role}: Limbo"
         );
@@ -497,19 +501,24 @@ fn assert_whole_unit_state(
         &row[boundary],
         name,
     );
-    let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
+    let (actor, status) = fixture
+        .sim
+        .substrate
+        .entities
+        .get_with_status(fixture.actor)
+        .unwrap();
     assert_eq!(
         json!(actor.health.current()),
         row[boundary]["health"],
         "{name}: HP"
     );
     assert_eq!(
-        actor.lifecycle.object_alive(),
+        status.is_object_alive(),
         row[boundary]["alive"] != 0,
         "{name}: alive"
     );
     assert_eq!(
-        actor.lifecycle.in_limbo(),
+        status.in_limbo(),
         row[boundary]["limbo"] != 0,
         "{name}: Limbo"
     );

@@ -23,8 +23,8 @@ use crate::sim::game_entity::GameEntity;
 /// every pointer to the object and limboes it at once, so no caller can
 /// reach it to order it. VERA keeps a dying object in the store until the
 /// drain, where callers that walk the store can still reach it.
-pub(crate) fn can_accept_destination(entity: &GameEntity) -> bool {
-    !entity.death.is_dying()
+pub(crate) fn can_accept_destination(status: crate::sim::entity_store::HotStatus) -> bool {
+    !status.is_dying()
 }
 
 /// Read the movement goal for diagnostics without retaining another copy,
@@ -90,7 +90,7 @@ pub(crate) fn prepare_walk_destination(
     timing: crate::sim::movement::DestinationTiming,
 ) -> bool {
     let unit_death_counter = entities.unit_death_counter(entity_id).unwrap_or_default();
-    let Some(entity) = entities.get_mut(entity_id) else {
+    let Some((entity, status)) = entities.get_mut_with_status(entity_id) else {
         return false;
     };
     if !entity
@@ -103,6 +103,7 @@ pub(crate) fn prepare_walk_destination(
     let (reference, coord) = destination;
     super::navcom::set_destination_internal_coord(
         entity,
+        *status,
         unit_death_counter,
         reference,
         coord,

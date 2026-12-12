@@ -103,7 +103,6 @@ fn fixture(row: &Value) -> (Simulation, TargetLineState, TacticalViewport) {
             .seldom
             .selection
             .set_selected_for_test(actor_input["selected"].as_bool().unwrap_or(true));
-        actor.set_on_bridge(actor_input["on_bridge"].as_bool().unwrap_or(false));
         let [x, y, z] = point(&actor_input["source"]);
         actor.position.put_location(DriveCoord { x, y, z });
         let [tx, ty] = point(&actor_input["target_cell"]);
@@ -129,7 +128,12 @@ fn fixture(row: &Value) -> (Simulation, TargetLineState, TacticalViewport) {
             target.slope_type = actor_input["slope"].as_u64().unwrap_or(0) as u8;
             target.has_bridge_deck = actor_input["flags"].as_u64().unwrap_or(0) & 0x100 != 0;
         }
+        let actor_id = actor.stable_id();
         sim.entities_mut_for_test().insert(actor);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(actor_id)
+            .unwrap()
+            .set_on_bridge_for_test(actor_input["on_bridge"].as_bool().unwrap_or(false));
     }
     sim.session_mut_for_test().set_game_mode(
         crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(

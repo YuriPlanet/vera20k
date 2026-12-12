@@ -174,14 +174,6 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
         actor
             .position
             .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-        actor
-            .lifecycle
-            .set_cell_marked_for_test(input["marked"] == 1);
-        actor.set_on_bridge(input["on_bridge"] == 1);
-        actor
-            .lifecycle
-            .set_object_alive_for_test(input["alive"] != 0);
-        actor.lifecycle.set_in_limbo_for_test(input["limbo"] == 1);
         if let Some(health) = input["health"].as_i64() {
             actor.health.set_for_test(health as i32);
         }
@@ -194,7 +186,18 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
                 .set_mission_state_for_test(phase as i32);
             actor.locomotor = Some(locomotor);
         }
-        sim.substrate.entities.insert(actor);
+        let actor_id = sim.substrate.entities.insert(actor);
+        let status = sim.substrate.entities.status_mut_for_test(actor_id).unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(input["marked"] == 1);
+        status.set_on_bridge_for_test(input["on_bridge"] == 1);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(input["alive"] != 0);
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(input["limbo"] == 1);
         if let Some(flags) = input["cellflags"].as_u64() {
             sim.map
                 .resolved_terrain
@@ -298,9 +301,14 @@ fn ground_foot_and_buildings_do_not_enter_the_periodic_flight_path() {
         let mut actor =
             GameEntity::test_default_of_category(id, "TAGUNIT", "House0", 15, 15, category);
         actor.set_owner_for_test(houses[0]);
-        actor.lifecycle.set_cell_marked_for_test(true);
         actor.position.set_exact_z_leptons_for_test(Some(z));
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         install_event_ingress_map(
             &mut sim,
             &rules,

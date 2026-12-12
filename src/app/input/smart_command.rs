@@ -85,9 +85,9 @@ fn surface_selection(sim: &Simulation, rules: &RuleSet, selected: &[u64]) -> Vec
     selected
         .iter()
         .filter_map(|&id| {
-            let entity = sim.entities().get(id)?;
+            let (entity, status) = sim.entities().get_with_status(id)?;
             if !entity.is_alive()
-                || entity.death.is_dying()
+                || status.is_dying()
                 || entity.category() == EntityCategory::Structure
                 || entity.movement_layer_or_ground()
                     == crate::sim::movement::locomotor::MovementLayer::Air
@@ -198,8 +198,11 @@ struct ReactorTarget {
 /// be fed.
 fn nearby_reactors(sim: &Simulation, rules: &RuleSet, actors: &[Actor]) -> Vec<ReactorTarget> {
     let mut out = Vec::new();
-    for entity in sim.entities().values_of_category(EntityCategory::Structure) {
-        if !entity.is_alive() || entity.death.is_dying() {
+    for (entity, status) in sim
+        .entities()
+        .values_of_category_with_status(EntityCategory::Structure)
+    {
+        if !entity.is_alive() || status.is_dying() {
             continue;
         }
         let Some(object) = object_of(sim, entity, rules) else {
@@ -292,8 +295,11 @@ fn nearby_targets(
     admit: impl Fn(&GameEntity, &ObjectType) -> bool,
 ) -> Vec<Target> {
     let mut out = Vec::new();
-    for entity in sim.entities().values_of_category(EntityCategory::Structure) {
-        if !entity.is_alive() || entity.death.is_dying() {
+    for (entity, status) in sim
+        .entities()
+        .values_of_category_with_status(EntityCategory::Structure)
+    {
+        if !entity.is_alive() || status.is_dying() {
             continue;
         }
         let Some(object) = object_of(sim, entity, rules) else {
@@ -488,8 +494,8 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
             // Exclude the actors from the candidate set *before* spreading so
             // the nearest eligible object can actually be picked.
             let mut targets: Vec<Target> = Vec::new();
-            for entity in sim.entities().values() {
-                if !entity.is_alive() || entity.death.is_dying() {
+            for (entity, status) in sim.entities().values_with_status() {
+                if !entity.is_alive() || status.is_dying() {
                     continue;
                 }
                 let id = entity.stable_id();

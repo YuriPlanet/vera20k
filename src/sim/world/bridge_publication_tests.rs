@@ -329,11 +329,7 @@ fn collapse_hits_incoming_tank_on_depressed_side_lane() {
             .corrected_high_bridge_deck_at(lane),
         None
     );
-    assert!(
-        sim.entities()
-            .get(tank)
-            .is_none_or(|actor| !actor.lifecycle.object_alive())
-    );
+    assert!(!sim.entities().is_object_alive(tank));
 }
 
 #[test]

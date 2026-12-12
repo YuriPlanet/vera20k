@@ -86,10 +86,10 @@ pub fn led_target_coordinate(
     let target_type = interner.object_type(target.type_ref(), rules);
     let target_speed =
         owner_current_speed(target, target_type, rules.general.veteran_speed, houses);
-    let firer = entities
-        .get(firer_id)
+    let (firer, firer_status) = entities
+        .get_with_status(firer_id)
         .unwrap_or_else(|| panic!("70BCB0 firer {firer_id} must remain live during its query"));
-    let firer_coords = ground_pose::object_get_coords(firer, terrain);
+    let firer_coords = ground_pose::object_get_coords(firer, firer_status.on_bridge(), terrain);
     let distance = crate::util::native_x87::object_distance(
         [firer_coords.x, firer_coords.y, firer_coords.z],
         [target_coords.x, target_coords.y, target_coords.z],

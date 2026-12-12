@@ -423,12 +423,12 @@ pub(super) fn dispatch(
     ctx: &mut ObjectAiCtx<'_>,
     bridge_state_changed: &mut bool,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
     let current = entity.mission.current().known();
     let now = sim.session.binary_frame();
-    if !entity.mission_handler_due(now) {
+    if !entity.mission_handler_due_with(status, now) {
         return;
     }
     if current == Some(MissionType::Selling) {
@@ -1270,21 +1270,23 @@ pub fn mission_guard(
         //contacts as they stood when it began.
         let contacts: Vec<_> = depot.seldom.radio_contacts.iter_live().collect();
         for contact in contacts {
-            let Some(unit) = substrate.entities.get(contact) else {
+            let Some((unit, unit_status)) = substrate.entities.get_with_status(contact) else {
                 continue;
             };
             if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
                 continue;
             }
-            let Some(depot) = substrate.entities.get(id) else {
+            let Some((depot, depot_status)) = substrate.entities.get_with_status(id) else {
                 break;
             };
             let center = crate::sim::movement::ground_pose::object_get_coords(
                 depot,
+                depot_status.on_bridge(),
                 map.resolved_terrain.as_ref(),
             );
             let position = crate::sim::movement::ground_pose::object_get_coords(
                 unit,
+                unit_status.on_bridge(),
                 map.resolved_terrain.as_ref(),
             );
             if crate::util::native_x87::distance_3d_leptons(
@@ -2535,14 +2537,14 @@ fn prism_supporter(
     let attack = MissionId::from_known(MissionType::Attack);
     let mut best: Option<(u64, i32)> = None;
     for &candidate_id in house.base_projection().buildings() {
-        let Some(candidate) = entities.get(candidate_id) else {
+        let Some((candidate, candidate_status)) = entities.get_with_status(candidate_id) else {
             continue;
         };
         // NPatch (NPExt bug-fix changelog item 18, issue #2978): a tower
         // still under construction (Building+534 == 0) supplies no support
         // beam. Native's walk asked alive/same-type/rearm/idle-ish but never
         // the build state.
-        let admitted = candidate.lifecycle.object_alive()
+        let admitted = candidate_status.is_object_alive()
             && candidate.type_ref() == master.type_ref()
             && entities
                 .rearm_timer(candidate_id)
@@ -2592,11 +2594,11 @@ pub(super) fn process_delayed_fire(
     ctx: &mut ObjectAiCtx<'_>,
     bridge_state_changed: &mut bool,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
     // Health 0 returned before the call (`0x00440072`).
-    if entity.death.is_dying() || entity.health.current() == 0 {
+    if status.is_dying() || entity.health.current() == 0 {
         return;
     }
     if rules.ares() {
@@ -2648,8 +2650,8 @@ fn stock_delayed_fire(
     let now = session.binary_frame() as i32;
     // Health 0 returned before the call (`0x00440072`), and an unarmed slot
     // counts nothing.
-    let entity = entities.get_mut_if(id, |entity| {
-        !entity.death.is_dying()
+    let (entity, _) = entities.get_mut_if_with_status(id, |entity, status| {
+        !status.is_dying()
             && entity.health.current() != 0
             && entity.building.pending_building_fire.pending().is_some()
     })?;
@@ -2843,11 +2845,11 @@ pub fn range_drop(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     // Health 0 returned before it (`0x00440072`).
-    if entity.death.is_dying() || entity.health.current() == 0 {
+    if status.is_dying() || entity.health.current() == 0 {
         return;
     }
     let Some(target) = entities.attack_target_of(id) else {
@@ -2888,14 +2890,17 @@ pub fn range_drop(
         return;
     }
     if let TargetKind::Entity(target_id) = target
-        && entities.get(target_id).is_some_and(|target| {
-            target.category() == EntityCategory::Aircraft
-                && !crate::sim::movement::air_movement::is_low_flying(
-                    target,
-                    terrain,
-                    Some((rules, interner)),
-                )
-        })
+        && entities
+            .get_with_status(target_id)
+            .is_some_and(|(target, target_status)| {
+                target.category() == EntityCategory::Aircraft
+                    && !crate::sim::movement::air_movement::is_low_flying(
+                        target,
+                        target_status,
+                        terrain,
+                        Some((rules, interner)),
+                    )
+            })
     {
         return;
     }

@@ -188,11 +188,15 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
             control,
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
-        let entity = sim.substrate.entities.get_mut(actor).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(actor)
+            .unwrap();
         match variant {
-            "dead" => entity.lifecycle.set_object_alive_for_test(false),
-            "unmarked" => entity.lifecycle.set_cell_marked_for_test(false),
-            "limbo" => entity.lifecycle.set_in_limbo_for_test(true),
+            "dead" => status.lifecycle_mut_for_test().set_object_alive_for_test(false),
+            "unmarked" => status.lifecycle_mut_for_test().set_cell_marked_for_test(false),
+            "limbo" => status.lifecycle_mut_for_test().set_in_limbo_for_test(true),
             "zero_health" => entity.health.set_for_test(0),
             _ => {}
         }

@@ -101,6 +101,7 @@ pub(crate) fn raw_at(
 /// the physical movement adapter and the later Infantry Doing consumer.
 pub(super) fn finish_fresh_head(
     entity: &mut crate::sim::game_entity::GameEntity,
+    object_alive: bool,
     body_facing: &mut super::FacingClass,
     native_frame: u32,
 ) -> bool {
@@ -115,7 +116,7 @@ pub(super) fn finish_fresh_head(
         return false;
     };
     loco.begin_walk_motion();
-    if entity.lifecycle.object_alive() {
+    if object_alive {
         let current = super::ground_pose::position_world_coord(&entity.position);
         let facing = crate::util::direction_tables::facing16_from_delta(
             head.x.wrapping_sub(current.x),
@@ -155,8 +156,8 @@ pub(crate) fn release_walk_occupation_before_foot_limbo(
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
-    let Some((owner, coord)) = entities.get(id).and_then(|e| {
-        if e.lifecycle.in_limbo() {
+    let Some((owner, coord)) = entities.get_with_status(id).and_then(|(e, status)| {
+        if status.in_limbo() {
             return None;
         }
         let loco = e.locomotor.as_ref()?;
@@ -412,7 +413,6 @@ mod tests {
         {
             let mut actor =
                 crate::sim::game_entity::GameEntity::test_default(1, "E1", "Owner", 9, 10);
-            actor.lifecycle.set_object_alive_for_test(false);
             actor.locomotor = Some(super::super::locomotor::LocomotorState::for_test_kind(
                 crate::rules::locomotor_type::LocomotorKind::Walk,
             ));
@@ -430,7 +430,7 @@ mod tests {
                 .set_scold_latch_for_test(row["supplied_byte"].as_u64().unwrap() as u8);
             let mut body_facing = super::super::FacingClass::default();
             let body_before = body_facing;
-            assert!(finish_fresh_head(&mut actor, &mut body_facing, 100));
+            assert!(finish_fresh_head(&mut actor, false, &mut body_facing, 100));
             assert_eq!(
                 u64::from(actor.navigation.path_runtime().scold_latch_raw()),
                 row["final_byte"].as_u64().unwrap()
@@ -853,8 +853,9 @@ mod tests {
                 &StringInterner::new(),
                 &mut rng
             ));
+            let alive = entities.is_object_alive(1);
             let (entity, body_facing) = entities.get_mut_with_body_facing(1).unwrap();
-            assert!(finish_fresh_head(entity, body_facing, 100));
+            assert!(finish_fresh_head(entity, alive, body_facing, 100));
             assert_eq!(
                 super::super::ground_pose::position_world_coord(&entity.position),
                 coord(&row["current"])
@@ -1102,7 +1103,7 @@ pub(super) fn select_step_head_at(
     use super::locomotor::MovementLayer;
     use crate::map::entities::EntityCategory;
     use crate::rules::locomotor_type::LocomotorKind;
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return StepHead::Done(false);
     };
     let Some(loco) = entity.locomotor.as_ref() else {
@@ -1206,7 +1207,7 @@ pub(super) fn select_step_head_at(
             // layer when the elevations are equally close.
             match current.z.abs_diff(deck).cmp(&current.z.abs_diff(ground)) {
                 std::cmp::Ordering::Less => true,
-                std::cmp::Ordering::Equal => entity.on_bridge(),
+                std::cmp::Ordering::Equal => status.on_bridge(),
                 std::cmp::Ordering::Greater => false,
             }
         } else {

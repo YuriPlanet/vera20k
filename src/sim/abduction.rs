@@ -259,8 +259,8 @@ impl Simulation {
         {
             log::warn!("Abduction: Target unit {target} could not be removed.");
         }
-        if let Some(entity) = self.substrate.entities.get_mut(target) {
-            entity.on_bridge.store(false);
+        if let Some(status) = self.substrate.entities.status_mut(target) {
+            status.on_bridge_mut().store(false);
         }
         let rider = self.substrate.entities.get(owner).is_some_and(|carrier| {
             self.interner
@@ -290,12 +290,7 @@ impl Simulation {
         // (abducts something of House, source its previous owner House) and
         // 73 on the abductor; 71 and 73 only while their object is alive.
         self.dispatch_object_tag_event(target, 72, Some(target), Some(owner), context.reborrow());
-        let alive = |sim: &Self, id| {
-            sim.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.lifecycle.object_alive())
-        };
+        let alive = |sim: &Self, id| sim.substrate.entities.is_object_alive(id);
         if alive(self, target) {
             self.dispatch_object_tag_event(target, 71, Some(target), None, context.reborrow());
         }

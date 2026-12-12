@@ -168,11 +168,7 @@ impl MindScene {
             .expect("ordinary stock Mastermind frame");
         assert!(output.tick.frame_committed);
         if before.is_some_and(|(hp, _, _)| hp > 0)
-            && self
-                .sim
-                .entities()
-                .get(self.mind)
-                .is_none_or(|actor| !actor.lifecycle.object_alive())
+            && !self.sim.entities().is_object_alive(self.mind)
         {
             eprintln!(
                 "MIND actual terminal visited_frame={} before={before:?} houses={:?} shots={:?} lifecycle={:?}",
@@ -246,8 +242,9 @@ impl MindScene {
                     shot.fire_coord
                 );
             }
-            let controller = self.sim.entities().get(self.mind).unwrap();
-            assert!(controller.lifecycle.object_alive());
+            let (controller, controller_status) =
+                self.sim.entities().get_with_status(self.mind).unwrap();
+            assert!(controller_status.is_object_alive());
             assert_eq!(
                 controller.health.current(),
                 self.rules.object("MIND").unwrap().strength,
@@ -256,8 +253,8 @@ impl MindScene {
             let owner = controller.owner();
             let victims = self.victims();
             for &id in &victims {
-                let captive = self.sim.entities().get(id).unwrap();
-                assert!(captive.lifecycle.object_alive() && captive.health.current() > 0);
+                let (captive, captive_status) = self.sim.entities().get_with_status(id).unwrap();
+                assert!(captive_status.is_object_alive() && captive.health.current() > 0);
                 assert_eq!(captive.owner(), owner);
                 assert_eq!(captive.seldom.mind_control.controller(), Some(self.mind));
                 assert!(
@@ -394,8 +391,9 @@ impl MindScene {
                 .map(|(&id, _)| id)
                 .collect();
             self.step();
-            let controller = self.sim.entities().get(self.mind).unwrap();
-            assert!(controller.lifecycle.object_alive() && controller.health.current() > 0);
+            let (controller, controller_status) =
+                self.sim.entities().get_with_status(self.mind).unwrap();
+            assert!(controller_status.is_object_alive() && controller.health.current() > 0);
             assert_eq!(self.victims().len(), 4);
             if controller.health.current() < initial_health {
                 assert_eq!(
@@ -437,8 +435,9 @@ impl MindScene {
                     "direct overload store preserves the other three native words"
                 );
                 self.step();
-                let controller = self.sim.entities().get(self.mind).unwrap();
-                assert!(controller.lifecycle.object_alive() && controller.health.current() > 0);
+                let (controller, controller_status) =
+                    self.sim.entities().get_with_status(self.mind).unwrap();
+                assert!(controller_status.is_object_alive() && controller.health.current() > 0);
                 assert!(
                     controller.rocking.as_ref().unwrap().angle_sideways().abs()
                         > SimFixed::lit("0.005"),

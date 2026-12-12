@@ -431,9 +431,9 @@ fn c4_on_cabhut_without_a_collapsible_bridge_changes_nothing() {
 
         assert!(!bridge_state_changed_seen, "{case}: no bridge-state change");
         assert_eq!(fallback_anchor_state(&sim), anchor_state, "{case}");
-        let hut = sim.substrate.entities.get(cabhut).unwrap();
+        let (hut, hut_status) = sim.substrate.entities.get_with_status(cabhut).unwrap();
         assert_eq!(hut.health.current(), cabhut_max_hp, "{case}");
-        assert!(!hut.death.is_dying(), "{case}");
+        assert!(!hut_status.is_dying(), "{case}");
         assert!(
             hut.building.pending_c4_detonation.pending().is_none(),
             "{case}"
@@ -478,9 +478,9 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
         for _ in 0..=rules.c4_delay_frames() {
             changed |= step_with_overlay_registry(&mut sim, &rules, &registry).bridge_state_changed;
         }
-        let hut = sim.substrate.entities.get(cabhut).unwrap();
+        let (hut, hut_status) = sim.substrate.entities.get_with_status(cabhut).unwrap();
         assert_eq!(hut.health.current(), hut_hp, "overlay {overlay:#x}");
-        assert!(!hut.death.is_dying(), "overlay {overlay:#x}");
+        assert!(!hut_status.is_dying(), "overlay {overlay:#x}");
         assert!(
             hut.building.pending_c4_detonation.pending().is_none(),
             "overlay {overlay:#x}"

@@ -62,9 +62,8 @@ pub(crate) fn tether_draw(entity: &GameEntity, entities: &EntityStore) -> Tether
                 .radio_contacts
                 .iter_live()
                 .filter(|&contact| {
-                    entities.get(contact).is_some_and(|contact| {
-                        !contact.lifecycle.in_limbo()
-                            && contact.category() != EntityCategory::Structure
+                    entities.get_with_status(contact).is_some_and(|(contact, status)| {
+                        !status.in_limbo() && contact.category() != EntityCategory::Structure
                     })
                 })
                 .collect(),

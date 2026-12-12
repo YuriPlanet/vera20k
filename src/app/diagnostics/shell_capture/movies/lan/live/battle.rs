@@ -1401,10 +1401,10 @@ impl BattleOpening {
                 .view(owner, ProductionCategory::Infantry)
                 .and_then(|factory| factory.object.and_then(|object| object.entity_id))
             {
-                let entity = sim.entities().get(id).context("first held GI")?;
+                let (entity, status) = sim.entities().get_with_status(id).context("first held GI")?;
                 ensure!(
                     entity.owner() == owner
-                        && entity.in_limbo()
+                        && status.in_limbo()
                         && sim.interner().resolve(entity.type_ref()) == "E1",
                     "encounter Factory held a different object"
                 );
@@ -1917,9 +1917,9 @@ impl BattleOpening {
                 }
                 ensure!(
                     sim.entities()
-                        .get(id)
-                        .is_some_and(|entity| entity.is_alive()
-                            && !entity.in_limbo()
+                        .get_with_status(id)
+                        .is_some_and(|(entity, status)| entity.is_alive()
+                            && !status.in_limbo()
                             && entity.owner() == owner
                             && sim.interner().resolve(entity.type_ref()) == "E1"),
                     "sale lost an existing original GI"
@@ -2002,10 +2002,7 @@ impl BattleOpening {
                     ensure!(
                         factory.head == Some(head)
                             && factory.progress < crate::sim::production::PRODUCTION_STEPS
-                            && sim
-                                .entities()
-                                .get(head)
-                                .is_some_and(|entity| entity.in_limbo()),
+                            && sim.entities().in_limbo(head),
                         "unfinished sale head changed or escaped before actual map exit"
                     );
                 }
@@ -2080,7 +2077,8 @@ impl BattleOpening {
                             "stage1 sale crew differs from owner count or paid identities"
                         );
                         for &id in &observation.crew {
-                            let crew = sim.entities().get(id).context("new sale crew")?;
+                            let (crew, crew_status) =
+                                sim.entities().get_with_status(id).context("new sale crew")?;
                             ensure!(
                                 crew.health.current() == crew_strength
                                     && sim
@@ -2088,7 +2086,7 @@ impl BattleOpening {
                                         .estimated_health(id)
                                         .is_some_and(|h| h.get() == crew_strength)
                                     && crew.is_alive()
-                                    && !crew.in_limbo()
+                                    && !crew_status.in_limbo()
                                     && sim.logic_order().contains(&id)
                                     && sim.display_layers().layer_of(id).is_some()
                                     && sim.occupancy().contains_entity(
@@ -2240,10 +2238,11 @@ impl BattleOpening {
                 }
             }
             for (crew_index, &id) in observation.crew.iter().enumerate() {
-                let crew = sim.entities().get(id).context("retained sale crew")?;
+                let (crew, crew_status) =
+                    sim.entities().get_with_status(id).context("retained sale crew")?;
                 ensure!(
                     crew.is_alive()
-                        && !crew.in_limbo()
+                        && !crew_status.in_limbo()
                         && crew.owner() == owner
                         && crew.health.current() == crew_strength,
                     "sale crew died, changed owner or lost full health"
@@ -2713,13 +2712,13 @@ impl BattleOpening {
                 .get(&local_owner(&match_state.session)?)
                 .context("original paid-GI House")?;
             for product in &self.gi_products {
-                let entity = sim
+                let (entity, status) = sim
                     .entities()
-                    .get(product.id)
+                    .get_with_status(product.id)
                     .context("original paid GI after output phase")?;
                 ensure!(
                     entity.is_alive()
-                        && !entity.in_limbo()
+                        && !status.in_limbo()
                         && entity.owner() == owner
                         && sim.interner().resolve(entity.type_ref()) == "E1",
                     "original paid GI was lost or replaced"
@@ -2759,12 +2758,12 @@ impl BattleOpening {
                     "GI Factory constructed a third identity"
                 );
                 if let Some(first) = self.gi_products.first() {
-                    let entity = sim
+                    let (entity, status) = sim
                         .entities()
-                        .get(first.id)
+                        .get_with_status(first.id)
                         .context("first GI before successor")?;
                     ensure!(
-                        entity.is_alive() && !entity.in_limbo() && factory.queue_len == 0,
+                        entity.is_alive() && !status.in_limbo() && factory.queue_len == 0,
                         "FIFO successor constructed before first GI delivery or retained a tail"
                     );
                     self.successor_promotions += 1;
@@ -2783,7 +2782,10 @@ impl BattleOpening {
             }
         }
         for product in &mut self.gi_products {
-            let entity = sim.entities().get(product.id).context("retained paid GI")?;
+            let (entity, status) = sim
+                .entities()
+                .get_with_status(product.id)
+                .context("retained paid GI")?;
             ensure!(
                 entity.is_alive()
                     && entity.owner() == owner
@@ -2796,13 +2798,13 @@ impl BattleOpening {
                 && product.completed_frame.is_none()
             {
                 ensure!(
-                    entity.in_limbo(),
+                    status.in_limbo(),
                     "complete GI escaped before automatic PLACE"
                 );
                 product.completed_frame = Some(frame);
                 actions.push(json!({"native_frame":frame,"observation":"paid GI complete and retained in limbo","id":product.id}));
             }
-            if !entity.in_limbo() && product.delivered_frame.is_none() {
+            if !status.in_limbo() && product.delivered_frame.is_none() {
                 // Exit44499C copies Archive at PLACE, then444CE7 retains the
                 // rally while the GI walks to its dock; Begin alone does not.
                 ensure!(
@@ -2815,7 +2817,7 @@ impl BattleOpening {
                 actions.push(json!({"native_frame":frame,"observation":"same paid GI delivered by automatic PLACE","id":product.id,"position":entity.position}));
             }
             ensure!(
-                product.delivered_frame.is_none() || !entity.in_limbo(),
+                product.delivered_frame.is_none() || !status.in_limbo(),
                 "delivered GI returned to limbo"
             );
             let walk = entity.locomotor.as_ref().context("paid GI Walk")?;
@@ -2898,10 +2900,10 @@ impl BattleOpening {
         let sim = simulation(sim_runtime)?;
         let standing = |type_id: &str| {
             sim.entities()
-                .values_sorted()
-                .filter(|entity| {
+                .values_with_status()
+                .filter(|(entity, status)| {
                     entity.is_alive()
-                        && !entity.in_limbo()
+                        && !status.in_limbo()
                         && !entity.in_construction_bstate()
                         && sim.interner().resolve(entity.type_ref()) == type_id
                 })
@@ -3004,13 +3006,13 @@ impl BattleOpening {
                     "executions":observation.executions,"payments":observation.payments,
                     "stopped":observation.stopped,"full":observation.full,
                     "episode_end":observation.previous})).collect::<Vec<_>>()},
-            "infantry":sim.entities().values_sorted().filter(|entity| sim.interner().resolve(entity.type_ref()) == "E1")
-                .map(|entity| json!({"id":entity.stable_id(),"owner":sim.interner().resolve(entity.owner()),
-                    "alive":entity.is_alive(),"in_limbo":entity.in_limbo(),"position":entity.position,
+            "infantry":sim.entities().iter_sorted().filter(|(_, entity)| sim.interner().resolve(entity.type_ref()) == "E1")
+                .map(|(id, entity)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
+                    "alive":entity.is_alive(),"in_limbo":sim.entities().in_limbo(id),"position":entity.position,
                     "health":entity.health.current()})).collect::<Vec<_>>(),
-            "buildings":sim.entities().values_sorted().filter(|entity|
-                entity.is_alive() && !entity.in_limbo() && entity.category() == crate::map::entities::EntityCategory::Structure
-            ).map(|entity| json!({"id":entity.stable_id(),"owner":sim.interner().resolve(entity.owner()),
+            "buildings":sim.entities().iter_sorted().filter(|&(id, entity)|
+                entity.is_alive() && !sim.entities().in_limbo(id) && entity.category() == crate::map::entities::EntityCategory::Structure
+            ).map(|(id, entity)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
                 "type":sim.interner().resolve(entity.type_ref()),"position":entity.position})).collect::<Vec<_>>(),
             "houses":sim.houses().order().iter().filter_map(|owner| sim.houses().get(owner).map(|house|
                 json!({"owner":sim.interner().resolve(*owner),"credits":house.economy().credits(),"spent":house.economy().spent_credits(),
@@ -3146,15 +3148,15 @@ fn sale_snapshot(
     };
     let building = sim
         .entities()
-        .get(producer)
-        .map(|building| SaleBuildingSnapshot {
+        .get_with_status(producer)
+        .map(|(building, status)| SaleBuildingSnapshot {
             health: building.health.current(),
             estimated_health: sim
                 .entities()
                 .estimated_health(producer)
                 .map_or(0, |h| h.get()),
             repairing: building.building.repairing.is_on(),
-            in_limbo: building.in_limbo(),
+            in_limbo: status.in_limbo(),
             mission: building.mission.current().raw(),
             queued_mission: building.mission.queued().raw(),
             status: building.mission.handler_state(),
@@ -3208,12 +3210,12 @@ fn sale_snapshot(
 
 fn sale_crew_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<Value> {
     let sim = simulation(sim_runtime)?;
-    let entity = sim.entities().get(id).context("sale crew")?;
+    let (entity, status) = sim.entities().get_with_status(id).context("sale crew")?;
     Ok(
         json!({"native_frame":frame,"id":id,"owner":sim.interner().resolve(entity.owner()),
         "type":sim.interner().resolve(entity.type_ref()),"health":entity.health.current(),
         "estimated_health":sim.entities().estimated_health(id).map_or(0,|h|h.get()),"nominal":entity.is_nominal_survivor(),
-        "in_limbo":entity.in_limbo(),"alive":entity.is_alive(),"position":entity.position,
+        "in_limbo":status.in_limbo(),"alive":entity.is_alive(),"position":entity.position,
         "mission":entity.mission.current().raw(),"queued_mission":entity.mission.queued().raw(),
         "destination":entity.navigation.nav_com(),"in_logic":sim.logic_order().contains(&id),
         "display_layer":sim.display_layers().layer_of(id).map(|layer|layer.index()),
@@ -3422,13 +3424,14 @@ fn staging_centres(match_state: &MatchState) -> Result<[(u16, u16); 2]> {
     {
         let yard = sim
             .entities()
-            .values_sorted()
-            .find(|entity| {
+            .iter_sorted()
+            .find(|&(id, entity)| {
                 entity.owner() == owner
                     && entity.is_alive()
-                    && !entity.in_limbo()
+                    && !sim.entities().in_limbo(id)
                     && sim.interner().resolve(entity.type_ref()) == "GACNST"
             })
+            .map(|(_, yard)| yard)
             .context("encounter yard")?;
         yards[index] = (yard.position.rx(), yard.position.ry());
     }
@@ -3600,14 +3603,15 @@ pub(super) fn prepare_latency_view(state: &mut AppState) -> Result<(u64, (u16, u
         .context("latency local House")?;
     let entity = sim
         .entities()
-        .values_sorted()
-        .filter(|entity| {
+        .iter_sorted()
+        .filter(|&(id, entity)| {
             entity.owner() == owner
                 && entity.is_alive()
-                && !entity.in_limbo()
+                && !sim.entities().in_limbo(id)
                 && entity.category() == crate::map::entities::EntityCategory::Unit
                 && entity.locomotor.is_some()
         })
+        .map(|(_, entity)| entity)
         .max_by_key(|entity| (entity.health.current(), entity.stable_id()))
         .context("latency capture requires an owned ground Unit")?;
     let id = entity.stable_id();
@@ -3761,11 +3765,11 @@ pub(super) fn mobile_move_with_mouse(
     let owner = sim.session().current_house().context("local House")?;
     let entity = sim
         .entities()
-        .values_sorted()
-        .filter(|entity| {
+        .iter_sorted()
+        .filter(|&(id, entity)| {
             entity.owner() == owner
                 && entity.is_alive()
-                && !entity.in_limbo()
+                && !sim.entities().in_limbo(id)
                 && entity.locomotor.is_some()
                 && matches!(
                     entity.category(),
@@ -3773,6 +3777,7 @@ pub(super) fn mobile_move_with_mouse(
                         | crate::map::entities::EntityCategory::Infantry
                 )
         })
+        .map(|(_, entity)| entity)
         // Real computer opponents can kill a starting infantryman before the
         // command observation ends. Prefer a durable local mobile object.
         .max_by_key(|entity| (entity.health.current(), entity.stable_id()))
@@ -4381,14 +4386,14 @@ fn live_type(match_state: &MatchState, type_id: &str) -> Result<Option<(u64, (u1
         .context("local House")?;
     Ok(sim
         .entities()
-        .values_sorted()
-        .find(|entity| {
+        .iter_sorted()
+        .find(|&(id, entity)| {
             entity.owner() == owner
                 && entity.is_alive()
-                && !entity.in_limbo()
+                && !sim.entities().in_limbo(id)
                 && sim.interner().resolve(entity.type_ref()) == type_id
         })
-        .map(|entity| {
+        .map(|(_, entity)| {
             (
                 entity.stable_id(),
                 (entity.position.rx(), entity.position.ry()),
@@ -4619,7 +4624,7 @@ mod identity_tests {
         let typ = sim.intern("MTNK");
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
-        let mut unit = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let unit = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             7,
             10,
             10,
@@ -4633,13 +4638,19 @@ mod identity_tests {
             5,
             false,
         );
-        unit.lifecycle.set_object_alive_for_test(true);
-        unit.lifecycle.set_in_limbo_for_test(false);
         let point = crate::render::locomotor_visual::screen_position(
             &unit,
             crate::render::locomotor_visual::HighTerrainLift::Native,
         );
         sim.entities_mut_for_test().insert(unit);
+        let status = sim
+            .entities_mut_for_test()
+            .status_mut_for_test(7)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         sim.resubmit_entity_display_for_test(7);
         assert!(!empty_ground_point(&sim, point, "Human"));
         assert!(empty_ground_point(&sim, (point.0 + 100., point.1), "Human"));

@@ -672,8 +672,13 @@ fn after_active_rows_gate_the_same_call_continuation() {
             miner.set_unload_active_for_test(true);
             sim.substrate.install_miner_record(id, miner);
         }
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.lifecycle
+        let (e, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(int(input, "active_alive", 1) != 0);
         let selector = if input["active_retires"] == false {
             0

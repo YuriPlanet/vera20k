@@ -74,28 +74,26 @@ fn shielded_dolphin_rules(general_extra: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&text)).expect("shielded dolphin fixture")
 }
 
-fn live(mut entity: GameEntity) -> GameEntity {
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.set_in_playfield(true);
-    entity
+fn insert_live(store: &mut EntityStore, entity: GameEntity) {
+    let id = store.insert(entity);
+    let status = store.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.set_in_playfield_for_test(true);
 }
 
 /// Entity 1 is the attacker (`attacker_type`), entity 2 a fully cloaked DLPH
 /// one cell east. Both belong to `attacker_owner` / `Soviet` respectively.
 fn store(attacker_type: &str, attacker_owner: &str) -> EntityStore {
     let mut store = EntityStore::new();
-    store.insert(live(GameEntity::test_default(
-        1,
-        attacker_type,
-        attacker_owner,
-        10,
-        10,
-    )));
-    let mut victim = live(GameEntity::test_default(2, "DLPH", "Soviet", 11, 10));
+    insert_live(
+        &mut store,
+        GameEntity::test_default(1, attacker_type, attacker_owner, 10, 10),
+    );
+    let mut victim = GameEntity::test_default(2, "DLPH", "Soviet", 11, 10);
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
     victim.install_cloak(Some(Box::new(cloak)));
-    store.insert(victim);
+    insert_live(&mut store, victim);
     store
 }
 

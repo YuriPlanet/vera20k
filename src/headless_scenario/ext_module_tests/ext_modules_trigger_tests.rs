@@ -83,11 +83,10 @@ fn module(def: &[u8], target: u64, sections: &str) -> Vec<u8> {
 
 /// The map's first object on the map with more than 100 Strength left.
 pub(super) fn sturdy_object(scene: &HeadlessScenario) -> u64 {
-    scene
-        .sim()
-        .entities()
+    let entities = scene.sim().entities();
+    entities
         .iter_sorted()
-        .find(|(_, e)| e.health.current() > 100 && !e.lifecycle.in_limbo())
+        .find(|&(id, e)| e.health.current() > 100 && !entities.in_limbo(id))
         .map(|(id, _)| id)
         .expect("the map has a sturdy object")
 }
@@ -173,8 +172,11 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
     let entity = sim.entities().get(victim).expect("victim lives");
     assert_eq!(entity.health.current(), health - 10);
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-    let z =
-        crate::sim::movement::ground_pose::object_world_z_leptons(entity, sim.resolved_terrain());
+    let z = crate::sim::movement::ground_pose::object_world_z_leptons(
+        entity,
+        sim.entities().on_bridge(victim),
+        sim.resolved_terrain(),
+    );
     let owner = sim.houses().index_of(entity.owner()).expect("owner house");
     let expected = EventRecord {
         key: KEY,
@@ -576,11 +578,7 @@ fn a_killed_watch_leaves_the_duel_as_it_plays() {
             .map(|((name, _), _)| *name)
             .collect();
         assert!(differing.is_empty(), "frame {frame}: {differing:?} differ");
-        let dead = watched
-            .sim()
-            .entities()
-            .get(target)
-            .is_none_or(|victim| !victim.lifecycle.object_alive());
+        let dead = !watched.sim().entities().is_object_alive(target);
         if dead && after_death.is_none() {
             after_death = Some(frame);
         }

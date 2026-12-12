@@ -119,8 +119,8 @@ impl BombScene {
         self.sim
             .substrate
             .entities
-            .get(self.tank)
-            .is_some_and(|tank| tank.lifecycle.object_alive() && tank.health.current() > 0)
+            .get_with_status(self.tank)
+            .is_some_and(|(tank, status)| status.is_object_alive() && tank.health.current() > 0)
     }
 }
 

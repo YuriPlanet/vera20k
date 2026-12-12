@@ -715,6 +715,7 @@ mod tests {
             base.rearm_timer(),
             base.body_facing(),
             attack_target,
+            base.status(),
         );
         (entity, hot)
     }

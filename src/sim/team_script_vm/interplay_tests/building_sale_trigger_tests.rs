@@ -500,8 +500,8 @@ fn stock_all02_hidden_player_flak_waits_for_discovery() {
     };
     let flak = find(&scene, "NAFLAK", (159, 165));
     let barricade = find(&scene, "CABARR02", (137, 103));
-    let entity = scene.sim().entities().get(flak).unwrap();
-    assert!(!entity.in_playfield());
+    let (entity, status) = scene.sim().entities().get_with_status(flak).unwrap();
+    assert!(!status.in_playfield());
     assert!(!entity.seldom.discovery.discovered_by_current_house());
     assert!(
         !entity.building_art.actually_placed(),

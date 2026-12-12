@@ -190,10 +190,29 @@ fn align_attackers_to_targets(store: &mut EntityStore) {
     }
 }
 
+fn insert_live(store: &mut EntityStore, entity: GameEntity) -> u64 {
+    let id = store.insert(entity);
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    id
+}
+
+fn insert_marked(store: &mut EntityStore, entity: GameEntity) -> u64 {
+    let id = insert_live(store, entity);
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+    id
+}
+
 fn make_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> GameEntity {
     let mut e = GameEntity::test_default(id, type_ref, "Test", rx, ry);
     e.health = Health::new(hp);
-    e.lifecycle.set_in_limbo_for_test(false);
     e
 }
 
@@ -207,12 +226,11 @@ fn make_entity_owned(
 ) -> GameEntity {
     let mut e = GameEntity::test_default(id, type_ref, owner, rx, ry);
     e.health = Health::new(hp);
-    e.lifecycle.set_in_limbo_for_test(false);
     e
 }
 
 /// [`make_entity`] carrying `owner` and `type_ref` from the test's own
-/// interner, marked into the cell lists.
+/// interner, to be inserted via [`insert_marked`].
 fn marked_entity(
     id: u64,
     type_name: &str,
@@ -225,7 +243,6 @@ fn marked_entity(
     let mut entity = make_entity(id, type_name, rx, ry, hp);
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
-    entity.lifecycle.set_cell_marked_for_test(true);
     entity
 }
 
@@ -582,17 +599,21 @@ fn npatch_building_hit_landing_exactly_on_yellow_plays_the_damage_cue() {
     };
     let hit = |damage: i32| -> (Vec<SimSoundEvent>, i32) {
         let mut entities = EntityStore::new();
-        let mut attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
-        attacker.lifecycle.set_in_limbo_for_test(false);
-        attacker.set_in_playfield(true);
-        entities.insert(attacker);
+        let attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+        insert_live(&mut entities, attacker);
+        entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .set_in_playfield_for_test(true);
         let mut victim = GameEntity::test_default(2, "GAPOWR", "Soviet", 4, 7);
         victim.set_category_for_test(EntityCategory::Structure);
         victim.health = Health::new(100);
         victim.position.put_location(coordinate);
-        victim.lifecycle.set_in_limbo_for_test(false);
-        victim.set_in_playfield(true);
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
+        entities
+            .status_mut_for_test(2)
+            .unwrap()
+            .set_in_playfield_for_test(true);
 
         let mut interner = test_interner();
         let allies = interner.intern("Americans");

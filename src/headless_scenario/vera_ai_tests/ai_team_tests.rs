@@ -632,13 +632,13 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
     }
     let yards = |sim: &Simulation, owner| -> Vec<u64> {
         sim.entities()
-            .values()
-            .filter(|entity| {
-                !entity.death.is_dying()
+            .values_with_status()
+            .filter(|(entity, status)| {
+                !status.is_dying()
                     && entity.owner() == owner
                     && sim.interner().resolve(entity.type_ref()) == "NACNST"
             })
-            .map(crate::sim::game_entity::GameEntity::stable_id)
+            .map(|(entity, _)| entity.stable_id())
             .collect()
     };
     let runtime = &mut scenario.runtime;
@@ -677,10 +677,10 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
         if on_9.is_none() && line.is_some_and(|line| line.cursor() == 1) {
             on_9 = Some((frame, line.map(|line| line.member_count())));
         }
-        if let Some(entity) = sim
+        if let Some((entity, _)) = sim
             .entities()
-            .get(mcv)
-            .filter(|entity| !entity.death.is_dying())
+            .get_with_status(mcv)
+            .filter(|(_, status)| !status.is_dying())
         {
             let order = (
                 entity.mission.current().known(),
@@ -737,9 +737,9 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
     }
     let yards = |sim: &Simulation, owner| -> usize {
         sim.entities()
-            .values()
-            .filter(|entity| {
-                !entity.death.is_dying()
+            .values_with_status()
+            .filter(|(entity, status)| {
+                !status.is_dying()
                     && entity.owner() == owner
                     && sim.interner().resolve(entity.type_ref()) == "NACNST"
             })

@@ -1937,8 +1937,9 @@ fn batched_greatest_threat(
 pub(super) fn direct_scan_coord(
     terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
 ) -> [i32; 3] {
-    let coord = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let coord = crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
     [coord.x, coord.y, coord.z]
 }
 
@@ -2108,7 +2109,8 @@ pub(crate) fn direct_greatest_threat(
     // These callers explicitly copy Object+9C..A4, not virtual GetCoords.
     // Preserve the shared direct-call owner for all of them. Original Steam
     // gamemd:6ED132,6ECDEF,6F0222 and414B3D.
-    let coord = direct_scan_coord(terrain, substrate.entities.get(scanner)?);
+    let (entity, status) = substrate.entities.get_with_status(scanner)?;
+    let coord = direct_scan_coord(terrain, entity, status.on_bridge());
     batched_greatest_threat(
         playfield_bounds,
         playfield_size_height,

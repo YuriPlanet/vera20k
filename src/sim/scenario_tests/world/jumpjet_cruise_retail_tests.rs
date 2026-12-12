@@ -46,9 +46,10 @@ fn retail_dustbowl_kirov_flies_over_a_reactor_and_bombs_it() {
     };
     let sim = &scenario.runtime.simulation;
     let center = |sim: &crate::sim::world::Simulation, id: u64| {
-        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
+        let (entity, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             sim.test_parts().map.resolved_terrain.as_ref(),
         )
     };
@@ -176,9 +177,10 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
         (kirov, plant)
     };
     let center = |sim: &crate::sim::world::Simulation, id: u64| {
-        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
+        let (entity, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             sim.test_parts().map.resolved_terrain.as_ref(),
         )
     };
@@ -276,9 +278,10 @@ fn retail_dustbowl_floating_disc_lasers_a_tank_from_range() {
         (disc, tank)
     };
     let center = |sim: &crate::sim::world::Simulation, id: u64| {
-        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
+        let (entity, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             sim.test_parts().map.resolved_terrain.as_ref(),
         )
     };

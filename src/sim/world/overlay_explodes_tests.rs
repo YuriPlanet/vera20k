@@ -207,8 +207,10 @@ fn retail_exploding_overlay_clears_only_identity_and_recurses_with_the_original_
     // Stock Super has CellSpread=0. Infantry placement481180 chooses a
     // subcell: AreaDamage4898A7/489A91 requires its exact Location, not the
     // nominal cell center, to admit this ordinary receiver.
+    let (target_entity, target_status) = sim.entities().get_with_status(target).unwrap();
     let location = crate::sim::movement::ground_pose::object_location(
-        sim.entities().get(target).unwrap(),
+        target_entity,
+        target_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     let impact = ProjectileCoord::new(location.x, location.y, location.z);
@@ -474,8 +476,10 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
         .unwrap()
         .health
         .set(3);
+    let (victim_entity, victim_status) = sim.entities().get_with_status(victim).unwrap();
     let coord = crate::sim::movement::ground_pose::object_location(
-        sim.entities().get(victim).unwrap(),
+        victim_entity,
+        victim_status.on_bridge(),
         sim.resolved_terrain(),
     );
     let position = glam::IVec3::new(coord.x, coord.y, coord.z);

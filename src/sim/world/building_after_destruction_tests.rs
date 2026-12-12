@@ -191,8 +191,8 @@ fn zero_health_building_ai_matches_original_terminal_gate() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(id)
-                .is_none_or(|e| e.lifecycle.in_limbo()),
+                .status(id)
+                .is_none_or(|status| status.in_limbo()),
             terminal,
             "{}",
             row["name"]
@@ -238,12 +238,7 @@ fn zero_health_map_building_retires_without_a_loss() {
             ..Default::default()
         },
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(id)
-            .is_none_or(|e| !e.lifecycle.object_alive())
-    );
+    assert!(!sim.substrate.entities.is_object_alive(id));
     let owner = sim.interner.intern("Americans");
     assert_eq!(sim.houses[&owner].stats().buildings_lost(), 0);
 }

@@ -437,10 +437,10 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                 e.navigation.nav_com(),
                 s.sim.substrate.entities.attack_target_of(s.miner),
             )),
-            s.sim.substrate.entities.get(victim).map(|e| (
+            s.sim.substrate.entities.get_with_status(victim).map(|(e, status)| (
                 e.health.current(),
-                e.death.is_dying(),
-                e.is_object_alive(),
+                status.is_dying(),
+                status.is_object_alive(),
                 s.sim.substrate.entities.infantry_sprite_pose(victim),
             )),
         );

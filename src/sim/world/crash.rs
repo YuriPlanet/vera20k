@@ -179,10 +179,15 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
-        if current_fly_height(entity, self.map.resolved_terrain.as_ref()) <= 0 {
+        if current_fly_height(
+            entity,
+            status.on_bridge(),
+            self.map.resolved_terrain.as_ref(),
+        ) <= 0
+        {
             return false;
         }
         if entity.health.current() > 0 {
@@ -190,29 +195,13 @@ impl Simulation {
             if attacker.is_some() {
                 self.dispatch_object_tag_event(id, 38, Some(id), None, context.reborrow());
             }
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.is_object_alive())
-            {
+            if self.substrate.entities.is_object_alive(id) {
                 self.dispatch_object_tag_event(id, 41, Some(id), None, context.reborrow());
             }
-            if attacker.is_some()
-                && self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.is_object_alive())
-            {
+            if attacker.is_some() && self.substrate.entities.is_object_alive(id) {
                 self.dispatch_object_tag_event(id, 41, Some(id), attacker, context.reborrow());
             }
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_none_or(|entity| !entity.is_object_alive())
-            {
+            if !self.substrate.entities.is_object_alive(id) {
                 return true;
             }
             // `0x004DEC4C`: RecordKill(attacker) books the kill and the loss
@@ -225,12 +214,7 @@ impl Simulation {
                 crate::sim::combat::KillCallback::Terminal,
                 context,
             );
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_none_or(|entity| !entity.is_object_alive())
-            {
+            if !self.substrate.entities.is_object_alive(id) {
                 return true;
             }
             if let Some(entity) = self.substrate.entities.get_mut(id)
@@ -353,13 +337,15 @@ pub(super) fn fly_crash_fall(
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let terrain = map.resolved_terrain.as_ref();
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return false;
     };
-    if entity.health.current() != 0 || current_fly_height(entity, terrain) == 0 {
+    if entity.health.current() != 0 || current_fly_height(entity, status.on_bridge(), terrain) == 0
+    {
         return false;
     }
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let location =
+        crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
     // `0x004CD70C..0x004CD736`: the cell of the unchanged XY, divided
     // toward zero.
     let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
@@ -433,10 +419,10 @@ pub(super) fn fly_crash_fall(
             None,
         );
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return false;
     };
-    current_fly_height(entity, map.resolved_terrain.as_ref()) <= 0
+    current_fly_height(entity, status.on_bridge(), map.resolved_terrain.as_ref()) <= 0
 }
 
 impl Simulation {
@@ -670,7 +656,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits};
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
         let combat = &rules.combat_damage;
@@ -690,10 +676,12 @@ impl Simulation {
         let attacker = entity.seldom.drop_credit.manipulated_by().unwrap_or(id);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         let weapon = combat
@@ -959,11 +947,11 @@ pub(crate) fn aircraft_crash_smoke(
 ) {
     use crate::util::native_x87::MaskedX87Ordering::{Less, Unordered};
     let terrain = resolved_terrain.as_ref();
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
     // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets here.
-    if entity.category() != EntityCategory::Aircraft || !entity.lifecycle.object_alive() {
+    if entity.category() != EntityCategory::Aircraft || !status.is_object_alive() {
         return;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -979,7 +967,7 @@ pub(crate) fn aircraft_crash_smoke(
         Unordered => !rules.ares(),
         _ => false,
     };
-    if !red || current_fly_height(entity, terrain) <= 0 {
+    if !red || current_fly_height(entity, status.on_bridge(), terrain) <= 0 {
         return;
     }
     // Ares AircraftClass_Update_DamageSmoke (Ares.dll 10047B60, hook

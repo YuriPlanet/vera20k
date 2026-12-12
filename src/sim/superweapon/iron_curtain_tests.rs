@@ -220,9 +220,9 @@ fn waypoint_curtain_calls_existing_infantry_and_organic_receivers_with_null_hous
     }
     // The infantryman is a corpse that keeps IsAlive; the dolphin's VERA-only
     // SHP death carries the dying mark.
-    let corpse = sim.entities().get(infantry).unwrap();
-    assert!(corpse.lifecycle.object_alive() && !corpse.death.is_dying());
-    assert!(sim.entities().get(organic).unwrap().death.is_dying());
+    let corpse_status = sim.entities().status(infantry).unwrap();
+    assert!(corpse_status.is_object_alive() && !corpse_status.is_dying());
+    assert!(sim.entities().status(organic).unwrap().is_dying());
     assert_eq!(curtain(&sim, building).unwrap().1, 750);
 }
 
@@ -595,11 +595,11 @@ fn curtained_infantry_die_and_announce_each_loss() {
     let first_loss = position(|event| matches!(event, SimSoundEvent::UnitLost { .. }));
     assert!(launched < radar && radar < first_loss);
     for id in [first, second] {
-        let infantry = sim.substrate.entities.get(id).unwrap();
-        assert!(infantry.lifecycle.object_alive() && infantry.health.current() == 0);
+        let (infantry, infantry_status) = sim.substrate.entities.get_with_status(id).unwrap();
+        assert!(infantry_status.is_object_alive() && infantry.health.current() == 0);
         assert!(infantry.invulnerability.is_none());
     }
-    assert!(!sim.substrate.entities.get(tank).unwrap().death.is_dying());
+    assert!(!sim.substrate.entities.status(tank).unwrap().is_dying());
     assert!(curtain(&sim, tank).is_some());
 }
 

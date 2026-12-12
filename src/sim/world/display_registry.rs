@@ -28,6 +28,7 @@ use crate::sim::world::display_layers::DisplayLayers;
 /// [`is_high_flying`]: crate::sim::movement::air_movement::is_high_flying
 pub(crate) fn entity_layer(
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: Option<(&RuleSet, &crate::sim::intern::StringInterner)>,
 ) -> DisplayLayer {
@@ -50,7 +51,12 @@ pub(crate) fn entity_layer(
             return DisplayLayer::GROUND;
         }
         if kind == Some(LocomotorKind::Fly) {
-            return if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0 {
+            return if crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) > 0
+            {
                 DisplayLayer::TOP
             } else {
                 DisplayLayer::GROUND
@@ -58,9 +64,13 @@ pub(crate) fn entity_layer(
         }
     }
     let raw = position_world_coord(&entity.position);
-    let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);
+    let height = crate::sim::movement::air_movement::current_fly_height(
+        entity,
+        status.on_bridge(),
+        terrain,
+    );
     let mut adjusted_height = height;
-    if kind == Some(LocomotorKind::Jumpjet) && !entity.on_bridge() {
+    if kind == Some(LocomotorKind::Jumpjet) && !status.on_bridge() {
         // This map lookup precedes the high-flying gate even when +74 is false.
         if let Some(terrain) = terrain {
             let cell = terrain.native_cell_identity(((raw.x / 256) as i16, (raw.y / 256) as i16));
@@ -77,7 +87,7 @@ pub(crate) fn entity_layer(
         }
     }
     // The owner's +54 (Foot4DE620 -> Object5F6B90, Aircraft41B920).
-    if !crate::sim::movement::air_movement::is_high_flying(entity, terrain, rules)
+    if !crate::sim::movement::air_movement::is_high_flying(entity, status, terrain, rules)
         || adjusted_height == 0
     {
         return DisplayLayer::GROUND;
@@ -504,11 +514,12 @@ impl Simulation {
         rules: &RuleSet,
         terrain: Option<&ResolvedTerrainGrid>,
     ) {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
         let layer = entity_layer(
             entity,
+            status,
             terrain.or(resolved_terrain.as_ref()),
             Some((rules, interner)),
         );
@@ -525,9 +536,9 @@ pub fn entity_display_layer(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DisplayLayer> {
-    entities
-        .get(id)
-        .map(|entity| entity_layer(entity, terrain, Some((rules, interner))))
+    entities.get_with_status(id).map(|(entity, status)| {
+        entity_layer(entity, status, terrain, Some((rules, interner)))
+    })
 }
 
 impl Simulation {
@@ -576,11 +587,16 @@ impl Simulation {
         before: DisplayLayer,
         rules: &RuleSet,
     ) {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
-        if entity.lifecycle.object_alive()
-            && entity_layer(entity, resolved_terrain.as_ref(), Some((rules, interner))) != before
+        if status.is_object_alive()
+            && entity_layer(
+                entity,
+                status,
+                resolved_terrain.as_ref(),
+                Some((rules, interner)),
+            ) != before
         {
             Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
         }
@@ -703,7 +719,7 @@ mod tests {
                     EntityCategory::Unit
                 },
             );
-            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
             entity.position.set_rx_for_test(10);
             entity.position.set_ry_for_test(10);
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -711,10 +727,10 @@ mod tests {
             entity
                 .position
                 .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap_or(true));
-            entity.set_on_bridge(input["on_bridge"].as_bool().unwrap_or(false));
+            status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
             entity.set_falling_down_for_test(input["falling"].as_bool().unwrap_or(false));
             let loco_kind = match kind {
                 "walk" => Some(LocomotorKind::Walk),
@@ -757,15 +773,15 @@ mod tests {
             );
             let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
             assert_eq!(
-                entity_layer(entity, Some(&terrain), Some((&rules, &sim.interner))),
+                entity_layer(entity, *status, Some(&terrain), Some((&rules, &sim.interner))),
                 DisplayLayer::from_index(row["layer"].as_u64().unwrap() as u8).unwrap(),
                 "{name}"
             );
             // Place_Down and Pick_Up ask this query: a list exactly when the
             // native answer is Ground, then the OnBridge one.
             assert_eq!(
-                crate::sim::occupancy::cell_list_layer_for_entity(entity, Some(&terrain)),
-                (row["layer"] == 2).then_some(if entity.on_bridge() {
+                crate::sim::occupancy::cell_list_layer_for_entity(entity, *status, Some(&terrain)),
+                (row["layer"] == 2).then_some(if status.on_bridge() {
                     crate::sim::movement::locomotor::MovementLayer::Bridge
                 } else {
                     crate::sim::movement::locomotor::MovementLayer::Ground

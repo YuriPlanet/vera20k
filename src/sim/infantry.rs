@@ -269,8 +269,12 @@ pub fn is_fear_application_blocked(obj: &ObjectType, entity: &GameEntity) -> boo
 /// InfantryClass::FireAt @0x0051DF60, retail gamemd.exe instructions:
 /// 51DF82..51DFAA, after the base returns a Bullet. This write has no
 /// Fearless/FEARLESS gate; mission queuing remains with the FireAt caller.
-pub(crate) fn apply_empty_magazine_panic(obj: &ObjectType, entity: &mut GameEntity) -> bool {
-    if entity.lifecycle.in_limbo()
+pub(crate) fn apply_empty_magazine_panic(
+    obj: &ObjectType,
+    entity: &mut GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
+    if status.in_limbo()
         || !obj.fraidycat
         || entity.ammo().is_none_or(|ammo| ammo.current() != 0)
     {
@@ -494,7 +498,7 @@ impl crate::sim::world::Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        let Some(actor) = self.substrate.entities.get(id) else {
+        let Some((actor, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(false);
         };
         if actor.category() != crate::map::entities::EntityCategory::Infantry {
@@ -504,7 +508,7 @@ impl crate::sim::world::Simulation {
         // Ares InfantryClass_UpdatePanic1004CC80 (hook5200B3): a
         // Deactivated infantryman only counts its fear down, even Fearless,
         // and takes none of the stance, refill or Scatter work.
-        if ares && actor.deactivated.is_offline() {
+        if ares && status.is_offline() {
             if let Some(infantry) = self
                 .substrate
                 .entities
@@ -1037,6 +1041,7 @@ pub(crate) fn infantry_idle_comment(
     let event = crate::sim::world::SimSoundEvent::voc_at_location(
         rules.sound_name(comment),
         actor,
+        entities.on_bridge(id),
         terrain,
     );
     sounds.emit(event);
@@ -1207,7 +1212,6 @@ mod tests {
             5,
             false,
         );
-        actor.lifecycle.set_in_limbo_for_test(false);
         actor.set_falling_down_for_test(input["object_is_falling_down"].as_bool().unwrap_or(false));
         actor
             .mission_leaf
@@ -1234,6 +1238,12 @@ mod tests {
                 .set_nav_com_for_test(Some(NavTargetRef::cell(4, 4)));
         }
         let actor_id = sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .status_mut_for_test(actor_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         sim.substrate.entities.install_native_stage_fixture(
             actor_id,
             StageClass::from_native_fixture(

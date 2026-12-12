@@ -97,9 +97,9 @@ fn ares_jammer_registers_with_enemy_radar_in_range_and_unjams_when_deactivated()
 
     sim.substrate
         .entities
-        .get_mut(jammer)
+        .status_mut_for_test(jammer)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(true);
     scan(&mut sim, 31);
     assert!(registered(&sim, near).is_empty());

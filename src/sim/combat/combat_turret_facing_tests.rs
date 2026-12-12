@@ -495,7 +495,7 @@ TurretAnimIsVoxel={}\n\n\
     fn fires_at_offset(voxel: bool, rot: i32, offset: u16) -> bool {
         let rules = tower_rules(voxel, rot);
         let mut sim = Simulation::new();
-        let mut tower = GameEntity::test_default_of_category(
+        let tower = GameEntity::test_default_of_category(
             1,
             "GTGCAN",
             "Americans",
@@ -503,8 +503,13 @@ TurretAnimIsVoxel={}\n\n\
             5,
             crate::map::entities::EntityCategory::Structure,
         );
-        tower.lifecycle.set_in_limbo_for_test(false);
         sim.substrate.entities.insert(tower);
+        sim.substrate
+            .entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() =
             FacingClass::new(facing_from_5_5_to_5_9().wrapping_add(offset), rot);
         sim.substrate

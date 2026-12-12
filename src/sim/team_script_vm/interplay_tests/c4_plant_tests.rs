@@ -226,8 +226,8 @@ fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
             && planter.navigation.nav_com() == Some(NavTargetRef::object(building));
         let gone = sim
             .entities()
-            .get(building)
-            .is_none_or(|building| building.death.is_dying());
+            .status(building)
+            .is_none_or(|status| status.is_dying());
         if gone {
             assert_eq!(frame, planted + 26);
             break;
@@ -237,7 +237,7 @@ fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
     assert!(overridden && sent_back, "blocked, the planter goes back in");
     assert!(
         sim.entities()
-            .get(tanya)
-            .is_some_and(|tanya| !tanya.death.is_dying())
+            .status(tanya)
+            .is_some_and(|status| !status.is_dying())
     );
 }

@@ -262,10 +262,14 @@ fn supplied_world(
         )
         .expect("stock SHAD constructor");
     {
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.lifecycle.set_in_limbo_for_test(false);
+        let (actor, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         actor.health.set_for_test(signed(&state["health"]));
-        actor.set_on_bridge(state["on_bridge"].as_bool().unwrap());
+        status.set_on_bridge_for_test(state["on_bridge"].as_bool().unwrap());
         actor.position.put_location(coordinate(&state["position"]));
         actor.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(signed(&state["mission"])),
@@ -384,12 +388,16 @@ fn supplied_world(
             )
             .expect("foreign supplied SHAD identity");
         {
-            let foreign = sim.substrate.entities.get_mut(other).unwrap();
-            foreign.lifecycle.set_in_limbo_for_test(false);
+            let (foreign, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(other)
+                .unwrap();
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
             foreign
                 .health
                 .set_for_test(signed(&state["other"]["health"]));
-            foreign.set_on_bridge(state["other"]["on_bridge"].as_bool().unwrap());
+            status.set_on_bridge_for_test(state["other"]["on_bridge"].as_bool().unwrap());
             foreign
                 .position
                 .put_location(coordinate(&state["other"]["position"]));
@@ -417,7 +425,7 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         boundary["label"].as_str().unwrap()
     );
     let state = &boundary["state"];
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let (actor, actor_status) = sim.substrate.entities.get_with_status(id).unwrap();
     let runtime = actor.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
     // Keep the class result first: the original State1 callback publishes
     // destination/NavCom/timers before this Process returns, not next frame.
@@ -461,12 +469,12 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         "{label}: landing latch"
     );
     assert_eq!(
-        actor.lifecycle.cell_marked(),
+        actor_status.cell_marked(),
         signed(&state["marked"]) != 0,
         "{label}: marked"
     );
     assert_eq!(
-        actor.lifecycle.object_alive(),
+        actor_status.is_object_alive(),
         signed(&state["alive"]) != 0,
         "{label}: alive"
     );
@@ -476,7 +484,7 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         "{label}: health"
     );
     assert_eq!(
-        actor.on_bridge(),
+        actor_status.on_bridge(),
         state["on_bridge"].as_bool().unwrap(),
         "{label}: OnBridge"
     );
@@ -625,7 +633,7 @@ fn assert_world_boundary(
         }
     }
     if let Some(foreign) = foreign {
-        let entity = sim.substrate.entities.get(foreign).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(foreign).unwrap();
         let native = &state["other"];
         let position = position_world_coord(&entity.position);
         assert_eq!(
@@ -639,17 +647,17 @@ fn assert_world_boundary(
             "{label}: foreign health"
         );
         assert_eq!(
-            entity.lifecycle.cell_marked(),
+            status.cell_marked(),
             signed(&native["marked"]) != 0,
             "{label}: foreign marked"
         );
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             signed(&native["alive"]) != 0,
             "{label}: foreign alive"
         );
         assert_eq!(
-            entity.on_bridge(),
+            status.on_bridge(),
             native["on_bridge"].as_bool().unwrap(),
             "{label}: foreign OnBridge"
         );

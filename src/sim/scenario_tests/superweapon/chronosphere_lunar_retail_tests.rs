@@ -142,8 +142,10 @@ fn placed_type(sim: &Simulation, owner: InternedId, name: &str) -> Option<u64> {
     sim.entities().iter_sorted().find_map(|(id, entity)| {
         (entity.owner() == owner
             && sim.test_parts().interner.resolve(entity.type_ref()) == name
-            && entity.is_active()
-            && !entity.in_limbo()
+            && sim
+                .entities()
+                .status(id)
+                .is_some_and(|s| s.is_active() && !s.in_limbo())
             && !entity.building_up())
         .then_some(id)
     })
@@ -233,7 +235,7 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
         type_id,
     )
     .unwrap();
-    assert!(scene.sim().entities().get(held).unwrap().in_limbo());
+    assert!(scene.sim().entities().in_limbo(held));
     assert_eq!(
         scene.sim().test_parts().houses[&owner].economy().spent_credits() - paid_before,
         price
@@ -269,18 +271,18 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
             scene
                 .sim()
                 .entities()
-                .get(held)
-                .is_some_and(|entity| !entity.in_limbo() && !entity.building_up())
+                .get_with_status(held)
+                .is_some_and(|(entity, status)| !status.in_limbo() && !entity.building_up())
         }
     });
     (rx, ry)
 }
 
 fn isolated_source(sim: &Simulation, mover: u64, at: (u16, u16)) -> bool {
-    sim.entities().iter_sorted().all(|(id, entity)| {
+    sim.entities().iter_with_status().all(|(id, entity, status)| {
         id == mover
-            || entity.in_limbo()
-            || !entity.is_active()
+            || status.in_limbo()
+            || !status.is_active()
             || !matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
@@ -335,7 +337,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     let starting: Vec<_> = sim
         .entities()
         .iter_sorted()
-        .filter(|(_, entity)| entity.owner() == owner && !entity.in_limbo())
+        .filter(|&(id, entity)| entity.owner() == owner && !sim.entities().in_limbo(id))
         .collect();
     assert_eq!(starting.len(), 1);
     let initial_mcv = starting[0].0;
@@ -601,23 +603,23 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         600,
         "arrival enters living sinking rather than C4",
         |scene| {
-            let entity = scene
+            let (entity, status) = scene
                 .sim()
                 .entities()
-                .get(mover)
+                .get_with_status(mover)
                 .expect("C4 removed AMCV before living sink");
             assert!(
-                entity.health.current() > 0 && entity.is_object_alive(),
+                entity.health.current() > 0 && status.is_object_alive(),
                 "AMCV took C4 instead of living sink"
             );
             entity.sinking.is_active()
         },
     );
     let sim = scene.sim();
-    let entity = sim.entities().get(mover).unwrap();
+    let (entity, status) = sim.entities().get_with_status(mover).unwrap();
     assert_eq!((entity.position.rx(), entity.position.ry()), wall);
     assert_eq!(entity.health.current(), health);
-    assert!(entity.is_object_alive() && entity.lifecycle.cell_marked());
+    assert!(status.is_object_alive() && status.cell_marked());
     assert!(entity.navigation.nav_com().is_none());
     assert_eq!(
         sim.test_parts().houses[&owner].stats().units_lost(),

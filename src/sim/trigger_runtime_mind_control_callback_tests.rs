@@ -99,9 +99,9 @@ fn mind_control_event6_destroy_target_refreshes_bullet_but_retains_tag_actor() {
     let live = sim.projectiles.current_detonation(detonation);
     assert_eq!(live.source_id, source);
     assert_ne!(live.target, ProjectileTarget::Entity(victim));
-    let victim = sim.substrate.entities.get(victim).unwrap();
+    let (victim, victim_status) = sim.substrate.entities.get_with_status(victim).unwrap();
     assert_eq!(victim.health.current(), 0);
-    assert!(!victim.is_object_alive());
+    assert!(!victim_status.is_object_alive());
     assert_eq!(victim.seldom.mind_control.controller(), None);
     assert!(
         sim.substrate

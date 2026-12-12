@@ -349,10 +349,12 @@ pub(crate) fn foot_idle_scatter(
     if binary_frame & 0x3F != 0x3F {
         return;
     }
-    let (Some(entity), Some(terrain)) = (entities.get(id), resolved_terrain) else {
+    let (Some((entity, status)), Some(terrain)) =
+        (entities.get_with_status(id), resolved_terrain)
+    else {
         return;
     };
-    if !entity.category().is_foot() || entity.navigation.nav_com().is_some() || entity.on_bridge() {
+    if !entity.category().is_foot() || entity.navigation.nav_com().is_some() || status.on_bridge() {
         return;
     }
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -360,7 +362,7 @@ pub(crate) fn foot_idle_scatter(
     let cell = super::ground_pose::query_object_cell(&cells, location);
     if cells.ground_fields(cell).1 != 0
         || !super::ground_pose::terrain_projection_differs(&cells, [location.x, location.y])
-        || super::air_movement::current_fly_height(entity, Some(terrain)) != 0
+        || super::air_movement::current_fly_height(entity, status.on_bridge(), Some(terrain)) != 0
     {
         return;
     }
@@ -671,9 +673,9 @@ pub(super) fn scatter_nearby_cell(
     id: u64,
     rules: &RuleSet,
 ) -> Option<(u16, u16)> {
-    let entity = entities.get(id)?;
+    let (entity, status) = entities.get_with_status(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let on_bridge = entity.on_bridge();
+    let on_bridge = status.on_bridge();
     let seed = foot_navigation_coordinate(entities, terrain, id).ok()?;
     let seed = (
         i32::from((seed.x / 256) as i16),
@@ -762,10 +764,14 @@ pub(crate) fn scatter_target_cell_from(
     target: crate::sim::combat::TargetKind,
     rules: &RuleSet,
 ) {
-    let Some(actor) = entities.get(firer) else {
+    let Some((actor, status)) = entities.get_with_status(firer) else {
         return;
     };
-    let source = super::ground_pose::object_location(actor, resolved_terrain.as_ref());
+    let source = super::ground_pose::object_location(
+        actor,
+        status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     let cells = resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);

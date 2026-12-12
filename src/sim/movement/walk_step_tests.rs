@@ -70,6 +70,7 @@ fn paid_walk_matches_original_numeric_facing_and_boundary_vectors() {
         );
         advance(
             &mut entity,
+            false,
             &mut body,
             SimFixed::from_num(speed * 15),
             None,
@@ -189,6 +190,7 @@ fn same_cell_paid_walk_scold_clear_matches_original_commit_tail() {
         let mut body = FacingClass::default();
         advance(
             &mut actor,
+            false,
             &mut body,
             SimFixed::from_num(90),
             None,

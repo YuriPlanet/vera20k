@@ -94,8 +94,11 @@ impl Fixture {
                 .unwrap()
                 .electric_assault
         );
+        let (target_entity, target_status) =
+            self.sim.substrate.entities.get_with_status(target).unwrap();
         let at = ground_pose::object_get_coords(
-            self.sim.substrate.entities.get(target).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(
@@ -363,14 +366,16 @@ fn operational_power_and_overpowered_weapon_use_different_thresholds() {
 #[test]
 fn two_retained_chargers_bypass_the_buildings_offline_latch() {
     let Some(mut f) = Fixture::new() else { return };
-    f.sim
+    let (coil, coil_status) = f
+        .sim
         .substrate
         .entities
-        .get_mut(f.coil)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-            f.troopers[2],
-        ));
+        .get_mut_with_status_for_test(f.coil)
+        .unwrap();
+    coil.set_temporal_for_test(
+        coil_status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(f.troopers[2]),
+    );
     assert!(
         !f.sim
             .substrate
@@ -860,7 +865,9 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
         cleg,
         f.rules.ares_form(),
     );
-    assert!(!f.sim.substrate.entities.get(source).unwrap().ai_frozen());
+    let (source_entity, source_status) =
+        f.sim.substrate.entities.get_with_status(source).unwrap();
+    assert!(!source_entity.ai_frozen(source_status));
     f.dispatch(source, MissionType::Attack);
     assert!(
         f.sim.substrate.entities.attack_target_of(source).is_none(),

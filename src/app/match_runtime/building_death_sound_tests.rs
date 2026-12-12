@@ -279,7 +279,7 @@ fn history(
     let rules = &scene.runtime.resources.rules;
     let object = rules.object(case.kind).unwrap();
     let tank = rules.object("MTNK").unwrap();
-    let target = sim.entities().get(victim).unwrap();
+    let (target, target_status) = sim.entities().get_with_status(victim).unwrap();
     assert_eq!(object.strength, case.strength);
     assert_eq!(
         target.health.current(),
@@ -288,7 +288,7 @@ fn history(
     );
     assert!(!hostile_latch(target) && !target.building.repairing.is_on());
     assert!(
-        target.lifecycle.object_alive() && target.lifecycle.cell_marked() && !target.in_limbo()
+        target_status.is_object_alive() && target_status.cell_marked() && !target_status.in_limbo()
     );
     assert!(sim.logic_order().contains(&victim) && sim.logic_order().contains(&attacker));
     assert!(target.passenger_role().occupants().is_empty());
@@ -396,8 +396,12 @@ fn history(
         );
     }
     let ap_anims = ap.anim_list.clone();
-    let origin: AnimWorldCoord =
-        crate::sim::movement::ground_pose::object_location(target, Some(terrain)).into();
+    let origin: AnimWorldCoord = crate::sim::movement::ground_pose::object_location(
+        target,
+        target_status.on_bridge(),
+        Some(terrain),
+    )
+    .into();
     let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(origin.x, origin.y, origin.z);
     let listener = SpatialListener {
         tactical_width: 640,
@@ -422,13 +426,13 @@ fn history(
     let mut survived = false;
     let mut observing = false;
     for completed in 1..=3000_u64 {
-        let before = scene
+        let (before, before_status) = scene
             .sim()
             .entities()
-            .get(victim)
+            .get_with_status(victim)
             .expect("victim before actual fatal frame");
         let hp_before = before.health.current();
-        assert!(hp_before > 0 && before.lifecycle.object_alive());
+        assert!(hp_before > 0 && before_status.is_object_alive());
         assert_ne!(
             before.mission.effective().known(),
             Some(MissionType::Selling)
@@ -465,11 +469,7 @@ fn history(
                 event.attacker_id == attacker && event.target == TargetKind::Entity(victim)
             })
             .count();
-        let fatal = scene
-            .sim()
-            .entities()
-            .get(victim)
-            .is_none_or(|entity| !entity.lifecycle.object_alive());
+        let fatal = !scene.sim().entities().is_object_alive(victim);
         let wall_ms = completed * u64::from(crate::app::types::SIM_TICK_MS);
         if !fatal {
             let after = scene.sim().entities().get(victim).unwrap();

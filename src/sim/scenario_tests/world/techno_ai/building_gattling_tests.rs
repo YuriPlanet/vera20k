@@ -719,11 +719,16 @@ fn gattling_idle_decay_matches_the_original() {
             .last_fire_frame_mut_for_test(building)
             .unwrap()
             .set_for_test(i64::from(FRAME) - since);
-        let entity = sim.test_parts_mut().substrate.entities.get_mut(building).unwrap();
+        let (entity, status) = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(building)
+            .unwrap();
         if input["dead"] == true {
             entity.health.set_for_test(0);
             // The native oracle clears Object+90, not just Health+6C.
-            entity.lifecycle.set_object_alive_for_test(false);
+            status.lifecycle_mut_for_test().set_object_alive_for_test(false);
         }
         let dead = row["ended"].as_u64().unwrap() == 0x0044_0573;
         assert_eq!(dead, input["dead"] == true, "{name}");

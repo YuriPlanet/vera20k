@@ -269,7 +269,7 @@ fn a_move_frame_step_enters_the_next_cell() {
     let after = at(&scene, tank);
     assert_eq!((after.x, after.y), (before.x + 256, before.y));
     let (cx, cy) = cell_of(after);
-    let entity = scene.sim().entities().get(tank).expect("tank");
+    let (entity, status) = scene.sim().entities().get_with_status(tank).expect("tank");
     assert_eq!(
         (
             i32::from(entity.position.rx()),
@@ -277,7 +277,7 @@ fn a_move_frame_step_enters_the_next_cell() {
         ),
         (cx, cy)
     );
-    assert!(entity.lifecycle.cell_marked());
+    assert!(status.cell_marked());
 }
 
 /// A `PathFound` decider answering no route keeps a tank ordered three

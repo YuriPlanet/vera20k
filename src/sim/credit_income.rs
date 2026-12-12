@@ -1864,16 +1864,18 @@ mod tests {
             &sim.interner,
             disk,
         );
-        sim.substrate
+        let (entity, status) = sim
+            .substrate
             .entities
-            .get_mut(disk)
-            .unwrap()
-            .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-                disk,
-            ));
+            .get_mut_with_status_for_test(disk)
+            .unwrap();
+        entity.set_temporal_for_test(
+            status,
+            crate::sim::temporal::TemporalState::warped_by_for_test(disk),
+        );
         run_ticks(&mut sim, &rules, 1);
-        let disc = sim.entities().get(disk).unwrap();
-        assert!(disc.is_warped_out(), "the fixture keeps the disc warped");
+        let (disc, disc_status) = sim.entities().get_with_status(disk).unwrap();
+        assert!(disc_status.is_warped_out(), "the fixture keeps the disc warped");
         assert_eq!(disc.drain.anim, None);
         assert!(anim_uninited(
             &sim.substrate.anims,

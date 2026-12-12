@@ -524,11 +524,7 @@ fn retail_planned_capture_consumes_engineer_and_clears_its_path() {
         }
     }
     assert_eq!(sim.entities().get(target).unwrap().owner(), owner);
-    assert!(
-        sim.entities()
-            .get(engineer)
-            .is_none_or(|entity| !entity.lifecycle.object_alive())
-    );
+    assert!(!sim.entities().is_object_alive(engineer));
     assert!(!sim.planning.paths.contains_key(&engineer));
 }
 

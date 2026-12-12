@@ -72,12 +72,6 @@ fn fixture(input: &Value, shape: u8) -> Simulation {
         false,
     );
     actor
-        .lifecycle
-        .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
-    actor
-        .lifecycle
-        .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
-    actor
         .seldom
         .tether
         .set_for_test(input["tethered"].as_bool().unwrap_or(false).then_some(4));
@@ -98,6 +92,13 @@ fn fixture(input: &Value, shape: u8) -> Simulation {
         .set_pending_destination_setter_for_test(true);
     actor.navigation.path_runtime_mut().start_movement(40, 30);
     sim.substrate.entities.insert(actor);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
     sim.substrate
         .mission_assign_exact(
             1,

@@ -195,9 +195,10 @@ fn infantry_returns_fire_on_a_slave_freed_to_neutral() {
     );
     let slave = sim
         .entities()
-        .values()
-        .find(|unit| unit.seldom.slave.owner() == Some(miner) && !unit.lifecycle.in_limbo())
+        .values_with_status()
+        .find(|(unit, status)| unit.seldom.slave.owner() == Some(miner) && !status.in_limbo())
         .expect("a slave outside its miner")
+        .0
         .stable_id();
     // Superweapon damage carries a house but has no attacking unit for the slave to join.
     let blast = EntityDamageEvent::direct_receiver(

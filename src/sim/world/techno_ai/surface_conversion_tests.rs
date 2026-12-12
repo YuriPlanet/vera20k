@@ -89,9 +89,9 @@ fn check_surface_conversion(ares: bool) {
     ] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .set_on_bridge(bridge);
+            .set_on_bridge_for_test(bridge);
         sim.map
             .resolved_terrain
             .as_mut()

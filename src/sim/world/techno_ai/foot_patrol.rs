@@ -94,8 +94,10 @@ pub(super) fn mission_patrol(
         .handler_state();
     match state {
         0 => {
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             let point = ground_pose::object_location(
-                sim.substrate.entities.get(id).unwrap(),
+                entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             );
             let candidate = scan(
@@ -777,7 +779,7 @@ fn should_bridge(
         &cells,
         navigation,
         current,
-        actor.is_some_and(|a| a.on_bridge()),
+        entities.on_bridge(id),
         false,
     )
     .expect("Patrol bridge ground")

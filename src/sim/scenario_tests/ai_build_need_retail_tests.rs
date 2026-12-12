@@ -39,11 +39,13 @@ impl Drop for ManageObservation {
 fn gatherers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Vec<u64> {
     sim.entities()
         .iter_sorted()
-        .filter(|(_, entity)| {
+        .filter(|&(id, entity)| {
             entity.owner() == owner
-                && entity.is_active()
+                && sim
+                    .entities()
+                    .status(id)
+                    .is_some_and(|s| s.is_active() && !s.in_limbo())
                 && entity.is_alive()
-                && !entity.lifecycle.in_limbo()
                 && sim
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| object.resource_gatherer)
@@ -213,9 +215,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 let held_candidates: Vec<_> = sim
                     .entities()
                     .iter_sorted()
-                    .filter(|(_, entity)| {
+                    .filter(|&(id, entity)| {
                         entity.owner() == owner
-                            && entity.lifecycle.in_limbo()
+                            && sim.entities().in_limbo(id)
                             && sim
                                 .object_type(entity.type_ref(), rules)
                                 .is_some_and(|object| object.resource_gatherer)
@@ -227,9 +229,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 war_factory = sim
                     .entities()
                     .iter_sorted()
-                    .find(|(_, entity)| {
+                    .find(|&(id, entity)| {
                         entity.owner() == owner
-                            && !entity.lifecycle.in_limbo()
+                            && !sim.entities().in_limbo(id)
                             && sim
                                 .object_type(entity.type_ref(), rules)
                                 .is_some_and(|object| object.weapons_factory)

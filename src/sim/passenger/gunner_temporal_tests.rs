@@ -80,7 +80,7 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             gunner.passenger_role().is_none(),
             "ordinary unload must finish"
         );
-        assert!(!gunner.lifecycle.in_limbo());
+        assert!(!sim.substrate.entities.in_limbo(passenger));
         assert!(gunner.temporal.has_link());
         assert!(!entity(&sim, ifv).temporal.has_link());
         assert!(!entity(&sim, target).temporal.is_warped());

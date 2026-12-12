@@ -172,6 +172,7 @@ impl<'a> EntryReadContext<'a> {
                         entity,
                         self.entities.mover_facts_at(slot),
                         self.entities.body_facing_at(slot),
+                        self.entities.status_at(slot),
                         self.entities.foot_occupation_enabled_at(slot),
                         frame,
                     ))
@@ -184,6 +185,7 @@ impl<'a> EntryReadContext<'a> {
                     entity,
                     self.entities.mover_facts_at(slot),
                     self.entities.body_facing_at(slot),
+                    self.entities.status_at(slot),
                     self.entities.foot_occupation_enabled_at(slot),
                     frame,
                 )
@@ -1329,7 +1331,7 @@ impl<'a> EntryMover<'a> {
             unrestricted_plain,
             plain_occupied_ok,
             has_tubes,
-            in_playfield: e.in_playfield(),
+            in_playfield: live.entities.in_playfield(id),
             tethered: e.seldom.tether.partner().is_some(),
             infantry_tests_targets,
             mover_dir: crate::util::direction_tables::dir_from_facing16(
@@ -2756,7 +2758,12 @@ fn building_impassable(
     cell: Cell,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Result<bool, String> {
-    let admitted = if obj.undeploys_into.is_some() && e.lifecycle.cell_marked() {
+    let admitted = if obj.undeploys_into.is_some()
+        && live
+            .entities
+            .status(e.stable_id())
+            .is_some_and(|status| status.cell_marked())
+    {
         crate::sim::build_site::is_clear_to_build(
             live.playfield_bounds,
             live.object_placement_scope_depth,
@@ -2905,8 +2912,12 @@ mod tests {
         mover.set_owner_for_test(sim.intern("Americans"));
         mover.set_type_ref_for_test(sim.intern("ENGINEER"));
         mover.set_category_for_test(EntityCategory::Infantry);
-        mover.set_in_playfield(true);
         sim.substrate.entities.insert(mover);
+        sim.substrate
+            .entities
+            .status_mut_for_test(90)
+            .unwrap()
+            .set_in_playfield_for_test(true);
         sim.playfield_bounds = Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(16, 0, 0, 1, 1),
         );

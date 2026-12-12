@@ -34,7 +34,7 @@ fn grizzly(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
     let id = sim
         .spawn_object_at_height("MTNK", "Russians", cell.0, cell.1, 0, 0, rules)
         .unwrap();
-    assert!(sim.entities().get(id).unwrap().in_playfield());
+    assert!(sim.entities().in_playfield(id));
     id
 }
 
@@ -82,9 +82,9 @@ fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
         let id = grizzly(&mut sim, &rules, cell);
         sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
         sim.entities_mut_for_test()
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .set_in_playfield(promoted);
+            .set_in_playfield_for_test(promoted);
         if guard_team {
             team(
                 &mut sim,
@@ -99,8 +99,7 @@ fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
         let rng = rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng());
         sim.per_cell_process(id, reason, &rules, None, &mut FrameEffects::default())
             .unwrap();
-        let actor = sim.entities().get(id).unwrap();
-        assert!(actor.lifecycle.object_alive(), "{name}");
+        assert!(sim.entities().is_object_alive(id), "{name}");
         assert!(sim.pending_delete().object_ids().is_empty(), "{name}");
         assert_eq!(
             rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng()),

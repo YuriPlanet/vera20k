@@ -52,7 +52,7 @@ fn an_aircraft_mission_runs_its_foot_handler_and_rearms_the_timer() {
         entity
             .mission
             .set_current_for_test(MissionId::from_known(mission), initial_state);
-        assert!(entity.mission_handler_due(0));
+        assert!(sim.substrate.entities.mission_handler_due(plane, 0));
 
         let mut ctx = ObjectAiCtx {
             overlay_registry: Some(&registry),
@@ -60,11 +60,11 @@ fn an_aircraft_mission_runs_its_foot_handler_and_rearms_the_timer() {
         };
         assert!(super::dispatch_mission(&mut sim, plane, &rules, &mut ctx).is_none());
 
-        let entity = sim.substrate.entities.get(plane).unwrap();
         assert!(
-            !entity.mission_handler_due(0),
+            !sim.substrate.entities.mission_handler_due(plane, 0),
             "{mission:?} must write the dispatch epilogue"
         );
+        let entity = sim.substrate.entities.get(plane).unwrap();
         if mission == MissionType::Rescue {
             // The Foot body's status-1 arm queues AreaGuard and commences it.
             assert_eq!(
@@ -87,7 +87,7 @@ fn an_aircraft_on_rescue_runs_the_body_and_gets_no_home_cell() {
     entity
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Rescue), 0);
-    assert!(entity.mission_handler_due(0));
+    assert!(sim.substrate.entities.mission_handler_due(plane, 0));
 
     let mut ctx = ObjectAiCtx {
         overlay_registry: Some(&registry),

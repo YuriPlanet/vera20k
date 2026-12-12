@@ -375,14 +375,14 @@ fn initial_techno_state(sim: &Simulation, objects: &[u64]) -> Value {
     let rows = objects
         .iter()
         .map(|&id| {
-            let entity = sim.entities().get(id).unwrap();
+            let (entity, status) = sim.entities().get_with_status(id).unwrap();
             let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
             json!({"type": sim.interner.resolve(entity.type_ref()),
                 "owner": sim.interner.resolve(entity.owner()),
                 "health": entity.health.current(),
-                "alive": entity.lifecycle.object_alive(),
-                "marked": entity.lifecycle.cell_marked(),
-                "limbo": entity.lifecycle.in_limbo(),
+                "alive": status.is_object_alive(),
+                "marked": status.cell_marked(),
+                "limbo": status.in_limbo(),
                 "location": [coord.x, coord.y, coord.z]})
         })
         .collect::<Vec<_>>();

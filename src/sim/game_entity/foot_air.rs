@@ -425,12 +425,12 @@ mod tests {
         assert!(sim.substrate.set_cell_air_slot((10, 10), Some(1)));
         sim.uninit(1);
         let retired = after("unit_uninit");
-        let actor = sim.substrate.entities.get(1).unwrap();
+        let (actor, actor_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(actor.air_tracker_cell(), cell(&retired["tracker_cell"]));
         assert_eq!(actor.air_slot_cell(), cell(&retired["slot_cell"]));
-        assert_eq!(actor.lifecycle.object_alive(), retired["alive"] == 1);
-        assert_eq!(actor.lifecycle.cell_marked(), retired["marked"] == 1);
-        assert!(actor.lifecycle.in_limbo());
+        assert_eq!(actor_status.is_object_alive(), retired["alive"] == 1);
+        assert_eq!(actor_status.cell_marked(), retired["marked"] == 1);
+        assert!(actor_status.in_limbo());
         assert_eq!(sim.substrate.pending_delete.object_ids(), vec![1]);
         assert_eq!(slot(retired, [10, 10]), "0x20000000");
         assert_eq!(sim.substrate.air_slots.holder(10, 10), Some(1));

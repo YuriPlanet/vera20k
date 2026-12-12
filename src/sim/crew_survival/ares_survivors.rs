@@ -104,10 +104,10 @@ impl Simulation {
         } else {
             (ground as i32, ground_level)
         };
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) else {
             return false;
         };
-        entity.on_bridge.store(on_bridge);
+        status.on_bridge_mut().store(on_bridge);
         let prior_carrier = entity.passenger_role().carrier_link();
         let infantry = entity.category() == EntityCategory::Infantry;
         let airborne = point.z.wrapping_sub(floor) > 0xd0;

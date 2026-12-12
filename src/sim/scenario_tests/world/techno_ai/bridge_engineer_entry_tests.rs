@@ -65,11 +65,12 @@ fn capture_probe(
         engineer,
     )
     .unwrap();
+    let actor_status = sim.test_parts().substrate.entities.status(engineer).unwrap();
     let query = json!({
         "actor": engineer, "hut":hut, "type":sim.test_parts().interner.resolve(actor.type_ref()),
         "movement_zone": object.movement_zone.matrix_row(), "speed_type":format!("{:?}",object.speed_type),
-        "position":actor.position, "on_bridge":actor.on_bridge(), "in_playfield":actor.in_playfield(),
-        "mission_only":actor.is_mission_only(), "lifecycle":actor.lifecycle,
+        "position":actor.position, "on_bridge":actor_status.on_bridge(), "in_playfield":actor_status.in_playfield(),
+        "mission_only":actor.is_mission_only(), "lifecycle":actor_status.lifecycle(),
         "tube":actor.low_bridge_tube_state, "locomotor":actor.locomotor,
         "mission":actor.mission, "navigation":actor.navigation,
         "team_present":sim.test_parts().team_script_vm.team_for_member(engineer).is_some(),
@@ -317,9 +318,10 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
                 engineer_navigation_state(actor.unwrap()),
             ));
         }
+        let actor_status = runtime.simulation.entities().status(engineer);
         let mut state = actor.map_or(Value::Null, |e| {
             json!({
-                "position":e.position,"lifecycle":e.lifecycle,"mission":e.mission,
+                "position":e.position,"lifecycle":actor_status.unwrap().lifecycle(),"mission":e.mission,
                 "navigation":e.navigation,"locomotor":e.locomotor,
             })
         });
@@ -341,7 +343,7 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
             .unwrap()
             .bridge_facts
             .has_structural_bridge();
-        if repaired && actor.is_none_or(|e| !e.lifecycle.object_alive()) {
+        if repaired && actor_status.is_none_or(|status| !status.is_object_alive()) {
             break;
         }
     }
@@ -357,11 +359,7 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
     }
     assert!(repaired, "ordinary Engineer must rebuild the actual bridge");
     assert!(
-        runtime
-            .simulation
-            .entities()
-            .get(engineer)
-            .is_none_or(|e| !e.lifecycle.object_alive()),
+        !runtime.simulation.entities().is_object_alive(engineer),
         "repair consumes the Engineer"
     );
     assert_repaired_hills_authorities(&runtime.simulation, engineer, hut);
@@ -461,7 +459,7 @@ fn assert_repaired_hills_authorities(sim: &Simulation, engineer: u64, hut: u64) 
         sim.entities().get(engineer).is_none(),
         "Engineer retired after repair"
     );
-    assert!(sim.entities().get(hut).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(hut));
     for at in [(66, 76), (67, 75), (68, 74)] {
         assert!(
             cell_objects(

@@ -1312,9 +1312,17 @@ impl SimTeamReinforcements for Simulation {
         {
             return false;
         }
-        let Some(location) = self.entities().get(member).map(|entity| {
-            crate::sim::movement::ground_pose::object_location(entity, self.resolved_terrain())
-        }) else {
+        let Some(location) =
+            self.entities()
+                .get_with_status(member)
+                .map(|(entity, status)| {
+                    crate::sim::movement::ground_pose::object_location(
+                        entity,
+                        status.on_bridge(),
+                        self.resolved_terrain(),
+                    )
+                })
+        else {
             return true;
         };
         self.foot_set_location_marked(

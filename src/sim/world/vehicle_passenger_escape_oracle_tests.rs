@@ -139,10 +139,11 @@ fn state(sim: &Simulation, id: u64) -> Value {
         .unwrap()
         .track_destination(TrackFamily::Drive)
         .map_or([0, 0, 0], |coord| [coord.x, coord.y, coord.z]);
+    let status = sim.substrate.entities.status(id).unwrap();
     json!({
-        "alive": entity.lifecycle.object_alive(),
-        "limbo": entity.lifecycle.in_limbo(),
-        "marked": entity.lifecycle.cell_marked(),
+        "alive": status.is_object_alive(),
+        "limbo": status.in_limbo(),
+        "marked": status.cell_marked(),
         "logic_registered": sim.live_object_order_snapshot().contains(&id),
         "position": [position.x, position.y, position.z],
         "mission": entity.mission.current().raw(),
@@ -360,12 +361,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             let placed = expected["placement_admitted"].as_bool().unwrap();
             assert!(placed, "{name}: retained native row admits placement");
             assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .lifecycle
-                    .cell_marked(),
+                sim.substrate.entities.status(id).unwrap().cell_marked(),
                 placed,
                 "{name}: passenger {index} placement"
             );

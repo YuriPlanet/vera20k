@@ -117,11 +117,11 @@ pub fn begin_ship_sinking(
     call_follow_ups: &mut CallFollowUps,
     id: u64,
 ) {
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, status)) = entities.get_mut_with_status(id) else {
         return;
     };
     entity.health.set(1);
-    entity.lifecycle.restore_alive();
+    status.lifecycle_mut().restore_alive();
     entity.sinking.active = true;
     // The Stun is this start's last act: left for the world caller
     // ([`CallFollowUp::Stun`]), which makes it when its call returns.
@@ -259,7 +259,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
         if !matches!(
@@ -275,7 +275,7 @@ impl Simulation {
         let mut coord = position_world_coord(&entity.position);
         let floor = ground_surface_z_at(
             [coord.x, coord.y],
-            entity.on_bridge(),
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
             None,
         )
@@ -406,7 +406,7 @@ impl Simulation {
             (-1, 0),
             (0, 0),
         ];
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
         let facing = self
@@ -415,7 +415,7 @@ impl Simulation {
             .body_facing_current(id, self.session.binary_frame())
             .unwrap_or(0);
         let (dx, dy) = DRIFT[super::ice::facing_eighth(facing)];
-        let on_bridge = entity.on_bridge();
+        let on_bridge = status.on_bridge();
         let mut coord = position_world_coord(&entity.position);
         coord.x = coord.x.wrapping_add(3 * dx);
         coord.y = coord.y.wrapping_add(3 * dy);

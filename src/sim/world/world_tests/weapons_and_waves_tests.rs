@@ -166,6 +166,7 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         .unwrap();
     let centre = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(yard).unwrap(),
+        sim.substrate.entities.on_bridge(yard),
         None,
     );
     let event = sonic_fire_event(&mut sim, &rules, dolphin, yard);
@@ -697,8 +698,12 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         .expect("bridge receiver");
     for id in [dolphin_id, receiver_id] {
         sim.remove_entity_occupancy(id);
-        let entity = sim.substrate.entities.get_mut(id).expect("live entity");
-        entity.set_on_bridge(true);
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .expect("live entity");
+        status.set_on_bridge_for_test(true);
         // This fixture relocates spawned ground objects onto the deck. The
         // native Cell-target range query reads the retained Object coordinate,
         // so update it through the same height owner as ground movement.
@@ -727,6 +732,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
     let source = sim.substrate.entities.get(dolphin_id).unwrap();
     let source_z = i64::from(crate::sim::movement::ground_pose::object_world_z_leptons(
         source,
+        sim.substrate.entities.on_bridge(dolphin_id),
         Some(terrain),
     ));
     assert_eq!(source_z, 624);

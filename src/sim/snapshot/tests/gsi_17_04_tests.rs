@@ -115,10 +115,15 @@ fn add_marked_unit(sim: &mut Simulation, cell: (u16, u16), on_bridge: bool) {
             5,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.seldom.in_logic_vector.set_for_test(true);
-        entity.set_on_bridge(on_bridge);
         parts.substrate.entities.insert(entity);
+        let status = parts
+            .substrate
+            .entities
+            .status_mut_for_test(stable_id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_on_bridge_for_test(on_bridge);
     }
     sim.add_entity_occupancy(stable_id);
     sim.test_parts_mut()

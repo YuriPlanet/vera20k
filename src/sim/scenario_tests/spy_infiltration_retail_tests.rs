@@ -137,7 +137,7 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
                 let id = object
                     .entity_id
                     .expect("AI constructed the actual paid head");
-                assert!(sim.entities().get(id).unwrap().in_limbo());
+                assert!(sim.entities().in_limbo(id));
                 assert!(!factory.on_hold() && !factory.suspended());
                 assert!(sim.test_parts().houses[&computer].economy().spent_credits() > 0);
                 assert!(factory.balance() > 0 && factory.balance() < plant_cost);
@@ -215,10 +215,10 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
             ] {
                 if delivered.is_none()
                     && product.is_some_and(|id| {
-                        sim.entities().get(id).is_some_and(|entity| {
+                        sim.entities().get_with_status(id).is_some_and(|(entity, status)| {
                             entity.owner() == computer
-                                && !entity.in_limbo()
-                                && entity.lifecycle.object_alive()
+                                && !status.in_limbo()
+                                && status.is_object_alive()
                                 && entity.building_art.actually_placed()
                         })
                     })

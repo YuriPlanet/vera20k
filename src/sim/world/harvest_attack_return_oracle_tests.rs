@@ -94,7 +94,12 @@ impl Replay {
                 .set_for_test(1000);
         }
         let before = &row["before"];
-        let entity = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
+        let (entity, status) = scene
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(scene.miner)
+            .unwrap();
         entity.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(int(&before["miner_mission"])),
             queued: MissionId::from_raw(int(&before["miner_queued"])),
@@ -108,8 +113,8 @@ impl Replay {
                 int(&before["dispatch_words"][2]),
             ),
         });
-        entity
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(before["alive"] == 1);
         entity.health.set_for_test(int(&before["health"]));
         // Foot+6B3 is the original constructor's 0: the corpus runs no
@@ -197,7 +202,7 @@ impl Replay {
 
     fn compare(&self, native: &Value, input: &Value, context: &str) {
         let s = &self.scene;
-        let e = s.sim.substrate.entities.get(s.miner).unwrap();
+        let (e, e_status) = s.sim.substrate.entities.get_with_status(s.miner).unwrap();
         assert_eq!(
             s.sim.session.binary_frame() as i32,
             int(&native["frame"]),
@@ -285,7 +290,7 @@ impl Replay {
             "{context}: waypoint queue"
         );
         assert_eq!(
-            u8::from(e.is_object_alive()),
+            u8::from(e_status.is_object_alive()),
             int(&native["alive"]) as u8,
             "{context}: alive"
         );
@@ -294,9 +299,9 @@ impl Replay {
             int(&native["health"]),
             "{context}: health"
         );
-        let first = s.sim.substrate.entities.get(self.first).unwrap();
+        let (first, first_status) = s.sim.substrate.entities.get_with_status(self.first).unwrap();
         assert_eq!(
-            u8::from(first.is_object_alive()),
+            u8::from(first_status.is_object_alive()),
             int(&native["target_alive"]) as u8,
             "{context}: target alive"
         );
@@ -518,14 +523,19 @@ impl Replay {
                     self.first
                 };
                 if input["dead"] == true {
-                    let e = s.sim.substrate.entities.get_mut(victim).unwrap();
+                    let (e, status) = s
+                        .sim
+                        .substrate
+                        .entities
+                        .get_mut_with_status_for_test(victim)
+                        .unwrap();
                     e.health.set_for_test(0);
-                    e.lifecycle.set_object_alive_for_test(false);
+                    status.lifecycle_mut_for_test().set_object_alive_for_test(false);
                 }
-                let e = s.sim.substrate.entities.get(victim).unwrap();
+                let (e, status) = s.sim.substrate.entities.get_with_status(victim).unwrap();
                 let (at, alive, health, owner) = (
                     (e.position.rx(), e.position.ry()),
-                    e.is_object_alive(),
+                    status.is_object_alive(),
                     e.health.current(),
                     e.owner(),
                 );

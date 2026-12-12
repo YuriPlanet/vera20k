@@ -426,7 +426,7 @@ pub fn astar_code2_chain(
             .native_cell_identity((own.0.wrapping_add(dx as i16), own.1.wrapping_add(dy as i16)));
         let level = |cell| i32::from(terrain.native_cell_ground_fields(cell).0 as i8);
         let bridge = terrain.native_cell_flags(next) & 0x100 != 0
-            && (foot.on_bridge() || {
+            && (entities.status_at(slot).on_bridge() || {
                 let own_cell = terrain.native_cell_identity(own);
                 chain.shared &= matches!(own_cell, NativeCellIdentity::Real(_));
                 level(own_cell) - level(next) > 2
@@ -1472,7 +1472,9 @@ pub(super) fn foot_core_search(
         playfield_bounds,
     }
     .reading(entities, raw_occupation);
-    let actor = entities.get(id).expect("live path requester");
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .expect("live path requester");
     let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
     let unlisted = (lift == MoverLift::Emulated).then_some(id);
@@ -1481,7 +1483,7 @@ pub(super) fn foot_core_search(
         id,
         own_cell,
         body_facing_current,
-        actor.on_bridge(),
+        actor_status.on_bridge(),
         request.urgency,
         unlisted,
     );
@@ -1646,7 +1648,9 @@ pub(crate) fn finish_find_path_failure(
     id: u64,
     goal: DriveCoord,
 ) -> Result<(), String> {
-    let actor = entities.get(id).ok_or("retired failed Find_Path actor")?;
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .ok_or("retired failed Find_Path actor")?;
     let current = coord_cell(ground_pose::position_world_coord(&actor.position));
     //[ESP+0x1fac] at the tail's depth is the target parameter slot, the same
     //slot the code-6/7 redirects rewrote as [ESP+0x1fb0] one push deeper
@@ -1654,7 +1658,7 @@ pub(crate) fn finish_find_path_failure(
     //search that still fails measures against the redirected cell.
     let target = ((goal.x / 256) as i16, (goal.y / 256) as i16);
     if chebyshev(current, target) <= 1 {
-        if actor.on_bridge() {
+        if actor_status.on_bridge() {
             return Ok(());
         }
         let terrain = resolved_terrain.ok_or("Find_Path failure requires map cells")?;
@@ -2244,7 +2248,9 @@ fn find_path_nearby_cell(
     target: (i16, i16),
     rules: &RuleSet,
 ) -> Result<Option<(i16, i16)>, String> {
-    let actor = entities.get(id).ok_or("retired FNPC requester")?;
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .ok_or("retired FNPC requester")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("Find_Path FNPC requires the mover type")?;
@@ -2286,7 +2292,7 @@ fn find_path_nearby_cell(
         terrain,
         (current.0 as u16, current.1 as u16),
         zone,
-        actor.on_bridge(),
+        actor_status.on_bridge(),
     );
     Ok(nearby_passable_cell(
         playfield_bounds,
@@ -2310,7 +2316,7 @@ fn find_path_nearby_cell(
                     speed_type: object.speed_type,
                     required_zone_id,
                     movement_zone: zone,
-                    bridge_aware_zone: actor.on_bridge(),
+                    bridge_aware_zone: actor_status.on_bridge(),
                 },
                 NearbyFootprint::SINGLE,
             )
@@ -2641,10 +2647,13 @@ pub fn foot_allows_outside_playfield(
     id: u64,
     is_train: bool,
 ) -> Result<bool, String> {
-    let actor = entities.get(id).ok_or("missing Foot edge receiver")?;
+    let (actor, status) = entities
+        .get_with_status(id)
+        .ok_or("missing Foot edge receiver")?;
     Ok(actor_allows_outside_playfield(
         playfield_bounds,
         actor,
+        status,
         session,
         teams,
         terrain,
@@ -2657,13 +2666,14 @@ pub fn foot_allows_outside_playfield(
 fn actor_allows_outside_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
     actor: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     session: &ScenarioSession,
     teams: &dyn TeamRoster,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     is_train: bool,
 ) -> bool {
-    if !actor.in_playfield() {
+    if !status.in_playfield() {
         return false;
     }
     if is_train || actor.is_mission_only() || actor.mission.effective().raw() == 4 {
@@ -2732,7 +2742,9 @@ pub fn foot_path_zone_precheck(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let actor = entities.get(id).ok_or("missing Foot precheck actor")?;
+    let (actor, status) = entities
+        .get_with_status(id)
+        .ok_or("missing Foot precheck actor")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("missing Foot precheck type")?;
@@ -2751,6 +2763,7 @@ pub fn foot_path_zone_precheck(
         terrain,
         id,
         actor,
+        status,
         object,
         destination,
     )
@@ -2772,8 +2785,8 @@ pub(crate) fn foot_can_reach_navigation_cell(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let actor = entities
-        .get(id)
+    let (actor, status) = entities
+        .get_with_status(id)
         .ok_or("missing Foot navigation reachability actor")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
@@ -2787,6 +2800,7 @@ pub(crate) fn foot_can_reach_navigation_cell(
         resolved_terrain,
         id,
         actor,
+        status,
         object,
         destination,
     )
@@ -2803,6 +2817,7 @@ fn actor_can_reach_navigation_cell(
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     actor: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     object: &crate::rules::object_type::ObjectType,
     destination: DriveCoord,
 ) -> Result<bool, String> {
@@ -2811,6 +2826,7 @@ fn actor_can_reach_navigation_cell(
     let allow_destination_fringe = actor_allows_outside_playfield(
         playfield_bounds,
         actor,
+        status,
         session,
         teams,
         resolved_terrain,
@@ -2833,7 +2849,7 @@ fn actor_can_reach_navigation_cell(
             current: ground_pose::position_world_coord(&actor.position),
             destination,
             movement_zone: object.movement_zone,
-            on_bridge: actor.on_bridge(),
+            on_bridge: status.on_bridge(),
             in_tube: actor.active_tube().is_some(),
             allow_destination_fringe,
         },

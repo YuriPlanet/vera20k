@@ -80,10 +80,6 @@ fn player_scatter_event_gates_and_rng_prefix_match_native_gi() {
             man.mission_leaf
                 .set_infantry_doing_verified(actor["doing"].as_i64().unwrap() as i32)
                 .unwrap();
-            man.lifecycle
-                .set_object_alive_for_test(actor["alive"].as_u64().unwrap() != 0);
-            man.lifecycle
-                .set_in_limbo_for_test(actor["limbo"].as_u64().unwrap() != 0);
             man.seldom
                 .tether
                 .set_for_test((actor["tether"].as_u64().unwrap() != 0).then_some(9));
@@ -93,6 +89,13 @@ fn player_scatter_event_gates_and_rng_prefix_match_native_gi() {
             );
             man.locomotor = Some(loco);
             let mut sim = sim_with(man);
+            let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(actor["alive"].as_u64().unwrap() != 0);
+            status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(actor["limbo"].as_u64().unwrap() != 0);
             intern_rule_type_ids(&mut sim.interner, &retail.rules);
             sim.resolve_type_handles(&retail.rules);
             let owner = sim.interner.intern("Allies");
@@ -177,8 +180,12 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
-    actor.lifecycle.set_in_limbo_for_test(false);
+    let (actor, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(id)
+        .unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     set_mission(actor, MissionType::Guard);
     assert!(
         actor.infantry.is_some(),
@@ -404,9 +411,10 @@ fn deploy_doing_head_refuses_a_human_owner_without_both_flags() {
 fn scatter_order_whose_body_fails_is_refused() {
     let mut man = infantry();
     man.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
-    man.lifecycle.set_object_alive_for_test(true);
-    man.lifecycle.set_in_limbo_for_test(false);
     let mut sim = sim_with(man);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     let rng = sim.scenario_rng.native_state_hex();
     let applied = sim.apply_command(
         "Allies",

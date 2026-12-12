@@ -4006,9 +4006,13 @@ fn spawn_test_passenger(
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
     crate::sim::commander_bridge::fixtures::set_inside_transport(&mut entity, lift_id, false);
     sim.entities_mut_for_test().insert(entity);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 }
 
 #[test]

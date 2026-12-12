@@ -86,11 +86,11 @@ pub(super) fn guard_factory_alive<'a>(
     id: u64,
     owner: InternedId,
 ) -> Option<(&'a GameEntity, &'a ObjectType, GuardKind)> {
-    let entity = sim.entities().get(id)?;
+    let (entity, status) = sim.entities().get_with_status(id)?;
     if entity.category() != EntityCategory::Structure
         || !entity.is_alive()
-        || entity.death.is_dying()
-        || entity.lifecycle.in_limbo()
+        || status.is_dying()
+        || status.in_limbo()
         || !control.can_order_from(entity.owner(), owner)
     {
         return None;
@@ -206,11 +206,11 @@ pub(super) fn guard_support_building_alive<'a>(
     id: u64,
     owner: InternedId,
 ) -> Option<SupportBuilding<'a>> {
-    let entity = sim.entities().get(id)?;
+    let (entity, status) = sim.entities().get_with_status(id)?;
     if entity.category() != EntityCategory::Structure
         || !entity.is_alive()
-        || entity.death.is_dying()
-        || entity.lifecycle.in_limbo()
+        || status.is_dying()
+        || status.in_limbo()
         || !control.can_order_from(entity.owner(), owner)
     {
         return None;
@@ -261,12 +261,12 @@ pub(super) fn find_support_strike_cell(
     let mut enemies: Vec<(u64, Cell, i64)> = Vec::new();
     let mut friendlies: Vec<Cell> = Vec::new();
 
-    for entity in ctx.sim.entities().values() {
+    for (entity, status) in ctx.sim.entities().values_with_status() {
         if !entity.is_alive()
-            || entity.death.is_dying()
-            || entity.lifecycle.in_limbo()
+            || status.is_dying()
+            || status.in_limbo()
             || entity.passenger_role().is_inside_transport()
-            || entity.is_warped_out()
+            || status.is_warped_out()
         {
             continue;
         }

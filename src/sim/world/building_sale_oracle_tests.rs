@@ -224,7 +224,7 @@ fn crew_scene(input: &Value) -> (SlaveScene, Vec<u64>) {
 
 fn compare_infantry(s: &SlaveScene, id: u64, expected: &Value, context: &str) {
     let sim = &s.scene.sim;
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
     assert_eq!(
         sim.interner.resolve(entity.type_ref()),
         expected["type"].as_str().unwrap(),
@@ -236,7 +236,7 @@ fn compare_infantry(s: &SlaveScene, id: u64, expected: &Value, context: &str) {
         "{context}: owner"
     );
     assert_eq!(
-        u64::from(entity.lifecycle.in_limbo()),
+        u64::from(status.in_limbo()),
         expected["limbo"].as_u64().unwrap(),
         "{context}: limbo"
     );
@@ -629,8 +629,6 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
             5,
             false,
         );
-        building.lifecycle.set_in_limbo_for_test(false);
-        building.set_in_playfield(true);
         building
             .seldom
             .ai_sell_repair
@@ -652,6 +650,11 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
         });
         let selling_before = building.mission.effective().known() == Some(MissionType::Selling);
         sim.substrate.entities.insert(building);
+        {
+            let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            status.set_in_playfield_for_test(true);
+        }
         if install_up {
             let now = sim.session.binary_frame() as i32;
             sim.substrate.entities.install_building_up_for_test(

@@ -885,6 +885,7 @@ fn native_tail_corpus_matches_control_group_production_text_builder() {
 
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             sim.entities().get(1).expect("retained live entity"),
+            sim.entities().on_bridge(1),
             sim.resolved_terrain(),
         );
         let anchor = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);

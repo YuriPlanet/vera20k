@@ -326,8 +326,12 @@ fn fixture() -> (Simulation, RuleSet, InternedId) {
             actor,
             crate::map::entities::EntityCategory::Unit,
         );
-        let entity = sim.substrate.entities.get_mut(actor).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(false);
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(actor)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         entity.seldom.in_logic_vector.set_for_test(true);
         entity.locomotor = Some(
             crate::sim::movement::locomotor::LocomotorState::from_object_type(
@@ -2471,10 +2475,12 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
         None,
     );
     let actor = &graph.actors[0];
+    let (target_entity, target_status) = sim.substrate.entities.get_with_status(2).unwrap();
     assert_eq!(
         actor.current_leg.as_ref().unwrap().target,
         crate::sim::movement::ground_pose::object_get_coords(
-            sim.substrate.entities.get(2).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             None
         )
     );

@@ -123,8 +123,11 @@ pub(super) fn foot_body_counter_admitted(tube_active_at_entry: bool) -> bool {
 /// `UnitClass::AI` (`0x007360C0`) and `InfantryClass::AI` (`0x0051BAB0`)
 /// give an object holding a tube (`Foot+0x684`) the whole turn
 /// ([`Simulation::tube_object_turn`]).
-fn tube_active(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    !entity.death.is_dying()
+fn tube_active(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
+    !status.is_dying()
         && matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
@@ -312,12 +315,12 @@ fn scatter_idle_infantry_from_building(
     use crate::sim::mission::MissionType;
     use crate::sim::movement::ScatterFlags;
 
-    let Some(infantry) = entities.get(stable_id) else {
+    let Some((infantry, status)) = entities.get_with_status(stable_id) else {
         return Ok(());
     };
     if infantry.category() != EntityCategory::Infantry
-        || !infantry.lifecycle.object_alive()
-        || infantry.lifecycle.in_limbo()
+        || !status.is_object_alive()
+        || status.in_limbo()
         || !matches!(
             infantry.mission.effective().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
@@ -432,13 +435,17 @@ impl Simulation {
         use crate::rules::locomotor_type::LocomotorKind;
         // A quiet unit is not falling (`world::quiet_units`).
         let quiet = self.quiet(stable_id);
-        let admitted = self.substrate.entities.get(stable_id).and_then(|entity| {
-            let sinking = entity.sinking.is_active();
-            entity.locomotor.as_ref().and_then(|locomotor| {
-                (!sinking && (quiet || !entity.is_falling_down()) && !entity.lifecycle.in_limbo())
-                    .then(|| locomotor.active_kind())
-            })
-        });
+        let admitted = self
+            .substrate
+            .entities
+            .get_with_status(stable_id)
+            .and_then(|(entity, status)| {
+                let sinking = entity.sinking.is_active();
+                entity.locomotor.as_ref().and_then(|locomotor| {
+                    (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
+                        .then(|| locomotor.active_kind())
+                })
+            });
         let Some(kind) = admitted else {
             return Ok(LocomotorProcess::default());
         };
@@ -972,9 +979,7 @@ fn process_rocket_locomotor(
 ) -> LocomotorProcess {
     let mut process = LocomotorProcess::admitted();
     process.bridge_state_changed = bridge_state_changed;
-    process.ended = !entities
-        .get(stable_id)
-        .is_some_and(|entity| entity.is_object_alive());
+    process.ended = !entities.is_object_alive(stable_id);
     process
 }
 
@@ -1017,8 +1022,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(tube_active)
+            .get_with_status(stable_id)
+            .is_some_and(|(entity, status)| tube_active(entity, status))
         {
             return self
                 .tube_object_turn(
@@ -1146,10 +1151,15 @@ fn sample_ground_locomotor_slope(
     else {
         return;
     };
-    if let Some(entity) = entities.get_mut_if(stable_id, |entity| {
-        movement::slope_transition::process_entry_changes(entity, slope)
+    if let Some((entity, status)) = entities.get_mut_if_with_status(stable_id, |entity, status| {
+        movement::slope_transition::process_entry_changes(entity, status.on_bridge(), slope)
     }) {
-        movement::slope_transition::sample_process_entry(entity, slope, binary_frame);
+        movement::slope_transition::sample_process_entry(
+            entity,
+            status.on_bridge(),
+            slope,
+            binary_frame,
+        );
     }
 }
 
@@ -1305,13 +1315,7 @@ impl Simulation {
                 if out {
                     process_tail = false;
                 }
-                if !out
-                    && sim
-                        .substrate
-                        .entities
-                        .get(id)
-                        .is_some_and(|entity| entity.lifecycle.object_alive())
-                {
+                if !out && sim.substrate.entities.is_object_alive(id) {
                     pending_movement.record_native_track(
                         movement::track_process::TrackInvocation::after_process_movement(
                             id, family,
@@ -1325,8 +1329,7 @@ impl Simulation {
                 .filter(|invocation| {
                     sim.substrate
                         .entities
-                        .get(invocation.entity_id)
-                        .is_some_and(|entity| entity.lifecycle.object_alive())
+                        .is_object_alive(invocation.entity_id)
                 })
             else {
                 break;
@@ -1508,16 +1511,20 @@ fn foot_edge_sounds(
     // edges and looping-sound position update (PlayAt7509E0, ungated).
     // A quiet unit has no fall edge.
     if !quiet
-        && let Some(entity) = substrate.entities.get_mut_if(
-            stable_id,
-            crate::sim::game_entity::GameEntity::falling_edge_pending,
-        )
+        && let Some((entity, status)) = substrate
+            .entities
+            .get_mut_if_with_status(stable_id, |entity, _| entity.falling_edge_pending())
         && entity.observe_falling_edge()
         && let Some(voice) = interner
             .object_type(entity.type_ref(), rules)
             .and_then(|object| object.voice_falling.as_deref())
     {
-        let event = super::SimSoundEvent::voc_at_location(rules.sound_name(voice), entity, terrain);
+        let event = super::SimSoundEvent::voc_at_location(
+            rules.sound_name(voice),
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         sounds.emit(event);
     }
     crate::sim::world::Simulation::sinking_edge_sounds(
@@ -2416,10 +2423,11 @@ impl Simulation {
                             .substrate
                             .entities
                             .get_at_slot(candidate.slot, stable_id)
-                            .is_some_and(|(_, e)| {
-                                e.lifecycle.object_alive()
-                                    && !e.death.is_dying()
-                                    && (quiet || (!e.ai_frozen() && !tube_active(e)))
+                            .is_some_and(|(actual_slot, e)| {
+                                let status = self.substrate.entities.status_at(actual_slot);
+                                status.is_object_alive()
+                                    && !status.is_dying()
+                                    && (quiet || (!e.ai_frozen(status) && !tube_active(e, status)))
                             });
                         if !still_admitted {
                             admitted[idx] = false;
@@ -3127,9 +3135,16 @@ impl Simulation {
         let entered_quiet = match stage {
             TurnStage::PostMovement { entered_quiet } => {
                 let quiet = entered_quiet && sim.quiet(stable_id);
-                if sim.substrate.entities.get(stable_id).is_none_or(|e| {
-                    e.death.is_dying() || !e.lifecycle.object_alive() || (!quiet && e.ai_frozen())
-                }) {
+                if sim
+                    .substrate
+                    .entities
+                    .get_with_status(stable_id)
+                    .is_none_or(|(e, status)| {
+                        status.is_dying()
+                            || !status.is_object_alive()
+                            || (!quiet && e.ai_frozen(status))
+                    })
+                {
                     return Ok(outcome);
                 }
                 entered_quiet
@@ -3147,8 +3162,13 @@ impl Simulation {
                     .entities
                     .get_and_quiet(stable_id)
                     .map_or((false, false, false), |(entity, quiet)| {
+                        let status = sim
+                            .substrate
+                            .entities
+                            .status(stable_id)
+                            .unwrap_or_default();
                         (
-                            !quiet && tube_active(entity),
+                            !quiet && tube_active(entity, status),
                             entity.category() == EntityCategory::Structure,
                             quiet,
                         )
@@ -3191,11 +3211,12 @@ impl Simulation {
                 outcome.destroyed_structure |= ai.destroyed_structure;
                 outcome.ownership_changed |= ai.ownership_changed();
                 // One read serves the three gates after the AI visit.
-                let Some(entity) = sim.substrate.entities.get(stable_id) else {
+                let Some((entity, status)) = sim.substrate.entities.get_with_status(stable_id)
+                else {
                     outcome.destroyed_structure |= was_structure;
                     return Ok(outcome);
                 };
-                let dying = entity.death.is_dying();
+                let dying = status.is_dying();
                 let foot = matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
@@ -3203,7 +3224,7 @@ impl Simulation {
                 if was_structure && dying {
                     outcome.destroyed_structure = true;
                 }
-                if dying || (!tube_active_at_entry && foot && !entity.lifecycle.object_alive()) {
+                if dying || (!tube_active_at_entry && foot && !status.is_object_alive()) {
                     // Foot4DA53E..548 reloads Object+90 after TechnoAI and returns
                     // before locomotor Process when false. Health and the Rust dying
                     // state are independent: even Process's slope prelude must wait
@@ -3215,7 +3236,7 @@ impl Simulation {
                 // A temporal-warped object's leaf AI returned before its locomotor
                 // Process (Unit 0x007362B5..0x007362CB, Infantry and Aircraft alike;
                 // `Simulation::temporal_ai_prologue`). A quiet unit is not warped.
-                if !quiet(sim) && entity.ai_frozen() {
+                if !quiet(sim) && entity.ai_frozen(status) {
                     return Ok(outcome);
                 }
                 // BuildingClass::AI calls no FootClass::AI. Every step below returns
@@ -3228,7 +3249,7 @@ impl Simulation {
                 // One that is not alive took none: the tail returned on Object+90
                 // after the Process, before the first of them.
                 if !foot && entity.locomotor.is_none() {
-                    if entity.lifecycle.object_alive() {
+                    if status.is_object_alive() {
                         // Only Units go quiet.
                         foot_edge_sounds(
                             &mut sim.substrate,
@@ -3296,9 +3317,7 @@ impl Simulation {
                         stable_id,
                         rules,
                     );
-                    if sim.substrate.entities.get(stable_id).is_none_or(|entity| {
-                        entity.death.is_dying() || !entity.lifecycle.object_alive()
-                    }) {
+                    if !sim.substrate.entities.is_active(stable_id) {
                         return Ok(outcome);
                     }
                 }
@@ -3336,15 +3355,19 @@ impl Simulation {
                 }
                 // Foot4DA62F reloads Object+90 after the synchronous receiver.
                 if !tube_active_at_entry
-                    && sim.substrate.entities.get(stable_id).is_none_or(|entity| {
-                        entity.death.is_dying()
-                            || (matches!(
-                                entity.category(),
-                                EntityCategory::Unit
-                                    | EntityCategory::Infantry
-                                    | EntityCategory::Aircraft
-                            ) && !entity.lifecycle.object_alive())
-                    })
+                    && sim
+                        .substrate
+                        .entities
+                        .status(stable_id)
+                        .is_none_or(|status| {
+                            status.is_dying()
+                                || (sim
+                                    .substrate
+                                    .entities
+                                    .category_of(stable_id)
+                                    .is_some_and(EntityCategory::is_foot)
+                                    && !status.is_object_alive())
+                        })
                 {
                     return Ok(outcome);
                 }
@@ -3470,13 +3493,7 @@ impl Simulation {
                 outcome.movement.merge(process.movement);
                 outcome.bridge_state_changed |= process.bridge_state_changed;
                 // `0x004DA87A`: the Process may have converted or removed the owner.
-                if process.ended
-                    || sim
-                        .substrate
-                        .entities
-                        .get(stable_id)
-                        .is_none_or(|e| e.death.is_dying() || !e.lifecycle.object_alive())
-                {
+                if process.ended || !sim.substrate.entities.is_active(stable_id) {
                     if full_switched_phase && !full_drew_scenario_rng {
                         enter_turn_stream(&mut sim.scenario_rng, sim.turn_streams, stable_id);
                     }
@@ -3526,6 +3543,7 @@ impl Simulation {
                             // answer, so a foot is asked one time per frame.
                             crate::sim::animation::foot_body_frame_due(
                                 entity,
+                                sim.substrate.entities.status_at(slot),
                                 sim.substrate.entities.body_facing_at(slot),
                                 sim.substrate.entities.attack_target_at(slot).target().is_some(),
                                 speed_rules,
@@ -3655,11 +3673,7 @@ impl Simulation {
             // remaining class suffix, regardless of which callback cleared Alive.
             let category = sim.substrate.entities.category_of(stable_id);
             if category == Some(EntityCategory::Aircraft)
-                && sim
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_some_and(|entity| !entity.lifecycle.object_alive())
+                && !sim.substrate.entities.is_object_alive(stable_id)
             {
                 break 'post;
             }
@@ -3710,9 +3724,12 @@ impl Simulation {
                 // The shared Techno owner supplies count/clock semantics; the
                 // Unit-only MobileFire pause is deliberately not used here.
                 if rules.ares()
-                    && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
-                    && entity.is_object_alive()
-                    && !entity.lifecycle.in_limbo()
+                    && let Some((entity, _)) = sim
+                        .substrate
+                        .entities
+                        .get_mut_if_with_status(stable_id, |_, status| {
+                            status.is_object_alive() && !status.in_limbo()
+                        })
                     && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
                 {
                     entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares());
@@ -3753,12 +3770,7 @@ impl Simulation {
                     })?;
                 outcome.bridge_state_changed |= receipt.bridge_state_changed;
                 outcome.destroyed_structure |= receipt.structure_destroyed;
-                if sim
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_none_or(|actor| !actor.is_ai_alive())
-                {
+                if !sim.substrate.entities.is_ai_alive(stable_id) {
                     break 'post;
                 }
             }

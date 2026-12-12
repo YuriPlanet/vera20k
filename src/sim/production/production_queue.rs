@@ -293,11 +293,11 @@ pub fn exit_produced_object(
     if npatch_holds_unfinished_factory(&sim.substrate.entities, &sim.interner, rules, producer_id) {
         return BuildingExit::TryLater;
     }
-    let Some(entity) = sim.substrate.entities.get_mut(stable_id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_mut_with_status(stable_id) else {
         return BuildingExit::Failed;
     };
     // Exit443C81 sets Techno+3D5 before RTTI, admission or Unlimbo.
-    entity.in_playfield.enter();
+    status.in_playfield_mut().enter();
     let product_type_id = entity.type_ref();
     let product_category = entity.category();
     let Some(product_type) =
@@ -751,10 +751,10 @@ fn exit_land(
         }
         return result;
     }
-    let producer = sim
+    let (producer, producer_status) = sim
         .substrate
         .entities
-        .get(producer_id)
+        .get_with_status(producer_id)
         .expect("the producer remains live");
     let coord = crate::sim::movement::building_exit_coordinate(
         crate::sim::movement::ground_pose::position_world_coord(&producer.position),
@@ -764,6 +764,7 @@ fn exit_land(
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
+                producer_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         },
@@ -1089,10 +1090,8 @@ fn kick_out_ares_clones(
         })
         .collect();
     for source in sources {
-        let admitted = sim.substrate.entities.get(source).is_some_and(|building| {
-            !building.lifecycle.in_limbo()
-                && building.lifecycle.object_alive()
-                && !building.is_warped_out()
+        let admitted = sim.substrate.entities.status(source).is_some_and(|status| {
+            !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
         }) && building_operational_state(
             &sim.substrate.entities,
             &sim.interner,

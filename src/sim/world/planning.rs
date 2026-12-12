@@ -1515,10 +1515,14 @@ fn build_planning_draw_graph(
             continue;
         };
         // `visible` above admitted only a live actor.
-        let Some(entity) = entities.get(actor_id) else {
+        let Some((entity, status)) = entities.get_with_status(actor_id) else {
             continue;
         };
-        let actor_coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+        let actor_coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         use crate::sim::mission::MissionType;
         let mission = entity.mission.effective().known();
         // 63BE10/63BF68 suppress Guard and an idle AreaGuard. These
@@ -1545,7 +1549,7 @@ fn build_planning_draw_graph(
                 bright: false,
             });
         let (has_mega_target, mega_target) = entity.seldom.mega_mission.planning_draw_target();
-        let in_limbo = entity.lifecycle.in_limbo();
+        let in_limbo = status.in_limbo();
         let marker_only = if in_limbo {
             current_leg.as_ref().map(|leg| leg.target)
         } else {

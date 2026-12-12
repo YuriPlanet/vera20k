@@ -363,8 +363,12 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(npatch: bool
     insert_entity(&mut sim, 2, crate::map::entities::EntityCategory::Aircraft);
     let aircraft = 2;
     // The downed landing aircraft: dying, docked at its pad.
-    let entity = sim.substrate.entities.get_mut(aircraft).unwrap();
-    entity.death.set_dying_for_test(true);
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(aircraft)
+        .unwrap();
+    status.death_mut_for_test().set_dying_for_test(true);
     let mut ammo = crate::sim::ammo::TechnoAmmo::new(2);
     ammo.set_dock(Some(999), crate::sim::game_entity::NameNote::fixture());
     entity.install_ammo_for_test(Some(ammo));

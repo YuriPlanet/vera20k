@@ -328,11 +328,11 @@ fn update_object_sight_for_viewers_source(
     mut context: UninitContext<'_>,
 ) {
     let notification_viewer = session.current_house();
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     let owner = entity.owner();
-    if (config.require_playfield_membership() && !entity.in_playfield())
+    if (config.require_playfield_membership() && !status.in_playfield())
         || config.passive_owner(owner)
     {
         return;
@@ -350,6 +350,7 @@ fn update_object_sight_for_viewers_source(
     let terrain = context.terrain().or(resolved_terrain);
     let geometry = vision::entity_sight_geometry(
         entity,
+        status.on_bridge(),
         owner,
         config,
         terrain,
@@ -639,8 +640,8 @@ pub(super) fn release_object_sight_event(
     mut context: UninitContext<'_>,
     notification_viewer: Option<crate::sim::intern::InternedId>,
 ) {
-    if entities.get(id).is_some_and(|entity| {
-        (config.require_playfield_membership() && !entity.in_playfield())
+    if entities.get_with_status(id).is_some_and(|(entity, status)| {
+        (config.require_playfield_membership() && !status.in_playfield())
             || config.passive_owner(entity.owner())
     }) {
         return;
@@ -894,7 +895,7 @@ pub(super) fn refresh_object_sight_border_on(
     only_viewer: Option<crate::sim::intern::InternedId>,
     mut context: UninitContext<'_>,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     let origin = (
@@ -902,6 +903,7 @@ pub(super) fn refresh_object_sight_border_on(
         entity.position.ry(),
         crate::sim::movement::ground_pose::object_world_z_leptons(
             entity,
+            status.on_bridge(),
             context.terrain().or(resolved_terrain.as_ref()),
         ),
     );
@@ -1029,7 +1031,7 @@ pub fn reveal_uncached_object_sight(
     only_viewer: Option<crate::sim::intern::InternedId>,
     mut context: UninitContext<'_>,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     if entity.category() == EntityCategory::Aircraft {
@@ -1039,6 +1041,7 @@ pub fn reveal_uncached_object_sight(
         let mut radius = entity.seldom.sight.range();
         if crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             context.terrain().or(resolved_terrain.as_ref()),
         ) == 0
         {
@@ -1054,12 +1057,13 @@ pub fn reveal_uncached_object_sight(
             //41AE63..41AE95 recopies live Location/Owner after final0;
             //a synchronous Cell notification may have changed either.
             //The radius stays in EBX across both calls.
-            let Some(entity) = entities.get(id) else {
+            let Some((entity, status)) = entities.get_with_status(id) else {
                 return;
             };
             let owner = entity.owner();
             let location = crate::sim::movement::ground_pose::object_location(
                 entity,
+                status.on_bridge(),
                 context.terrain().or(resolved_terrain.as_ref()),
             );
             let cell = ((location.x / 256) as u16, (location.y / 256) as u16);
@@ -1117,7 +1121,7 @@ pub fn reveal_uncached_object_sight(
         &*houses,
         context.rules(),
     );
-    if (config.require_playfield_membership() && !entity.in_playfield())
+    if (config.require_playfield_membership() && !status.in_playfield())
         // TechnoClass::See 0x0070ADDE..0x0070ADEF gates this direct
         // sight admission for a MultiplayPassive House.
         || (!session.rule_policy().uses_campaign_discovery()
@@ -1127,6 +1131,7 @@ pub fn reveal_uncached_object_sight(
     }
     let geometry = vision::entity_sight_geometry(
         entity,
+        status.on_bridge(),
         entity.owner(),
         &config,
         context.terrain().or(resolved_terrain.as_ref()),
@@ -1368,8 +1373,8 @@ fn admit_sight_on_sized_fog(
     //IDs alone cross callbacks. Requery the live object at every turn.
     for id in entities.keys_sorted() {
         if entities
-            .get(id)
-            .is_some_and(|entity| vision::holds_sight(entity, config))
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| vision::holds_sight(entity, status, config))
         {
             let heights = sight_height_grid(&*fog, path_grid_slot, terrain, config);
             update_object_sight_in_view(
@@ -1543,8 +1548,8 @@ pub(crate) fn refresh_object_sight(
         &owned_config
     };
     if !entities
-        .get(stable_id)
-        .is_some_and(|entity| vision::holds_sight(entity, config))
+        .get_with_status(stable_id)
+        .is_some_and(|(entity, status)| vision::holds_sight(entity, status, config))
     {
         return;
     }

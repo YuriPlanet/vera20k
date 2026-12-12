@@ -249,10 +249,15 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
                 ai_counter: 0,
                 dispatch_timer: MissionDispatchTimer::from_raw(0, 0),
             });
-            gate.lifecycle.set_in_limbo_for_test(false);
-            gate.lifecycle.set_cell_marked_for_test(true);
-            gate.set_in_playfield(true);
-            sim.substrate.entities.insert(gate);
+            let gate_id = sim.substrate.entities.insert(gate);
+            let gate_status = sim.substrate.entities.status_mut_for_test(gate_id).unwrap();
+            gate_status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+            gate_status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
+            gate_status.set_in_playfield_for_test(true);
             sim.substrate.occupancy.add(
                 cx,
                 cy,

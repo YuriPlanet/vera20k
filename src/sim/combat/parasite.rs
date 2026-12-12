@@ -165,9 +165,9 @@ pub(crate) fn parasite_can_infect(
     victim: Option<u64>,
     rules: &RuleSet,
 ) -> bool {
-    let Some((victim_entity, victim_object)) = victim
-        .and_then(|id| entities.get(id))
-        .and_then(|entity| Some((entity, interner.object_type(entity.type_ref(), rules)?)))
+    let Some(((victim_entity, victim_status), victim_object)) = victim
+        .and_then(|id| entities.get_with_status(id))
+        .and_then(|pair| Some((pair, interner.object_type(pair.0.type_ref(), rules)?)))
     else {
         return false;
     };
@@ -175,8 +175,13 @@ pub(crate) fn parasite_can_infect(
         .get(owner)
         .and_then(|o| interner.object_type(o.type_ref(), rules))
         .is_some_and(|object| object.naval);
-    super::combat_weapon::ParasiteVictimFacts::of(victim_entity, victim_object, terrain)
-        .admits(naval_owner)
+    super::combat_weapon::ParasiteVictimFacts::of(
+        victim_entity,
+        victim_status,
+        victim_object,
+        terrain,
+    )
+    .admits(naval_owner)
 }
 
 impl Simulation {
@@ -947,9 +952,10 @@ fn npatch_air_eject(
     rules: &RuleSet,
 ) -> bool {
     rules.keeps_air_parasite_eject_aloft()
-        && entities.get(victim).is_some_and(|victim| {
+        && entities.get_with_status(victim).is_some_and(|(victim, status)| {
             crate::sim::movement::air_movement::is_high_flying(
                 victim,
+                status,
                 map.resolved_terrain.as_ref(),
                 Some((rules, interner)),
             )
@@ -1040,13 +1046,18 @@ impl Simulation {
             let drop = self
                 .substrate
                 .entities
-                .get(victim)
-                .filter(|victim| {
+                .get_with_status(victim)
+                .filter(|&(victim, status)| {
                     falls
-                        && crate::sim::movement::air_movement::current_fly_height(victim, terrain)
-                            >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
+                        && crate::sim::movement::air_movement::current_fly_height(
+                            victim,
+                            status.on_bridge(),
+                            terrain,
+                        ) >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
                 })
-                .map(|victim| ground_pose::object_location(victim, terrain));
+                .map(|(victim, status)| {
+                    ground_pose::object_location(victim, status.on_bridge(), terrain)
+                });
             if drop.is_some()
                 && let Some(eater) = self.substrate.entities.get_mut(owner)
             {
@@ -1157,14 +1168,18 @@ fn parasite_release_coords(
         .entities
         .get(owner)
         .is_some_and(|o| o.category() == EntityCategory::Unit);
-    let victim_on_bridge = victim_entity.on_bridge();
+    let victim_on_bridge = substrate.entities.status_at(victim_slot).on_bridge();
     let terrain = resolved_terrain.as_ref();
     let cells = terrain.map(NativeCellQuery::canonical);
     if air_eject {
         // NPatch NPExt item 26 (#2957): keep the victim's world coordinate,
         // Z included, instead of the ground cell under it.
         let coords = ground_pose::position_world_coord(&victim_entity.position);
-        substrate.entities.get_mut(owner)?.on_bridge.store(false);
+        substrate
+            .entities
+            .status_mut(owner)?
+            .on_bridge_mut()
+            .store(false);
         return Some(coords);
     }
     let fixed_deck_at = |(x, y)| {
@@ -1198,8 +1213,8 @@ fn parasite_release_coords(
         }
         substrate
             .entities
-            .get_mut(owner)?
-            .on_bridge
+            .status_mut(owner)?
+            .on_bridge_mut()
             .store(victim_on_bridge);
         return Some(coords);
     }
@@ -1257,8 +1272,8 @@ fn parasite_release_coords(
     }
     substrate
         .entities
-        .get_mut(owner)?
-        .on_bridge
+        .status_mut(owner)?
+        .on_bridge_mut()
         .store(on_bridge);
     (coords != empty).then_some(coords)
 }
@@ -1275,12 +1290,13 @@ fn parasite_can_place_at_victim(
     victim: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(victim_entity) = entities.get(victim) else {
+    let Some((victim_entity, victim_status)) = entities.get_with_status(victim) else {
         return false;
     };
     // Victim vtable +0x54 (IsInAir, `0x0062AB52`).
     if crate::sim::movement::air_movement::is_high_flying(
         victim_entity,
+        victim_status,
         terrain,
         Some((rules, interner)),
     ) {

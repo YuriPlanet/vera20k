@@ -833,8 +833,8 @@ pub fn assign_target_commits(
 ) -> bool {
     match requested {
         Some(TargetKind::Entity(id)) => {
-            if let Some(target) = entities.get(id) {
-                target.lifecycle.object_alive()
+            if let Some((target, status)) = entities.get_with_status(id) {
+                status.is_object_alive()
                     && target.health.current() != 0
                     && !target.sinking.is_active()
                     && !(target.category() == crate::map::entities::EntityCategory::Infantry

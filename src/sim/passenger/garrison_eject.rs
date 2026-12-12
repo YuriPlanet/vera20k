@@ -192,12 +192,12 @@ fn sellbuilding_direct_scatter_handoff(
     building_id: u64,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some(pax) = sim.substrate.entities.get(passenger_id) else {
+    let Some((pax, status)) = sim.substrate.entities.get_with_status(passenger_id) else {
         return;
     };
     if pax.category() != EntityCategory::Infantry
         || !pax.is_alive()
-        || pax.death.is_dying()
+        || status.is_dying()
         || pax.passenger_role().is_inside_transport()
         || pax.locomotor.is_none()
     {
@@ -998,9 +998,12 @@ pub(crate) mod tests {
                 lepton::CELL_CENTER_LEPTON,
                 lepton::CELL_CENTER_LEPTON,
             );
-            pax.lifecycle.set_in_limbo_for_test(false);
-            pax.lifecycle.set_cell_marked_for_test(true);
             sim.substrate.entities.insert(pax);
+            let pax_status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+            pax_status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            pax_status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             give_walk_locomotor(&mut sim.substrate.entities, id);
         }
         let building_id = 9;
@@ -1114,8 +1117,8 @@ pub(crate) mod tests {
             None,
             &mut FrameEffects::default(),
         );
-        let pax = sim.substrate.entities.get(21).unwrap();
-        assert!(!pax.lifecycle.object_alive());
+        let (pax, pax_status) = sim.substrate.entities.get_with_status(21).unwrap();
+        assert!(!pax_status.is_object_alive());
         assert!(pax.passenger_role().is_none());
         assert!(sim.substrate.pending_delete.contains_object(&21));
         assert!(
@@ -1447,7 +1450,8 @@ pub(crate) mod tests {
             let released: Vec<_> = occupants
                 .iter()
                 .map(|&id| {
-                    let survivor = sim.substrate.entities.get(id).unwrap();
+                    let (survivor, survivor_status) =
+                        sim.substrate.entities.get_with_status(id).unwrap();
                     assert!(
                         survivor.is_alive(),
                         "the ejected GI survives carrier UnInit"
@@ -1458,8 +1462,8 @@ pub(crate) mod tests {
                     });
                     json!({
                         "nav_com": nav_com,
-                        "limbo": survivor.lifecycle.in_limbo(),
-                        "alive": survivor.lifecycle.object_alive(),
+                        "limbo": survivor_status.in_limbo(),
+                        "alive": survivor_status.is_object_alive(),
                     })
                 })
                 .collect();

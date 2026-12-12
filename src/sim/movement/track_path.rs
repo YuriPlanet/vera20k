@@ -707,14 +707,14 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship cell answer requires map cells")?;
-        let actor = self
+        let (actor, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("retired Drive/Ship path owner")?;
         let location = ground_pose::position_world_coord(&actor.position);
         let cells = NativeCellQuery::canonical(terrain);
-        let height = ground_pose::query_object_cell_height(&cells, location, actor.on_bridge());
+        let height = ground_pose::query_object_cell_height(&cells, location, status.on_bridge());
         let native_cell = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
         let code = foot_can_enter(
             self.playfield_bounds(),
@@ -998,7 +998,7 @@ pub(super) fn track_zone_drop(call_follow_ups: &mut CallFollowUps, id: u64) {
 
 /// Foot+90 as Drive re-reads it after a synchronous setter.
 pub(super) fn track_owner_alive(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(|e| e.lifecycle.object_alive())
+    entities.is_object_alive(id)
 }
 
 /// The one completion of a class-setter call Rust deferred (the
@@ -1360,7 +1360,7 @@ impl Simulation {
         clear_queue: bool,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
+        let Some((actor, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
         let teleporter = teleporter_unit(&self.interner, actor, rules);
@@ -1373,7 +1373,7 @@ impl Simulation {
             || walk_unit(actor)
             || teleport_unit(actor)
             || tunnel_unit(actor))
-            || !super::can_accept_destination(actor)
+            || !super::can_accept_destination(status)
         {
             return false;
         }
@@ -1701,7 +1701,7 @@ impl Simulation {
         // at the NavQueue's front and takes the Cell under its Location.
         if requested_clear
             && let Some(requested) = destination
-            && let Some(unit) = self.substrate.entities.get_mut(id)
+            && let Some((unit, status)) = self.substrate.entities.get_mut_with_status(id)
             && unit
                 .locomotor
                 .as_ref()
@@ -1710,8 +1710,11 @@ impl Simulation {
         {
             let note = unit.note_names();
             unit.navigation.push_nav_queue_front(requested, note);
-            let location =
-                super::ground_pose::object_location(unit, self.map.resolved_terrain.as_ref());
+            let location = super::ground_pose::object_location(
+                unit,
+                status.on_bridge(),
+                self.map.resolved_terrain.as_ref(),
+            );
             destination = Some(NavTargetRef::Cell {
                 rx: (location.x / 256) as u16,
                 ry: (location.y / 256) as u16,
@@ -2088,8 +2091,12 @@ impl Simulation {
         let jumpjet_accepted = if skip_move_to {
             None
         } else if jumpjet {
-            let actor = self.substrate.entities.get_mut(id).expect("same Jumpjet");
-            if super::air_movement::fly_coordinate_admitted(actor)
+            let (actor, status) = self
+                .substrate
+                .entities
+                .get_mut_with_status(id)
+                .expect("same Jumpjet");
+            if super::air_movement::fly_coordinate_admitted(actor, *status)
                 && self.map.resolved_terrain.is_some()
             {
                 super::navcom::publish_nav_com(actor, requested);

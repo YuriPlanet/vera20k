@@ -29,6 +29,7 @@ use crate::sim::world::unit_post::TurretRotationLatch;
 
 use super::EntityStore;
 use super::components::EntitySlot;
+use super::hot_status::HotStatus;
 
 #[inline]
 fn assert_live_slot(generations: &[Option<NonZeroU32>], slot: EntitySlot) -> usize {
@@ -80,6 +81,7 @@ impl<'a> ChecksumColumns<'a> {
 #[derive(Clone, Copy)]
 pub struct CombatColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
+    statuses: &'a [HotStatus],
     body_facings: &'a [FacingClass],
     attack_targets: &'a [TarCom],
     stages: &'a [StageClass],
@@ -87,6 +89,11 @@ pub struct CombatColumns<'a> {
 }
 
 impl<'a> CombatColumns<'a> {
+    #[inline]
+    pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
+        self.statuses[assert_live_slot(self.generations, slot)]
+    }
+
     #[inline]
     pub(crate) fn body_facing(self, slot: EntitySlot) -> FacingClass {
         self.body_facings[assert_live_slot(self.generations, slot)]
@@ -112,6 +119,7 @@ impl<'a> CombatColumns<'a> {
 #[derive(Clone, Copy)]
 pub struct MovementColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
+    statuses: &'a [HotStatus],
     body_facings: &'a [FacingClass],
     attack_targets: &'a [TarCom],
     body_frame_counters: &'a [BodyFrameCounter],
@@ -119,6 +127,11 @@ pub struct MovementColumns<'a> {
 }
 
 impl<'a> MovementColumns<'a> {
+    #[inline]
+    pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
+        self.statuses[assert_live_slot(self.generations, slot)]
+    }
+
     #[inline]
     pub(crate) fn body_facing(self, slot: EntitySlot) -> FacingClass {
         self.body_facings[assert_live_slot(self.generations, slot)]
@@ -146,6 +159,7 @@ impl<'a> MovementColumns<'a> {
 #[derive(Clone, Copy)]
 pub struct AiColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
+    statuses: &'a [HotStatus],
     body_facings: &'a [FacingClass],
     attack_targets: &'a [TarCom],
     move_sounds: &'a [MoveSoundState],
@@ -155,6 +169,11 @@ pub struct AiColumns<'a> {
 }
 
 impl<'a> AiColumns<'a> {
+    #[inline]
+    pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
+        self.statuses[assert_live_slot(self.generations, slot)]
+    }
+
     #[inline]
     pub(crate) fn body_facing(self, slot: EntitySlot) -> FacingClass {
         self.body_facings[assert_live_slot(self.generations, slot)]
@@ -189,6 +208,7 @@ impl<'a> AiColumns<'a> {
 /// One entity's narrow presentation-facing hot columns read directly by slot.
 #[derive(Debug, Clone, Copy)]
 pub struct PresentationHot {
+    status: HotStatus,
     body_facing: FacingClass,
     attack_target: TarCom,
     body_frame_counter: BodyFrameCounter,
@@ -204,6 +224,11 @@ pub struct PresentationHot {
 }
 
 impl PresentationHot {
+    #[inline]
+    pub const fn status(self) -> HotStatus {
+        self.status
+    }
+
     #[inline]
     pub const fn body_facing(self) -> FacingClass {
         self.body_facing
@@ -273,6 +298,7 @@ impl PresentationHot {
 pub struct PresentationColumns<'a> {
     ids: &'a [u64],
     entities: &'a [Option<Box<GameEntity>>],
+    statuses: &'a [HotStatus],
     body_facings: &'a [FacingClass],
     attack_targets: &'a [TarCom],
     body_frame_counters: &'a [BodyFrameCounter],
@@ -291,6 +317,7 @@ impl<'a> PresentationColumns<'a> {
     #[inline]
     fn hot_at(self, slot: usize) -> PresentationHot {
         PresentationHot {
+            status: self.statuses[slot],
             body_facing: self.body_facings[slot],
             attack_target: self.attack_targets[slot],
             body_frame_counter: self.body_frame_counters[slot],
@@ -333,12 +360,161 @@ impl EntityStore {
         }
     }
 
+    /// Packed [`HotStatus`] for `stable_id` without touching its cold record.
+    #[inline]
+    pub fn status(&self, stable_id: u64) -> Option<HotStatus> {
+        let slot = self.slot(stable_id)? as usize;
+        Some(self.cols.hot.status(slot))
+    }
+
+    /// Packed [`HotStatus`] at a live [`EntitySlot`] without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn status_at(&self, slot: EntitySlot) -> HotStatus {
+        self.check_attached();
+        debug_assert!(
+            self.slot_matches(slot),
+            "stale EntitySlot {slot:?} read from EntityStore::status_at"
+        );
+        self.cols.hot.status(slot.index())
+    }
+
+    /// Borrow both `stable_id`'s cold `GameEntity` and its packed [`HotStatus`]
+    /// in a single lookup.
+    #[inline]
+    pub fn get_with_status(&self, stable_id: u64) -> Option<(&GameEntity, HotStatus)> {
+        let slot = self.slot(stable_id)? as usize;
+        let entity = self.cols.entities[slot].as_deref()?;
+        Some((entity, self.cols.hot.status(slot)))
+    }
+
+    #[inline]
+    pub fn is_object_alive(&self, stable_id: u64) -> bool {
+        self.status(stable_id)
+            .is_some_and(HotStatus::is_object_alive)
+    }
+
+    #[inline]
+    pub fn in_limbo(&self, stable_id: u64) -> bool {
+        self.status(stable_id).is_some_and(HotStatus::in_limbo)
+    }
+
+    #[inline]
+    pub fn is_active(&self, stable_id: u64) -> bool {
+        self.status(stable_id).is_some_and(HotStatus::is_active)
+    }
+
+    #[inline]
+    pub fn is_warped_out(&self, stable_id: u64) -> bool {
+        self.status(stable_id).is_some_and(HotStatus::is_warped_out)
+    }
+
+    #[inline]
+    pub fn on_bridge(&self, stable_id: u64) -> bool {
+        self.status(stable_id).is_some_and(HotStatus::on_bridge)
+    }
+
+    #[inline]
+    pub fn in_playfield(&self, stable_id: u64) -> bool {
+        self.status(stable_id).is_some_and(HotStatus::in_playfield)
+    }
+
+    #[inline]
+    pub fn is_offline(&self, stable_id: u64) -> bool {
+        self.status(stable_id).is_some_and(HotStatus::is_offline)
+    }
+
+    #[inline]
+    pub fn is_live_on_map(&self, stable_id: u64) -> bool {
+        let Some(slot) = self.slot(stable_id) else {
+            return false;
+        };
+        let idx = slot as usize;
+        let status = self.cols.hot.status(idx);
+        if !status.is_live_on_map(true) {
+            return false;
+        }
+        self.cols.entities[idx]
+            .as_deref()
+            .is_some_and(GameEntity::is_alive)
+    }
+
+    #[inline]
+    pub fn is_ai_alive(&self, stable_id: u64) -> bool {
+        let Some(slot) = self.slot(stable_id) else {
+            return false;
+        };
+        let idx = slot as usize;
+        let status = self.cols.hot.status(idx);
+        if !status.is_active() {
+            return false;
+        }
+        self.cols.entities[idx]
+            .as_deref()
+            .is_some_and(|entity| entity.is_alive() || entity.crash.is_crashing())
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn mission_handler_due(&self, stable_id: u64, now: u32) -> bool {
+        let Some(slot) = self.slot(stable_id) else {
+            return false;
+        };
+        let idx = slot as usize;
+        let status = self.cols.hot.status(idx);
+        if !status.is_active() {
+            return false;
+        }
+        self.cols.entities[idx]
+            .as_deref()
+            .is_some_and(|entity| entity.mission_handler_due_with(status, now))
+    }
+
+    /// Iterate live entities paired with their packed [`HotStatus`] in
+    /// ascending stable-ID slot order with zero ID hashing.
+    #[inline]
+    pub fn iter_with_status(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotStatus)> {
+        self.check_attached();
+        self.cols
+            .ids
+            .iter()
+            .zip(&self.cols.entities)
+            .zip(self.cols.hot.statuses_slice())
+            .filter_map(|((&id, entity), &status)| Some((id, entity.as_deref()?, status)))
+    }
+
+    /// Iterate live entity values paired with their packed [`HotStatus`] in
+    /// ascending stable-ID slot order.
+    #[inline]
+    pub fn values_with_status(&self) -> impl Iterator<Item = (&GameEntity, HotStatus)> {
+        self.iter_with_status().map(|(_, entity, status)| (entity, status))
+    }
+
+    /// Iterate live entities of `category` paired with their packed
+    /// [`HotStatus`] in ascending stable-ID slot order.
+    #[inline]
+    pub fn values_of_category_with_status(
+        &self,
+        category: EntityCategory,
+    ) -> impl Iterator<Item = (&GameEntity, HotStatus)> {
+        self.check_attached();
+        self.cols
+            .categories
+            .iter()
+            .zip(&self.cols.entities)
+            .zip(self.cols.hot.statuses_slice())
+            .filter(move |&((&stored, _), _)| stored == category)
+            .filter_map(|((_, entity), &status)| Some((entity.as_deref()?, status)))
+    }
+
     /// Narrow slot-indexed column view for combat passes.
     #[inline]
     pub fn combat_columns(&self) -> CombatColumns<'_> {
         self.check_attached();
         CombatColumns {
             generations: &self.cols.generations,
+            statuses: self.cols.hot.statuses_slice(),
             body_facings: self.cols.hot.body_facings_slice(),
             attack_targets: self.cols.hot.attack_targets_slice(),
             stages: self.cols.hot.stages_slice(),
@@ -352,6 +528,7 @@ impl EntityStore {
         self.check_attached();
         MovementColumns {
             generations: &self.cols.generations,
+            statuses: self.cols.hot.statuses_slice(),
             body_facings: self.cols.hot.body_facings_slice(),
             attack_targets: self.cols.hot.attack_targets_slice(),
             body_frame_counters: self.cols.hot.body_frame_counters_slice(),
@@ -365,6 +542,7 @@ impl EntityStore {
         self.check_attached();
         AiColumns {
             generations: &self.cols.generations,
+            statuses: self.cols.hot.statuses_slice(),
             body_facings: self.cols.hot.body_facings_slice(),
             attack_targets: self.cols.hot.attack_targets_slice(),
             move_sounds: self.cols.hot.move_sounds_slice(),
@@ -381,6 +559,7 @@ impl EntityStore {
         PresentationColumns {
             ids: &self.cols.ids,
             entities: &self.cols.entities,
+            statuses: self.cols.hot.statuses_slice(),
             body_facings: self.cols.hot.body_facings_slice(),
             attack_targets: self.cols.hot.attack_targets_slice(),
             body_frame_counters: self.cols.hot.body_frame_counters_slice(),

@@ -1129,19 +1129,27 @@ fn admit_attacker_fire<'r>(
 /// warp-out both set, and gates the update on IsAlive (`+0x90`,
 /// `0x007365BB`), so a crashing Unit's wreck still reaches it at Health 0.
 #[inline]
-pub(crate) fn unit_reaches_fire_update_entity(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit && entity.is_ai_alive() && !entity.is_warped_out()
+pub(crate) fn unit_reaches_fire_update_entity(
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
+    entity.category() == EntityCategory::Unit
+        && entity.is_ai_alive_with(status)
+        && !status.is_warped_out()
 }
 
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
     entities
-        .get(id)
-        .is_some_and(unit_reaches_fire_update_entity)
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| unit_reaches_fire_update_entity(entity, status))
 }
 
 #[inline]
-pub(crate) fn unit_fire_visit_admitted_entity(entity: &GameEntity) -> bool {
-    unit_reaches_fire_update_entity(entity)
+pub(crate) fn unit_fire_visit_admitted_entity(
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
+    unit_reaches_fire_update_entity(entity, status)
         && !(entity.passenger_role().is_inside_transport()
             && !entity.passenger_role().in_open_transport())
 }
@@ -1151,8 +1159,8 @@ pub(crate) fn unit_fire_visit_admitted_entity(entity: &GameEntity) -> bool {
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
     entities
-        .get(id)
-        .is_some_and(unit_fire_visit_admitted_entity)
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| unit_fire_visit_admitted_entity(entity, status))
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the
@@ -1914,13 +1922,16 @@ fn reveal_on_fire(
     for &house in viewers {
         let _seat =
             crate::sim::world::seat_map_walk(session, &*houses, resolved_terrain.as_ref(), house);
-        let Some(firer) = entities.get(firer_id) else {
+        let Some((firer, firer_status)) = entities.get_with_status(firer_id) else {
             return;
         };
         // Both fire tails and their admission query dispatch virtual+48:
         // Object5F65A0 / Building447AC0, through the existing coordinate owner.
-        let coord =
-            crate::sim::movement::ground_pose::object_get_coords(firer, resolved_terrain.as_ref());
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            firer,
+            firer_status.on_bridge(),
+            resolved_terrain.as_ref(),
+        );
         let owned = firer.owner() == house;
         let discovered = !uses_local_discovery
             || (session.current_house() == Some(house)
@@ -2269,8 +2280,8 @@ pub(super) fn emit_admitted_fire(
         let in_limbo = world
             .substrate
             .entities
-            .get(id)
-            .map(|target| target.lifecycle.in_limbo())
+            .status(id)
+            .map(crate::sim::entity_store::HotStatus::in_limbo)
             .or_else(|| {
                 world
                     .terrain_objects
@@ -3621,8 +3632,8 @@ pub(super) fn emit_admitted_fire(
     if rules.ares()
         && snap.category == EntityCategory::Infantry
         && weapon.ammo_cost() > 0
-        && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
-        && !entity.lifecycle.in_limbo()
+        && let Some((entity, status)) = world.substrate.entities.get_mut_with_status(snap.stable_id)
+        && !status.in_limbo()
         && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
         && live_type.ammo > 0
         && entity
@@ -3636,9 +3647,9 @@ pub(super) fn emit_admitted_fire(
     }
     // Installed Ares 51DF8C returns 0, so this panic follows its reload.
     if snap.category == EntityCategory::Infantry
-        && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
+        && let Some((entity, status)) = world.substrate.entities.get_mut_with_status(snap.stable_id)
         && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
-        && crate::sim::infantry::apply_empty_magazine_panic(live_type, entity)
+        && crate::sim::infantry::apply_empty_magazine_panic(live_type, entity, *status)
         && matches!(
             entity.mission.effective().known(),
             Some(crate::sim::mission::MissionType::Attack | crate::sim::mission::MissionType::Hunt)
@@ -4587,13 +4598,18 @@ pub(crate) fn tick_combat(
                 .entities
                 .iter_sorted()
                 .filter(|&(id, actor)| {
+                    let status = world
+                        .substrate
+                        .entities
+                        .status(id)
+                        .unwrap_or_default();
                     !fire_suppressed.contains(&id)
                         && matches!(
                             actor.category(),
                             EntityCategory::Unit | EntityCategory::Infantry
                         )
-                        && actor.is_ai_alive()
-                        && !actor.lifecycle.in_limbo()
+                        && actor.is_ai_alive_with(status)
+                        && !status.in_limbo()
                 })
                 .map(|(id, _)| id),
         );

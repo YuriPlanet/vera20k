@@ -135,6 +135,7 @@ impl HudFacts {
     /// `location` is `ground_pose::object_location` on the live map.
     pub(crate) fn capture(
         entity: &crate::sim::game_entity::GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         at: &crate::app::presentation::frame::Capture<'_>,
         location: DriveCoord,
     ) -> Self {
@@ -181,7 +182,7 @@ impl HudFacts {
                     rules.ares()
                         && entity.category() != EntityCategory::Structure
                         && object.has_radial_indicator()
-                        && !entity.deactivated.is_offline()
+                        && !status.is_offline()
                 })
                 .map_or(0, |object| {
                     object.ares_techno_radial_radius(
@@ -256,7 +257,11 @@ impl HudFacts {
             },
         };
         Self {
-            get_coords: crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
+            get_coords: crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ),
             location,
             structure,
             // Boxed so a record without extras, most of them, stays small;
@@ -4259,7 +4264,6 @@ mod tests {
                     5,
                     false,
                 );
-                entity.lifecycle.set_in_limbo_for_test(false);
                 if disguised {
                     let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
                     disguise.acquire(0, None, None);
@@ -4276,6 +4280,11 @@ mod tests {
                         input["discovered"].as_bool().unwrap(),
                     );
                 sim.entities_mut_for_test().insert(entity);
+                sim.entities_mut_for_test()
+                    .status_mut_for_test(1)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
                 sim.resubmit_entity_display_for_test(1);
                 sim.session_mut_for_test()
                     .set_current_house_for_test(Some(player));
@@ -4296,9 +4305,10 @@ mod tests {
                 if expected {
                     // Being hovered cannot resurrect a limbo member, even
                     // while a retained Display registration still exists.
-                    sim.entity_mut_for_test(1)
+                    sim.entities_mut_for_test()
+                        .status_mut_for_test(1)
                         .unwrap()
-                        .lifecycle
+                        .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(true);
                     assert!(!health_bar_drawable(
                         &sim,
@@ -4347,7 +4357,7 @@ mod tests {
             assert!(sim.fog().is_cell_revealed(viewer, 20, 20));
             assert!(!sim.fog().is_cell_visible(viewer, 20, 20));
         }
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let entity = GameEntity::new_at_frame_zero_for_test(
             1,
             20,
             20,
@@ -4361,8 +4371,12 @@ mod tests {
             5,
             false,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
         sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(viewer));
         let frame = frame_of(&sim);

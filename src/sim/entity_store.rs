@@ -37,11 +37,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 mod components;
+mod hot_status;
+mod mut_views;
 mod views;
 
 pub(crate) use components::EntitySlot;
 use components::HotComponents;
 pub use components::HotRow;
+pub use hot_status::HotStatus;
+pub use mut_views::HotMut;
+pub(crate) use mut_views::MovementHotMut;
 pub use views::{
     AiColumns, ChecksumColumns, CombatColumns, MovementColumns, PresentationColumns,
     PresentationHot,
@@ -329,10 +334,11 @@ impl SteadySummary {
     ) -> Self {
         use crate::sim::mission::{MissionId, MissionType};
         let health = entity.health.current();
+        let status = hot.status();
         let has_target = hot.attack_target().target().is_some();
         let has_queued = entity.mission.queued() != MissionId::NONE;
         let is_hurt = health < object.strength;
-        let on_bridge = entity.on_bridge();
+        let on_bridge = status.on_bridge();
         let handler_scans = !has_target
             && matches!(
                 entity.mission.current().known(),
@@ -344,8 +350,8 @@ impl SteadySummary {
             MissionType::Move | MissionType::Guard | MissionType::Harvest
         );
         let has_idle_entry_latch = entity.mission_leaf.foot_idle_entry_latch() != 0;
-        let out_of_playfield_balloon = !entity.in_playfield() && object.balloon_hover;
-        let may_be_high_or_offmap = Self::compute_may_be_high_or_offmap(entity, on_bridge, terrain);
+        let out_of_playfield_balloon = !status.in_playfield() && object.balloon_hover;
+        let may_be_high_or_offmap = Self::compute_may_be_high_or_offmap(entity, status, terrain);
         let mut flags = Self::FLAG_VALID;
         if has_target {
             flags |= Self::FLAG_HAS_TARGET;
@@ -447,12 +453,12 @@ impl SteadySummary {
     #[inline]
     fn compute_may_be_high_or_offmap(
         entity: &GameEntity,
-        on_bridge: bool,
+        status: HotStatus,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) -> bool {
-        if !entity.lifecycle.cell_marked() {
+        if !status.cell_marked() {
             false
-        } else if on_bridge {
+        } else if status.on_bridge() {
             true
         } else if let Some(z) = entity.position.exact_z_leptons() {
             if let Some(t) = terrain {
@@ -500,15 +506,15 @@ impl SteadySummary {
     fn sync_pure_ground_pose(
         &mut self,
         entity: &GameEntity,
+        status: HotStatus,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) {
-        let on_bridge = entity.on_bridge();
-        if on_bridge {
+        if status.on_bridge() {
             self.flags |= Self::FLAG_ON_BRIDGE | Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
             return;
         }
         self.flags &= !Self::FLAG_ON_BRIDGE;
-        if Self::compute_may_be_high_or_offmap(entity, false, terrain) {
+        if Self::compute_may_be_high_or_offmap(entity, status, terrain) {
             self.flags |= Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
         } else {
             self.flags &= !Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
@@ -686,6 +692,12 @@ pub struct LiveSlot<'a> {
 }
 
 impl<'a> LiveSlot<'a> {
+    /// The object's stable ID, from the dense id column.
+    #[inline]
+    pub fn id(&self) -> u64 {
+        self.store.cols.ids[self.slot.index()]
+    }
+
     /// The owning house, from the dense owner column.
     #[inline]
     pub fn owner(&self) -> InternedId {
@@ -696,6 +708,12 @@ impl<'a> LiveSlot<'a> {
     #[inline]
     pub fn category(&self) -> EntityCategory {
         self.store.category_at(self.slot)
+    }
+
+    /// The object's packed hot status flags from the dense `statuses` column.
+    #[inline]
+    pub fn status(&self) -> HotStatus {
+        self.store.status_at(self.slot)
     }
 
     /// The object's record.
@@ -2838,24 +2856,6 @@ impl EntityStore {
         Some(self.cols.hot.body_facing_mut(slot))
     }
 
-    /// Direct-slot `FacingClass` mutator avoiding id-index hashing when `slot`
-    /// still matches its live generation.
-    #[inline]
-    pub(super) fn body_facing_mut_at_slot(
-        &mut self,
-        slot: EntitySlot,
-        stable_id: u64,
-    ) -> Option<&mut FacingClass> {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.note_hand_out_without_expiry(stable_id, idx);
-            self.cols.sleep[idx].wake_quiet_only(self.pass);
-            return Some(self.cols.hot.body_facing_mut(idx));
-        }
-        self.body_facing_mut(stable_id)
-    }
-
     /// Borrow both the entity and its `FacingClass` column disjointly.
     #[inline]
     pub(super) fn get_mut_with_body_facing(
@@ -2896,24 +2896,6 @@ impl EntityStore {
         let entity = self.cols.entities[slot].as_deref_mut()?;
         let (target, scan) = self.cols.hot.attack_target_and_passive_scan_mut(slot);
         Some((entity, target, scan))
-    }
-
-    /// Configure an entity's body ROT directly in the dense column, preserving
-    /// infantry's fixed turn rate.
-    #[inline]
-    pub(crate) fn configure_body_facing_rot(&mut self, stable_id: u64, type_rot: i32) {
-        let Some(slot) = self.slot(stable_id) else {
-            return;
-        };
-        let idx = slot as usize;
-        let rot = if self.cols.categories[idx] == EntityCategory::Infantry {
-            127
-        } else {
-            type_rot
-        };
-        self.note_hand_out_without_expiry(stable_id, idx);
-        self.wake_slot(idx);
-        self.cols.hot.body_facing_mut(idx).set_rot(rot);
     }
 
     #[inline]
@@ -3360,7 +3342,7 @@ impl EntityStore {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         f: impl FnOnce(&mut GameEntity) -> R,
     ) -> Option<R> {
-        self.with_steady_preserving_mut_and_facing_at_slot(
+        self.with_steady_preserving_mut_hot_at_slot(
             slot,
             stable_id,
             preserve_steady,
@@ -3370,15 +3352,16 @@ impl EntityStore {
     }
 
     /// Direct-slot steady-preserving mutation handing out both the entity and
-    /// its dense `body_facing` column disjointly.
+    /// its narrow non-expiry movement hot columns (`status`, `body_facing`)
+    /// disjointly.
     #[inline]
-    pub(crate) fn with_steady_preserving_mut_and_facing_at_slot<R>(
+    pub(crate) fn with_steady_preserving_mut_hot_at_slot<R>(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
         preserve_steady: bool,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-        f: impl FnOnce(&mut GameEntity, &mut FacingClass) -> R,
+        f: impl FnOnce(&mut GameEntity, MovementHotMut<'_>) -> R,
     ) -> Option<R> {
         let idx = if self.slot_matches(slot) {
             debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
@@ -3394,6 +3377,7 @@ impl EntityStore {
         }
         let entity = self.cols.entities[idx].as_deref_mut()?;
         let track_pose = preserve_steady && self.cols.steady_summaries[idx].is_valid();
+        let status_before = self.cols.hot.status(idx);
         let pose_before = track_pose.then(|| {
             (
                 entity.position.rx(),
@@ -3401,32 +3385,57 @@ impl EntityStore {
                 entity.position.sub_x(),
                 entity.position.sub_y(),
                 entity.position.exact_z_leptons(),
-                entity.on_bridge(),
+                status_before.on_bridge(),
             )
         });
         #[cfg(debug_assertions)]
         let was_unread = entity.names_unread();
-        let out = f(entity, self.cols.hot.body_facing_mut(idx));
+        let out = f(entity, self.cols.hot.movement_hot_mut(idx));
         #[cfg(debug_assertions)]
         debug_assert_eq!(
             entity.names_unread(),
             was_unread,
-            "with_steady_preserving_mut_at_slot mutated pointer-expiry names on entity {stable_id}"
+            "with_steady_preserving_mut_hot_at_slot mutated pointer-expiry names on entity {stable_id}"
         );
         if let Some(before) = pose_before {
+            let status_after = self.cols.hot.status(idx);
             let after = (
                 entity.position.rx(),
                 entity.position.ry(),
                 entity.position.sub_x(),
                 entity.position.sub_y(),
                 entity.position.exact_z_leptons(),
-                entity.on_bridge(),
+                status_after.on_bridge(),
             );
             if after != before {
-                self.cols.steady_summaries[idx].sync_pure_ground_pose(entity, terrain);
+                self.cols.steady_summaries[idx].sync_pure_ground_pose(
+                    entity,
+                    status_after,
+                    terrain,
+                );
             }
         }
         Some(out)
+    }
+
+    /// Direct-slot steady-preserving mutation handing out both the entity and
+    /// its dense `body_facing` column disjointly.
+    #[inline]
+    pub(crate) fn with_steady_preserving_mut_and_facing_at_slot<R>(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        preserve_steady: bool,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        f: impl FnOnce(&mut GameEntity, &mut FacingClass) -> R,
+    ) -> Option<R> {
+        self.with_steady_preserving_mut_hot_at_slot(
+            slot,
+            stable_id,
+            preserve_steady,
+            terrain,
+            |entity, mut hot| f(entity, hot.body_facing_mut()),
+        )
     }
 
     /// Direct-slot `MissionCom::write_dispatch_epilogue` for Phase 1 steady due

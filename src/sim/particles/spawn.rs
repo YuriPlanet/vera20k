@@ -216,14 +216,15 @@ pub(crate) fn update_damage_spark_after_ai(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
     if !damage_sparks_admit(entity, object, rules)
-        || Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
+        || Simulation::damage_particle_owner_height(resolved_terrain, entity, status.on_bridge())
+            <= -10
         || entity.seldom.spark_particle_system.system().is_some()
     {
         return;
@@ -250,8 +251,11 @@ pub(crate) fn update_damage_spark_after_ai(
         rules.general.condition_yellow_spark_threshold
     };
     let offset = damage_particle_offset(object);
-    let origin =
-        crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain.as_ref());
+    let origin = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     let coords = IVec3::new(
         origin.x.wrapping_add(offset.x),
         origin.y.wrapping_add(offset.y),
@@ -350,24 +354,36 @@ impl Simulation {
         stable_id: u64,
         rules: &RuleSet,
     ) -> bool {
-        substrate.entities.get(stable_id).is_some_and(|entity| {
-            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-                return false;
-            };
-            entity
-                .health
-                .compare_ratio(object.strength, rules.general.condition_yellow)
-                == crate::util::native_x87::MaskedX87Ordering::Greater
-                || Self::damage_particle_owner_height(resolved_terrain, entity) < -10
-        })
+        substrate
+            .entities
+            .get_with_status(stable_id)
+            .is_some_and(|(entity, status)| {
+                let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                    return false;
+                };
+                entity
+                    .health
+                    .compare_ratio(object.strength, rules.general.condition_yellow)
+                    == crate::util::native_x87::MaskedX87Ordering::Greater
+                    || Self::damage_particle_owner_height(
+                        resolved_terrain,
+                        entity,
+                        status.on_bridge(),
+                    ) < -10
+            })
     }
     /// Shared original Object5F5F40 adapter for the Smoke, destroy-smoke and
     /// Cyborg Spark gates.
     fn damage_particle_owner_height(
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         entity: &crate::sim::game_entity::GameEntity,
+        on_bridge: bool,
     ) -> i32 {
-        crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain.as_ref())
+        crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            on_bridge,
+            resolved_terrain.as_ref(),
+        )
     }
 
     /// Spawn a new particle system and return its stable id.
@@ -1055,9 +1071,14 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     // Original702952..70295F queries height only after the existing-slot,
     // damage-result and nonempty-type-list gates. Strictly greater than-10;
     // a rejected height must consume no selection RNG or constructor ID.
-    if substrate.entities.get(stable_id).is_none_or(|entity| {
-        Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
-    }) {
+    if substrate
+        .entities
+        .get_with_status(stable_id)
+        .is_none_or(|(entity, status)| {
+            Simulation::damage_particle_owner_height(resolved_terrain, entity, status.on_bridge())
+                <= -10
+        })
+    {
         return;
     }
     // VERA-only sim-scale deviation ([`Simulation::spawn_effect_particle_system`]):
@@ -1256,19 +1277,27 @@ pub(crate) fn construct_destroy_smoke(
     building_id: u64,
     rules: &RuleSet,
 ) {
-    let Some((coords, system_types)) = substrate.entities.get(building_id).and_then(|entity| {
-        let object = interner.object_type(entity.type_ref(), rules)?;
-        let smoke = smoke_types_last_first(&object.destroy_particle_systems, rules);
-        if entity
-            .building
-            .destroy_smoke_particle_system
-            .system()
-            .is_some()
-            || smoke.is_empty()
-            || Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
-        {
-            return None;
-        }
+    let Some((coords, system_types)) =
+        substrate
+            .entities
+            .get_with_status(building_id)
+            .and_then(|(entity, status)| {
+                let object = interner.object_type(entity.type_ref(), rules)?;
+                let smoke = smoke_types_last_first(&object.destroy_particle_systems, rules);
+                if entity
+                    .building
+                    .destroy_smoke_particle_system
+                    .system()
+                    .is_some()
+                    || smoke.is_empty()
+                    || Simulation::damage_particle_owner_height(
+                        resolved_terrain,
+                        entity,
+                        status.on_bridge(),
+                    ) <= -10
+                {
+                    return None;
+                }
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let offset = object.destroy_smoke_offset;
         let coords = IVec3::new(
@@ -1638,16 +1667,25 @@ mod tests {
                 .position
                 .set_sub_y_for_test(SimFixed::from_num(y & 255));
             entity.position.set_exact_z_leptons_for_test(Some(z));
-            entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
+            let on_bridge = input["on_bridge"].as_bool().unwrap();
             let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
             cell.level = input["level"].as_u64().unwrap() as u8;
             cell.slope_type = input["slope"].as_u64().unwrap() as u8;
             sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
             assert_eq!(
-                Simulation::damage_particle_owner_height(&sim.map.resolved_terrain, &entity),
+                Simulation::damage_particle_owner_height(
+                    &sim.map.resolved_terrain,
+                    &entity,
+                    on_bridge,
+                ),
                 row["output"]["height"].as_i64().unwrap() as i32
             );
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .set_on_bridge_for_test(on_bridge);
             let before_rng = sim.scenario_rng.logical_state();
             sim.maintain_damage_smoke_after_receive(
                 id,

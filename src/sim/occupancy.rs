@@ -179,11 +179,12 @@ pub(crate) fn air_spatial_query_bucket_order(
 /// [`entity_layer`]: crate::sim::world::entity_layer
 pub(crate) fn cell_list_layer_for_entity(
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<MovementLayer> {
-    (crate::sim::world::entity_layer(entity, terrain, None)
+    (crate::sim::world::entity_layer(entity, status, terrain, None)
         == crate::sim::world::display_layers::DisplayLayer::GROUND)
-        .then_some(if entity.on_bridge() {
+        .then_some(if status.on_bridge() {
             MovementLayer::Bridge
         } else {
             MovementLayer::Ground
@@ -1379,20 +1380,21 @@ impl OccupancyGrid {
     #[cfg(test)]
     pub fn rebuild(entities: &crate::sim::entity_store::EntityStore) -> Self {
         let mut grid = Self::new();
-        let mut ordered: Vec<&GameEntity> = entities.values().collect();
-        ordered.sort_by_key(|entity| entity.stable_id());
-        for entity in ordered {
+        let mut ordered: Vec<(&GameEntity, crate::sim::entity_store::HotStatus)> =
+            entities.values_with_status().collect();
+        ordered.sort_by_key(|(entity, _)| entity.stable_id());
+        for (entity, status) in ordered {
             // Global storage, native-alive, limbo, and cell-list membership are
             // independent facts. Only an object whose Mark transaction succeeded
             // participates in this rebuilt cache.
-            if !entity.lifecycle.cell_marked() {
+            if !status.cell_marked() {
                 continue;
             }
             // Entities inside transports don't occupy cells.
             if entity.passenger_role().is_inside_transport() {
                 continue;
             }
-            let Some(layer) = cell_list_layer_for_entity(entity, None) else {
+            let Some(layer) = cell_list_layer_for_entity(entity, status, None) else {
                 continue;
             };
             let sid = entity.stable_id();

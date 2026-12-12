@@ -366,14 +366,15 @@ fn nearest_unit_repair_station(
         {
             continue;
         }
-        let (Some(unit), Some(building)) =
-            (substrate.entities.get(id), substrate.entities.get(station))
-        else {
+        let (Some((unit, unit_status)), Some((building, building_status))) = (
+            substrate.entities.get_with_status(id),
+            substrate.entities.get_with_status(station),
+        ) else {
             continue;
         };
         let terrain = resolved_terrain;
-        let from = object_location(unit, terrain);
-        let to = object_location(building, terrain);
+        let from = object_location(unit, unit_status.on_bridge(), terrain);
+        let to = object_location(building, building_status.on_bridge(), terrain);
         let distance = distance_3d_leptons([to.x, to.z, to.y], [from.x, from.z, from.y]);
         if distance < best_distance && distance < reach {
             best_distance = distance;

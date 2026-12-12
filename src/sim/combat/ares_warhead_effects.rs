@@ -79,11 +79,11 @@ impl Simulation {
             warhead.cell_spread_f64,
             rules,
         ) {
-            let Some(victim) = self.substrate.entities.get(target) else {
+            let Some((victim, status)) = self.substrate.entities.get_with_status(target) else {
                 continue;
             };
-            if victim.lifecycle.in_limbo()
-                || !victim.lifecycle.object_alive()
+            if status.in_limbo()
+                || !status.is_object_alive()
                 || victim.health.current() == 0
             {
                 continue;
@@ -159,9 +159,9 @@ impl Simulation {
             let Some(category) = self
                 .substrate
                 .entities
-                .get(target)
-                .filter(|victim| victim.lifecycle.object_alive())
-                .map(|victim| victim.category())
+                .get_with_status(target)
+                .filter(|&(_, status)| status.is_object_alive())
+                .map(|(victim, _)| victim.category())
             else {
                 continue;
             };

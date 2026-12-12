@@ -438,7 +438,11 @@ fn retail_soviet_siege_chopper_team_holds_then_attacks_undeployed() {
                 .as_ref()
                 .and_then(|locomotor| locomotor.jumpjet_runtime())
                 .map(|jumpjet| jumpjet.phase()),
-            crate::sim::movement::air_movement::current_fly_height(entity, sim.resolved_terrain()),
+            crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                sim.entities().on_bridge(id),
+                sim.resolved_terrain(),
+            ),
             entity.is_deployed(),
             entity.mission.current().known(),
         )
@@ -571,10 +575,10 @@ fn retail_computer_rhino_runs_at_the_gi_that_shoots_it() {
         }
         match sim
             .entities()
-            .get(gi)
-            .filter(|gi| !gi.death.is_dying() && gi.health.current() > 0)
+            .get_with_status(gi)
+            .filter(|(gi, status)| !status.is_dying() && gi.health.current() > 0)
         {
-            Some(gi) => gi_cell = Some((gi.position.rx(), gi.position.ry())),
+            Some((gi, _)) => gi_cell = Some((gi.position.rx(), gi.position.ry())),
             None => {
                 died = Some(frame);
                 // The per-cell crush plays the victim's `CrushSound=` at

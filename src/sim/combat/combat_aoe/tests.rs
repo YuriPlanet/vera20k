@@ -709,12 +709,16 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
         let mut source = GameEntity::test_default(1, "SOURCE", "SourceHouse", 5, 5);
         source.set_type_ref_for_test(source_type);
         source.set_category_for_test(EntityCategory::Aircraft);
-        source.lifecycle.set_cell_marked_for_test(true);
         source.position.set_sub_x_for_test(SimFixed::from_num(128));
         source.position.set_sub_y_for_test(SimFixed::from_num(128));
         source.position.set_z_for_test(4);
         source.position.set_exact_z_leptons_for_test(Some(4 * 256));
         entities.insert(source);
+        entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         let bucket = crate::sim::occupancy::air_spatial_bucket_index(5, 5, 10, 10);
         entities.set_air_membership(1, Some(bucket), 1);
 
@@ -812,12 +816,15 @@ fn bridge_layer_test_fixture() -> (
 
     let ground = GameEntity::test_default(1, "MTNK", "Soviet", 5, 5);
     let mut bridge = GameEntity::test_default(2, "MTNK", "Soviet", 5, 5);
-    bridge.set_on_bridge(true);
     bridge.position.set_z_for_test(4);
 
     let mut entities = EntityStore::new();
     entities.insert(ground);
     entities.insert(bridge);
+    entities
+        .status_mut_for_test(2)
+        .unwrap()
+        .set_on_bridge_for_test(true);
 
     let mut occupancy = OccupancyGrid::new();
     prepend_ground(&mut occupancy, 5, 5, 1);

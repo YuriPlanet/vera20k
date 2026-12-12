@@ -60,10 +60,11 @@ fn mcv_conversion_uses_the_editions_positional_sound_only_on_success() {
             .process_with_fixed_art_and_sounds(&IniFile::empty(), &sounds)
             .unwrap();
         rules.bind_type_sound_references(&processed, &sounds);
-        let unit = sim.entities().get(id).unwrap();
+        let (unit, unit_status) = sim.entities().get_with_status(id).unwrap();
         let owner = unit.owner();
         let location = crate::sim::movement::ground_pose::object_location(
             unit,
+            unit_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         assert!(sim.deploy_mcv(id, &rules, None, &mut FrameEffects::default()));
@@ -129,8 +130,8 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, command: Option<Command>) -> Tick
 fn yards(sim: &Simulation) -> usize {
     sim.substrate
         .entities
-        .values()
-        .filter(|e| !e.death.is_dying() && sim.interner.resolve(e.type_ref()) == "YARD")
+        .values_with_status()
+        .filter(|(e, status)| !status.is_dying() && sim.interner.resolve(e.type_ref()) == "YARD")
         .count()
 }
 
@@ -216,9 +217,9 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             yard = sim
                 .substrate
                 .entities
-                .values()
-                .find(|e| !e.death.is_dying() && e.category() == EntityCategory::Structure)
-                .map(|e| e.stable_id());
+                .values_with_status()
+                .find(|(e, status)| !status.is_dying() && e.category() == EntityCategory::Structure)
+                .map(|(e, _)| e.stable_id());
             if yard.is_some() {
                 break;
             }
@@ -256,8 +257,9 @@ fn a_deployed_yard_completes_its_buildup_after_the_conversion_frame() {
         let yard = sim
             .substrate
             .entities
-            .values()
-            .find(|e| !e.death.is_dying() && e.category() == EntityCategory::Structure);
+            .values_with_status()
+            .find(|(e, status)| !status.is_dying() && e.category() == EntityCategory::Structure)
+            .map(|(e, _)| e);
         if let Some(yard) = yard {
             converted.get_or_insert(frame);
             if !yard.building_up() {
@@ -353,8 +355,13 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
             continue;
         } // state0 includes the separate path reset/radio handoff
         let (mut sim, _rules, id) = fixture("AMCV", 64, 5, 4);
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.death
+        let (e, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status
+            .death_mut_for_test()
             .set_dying_for_test(row["alive"].as_u64().unwrap() == 0);
         e.seldom
             .mcv_deploy_pending

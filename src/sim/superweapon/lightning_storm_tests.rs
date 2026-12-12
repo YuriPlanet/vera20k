@@ -569,12 +569,15 @@ fn a_strike_damages_a_building() {
         5,
         EntityCategory::Structure,
     );
-    building.lifecycle.set_in_limbo_for_test(false);
-    building.lifecycle.set_cell_marked_for_test(true);
     building.set_owner_for_test(sim.interner.intern("Soviet"));
     building.set_type_ref_for_test(sim.interner.intern("GAPOWR"));
     building.health = Health::new(150);
     sim.substrate.entities.insert(building);
+    let status = sim.substrate.entities.status_mut_for_test(10).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
 
     strike(&mut sim, &rules, (5, 5), None);
 

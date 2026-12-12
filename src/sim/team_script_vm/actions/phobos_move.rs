@@ -233,19 +233,21 @@ impl SimTeamPhobosMove for Simulation {
         let first_owner =
             first_unit.and_then(|id| self.entities().get(id).map(|entity| entity.owner()));
         let aircraft_without_ammo = members.iter().any(|(_, id)| {
-            self.entities().get(*id).is_some_and(|entity| {
-                entity.is_alive()
-                    && !entity.in_limbo()
-                    && entity.category() == crate::map::entities::EntityCategory::Aircraft
-                    && !in_air(entity, self.resolved_terrain())
-                    && self
-                        .interner()
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|object| {
-                            object.airport_bound
-                                && entity.ammo().map_or(0, |ammo| ammo.current()) < object.ammo
-                        })
-            })
+            self.entities()
+                .get_with_status(*id)
+                .is_some_and(|(entity, status)| {
+                    entity.is_alive()
+                        && !status.in_limbo()
+                        && entity.category() == crate::map::entities::EntityCategory::Aircraft
+                        && !in_air(entity, status.on_bridge(), self.resolved_terrain())
+                        && self
+                            .interner()
+                            .object_type(entity.type_ref(), rules)
+                            .is_some_and(|object| {
+                                object.airport_bound
+                                    && entity.ammo().map_or(0, |ammo| ammo.current()) < object.ammo
+                            })
+                })
         });
 
         let leader = team_leader(
@@ -258,8 +260,8 @@ impl SimTeamPhobosMove for Simulation {
         );
         let leader_available = leader.is_some_and(|id| {
             self.entities()
-                .get(id)
-                .is_some_and(|entity| unit_available(entity))
+                .get_with_status(id)
+                .is_some_and(|(entity, status)| unit_available(entity, status))
         });
         if !leader_available || aircraft_without_ammo {
             // `Mission_Move` 63–95: clear the saved pick, a positive close
@@ -382,20 +384,20 @@ impl SimTeamPhobosMove for Simulation {
                     team.phobos_wait_no_target_counter = 0;
                 }
                 for (_, member) in members {
-                    let Some(entity) = self.entities().get(member) else {
+                    let Some((entity, status)) = self.entities().get_with_status(member) else {
                         continue;
                     };
                     let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                         continue;
                     };
-                    if !unit_available(entity) {
+                    if !unit_available(entity, status) {
                         continue;
                     }
                     let underwater_land_target = object.underwater && object.land_targeting == 1;
                     let aircraft_ready = entity.category()
                         == crate::map::entities::EntityCategory::Aircraft
                         && entity.ammo().is_some_and(|ammo| ammo.current() > 0)
-                        && !in_air(entity, self.resolved_terrain());
+                        && !in_air(entity, status.on_bridge(), self.resolved_terrain());
                     if underwater_land_target && !target_water {
                         self.phobos_move_clear_member(member, rules);
                         // `QueueMission(Mission::Area_Guard, true)`, not a
@@ -557,7 +559,11 @@ impl SimTeamPhobosMove for Simulation {
         }
         let mut valid = Vec::new();
         for entity in self.entities().values_sorted() {
-            if !unit_available(entity) {
+            let status = self
+                .entities()
+                .status(entity.stable_id())
+                .unwrap_or_default();
+            if !unit_available(entity, status) {
                 continue;
             }
             let allied =
@@ -744,12 +750,12 @@ impl SimTeamPhobosMove for Simulation {
             .collect();
         let mut force_next = mode == 2;
         for (position, member) in members {
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, status)) = self.entities().get_with_status(member) else {
                 continue;
             };
-            if !unit_available(entity)
+            if !unit_available(entity, status)
                 || entity.temporal.chain_head().is_some()
-                || entity.is_warped_out()
+                || status.is_warped_out()
             {
                 continue;
             }
@@ -833,18 +839,19 @@ impl SimTeamPhobosMove for Simulation {
     }
 }
 
-fn unit_available(entity: &GameEntity) -> bool {
-    entity.is_live_on_map()
-        && !entity.in_limbo()
+fn unit_available(entity: &GameEntity, status: crate::sim::entity_store::HotStatus) -> bool {
+    status.is_live_on_map(entity.is_alive())
+        && !status.in_limbo()
         && entity.health.current() > 0
         && entity.passenger_role().transporter().is_none()
 }
 
 fn in_air(
     entity: &GameEntity,
+    on_bridge: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
-    crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0
+    crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0
 }
 
 fn close_enough(team: &crate::sim::team_script_vm::TeamScriptState) -> f64 {

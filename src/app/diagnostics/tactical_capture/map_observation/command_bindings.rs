@@ -114,10 +114,11 @@ impl MapScheduledCommand {
                     )
                 }
                 Symbol::Actor(selector) => {
-                    let mut matches = sim.entities().iter_sorted().filter(|(_, entity)| {
-                        entity.is_active()
+                    let mut matches = sim.entities().iter_sorted().filter(|&(id, entity)| {
+                        sim.entities()
+                            .status(id)
+                            .is_some_and(|status| status.is_active() && !status.in_limbo())
                             && entity.is_alive()
-                            && !entity.lifecycle.in_limbo()
                             && sim.interner().resolve(entity.type_ref()) == selector.type_id
                             && sim.interner().resolve(entity.owner()) == selector.owner
                             && selector.cell.is_none_or(|cell| {
@@ -291,7 +292,7 @@ mod tests {
     fn add_actor(sim: &mut Simulation, id: u64, cell: [u16; 2]) {
         let owner = sim.intern("Computer1");
         let type_ref = sim.intern("MTNK");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let entity = GameEntity::new_at_frame_zero_for_test(
             id,
             cell[0],
             cell[1],
@@ -305,8 +306,12 @@ mod tests {
             4,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
         sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
     }
 
     #[test]
@@ -420,18 +425,21 @@ mod tests {
             command.resolve(&sim, &rules).unwrap().0,
             Command::Stop { entity_id: 17 }
         );
-        sim.entity_mut_for_test(17)
+        sim.entities_mut_for_test()
+            .status_mut_for_test(17)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
         assert!(command.resolve(&sim, &rules).is_err());
-        sim.entity_mut_for_test(17)
+        sim.entities_mut_for_test()
+            .status_mut_for_test(17)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
-        sim.entity_mut_for_test(17)
+        sim.entities_mut_for_test()
+            .status_mut_for_test(17)
             .unwrap()
-            .death
+            .death_mut_for_test()
             .set_dying_for_test(true);
         assert!(command.resolve(&sim, &rules).is_err());
     }

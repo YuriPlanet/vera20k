@@ -31,8 +31,6 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
     entity.health.set_for_test(200);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     let shield = rules.shield_type("TestShield").expect("fixture type");
     entity.seldom.shield = Some(Box::new(ShieldState::new(
         "TestShield".to_owned(),
@@ -40,6 +38,9 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
         shield.strength(),
     )));
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
     (sim, 1)
 }
 
@@ -139,9 +140,9 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
 
     sim.substrate
         .entities
-        .get_mut(power)
+        .status_mut_for_test(power)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(true);
     sim.session.set_binary_frame_for_test(120);
     tick_world(&mut sim, &rules, vehicle);
@@ -149,9 +150,9 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
 
     sim.substrate
         .entities
-        .get_mut(power)
+        .status_mut_for_test(power)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(false);
     sim.session.set_binary_frame_for_test(150);
     tick_world(&mut sim, &rules, vehicle);
@@ -358,7 +359,8 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
         None,
         &mut FrameEffects::default(),
     );
-    assert!(sim.substrate.entities.get(target).unwrap().ai_frozen());
+    let (target_entity, target_status) = sim.substrate.entities.get_with_status(target).unwrap();
+    assert!(target_entity.ai_frozen(target_status));
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     sim.session.set_binary_frame_for_test(300);
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
@@ -402,7 +404,7 @@ fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
     sim.session.set_binary_frame_for_test(300);
     sim.substrate
         .entities
-        .get_mut(target)
+        .status_mut_for_test(target)
         .unwrap()
         .set_warped_out_for_test(false);
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
@@ -928,9 +930,10 @@ fn add_conversion_target(sim: &mut Simulation, id: u64, type_name: &str) {
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
     entity.health.set_for_test(200);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
 }
 
 /// `AllowTransfer=yes`: the old type survives a type conversion unchanged,

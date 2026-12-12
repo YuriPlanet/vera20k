@@ -528,10 +528,11 @@ pub(crate) use crate::sim::sim_geo::native_power_ratio;
 /// not scale drain; a nonzero upgrade count admits all three type slots.
 pub(crate) fn building_power_drain(
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     rules: &RuleSet,
     interner: &crate::sim::intern::StringInterner,
 ) -> i32 {
-    if entity.is_warped_out() || !entity.building_online() {
+    if status.is_warped_out() || !entity.building_online() {
         return 0;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -813,9 +814,9 @@ fn recalculate_power_for_owner(
         building_order
             .iter()
             .filter_map(|&id| {
-                let entity = entities.get(id)?;
+                let (entity, status) = entities.get_with_status(id)?;
                 if entity.category() != EntityCategory::Structure
-                    || !entity.is_power_plant_enhancer_active()
+                    || !entity.is_power_plant_enhancer_active(status)
                 {
                     return None;
                 }
@@ -832,11 +833,11 @@ fn recalculate_power_for_owner(
     // unmarked(+74), and (campaign-only508CC7) undiscovered(+41B) entries;
     // health, Alive and death do not gate it.
     for &id in building_order {
-        let Some(entity) = entities.get(id) else {
+        let Some((entity, status)) = entities.get_with_status(id) else {
             continue;
         };
-        if entity.lifecycle.in_limbo()
-            || !entity.lifecycle.cell_marked()
+        if status.in_limbo()
+            || !status.cell_marked()
             || (require_discovery && !entity.seldom.discovery.discovered_by_current_house())
         {
             continue;
@@ -856,7 +857,7 @@ fn recalculate_power_for_owner(
         // any addend (`0x0044E88F`), GetPowerOutput after summing a positive
         // total (`0x0044E855`; a non-positive total is 0 anyway), and
         // House508D1E's drained-source test repeats that zero output.
-        if entity.is_warped_out() || !entity.building_online() {
+        if status.is_warped_out() || !entity.building_online() {
             continue;
         }
 
@@ -982,7 +983,7 @@ fn recalculate_power_for_owner(
 
         // Drain branch: always full rated value regardless of health.
         // Parser46108A NEG and House508D16 ADD both consume dwords.
-        drained = drained.wrapping_add(building_power_drain(entity, rules, interner));
+        drained = drained.wrapping_add(building_power_drain(entity, status, rules, interner));
     }
 
     //508D4A stores the assessment byte;508D79 forces output to zero for
@@ -1149,15 +1150,15 @@ fn radar_provider_available(
     // Native House+68 order chooses the first otherwise eligible provider;
     // its EMP/warp result terminates, even when a later provider is healthy.
     for &id in building_order {
-        let Some(entity) = entities.get(id) else {
+        let Some((entity, status)) = entities.get_with_status(id) else {
             continue;
         };
         if entity.owner() != owner
-            || entity.lifecycle.in_limbo()
-            || !entity.lifecycle.cell_marked()
+            || status.in_limbo()
+            || !status.cell_marked()
             // VERA-only: 508E9D..508F06 has no dying test. Invisible: UnInit
             // already puts a dead building in limbo.
-            || entity.death.is_dying()
+            || status.is_dying()
             || !entity.building_online()
             || (require_discovery && !entity.seldom.discovery.discovered_by_current_house())
             || entity.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
@@ -1182,7 +1183,7 @@ fn radar_provider_available(
         // Building+504 EMP starts zero. VERA has no EMP writer yet; its
         // online latch has independent map/trigger and Temporal writers.
         // EMP and the independent HasPower transitions remain open.
-        return !entity.is_warped_out();
+        return !status.is_warped_out();
     }
     false
 }
@@ -1309,14 +1310,15 @@ mod tests {
             entity
                 .drain
                 .set_draining_me_for_test(row["draining"].as_bool().unwrap().then_some(99));
-            entity
-                .lifecycle
-                .set_in_limbo_for_test(row["limbo"].as_bool().unwrap());
-            entity
-                .lifecycle
-                .set_cell_marked_for_test(row["marked"].as_bool().unwrap());
             let mut entities = EntityStore::default();
-            entities.insert(entity);
+            let id = entities.insert(entity);
+            let status = entities.status_mut_for_test(id).unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(row["limbo"].as_bool().unwrap());
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(row["marked"].as_bool().unwrap());
             let mut states =
                 PowerStates::from_map_for_test(BTreeMap::from([(owner, PowerState::default())]));
             tick_power_states(&mut states, &mut entities, &rules, &interner, 0);
@@ -1425,6 +1427,13 @@ mod tests {
         RuleSet::from_ini(&ini).expect("test rules")
     }
 
+    fn insert_on_map_building(store: &mut EntityStore, building: GameEntity) {
+        let id = store.insert(building);
+        let status = store.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    }
+
     fn make_building(id: u64, type_ref: &str, owner: &str, hp: i32) -> GameEntity {
         let mut e = GameEntity::test_default_of_category(
             id,
@@ -1435,8 +1444,6 @@ mod tests {
             EntityCategory::Structure,
         );
         e.health = Health::new(hp);
-        e.lifecycle.set_in_limbo_for_test(false);
-        e.lifecycle.set_cell_marked_for_test(true);
         e
     }
 
@@ -1560,7 +1567,7 @@ Powered=no
         let plant_type = interner.object_type(plant_id, &rules).unwrap();
         assert_eq!((plant_type.power, plant_type.strength), (100, 100));
         let mut entities = EntityStore::new();
-        entities.insert(building_at(1, "GAPOWR", "A", 0, 0, 100));
+        insert_on_map_building(&mut entities, building_at(1, "GAPOWR", "A", 0, 0, 100));
         let mut state = PowerState::default();
 
         assess_house_power(
@@ -1684,20 +1691,20 @@ Powered=no
             building.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(
                 cargo,
             ));
-            store.insert(building);
+            insert_on_map_building(&mut store, building);
             // Supply existing aggregate output with a signed-HP Power=1 source.
-            store.insert(make_building(2, "PRIOR", "Owner", value("prior_output")));
+            insert_on_map_building(&mut store, make_building(2, "PRIOR", "Owner", value("prior_output")));
             match value("prior_drain") {
                 0 => {}
                 i32::MAX => {
-                    store.insert(make_building(3, "DRAINMAX", "Owner", 1));
+                    insert_on_map_building(&mut store, make_building(3, "DRAINMAX", "Owner", 1));
                 }
                 i32::MIN => {
-                    store.insert(make_building(3, "DRAINMIN", "Owner", 1));
+                    insert_on_map_building(&mut store, make_building(3, "DRAINMIN", "Owner", 1));
                 }
                 -1 => {
-                    store.insert(make_building(3, "DRAINMAX", "Owner", 1));
-                    store.insert(make_building(4, "DRAINMIN", "Owner", 1));
+                    insert_on_map_building(&mut store, make_building(3, "DRAINMAX", "Owner", 1));
+                    insert_on_map_building(&mut store, make_building(4, "DRAINMIN", "Owner", 1));
                 }
                 other => panic!("unrepresented fixture prior drain {other}"),
             }
@@ -1762,7 +1769,7 @@ Powered=no
                 ],
             );
             let mut entities = EntityStore::new();
-            entities.insert(host);
+            insert_on_map_building(&mut entities, host);
             let mut state = PowerState::default();
             recalculate_power_for_owner(
                 &mut state,
@@ -1796,17 +1803,18 @@ Powered=no
         for row in corpus["admission_rows"].as_array().unwrap() {
             let input = &row["input"];
             let mut store = EntityStore::new();
-            let mut plant = make_building(1, "GAPOWR", "Allies", 600);
-            plant
-                .lifecycle
-                .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
-            plant
-                .lifecycle
-                .set_object_alive_for_test(input["alive"].as_bool().unwrap());
-            plant
-                .lifecycle
-                .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
+            let plant = make_building(1, "GAPOWR", "Allies", 600);
             store.insert(plant);
+            let status = store.status_mut_for_test(1).unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(input["alive"].as_bool().unwrap());
+            status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
             let mut state = PowerState::default();
             recalculate_power_for_owner(
                 &mut state,
@@ -1843,14 +1851,15 @@ Powered=no
             let input = &row["input"];
             match input["member"].as_str().unwrap() {
                 "unmarked" | "limbo" => {
-                    let mut plant = make_building(1, "GAPOWR", "Allies", 600);
-                    plant
-                        .lifecycle
-                        .set_in_limbo_for_test(input["member"] == "limbo");
-                    plant
-                        .lifecycle
-                        .set_cell_marked_for_test(input["member"] == "limbo");
+                    let plant = make_building(1, "GAPOWR", "Allies", 600);
                     store.insert(plant);
+                    let status = store.status_mut_for_test(1).unwrap();
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_in_limbo_for_test(input["member"] == "limbo");
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_cell_marked_for_test(input["member"] == "limbo");
                 }
                 "empty" | "null" => {}
                 other => panic!("unexpected native member fixture {other}"),
@@ -1885,8 +1894,6 @@ Powered=no
             EntityCategory::Structure,
         );
         e.health = Health::new(hp);
-        e.lifecycle.set_in_limbo_for_test(false);
-        e.lifecycle.set_cell_marked_for_test(true);
         e.set_building_online_for_test(true);
         e
     }
@@ -1896,7 +1903,7 @@ Powered=no
         let owner = buildings[0].owner();
         let mut store = EntityStore::new();
         for building in buildings {
-            store.insert(building);
+            insert_on_map_building(&mut store, building);
         }
         let mut states = PowerStates::default();
         tick_power_states(&mut states, &mut store, rules, &interner, 0);

@@ -223,13 +223,7 @@ mod tests {
             assert_eq!(actual.building_art.wall_tower_variant(), variant);
             assert_eq!(actual.building_upgrades().types()[0].is_some(), count == 1);
             assert!(actual.building_art.anim_slots()[9].is_none());
-            assert!(
-                !sim.substrate
-                    .entities
-                    .get(upgrade)
-                    .unwrap()
-                    .is_object_alive()
-            );
+            assert!(!sim.substrate.entities.is_object_alive(upgrade));
         }
     }
 
@@ -285,9 +279,8 @@ mod tests {
                     row["name"]
                 );
             }
-            let temporary = sim.substrate.entities.get(upgrade).unwrap();
             assert_eq!(
-                !temporary.lifecycle.object_alive(),
+                !sim.substrate.entities.is_object_alive(upgrade),
                 row["admitted"] == true,
                 "{}",
                 row["name"]

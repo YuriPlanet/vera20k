@@ -361,11 +361,11 @@ pub(crate) fn service(
     let selected_units = current_owner.map_or(0, |owner| {
         rt.simulation
             .entities()
-            .values()
-            .filter(|e| {
+            .values_with_status()
+            .filter(|(e, status)| {
                 e.owner() == owner
-                    && e.lifecycle.object_alive()
-                    && !e.death.is_dying()
+                    && status.is_object_alive()
+                    && !status.is_dying()
                     && e.category() != EntityCategory::Structure
                     && e.seldom.selection.is_selected()
             })
@@ -2240,8 +2240,13 @@ SuperWeapon=ChronoSphereSpecial
                 1,
                 false,
             );
-            bld.lifecycle.set_in_limbo_for_test(false);
             rt.simulation.entities_mut_for_test().insert(bld);
+            rt.simulation
+                .entities_mut_for_test()
+                .status_mut_for_test(1)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
             rt.simulation.append_house_base_building_for_test(1);
             let sphere_id = rt.simulation.intern("ChronoSphereSpecial");
             let _ = rt

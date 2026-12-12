@@ -155,8 +155,8 @@ fn sov01_transport_crosses_water_below_golden_gate() {
         scenario
             .sim()
             .entities()
-            .get(collapsed)
-            .is_none_or(|b| b.lifecycle.in_limbo()),
+            .status(collapsed)
+            .is_none_or(|status| status.in_limbo()),
         "the initial zero-HP segment must release its foundation on its first AI visit"
     );
     let rows = record_until(&mut scenario, id, goal);

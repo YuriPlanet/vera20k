@@ -518,13 +518,13 @@ pub(super) fn apply_veteran_crate(
         return;
     }
     for id in ground_members_in_radius(&*substrate, center, radius) {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             continue;
         };
         // `Object+0x74`: ObjectClass::Mark sets it on PUT and clears it on
         // REMOVE (`0x005F58F7`, `jumpjet_cruise` `0x0054D0FF..0x0054D12C`),
         // which is the cell-membership byte `lifecycle.cell_marked` owns.
-        if !entity.lifecycle.cell_marked() {
+        if !status.cell_marked() {
             continue;
         }
         if !interner

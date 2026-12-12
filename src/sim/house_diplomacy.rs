@@ -1257,10 +1257,10 @@ fn make_ally_with(
         // Assign_Target(NULL) (vt+0x3C8), left as a note for the world
         // caller, so Logic stands still during the walk.
         for id in substrate.logic.iter() {
-            let Some(entity) = substrate.entities.get(id) else {
+            let Some((entity, status)) = substrate.entities.get_with_status(id) else {
                 continue;
             };
-            if entity.owner() != owner || !entity.is_ai_alive() || entity.lifecycle.in_limbo() {
+            if entity.owner() != owner || !entity.is_ai_alive_with(status) || status.in_limbo() {
                 continue;
             }
             let Some(TargetKind::Entity(target)) = substrate.entities.attack_target_of(id) else {
@@ -1330,10 +1330,10 @@ fn make_ally_with(
 /// Techno target, whoever owns it.
 fn may_drop_targets(logic: &LogicVector, entities: &EntityStore, owner: InternedId) -> bool {
     logic.iter().any(|id| {
-        entities.get(id).is_some_and(|entity| {
+        entities.get_with_status(id).is_some_and(|(entity, status)| {
             entity.owner() == owner
-                && entity.is_ai_alive()
-                && !entity.lifecycle.in_limbo()
+                && entity.is_ai_alive_with(status)
+                && !status.in_limbo()
                 && matches!(entities.attack_target_of(id), Some(TargetKind::Entity(_)))
         })
     })

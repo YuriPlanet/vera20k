@@ -116,9 +116,6 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     let mut entity = GameEntity::test_default(1, "TURN", "Americans", 8, 8);
     entity.set_type_ref_for_test(sim.intern("TURN"));
     entity.set_owner_for_test(sim.intern("Americans"));
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
     match kind {
         LocomotorKind::Drive => assert!(
@@ -138,6 +135,12 @@ fn fixture(kind: LocomotorKind) -> Simulation {
         _ => unreachable!(),
     }
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     sim
@@ -528,10 +531,13 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     let mut blocker = GameEntity::test_default(99, "TURN", "Americans", 9, 8);
                     blocker.set_type_ref_for_test(sim.intern("TURN"));
                     blocker.set_owner_for_test(sim.intern("Americans"));
-                    blocker.lifecycle.set_object_alive_for_test(true);
-                    blocker.lifecycle.set_in_limbo_for_test(false);
-                    blocker.lifecycle.set_cell_marked_for_test(true);
                     sim.substrate.entities.insert(blocker);
+                    let status = sim.substrate.entities.status_mut_for_test(99).unwrap();
+                    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+                    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_cell_marked_for_test(true);
                     sim.substrate.occupancy =
                         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
                 }

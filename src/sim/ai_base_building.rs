@@ -1893,10 +1893,11 @@ fn open_site(
     }
     // A distant expansion or an allied construction area may be the first
     // part of this house's build area to reach a usable shore.
-    substrate.entities.iter_sorted().find_map(|(_, provider)| {
+    substrate.entities.iter_sorted().find_map(|(id, provider)| {
+        let status = substrate.entities.status(id)?;
         if provider.category() != EntityCategory::Structure
-            || provider.lifecycle.in_limbo()
-            || provider.death.is_dying()
+            || status.in_limbo()
+            || status.is_dying()
         {
             return None;
         }
@@ -2284,14 +2285,14 @@ pub(crate) fn con_yard_count(
     owner: InternedId,
 ) -> usize {
     entities
-        .iter_sorted()
-        .filter(|(_, entity)| {
+        .values_with_status()
+        .filter(|(entity, status)| {
             entity.owner() == owner
                 && entity.category() == EntityCategory::Structure
-                && entity.lifecycle.object_alive()
-                && !entity.in_limbo()
+                && status.is_object_alive()
+                && !status.in_limbo()
         })
-        .filter(|(_, entity)| {
+        .filter(|(entity, _)| {
             interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|ty| ty.construction_yard)

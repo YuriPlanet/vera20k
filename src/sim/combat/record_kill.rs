@@ -814,12 +814,7 @@ impl crate::sim::world::Simulation {
     ) {
         if source.is_present() {
             for kind in [6, 4] {
-                if self
-                    .substrate
-                    .entities
-                    .get(victim)
-                    .is_some_and(|victim| victim.lifecycle.object_alive())
-                {
+                if self.substrate.entities.is_object_alive(victim) {
                     self.dispatch_object_tag_event(
                         victim,
                         kind,
@@ -835,11 +830,7 @@ impl crate::sim::world::Simulation {
         // test below, so for every class, while the object is alive.
         if context.rules().ares()
             && let KillSource::House(Some(house)) = source
-            && self
-                .substrate
-                .entities
-                .get(victim)
-                .is_some_and(|victim| victim.lifecycle.object_alive())
+            && self.substrate.entities.is_object_alive(victim)
         {
             self.dispatch_object_ares_event(
                 victim,
@@ -852,10 +843,10 @@ impl crate::sim::world::Simulation {
         //after its earlier6/4 callbacks have already returned. Original
         //Unit vt7F5C70+2C ->746E20 returns1; Aircraft vt7E22A4+2C
         //->41C180 returns2 (the shared multiplayer_checksum RTTI mapping).
-        let Some(entity) = self.substrate.entities.get(victim) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(victim) else {
             return;
         };
-        if !entity.lifecycle.object_alive() || entity.category() == EntityCategory::Unit {
+        if !status.is_object_alive() || entity.category() == EntityCategory::Unit {
             return;
         }
         // Ares 3.0 TechnoClass_RegisterDestruction_Trigger (10050650, hook
@@ -876,12 +867,7 @@ impl crate::sim::world::Simulation {
             if kind == 7 && !source.is_present() {
                 continue;
             }
-            if self
-                .substrate
-                .entities
-                .get(victim)
-                .is_some_and(|victim| victim.lifecycle.object_alive())
-            {
+            if self.substrate.entities.is_object_alive(victim) {
                 self.dispatch_object_tag_event(
                     victim,
                     kind,

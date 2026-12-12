@@ -290,7 +290,8 @@ fn wander_cell_admits(
     direction: i32,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(terrain), Some(entity)) = (resolved_terrain, entities.get(id)) else {
+    let (Some(terrain), Some((entity, status))) = (resolved_terrain, entities.get_with_status(id))
+    else {
         return false;
     };
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -301,7 +302,7 @@ fn wander_cell_admits(
         height: crate::sim::movement::ground_pose::query_object_cell_height(
             &cells,
             coord,
-            entity.on_bridge(),
+            status.on_bridge(),
         ),
         previous_cell: Some(cells.lookup(narrow(cell))),
     };
@@ -378,10 +379,17 @@ pub(crate) fn ares_visceroid_merge(
     };
     let terrain = resolved_terrain;
     let cell = |id: u64| {
-        substrate.entities.get(id).map(|entity| {
-            let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-            (coord.x >> 8, coord.y >> 8)
-        })
+        substrate
+            .entities
+            .get_with_status(id)
+            .map(|(entity, status)| {
+                let coord = crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    terrain,
+                );
+                (coord.x >> 8, coord.y >> 8)
+            })
     };
     if cell(id) != cell(other) {
         return false;

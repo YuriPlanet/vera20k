@@ -578,7 +578,7 @@ fn base_action(
     forced: bool,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> AttackAction {
-    let Some(actor) = sim.entities().get(actor_id) else {
+    let Some((actor, actor_status)) = sim.entities().get_with_status(actor_id) else {
         return AttackAction::None;
     };
     // gamemd.exe TechnoClass::What_Action_OnCell @0x00700600 (700609)
@@ -615,13 +615,16 @@ fn base_action(
     // own loaner. The warp arm (`0x006FFF03..0x006FFF8A`) asks the same
     // without the target's own warp test (`0x007005CD`).
     let selects = |target_id: u64, warp_test: bool| {
-        sim.entities().get(target_id).is_some_and(|object| {
-            !(armed && human && object.owner() != actor.owner())
-                && !(actor.is_mission_only() && actor.seldom.discovery.owned_by_current_house())
-                && sim.object_is_selectable(target_id, rules)
-                && !object.seldom.selection.is_selected()
-                && !(warp_test && object.is_warped_out())
-        })
+        sim.entities()
+            .get_with_status(target_id)
+            .is_some_and(|(object, object_status)| {
+                !(armed && human && object.owner() != actor.owner())
+                    && !(actor.is_mission_only()
+                        && actor.seldom.discovery.owned_by_current_house())
+                    && sim.object_is_selectable(target_id, rules)
+                    && !object.seldom.selection.is_selected()
+                    && !(warp_test && object_status.is_warped_out())
+            })
     };
     // An object being warped out (vt+0x1D4) answers before the attack rung:
     // 0 on a Cell (`0x00700731`; warping in too, `0x00700743`), and over an
@@ -635,9 +638,10 @@ fn base_action(
     // legionnaire fell through to the attack rung, whose pure weapon-range
     // alternative showed a force-attack cursor over friendlies.
     let warping = if rules.npatch_fixes() {
-        actor.is_warped_out() || actor.is_warping_in()
+        actor_status.is_warped_out() || actor.is_warping_in()
     } else {
-        actor.is_warped_out() || (actor.is_warping_in() && matches!(target, TargetKind::Cell(..)))
+        actor_status.is_warped_out()
+            || (actor.is_warping_in() && matches!(target, TargetKind::Cell(..)))
     };
     let mut action = if warping {
         match *target {
@@ -860,12 +864,13 @@ fn airborne_object(
     let TargetKind::Entity(id) = *target else {
         return false;
     };
-    let Some(unit) = sim.entities().get(id) else {
+    let Some((unit, status)) = sim.entities().get_with_status(id) else {
         return false;
     };
     sim.resolved_terrain().is_some_and(|terrain| {
         crate::sim::movement::air_movement::is_high_flying_in_query(
             unit,
+            status,
             &crate::map::resolved_terrain::NativeCellQuery::isolated(terrain),
             Some((rules, sim.interner())),
         )

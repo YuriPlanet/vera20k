@@ -212,14 +212,18 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
             signed(&input["site"]["remaining"]),
         );
     }
-    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
+    let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
     actor.health.set_for_test(100);
-    actor.lifecycle.set_in_limbo_for_test(false);
-    actor.lifecycle.set_object_alive_for_test(true);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     // The companion supplies a post-constructor Location at Cell10,10;
     // transport the complete saved XYZ through the existing coordinate owner.
     actor.position.put_location(coordinate(&before["position"]));
-    actor.set_on_bridge(input["bridge"] != 0);
+    hot.status_mut().set_on_bridge_for_test(input["bridge"] != 0);
     actor.set_falling_down_for_test(input["falling"].as_i64().unwrap_or(0) != 0);
     actor
         .infantry
@@ -234,7 +238,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         .mission_leaf
         .set_infantry_pending_deploy(signed(&before["pending"]) as u8);
     actor.set_infantry_deploy_crush_immunity(signed(&before["crush"]) as u8);
-    *stage = StageClass::from_native_fixture(
+    *hot.stage_mut() = StageClass::from_native_fixture(
         signed(&before["frame"]),
         signed(&before["changed"]) as u8,
         CdTimer::from_raw(signed(&before["stage"][0]), signed(&before["stage"][1])),
@@ -273,6 +277,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     actor
         .foot_speed
         .set_speed_fraction_native_bits(input["speed_fraction"].as_f64().unwrap().to_bits());
+    let actor_status = hot.status();
     if input["target"] == true && input["target_kind"] == "entity" {
         let mut supplied_target = actor.clone();
         supplied_target.set_stable_id_for_test(2);
@@ -281,6 +286,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         supplied_target.position.put_location(target_coord);
         supplied_target.mission_leaf = MissionLeafState::infantry_raw_for_test(0, 0);
         sim.substrate.entities.insert(supplied_target);
+        *sim.substrate.entities.status_mut_for_test(2).unwrap() = actor_status;
     }
     sim.substrate
         .entities
@@ -311,6 +317,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert_actor(
         sim.substrate.entities.get(id).unwrap(),
+        sim.substrate.entities.on_bridge(id),
         sim.substrate.entities.attack_target(id).unwrap(),
         sim.substrate.entities.rearm_timer(id).unwrap(),
         sim.substrate.entities.passive_scan(id).unwrap(),
@@ -329,6 +336,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
 
 fn assert_actor(
     actor: &GameEntity,
+    on_bridge: bool,
     attack_target: crate::sim::combat::TarCom,
     rearm_timer: crate::sim::combat::rof::RearmTimer,
     passive_scan: crate::sim::world::PassiveScan,
@@ -359,7 +367,7 @@ fn assert_actor(
         "mission": actor.mission.current().raw(), "suspended": actor.mission.suspended().raw(),
         "queued": actor.mission.queued().raw(), "handler_state": actor.mission.handler_state(),
         "mission_start": actor.mission.mission_start_frame(),
-        "on_bridge": u8::from(actor.on_bridge()),
+        "on_bridge": u8::from(on_bridge),
         "position": [i32::from(actor.position.rx())*256+actor.position.sub_x().to_num::<i32>(), i32::from(actor.position.ry())*256+actor.position.sub_y().to_num::<i32>(), actor.position.exact_z_leptons().unwrap()],
         "moving": u8::from(loco.walk_is_moving().unwrap()), "motion": u8::from(loco.walk_animation_moving().unwrap()),
     });
@@ -434,6 +442,7 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
         dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default()).unwrap();
         assert_actor(
             sim.substrate.entities.get(id).unwrap(),
+            sim.substrate.entities.on_bridge(id),
             sim.substrate.entities.attack_target(id).unwrap(),
             sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
@@ -540,6 +549,7 @@ fn native_deployed_guard_predicate_matches_all47_signed_controls() {
         );
         assert_actor(
             actor,
+            sim.substrate.entities.on_bridge(id),
             sim.substrate.entities.attack_target(id).unwrap(),
             sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
@@ -604,6 +614,9 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
         assert_actor(
             &shim_actor,
+            shim.get("on_bridge")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| sim.substrate.entities.on_bridge(id)),
             shim_target,
             shim_rearm,
             shim_scan,
@@ -631,6 +644,7 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         }
         assert_actor(
             actor,
+            sim.substrate.entities.on_bridge(id),
             sim.substrate.entities.attack_target(id).unwrap(),
             sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
@@ -683,6 +697,10 @@ fn native_deployed_guard_accepted_prefix_matches_actual_fireat_entry() {
         let entry_stage: StageClass = serde_json::from_value(entry["stage"].clone()).unwrap();
         assert_actor(
             &actor,
+            entry
+                .get("on_bridge")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| sim.substrate.entities.on_bridge(id)),
             entry_target,
             entry_rearm,
             entry_scan,
@@ -729,6 +747,9 @@ fn native_deployed_guard_callback_tail_matches_projected_class_effects() {
         let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
         assert_actor(
             &actor,
+            shim.get("on_bridge")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| sim.substrate.entities.on_bridge(id)),
             shim_target,
             shim_rearm,
             shim_scan,

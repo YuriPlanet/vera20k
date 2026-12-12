@@ -681,8 +681,10 @@ pub(crate) fn airstrike_pointer_expired(
         }))
         && substrate
             .entities
-            .get(expired)
-            .map_or(true, |e| !e.is_object_alive() || e.health.current() < 1);
+            .get_with_status(expired)
+            .map_or(true, |(e, status)| {
+                !status.is_object_alive() || e.health.current() < 1
+            });
     // A target pointer becoming invalid calls the strike off and plays the
     // abort voice (`AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound`,
     // hook `0x41D5AE`) just as the owner's own expiry does. Copy the few
@@ -783,8 +785,8 @@ pub(crate) fn airstrike_detach_preserves_target(
         .is_some_and(|m| m.target == Some(target))
         && substrate
             .entities
-            .get(target)
-            .is_some_and(|e| e.is_object_alive() && e.health.current() > 0)
+            .get_with_status(target)
+            .is_some_and(|(e, status)| status.is_object_alive() && e.health.current() > 0)
 }
 
 impl Simulation {
@@ -846,7 +848,7 @@ pub fn airstrike_designation_coordinates(
     if !source.seldom.airstrike.links_to(owner) {
         return None;
     }
-    let target = entities.get(source.seldom.airstrike.manager.as_ref()?.target?)?;
+    let (target, target_status) = entities.get_with_status(source.seldom.airstrike.manager.as_ref()?.target?)?;
     if !rules.phobos() && target.category() != EntityCategory::Structure {
         return None;
     }
@@ -872,7 +874,7 @@ pub fn airstrike_designation_coordinates(
                 y: from.y,
                 z: from.z,
             },
-            object_get_coords(target, terrain),
+            object_get_coords(target, target_status.on_bridge(), terrain),
         ])
     })
 }

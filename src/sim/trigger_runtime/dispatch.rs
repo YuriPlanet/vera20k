@@ -443,7 +443,7 @@ pub(crate) fn dispatch_airborne_cell_tag_event(
         return;
     }
     let (tag, cell) = {
-        let Some(entity) = entities.get(actor) else {
+        let Some((entity, status)) = entities.get_with_status(actor) else {
             return;
         };
         if !entity.category().is_foot() {
@@ -455,6 +455,7 @@ pub(crate) fn dispatch_airborne_cell_tag_event(
         let cells = NativeCellQuery::canonical(terrain);
         if !crate::sim::movement::air_movement::is_high_flying_in_query(
             entity,
+            status,
             &cells,
             Some((context.rules(), interner)),
         ) {
@@ -561,7 +562,7 @@ impl Simulation {
         actor: u64,
         mut context: crate::sim::world::UninitContext<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(actor) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(actor) else {
             return;
         };
         let cell = crate::sim::movement::coord_cell(
@@ -571,7 +572,7 @@ impl Simulation {
             return;
         };
         let mut identity = NativeCellQuery::canonical(terrain).lookup(cell);
-        let direct_tag = (terrain.native_cell_flags(identity) & 0x500 == 0 || entity.on_bridge())
+        let direct_tag = (terrain.native_cell_flags(identity) & 0x500 == 0 || status.on_bridge())
             .then(|| self.trigger_runtime.cell_tags.get(&identity).copied())
             .flatten();
         let mut effects = Vec::new();
@@ -732,7 +733,7 @@ impl Simulation {
                         )
                         .ok()?,
                     );
-                    let entity = self.substrate.entities.get(actor)?;
+                    let (entity, status) = self.substrate.entities.get_with_status(actor)?;
                     let current =
                         crate::sim::movement::ground_pose::position_world_coord(&entity.position);
                     let in_tube = entity.active_tube().is_some();
@@ -753,7 +754,7 @@ impl Simulation {
                             &cells,
                             head,
                             current,
-                            entity.on_bridge(),
+                            status.on_bridge(),
                             in_tube,
                         )
                         .ok()?;

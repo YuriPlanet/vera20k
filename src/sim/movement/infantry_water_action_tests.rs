@@ -197,11 +197,15 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("water action constructor");
-    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    assert_eq!(actor.mission_leaf.as_infantry().unwrap().water_state(), 2);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
     // Synthetic rows supply +74=false; physical rows retain the constructor
     // in limbo. Neither premise claims wet/deck Unlimbo or occupation.
-    actor.lifecycle.set_cell_marked_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
+    status.set_on_bridge_for_test(input["bridge"].as_bool().unwrap_or(false));
+    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
+    assert_eq!(actor.mission_leaf.as_infantry().unwrap().water_state(), 2);
     // These action controls supply Location after construction. Constructor
     // arguments do not place the fresh Object at this native cell/pose.
     actor.position.put_location(DriveCoord {
@@ -209,7 +213,6 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
         y: xyz[1],
         z: xyz[2],
     });
-    actor.set_on_bridge(input["bridge"].as_bool().unwrap_or(false));
     actor.health.set_for_test(
         row["before"]["health"]
             .as_i64()
@@ -477,12 +480,7 @@ fn native_physical_ghost_tanya_wet_death_uses_raw_doing_and_stage() {
             &rules,
             &mut crate::sim::world::FrameEffects::default()
         ));
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .is_none_or(|actor| !actor.lifecycle.object_alive())
-        );
+        assert!(!sim.substrate.entities.is_object_alive(id));
         count += 1;
     }
     assert_eq!(count, 4);

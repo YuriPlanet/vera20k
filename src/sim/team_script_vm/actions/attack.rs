@@ -579,17 +579,24 @@ impl SimTeamAttack for Simulation {
                 let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
                     break 'walk;
                 };
-                let Some(mut entity) = self.entities().get(member) else {
+                let Some((mut entity, mut status)) = self.entities().get_with_status(member) else {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
-                if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
+                if member_awaits_join_up(
+                    entity,
+                    status,
+                    initiated,
+                    self.object_placement_scope_active(),
+                ) {
                     self.team_member_join_up(team_id, position, member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    let Some(joining) = self.entities().get(member) else {
+                    let Some((joining, joining_status)) = self.entities().get_with_status(member)
+                    else {
                         continue;
                     };
                     entity = joining;
+                    status = joining_status;
                     initiated = team_member_initiated(
                         self.team_script_vm().vm(),
                         team_id,
@@ -597,8 +604,13 @@ impl SimTeamAttack for Simulation {
                         member,
                     );
                 }
-                if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
-                    busy |= droppod && entity.lifecycle.in_limbo();
+                if !member_is_live_joined(
+                    entity,
+                    status,
+                    initiated,
+                    self.object_placement_scope_active(),
+                ) {
+                    busy |= droppod && status.in_limbo();
                     continue;
                 }
                 let infiltrates = action == 15

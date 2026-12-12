@@ -40,9 +40,13 @@ fn entities(target_type: &str) -> EntityStore {
         .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
     // On the map: GetFireError refuses a target in limbo (T12, `0x006FC1BE`).
-    let mut target = GameEntity::test_default(2, target_type, "Americans", 11, 10);
-    target.lifecycle.set_in_limbo_for_test(false);
+    let target = GameEntity::test_default(2, target_type, "Americans", 11, 10);
     store.insert(target);
+    store
+        .status_mut_for_test(2)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     store
 }
 

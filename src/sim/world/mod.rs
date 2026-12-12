@@ -2006,6 +2006,7 @@ const WAKE_DRAW_FLAGS: u32 = 0x600;
 pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
     body_facing: crate::sim::movement::FacingClass,
+    on_bridge: bool,
     object: &'a crate::rules::object_type::ObjectType,
     rules: &'a RuleSet,
     rules_context: crate::sim::movement::SpeedRules<'_>,
@@ -2056,7 +2057,7 @@ pub(crate) fn wake_anchor_for<'a>(
     if !moving {
         return None;
     }
-    if entity.on_bridge() {
+    if on_bridge {
         return None;
     }
     let cell = terrain?.cell(entity.position.rx(), entity.position.ry())?;
@@ -2064,7 +2065,7 @@ pub(crate) fn wake_anchor_for<'a>(
         return None;
     }
     Some((
-        crate::sim::movement::ground_pose::object_location(entity, terrain).into(),
+        crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain).into(),
         object.wake_name(rules),
     ))
 }

@@ -177,6 +177,7 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
             &mut sim.scenario_rng,
         );
         assert_eq!(accepted, !blocked);
+        let alive = sim.substrate.entities.is_object_alive(id);
         let (actor, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
         assert_eq!(*body_facing, body);
         if accepted {
@@ -185,7 +186,12 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
                 next.x - head.x,
                 next.y - head.y,
             );
-            assert!(walk_head::finish_fresh_head(actor, body_facing, 101));
+            assert!(walk_head::finish_fresh_head(
+                actor,
+                alive,
+                body_facing,
+                101
+            ));
             assert_ne!(desired, body.current(101));
             assert_eq!(body_facing.current(101), desired);
         }
@@ -229,10 +235,6 @@ fn post_percell_completion_matches_original_setter_refusal_and_stop_order() {
         let mut actor = GameEntity::test_default(1, "E1", "Americans", 16, 15);
         actor.set_category_for_test(EntityCategory::Infantry);
         actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
-        actor
-            .lifecycle
-            .set_object_alive_for_test(input["alive"] == 1);
-        actor.lifecycle.set_in_limbo_for_test(input["limbo"] == 1);
         actor.set_falling_down_for_test(input["falling"].as_u64().unwrap() != 0);
         // Keep signed/aliased full XYZ in the existing physical coordinate owner.
         // The query must compare the native truncated low16 cell words.
@@ -304,6 +306,13 @@ fn post_percell_completion_matches_original_setter_refusal_and_stop_order() {
         sim.houses
             .register(HouseState::new(owner, 0, None, input["human"] == 1, 0, 0));
         sim.substrate.entities.insert(actor);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(input["alive"] == 1);
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(input["limbo"] == 1);
 
         sim.finish_walk_navigation(1, &rules).unwrap();
 
@@ -416,16 +425,17 @@ fn paid_walk_world_scold_tails_match_original_boundaries() {
             .navigation
             .path_runtime_mut()
             .set_scold_latch_for_test(row["supplied_byte"].as_u64().unwrap() as u8);
-        actor
-            .lifecycle
-            .set_object_alive_for_test(case != "dead_post_percell");
-        actor
-            .lifecycle
-            .set_in_limbo_for_test(case == "limbo_post_percell");
         actor.set_falling_down_for_test(case == "falling_post_percell");
         let head = DriveCoord::cell(10, 10, 0);
         actor.locomotor.as_mut().unwrap().set_step_head(Some(head));
         sim.substrate.entities.insert(actor);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(case != "dead_post_percell");
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(case == "limbo_post_percell");
         match case {
             "arrival_mark" => {
                 // The native golden supplies the final Mark callback. Here
@@ -438,14 +448,7 @@ fn paid_walk_world_scold_tails_match_original_boundaries() {
                     &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
-                assert!(
-                    sim.substrate
-                        .entities
-                        .get(1)
-                        .unwrap()
-                        .lifecycle
-                        .cell_marked()
-                );
+                assert!(sim.substrate.entities.status(1).unwrap().cell_marked());
             }
             "common_return" => run_walk_boundary(
                 sim.playfield_bounds(),

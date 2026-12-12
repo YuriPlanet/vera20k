@@ -85,14 +85,17 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     actor.set_type_ref_for_test(sim.intern("BUILDING"));
     // Match the oracle's prepared Object+81 byte. The constructor leaves
     // Rust objects in limbo; this comparison starts after that lifecycle.
-    actor
-        .lifecycle
-        .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
     if input["mind_controlled"] == true {
         // Prepared native +2C0 pointer control. This does not execute capture.
         actor.seldom.mind_control = MindControlLink::controlled_by_for_test(ACTOR + 1);
     }
     sim.substrate.entities.insert(actor);
+    sim.substrate
+        .entities
+        .status_mut_for_test(ACTOR)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
     (sim, rules)
 }
 

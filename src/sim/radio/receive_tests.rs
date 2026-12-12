@@ -90,13 +90,21 @@ fn infantry_output_link(weapons_factory: bool) -> (Simulation, crate::rules::rul
         3,
     );
     let type_ref = sim.intern("GAPILE");
-    let building = sim.substrate.entities.get_mut(2).unwrap();
+    let (building, building_status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(2)
+        .unwrap();
     building.set_type_ref_for_test(type_ref);
-    building.lifecycle.set_in_limbo_for_test(false);
-    building.lifecycle.set_cell_marked_for_test(true);
+    building_status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    building_status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("E1");
-    let (mut infantry, infantry_hot) = GameEntity::new_at_frame_with_hot_for_test(
+    let (mut infantry, mut infantry_hot) = GameEntity::new_at_frame_with_hot_for_test(
         1,
         15,
         16,
@@ -111,8 +119,14 @@ fn infantry_output_link(weapons_factory: bool) -> (Simulation, crate::rules::rul
         false,
         0,
     );
-    infantry.lifecycle.set_in_limbo_for_test(false);
-    infantry.lifecycle.set_cell_marked_for_test(true);
+    infantry_hot
+        .status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    infantry_hot
+        .status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     infantry.seldom.radio_contacts.set_capacity(3);
     sim.substrate
         .entities
@@ -545,7 +559,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
                 .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
         }
         let carrier_type = sim.intern("TRAN");
-        let (mut carrier, carrier_hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut carrier, mut carrier_hot) = GameEntity::new_at_frame_with_hot_for_test(
             1,
             10,
             10,
@@ -566,8 +580,10 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
         }
         carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
         if input["warped"].as_bool().unwrap_or(false) {
-            carrier
-                .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(99));
+            carrier.set_temporal_for_test(
+                carrier_hot.status_mut_for_test(),
+                crate::sim::temporal::TemporalState::warped_by_for_test(99),
+            );
         }
         sim.substrate
             .entities

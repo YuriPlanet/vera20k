@@ -194,12 +194,15 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         mover.set_owner_for_test(ours);
         mover.set_type_ref_for_test(sim.intern("MOVER"));
         mover.set_category_for_test(EntityCategory::Unit);
-        mover.set_in_playfield(flag("in_playfield"));
         if flag("mission_only") {
             mover.seldom.mission_only.mark();
         }
         mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         sim.entities_mut_for_test().insert(mover);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(90)
+            .unwrap()
+            .set_in_playfield_for_test(flag("in_playfield"));
         sim.substrate_mut_for_test()
             .mission_assign_exact(
                 90,

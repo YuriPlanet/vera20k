@@ -278,10 +278,14 @@ fn spawn_stock_miner(
     let id = sim
         .spawn_object(type_id, "Americans", START.0, START.1, 0, &oracle.rules)
         .unwrap_or_else(|| panic!("spawn {type_id}"));
-    let entity = sim.substrate.entities.get(id).expect("spawned miner");
-    assert!(entity.lifecycle.object_alive());
-    assert!(!entity.lifecycle.in_limbo());
-    assert!(entity.lifecycle.cell_marked());
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .expect("spawned miner");
+    assert!(status.is_object_alive());
+    assert!(!status.in_limbo());
+    assert!(status.cell_marked());
     assert!(entity.seldom.in_logic_vector.is_member());
     assert!(sim.live_object_order_snapshot().contains(&id));
     assert_eq!(
@@ -306,7 +310,7 @@ fn spawn_inert_dock_instance(sim: &mut Simulation) {
     const INERT_DOCK_ID: u64 = 900;
     let owner_id = sim.interner.intern("Americans");
     let type_id = sim.interner.intern("GAREFN");
-    let mut ge = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let ge = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         INERT_DOCK_ID,
         1,
         1,
@@ -320,8 +324,13 @@ fn spawn_inert_dock_instance(sim: &mut Simulation) {
         5,
         false,
     );
-    ge.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(ge);
+    sim.substrate
+        .entities
+        .status_mut_for_test(INERT_DOCK_ID)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     // The house counts the instance (a fixture without one gets a human
     // house, as the miner code treats a missing House); the class
     // constructor's `Add_Tracking`, which a direct insert skips.
@@ -359,10 +368,14 @@ fn spawn_stock_refinery(
     let id = sim
         .spawn_object("GAREFN", "Americans", anchor.0, anchor.1, 0, &oracle.rules)
         .expect("spawn GAREFN");
-    let entity = sim.substrate.entities.get(id).expect("spawned refinery");
-    assert!(entity.lifecycle.object_alive());
-    assert!(!entity.lifecycle.in_limbo());
-    assert!(entity.lifecycle.cell_marked());
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .expect("spawned refinery");
+    assert!(status.is_object_alive());
+    assert!(!status.in_limbo());
+    assert!(status.cell_marked());
     assert!(entity.seldom.in_logic_vector.is_member());
     assert!(sim.live_object_order_snapshot().contains(&id));
     id

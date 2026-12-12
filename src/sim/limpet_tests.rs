@@ -98,12 +98,7 @@ fn limpeted() -> (Simulation, RuleSet, Grid, u64, InternedId) {
     // The player has seen the enemy: a human player's scan takes nothing
     // else (`sim::arena_fixture::discover`).
     crate::sim::arena_fixture::discover(&mut sim, tank);
-    let alive = |sim: &Simulation| {
-        sim.substrate
-            .entities
-            .get(mine)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
-    };
+    let alive = |sim: &Simulation| sim.substrate.entities.is_object_alive(mine);
     for _ in 0..200 {
         if !alive(&sim) {
             break;

@@ -164,17 +164,22 @@ pub(super) fn overfly(
         }
         return OVERFLY_FRAMES;
     }
-    let over_playfield = sim.substrate.entities.get(id).is_some_and(|plane| {
-        let location = crate::sim::movement::ground_pose::object_location(
-            plane,
-            sim.map.resolved_terrain.as_ref(),
-        );
-        crate::sim::cell_rect::cell_is_in_playfield_leptons(
-            (location.x, location.y, location.z),
-            sim.playfield_bounds(),
-            sim.map.resolved_terrain.as_ref(),
-        )
-    });
+    let over_playfield = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .is_some_and(|(plane, status)| {
+            let location = crate::sim::movement::ground_pose::object_location(
+                plane,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            );
+            crate::sim::cell_rect::cell_is_in_playfield_leptons(
+                (location.x, location.y, location.z),
+                sim.playfield_bounds(),
+                sim.map.resolved_terrain.as_ref(),
+            )
+        });
     if over_playfield {
         super::drop_payload::drop_payload(sim, id, rules, frame_effects);
     }

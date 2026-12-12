@@ -40,8 +40,7 @@ impl SoundBoundary for Heard {
                     [self.patient],
                     "native7509E0 precedes hospital Cargo.RemoveFirst473430"
                 );
-                let patient = sim.entities().get(self.patient).unwrap();
-                assert!(patient.lifecycle.in_limbo());
+                assert!(sim.entities().in_limbo(self.patient));
                 assert_eq!(
                     sound_id.name_in(rules),
                     "HealCrate",

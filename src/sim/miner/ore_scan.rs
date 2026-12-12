@@ -751,7 +751,7 @@ pub(crate) fn harvest_reach(
     rules: &RuleSet,
     id: u64,
 ) -> Option<HarvestReach> {
-    let entity = entities.get(id)?;
+    let (entity, status) = entities.get_with_status(id)?;
     // `CDQ; AND EDX,0xFF; ADD; SAR 8` (`0x004DCF3E..0x004DCF5D`).
     let cell = crate::util::lepton::lepton_to_cell_packed;
     let navigation = foot_navigation_coordinate(entities, terrain, id).ok()?;
@@ -766,7 +766,7 @@ pub(crate) fn harvest_reach(
         &cells,
         if in_tube { current } else { navigation },
         current,
-        entity.on_bridge(),
+        status.on_bridge(),
         in_tube,
     )
     .ok()?;
@@ -940,9 +940,10 @@ mod tests {
             let mut sim = Simulation::new();
             sim.map.zone_grid = Some(native::zones(&terrain, row).into());
             sim.map.resolved_terrain = Some(terrain);
+            let (miner, miner_hot) = native::candidate(input, 1, "MINER");
             sim.substrate
                 .entities
-                .insert(native::candidate(input, 1, "MINER"));
+                .insert_with_hot_for_test(miner, miner_hot);
             sim.interner = crate::sim::intern::test_interner();
             let reach = harvest_reach(
                 &sim.substrate.entities,

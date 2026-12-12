@@ -67,9 +67,10 @@ pub(crate) fn effect_target_coordinate(
 ) -> Option<ProjectileCoord> {
     match target {
         ProjectileTarget::Entity(id) => {
-            let target = entities.get(id)?;
+            let (target, status) = entities.get_with_status(id)?;
             let point = crate::sim::movement::ground_pose::object_target_coords(
                 target,
+                status.on_bridge(),
                 terrain,
                 interner.object_type(target.type_ref(), rules),
             );
@@ -107,6 +108,7 @@ pub(crate) enum EffectDepthProjection {
 pub(crate) fn effect_z_adjust(
     terrain: Option<&ResolvedTerrainGrid>,
     source: &GameEntity,
+    source_on_bridge: bool,
     from: ProjectileCoord,
     projection: EffectDepthProjection,
 ) -> i32 {
@@ -115,7 +117,8 @@ pub(crate) fn effect_z_adjust(
     {
         return 0;
     }
-    let location = crate::sim::movement::ground_pose::object_location(source, terrain);
+    let location =
+        crate::sim::movement::ground_pose::object_location(source, source_on_bridge, terrain);
     let base = if source.category() == EntityCategory::Structure {
         crate::sim::movement::ground_pose::building_render_order_parts(location, false, false).0
     } else {
@@ -634,6 +637,7 @@ struct FireBase<'r> {
 fn fly_locomotor_basis(
     terrain: Option<&ResolvedTerrainGrid>,
     entity: &GameEntity,
+    on_bridge: bool,
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
@@ -643,7 +647,7 @@ fn fly_locomotor_basis(
     };
     use crate::sim::movement::facing_class::RotationDirection;
     let step = step32_from_facing16(secondary.current(frame));
-    if crate::sim::movement::air_movement::current_fly_height(entity, terrain) <= 0 {
+    if crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) <= 0 {
         return voxel_body_facing(step);
     }
     let pitching = entity
@@ -699,9 +703,15 @@ fn fire_coordinate_base<'r>(
     obj: &ObjectType,
 ) -> FireBase<'r> {
     let binary_frame = u32;
-    let source_z = entities
-        .get(snap.stable_id)
-        .map(|entity| crate::sim::movement::ground_pose::object_world_z_leptons(entity, terrain))
+    let source_entry = entities.get_with_status(snap.stable_id);
+    let source_z = source_entry
+        .map(|(entity, status)| {
+            crate::sim::movement::ground_pose::object_world_z_leptons(
+                entity,
+                status.on_bridge(),
+                terrain,
+            )
+        })
         .or(snap.exact_z_leptons)
         .unwrap_or_else(|| i32::from(snap.level).wrapping_mul(LEPTONS_PER_LEVEL as i32));
     // The object coordinate every arm starts from, `vtable+0xAC`. For a
@@ -751,13 +761,15 @@ fn fire_coordinate_base<'r>(
     // pivot also serves the presentation's target lines: a miss, which needs a
     // Location outside every allocated cell, stamps that query's Dummy, not
     // the simulation's as GetFLH's lookups would natively.
-    let locomotor_basis = entities.get(snap.stable_id).and_then(|entity| {
+    let locomotor_basis = source_entry.and_then(|(entity, status)| {
         use crate::rules::locomotor_type::LocomotorKind;
+        let on_bridge = status.on_bridge();
         let kind = entity.locomotor.as_ref()?.active_kind();
         if kind == LocomotorKind::Fly {
             return Some(fly_locomotor_basis(
                 terrain,
                 entity,
+                on_bridge,
                 obj,
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
@@ -779,11 +791,16 @@ fn fire_coordinate_base<'r>(
         let (slope, blend) = if kind == LocomotorKind::Hover {
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             (
-                crate::sim::movement::hover::hover_draw_slope(entity, cells.as_ref(), angles),
+                crate::sim::movement::hover::hover_draw_slope(
+                    entity,
+                    on_bridge,
+                    cells.as_ref(),
+                    angles,
+                ),
                 None,
             )
         } else {
-            match phase_for_entity(entity, binary_frame) {
+            match phase_for_entity(entity, on_bridge, binary_frame) {
                 Some(SlopeRenderPhase::Stable(slope)) => (slope, None),
                 Some(SlopeRenderPhase::Transition {
                     from_slope,
@@ -2585,8 +2602,12 @@ mod tests {
                 input["secondary_facing"].as_u64().unwrap() as u16,
                 100,
             ));
-            source
-                .lifecycle
+            world
+                .substrate
+                .entities
+                .status_mut_for_test(ids[0])
+                .unwrap()
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
             let obj = rules.object("DISK").unwrap();
             assert_eq!(obj.has_turret, input["has_turret"].as_bool().unwrap());
@@ -2595,9 +2616,10 @@ mod tests {
                 Flh::from(triple(&input["primary_flh"]))
             );
             let before = world.state_hash();
-            let source = world.substrate.entities.get(ids[0]).unwrap();
+            let (source, source_status) = world.substrate.entities.get_with_status(ids[0]).unwrap();
             let source_coord = crate::sim::movement::ground_pose::object_get_coords(
                 source,
+                source_status.on_bridge(),
                 world.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
@@ -2644,6 +2666,7 @@ mod tests {
             assert_eq!(
                 crate::sim::movement::air_movement::is_high_flying(
                     source,
+                    source_status,
                     world.map.resolved_terrain.as_ref(),
                     Some((rules, &world.interner))
                 ),

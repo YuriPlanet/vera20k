@@ -182,11 +182,18 @@ pub(crate) fn wave_update_context(
 
     // WaveClass keeps raw owner/target pointers through the represented
     // dying interval. Only PointerExpired makes either identity null.
-    let owner = wave.owner_id().and_then(|owner_id| entities.get(owner_id));
+    let owner_with_status = wave
+        .owner_id()
+        .and_then(|owner_id| entities.get_with_status(owner_id));
+    let owner = owner_with_status.map(|(entity, _)| entity);
     // The tracking distance reads Location (`0x00762BB4`), independently
     // of the GetFLH(0, null) geometry call (`0x00762AF0`).
-    let owner_position = owner.map(|entity| {
-        let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let owner_position = owner_with_status.map(|(entity, status)| {
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         ProjectileCoord::new(location.x, location.y, location.z)
     });
     let owner_current_target = wave
@@ -414,10 +421,10 @@ pub(crate) fn object_ai_post_movement_promote_one(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    if entity.death.is_dying()
+    if status.is_dying()
         || !matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
@@ -1204,6 +1211,9 @@ impl Simulation {
                 );
             }
         }
+        let Some(status) = self.substrate.entities.status(id) else {
+            return ObjectAiOutcome::default();
+        };
         let Some((entity, quiet)) = self.substrate.entities.get_and_quiet(id) else {
             return ObjectAiOutcome::default();
         };
@@ -1222,12 +1232,12 @@ impl Simulation {
         // Logic slot with that timer due; effect: the Scenario stream differs
         // from gamemd's by those draws, every other write lands on an object
         // freed at this frame's drain; rare; VERA peers stay in step.
-        if !entity.lifecycle.object_alive() {
+        if !status.is_object_alive() {
             return outcome;
         }
         // An infantry corpse is no dying object: it keeps IsAlive at Health 0
         // and takes the ordinary visit below (`world::infantry_death`).
-        if entity.death.is_dying() {
+        if status.is_dying() {
             let sequence_set = self.interner.animation_sequence(entity.type_ref(), rules);
             let finished = crate::sim::animation::tick_dying_animation(
                 self.substrate
@@ -1801,8 +1811,8 @@ fn techno_ai_shell(
             if sim
                 .substrate
                 .entities
-                .get(id)
-                .is_none_or(|entity| entity.death.is_dying())
+                .status(id)
+                .is_none_or(crate::sim::entity_store::HotStatus::is_dying)
             {
                 return;
             }
@@ -1979,12 +1989,17 @@ fn techno_ai_shell(
             // Building4401A3..4401AF: allegiance belongs to this object's
             // AI tail, before repair/power and factory work. Earlier
             // native returns admit only a live, nonzero-health building.
-            if sim.substrate.entities.get(id).is_some_and(|entity| {
-                entity.lifecycle.object_alive()
-                    && entity.health.current() != 0
-                    && !entity.is_warped_out()
-                    && !entity.is_warping_in()
-            }) {
+            if sim
+                .substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(entity, status)| {
+                    status.is_object_alive()
+                        && entity.health.current() != 0
+                        && !status.is_warped_out()
+                        && !entity.is_warping_in()
+                })
+            {
                 outcome.ownership_changed |=
                     crate::sim::passenger::reconcile_civilian_garrison_owner_for_building(
                         sim,

@@ -249,9 +249,10 @@ fn alpha_source<'r>(
     let named = |image: &'r str| (!image.is_empty()).then_some(image);
     let (image, coord) = match kind {
         ObjectKind::Entity => {
-            let entity = entities.get(object)?;
+            let (entity, status) = entities.get_with_status(object)?;
             let image = named(&entity_object_type(interner, entity, rules)?.alpha_image)?;
-            let coord = ground_pose::object_get_coords(entity, resolved_terrain);
+            let coord =
+                ground_pose::object_get_coords(entity, status.on_bridge(), resolved_terrain);
             (image, [coord.x, coord.y, coord.z])
         }
         // `AnimClass::GetCoords @ 0x00422BE0`: Location plus its owner's.
@@ -590,13 +591,17 @@ fn alpha_shape_withheld(
     if kind != ObjectKind::Entity {
         return false;
     }
-    let Some(entity) = entities.get(object) else {
+    let Some((entity, status)) = entities.get_with_status(object) else {
         return false;
     };
-    if entity.in_limbo()
-        || entity.deactivated.is_offline()
+    if status.in_limbo()
+        || status.is_offline()
         || entity.cloak().is_some_and(|cloak| cloak.state() == 2)
-        || crate::sim::movement::air_movement::current_fly_height(entity, terrain) < -10
+        || crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            terrain,
+        ) < -10
     {
         return true;
     }

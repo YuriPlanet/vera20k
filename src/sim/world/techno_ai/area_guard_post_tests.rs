@@ -322,17 +322,19 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
     );
     for _ in 0..8 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-        let entity = sim.substrate.entities.get(aircraft).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(aircraft).unwrap();
         if entity.mission.current().known() == Some(MissionType::Move)
-            && current_fly_height(entity, sim.map.resolved_terrain.as_ref()) > 0
+            && current_fly_height(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref())
+                > 0
         {
             break;
         }
     }
-    let entity = sim.substrate.entities.get(aircraft).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(aircraft).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
     assert!((1..1500).contains(&current_fly_height(
         entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref()
     )));
     let guard = area_guard_key_command(

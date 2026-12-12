@@ -115,9 +115,8 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(initiate)
+            .status(initiate)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
     assert!(runtime.apply_command_for_test(
@@ -181,9 +180,8 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(initiate)
+            .status(initiate)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
     // The same physical loaded object still admits its independent self-click
@@ -253,9 +251,8 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         !runtime
             .simulation
             .entities()
-            .get(initiate)
+            .status(initiate)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
 }
@@ -399,9 +396,8 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             runtime
                 .simulation
                 .entities()
-                .get(gi)
+                .status(gi)
                 .unwrap()
-                .lifecycle
                 .in_limbo()
         );
 
@@ -559,13 +555,13 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             }
             step(&mut runtime);
         }
-        let actor = runtime.simulation.entities().get(gi).unwrap();
+        let (actor, actor_status) = runtime.simulation.entities().get_with_status(gi).unwrap();
         assert!(
             !actor.passenger_role().is_inside_transport(),
             "actual Unload releases GI, fired={fired_before_d}"
         );
-        assert!(!actor.lifecycle.in_limbo());
-        assert!(actor.lifecycle.object_alive());
+        assert!(!actor_status.in_limbo());
+        assert!(actor_status.is_object_alive());
         assert!(
             runtime
                 .simulation

@@ -1240,7 +1240,7 @@ pub(super) fn capability_cursor_for_hover(
         && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
         && control.can_order_from(entity.owner(), viewer)
         && !entity.berserk.is_active()
-        && !entity.is_warped_out()
+        && !sim.entities().is_warped_out(hover.stable_id)
     {
         if super::context_order::self_click_command(
             sim,
@@ -2006,7 +2006,7 @@ pub fn select_best_for_action(
     let mut best_dist = i32::MAX;
 
     for &sid in selected {
-        let Some(entity) = sim.entities().get(sid) else {
+        let Some((entity, status)) = sim.entities().get_with_status(sid) else {
             continue;
         };
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
@@ -2033,7 +2033,7 @@ pub fn select_best_for_action(
             4
         };
 
-        let coords = object_get_coords(entity, terrain);
+        let coords = object_get_coords(entity, status.on_bridge(), terrain);
         let dist = crate::util::native_x87::sqrt_approx_length([
             coords.x.wrapping_sub(target_point[0]),
             coords.z.wrapping_sub(target_point[2]),
@@ -2955,9 +2955,14 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // Z and marked state force source +54 and target +50/+54 to read the
         // native fallback Cell rather than bypassing the query as limbo objects.
         for id in [actor_id, target_id] {
-            let entity = sim.entity_mut_for_test(id).unwrap();
+            let (entity, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             entity.position.set_exact_z_leptons_for_test(Some(900));
-            entity.lifecycle.set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
         let mut retained_cell = crate::map::resolved_terrain::test_flat_cell(0, 0);
         // A bridge anchor retaining Dummy makes its requested coordinate a

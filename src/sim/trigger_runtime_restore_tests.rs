@@ -80,7 +80,12 @@ fn active(sim: &Simulation) -> Vec<(u64, String, InternedId, (i16, i16))> {
     sim.substrate
         .entities
         .iter_sorted()
-        .filter(|(_, entity)| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
+        .filter(|&(id, _)| {
+            sim.substrate
+                .entities
+                .status(id)
+                .is_some_and(|status| status.is_object_alive() && !status.in_limbo())
+        })
         .map(|(id, entity)| {
             let coord = ground_pose::position_world_coord(&entity.position);
             (
@@ -255,11 +260,10 @@ fn refused_placement_continues_with_next_record_and_following_trigger_action() {
     assert!(
         sim.substrate
             .entities
-            .values()
-            .any(
-                |entity| sim.interner.resolve(entity.type_ref()) == "TAGUNIT"
-                    && !entity.lifecycle.object_alive()
-            )
+            .values_with_status()
+            .any(|(entity, status)| {
+                sim.interner.resolve(entity.type_ref()) == "TAGUNIT" && !status.is_object_alive()
+            })
     );
 }
 
@@ -401,22 +405,8 @@ fn foot_and_building_clearance_submit_the_same_native_nearby_arguments() {
                 reject_any_overlay: false,
             }]
         );
-        assert!(
-            sim.substrate
-                .entities
-                .get(old)
-                .unwrap()
-                .lifecycle
-                .object_alive()
-        );
-        assert!(
-            !sim.substrate
-                .entities
-                .get(old)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.is_object_alive(old));
+        assert!(!sim.substrate.entities.in_limbo(old));
         assert_eq!(
             active(&sim).iter().find(|row| row.0 == old).unwrap().3,
             (16, 15)
@@ -455,15 +445,8 @@ fn failed_foot_unlimbo_retires_new_object_and_restores_old_raw_location() {
         )
         .is_none()
     );
-    assert!(
-        !sim.substrate
-            .entities
-            .get(created)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
-    let restored = sim.substrate.entities.get(old).unwrap();
-    assert!(!restored.lifecycle.in_limbo());
+    assert!(!sim.substrate.entities.is_object_alive(created));
+    let (restored, restored_status) = sim.substrate.entities.get_with_status(old).unwrap();
+    assert!(!restored_status.in_limbo());
     assert_eq!(ground_pose::position_world_coord(&restored.position), coord);
 }

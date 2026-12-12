@@ -1176,8 +1176,8 @@ impl Simulation {
                 rules,
                 overlay_registry,
             );
-            if let Some(entity) = self.substrate.entities.get_mut(infantry) {
-                entity.on_bridge.store(true);
+            if let Some(status) = self.substrate.entities.status_mut(infantry) {
+                status.on_bridge_mut().store(true);
             }
             foot_mark_put(
                 self.playfield_bounds(),

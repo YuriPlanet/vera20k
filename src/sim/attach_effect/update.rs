@@ -848,13 +848,13 @@ impl Simulation {
         if !rules.phobos() {
             return;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
         // `InLimbo || IsImmobilized`: an object that cannot act keeps its
         // effects untouched. Chrono warp and transport interior stand in for
         // the native immobilised states VERA models.
-        if entity.lifecycle.in_limbo()
+        if status.in_limbo()
             || entity.chrono_warp_latch()
             || entity.passenger_role().inside_transport_id().is_some()
             || entity.phobos_attach_effects().is_empty()
@@ -862,7 +862,7 @@ impl Simulation {
             return;
         }
         // `OnlineCheck`: Deactivated, EMP, and a building's power-online latch.
-        let owner_active = !entity.deactivated.is_offline()
+        let owner_active = !status.is_offline()
             && entity.emp_remaining() <= 0
             && (entity.category() != crate::map::entities::EntityCategory::Structure
                 || entity.building_online());
@@ -1325,13 +1325,13 @@ pub(crate) fn update_phobos_attach_effects_temporal(
     if !rules.phobos() {
         return;
     }
-    let Some(entity) = owners.substrate.entities.get(id) else {
+    let Some((entity, status)) = owners.substrate.entities.get_with_status(id) else {
         return;
     };
     if entity.phobos_attach_effects().is_empty() {
         return;
     }
-    let owner_active = !entity.deactivated.is_offline()
+    let owner_active = !status.is_offline()
         && entity.emp_remaining() <= 0
         && (entity.category() != crate::map::entities::EntityCategory::Structure
             || entity.building_online());

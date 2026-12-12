@@ -1884,7 +1884,7 @@ mod tests {
             .register(HouseState::new(local, 0, None, false, 0, 10));
         sim.session_mut_for_test().set_tick_for_test(123);
         sim.session_mut_for_test().set_binary_frame_for_test(77);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let entity = GameEntity::new_at_frame_zero_for_test(
             42,
             1,
             1,
@@ -1898,8 +1898,12 @@ mod tests {
             5,
             false,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
         sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(42)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
 
         // A cell the Megamission record cannot hold shows the ordinary Move
         // takes its bytes: the codec refuses it and nothing is queued.

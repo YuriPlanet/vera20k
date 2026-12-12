@@ -83,10 +83,10 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     assert_eq!(pending.timer().start_frame(), 0);
     assert_eq!(pending.timer().duration(), 5);
     assert_eq!(pending.source_entity_id(), None);
-    let target = sim.substrate.entities.get(target_id).unwrap();
+    let (target, target_status) = sim.substrate.entities.get_with_status(target_id).unwrap();
     assert_eq!(target.health.current(), 1);
-    assert!(target.lifecycle.object_alive() && !target.lifecycle.in_limbo());
-    assert!(target.seldom.in_logic_vector.is_member() && target.lifecycle.cell_marked());
+    assert!(target_status.is_object_alive() && !target_status.in_limbo());
+    assert!(target.seldom.in_logic_vector.is_member() && target_status.cell_marked());
     assert!(
         !target.seldom.selection.is_selected(),
         "ObjectClass::Detach_All(1) deselects before detach"
@@ -179,13 +179,13 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     arm_source_target(&mut sim);
     sim.clear_lifecycle_test_events_for_test();
     hit(&mut sim);
-    let target = sim.substrate.entities.get(target_id).unwrap();
+    let (target, target_status) = sim.substrate.entities.get_with_status(target_id).unwrap();
     assert_eq!(target.health.current(), 1);
     assert_eq!(
         target.building.pending_c4_detonation.pending(),
         Some(original_pending)
     );
-    assert!(target.lifecycle.object_alive() && target.seldom.in_logic_vector.is_member());
+    assert!(target_status.is_object_alive() && target.seldom.in_logic_vector.is_member());
     assert!(sim.substrate.occupancy.contains_entity(8, 5, target_id));
     assert!(!sim.substrate.pending_delete.contains_object(&target_id));
     assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 2);
@@ -357,8 +357,8 @@ fn v3_killing_aoe_emits_exactly_one_detonation_anim() {
     initialize_fixture_anim_types(&mut rules);
 
     let mut store = EntityStore::new();
-    store.insert(make_entity(1, "MTNK", 5, 5, 300));
-    store.insert(make_entity(2, "WEAK", 8, 5, 10)); // dies in one hit
+    insert_live(&mut store, make_entity(1, "MTNK", 5, 5, 300));
+    insert_live(&mut store, make_entity(2, "WEAK", 8, 5, 10)); // dies in one hit
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
 
@@ -406,8 +406,8 @@ fn an_inviso_death_weapon_scatters_its_anim_inside_the_receiver() {
     initialize_fixture_anim_types(&mut rules);
 
     let mut store = EntityStore::new();
-    store.insert(make_entity(1, "TNK", 5, 5, 300));
-    store.insert(make_entity(2, "DEMO", 8, 5, 100));
+    insert_live(&mut store, make_entity(1, "TNK", 5, 5, 300));
+    insert_live(&mut store, make_entity(2, "DEMO", 8, 5, 100));
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
 
@@ -475,7 +475,7 @@ fn a_dying_buildings_debris_leaves_from_its_centre() {
         8 * 256 + building.position.sub_x().to_num::<i32>(),
         5 * 256 + building.position.sub_y().to_num::<i32>(),
     );
-    store.insert(building);
+    insert_live(&mut store, building);
     let mut interner = test_interner();
 
     let effects = run_combat_death_handoff(&mut store, &rules, &mut interner, &[2], &[]);
@@ -521,9 +521,15 @@ fn gsi_05_14_a_dying_harvester_throws_voxel_tires_and_no_shp_debris() {
     .expect("voxel-debris fixture parses");
 
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"),
+    );
     let _ = test_intern("HTNK");
-    store.insert(make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"));
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -570,9 +576,15 @@ fn gsi_05_14_a_type_without_maxdebris_takes_no_draw() {
     let rules = RuleSet::from_ini(&IniFile::from_str(ini)).expect("no-debris fixture parses");
 
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"),
+    );
     let _ = test_intern("HTNK");
-    store.insert(make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"));
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -661,8 +673,8 @@ fn passenger_survives_transport_death(kill_passengers: Option<bool>) -> bool {
 
     sim.substrate
         .entities
-        .get(passenger)
-        .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
+        .status(passenger)
+        .is_some_and(|status| status.is_object_alive() && !status.in_limbo())
 }
 
 #[test]

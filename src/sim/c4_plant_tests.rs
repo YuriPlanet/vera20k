@@ -503,9 +503,9 @@ fn the_sourceless_blasts_kill_a_c4_infantryman_standing_in_its_cell() {
             .iter()
             .all(|visit| visit.2 == 1000 && visit.3 == "SA")
     );
-    let tanya = sim.substrate.entities.get(tanya).unwrap();
+    let (tanya, tanya_status) = sim.substrate.entities.get_with_status(tanya).unwrap();
     assert_eq!(tanya.health.current(), 0);
-    assert!(tanya.lifecycle.object_alive());
+    assert!(tanya_status.is_object_alive());
 }
 
 /// NPatch (NPExt item 30, #2973): a demolition infantryman does not plant a

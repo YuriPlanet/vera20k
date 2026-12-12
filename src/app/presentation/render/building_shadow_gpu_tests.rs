@@ -70,7 +70,10 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
 
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
-    let entity = sim.entities().get(actor_id).expect("spawned SHP entity");
+    let (entity, entity_status) = sim
+        .entities()
+        .get_with_status(actor_id)
+        .expect("spawned SHP entity");
     let presented = crate::app::presentation::frame::PresentationFrame::capture(
         &scene.runtime,
         &Default::default(),
@@ -81,7 +84,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     let owner = sim.interner().resolve(entity.owner());
     assert_eq!(type_id, expected_type);
     assert_eq!(owner, owner_name);
-    assert!(entity.lifecycle.object_alive());
+    assert!(entity_status.is_object_alive());
     let object = rules.object(type_id).expect("retail ObjectType");
     assert!(!object.no_shadow, "{type_id} leaves NoShadow unset");
 

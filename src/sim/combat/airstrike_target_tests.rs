@@ -97,9 +97,9 @@ fn scene_for(rules: &RuleSet, target_type: &str) -> (Simulation, u64, u64) {
         // under test, not the limbo predicate.
         sim.substrate
             .entities
-            .get_mut(target)
+            .status_mut_for_test(target)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
         target
     } else {
@@ -122,8 +122,10 @@ fn chosen_weapon_for(
 ) -> i32 {
     let actor = sim.substrate.entities.get(scorer).unwrap();
     let object = rules.object("SCORER").unwrap();
+    let (target_entity, target_status) = sim.substrate.entities.get_with_status(target).unwrap();
     let facts = techno_target_facts(
-        sim.substrate.entities.get(target).unwrap(),
+        target_entity,
+        target_status,
         rules.object(target_type).unwrap(),
         sim.map.resolved_terrain.as_ref(),
         false,

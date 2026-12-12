@@ -36,6 +36,7 @@ fn pose(sim: &super::Simulation, id: u64) -> Pose {
             .and_then(|(doing, _)| crate::rules::infantry_sequence::action_kind(doing)),
         altitude: crate::sim::movement::air_movement::current_fly_height(
             entity,
+            sim.test_parts().substrate.entities.on_bridge(id),
             sim.test_parts().map.resolved_terrain.as_ref(),
         ),
     }
@@ -249,12 +250,18 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
         );
     }
     let sim = &scenario.runtime.simulation;
-    let entity = sim.test_parts().substrate.entities.get(actor).unwrap();
+    let (entity, status) = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get_with_status(actor)
+        .unwrap();
     assert_eq!((entity.position.rx(), entity.position.ry()), target);
     assert_eq!(pose(sim, actor).phase, 2, "the real Move finishes in hold");
-    assert!(entity.lifecycle.cell_marked());
+    assert!(status.cell_marked());
     assert!(crate::sim::movement::air_movement::is_high_flying(
         entity,
+        status,
         sim.test_parts().map.resolved_terrain.as_ref(),
         Some((&scenario.runtime.resources.rules, &sim.test_parts().interner)),
     ));
@@ -738,8 +745,14 @@ fn rocketeer_crash_fixture(
         5,
         false,
     );
-    rocketeer.lifecycle.set_in_limbo_for_test(true);
     sim.test_parts_mut().substrate.entities.insert(rocketeer);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
     {
         sim.test_parts_mut().substrate.entities.set_animation_for_test(
             1,
@@ -815,8 +828,14 @@ fn rocketeer_crash_fixture(
         5,
         true,
     );
-    entity.lifecycle.set_in_limbo_for_test(true);
     sim.test_parts_mut().substrate.entities.insert(entity);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .status_mut_for_test(shooter)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
     reveal(&mut sim, shooter, 40, 40);
     sim.resolve_type_handles(&rules);
     (sim, rules, shooter)
@@ -946,19 +965,19 @@ fn a_shot_down_rocketeer_falls_like_the_native_crash() {
             steps.last().unwrap()["accepted"].as_bool().unwrap()
         };
         let accepted = kill(&mut sim, &output["kills"][0], "kill");
-        let entity = sim.test_parts().substrate.entities.get(1);
+        let entity = sim.test_parts().substrate.entities.get_with_status(1);
         if !accepted {
             // A refused crash: InfantryExplode, then UnInit.
             assert!(
-                entity.is_none_or(|entity| !entity.lifecycle.object_alive()),
+                entity.is_none_or(|(_, status)| !status.is_object_alive()),
                 "{name}: refused crash removes it"
             );
             continue;
         }
-        let entity = entity.expect("a crashing Rocketeer stays");
+        let (entity, status) = entity.expect("a crashing Rocketeer stays");
         let crash = output["kills"][0].as_array().unwrap().last().unwrap()["after"].clone();
         assert!(
-            entity.crash.is_crashing() && !entity.death.is_dying(),
+            entity.crash.is_crashing() && !status.is_dying(),
             "{name}"
         );
         assert_eq!(entity.health.current(), 0, "{name}");
@@ -998,10 +1017,12 @@ fn a_shot_down_rocketeer_falls_like_the_native_crash() {
             let events = expected["events"].as_array().unwrap();
             let removed = events.iter().any(|event| event == "uninit");
             let entity = sim
-                .test_parts().substrate
+                .test_parts()
+                .substrate
                 .entities
-                .get(1)
-                .filter(|e| e.lifecycle.object_alive());
+                .get_with_status(1)
+                .filter(|(_, status)| status.is_object_alive())
+                .map(|(e, _)| e);
             if removed {
                 assert!(entity.is_none(), "{name}: removed on frame {index}");
                 break;

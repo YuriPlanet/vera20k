@@ -106,14 +106,16 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
                 5,
                 false,
             );
-            entity
-                .lifecycle
+            let mut hot = crate::sim::entity_store::HotRow::default();
+            let status = hot.status_mut_for_test();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["alive"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["cell_marked"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
             entity.mission.apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(int(&input["current"])),
@@ -142,9 +144,9 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
                 sim.trigger_runtime
                     .replace_trigger_tag_attachment(TagAttachment::Object(id), Some(tag));
             }
-            originals.push((index, entity.clone()));
+            originals.push((index, entity.clone(), hot.status()));
             if order.iter().any(|v| int(v) as usize == index) {
-                sim.substrate.entities.insert(entity);
+                sim.substrate.entities.insert_with_hot_for_test(entity, hot);
             }
         }
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
@@ -163,8 +165,14 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
             &mut FrameEffects::default(),
         );
         assert_eq!(result, int(&control["ret"]) != 0, "{name}");
-        for (index, mut expected) in originals {
+        for (index, mut expected, expected_status) in originals {
             let actual = sim.substrate.entities.get(ids[index]).unwrap_or(&expected);
+            let actual_status = sim
+                .substrate
+                .entities
+                .status(ids[index])
+                .unwrap_or(expected_status);
+            assert_eq!(actual_status, expected_status, "{name} actor{index} status");
             let after = &control["after"][index];
             let fixture = MissionTestFixture {
                 current: MissionId::from_raw(int(&after["current"])),

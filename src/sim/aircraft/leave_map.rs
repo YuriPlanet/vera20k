@@ -113,7 +113,7 @@ pub(crate) fn remove_aircraft_off_map(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     if entity.category() != EntityCategory::Aircraft {
@@ -127,7 +127,8 @@ pub(crate) fn remove_aircraft_off_map(
         return false;
     }
     let terrain = resolved_terrain;
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let location =
+        crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
     let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
     let passes_playfield = object.fly_by
         || object.fly_back
@@ -174,7 +175,7 @@ pub(crate) fn aircraft_may_leave_map(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     let target = crate::sim::combat::target_present(
@@ -186,7 +187,7 @@ pub(crate) fn aircraft_may_leave_map(
         return false;
     }
     let mission = entity.mission.effective();
-    if !entity.in_playfield()
+    if !status.in_playfield()
         || mission == MissionId::from_known(MissionType::ParadropApproach)
         || mission == MissionId::from_known(MissionType::ParadropOverfly)
     {

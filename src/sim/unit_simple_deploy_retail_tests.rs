@@ -22,8 +22,14 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) {
 }
 
 fn altitude(sim: &Simulation, id: u64) -> i32 {
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .expect("live stock SCHP");
     crate::sim::movement::air_movement::current_fly_height(
-        sim.substrate.entities.get(id).expect("live stock SCHP"),
+        entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     )
 }
@@ -266,8 +272,8 @@ fn deployed(extra_clear: bool) -> Option<(Simulation, RuleSet, u64, u64)> {
             .is_none()
     });
     assert!(sim.anim(forward).is_none());
-    let e = sim.substrate.entities.get(id).unwrap();
-    assert!(e.lifecycle.object_alive() && !e.lifecycle.in_limbo());
+    let (e, status) = sim.substrate.entities.get_with_status(id).unwrap();
+    assert!(status.is_object_alive() && !status.in_limbo());
     assert_eq!(altitude(&sim, id), 0);
     assert_eq!(
         sim.substrate
@@ -343,8 +349,8 @@ fn assert_reverse_lifts(extra_clear: bool) {
             !e.is_fully_deployed() && !e.unit_deploying()
         },
     );
-    let e = sim.substrate.entities.get(id).unwrap();
-    assert!(e.lifecycle.object_alive() && !e.lifecycle.in_limbo());
+    let (e, status) = sim.substrate.entities.get_with_status(id).unwrap();
+    assert!(status.is_object_alive() && !status.in_limbo());
     assert!(sim.houses.values().all(|house| !house.is_defeated()));
     let jumpjet = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
     eprintln!(
@@ -367,14 +373,7 @@ fn assert_reverse_lifts(extra_clear: bool) {
             altitude(sim, id) > 0
         },
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(id));
 }
 
 #[test]

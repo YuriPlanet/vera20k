@@ -662,9 +662,9 @@ fn ferry_transport<'a>(
     id: u64,
     owner: InternedId,
 ) -> Option<(&'a GameEntity, &'a ObjectType)> {
-    let entity = sim.entities().get(id)?;
+    let (entity, status) = sim.entities().get_with_status(id)?;
     if !entity.is_alive()
-        || entity.death.is_dying()
+        || status.is_dying()
         || !control.can_order_from(entity.owner(), owner)
         || !matches!(
             entity.category(),
@@ -816,13 +816,13 @@ fn board_orders(
                 let CellObjectMember::Entity(id) = member else {
                     continue;
                 };
-                let Some(entity) = sim.entities().get(id) else {
+                let Some((entity, status)) = sim.entities().get_with_status(id) else {
                     continue;
                 };
                 let category = entity.category();
                 if !control.can_order_from(entity.owner(), owner)
                     || !entity.is_alive()
-                    || entity.death.is_dying()
+                    || status.is_dying()
                     || !matches!(category, EntityCategory::Infantry | EntityCategory::Unit)
                     || entity.passenger_role().is_inside_transport()
                     || !at_rest(entity)

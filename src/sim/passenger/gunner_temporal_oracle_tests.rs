@@ -255,13 +255,15 @@ fn install_temporal_boundary(sim: &mut Simulation, actors: &Actors, native: &Val
         .as_bool()
         .unwrap()
         .then(|| actors.id(owner.expect("native head has a link owner")));
-    sim.substrate
+    let (victim, victim_status) = sim
+        .substrate
         .entities
-        .get_mut(actors.victim)
-        .unwrap()
-        .set_temporal_for_test(
-            serde_json::from_value(json!({"link": null, "head": head})).unwrap(),
-        );
+        .get_mut_with_status_for_test(actors.victim)
+        .unwrap();
+    victim.set_temporal_for_test(
+        victim_status,
+        serde_json::from_value(json!({"link": null, "head": head})).unwrap(),
+    );
 }
 
 fn assert_state(sim: &Simulation, actors: &Actors, native: &Value, label: &str) {

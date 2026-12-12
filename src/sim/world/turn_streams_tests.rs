@@ -1069,9 +1069,9 @@ fn still_mirages_stay_on_the_parallel_plan_with_the_same_frames() {
 fn finished_loops(sim: &Simulation, rules: &RuleSet) -> usize {
     sim.substrate
         .entities
-        .values()
-        .filter(|entity| entity.is_object_alive())
-        .filter_map(|entity| {
+        .values_with_status()
+        .filter(|(_, status)| status.is_object_alive())
+        .filter_map(|(entity, _)| {
             let doing = entity.mission_leaf.as_infantry()?.doing();
             let count = sim
                 .interner

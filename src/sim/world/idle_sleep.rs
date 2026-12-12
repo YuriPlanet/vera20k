@@ -735,11 +735,12 @@ fn building_sleep(
         return None;
     }
     // The state: nothing in progress.
+    let status = entities.status_at(slot);
     let airstrike_tint = entities.airstrike_tint_at(slot);
     let health = entity.health.current();
-    let idle = entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
+    let idle = status.is_object_alive()
+        && !status.in_limbo()
+        && !status.is_dying()
         && health == object.strength
         && entities.estimated_health_at(slot)
             == crate::sim::estimated_health::EstimatedHealth::from_raw(health)
@@ -770,7 +771,7 @@ fn building_sleep(
         && entity.invulnerability.is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
-        && !entity.needs_warp_ai()
+        && !entity.needs_warp_ai(status)
         && !entity.temporal.is_warping_someone()
         && !bombs.has_bomb(id)
         && !entity.constructing_or_selling()
@@ -784,7 +785,7 @@ fn building_sleep(
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
         && !entity.berserk.is_active()
-        && !entity.deactivated.is_offline()
+        && !status.is_offline()
         && entity.building.tesla_charge.chargers().is_empty()
         && entity.drain.draining_me().is_none()
         && entity.drain.target().is_none()
@@ -1011,7 +1012,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && entity.emp_remaining() == 0
         && !entity.temporal.is_warping_someone()
         && !entity.berserk.is_active()
-        && !entity.deactivated.is_offline()
+        && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
         && entity.invulnerability.is_none()
         && !object_custom_sounds.contains_key(&id)
@@ -1094,16 +1095,17 @@ fn infantry_rests(
     move_sound_active: bool,
     bombed: bool,
 ) -> bool {
+    let status = entities.status_at(slot);
     object.idle_rate == 0
         && entities.attack_target_at(slot).target().is_none()
         && entity.navigation.nav_com().is_none()
         && !entity.navigation.destination_setter_owed()
         && entity.health.current() == object.strength
         && !move_sound_active
-        && entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
-        && !entity.needs_warp_ai()
+        && status.is_object_alive()
+        && !status.in_limbo()
+        && !status.is_dying()
+        && !entity.needs_warp_ai(status)
         // The tube tests return before the AI counter.
         && entity.active_tube().is_none()
         && entity.drain.is_idle()

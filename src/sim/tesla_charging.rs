@@ -244,7 +244,8 @@ pub fn acquire_adjacent_tesla_coil(
     for (dx, dy) in DIRECTION_DELTAS {
         // 41BEA0 packs signed, truncating Location / 256, then the
         // direction offsets wrap as words before Map5657A0.
-        let location = ground_pose::object_location(entities.get(id).unwrap(), resolved_terrain);
+        let (entity, status) = entities.get_with_status(id).unwrap();
+        let location = ground_pose::object_location(entity, status.on_bridge(), resolved_terrain);
         let x = crate::util::lepton::lepton_to_cell_packed(location.x).wrapping_add(dx as i16);
         let y = crate::util::lepton::lepton_to_cell_packed(location.y).wrapping_add(dy as i16);
         let building = if let Some(terrain) = resolved_terrain {

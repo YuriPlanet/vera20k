@@ -1087,8 +1087,10 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
     let airfield = sim
         .spawn_object("GAAIRC", "Americans", 20, 20, 0, &rules)
         .expect("airfield");
+    let (airfield_entity, airfield_status) = sim.substrate.entities.get_with_status(airfield).unwrap();
     let centre = ground_pose::object_get_coords(
-        sim.substrate.entities.get(airfield).unwrap(),
+        airfield_entity,
+        airfield_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     for (slot, [dx, dy]) in [[0, -128], [0, 128]].into_iter().enumerate() {
@@ -1124,8 +1126,8 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
         assert!(super::dispatch_production_changes_for_tests(
             &mut sim, &rules
         ));
-        let plane = sim.substrate.entities.get(built).unwrap();
-        assert!(!plane.lifecycle.in_limbo(), "slot {slot}: placed");
+        let (plane, plane_status) = sim.substrate.entities.get_with_status(built).unwrap();
+        assert!(!plane_status.in_limbo(), "slot {slot}: placed");
         let at = ground_pose::position_world_coord(&plane.position);
         assert_eq!(
             [at.x, at.y],
@@ -1197,12 +1199,7 @@ fn npatch_manual_place_holds_an_unfinished_war_factory_product_with(npatch: bool
         Err(crate::sim::command::CommandRefusal::CannotPlace)
     );
     assert!(
-        sim.substrate
-            .entities
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo(),
+        sim.substrate.entities.in_limbo(held),
         "the finished vehicle stays held"
     );
 }

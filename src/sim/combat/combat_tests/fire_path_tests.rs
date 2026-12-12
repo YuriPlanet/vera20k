@@ -161,8 +161,8 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
 fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
     let rules = infantry_fire_frame_rules();
     let mut store = EntityStore::new();
-    store.insert(make_infantry_entity(1, "E1", 5, 5, 125));
-    store.insert(make_infantry_entity(2, "E2", 8, 5, 125));
+    insert_live(&mut store, make_infantry_entity(1, "E1", 5, 5, 125));
+    insert_live(&mut store, make_infantry_entity(2, "E2", 8, 5, 125));
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     let mut main_rng = SimRng::new(1);
@@ -206,8 +206,14 @@ fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
 fn an_unseen_target_is_fired_at() {
     let rules: RuleSet = test_rules();
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Americans"));
-    store.insert(make_entity_owned(2, "MTNK", 8, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(1, "MTNK", 5, 5, 300, "Americans"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "MTNK", 8, 5, 300, "Soviet"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -251,9 +257,18 @@ fn mapless_guard_pick(shell: &str) -> Option<u64> {
     )))
     .expect("mapless scan rules");
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(10, "ART", 5, 5, 300, "Americans"));
-    store.insert(make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"));
-    store.insert(make_entity_owned(30, "MTNK", 10, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(10, "ART", 5, 5, 300, "Americans"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(30, "MTNK", 10, 5, 300, "Soviet"),
+    );
     let interner = test_interner();
     let mut fog = FogState::default();
     for x in [6, 10] {
@@ -299,8 +314,11 @@ fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
         0,
     );
-    store.insert(scanner);
-    store.insert(make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"));
+    insert_live(&mut store, scanner);
+    insert_live(
+        &mut store,
+        make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"),
+    );
     let interner = test_interner();
     let mut fog = FogState::default();
     fog.mark_visible_for_owner(test_intern("Americans"), 6, 5);
@@ -354,12 +372,21 @@ fn a_mapless_guard_scan_refuses_an_enemy_inside_minimum_range() {
 fn gsi_08_01_unarmed_building_loses_to_a_tank_at_equal_distance() {
     let rules: RuleSet = test_rules();
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(10, "MTNK", 5, 5, 300, "Americans"));
-    store.insert(make_entity_owned(99, "MTNK", 6, 5, 0, "Soviet")); // dead
+    insert_live(
+        &mut store,
+        make_entity_owned(10, "MTNK", 5, 5, 300, "Americans"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(99, "MTNK", 6, 5, 0, "Soviet"),
+    ); // dead
     let mut building = make_entity_owned(1, "GAPOWR", 7, 5, 750, "Soviet");
     building.set_category_for_test(crate::map::entities::EntityCategory::Structure);
-    store.insert(building);
-    store.insert(make_entity_owned(200, "MTNK", 7, 5, 300, "Soviet"));
+    insert_live(&mut store, building);
+    insert_live(
+        &mut store,
+        make_entity_owned(200, "MTNK", 7, 5, 300, "Soviet"),
+    );
     let interner = test_interner();
 
     let mut fog = FogState::default();
@@ -442,12 +469,14 @@ fn an_illegal_shot_is_still_in_range() {
     ))
     .expect("illegal-shot rules");
     let mut sim = crate::sim::world::Simulation::new();
-    sim.substrate
-        .entities
-        .insert(make_entity_owned(1, "MTNK", 2, 2, 300, "Soviet"));
-    sim.substrate
-        .entities
-        .insert(make_entity_owned(2, "HTNK", 5, 2, 300, "Americans"));
+    insert_live(
+        &mut sim.substrate.entities,
+        make_entity_owned(1, "MTNK", 2, 2, 300, "Soviet"),
+    );
+    insert_live(
+        &mut sim.substrate.entities,
+        make_entity_owned(2, "HTNK", 5, 2, 300, "Americans"),
+    );
     sim.interner = test_interner();
     let cells = (0..16u16)
         .flat_map(|ry| {

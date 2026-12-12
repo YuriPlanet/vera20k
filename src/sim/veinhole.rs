@@ -1492,12 +1492,16 @@ pub(crate) fn plan_anim_attack(
         occupants
             .iter()
             .map(|&id| {
-                let height = substrate.entities.get(id).map_or(0, |entity| {
-                    crate::sim::movement::air_movement::queried_flight_height(
-                        entity,
-                        cells.as_ref(),
-                    )
-                });
+                let height = substrate
+                    .entities
+                    .get_with_status(id)
+                    .map_or(0, |(entity, status)| {
+                        crate::sim::movement::air_movement::queried_flight_height(
+                            entity,
+                            status.on_bridge(),
+                            cells.as_ref(),
+                        )
+                    });
                 (id, height)
             })
             .collect()
@@ -1734,7 +1738,7 @@ fn vein_occupier_is_eligible(
     id: u64,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
@@ -1754,7 +1758,11 @@ fn vein_occupier_is_eligible(
             object_type,
             crate::rules::object_type::Ability::VeinProof,
         )
-        && crate::sim::movement::air_movement::queried_flight_height(entity, cells) <= 5
+        && crate::sim::movement::air_movement::queried_flight_height(
+            entity,
+            status.on_bridge(),
+            cells,
+        ) <= 5
 }
 
 #[cfg(all(test, tests_sim_t_z))]

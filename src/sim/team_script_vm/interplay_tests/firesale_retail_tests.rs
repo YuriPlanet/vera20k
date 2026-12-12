@@ -278,8 +278,8 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
             assert_eq!(sim.entities().get(id).unwrap().health.current(), health);
         }
         assert!(buildings.iter().all(|&id| {
-            let entity = sim.entities().get(id).unwrap();
-            !entity.in_limbo() && entity.building_art.actually_placed() && !entity.building_down()
+            let (entity, status) = sim.entities().get_with_status(id).unwrap();
+            !status.in_limbo() && entity.building_art.actually_placed() && !entity.building_down()
         }));
         let mut dispatch = None;
         let mut response = None;
@@ -402,7 +402,7 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
             "AllToHunt releases the last member before normal Team destruction"
         );
         let sim = scene.sim();
-        assert!(sim.entities().get(rifle).unwrap().lifecycle.object_alive());
+        assert!(sim.entities().is_object_alive(rifle));
         assert_eq!(sim.houses()[&local].economy().credits(), 5000);
         for id in buildings {
             assert_eq!(

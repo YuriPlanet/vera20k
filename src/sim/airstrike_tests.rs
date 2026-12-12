@@ -88,8 +88,11 @@ impl Fixture {
     }
     fn hit(&mut self, firer: u64, target: u64) {
         let weapon = self.rules.weapon("Flare").unwrap();
+        let (target_entity, target_status) =
+            self.sim.substrate.entities.get_with_status(target).unwrap();
         let c = crate::sim::movement::ground_pose::object_get_coords(
-            self.sim.substrate.entities.get(target).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(

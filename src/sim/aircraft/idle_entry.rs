@@ -380,7 +380,7 @@ fn enter_idle_mode_with(
     {
         return false;
     }
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return false;
     };
     let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
@@ -400,6 +400,7 @@ fn enter_idle_mode_with(
     ) == Some(DisplayLayer::GROUND)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         ) <= landing
         || object.missile_spawn;
@@ -428,7 +429,7 @@ fn enter_idle_mode_with(
         type_ammo: object.ammo,
         docks: !object.dock.is_empty(),
         airport_bound: object.airport_bound,
-        in_playfield: entity.in_playfield(),
+        in_playfield: status.in_playfield(),
         landed,
     };
     enter_idle_mode(
@@ -562,8 +563,15 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn in_air(&mut self) -> bool {
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("idle-mode aircraft");
         crate::sim::movement::air_movement::is_high_flying(
-            self.entity(),
+            entity,
+            status,
             self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )

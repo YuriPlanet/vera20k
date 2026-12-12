@@ -283,14 +283,7 @@ fn immediate_bullet_commits_before_return_with_its_original_sound_order() {
         sim.substrate.pending_delete.object_ids(),
         vec![victim, projectile]
     );
-    assert!(
-        !sim.substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(!sim.substrate.entities.is_object_alive(victim));
     assert_eq!(
         delivery_sounds(&rules, &sim),
         ["DieA", "DEATHREPORT", "DESTROYREPORT"]

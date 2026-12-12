@@ -1063,9 +1063,9 @@ fn per_cell_arrival_uses_native_bridge_admission_and_keeps_the_cached_tag() {
         let actor = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
         sim.substrate
             .entities
-            .get_mut(actor)
+            .status_mut_for_test(actor)
             .unwrap()
-            .set_on_bridge(case["inputs"]["on_bridge"].as_bool().unwrap());
+            .set_on_bridge_for_test(case["inputs"]["on_bridge"].as_bool().unwrap());
         let cached = case["name"] == "cached_after_detach";
         install_event_ingress_map(
             &mut sim,
@@ -2772,7 +2772,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     );
     let object = sim.substrate.allocate_stable_id();
     let type_id = sim.interner.intern("E1");
-    let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         object,
         0,
         0,
@@ -2786,8 +2786,13 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(true);
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .status_mut_for_test(object)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
     sim.trigger_runtime
         .replace_trigger_tag_attachment(TagAttachment::Object(object), Some(tag));
     let cell =
@@ -3735,8 +3740,8 @@ fn history_state(
                 .map(|&id| sim
                     .substrate
                     .entities
-                    .get(id)
-                    .map(|entity| i32::from(entity.lifecycle.object_alive())))
+                    .status(id)
+                    .map(|status| i32::from(status.is_object_alive())))
                 .collect::<Vec<_>>()
         );
     }
@@ -3849,11 +3854,16 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                 crate::map::entities::EntityCategory::Infantry,
             );
             actor.set_owner_for_test(house);
-            actor.lifecycle.set_cell_marked_for_test(true);
             actor
                 .position
                 .set_exact_z_leptons_for_test(Some(integer(height)));
             sim.substrate.entities.insert(actor);
+            sim.substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             id
         });
         let flags = input.get("live_flags").cloned().unwrap_or(json!([0, 0]));
@@ -3931,9 +3941,14 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                                     5,
                                     false,
                                 );
-                            object.lifecycle.set_in_limbo_for_test(true);
                             object.seldom.in_logic_vector.set_for_test(false);
                             sim.substrate.entities.insert(object);
+                            sim.substrate
+                                .entities
+                                .status_mut_for_test(id)
+                                .unwrap()
+                                .lifecycle_mut_for_test()
+                                .set_in_limbo_for_test(true);
                             objects.push(id);
                         } else {
                             objects.push(objects.len() as u64);
@@ -3942,9 +3957,9 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                     "object_alive" => {
                         sim.substrate
                             .entities
-                            .get_mut(objects[integer(&args[1]) as usize])
+                            .status_mut_for_test(objects[integer(&args[1]) as usize])
                             .unwrap()
-                            .lifecycle
+                            .lifecycle_mut_for_test()
                             .set_object_alive_for_test(integer(&args[2]) != 0);
                     }
                     "dispose_object" => {

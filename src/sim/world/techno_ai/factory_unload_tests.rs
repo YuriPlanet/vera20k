@@ -290,24 +290,26 @@ fn fixture(rules: &RuleSet, ini: &IniFile) -> Fixture {
 }
 
 fn actor_input(entities: &mut crate::sim::entity_store::EntityStore, id: u64, native: &Value) {
-    let actor = entities.get_mut(id).unwrap();
+    let (actor, status) = entities.get_mut_with_status_for_test(id).unwrap();
     actor.position.put_location(coord(&native["position"]));
     actor
         .position
         .set_z_for_test((int(&native["position"][2]) / 104) as u8);
-    actor
-        .lifecycle
+    status
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(native["alive"] == 1);
-    actor.lifecycle.set_in_limbo_for_test(native["limbo"] == 1);
-    actor
-        .lifecycle
+    status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(native["limbo"] == 1);
+    status
+        .lifecycle_mut_for_test()
         .set_cell_marked_for_test(native["marked"] == 1);
     actor
         .seldom
         .in_logic_vector
         .set_for_test(native["logic_registered"] == 1);
-    actor.set_in_playfield(native["in_playfield"] == 1);
-    actor.set_on_bridge(native["on_bridge"] == 1);
+    status.set_in_playfield_for_test(native["in_playfield"] == 1);
+    status.set_on_bridge_for_test(native["on_bridge"] == 1);
     actor.health.set_for_test(int(&native["health"]));
     if let Some(barrel) = actor.barrel_facing.as_mut() {
         barrel.snap(
@@ -454,6 +456,7 @@ fn fixture_input(fixture: &mut Fixture, rules: &RuleSet, native: &Value) {
 
 fn assert_actor(
     actor: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     body_facing: crate::sim::movement::FacingClass,
     native: &Value,
     name: &str,
@@ -464,12 +467,12 @@ fn assert_actor(
         "{name}: Location"
     );
     for (key, actual) in [
-        ("alive", actor.lifecycle.object_alive()),
-        ("limbo", actor.lifecycle.in_limbo()),
-        ("marked", actor.lifecycle.cell_marked()),
+        ("alive", status.is_object_alive()),
+        ("limbo", status.in_limbo()),
+        ("marked", status.cell_marked()),
         ("logic_registered", actor.seldom.in_logic_vector.is_member()),
-        ("in_playfield", actor.in_playfield()),
-        ("on_bridge", actor.on_bridge()),
+        ("in_playfield", status.in_playfield()),
+        ("on_bridge", status.on_bridge()),
     ] {
         assert_eq!(json!(u8::from(actual)), native[key], "{name}: {key}");
     }
@@ -512,16 +515,26 @@ fn assert_actor(
 
 fn assert_snapshot(fixture: &Fixture, native: &Value, name: &str) {
     let sim = &fixture.sim;
-    let product = sim.substrate.entities.get(fixture.product).unwrap();
-    let producer = sim.substrate.entities.get(fixture.producer).unwrap();
+    let (product, product_status) = sim
+        .substrate
+        .entities
+        .get_with_status(fixture.product)
+        .unwrap();
+    let (producer, producer_status) = sim
+        .substrate
+        .entities
+        .get_with_status(fixture.producer)
+        .unwrap();
     assert_actor(
         product,
+        product_status,
         sim.substrate.entities.body_facing(fixture.product).unwrap(),
         &native["product"],
         name,
     );
     assert_actor(
         producer,
+        producer_status,
         sim.substrate
             .entities
             .body_facing(fixture.producer)
@@ -866,21 +879,23 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             )
             .unwrap();
         for (id, actor) in [(yard, &before["producer"]), (product, &before["product"])] {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
             entity.position.put_location(coord(&actor["location"]));
             entity.health.set_for_test(int(&actor["health"]));
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(actor["alive"] == 1);
-            entity.lifecycle.set_in_limbo_for_test(actor["limbo"] == 1);
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(actor["limbo"] == 1);
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(actor["marked"] == 1);
             entity
                 .seldom
                 .in_logic_vector
                 .set_for_test(actor["logic"] == 1);
-            entity.set_in_playfield(actor["in_playfield"] == 1);
+            status.set_in_playfield_for_test(actor["in_playfield"] == 1);
             assert_eq!(actor["contacts"], json!([0]));
             assert!(entity.seldom.radio_contacts.is_empty());
             assert_eq!(

@@ -60,8 +60,8 @@ pub(crate) fn psychic_detection_sites<'a>(
     let entities = entity_store;
     let owned = entities.owned_ids(viewer, crate::map::entities::EntityCategory::Structure);
     owned.iter().filter_map(move |&id| {
-        let entity = entities.get(id)?;
-        if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+        let (entity, status) = entities.get_with_status(id)?;
+        if !status.is_object_alive() || status.in_limbo() {
             return None;
         }
         let radius = interner
@@ -80,7 +80,11 @@ pub(crate) fn psychic_detection_sites<'a>(
             return None;
         }
         Some((
-            crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
+            crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ),
             radius << 8,
         ))
     })

@@ -374,9 +374,10 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
     let detonate = |sim: &mut Simulation, warhead: &str| {
         let warhead_ref = sim.interner.intern(warhead);
         let impact = {
-            let entity = sim.substrate.entities.get(target).unwrap();
+            let (entity, status) = sim.substrate.entities.get_with_status(target).unwrap();
             crate::sim::movement::ground_pose::object_get_coords(
                 entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         };
@@ -450,9 +451,10 @@ fn a_removed_effect_fires_its_remove_weapon() {
 
     let warhead_ref = sim.interner.intern("REMWH");
     let impact = {
-        let entity = sim.substrate.entities.get(target).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(target).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         )
     };
@@ -745,9 +747,10 @@ fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
         let dice = probe.random_double();
         assert!(dice > 0.05, "the seed's dice must miss the base chance");
         let coords = {
-            let target = sim.entities().get(target).expect("target");
+            let (target, status) = sim.entities().get_with_status(target).expect("target");
             crate::sim::movement::ground_pose::object_get_coords(
                 target,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         };
@@ -1424,11 +1427,15 @@ fn temporal_action_pauses_the_effect_animation() {
         .instances()[0]
         .anim()
         .expect("the effect animation");
-    sim.substrate
+    let (entity, status) = sim
+        .substrate
         .entities
-        .get_mut(target)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(1));
+        .get_mut_with_status_for_test(target)
+        .unwrap();
+    entity.set_temporal_for_test(
+        status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(1),
+    );
     crate::sim::attach_effect::update_phobos_attach_effects_temporal(
         target,
         &rules,
@@ -1466,11 +1473,12 @@ fn temporal_action_pauses_the_effect_animation() {
         "Temporal alone does not set the pause byte"
     );
 
-    sim.substrate
+    let (entity, status) = sim
+        .substrate
         .entities
-        .get_mut(target)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::default());
+        .get_mut_with_status_for_test(target)
+        .unwrap();
+    entity.set_temporal_for_test(status, crate::sim::temporal::TemporalState::default());
     sim.update_phobos_attach_effects(target, &rules);
     assert!(
         !sim.substrate

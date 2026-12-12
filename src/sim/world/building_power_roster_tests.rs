@@ -142,10 +142,10 @@ fn retail_destroyed_shipyard_leaves_power_before_its_marked_body_retires() {
         }
         hit(&mut sim, &rules, yard);
     }
-    let retained = sim.entities().get(yard).unwrap();
+    let (retained, retained_status) = sim.entities().get_with_status(yard).unwrap();
     assert_eq!(retained.health.current(), 0);
-    assert!(retained.lifecycle.object_alive() && retained.lifecycle.cell_marked());
-    assert!(!retained.lifecycle.in_limbo() && !retained.death.is_dying());
+    assert!(retained_status.is_object_alive() && retained_status.cell_marked());
+    assert!(!retained_status.in_limbo() && !retained_status.is_dying());
     assert!(
         !sim.houses[&owner]
             .base_projection()
@@ -170,8 +170,8 @@ fn retail_destroyed_shipyard_leaves_power_before_its_marked_body_retires() {
     sim.object_ai_visit_one_with_effects(yard, &rules, &mut super::ObjectAiCtx::default());
     assert!(
         sim.entities()
-            .get(yard)
-            .is_none_or(|entity| entity.lifecycle.in_limbo())
+            .status(yard)
+            .is_none_or(|status| status.in_limbo())
     );
     sim.assess_house_derived_state(owner, &rules, &mut FrameEffects::default());
     assert_eq!(sim.power_states[&owner].total_drain(), 25);

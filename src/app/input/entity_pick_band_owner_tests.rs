@@ -62,7 +62,7 @@ fn spawn_mobile(
     type_id: &str,
 ) {
     let type_ref = sim.intern(type_id);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let entity = GameEntity::new_at_frame_zero_for_test(
         sid,
         rx,
         ry,
@@ -77,8 +77,12 @@ fn spawn_mobile(
         false,
     );
     // Revealed onto the map — the picker refuses limbo objects.
-    entity.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(entity);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(sid)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 }
 
 fn encounter_order(sim: &Simulation) -> Vec<u64> {

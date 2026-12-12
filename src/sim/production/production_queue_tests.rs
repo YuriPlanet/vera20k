@@ -179,25 +179,26 @@ fn assert_busy_factory_exit_receiver(
     product: u64,
     receiver: u64,
 ) {
-    let producer = sim.substrate.entities.get(receiver).unwrap();
+    let (producer, producer_status) = sim.substrate.entities.get_with_status(receiver).unwrap();
     let expected = crate::sim::movement::building_exit_coordinate(
         crate::sim::movement::ground_pose::position_world_coord(&producer.position),
         rules.object(sim.resolve(producer.type_ref())).unwrap(),
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
+                producer_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         },
     );
-    let placed = sim.substrate.entities.get(product).unwrap();
+    let (placed, placed_status) = sim.substrate.entities.get_with_status(product).unwrap();
     assert_eq!(
         crate::sim::movement::ground_pose::position_world_coord(&placed.position),
         expected,
         "the existing coordinate owner uses the chosen receiver's supplied pose"
     );
     assert_eq!(placed.archive_target(), producer.archive_target());
-    assert!(!placed.lifecycle.in_limbo());
+    assert!(!placed_status.in_limbo());
     assert_eq!(
         producer.mission.queued().known(),
         Some(crate::sim::mission::MissionType::Unload)
@@ -261,9 +262,9 @@ fn busy_factory_exit_failed_chosen_receiver_returns_once_and_restores_attachment
         // the caller incorrectly attempts another eligible candidate.
         sim.substrate
             .entities
-            .get_mut(product)
+            .status_mut_for_test(product)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(true);
         let registry = sim.production.factories().clone();
         let credits = sim.houses[&owner].economy().credits();
@@ -277,8 +278,8 @@ fn busy_factory_exit_failed_chosen_receiver_returns_once_and_restores_attachment
             busy_factory_exit_attempt(&mut sim, &rules, owner, product),
             None
         );
-        let held = sim.substrate.entities.get(product).unwrap();
-        assert!(held.lifecycle.in_limbo());
+        let (held, held_status) = sim.substrate.entities.get_with_status(product).unwrap();
+        assert!(held_status.in_limbo());
         assert_eq!(
             held.archive_target(),
             sim.substrate.entities.get(3).unwrap().archive_target(),
@@ -553,7 +554,11 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                     );
             }
         }
-        let actor = sim.substrate.entities.get_mut(product).unwrap();
+        let (actor, actor_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(product)
+            .unwrap();
         actor
             .position
             .put_location(coord(&before["product"]["position"]));
@@ -578,7 +583,9 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
             // delayed result, restoration and RNG. Mark/lifecycle parity for
             // this different refusal cause is explicitly excluded.
             assert_eq!(before["product"]["marked"], 0);
-            actor.lifecycle.set_cell_marked_for_test(true);
+            actor_status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
         // Native before is post-constructor. Import that declared boundary;
         // this compares ExitObject, not Factory construction/charge or release.
@@ -844,14 +851,7 @@ fn full_local_outlist_drops_strip_place_and_replay_keeps_it_dropped() {
             .iter()
             .all(|command| matches!(command.payload, Command::Stop { .. }))
     );
-    assert!(
-        live.substrate
-            .entities
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(live.substrate.entities.in_limbo(held));
     assert_eq!(live.pending_command_snapshot(), [future.clone()]);
 
     // Playback has no saturated local queue. The recorded admitted batch
@@ -871,15 +871,7 @@ fn full_local_outlist_drops_strip_place_and_replay_keeps_it_dropped() {
         .unwrap();
     assert_eq!(replay_output.take_admitted_commands(), admitted);
     assert_eq!(replay_output.tick.state_hash, output.tick.state_hash);
-    assert!(
-        replay
-            .substrate
-            .entities
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(replay.substrate.entities.in_limbo(held));
 
     // Strip consumed its completion link even though append failed. It must
     // not retry that PLACE after the next transfer reopens the local queue.
@@ -899,14 +891,7 @@ fn full_local_outlist_drops_strip_place_and_replay_keeps_it_dropped() {
             )
             .unwrap();
         assert!(next.take_admitted_commands().is_empty());
-        assert!(
-            sim.substrate
-                .entities
-                .get(held)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.in_limbo(held));
         assert_eq!(sim.pending_command_snapshot(), [future.clone()]);
     }
 }
@@ -975,7 +960,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
             .unwrap()
             .entity_id
             .unwrap();
-        let building = sim.substrate.entities.get(object).unwrap();
+        let (building, building_status) = sim.substrate.entities.get_with_status(object).unwrap();
         let ctor = control["boundaries"]
             .as_array()
             .unwrap()
@@ -992,7 +977,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
                 .as_i64()
                 .unwrap()
         );
-        assert!(building.lifecycle.in_limbo() && !building.lifecycle.cell_marked());
+        assert!(building_status.in_limbo() && !building_status.cell_marked());
         assert!(!building.seldom.in_logic_vector.is_member());
         if control["input"]["equal_sample_control"] == true {
             // Same isolated health-sampling rung as the native equality control;
@@ -1352,8 +1337,8 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             crate::sim::ai_base_building::BuildingExit::Placed,
             "human {human}"
         );
-        let unit = sim.substrate.entities.get(product).unwrap();
-        assert!(!unit.lifecycle.in_limbo());
+        let (unit, unit_status) = sim.substrate.entities.get_with_status(product).unwrap();
+        assert!(!unit_status.in_limbo());
         let at = (unit.position.rx(), unit.position.ry());
         assert!(
             (12..12 + width).contains(&at.0) && (12..12 + height).contains(&at.1),

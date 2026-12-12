@@ -43,8 +43,13 @@ fn scene_from(
             let mut entity = GameEntity::test_default_of_category(id, name, "A", 5, 5, category);
             entity.set_type_ref_for_test(sim.interner.intern(name));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.lifecycle.set_object_alive_for_test(true);
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(true);
             id
         })
         .collect();

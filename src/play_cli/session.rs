@@ -151,26 +151,34 @@ impl Session {
             return Err(reason.into());
         }
         for &id in order.actors() {
-            if !sim.entities().get(id).is_some_and(|actor| {
-                actor.owner() == self.house
-                    && actor.is_alive()
-                    && actor.is_active()
-                    && !actor.in_limbo()
-            }) {
+            if !sim
+                .entities()
+                .get_with_status(id)
+                .is_some_and(|(actor, status)| {
+                    actor.owner() == self.house
+                        && actor.is_alive()
+                        && status.is_active()
+                        && !status.in_limbo()
+                })
+            {
                 return Err(format!("object {id} is not an active local actor"));
             }
         }
         for &id in order.referenced() {
-            if !sim.entities().get(id).is_some_and(|target| {
-                target.is_alive()
-                    && !target.in_limbo()
-                    && (target.owner() == self.house
-                        || sim.fog().is_cell_visible(
-                            self.house,
-                            target.position.rx(),
-                            target.position.ry(),
-                        ))
-            }) {
+            if !sim
+                .entities()
+                .get_with_status(id)
+                .is_some_and(|(target, status)| {
+                    target.is_alive()
+                        && !status.in_limbo()
+                        && (target.owner() == self.house
+                            || sim.fog().is_cell_visible(
+                                self.house,
+                                target.position.rx(),
+                                target.position.ry(),
+                            ))
+                })
+            {
                 return Err(format!("object {id} is not a visible living object"));
             }
         }
@@ -369,8 +377,8 @@ impl Session {
         };
         let mut units = Vec::new();
         let mut contacts = Vec::new();
-        for entity in sim.entities().values_sorted() {
-            if !entity.is_alive() || entity.in_limbo() {
+        for (entity, status) in sim.entities().values_with_status() {
+            if !entity.is_alive() || status.in_limbo() {
                 continue;
             }
             let (x, y) = (entity.position.rx(), entity.position.ry());

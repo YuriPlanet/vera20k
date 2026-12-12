@@ -2713,11 +2713,11 @@ impl Simulation {
             else {
                 continue;
             };
-            let Some(entity) = self.substrate.entities.get_mut(slave) else {
+            let Some((entity, status)) = self.substrate.entities.get_mut_with_status(slave) else {
                 continue;
             };
             entity.seldom.slave.owner = None;
-            if entity.lifecycle.in_limbo() {
+            if status.in_limbo() {
                 self.slave_dies_inside(slave, killer, rules, frame_effects);
                 continue;
             }
@@ -3049,14 +3049,7 @@ mod tests {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         ));
-        assert!(
-            sim.substrate
-                .entities
-                .get(slave)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.in_limbo(slave));
         assert_eq!(
             sim.substrate
                 .entities
@@ -3073,8 +3066,8 @@ mod tests {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         )));
-        let entity = sim.substrate.entities.get(slave).unwrap();
-        assert!(!entity.lifecycle.in_limbo());
+        let (entity, status) = sim.substrate.entities.get_with_status(slave).unwrap();
+        assert!(!status.in_limbo());
         assert_eq!(entity.sub_cell(), Some(0));
         assert_eq!(
             (entity.position.sub_x(), entity.position.sub_y()),
@@ -3111,9 +3104,9 @@ mod tests {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(slave)
+            .status_mut_for_test(slave)
             .unwrap()
-            .set_on_bridge(true);
+            .set_on_bridge_for_test(true);
         let centre = crate::util::lepton::CELL_CENTER_LEPTON;
         assert!(sim.with_object_placement_scope(|sim| sim.unlimbo_slave(
             slave,
@@ -3122,7 +3115,7 @@ mod tests {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         )));
-        assert!(sim.substrate.entities.get(slave).unwrap().on_bridge());
+        assert!(sim.substrate.entities.on_bridge(slave));
     }
 
     #[test]

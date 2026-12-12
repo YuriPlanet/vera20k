@@ -73,10 +73,9 @@ impl VisceroidScene {
     }
 
     pub(crate) fn type_name(&self, id: u64) -> Option<String> {
-        let entity = self.sim.substrate.entities.get(id)?;
-        entity
-            .lifecycle
-            .object_alive()
+        let (entity, status) = self.sim.substrate.entities.get_with_status(id)?;
+        status
+            .is_object_alive()
             .then(|| self.sim.interner.resolve(entity.type_ref()).to_owned())
     }
 

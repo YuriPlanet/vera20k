@@ -22,6 +22,7 @@ use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::Health;
 use crate::sim::components::{NavigationState, Position};
+use crate::sim::entity_store::HotStatus;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
 use crate::sim::movement::locomotor::LocomotorState;
@@ -29,7 +30,6 @@ use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::radio::Contacts;
 use crate::sim::superweapon::invulnerability::InvulnerabilityState;
-use crate::sim::world::ObjectLifecycle;
 use crate::util::sparse::Sparse;
 
 mod attach_effect;
@@ -199,23 +199,6 @@ pub struct GameEntity {
     /// Whether this actor uses a VXL/HVA model. Construction and live type
     /// changes resolve it from the type's effective art ([`Self::is_voxel`]).
     is_voxel: bool,
-
-    /// Offline for want of a powering building (`TechnoClass+0x1C8`), a
-    /// [`Deactivation`] that `sim::powered_unit` owns.
-    ///
-    /// [`Deactivation`]: crate::sim::powered_unit::Deactivation
-    #[serde(default)]
-    pub deactivated: crate::sim::powered_unit::Deactivation,
-    /// Independent, serialized ObjectClass lifecycle facts, an
-    /// [`ObjectLifecycle`] that `world::lifecycle` owns.
-    #[serde(default)]
-    pub lifecycle: ObjectLifecycle,
-    /// The playfield membership (`TechnoClass+0x3D5`), a
-    /// [`PlayfieldMembership`] that `world::playfield_membership` owns.
-    ///
-    /// [`PlayfieldMembership`]: crate::sim::world::PlayfieldMembership
-    #[serde(default)]
-    pub(crate) in_playfield: crate::sim::world::PlayfieldMembership,
     /// Foot's independent tracker Cell, slot-notification Cell and retained
     /// airborne-vector membership. Only the shared Foot air owner writes them.
     /// `None` represents `FootAirState::new(self.stable_id)`.
@@ -286,12 +269,6 @@ pub struct GameEntity {
     /// [`DamageFires`]: crate::sim::anim_class::DamageFires
     #[serde(default)]
     pub(crate) damage_fires: Sparse<crate::sim::anim_class::DamageFires>,
-    /// ObjectClass::OnBridge (`Object+0x8C`), an [`OnBridge`] that
-    /// `movement::movement_bridge` owns.
-    ///
-    /// [`OnBridge`]: crate::sim::movement::movement_bridge::OnBridge
-    #[serde(default)]
-    pub(crate) on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
     /// Derived read cache for the cloak runtime owned by `sim::cloak_disguise`.
@@ -330,9 +307,6 @@ pub struct GameEntity {
     /// TemporalTargetingMe), written only by `temporal`.
     #[serde(default)]
     pub temporal: Sparse<crate::sim::temporal::TemporalState>,
-    /// Shared warp-out flag used by Temporal, Teleport and Ares building chronoshift.
-    #[serde(default)]
-    being_warped_out: bool,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///
@@ -344,13 +318,6 @@ pub struct GameEntity {
     ///
     /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
     pub(crate) pending_entry: crate::sim::docking::building_dock::PendingEntry,
-    /// The dying mark, a [`TerminalLifetime`] that `world::lifecycle` owns.
-    /// Products derived from the entities (the movement pass's blocker plane
-    /// and block sets) follow it through the store's touch log, like any
-    /// other field.
-    ///
-    /// [`TerminalLifetime`]: crate::sim::world::TerminalLifetime
-    pub death: crate::sim::world::TerminalLifetime,
     /// The crash latch (`FootClass+0x425`/`+0x426`), a [`CrashLatch`] that
     /// `world::crash` owns.
     #[serde(default)]
@@ -1200,44 +1167,21 @@ impl GameEntity {
         self.seldom.nominal_survivor = true;
     }
 
-    #[inline]
-    pub fn is_warped_out(&self) -> bool {
-        self.being_warped_out
-    }
-
-    /// Enter the shared warp-out state (Temporal erase head, ChronoWarp
-    /// departure, or Ares building chronoshift).
-    pub(super) fn enter_warp_out(&mut self) {
-        self.being_warped_out = true;
-    }
-
-    /// Leave the shared warp-out state (Temporal chain release, ChronoWarp
-    /// departure completion, or Ares building chronoshift finish).
-    pub(super) fn exit_warp_out(&mut self) {
-        self.being_warped_out = false;
-    }
-
-    /// Install a fixture's warp-out state directly without driving a warp transition.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn set_warped_out_for_test(&mut self, value: bool) {
-        self.being_warped_out = value;
-    }
-
     /// Whether an Ares ChronoWarp holds this building warped out. Only Ares
     /// code writes it, so in a game Ares doesn't play in it stays false.
     pub(crate) fn ares_chronoshifting(&self) -> bool {
         self.seldom.ares.ares_chronoshifting
     }
 
-    /// The ChronoWarp's Building arm (Ares 3.0 `1006F4D0`) warps it out.
-    pub(crate) fn begin_ares_chronoshift(&mut self) {
-        self.enter_warp_out(); // Ares 3.0 1006FA8C, before BuildingExt+0D
+    /// Set the Ares building-chronoshift latch (paired with `HotStatus::enter_warp_out`
+    /// inside [`crate::sim::entity_store::EntityStore::begin_ares_chronoshift`]).
+    pub(crate) fn begin_ares_chronoshift_flag(&mut self) {
         self.seldom.ares.ares_chronoshifting = true;
     }
 
-    /// ChronoWarpStateMachine::Update (Ares 3.0 `10070230`) puts it back.
-    pub(crate) fn end_ares_chronoshift(&mut self) {
-        self.exit_warp_out(); // Ares 3.0 10070625, before BuildingExt+0D
+    /// Clear the Ares building-chronoshift latch (paired with `HotStatus::exit_warp_out`
+    /// inside [`crate::sim::entity_store::EntityStore::end_ares_chronoshift`]).
+    pub(crate) fn end_ares_chronoshift_flag(&mut self) {
         self.seldom.ares.ares_chronoshifting = false;
     }
 
@@ -1775,28 +1719,6 @@ impl GameEntity {
     /// remain intact.
     pub(crate) fn clear_live_path_head(&mut self) {
         self.navigation.path_replay_mut().clear_live_head();
-    }
-
-    /// The stored playfield membership (`TechnoClass+0x3D5`).
-    pub fn in_playfield(&self) -> bool {
-        self.in_playfield.get()
-    }
-
-    /// A fixture's playfield membership.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_playfield(&mut self, in_playfield: bool) {
-        self.in_playfield.store(in_playfield);
-    }
-
-    /// `Object+0x8C`, OnBridge; see the field.
-    pub fn on_bridge(&self) -> bool {
-        self.on_bridge.get()
-    }
-
-    /// A fixture's OnBridge.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_on_bridge(&mut self, on_bridge: bool) {
-        self.on_bridge.store(on_bridge);
     }
 
     /// The spot an infantryman holds in its cell; see the field.
@@ -2479,9 +2401,6 @@ impl GameEntity {
             category,
             veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
             is_voxel,
-            deactivated: Default::default(),
-            lifecycle: ObjectLifecycle::default(),
-            in_playfield: Default::default(),
             foot_air: None,
             locomotor: None,
             navigation: NavigationState::at_frame(construction_frame),
@@ -2502,7 +2421,6 @@ impl GameEntity {
             unit_delivery_no_base: false,
             rare_links: Sparse::default(),
             damage_fires: Default::default(),
-            on_bridge: Default::default(),
             animation: None,
             cloak: None,
             stealth_ability: StealthAbility::default(),
@@ -2512,10 +2430,8 @@ impl GameEntity {
             fall: Sparse::default(),
             invulnerability: None,
             temporal: Default::default(),
-            being_warped_out: false,
             berserk: Default::default(),
             pending_entry: Default::default(),
-            death: crate::sim::world::TerminalLifetime::default(),
             crash: crate::sim::world::CrashLatch::default(),
             sinking: crate::sim::world::SinkingState::default(),
             passenger_role: Sparse::default(),
@@ -3051,23 +2967,6 @@ impl GameEntity {
         self.seldom.fire_particle_system.forget();
     }
 
-    /// Wave (0x75F3F3) and area damage (0x4899F1) both require a live,
-    /// cell-marked object outside limbo with positive health.
-    pub fn is_live_on_map(&self) -> bool {
-        self.lifecycle.object_alive()
-            && self.lifecycle.cell_marked()
-            && !self.lifecycle.in_limbo()
-            && self.is_alive()
-    }
-
-    /// The railgun line's cell walk skips objects in their death sequence.
-    pub(crate) fn reachable_in_cell_list(&self) -> bool {
-        self.is_alive()
-            && !self.death.is_dying()
-            && !self.lifecycle.in_limbo()
-            && self.lifecycle.object_alive()
-    }
-
     /// Give a woken object the `owed` visits the live pass counted instead
     /// of running (`EntityStore::wake_slot`): what an idle visit changes,
     /// `TechnoClass::AI_Update`'s `+0xC4` increment (`0x006FA646`) once per
@@ -3077,46 +2976,18 @@ impl GameEntity {
         self.mission.add_owed_ai_visits(owed);
     }
 
-    /// Whether ObjectClass native-alive state is set. This is intentionally
-    /// independent from health and the Rust death-sequence state.
-    /// `Object+0x90`, IsAlive; see the field.
-    pub fn is_object_alive(&self) -> bool {
-        self.lifecycle.object_alive()
+    /// Alive as per-object AI and unit firing evaluate it, joined with this
+    /// entity's dense [`HotStatus`] column.
+    #[inline]
+    pub fn is_ai_alive_with(&self, status: HotStatus) -> bool {
+        status.is_ai_alive(self.is_alive(), self.crash.is_crashing())
     }
 
-    /// `ObjectClass+0x81`, InLimbo: off the map, as an object still in its
-    /// factory or a transport, or a V3 rocket in its launcher.
-    pub fn in_limbo(&self) -> bool {
-        self.lifecycle.in_limbo()
-    }
-
-    /// IsAlive (`Object+0x90`) without the `TerminalLifetime` dying mark.
-    /// VERA-only: the mark, which native lacks, adds the SHP death sequence
-    /// of a non-Infantry object; those records are its source of truth. An
-    /// infantry corpse answers true: it keeps IsAlive at Health 0 until its
-    /// death sequence UnInits it (`world::infantry_death`).
-    pub fn is_active(&self) -> bool {
-        self.lifecycle.object_alive() && !self.death.is_dying()
-    }
-
-    /// ObjectClass IsAlive (`+0x90`) as the per-object AI and a Unit's fire
-    /// update read it. Native clears it when an ordinary death UnInits the
-    /// object inside ReceiveDamage; VERA defers that UnInit, so Health 0 counts
-    /// as dead here unless the object is crashing, and a wreck keeps IsAlive
-    /// until its impact. An infantry corpse on its death sequence answers
-    /// false here, though it keeps IsAlive and its visit.
-    pub fn is_ai_alive(&self) -> bool {
-        self.is_active() && (self.health.current() > 0 || self.crash.is_crashing())
-    }
-
-    /// `MissionClass::AI @ 0x005B3060`'s gate before the mission handler, the
-    /// same for every class: IsAlive (`+0x90`, `0x005B306C`; while VERA defers
-    /// UnInit, [`Self::is_active`]), the dispatch timer run out (`+0xC8`,
-    /// `+0xD0`, `0x005B307A..0x005B30A1`) and Health above zero (`+0x6C`,
-    /// signed, `0x005B30A7`). A crashing wreck is alive at Health 0: its Techno
-    /// AI runs, but no handler does and its timer is not rewritten.
-    pub(crate) fn mission_handler_due(&self, now: u32) -> bool {
-        self.is_active() && self.mission.dispatch_timer().due(now) && self.health.current() > 0
+    /// Mission handler dispatch gate, joined with this entity's dense
+    /// [`HotStatus`] column.
+    #[inline]
+    pub(crate) fn mission_handler_due_with(&self, status: HotStatus, now: u32) -> bool {
+        status.is_active() && self.mission.dispatch_timer().due(now) && self.health.current() > 0
     }
 
     /// Infantry522510's Doing27..30 deployment predicate. Undeploy31 already
@@ -3372,31 +3243,42 @@ mod lifecycle_tests {
 
     #[test]
     fn lifecycle_authority_state_axes_are_independent() {
+        use crate::sim::world::ObjectLifecycle;
+
         let mut e = GameEntity::test_default(1, "E1", "Americans", 3, 3);
-        assert_eq!(e.lifecycle, ObjectLifecycle::default());
+        let mut status = HotStatus::default();
+        assert_eq!(status.lifecycle(), ObjectLifecycle::default());
         assert!(!e.seldom.in_logic_vector.is_member());
         assert!(!e.seldom.removal_facts.dirty_rect_eligible());
         assert!(!e.seldom.kill_record.is_recorded());
 
         // Exercise every combination without deriving one fact from another.
         for bits in 0u8..64 {
-            e.lifecycle.set_object_alive_for_test(bits & 0b00_0001 != 0);
-            e.lifecycle.set_in_limbo_for_test(bits & 0b00_0010 != 0);
-            e.lifecycle.set_cell_marked_for_test(bits & 0b00_0100 != 0);
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(bits & 0b00_0001 != 0);
+            status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(bits & 0b00_0010 != 0);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(bits & 0b00_0100 != 0);
             e.seldom.in_logic_vector.set_for_test(bits & 0b00_1000 != 0);
-            e.death.set_dying_for_test(bits & 0b01_0000 != 0);
+            status
+                .death_mut_for_test()
+                .set_dying_for_test(bits & 0b01_0000 != 0);
             e.health
                 .set_for_test(if bits & 0b10_0000 != 0 { 1 } else { 0 });
 
-            assert_eq!(e.is_object_alive(), bits & 0b00_0001 != 0);
-            assert_eq!(e.lifecycle.in_limbo(), bits & 0b00_0010 != 0);
-            assert_eq!(e.lifecycle.cell_marked(), bits & 0b00_0100 != 0);
+            assert_eq!(status.is_object_alive(), bits & 0b00_0001 != 0);
+            assert_eq!(status.in_limbo(), bits & 0b00_0010 != 0);
+            assert_eq!(status.cell_marked(), bits & 0b00_0100 != 0);
             assert_eq!(e.seldom.in_logic_vector.is_member(), bits & 0b00_1000 != 0);
-            assert_eq!(e.death.is_dying(), bits & 0b01_0000 != 0);
+            assert_eq!(status.is_dying(), bits & 0b01_0000 != 0);
             assert_eq!(e.is_alive(), bits & 0b10_0000 != 0);
             assert_eq!(
-                e.is_active(),
-                e.lifecycle.object_alive() && !e.death.is_dying(),
+                status.is_active(),
+                status.lifecycle().object_alive() && !status.death().is_dying(),
             );
         }
     }

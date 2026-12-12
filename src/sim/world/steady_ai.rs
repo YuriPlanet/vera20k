@@ -339,8 +339,9 @@ pub(super) fn steady_visit_acts(
         illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
+    let status = entities.status_at(slot);
     bombs.has_bomb(id)
-        || (handler && entity.mission_handler_due(frame))
+        || (handler && entity.mission_handler_due_with(status, frame))
         || (!counted_recover
             && entities
                 .estimated_health_at(slot)
@@ -649,6 +650,7 @@ pub(super) fn steady_candidate(
 /// manager record it reads wakes the entity whenever it appears or leaves.
 fn steady_impossible(
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     object: &ObjectType,
     rules: &RuleSet,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
@@ -672,13 +674,13 @@ fn steady_impossible(
     {
         return true;
     }
-    !entity.lifecycle.object_alive()
-        || entity.lifecycle.in_limbo()
-        || entity.death.is_dying()
+    !status.is_object_alive()
+        || status.in_limbo()
+        || status.is_dying()
         || entity.active_tube().is_some()
-        || entity.deactivated.is_offline()
+        || status.is_offline()
         || !entity.drain.is_idle()
-        || entity.needs_warp_ai()
+        || entity.needs_warp_ai(status)
         || entity.berserk.is_active()
         || entity.veterancy.rank_changed()
         || entity.behind_anim().is_some()
@@ -736,11 +738,13 @@ fn resting_candidate_at(
         return None;
     }
     let entity = entities.get_slot(slot)?;
+    let status = entities.status_at(slot);
     let object = interner.object_type(entity.type_ref(), rules)?;
     let (quiet, quiet_imp) = if quiet_done {
         (None, false)
     } else if quiet_impossible(
         entity,
+        status,
         entities.attack_target_at(slot),
         object,
         rules,
@@ -784,7 +788,7 @@ fn resting_candidate_at(
     };
     let (steady, steady_imp) = if steady_done {
         (false, false)
-    } else if steady_impossible(entity, object, rules, slave_managers) {
+    } else if steady_impossible(entity, status, object, rules, slave_managers) {
         debug_assert!(!steady_candidate(
             hidden_occupation,
             entities,
@@ -950,16 +954,19 @@ fn ai_rests(
             entities.passive_scan_at(slot),
         )
         // The visit's own gates: alive, not dying, no tube.
-        && entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
-        && entity.active_tube().is_none()
-        // A Unit's offline sparks (`0x007360C9`) and both drain steps.
-        && !entity.deactivated.is_offline()
-        && entity.drain.is_idle()
-        // The Temporal prologue: no chain warping it, neither warped out nor
-        // warping in.
-        && !entity.needs_warp_ai()
+        && {
+            let status = entities.status_at(slot);
+            status.is_object_alive()
+                && !status.in_limbo()
+                && !status.is_dying()
+                && !status.is_offline()
+                && entity.active_tube().is_none()
+                // Both drain steps.
+                && entity.drain.is_idle()
+                // The Temporal prologue: no chain warping it, neither warped out nor
+                // warping in.
+                && !entity.needs_warp_ai(status)
+        }
         // A Unit's death count (`0x0073635B`) and firing counter
         // (Unit7363C9); the Hunt queue (`0x007363DE`) asks only a type that
         // deploys into a building.

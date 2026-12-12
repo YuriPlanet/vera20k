@@ -222,6 +222,7 @@ pub(crate) fn hostile_gap_for_viewer(
     }
     Some(building_gap_source(
         entity,
+        entities.on_bridge(entity.stable_id()),
         ty.gap_radius_in_cells,
         resolved_terrain,
     ))
@@ -363,8 +364,8 @@ pub(super) fn gap_operational_state(
     id: u64,
     rules: &RuleSet,
 ) -> Option<(bool, i32)> {
-    let entity = entities.get(id)?;
-    if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+    let (entity, status) = entities.get_with_status(id)?;
+    if !status.is_object_alive() || status.in_limbo() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -418,9 +419,9 @@ pub(crate) fn visit_building_operational(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> Option<bool> {
-    let entity = entities
-        .get(id)
-        .filter(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())?;
+    let (entity, _) = entities
+        .get_with_status(id)
+        .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())?;
     let operational = operational_state_of(
         interner,
         power_states,
@@ -927,7 +928,7 @@ impl Simulation {
         active: bool,
         radius: i32,
     ) {
-        let Some(entity) = substrate.entities.get_mut(id) else {
+        let Some((entity, status)) = substrate.entities.get_mut_with_status(id) else {
             return;
         };
         // CreateGap/DestroyGap (0x006FB170/0x006FB470) branch on PlayerPtr+0x1F5;
@@ -953,7 +954,12 @@ impl Simulation {
         }
         deposit.active = active;
         let radius = deposit.radius;
-        let source = building_gap_source(entity, radius, resolved_terrain.as_ref());
+        let source = building_gap_source(
+            entity,
+            status.on_bridge(),
+            radius,
+            resolved_terrain.as_ref(),
+        );
         fog.ensure_viewer(viewer);
         let spy_sat_active = houses
             .iter()
@@ -1158,10 +1164,11 @@ fn map_callback_gap_radius(
 /// ([`vision::conceal_area_centre`]).
 pub(super) fn building_gap_source(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     radius: i32,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> vision::GapGeneratorSource {
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let location = crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
     let (rx, ry) = vision::conceal_area_centre([location.x, location.y, location.z]);
     vision::GapGeneratorSource {
         stable_id: entity.stable_id(),

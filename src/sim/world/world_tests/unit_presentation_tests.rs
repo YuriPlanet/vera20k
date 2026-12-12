@@ -56,6 +56,7 @@ fn a_jumpjet_cruising_over_water_leaves_no_wake() {
         super::wake_anchor_for(
             jumpjet,
             jumpjet_facing,
+            sim.substrate.entities.on_bridge(id),
             object,
             &rules,
             speed,
@@ -271,6 +272,7 @@ Wake=MYWAKE
     let (_, name) = super::wake_anchor_for(
         walker,
         walker_facing,
+        sim.substrate.entities.on_bridge(id),
         object,
         &rules,
         speed,

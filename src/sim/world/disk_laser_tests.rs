@@ -102,13 +102,17 @@ impl Scene {
             .body_facing_mut_for_test(source)
             .unwrap() =
             FacingClass::new(input["primary_facing"].as_u64().unwrap() as u16, 100);
-        let entity = sim.substrate.entities.get_mut(source).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(source)
+            .unwrap();
         entity.barrel_facing = Some(FacingClass::new(
             input["secondary_facing"].as_u64().unwrap() as u16,
             100,
         ));
-        entity
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
         entity.set_techno_ctor_random_word_for_test(int(
             &native()["lifecycle_priors"]["source_report_selector"],

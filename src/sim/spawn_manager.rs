@@ -680,9 +680,9 @@ impl SpawnManagerState {
                 SpawnSlotState::KamikazeWait => true,
                 SpawnSlotState::InFlight => slot
                     .spawn
-                    .and_then(|id| entities.get(id))
-                    .filter(|child| !child.lifecycle.in_limbo())
-                    .and_then(|child| interner.object_type(child.type_ref(), rules))
+                    .and_then(|id| entities.get_with_status(id))
+                    .filter(|(_, status)| !status.in_limbo())
+                    .and_then(|(child, _)| interner.object_type(child.type_ref(), rules))
                     .is_some_and(|kind| kind.missile_spawn),
                 _ => false,
             })
@@ -1641,8 +1641,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         self.sim
             .substrate
             .entities
-            .get(self.owner_id)
-            .is_some_and(|owner| owner.lifecycle.object_alive() && !owner.death.is_dying())
+            .status(self.owner_id)
+            .is_some_and(|status| status.is_object_alive() && !status.is_dying())
     }
 
     fn owner_cell(&self) -> (i32, i32) {
@@ -1722,9 +1722,17 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     fn child_height_over_owner(&self, child: u64) -> i32 {
         let terrain = self.sim.map.resolved_terrain.as_ref();
         let location_z = |id| {
-            self.sim.substrate.entities.get(id).map(|object| {
-                crate::sim::movement::ground_pose::object_world_z_leptons(object, terrain)
-            })
+            self.sim
+                .substrate
+                .entities
+                .get_with_status(id)
+                .map(|(object, status)| {
+                    crate::sim::movement::ground_pose::object_world_z_leptons(
+                        object,
+                        status.on_bridge(),
+                        terrain,
+                    )
+                })
         };
         // `0x006B77C7..0x006B77F7`: a wrapping DWORD subtraction, compared
         // signed with 0x14.
@@ -2216,8 +2224,8 @@ fn spawn_missile_pool(
 /// either.
 fn limbo_is_noop(entities: &crate::sim::entity_store::EntityStore, child: u64) -> bool {
     entities
-        .get(child)
-        .is_none_or(|child| child.lifecycle.in_limbo())
+        .status(child)
+        .is_none_or(crate::sim::entity_store::HotStatus::in_limbo)
 }
 
 /// [`SpawnFill::adopt`]: the child's SpawnOwner (`+0x2D4`) set to `owner`

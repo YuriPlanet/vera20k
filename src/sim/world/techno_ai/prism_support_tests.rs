@@ -293,9 +293,16 @@ impl Fixture {
     /// `veterancy`) over the fixture's defaults.
     fn apply(&mut self, id: u64, state: &Value) {
         let target = self.target;
-        let entity = self.sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
         if state["alive"] == false {
-            entity.lifecycle.set_object_alive_for_test(false);
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(false);
         }
         if let Some(health) = state["health"].as_u64() {
             entity.health.set_for_test(health as i32);

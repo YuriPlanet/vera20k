@@ -55,7 +55,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        let building = self.substrate.entities.get(building_id)?;
+        let (building, building_status) = self.substrate.entities.get_with_status(building_id)?;
         let owner = building.owner();
         let (rx, ry, z) = (
             building.position.rx(),
@@ -65,6 +65,7 @@ impl Simulation {
         let location = crate::sim::movement::ground_pose::position_world_coord(&building.position);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             building,
+            building_status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         // `Facing.current().value256()` (`((raw >> 7) + 1) >> 1`).

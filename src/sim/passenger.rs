@@ -1113,12 +1113,17 @@ pub(crate) fn can_enter_transport(
     else {
         return false;
     };
+    let (Some(passenger_status), Some(transport_status)) =
+        (entities.status(passenger_id), entities.status(transport_id))
+    else {
+        return false;
+    };
     // These are order/UI lifecycle admission, not extra receiver0F gates.
     if !passenger.is_alive()
-        || passenger.death.is_dying()
+        || passenger_status.is_dying()
         || passenger.passenger_role().is_inside_transport()
         || !transport.is_alive()
-        || transport.death.is_dying()
+        || transport_status.is_dying()
     {
         return false;
     }
@@ -1126,6 +1131,7 @@ pub(crate) fn can_enter_transport(
         return can_dock_occupier_garrison(
             passenger,
             transport,
+            transport_status,
             passenger_obj,
             transport_obj,
             cargo,
@@ -1173,6 +1179,10 @@ impl Simulation {
         can_dock_occupier_garrison(
             passenger,
             building,
+            self.substrate
+                .entities
+                .status(building.stable_id())
+                .unwrap_or_default(),
             passenger_obj,
             building_obj,
             occupants,
@@ -1206,6 +1216,7 @@ impl Simulation {
 pub(crate) fn can_dock_occupier_garrison(
     passenger: &GameEntity,
     building: &GameEntity,
+    building_status: crate::sim::entity_store::HotStatus,
     passenger_obj: &ObjectType,
     building_obj: &ObjectType,
     occupants: &BuildingOccupants,
@@ -1223,7 +1234,11 @@ pub(crate) fn can_dock_occupier_garrison(
     if building.building_up() || building.building_down() {
         return false;
     }
-    let coord = crate::sim::movement::ground_pose::object_get_coords(building, terrain);
+    let coord = crate::sim::movement::ground_pose::object_get_coords(
+        building,
+        building_status.on_bridge(),
+        terrain,
+    );
     if !crate::sim::cell_rect::cell_is_in_playfield_leptons(
         (coord.x, coord.y, coord.z),
         playfield_bounds,
@@ -1233,7 +1248,7 @@ pub(crate) fn can_dock_occupier_garrison(
     }
     // `BuildingClass::CanDock @ 0x00457D3E`: a building being warped out
     // admits nobody.
-    if building.is_warped_out() {
+    if building_status.is_warped_out() {
         return false;
     }
     if !passenger_obj.occupier {
@@ -1349,9 +1364,13 @@ pub(crate) fn building_can_be_occupied_by(
     if infantry.category() != EntityCategory::Infantry {
         return false;
     }
+    let Some(building_status) = entities.status(building_id) else {
+        return false;
+    };
     can_dock_occupier_garrison(
         infantry,
         building,
+        building_status,
         infantry_obj,
         building_obj,
         cargo,
@@ -1495,15 +1514,19 @@ pub fn board_passenger(
         .then(|| rules.general.enter_bio_reactor_sound.as_deref())
         .flatten()
         .and_then(|sound_id| {
-            sim.substrate.entities.get(pax_id).map(|passenger| {
-                (
-                    sound_id,
-                    crate::sim::movement::ground_pose::object_get_coords(
-                        passenger,
-                        sim.map.resolved_terrain.as_ref(),
-                    ),
-                )
-            })
+            sim.substrate
+                .entities
+                .get_with_status(pax_id)
+                .map(|(passenger, status)| {
+                    (
+                        sound_id,
+                        crate::sim::movement::ground_pose::object_get_coords(
+                            passenger,
+                            status.on_bridge(),
+                            sim.map.resolved_terrain.as_ref(),
+                        ),
+                    )
+                })
         });
     if let Some(pax) = sim.substrate.entities.get_mut(pax_id) {
         // `0x0051A3FF`, `0x0073A28E`, `0x0073A6EC`.
@@ -1580,9 +1603,9 @@ pub fn board_passenger(
     // list. Frequency: rare. Risk: a later pass over that list meets the
     // passenger.
     if arm != BoardingArm::InfantryBuilding
-        && let Some(pax) = sim.substrate.entities.get_mut(pax_id)
+        && let Some(status) = sim.substrate.entities.status_mut(pax_id)
     {
-        pax.on_bridge.store(false);
+        status.on_bridge_mut().store(false);
     }
     //4733A0 repeats the head's virtual Limbo before its unconditional
     //prepend.
@@ -1713,12 +1736,13 @@ pub fn add_garrison_occupant(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<bool, crate::sim::world::FrameAdvanceError> {
-    let Some(pax) = sim.substrate.entities.get(pax_id) else {
+    let Some((pax, pax_status)) = sim.substrate.entities.get_with_status(pax_id) else {
         return Ok(false);
     };
     let owner = pax.owner();
     let world = crate::sim::movement::ground_pose::object_get_coords(
         pax,
+        pax_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     )
     .into();

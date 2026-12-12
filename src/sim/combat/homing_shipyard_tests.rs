@@ -48,8 +48,15 @@ impl Scene {
     }
 
     fn centre(&self) -> ProjectileCoord {
+        let (target, status) = self
+            .world
+            .substrate
+            .entities
+            .get_with_status(self.target)
+            .unwrap();
         let point = crate::sim::movement::ground_pose::object_get_coords(
-            self.world.substrate.entities.get(self.target).unwrap(),
+            target,
+            status.on_bridge(),
             self.world.map.resolved_terrain.as_ref(),
         );
         ProjectileCoord::new(point.x, point.y, point.z)

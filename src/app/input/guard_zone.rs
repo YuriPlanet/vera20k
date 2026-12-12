@@ -1183,7 +1183,11 @@ impl GuardZoneState {
                     let facts = AirFacts {
                         cell: (entity.position.rx(), entity.position.ry()),
                         mission: entity.mission.current().known(),
-                        height: air_movement::current_fly_height(entity, sim.resolved_terrain()),
+                        height: air_movement::current_fly_height(
+                            entity,
+                            sim.entities().on_bridge(id),
+                            sim.resolved_terrain(),
+                        ),
                         is_moving: motion_query::is_moving(entity) == Some(true),
                         finite_ammo,
                         ammo_current,

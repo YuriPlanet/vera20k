@@ -321,7 +321,11 @@ impl Simulation {
             return false;
         }
         let unit = foot.category() == crate::map::entities::EntityCategory::Unit;
-        let coordinate = object_get_coords(foot, self.map.resolved_terrain.as_ref());
+        let coordinate = object_get_coords(
+            foot,
+            self.substrate.entities.on_bridge(id),
+            self.map.resolved_terrain.as_ref(),
+        );
         let entry_world = crate::sim::anim_class::AnimWorldCoord {
             x: coordinate.x,
             y: coordinate.y,
@@ -432,9 +436,13 @@ impl Simulation {
                 )
             });
             if let Some(sound_id) = rules.general.enter_grinder_sound.as_deref()
-                && let Some(foot) = self.substrate.entities.get(id)
+                && let Some((foot, foot_status)) = self.substrate.entities.get_with_status(id)
             {
-                let coordinate = object_get_coords(foot, self.map.resolved_terrain.as_ref());
+                let coordinate = object_get_coords(
+                    foot,
+                    foot_status.on_bridge(),
+                    self.map.resolved_terrain.as_ref(),
+                );
                 self.sound_events.emit(SimSoundEvent::voc_at_world_coord(
                     rules.sound_name(sound_id),
                     crate::sim::anim_class::AnimWorldCoord {
@@ -630,13 +638,16 @@ pub(crate) fn foot_enter_bio_reactor(
             crate::sim::radio::RadioPayload::default(),
             rules,
         ) == RadioResponse::Roger;
-        let distance = match (substrate.entities.get(id), substrate.entities.get(absorber)) {
-            (Some(foot), Some(building)) if roger => {
+        let distance = match (
+            substrate.entities.get_with_status(id),
+            substrate.entities.get_with_status(absorber),
+        ) {
+            (Some((foot, foot_status)), Some((building, building_status))) if roger => {
                 // Distance's arithmetic between the two GetCoords (vt+0x48),
                 // inlined without its building trim (`0x004DFBC4..0x004DFC30`).
                 let terrain = resolved_terrain;
-                let from = object_get_coords(foot, terrain);
-                let to = object_get_coords(building, terrain);
+                let from = object_get_coords(foot, foot_status.on_bridge(), terrain);
+                let to = object_get_coords(building, building_status.on_bridge(), terrain);
                 object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
             }
             _ => i32::MAX,
@@ -839,12 +850,12 @@ pub(crate) fn foot_enter_nearest_occupiable(
         {
             continue;
         }
-        let Some(foot) = entities.get(id) else {
+        let Some((foot, foot_status)) = entities.get_with_status(id) else {
             return false;
         };
         let terrain = map.resolved_terrain.as_ref();
-        let from = object_get_coords(foot, terrain);
-        let to = object_get_coords(building, terrain);
+        let from = object_get_coords(foot, foot_status.on_bridge(), terrain);
+        let to = object_get_coords(building, entities.on_bridge(building_id), terrain);
         let distance = object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None);
         if distance < best_distance {
             best = Some(building_id);
@@ -980,15 +991,17 @@ fn walk_from_last(
     buildings: Vec<u64>,
 ) -> Vec<(u64, i32)> {
     let terrain = resolved_terrain;
-    let from = object_get_coords(foot, terrain);
+    let from = object_get_coords(foot, entities.on_bridge(foot.stable_id()), terrain);
     buildings
         .into_iter()
         .rev()
         .map(|building| {
-            let distance = entities.get(building).map_or(i32::MAX, |entity| {
-                let to = object_get_coords(entity, terrain);
-                object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
-            });
+            let distance = entities
+                .get_with_status(building)
+                .map_or(i32::MAX, |(entity, status)| {
+                    let to = object_get_coords(entity, status.on_bridge(), terrain);
+                    object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
+                });
             (building, distance)
         })
         .collect()

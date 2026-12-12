@@ -306,13 +306,17 @@ pub(crate) fn update_techno_discovery_from_shroud(
     let (Some(player), Some(terrain)) = (session.current_house(), resolved_terrain) else {
         return;
     };
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     if entity.seldom.discovery.discovered_by_current_house {
         return;
     }
-    let coords = crate::sim::movement::ground_pose::object_get_coords(entity, Some(terrain));
+    let coords = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        status.on_bridge(),
+        Some(terrain),
+    );
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     if !crate::sim::vision::point_is_shrouded(fog, &cells, player, coords) {
         entities

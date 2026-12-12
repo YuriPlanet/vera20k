@@ -39,10 +39,10 @@ fn placed_sub_with_attack(
     // Supplied session knowledge, as on an unveiled map, before issuing the
     // command. No combat target, cloak, health or timer is assigned by hand.
     sim.fog.mark_visible_for_owner(owner, target_rx, 24);
-    let actor = sim.substrate.entities.get(sub).unwrap();
-    assert!(actor.in_playfield());
-    assert!(actor.lifecycle.cell_marked());
-    assert!(!actor.lifecycle.in_limbo());
+    let (actor, status) = sim.substrate.entities.get_with_status(sub).unwrap();
+    assert!(status.in_playfield());
+    assert!(status.cell_marked());
+    assert!(!status.in_limbo());
     assert_eq!(actor.health.current(), sub_type.strength);
     assert_eq!(actor.cloak().unwrap().state(), 0);
     let frame = sim.session.binary_frame() as i32;

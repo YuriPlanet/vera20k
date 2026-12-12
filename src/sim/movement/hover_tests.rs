@@ -51,8 +51,6 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
         entity
             .position
             .set_exact_z_leptons_for_test(Some(int(&input["location"][2])));
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
         let mut loco =
             LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Hover);
         let mut hover_init = HoverRuntime::default();
@@ -79,6 +77,9 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             .unwrap()
             .clone();
         sim.substrate.entities.insert(entity);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap());
         sim.substrate
             .entities
             .set_foot_occupation_enabled_for_test(1, false);

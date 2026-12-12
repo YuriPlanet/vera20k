@@ -169,18 +169,21 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+    status.set_on_bridge_for_test(signed(&before["actor"]["on_bridge"]) != 0);
     let (actor, stage_slot) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(actor.category(), EntityCategory::Infantry);
     assert_eq!(
         actor.locomotor.as_ref().unwrap().active_kind(),
         LocomotorKind::Teleport
     );
-    actor.lifecycle.set_in_limbo_for_test(false);
-    actor.lifecycle.set_cell_marked_for_test(true);
     actor
         .position
         .put_location(coord(&before["actor"]["coords"]));
-    actor.set_on_bridge(signed(&before["actor"]["on_bridge"]) != 0);
     actor.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(signed(&before["actor"]["mission"])),
         suspended: MissionId::NONE,
@@ -281,18 +284,24 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             )
             .unwrap();
         let supplied = coord(&transport["coords"]);
-        let vehicle = sim.substrate.entities.get_mut(target).unwrap();
-        vehicle.lifecycle.set_in_limbo_for_test(false);
-        vehicle.lifecycle.set_cell_marked_for_test(true);
+        let (vehicle, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(target)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         vehicle.position.put_location(supplied);
         vehicle.health.set_for_test(signed(&transport["health"]));
-        vehicle.set_on_bridge(
+        status.set_on_bridge_for_test(
             transport
                 .get("on_bridge")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         );
-        let layer = if vehicle.on_bridge() {
+        let layer = if status.on_bridge() {
             MovementLayer::Bridge
         } else {
             MovementLayer::Ground
@@ -400,7 +409,7 @@ fn assert_runtime(sim: &Simulation, id: u64, native: &Value, context: &str) {
 }
 
 fn assert_state(sim: &Simulation, id: u64, owner: InternedId, native: &Value, context: &str) {
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
     let expected = &native["actor"];
     assert_eq!(
         super::super::ground_pose::position_world_coord(&actor.position),
@@ -408,7 +417,7 @@ fn assert_state(sim: &Simulation, id: u64, owner: InternedId, native: &Value, co
         "{context}: physical Location"
     );
     assert_eq!(
-        actor.on_bridge(),
+        status.on_bridge(),
         signed(&expected["on_bridge"]) != 0,
         "{context}: OnBridge"
     );

@@ -89,11 +89,12 @@ impl SimTeamTransport for Simulation {
             for (position, &member) in members.iter().enumerate() {
                 self.team_member_join_up(team_id, position, member, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
-                let Some(entity) = self.entities().get(member) else {
+                let Some((entity, status)) = self.entities().get_with_status(member) else {
                     continue;
                 };
                 if !member_is_live_joined(
                     entity,
+                    status,
                     team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                     self.object_placement_scope_active(),
                 ) || entity.passenger_role().passenger_count() == 0
@@ -101,7 +102,7 @@ impl SimTeamTransport for Simulation {
                     continue;
                 }
                 unloaded = false;
-                let coords = object_get_coords(entity, self.resolved_terrain());
+                let coords = object_get_coords(entity, status.on_bridge(), self.resolved_terrain());
                 let on_building = self
                     .occupancy()
                     .first_building_on_layer(
@@ -216,11 +217,12 @@ impl SimTeamTransport for Simulation {
         for (position, &member) in members.iter().enumerate() {
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, status)) = self.entities().get_with_status(member) else {
                 continue;
             };
             if !member_is_live_joined(
                 entity,
+                status,
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                 self.object_placement_scope_active(),
             ) {

@@ -303,5 +303,5 @@ fn target_expiry_carries_on_when_the_suspended_mission_cannot_be_restored() {
         sim.substrate.entities.attack_target(1).unwrap().target(),
         None
     );
-    assert!(!sim.substrate.entities.get(2).unwrap().is_object_alive());
+    assert!(!sim.substrate.entities.is_object_alive(2));
 }

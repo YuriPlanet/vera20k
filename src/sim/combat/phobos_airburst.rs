@@ -222,16 +222,16 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             ext.targeting_distance_cylindrical(globals),
         );
         for techno_id in technos {
-            let Some(techno) = world.substrate.entities.get(techno_id) else {
+            let Some((techno, status)) = world.substrate.entities.get_with_status(techno_id) else {
                 continue;
             };
             // `IsInPlayfield && IsOnMap && IsAlive && Health > 0 && !InLimbo
             // && !IsSinking`: a sinking ship keeps Health 1 and IsAlive.
-            if !techno.in_playfield()
-                || !techno.lifecycle.cell_marked()
-                || !techno.lifecycle.object_alive()
+            if !status.in_playfield()
+                || !status.cell_marked()
+                || !status.is_object_alive()
                 || techno.health.current() <= 0
-                || techno.in_limbo()
+                || status.in_limbo()
                 || techno.sinking.is_active()
             {
                 continue;
@@ -833,7 +833,7 @@ fn cell_spread_technos(
         })
         .collect();
         for id in members {
-            let Some(entity) = entities.get(id) else {
+            let Some((entity, status)) = entities.get_with_status(id) else {
                 continue;
             };
             if entity.category() == crate::map::entities::EntityCategory::Structure {
@@ -865,8 +865,11 @@ fn cell_spread_technos(
                     continue;
                 }
             } else {
-                let location =
-                    crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+                let location = crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    terrain,
+                );
                 let location = ProjectileCoord::new(location.x, location.y, location.z);
                 if location.distance_from_squared(coords) > spread_squared {
                     continue;
@@ -906,16 +909,17 @@ fn cell_spread_technos(
         _ => Vec::new(),
     };
     for id in tracked {
-        let Some(entity) = entities.get(id) else {
+        let Some((entity, status)) = entities.get_with_status(id) else {
             continue;
         };
-        if !entity.lifecycle.object_alive()
-            || !entity.lifecycle.cell_marked()
-            || entity.health.current() <= 0
-        {
+        if !status.is_object_alive() || !status.cell_marked() || entity.health.current() <= 0 {
             continue;
         }
-        let mut location = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+        let mut location = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         if ignore_height {
             location.z = coords.z;
         }
@@ -1052,8 +1056,13 @@ fn splits_projectile_check(
     target: u64,
     use_weapon_targeting: bool,
 ) -> bool {
-    let in_air = entities.get(target).is_some_and(|entity| {
-        crate::sim::movement::air_movement::is_high_flying(entity, terrain, Some((rules, interner)))
+    let in_air = entities.get_with_status(target).is_some_and(|(entity, status)| {
+        crate::sim::movement::air_movement::is_high_flying(
+            entity,
+            status,
+            terrain,
+            Some((rules, interner)),
+        )
     });
     if !use_weapon_targeting {
         return parent_aa || !in_air;

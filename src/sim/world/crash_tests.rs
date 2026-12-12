@@ -157,12 +157,7 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
             "{name}"
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(falling)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            sim.substrate.entities.is_object_alive(falling),
             row["return_value"] == 0,
             "{name}"
         );
@@ -871,7 +866,7 @@ fn live_null_crash_books_one_loss_through_impact_and_retirement() {
         reached_impact,
         "the ordinary dead-Fly movement reaches ground"
     );
-    assert!(!sim.substrate.entities.get(1).unwrap().is_active());
+    assert!(!sim.substrate.entities.is_active(1));
     assert_eq!(
         sim.houses[&owner].stats().units_lost(),
         callbacks,
@@ -937,12 +932,7 @@ fn a_crash_saved_in_mid_fall_lands_like_the_original() {
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
 
-    let alive = |sim: &Simulation| {
-        sim.substrate
-            .entities
-            .get(1)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
-    };
+    let alive = |sim: &Simulation| sim.substrate.entities.is_object_alive(1);
     let mut frames = 0;
     while alive(&sim) {
         frames += 1;

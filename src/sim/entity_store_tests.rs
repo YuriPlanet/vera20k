@@ -230,9 +230,9 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
     earlier.set_category_for_test(EntityCategory::Structure);
     store.insert(earlier);
     store
-        .get_mut(3)
+        .status_mut_for_test(3)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     assert_eq!(
         store.cols.building_registry,
@@ -271,14 +271,14 @@ fn infantry_registry_retains_uninit_compacts_and_rebuilds_after_restore() {
         store.insert(e);
     }
     store
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     store
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert_eq!(store.infantry_registry_at(0), Some(1));
     store.remove(1);
@@ -1099,8 +1099,8 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     );
 
     // Pure ground move onto a bridge syncs on_bridge and may_be_high_or_offmap.
-    store.with_steady_preserving_mut_at_slot(slot, 10, true, None, |e| {
-        e.on_bridge.store(true);
+    store.with_steady_preserving_mut_hot_at_slot(slot, 10, true, None, |_e, mut hot| {
+        hot.status_mut().on_bridge_mut().store(true);
     });
     assert!(store.is_steady_at(slot));
     assert!(store.steady_summary_at(slot).on_bridge());
@@ -1127,7 +1127,11 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     );
     terrain.stamp_dummy_cell_requested_coord(-9, -9);
     let mut offmap = GameEntity::test_default(20, "MTNK", "Americans", 0, 0);
-    offmap.lifecycle.set_cell_marked_for_test(true);
+    let mut offmap_hot = crate::sim::entity_store::HotRow::default();
+    offmap_hot
+        .status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     offmap
         .position
         .put_location(crate::sim::components::DriveCoord {
@@ -1137,7 +1141,7 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
         });
     let offmap_summary = SteadySummary::of(
         &offmap,
-        crate::sim::entity_store::HotRow::default(),
+        offmap_hot,
         obj,
         Some(&terrain),
     );

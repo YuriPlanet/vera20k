@@ -1136,16 +1136,20 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
         );
         assert!(sim.fog.sight_is_latched(id, player));
         let input = &row["inputs"];
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
         entity.position.set_rx_for_test(41);
         entity
             .seldom
             .discovery
             .set_discovered_by_current_house_for_test(input["discovered"].as_bool().unwrap());
-        entity
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-        entity.set_in_playfield(input["in_playfield"].as_bool().unwrap());
+        status.set_in_playfield_for_test(input["in_playfield"].as_bool().unwrap());
         sim.houses
             .get_mut(&player)
             .unwrap()
@@ -1274,16 +1278,20 @@ fn initial_house_sight_matches_original_update_tail() {
         if !input["latched"].as_bool().unwrap() {
             sim.fog.clear_sight_latch(id, player);
         }
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
         entity.position.set_rx_for_test(41);
         entity
             .seldom
             .discovery
             .set_discovered_by_current_house_for_test(input["discovered"].as_bool().unwrap());
-        entity
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-        entity.set_in_playfield(input["in_playfield"].as_bool().unwrap());
+        status.set_in_playfield_for_test(input["in_playfield"].as_bool().unwrap());
         sim.houses
             .get_mut(&player)
             .unwrap()

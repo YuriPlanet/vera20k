@@ -76,8 +76,8 @@ impl DiscoveryFollowUp {
         match self {
             Self::TagEvent { id, .. } => entities.contains(id),
             Self::GrandOpening { id, .. } => entities
-                .get(id)
-                .is_some_and(|entity| entity.is_object_alive() && !entity.in_limbo()),
+                .status(id)
+                .is_some_and(|status| status.is_object_alive() && !status.in_limbo()),
         }
     }
 }
@@ -1112,11 +1112,9 @@ impl LeftAlive {
     }
 }
 
-/// IsAlive as the per-object AI reads it ([`crate::sim::game_entity::GameEntity::is_ai_alive`]).
+/// IsAlive as the per-object AI reads it ([`EntityStore::is_ai_alive`]).
 fn lives(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(crate::sim::game_entity::GameEntity::is_ai_alive)
+    entities.is_ai_alive(id)
 }
 
 impl CallFollowUp {

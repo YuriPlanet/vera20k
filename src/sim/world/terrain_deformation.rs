@@ -1001,11 +1001,14 @@ fn stamp_terrain_dent(
             rules,
             effects,
         );
-        let level = substrate.entities.get(id).and_then(|entity| {
-            let terrain = resolved_terrain.as_ref()?;
-            let cell = terrain.cell(entity.position.rx(), entity.position.ry())?;
-            Some((cell.level, entity.on_bridge()))
-        });
+        let level = substrate
+            .entities
+            .get_with_status(id)
+            .and_then(|(entity, status)| {
+                let terrain = resolved_terrain.as_ref()?;
+                let cell = terrain.cell(entity.position.rx(), entity.position.ry())?;
+                Some((cell.level, status.on_bridge()))
+            });
         if let (Some((level, on_bridge)), Some(entity)) = (level, substrate.entities.get_mut(id)) {
             entity.position.store_cell_level(level, on_bridge);
         }

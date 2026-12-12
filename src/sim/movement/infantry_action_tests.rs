@@ -61,13 +61,14 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
                 &mut FrameEffects::default(),
             )
             .unwrap();
-        let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-        actor
-            .lifecycle
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(input["alive"].as_i64().unwrap_or(1) != 0);
-        actor
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(input["limbo"].as_i64().unwrap_or(0) != 0);
+        let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
         actor.health.set_for_test(100);
         actor.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(input["mission"].as_i64().unwrap() as i32),
@@ -227,15 +228,18 @@ fn rocketeer(input: &Value) -> (Simulation, RuleSet, u64) {
         )
         .expect("rocketeer");
     let height = input["height"].as_i64().unwrap_or(500) as i32;
-    let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    entity.lifecycle.set_in_limbo_for_test(false);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     // jumpjet_infantry_actions.Actions supplies OWNER+74=1; Do_Action's
     // Object5F6B90 height predicate requires this independently of XYZ.
-    entity.lifecycle.set_cell_marked_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+    status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
+    let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     entity
         .health
         .set_for_test(input["health"].as_i64().unwrap_or(125) as _);
-    entity.set_on_bridge(input["on_bridge"].as_bool().unwrap_or(false));
     entity.position.set_exact_z_leptons_for_test(Some(height));
     entity
         .mission_leaf
@@ -360,10 +364,7 @@ fn jumpjet_infantry_actions_match_the_native_bodies() {
                 assert_eq!(removed, native_removed, "{name}: UnInit");
                 if removed {
                     assert!(
-                        sim.substrate
-                            .entities
-                            .get(id)
-                            .is_none_or(|entity| !entity.lifecycle.object_alive()),
+                        !sim.substrate.entities.is_object_alive(id),
                         "{name}: removed"
                     );
                     compared += 1;
@@ -479,8 +480,13 @@ fn walk_consumer(input: &Value) -> (Simulation, RuleSet, u64) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("infantryman");
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    entity.lifecycle.set_in_limbo_for_test(false);
     entity.health.set_for_test(100);
     entity
         .infantry
@@ -644,9 +650,15 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.lifecycle.set_in_limbo_for_test(false);
-        actor.lifecycle.set_cell_marked_for_test(true);
+        let (actor, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         actor.health.set_for_test(125);
         actor.position.set_exact_z_leptons_for_test(Some(0));
         actor
@@ -774,8 +786,13 @@ fn finished_loop_with(
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("infantryman");
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    entity.lifecycle.set_in_limbo_for_test(false);
     entity.health.set_for_test(100);
     let infantry = entity.infantry.as_mut().unwrap();
     infantry.set_is_prone_for_test(prone);
@@ -813,7 +830,7 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                 let Some((mut sim, rules, id)) = finished_loop(doing, prone, fear) else {
                     continue;
                 };
-                let actor = sim.substrate.entities.get(id).unwrap();
+                let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
                 let sequences = sim.interner.animation_sequence_in_category(
                     actor.type_ref(),
                     crate::rules::object_type::ObjectCategory::Infantry,
@@ -829,6 +846,7 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                 };
                 let answer = forced_do_action_refused(
                     actor,
+                    status.on_bridge(),
                     sequences,
                     object.movement_zone,
                     object.crawls,
@@ -837,6 +855,7 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                     || {
                         crate::sim::movement::air_movement::is_high_flying(
                             actor,
+                            status,
                             sim.map.resolved_terrain.as_ref(),
                             Some((&rules, &sim.interner)),
                         )
@@ -890,7 +909,7 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
                     let Some((mut sim, rules, id)) = finished_loop(doing, prone, fear) else {
                         continue;
                     };
-                    let actor = sim.substrate.entities.get(id).unwrap();
+                    let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
                     let sequences = sim.interner.animation_sequence_in_category(
                         actor.type_ref(),
                         crate::rules::object_type::ObjectCategory::Infantry,
@@ -899,6 +918,7 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
                     let object = sim.interner.object_type(actor.type_ref(), &rules).unwrap();
                     let answer = forced_do_action_refused(
                         actor,
+                        status.on_bridge(),
                         sequences,
                         object.movement_zone,
                         object.crawls,
@@ -907,6 +927,7 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
                         || {
                             crate::sim::movement::air_movement::is_high_flying(
                                 actor,
+                                status,
                                 sim.map.resolved_terrain.as_ref(),
                                 Some((&rules, &sim.interner)),
                             )

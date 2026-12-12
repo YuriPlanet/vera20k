@@ -121,7 +121,8 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         victim.animation = fixture.animation.map(crate::sim::animation::Animation::new);
         victim.health.set_for_test(health);
         victim.set_sub_cell_for_test(Some(2));
-        victim.set_on_bridge(
+        let mut victim_status = crate::sim::entity_store::HotStatus::default();
+        victim_status.set_on_bridge_for_test(
             fixture
                 .entry_case
                 .as_ref()
@@ -215,6 +216,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             // head, WarpingIn (`+0x271`) through the teleport's warp-in.
             if case["warp_out"] == true {
                 victim.set_temporal_for_test(
+                    &mut victim_status,
                     crate::sim::temporal::TemporalState::warped_by_for_test(99),
                 );
             }
@@ -235,6 +237,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         }
         let victim_id = victim.stable_id();
         entities.insert(victim);
+        *entities.status_mut_for_test(victim_id).unwrap() = victim_status;
         if snap_live_setter_facing {
             entities
                 .body_facing_mut_for_test(victim_id)

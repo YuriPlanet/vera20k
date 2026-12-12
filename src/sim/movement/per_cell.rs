@@ -127,10 +127,10 @@ fn foot_is_leaving_map(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
-    if !entity.in_playfield()
+    if !status.in_playfield()
         || teams.team_for_member(id).is_some()
             && !teams.member_team_is_moving_outside_playfield(
                 playfield_bounds,
@@ -225,14 +225,27 @@ impl Simulation {
         // 73A31F..A547: an Enter7/Patrol25 object destination at its
         // GetDockCoord cell runs Foot's tail once, sends DOCK_NOW, powers
         // off the locomotor and returns before Unit Ready/crush/tail.
-        let object_dock = self.substrate.entities.get(id).and_then(|unit| {
-            if !matches!(unit.mission.effective().known(), Some(MissionType::Enter | MissionType::Patrol)) {
-                return None;
-            }
-            let contact = unit.seldom.radio_contacts.slot(0)?;
-            let building = self.substrate.entities.get(contact)?;
-            if building.category() != EntityCategory::Structure { return None; }
-            let at = super::ground_pose::object_get_coords(unit, self.map.resolved_terrain.as_ref());
+        let object_dock = self
+            .substrate
+            .entities
+            .get_with_status(id)
+            .and_then(|(unit, unit_status)| {
+                if !matches!(
+                    unit.mission.effective().known(),
+                    Some(MissionType::Enter | MissionType::Patrol)
+                ) {
+                    return None;
+                }
+                let contact = unit.seldom.radio_contacts.slot(0)?;
+                let building = self.substrate.entities.get(contact)?;
+                if building.category() != EntityCategory::Structure {
+                    return None;
+                }
+                let at = super::ground_pose::object_get_coords(
+                    unit,
+                    unit_status.on_bridge(),
+                    self.map.resolved_terrain.as_ref(),
+                );
             let cell = ((at.x /256) as u16, (at.y /256) as u16);
             let dock = super::building_dock_cell(&self.substrate.entities, contact, Some(id),
                 self.map.resolved_terrain.as_ref(), rules, &self.interner)?;
@@ -375,10 +388,11 @@ impl Simulation {
         let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return false;
         };
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
-        let location = super::ground_pose::object_location(entity, Some(terrain));
+        let location =
+            super::ground_pose::object_location(entity, status.on_bridge(), Some(terrain));
         if super::motion_query::is_moving(entity) != Some(false) {
             return false;
         }
@@ -408,7 +422,7 @@ impl Simulation {
             rules,
         ) == Ok(7);
         if !refused
-            || entity.on_bridge()
+            || status.on_bridge()
                 && crate::sim::cell_rect::get_cellclass_fallback_leptons(
                     Some(terrain),
                     location.x,
@@ -433,7 +447,8 @@ impl Simulation {
             return false;
         }
         let strength = entity.health.current();
-        let center = super::ground_pose::object_get_coords(entity, Some(terrain));
+        let center =
+            super::ground_pose::object_get_coords(entity, status.on_bridge(), Some(terrain));
         let Some(warhead) = rules.warhead(&rules.bridge_warheads.c4_name) else {
             return true;
         };
@@ -753,7 +768,7 @@ impl Simulation {
                 effects,
             );
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
         let at = (entity.position.rx(), entity.position.ry());
@@ -764,7 +779,7 @@ impl Simulation {
         // OnBridge Unit whose own cell lacks 0x100, which every bridge deck
         // cell carries; effect: deck occupants are crushed instead of ground
         // ones. No path that leaves OnBridge set off a deck cell is known.
-        let layer = if entity.on_bridge() {
+        let layer = if status.on_bridge() {
             MovementLayer::Bridge
         } else {
             MovementLayer::Ground
@@ -789,11 +804,15 @@ impl Simulation {
                 return;
             };
             let crusher_mover_facts = self.substrate.entities.mover_facts_at(crusher_slot);
+            let crusher_status = self.substrate.entities.status_at(crusher_slot);
             let coord = position_world_coord(&crusher.position);
             // `0x007418AA..0x007418DC`: the CrushSound plays at the
             // crusher's Location `[EDI+0x9C..0xA4]`.
-            let crusher_location =
-                super::ground_pose::object_location(crusher, self.map.resolved_terrain.as_ref());
+            let crusher_location = super::ground_pose::object_location(
+                crusher,
+                crusher_status.on_bridge(),
+                self.map.resolved_terrain.as_ref(),
+            );
             let capability = super::bump_crush::CrushCapability::new(
                 crusher_mover_facts.regular_crusher(),
                 crusher_mover_facts.omni_crusher(),
@@ -1478,14 +1497,18 @@ impl Simulation {
         if rules.ares_form() && reason == PerCellReason::Arrival {
             //519675 ->10049820: Capture only; exact NavCom equality with
             //the first Unit, then Aircraft, then vehicle-like Building.
-            let capture_target = self.substrate.entities.get(id).and_then(|actor| {
-                if actor.mission.current().known() != Some(MissionType::Capture) {
-                    return None;
-                }
-                let NavTargetRef::Object { id: target } = actor.navigation.nav_com()? else {
-                    return None;
-                };
-                let layer = if actor.on_bridge() {
+            let capture_target = self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .and_then(|(actor, actor_status)| {
+                    if actor.mission.current().known() != Some(MissionType::Capture) {
+                        return None;
+                    }
+                    let NavTargetRef::Object { id: target } = actor.navigation.nav_com()? else {
+                        return None;
+                    };
+                    let layer = if actor_status.on_bridge() {
                     MovementLayer::Bridge
                 } else {
                     MovementLayer::Ground
@@ -1592,14 +1615,20 @@ impl Simulation {
                 // 0x0051A812..0x0051A84A: a type with two or more
                 // VoiceComment sounds plays the second at the arrival's
                 // Location (PlayAt7509E0, no owner gate or draw).
-                if let Some(event) = self.substrate.entities.get(id).and_then(|actor| {
-                    let object = self.object_type(actor.type_ref(), rules)?;
-                    Some(SimSoundEvent::voc_at_location(
-                        rules.sound_name(object.voice_comment.get(1)?),
-                        actor,
-                        self.map.resolved_terrain.as_ref(),
-                    ))
-                }) {
+                if let Some(event) =
+                    self.substrate
+                        .entities
+                        .get_with_status(id)
+                        .and_then(|(actor, status)| {
+                            let object = self.object_type(actor.type_ref(), rules)?;
+                            Some(SimSoundEvent::voc_at_location(
+                                rules.sound_name(object.voice_comment.get(1)?),
+                                actor,
+                                status.on_bridge(),
+                                self.map.resolved_terrain.as_ref(),
+                            ))
+                        })
+                {
                     self.sound_events.emit(event);
                     effects.flush_sound(|| self.client_world(), rules);
                 }
@@ -1714,10 +1743,10 @@ fn infantry_full_cell_scatter(
     cell: (u16, u16),
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some(status) = entities.status(id) else {
         return;
     };
-    let layer = if entity.on_bridge() {
+    let layer = if status.on_bridge() {
         MovementLayer::Bridge
     } else {
         MovementLayer::Ground
@@ -1835,7 +1864,7 @@ impl Simulation {
     ) -> Result<Option<bool>, FrameAdvanceError> {
         use crate::sim::passenger::{BoardingArm, board_passenger};
         use crate::sim::radio::RadioResponse;
-        let Some(infantry) = self.substrate.entities.get(id) else {
+        let Some((infantry, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(None);
         };
         if infantry.mission.effective() != MissionId::from_known(MissionType::Enter) {
@@ -1844,7 +1873,7 @@ impl Simulation {
         let vehicle_thief = self
             .object_type(infantry.type_ref(), rules)
             .is_some_and(|object| object.vehicle_thief);
-        let layer = if infantry.on_bridge() {
+        let layer = if status.on_bridge() {
             MovementLayer::Bridge
         } else {
             MovementLayer::Ground
@@ -2130,9 +2159,9 @@ fn unit_per_cell_transport(
     id: u64,
     rules: &RuleSet,
 ) -> Option<u64> {
-    let unit = entities.get(id)?;
+    let (unit, status) = entities.get_with_status(id)?;
     let cell = (unit.position.rx(), unit.position.ry());
-    let layer = if unit.on_bridge() {
+    let layer = if status.on_bridge() {
         MovementLayer::Bridge
     } else {
         MovementLayer::Ground
@@ -2351,7 +2380,7 @@ fn infantry_arrival_drowns(
     if !per_cell_owner_alive(entities, id) {
         return false;
     }
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     if super::motion_query::is_moving(entity) == Some(true)
@@ -2371,7 +2400,7 @@ fn infantry_arrival_drowns(
     let cell = cells.lookup_world(at.x, at.y);
     let land = cells.land_type(cell);
     if (land != LandType::Water as i32 && land != LandType::Rock as i32)
-        || (entity.on_bridge() && cells.flags(cell) & 0x100 != 0)
+        || (status.on_bridge() && cells.flags(cell) & 0x100 != 0)
     {
         return false;
     }
@@ -2395,9 +2424,7 @@ fn infantry_arrival_drowns(
 }
 
 fn per_cell_owner_alive(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(|entity| entity.lifecycle.object_alive())
+    entities.is_object_alive(id)
 }
 
 impl Simulation {
@@ -2527,14 +2554,18 @@ impl Simulation {
         );
         // Foot4D8D31..4D8D53: a Foot whose structural deck disappeared
         // takes the same DropAsBomb as BlowUpBridge's deck traversal.
-        let deck_gone = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.on_bridge()
-                && self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
-                    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                    let at = position_world_coord(&entity.position);
-                    cells.flags(cells.lookup_world(at.x, at.y)) & 0x100 == 0
-                })
-        });
+        let deck_gone = self
+            .substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| {
+                status.on_bridge()
+                    && self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
+                        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+                        let at = position_world_coord(&entity.position);
+                        cells.flags(cells.lookup_world(at.x, at.y)) & 0x100 == 0
+                    })
+            });
         if deck_gone {
             drop_as_bomb(
                 self.playfield_bounds(),
@@ -2968,16 +2999,16 @@ mod discovery_tests {
         sim.fog.set_ground_bits_for_test(player, 5, 5, 0x18);
         sim.substrate
             .entities
-            .get_mut(1)
+            .status_mut_for_test(1)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(false);
         assert!(!arrive(&mut sim), "a dead object skips the tail");
         sim.substrate
             .entities
-            .get_mut(1)
+            .status_mut_for_test(1)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(true);
         assert!(arrive(&mut sim));
     }

@@ -224,12 +224,7 @@ fn a_human_owned_useless_harvester_is_not_sold() {
             first_repair_step = true;
             break;
         }
-        if sim
-            .substrate
-            .entities
-            .get(harvester)
-            .is_none_or(|entity| !entity.is_object_alive())
-        {
+        if !sim.substrate.entities.is_object_alive(harvester) {
             break;
         }
     }
@@ -238,13 +233,7 @@ fn a_human_owned_useless_harvester_is_not_sold() {
         first_repair_step,
         "the depot's first production RepairTick reached the human-owned contact"
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(harvester)
-            .unwrap()
-            .is_object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(harvester));
     assert_eq!(
         sim.houses[&americans].economy().credits(),
         credits_before - repair_cost,

@@ -153,8 +153,13 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
                 (id == primary && input["target_impact"] == true)
                     .then(|| TargetKind::Cell(115, 59)),
             );
-        let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-        actor.set_on_bridge(false);
+        let (actor, status) = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.set_on_bridge_for_test(false);
         actor.navigation.set_nav_com_for_test(None);
         actor.navigation.set_suspended_nav_com_for_test(None);
         actor.mission.apply_test_fixture(MissionTestFixture {
@@ -252,12 +257,22 @@ fn snapshot(
     initial_losses: u32,
     other_active_units: i32,
 ) -> Value {
-    let actor = sim.test_parts().substrate.entities.get(actors[0]).unwrap();
+    let (actor, actor_status) = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get_with_status(actors[0])
+        .unwrap();
     let owner = actor.owner();
     let second = actors.get(1).map(|&id| {
-        let member = sim.test_parts().substrate.entities.get(id).unwrap();
-        json!({"health":member.health.current(),"alive":u8::from(member.lifecycle.object_alive()),
-            "limbo":u8::from(member.lifecycle.in_limbo()),"marked":u8::from(member.lifecycle.cell_marked()),
+        let (member, member_status) = sim
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_status(id)
+            .unwrap();
+        json!({"health":member.health.current(),"alive":u8::from(member_status.is_object_alive()),
+            "limbo":u8::from(member_status.in_limbo()),"marked":u8::from(member_status.cell_marked()),
             "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.test_parts().substrate.occupancy, &sim.test_parts().substrate.entities, &sim.test_parts().terrain_objects, sim.test_parts().map.resolved_terrain.as_ref(), CellObjectMember::Entity(id)),actors),
             "target":target_name(sim.test_parts().substrate.entities.attack_target_of(id).as_ref())})
     });
@@ -279,9 +294,9 @@ fn snapshot(
         .rearm_timer(actors[0])
         .unwrap();
     json!({
-        "second":second,"health":actor.health.current(),"alive":u8::from(actor.lifecycle.object_alive()),
-        "marked":u8::from(actor.lifecycle.cell_marked()),"limbo":u8::from(actor.lifecycle.in_limbo()),
-        "on_bridge":u8::from(actor.on_bridge()),"sink":u8::from(actor.sinking.is_active()),
+        "second":second,"health":actor.health.current(),"alive":u8::from(actor_status.is_object_alive()),
+        "marked":u8::from(actor_status.cell_marked()),"limbo":u8::from(actor_status.in_limbo()),
+        "on_bridge":u8::from(actor_status.on_bridge()),"sink":u8::from(actor.sinking.is_active()),
         "ground_head":object_name(cell_objects(&sim.test_parts().substrate.occupancy, &sim.test_parts().terrain_objects, current,MovementLayer::Ground).next(),actors),
         "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.test_parts().substrate.occupancy, &sim.test_parts().substrate.entities, &sim.test_parts().terrain_objects, sim.test_parts().map.resolved_terrain.as_ref(), CellObjectMember::Entity(actors[0])),actors),
         "deferred_count":actors.iter().filter(|id| sim.test_parts().substrate.pending_delete.contains_object(id)).count(),

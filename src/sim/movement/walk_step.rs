@@ -60,6 +60,7 @@ pub(super) struct PureWalkStep {
 /// Pure read-only evaluation of one paid Walk step for parallel movement.
 pub(super) fn advance_pure(
     entity: &GameEntity,
+    on_bridge: bool,
     body_facing: super::facing_class::FacingClass,
     adjusted_speed: SimFixed,
     prone_crawls: Option<bool>,
@@ -100,7 +101,6 @@ pub(super) fn advance_pure(
     let same_cell = proposed[0] / 256 == i32::from(new_pos.rx())
         && proposed[1] / 256 == i32::from(new_pos.ry());
     if same_cell {
-        let on_bridge = entity.on_bridge();
         new_pos.set_height(on_bridge, 0, terrain, grid);
     }
     let moved_xy = current != super::ground_pose::position_world_xy(&new_pos);
@@ -117,6 +117,7 @@ pub(super) fn advance_pure(
 /// here before that continuation. No new retained movement representation.
 pub(super) fn advance(
     entity: &mut GameEntity,
+    on_bridge: bool,
     body_facing: &mut super::facing_class::FacingClass,
     adjusted_speed: SimFixed,
     prone_crawls: Option<bool>,
@@ -129,6 +130,7 @@ pub(super) fn advance(
 ) {
     let step = advance_pure(
         entity,
+        on_bridge,
         *body_facing,
         adjusted_speed,
         prone_crawls,

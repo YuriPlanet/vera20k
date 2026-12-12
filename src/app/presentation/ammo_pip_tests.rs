@@ -123,6 +123,7 @@ fn stock_harrier_ammo_pips_follow_real_strike_return_reload_and_selection() {
                     .contains(id);
             let height = crate::sim::movement::air_movement::current_fly_height(
                 entity,
+                sim.entities().on_bridge(id),
                 sim.resolved_terrain(),
             );
             saw_landed[index] |= saw_spent[index] && linked && height == 0;

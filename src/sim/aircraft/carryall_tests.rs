@@ -127,8 +127,8 @@ fn carryall_totes_an_allied_tank_and_sets_it_down() {
         fx.run_until(1500, |sim| carried(sim, carryall, tank)),
         "the Carryall picks the tank up"
     );
-    let cargo = fx.sim.substrate.entities.get(tank).unwrap();
-    assert!(cargo.lifecycle.in_limbo());
+    let (cargo, cargo_status) = fx.sim.substrate.entities.get_with_status(tank).unwrap();
+    assert!(cargo_status.in_limbo());
     assert!(cargo.is_on_carryall());
     // `AircraftClass::Draw_It` draws it under the Carryall (`0x0041461D`).
     assert_eq!(
@@ -156,14 +156,7 @@ fn carryall_totes_an_allied_tank_and_sets_it_down() {
         target_ry: 15,
     });
     assert!(
-        fx.run_until(1500, |sim| {
-            !sim.substrate
-                .entities
-                .get(tank)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        }),
+        fx.run_until(1500, |sim| !sim.substrate.entities.in_limbo(tank)),
         "the Carryall sets the tank down"
     );
     let cargo = fx.sim.substrate.entities.get(tank).unwrap();
@@ -211,14 +204,7 @@ fn a_loaded_carryall_sets_its_cargo_down_on_unload() {
         transport_id: carryall,
     });
     assert!(
-        fx.run_until(600, |sim| {
-            !sim.substrate
-                .entities
-                .get(tank)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        }),
+        fx.run_until(600, |sim| !sim.substrate.entities.in_limbo(tank)),
         "the Carryall sets the tank down"
     );
     let cargo = fx.sim.substrate.entities.get(tank).unwrap();

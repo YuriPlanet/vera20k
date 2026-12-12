@@ -214,7 +214,10 @@ fn scene(input: &Value) -> Scene {
     let height = input["height"].as_i64().unwrap_or(0) as i32;
     let facing = input["facing"].as_u64().unwrap_or(0xC000) as u16;
     {
-        let unit = sim.entities_mut_for_test().get_mut(transport).unwrap();
+        let (unit, status) = sim
+            .entities_mut_for_test()
+            .get_mut_with_status_for_test(transport)
+            .unwrap();
         if input["dropped"] == true {
             unit.begin_bomb_fall();
         }
@@ -226,7 +229,7 @@ fn scene(input: &Value) -> Scene {
             z: floor + if on_bridge { 416 } else { 0 } + height,
         });
         unit.position.set_z_for_test(if on_bridge { 4 } else { 0 });
-        unit.set_on_bridge(on_bridge);
+        status.set_on_bridge_for_test(on_bridge);
         if input["gunner"] == true {
             unit.set_gunner_selection_for_test(0, -1);
         }
@@ -488,9 +491,9 @@ fn compare(row: &Value) {
             );
             continue;
         }
-        let entity = sim.entities().get(id).unwrap();
+        let (entity, status) = sim.entities().get_with_status(id).unwrap();
         assert_eq!(
-            u64::from(entity.lifecycle.in_limbo()),
+            u64::from(status.in_limbo()),
             expected["limbo"].as_u64().unwrap(),
             "{context}: limbo"
         );
@@ -534,7 +537,7 @@ fn compare(row: &Value) {
             "{context}: coordinate"
         );
         assert_eq!(
-            u64::from(entity.on_bridge()),
+            u64::from(status.on_bridge()),
             expected["on_bridge"].as_u64().unwrap(),
             "{context}: OnBridge"
         );
@@ -673,8 +676,8 @@ fn a_grounded_crashable_transport_lets_its_passengers_out_with(npatch: bool, fix
     }
     assert_eq!(cargo, 0, "both passengers left the cargo");
     for id in passengers {
-        let entity = sim.entities().get(id).unwrap();
-        assert!(!entity.lifecycle.in_limbo(), "passenger {id} is on the map");
+        let (entity, status) = sim.entities().get_with_status(id).unwrap();
+        assert!(!status.in_limbo(), "passenger {id} is on the map");
         assert_eq!(entity.passenger_role().transporter(), None);
         assert!(!sim.pending_delete().contains_object(&id));
     }

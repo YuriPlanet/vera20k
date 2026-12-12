@@ -131,7 +131,7 @@ pub(super) fn candidate_admitted(
     attacker_id: u64,
     requires_recruitable_mission: bool,
 ) -> bool {
-    if !candidate.is_object_alive()
+    if !entities.is_object_alive(candidate.stable_id())
         || candidate.owner() != victim.owner()
         || teams
             .team_for_member(candidate.stable_id())

@@ -488,14 +488,15 @@ fn apply_ion_blast_forces(
             while let Some(id) = current {
                 //53CE85/53CE91 tests WhatAmI: Infantry523340=15,
                 //Unit746E20=1; Aircraft41C180=2 is excluded.
-                if let Some(entity) = entities.get(id)
+                if let Some((entity, status)) = entities.get_with_status(id)
                     && matches!(
                         entity.category(),
                         crate::map::entities::EntityCategory::Unit
                             | crate::map::entities::EntityCategory::Infantry
                     )
                 {
-                    let p = ground_pose::object_location(entity, resolved_terrain);
+                    let p =
+                        ground_pose::object_location(entity, status.on_bridge(), resolved_terrain);
                     let position = [p.x, p.y, p.z];
                     let radius = ion_blast::projected_radius(blast.coord, position);
                     if radius < 256 {

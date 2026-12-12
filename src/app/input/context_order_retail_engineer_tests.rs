@@ -204,12 +204,12 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
                 .then_some(id)
         })
         .expect("original XInvasion structure record1025810");
-    let target = runtime.simulation.entities().get(building).unwrap();
+    let (target, target_status) = runtime.simulation.entities().get_with_status(building).unwrap();
     let neutral = target.owner();
     assert_eq!(runtime.simulation.resolve(neutral), "Neutral");
     assert!(runtime.simulation.houses()[&neutral].multiplay_passive());
     assert_eq!(target.health.current(), 1000);
-    assert!(target.is_object_alive() && !target.in_limbo());
+    assert!(target_status.is_object_alive() && !target_status.in_limbo());
     let normal_slot = target.building_art.anim_slots()[3].unwrap();
     assert_eq!(
         runtime
@@ -231,8 +231,8 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
         .spawn_object_with_map_overlays("ENGINEER", &owner_name, 32, 61, 0, rules)
         .unwrap();
     for (id, cell) in [(tank, (31, 60)), (engineer, (32, 61))] {
-        let entity = runtime.simulation.entities().get(id).unwrap();
-        assert!(entity.is_object_alive() && !entity.in_limbo());
+        let (entity, status) = runtime.simulation.entities().get_with_status(id).unwrap();
+        assert!(status.is_object_alive() && !status.in_limbo());
         assert_eq!((entity.position.rx(), entity.position.ry()), cell);
     }
     assert_retail_anim_advances(runtime, normal_slot);

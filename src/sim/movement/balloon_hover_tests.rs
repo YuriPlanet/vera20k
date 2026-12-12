@@ -28,7 +28,6 @@ fn unit(id: u64, name: &str, cell: (u16, u16), sub: (i32, i32)) -> GameEntity {
     unit.set_category_for_test(EntityCategory::Unit);
     unit.position.set_sub_x_for_test(SimFixed::from_num(sub.0));
     unit.position.set_sub_y_for_test(SimFixed::from_num(sub.1));
-    unit.lifecycle.set_in_limbo_for_test(false);
     unit
 }
 
@@ -119,6 +118,14 @@ fn world(input: &Value, facing: u16) -> (Simulation, RuleSet) {
     sim.substrate
         .entities
         .insert(unit(OTHER, "TANK", (6, 12), (252, 16)));
+    for id in [ACTOR, TARGET, OTHER] {
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+    }
     sim.interner = crate::sim::intern::test_interner();
     sim.session.set_binary_frame_for_test(100);
     let first = match input["nav"].as_str().unwrap_or("none") {

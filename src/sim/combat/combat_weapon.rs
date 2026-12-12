@@ -156,12 +156,14 @@ pub struct AttackerFacts {
 pub(crate) enum TargetFlight<'a> {
     Live {
         entity: &'a GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         terrain: Option<&'a ResolvedTerrainGrid>,
         rules: &'a RuleSet,
         interner: &'a StringInterner,
     },
     InQuery {
         entity: &'a GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         cells: &'a NativeCellQuery<'a>,
         rules: &'a RuleSet,
         interner: &'a StringInterner,
@@ -175,21 +177,25 @@ impl TargetFlight<'_> {
         match self {
             Self::Live {
                 entity,
+                status,
                 terrain,
                 rules,
                 interner,
             } => crate::sim::movement::air_movement::is_high_flying(
                 entity,
+                status,
                 terrain,
                 Some((rules, interner)),
             ),
             Self::InQuery {
                 entity,
+                status,
                 cells,
                 rules,
                 interner,
             } => crate::sim::movement::air_movement::is_high_flying_in_query(
                 entity,
+                status,
                 cells,
                 Some((rules, interner)),
             ),
@@ -262,6 +268,7 @@ impl ParasiteVictimFacts {
     /// `tools/spatial_oracle/parasite_water_gate.json`.
     pub(crate) fn of(
         target: &GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         target_obj: &ObjectType,
         terrain: Option<&ResolvedTerrainGrid>,
     ) -> Self {
@@ -276,8 +283,8 @@ impl ParasiteVictimFacts {
             infectable: matches!(
                 target.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            ) && !target.lifecycle.in_limbo()
-                && target.lifecycle.object_alive()
+            ) && !status.in_limbo()
+                && status.is_object_alive()
                 && target.health.current() != 0
                 && target.parasite.eater().is_none()
                 && target_obj.parasiteable
@@ -1283,6 +1290,7 @@ pub fn attacker_facts(entity: &GameEntity, obj: &ObjectType) -> AttackerFacts {
 /// (headless fixtures) reads the occupied cell as clear land.
 pub(crate) fn techno_target_facts<'a>(
     target: &'a GameEntity,
+    target_status: crate::sim::entity_store::HotStatus,
     target_obj: &'a ObjectType,
     terrain: Option<&'a ResolvedTerrainGrid>,
     is_ally: bool,
@@ -1299,11 +1307,12 @@ pub(crate) fn techno_target_facts<'a>(
         kind: TechnoKind::from_category(target.category()),
         flight: TargetFlight::Live {
             entity: target,
+            status: target_status,
             terrain,
             rules,
             interner,
         },
-        on_bridge: target.on_bridge(),
+        on_bridge: target_status.on_bridge(),
         cell_land_type,
         submerged: target.cloak().is_some_and(|cloak| cloak.state() != 0),
         is_ally,
@@ -1574,8 +1583,10 @@ fn select_weapon_index_against_in_query_resolved(
                     attacker_entity.owner(),
                     target_entity.owner(),
                 );
+                let target_status = entities.status(target_id).unwrap_or_default();
                 let mut facts = techno_target_facts(
                     target_entity,
+                    target_status,
                     target_obj,
                     terrain,
                     is_ally,
@@ -1588,6 +1599,7 @@ fn select_weapon_index_against_in_query_resolved(
                 {
                     *flight = TargetFlight::InQuery {
                         entity: target_entity,
+                        status: target_status,
                         cells,
                         rules,
                         interner,

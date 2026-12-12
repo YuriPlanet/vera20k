@@ -603,6 +603,7 @@ fn hover_starts_past_zero(
 #[cfg(test)]
 pub(crate) fn forced_do_action_refused(
     actor: &GameEntity,
+    on_bridge: bool,
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
     movement_zone: MovementZone,
     crawls: bool,
@@ -634,7 +635,7 @@ pub(crate) fn forced_do_action_refused(
     // precedes both): a lookup it stamps sends the man to the serial walk.
     if requested == DO_READY
         && high_flying()
-        && !actor.on_bridge()
+        && !on_bridge
         && hover_starts_past_zero(sequences)
     {
         requested = DO_HOVER;
@@ -658,6 +659,7 @@ pub(crate) fn forced_do_action_refused(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_pure_infantry_do_action(
     actor: &GameEntity,
+    on_bridge: bool,
     current: i32,
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
     movement_zone: MovementZone,
@@ -689,7 +691,7 @@ pub(crate) fn plan_pure_infantry_do_action(
     let mut resolved = requested;
     if resolved == DO_READY
         && high_flying()
-        && !actor.on_bridge()
+        && !on_bridge
         && hover_starts_past_zero(sequences)
     {
         resolved = DO_HOVER;
@@ -794,16 +796,16 @@ pub(super) fn apply_infantry_do_action(
     if !sequence_has_frames(sequences, requested) {
         return Ok(false);
     }
-    let actor = substrate
+    let (actor, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("retired Do_Action receiver")?;
     let current = actor
         .mission_leaf
         .as_infantry()
         .ok_or("Do_Action requires Infantry Doing")?
         .doing();
-    let on_bridge = actor.on_bridge();
+    let on_bridge = status.on_bridge();
     if current == DO_PARADROP && actor.is_falling_down() {
         return Ok(false);
     }
@@ -873,6 +875,7 @@ pub(super) fn apply_infantry_do_action(
             sounds.emit(crate::sim::world::SimSoundEvent::voc_at_location(
                 rules.sound_name(sound_id),
                 actor,
+                substrate.entities.on_bridge(id),
                 resolved_terrain.as_ref(),
             ));
         }
@@ -885,14 +888,15 @@ pub(super) fn apply_infantry_do_action(
             .mission_leaf
             .set_infantry_water_state(on_land);
     }
-    let actor = substrate
+    let (actor, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("retired Do_Action receiver")?;
     let hover_frames = hover_starts_past_zero(sequences);
     if requested == DO_READY
         && crate::sim::movement::air_movement::is_high_flying(
             actor,
+            status,
             resolved_terrain.as_ref(),
             Some((rules, &*interner)),
         )
@@ -1033,7 +1037,9 @@ impl Simulation {
         // Original51BCA4/51BCAC and51BF5E/51BF66 test Object+90, not
         // Health or the presentation death flag. Retained death sequences
         // still reach Fear -> Fire -> Sequencer until actual UnInit.
-        if actor.category() != EntityCategory::Infantry || !actor.is_object_alive() {
+        if actor.category() != EntityCategory::Infantry
+            || !self.substrate.entities.status_at(slot).is_object_alive()
+        {
             return Ok(DamageCommitReceipt::default());
         }
         //51BDE7..51BE3E precedes the second Ready/Commence and Fear. A
@@ -1088,11 +1094,7 @@ impl Simulation {
         //51BE3E..51BE52 latches Team+82 from the retained playfield byte+3D5.
         // A fresh bounds query would discard ordinary movement's hysteresis.
         // A team that holds the latch already is only read (`util::forked`).
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|actor| actor.in_playfield())
+        if self.substrate.entities.in_playfield(id)
             && self.team_script_vm.member_team_leaving_map(id) == Some(false)
         {
             self.team_script_vm.mark_member_team_leaving_map(id);
@@ -1132,12 +1134,7 @@ impl Simulation {
             effects,
         );
         receipt.bridge_state_changed |= bridge_changed || capture.bridge_state_changed;
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_none_or(|actor| !actor.is_object_alive())
-        {
+        if !self.substrate.entities.is_object_alive(id) {
             return Ok(receipt);
         }
         if self.infantry_sequencer(id, rules, effects) {
@@ -1502,12 +1499,7 @@ impl Simulation {
         );
         // Health zero is a retained death sequence, not UnInit. Keep its
         // native count boundary distinct from ordinary AI eligibility.
-        uninitialized
-            || self
-                .substrate
-                .entities
-                .get(id)
-                .is_none_or(|actor| !actor.lifecycle.object_alive())
+        uninitialized || !self.substrate.entities.is_object_alive(id)
     }
 }
 
@@ -1555,10 +1547,12 @@ fn infantry_sequence_sounds(
         .and_then(|set| set.infantry_action(doing))
         .map_or(0, |record| record.frames_per_facing);
     let frame = stage.value() % count.max(1);
+    let on_bridge = entities.status_at(slot).on_bridge();
     for sound in sounds.filter(|sound| sound.frame == frame) {
         sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_location(
             rules.sound_name(&sound.sound_id),
             actor,
+            on_bridge,
             terrain,
         ));
     }
@@ -1795,12 +1789,12 @@ fn infantry_drop_unreachable_nav_com(
     )? {
         return Ok(());
     }
-    let actor = entities
-        .get(id)
+    let (actor, status) = entities
+        .get_with_status(id)
         .ok_or("the recovery's infantryman disappeared")?;
     if super::motion_query::is_moving(actor) != Some(false)
         || actor.seldom.tether.partner().is_some()
-        || !actor.in_playfield()
+        || !status.in_playfield()
         || foot_can_reach_navigation_cell(
             playfield_bounds,
             playfield_size_height,

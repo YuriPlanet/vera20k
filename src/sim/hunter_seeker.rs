@@ -92,7 +92,7 @@ pub(crate) fn acquire_hunter_seeker_target(
     let mut preferred = false;
     let mut candidates = Vec::new();
     // EntityStore preserves TechnoClass::Array's construction order.
-    for candidate in entities.values() {
+    for (candidate, status) in entities.values_with_status() {
         if if let Some(enemy) = designated_enemy {
             candidate.owner() != enemy
         } else {
@@ -108,10 +108,10 @@ pub(crate) fn acquire_hunter_seeker_target(
             continue;
         }
         if candidate.health.current() <= 0
-            || candidate.lifecycle.in_limbo()
-            || !candidate.is_object_alive()
-            || !candidate.in_playfield()
-            || candidate.is_warped_out() // Ares 3.0 10043030..1004303A, vt+1D4
+            || status.in_limbo()
+            || !status.is_object_alive()
+            || !status.in_playfield()
+            || status.is_warped_out() // Ares 3.0 10043030..1004303A, vt+1D4
             || crate::sim::superweapon::invulnerability::is_invulnerable(
                 candidate.invulnerability.as_ref(),
                 session.binary_frame(),
@@ -255,14 +255,14 @@ impl crate::sim::world::Simulation {
         }
         let frame = self.session.binary_frame();
         let lost = hunter_seeker_techno_target(&self.substrate.entities, id)
-            .and_then(|target| self.substrate.entities.get(target))
-            .is_some_and(|target| {
-                !target.in_playfield()
+            .and_then(|target| self.substrate.entities.get_with_status(target))
+            .is_some_and(|(target, status)| {
+                !status.in_playfield()
                     || crate::sim::superweapon::invulnerability::is_invulnerable(
                         target.invulnerability.as_ref(),
                         frame,
                     )
-                    || target.is_warped_out()
+                    || status.is_warped_out()
             });
         if lost {
             let _ = self.assign_target_represented(id, None, rules, effects);
@@ -342,10 +342,11 @@ pub(crate) fn ares_hunter_seeker_update_target(
     at.z = at.z.max(floor);
     let frame = binary_frame;
     let terrain = resolved_terrain;
+    let on_bridge = entities.on_bridge(id);
     let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) else {
         return;
     };
-    let source = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let source = crate::sim::movement::ground_pose::object_get_coords(entity, on_bridge, terrain);
     // Math::arctanfoo(source.Y - Y, X - source.X) into a DirStruct.
     let facing =
         crate::util::direction_tables::facing16_between([source.x, source.y], [at.x, at.y]);
@@ -388,7 +389,7 @@ pub(crate) fn ares_hunter_seeker_height(
     rules: &crate::rules::ruleset::RuleSet,
 ) -> HunterSeekerHeight {
     use crate::util::native_x87::X87Chop53 as X;
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return HunterSeekerHeight::Stock;
     };
     let Some(object) = interner
@@ -411,7 +412,8 @@ pub(crate) fn ares_hunter_seeker_height(
         .techno_combat()
         .hunter_seeker_proximities(rules.ares_general());
     let terrain = resolved_terrain;
-    let own = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let own =
+        crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
     let destination = fly.destination();
     let (dx, dy) = (
         f64::from(own.x.wrapping_sub(destination.x)),
@@ -528,10 +530,11 @@ pub(crate) fn ares_hunter_seeker_detonate(
     let Some((damage, warhead)) = hunter_seeker_weapon(entities, &*interner, id, rules) else {
         return;
     };
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    let at = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let at =
+        crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
     if let Some(target) = hunter_seeker_techno_target(entities, id) {
         hunter_seeker_strike(call_follow_ups, target, id, damage, warhead);
     }

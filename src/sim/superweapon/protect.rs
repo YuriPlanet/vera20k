@@ -149,15 +149,20 @@ pub(super) fn step_target(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return false;
     };
-    if entity.chrono_warp_latch() || entity.is_warped_out() {
+    if entity.chrono_warp_latch() || status.is_warped_out() {
         return false;
     }
     let relation = ares_house_relation(interner, alliances, launch.owner, entity.owner());
     if !launch.affects_house.intersects(relation)
-        || !techno_affected(map.resolved_terrain.as_ref(), entity, launch.affects_target)
+        || !techno_affected(
+            map.resolved_terrain.as_ref(),
+            entity,
+            status.on_bridge(),
+            launch.affects_target,
+        )
     {
         return false;
     }
@@ -294,10 +299,15 @@ fn area_technos_with(
 pub(super) fn techno_affected(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     allowed: TargetMask,
 ) -> bool {
     if allowed.intersects(TargetMask::ALL_CELLS) {
-        let coords = crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain);
+        let coords = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            on_bridge,
+            resolved_terrain,
+        );
         let water = resolved_terrain
             .and_then(|terrain| terrain.cell((coords.x / 256) as u16, (coords.y / 256) as u16))
             .is_some_and(|cell| {

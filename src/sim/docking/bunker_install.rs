@@ -149,9 +149,15 @@ pub(crate) fn update_bunker(
                 // installing unit takes Scatter(GetCoords(), 1, 0) (vt+0x174) away from the
                 // building's centre, cell by cell. A receiver error is logged and leaves that
                 // object.
-                if let Some(building) = sim.substrate.entities.get(building_id) {
+                if let Some((building, building_status)) =
+                    sim.substrate.entities.get_with_status(building_id)
+                {
                     let cells = entity_occupancy_cells(building);
-                    let centre = object_get_coords(building, sim.map.resolved_terrain.as_ref());
+                    let centre = object_get_coords(
+                        building,
+                        building_status.on_bridge(),
+                        sim.map.resolved_terrain.as_ref(),
+                    );
                     for cell in cells {
                         let Some(object) = occupy_cell_object(
                             &sim.substrate.occupancy,
@@ -421,8 +427,10 @@ fn install_facing(
     unit_id: u64,
 ) -> Option<u16> {
     let terrain = resolved_terrain;
-    let building = object_get_coords(entities.get(building_id)?, terrain);
-    let unit = object_get_coords(entities.get(unit_id)?, terrain);
+    let (building_entity, building_status) = entities.get_with_status(building_id)?;
+    let (unit_entity, unit_status) = entities.get_with_status(unit_id)?;
+    let building = object_get_coords(building_entity, building_status.on_bridge(), terrain);
+    let unit = object_get_coords(unit_entity, unit_status.on_bridge(), terrain);
     Some(facing16_between([building.x, building.y], [unit.x, unit.y]).wrapping_add(0x7FFF))
 }
 
@@ -444,10 +452,14 @@ fn start_install_force_track(
     building_id: u64,
     unit_id: u64,
 ) {
-    let Some(building) = substrate.entities.get(building_id) else {
+    let Some((building, building_status)) = substrate.entities.get_with_status(building_id) else {
         return;
     };
-    let head = object_get_coords(building, resolved_terrain.as_ref());
+    let head = object_get_coords(
+        building,
+        building_status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     let Some(current) = substrate.entities.body_facing_current(unit_id, binary_frame) else {
         return;
     };
@@ -620,7 +632,8 @@ mod tests {
             .set_foundation_for_test("2x2".into());
         assert!(matches!(sim.reveal(2), RevealOutcome::Revealed { .. }));
         spawn_tank_on(&mut sim.substrate.entities, &mut sim.interner, 1, 11, 11);
-        let centre = object_get_coords(sim.substrate.entities.get(2).unwrap(), None);
+        let (bunker, bunker_status) = sim.substrate.entities.get_with_status(2).unwrap();
+        let centre = object_get_coords(bunker, bunker_status.on_bridge(), None);
         let (unit, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
         unit.position.put_location(centre);
         *body_facing = movement::FacingClass::new(0x6000, 5);
@@ -635,8 +648,8 @@ mod tests {
             rt(&sim.substrate.entities, 2).state(),
             BunkerState::TrackStep
         );
-        let unit = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(object_get_coords(unit, None), centre);
+        let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
+        assert_eq!(object_get_coords(unit, unit_status.on_bridge(), None), centre);
         assert_eq!(unit.navigation.nav_com(), None);
         assert_eq!(
             unit.locomotor
@@ -744,13 +757,15 @@ mod tests {
             let commands = sim.take_due_commands();
             let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
-            let Some(flyer) = sim.substrate.entities.get(rocketeer) else {
+            let Some((flyer, flyer_status)) = sim.substrate.entities.get_with_status(rocketeer)
+            else {
                 break;
             };
             airborne |= flyer.position.rx().abs_diff(10) <= 1
                 && flyer.position.ry().abs_diff(10) <= 1
                 && crate::sim::movement::air_movement::current_fly_height(
                     flyer,
+                    flyer_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 ) > 0;
             if airborne
@@ -878,13 +893,15 @@ mod tests {
             let commands = sim.take_due_commands();
             let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
-            let Some(flyer) = sim.substrate.entities.get(flyer_id) else {
+            let Some((flyer, flyer_status)) = sim.substrate.entities.get_with_status(flyer_id)
+            else {
                 break;
             };
             airborne |= flyer.position.rx().abs_diff(10) <= 1
                 && flyer.position.ry().abs_diff(10) <= 1
                 && crate::sim::movement::air_movement::current_fly_height(
                     flyer,
+                    flyer_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 ) > 0;
             if airborne
@@ -1477,10 +1494,10 @@ mod tests {
                 .is_member(),
             "installed unit remains in LogicVector"
         );
-        let installed = sim.substrate.entities.get(1).unwrap();
-        assert!(installed.lifecycle.object_alive());
-        assert!(!installed.lifecycle.in_limbo());
-        assert!(installed.lifecycle.cell_marked());
+        let installed_status = sim.substrate.entities.status(1).unwrap();
+        assert!(installed_status.is_object_alive());
+        assert!(!installed_status.in_limbo());
+        assert!(installed_status.cell_marked());
         assert_eq!(
             sim.bunker_wall_events.iter().filter(|e| e.up).count(),
             1,

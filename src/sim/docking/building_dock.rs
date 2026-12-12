@@ -991,9 +991,13 @@ pub(crate) fn building_dock_cell(
     rules: &RuleSet,
 ) -> Option<(u16, u16)> {
     use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-    let producer = entities.get(producer_id)?;
+    let (producer, producer_status) = entities.get_with_status(producer_id)?;
     let object = entity_object_type(interner, producer, rules)?;
-    let location = crate::sim::movement::ground_pose::object_location(producer, terrain);
+    let location = crate::sim::movement::ground_pose::object_location(
+        producer,
+        producer_status.on_bridge(),
+        terrain,
+    );
     let nw = (
         crate::util::lepton::lepton_to_cell_packed(location.x),
         crate::util::lepton::lepton_to_cell_packed(location.y),
@@ -1255,11 +1259,7 @@ pub(crate) fn try_pending_entry(
     else {
         return;
     };
-    if !substrate
-        .entities
-        .get(depot)
-        .is_some_and(|target| target.is_object_alive())
-    {
+    if !substrate.entities.is_object_alive(depot) {
         if let Some(unit) = substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
@@ -1461,10 +1461,7 @@ pub(crate) fn park_pending_entry(
     let Some(depot) = entities.get(id).and_then(|unit| unit.pending_entry()) else {
         return false;
     };
-    if !entities
-        .get(depot)
-        .is_some_and(|depot| depot.is_object_alive())
-    {
+    if !entities.is_object_alive(depot) {
         if let Some(unit) = entities.get_mut(id) {
             unit.pending_entry.clear();
         }
@@ -1528,9 +1525,9 @@ fn distance_to_pad(
 ) -> Option<i32> {
     use crate::sim::movement::ground_pose;
     entities.get(depot)?;
-    let contact = entities.get(unit)?;
+    let (contact, contact_status) = entities.get_with_status(unit)?;
     let terrain = resolved_terrain;
-    let coord = ground_pose::object_get_coords(contact, terrain);
+    let coord = ground_pose::object_get_coords(contact, contact_status.on_bridge(), terrain);
     let pad = crate::sim::movement::building_dock_coordinate(
         entities,
         depot,
@@ -2635,7 +2632,6 @@ mod tests {
             5,
             category == EntityCategory::Unit,
         );
-        ge.lifecycle.set_in_limbo_for_test(false);
         if category == EntityCategory::Unit {
             // A live Drive mover: the depot's class setter and the Process
             // corridor need its locomotor.
@@ -2655,6 +2651,11 @@ mod tests {
             );
         }
         entities.insert(ge);
+        entities
+            .status_mut_for_test(sid)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         if next_stable_object_id.peek() <= sid {
             crate::sim::world::set_next_stable_object_id_for_test(next_stable_object_id, sid + 1);
         }

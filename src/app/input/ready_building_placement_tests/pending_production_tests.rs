@@ -150,7 +150,7 @@ fn pending_first_e2_right_holds_one_real_head_then_resumes_its_paid_exit() {
             assert!(factory.suspended && !factory.is_running());
             assert_eq!(factory.progress, 0);
             assert!(factory.queue.is_empty());
-            assert!(fixture.sim.entities().get(held_id).unwrap().in_limbo());
+            assert!(fixture.sim.entities().in_limbo(held_id));
             assert_eq!(
                 fixture.projection.model.cameo_request(e2),
                 Some(CameoRequestState::Held),
@@ -235,8 +235,8 @@ fn pending_first_e2_right_holds_one_real_head_then_resumes_its_paid_exit() {
                 if fixture
                     .sim
                     .entities()
-                    .get(held_id)
-                    .is_some_and(|entity| !entity.in_limbo())
+                    .status(held_id)
+                    .is_some_and(|status| !status.in_limbo())
                 {
                     delivered = true;
                     break;

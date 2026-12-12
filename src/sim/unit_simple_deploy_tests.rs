@@ -473,8 +473,10 @@ fn advance_until(
 }
 
 fn altitude(sim: &Simulation, id: u64) -> i32 {
+    let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
     crate::sim::movement::air_movement::current_fly_height(
-        sim.substrate.entities.get(id).unwrap(),
+        entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     )
 }

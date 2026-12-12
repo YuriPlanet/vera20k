@@ -812,11 +812,11 @@ impl Simulation {
                 let admitted = self
                     .substrate
                     .entities
-                    .get(*entity_id)
-                    .is_some_and(|actor| {
+                    .get_with_status(*entity_id)
+                    .is_some_and(|(actor, status)| {
                         actor.category().is_foot()
-                            && actor.lifecycle.object_alive()
-                            && !actor.lifecycle.in_limbo()
+                            && status.is_object_alive()
+                            && !status.in_limbo()
                             && actor.seldom.tether.partner().is_none()
                     });
                 if !admitted {
@@ -891,8 +891,8 @@ impl Simulation {
                 if !self
                     .substrate
                     .entities
-                    .get(*entity_id)
-                    .is_some_and(|e| e.is_active() && !e.lifecycle.in_limbo())
+                    .status(*entity_id)
+                    .is_some_and(|status| status.is_active() && !status.in_limbo())
                 {
                     return Err(CommandRefusal::Other);
                 }
@@ -1395,10 +1395,15 @@ impl Simulation {
                 // Event17 4C718F resolves a Building, then6386E0 receives
                 // that pointer (NULL is a no-op). Only afterward4C71A7 tests
                 // +90. A failed cast must not detach an unrelated Foot plan.
-                let Some(alive) = self.substrate.entities.get(*entity_id).and_then(|entity| {
-                    (entity.category() == EntityCategory::Structure)
-                        .then_some(entity.lifecycle.object_alive())
-                }) else {
+                let Some(alive) =
+                    self.substrate
+                        .entities
+                        .get_with_status(*entity_id)
+                        .and_then(|(entity, status)| {
+                            (entity.category() == EntityCategory::Structure)
+                                .then_some(status.is_object_alive())
+                        })
+                else {
                     return Err(CommandRefusal::Other);
                 };
                 planning_detach_actor(
@@ -1518,10 +1523,11 @@ impl Simulation {
             // Depot Unit/Aircraft sales at4C6F5A..4C6F96 run only when Ares
             // plays (below); otherwise buildings alone are sold.
             Command::SellBuilding { entity_id } => {
-                let Some(entity) = self.substrate.entities.get(*entity_id) else {
+                let Some((entity, status)) = self.substrate.entities.get_with_status(*entity_id)
+                else {
                     return Err(CommandRefusal::Other);
                 };
-                if !entity.lifecycle.object_alive()
+                if !status.is_object_alive()
                     || !command_house_allowed(
                         &self.interner,
                         &self.session,
@@ -1549,6 +1555,7 @@ impl Simulation {
                 {
                     let at = crate::sim::movement::ground_pose::object_get_coords(
                         entity,
+                        status.on_bridge(),
                         self.map.resolved_terrain.as_ref(),
                     );
                     let building = u16::try_from(at.x.div_euclid(256))
@@ -1668,10 +1675,11 @@ impl Simulation {
                 // object's cells (Limbo), `0x00543805` clears it (Unlimbo), and
                 // the create path at `0x0044EC68`/`0x0044ECC4` brackets object
                 // construction with a save/set/restore of the same byte.
-                let Some(entity) = self.substrate.entities.get(*entity_id) else {
+                let Some((entity, status)) = self.substrate.entities.get_with_status(*entity_id)
+                else {
                     return Err(CommandRefusal::Other);
                 };
-                if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+                if !status.is_object_alive() || status.in_limbo() {
                     return Err(CommandRefusal::Other);
                 }
                 let type_ref = entity.type_ref();
@@ -2013,11 +2021,7 @@ impl Simulation {
             // full-health building still takes an event; `player_repair_type_admits`
             // owns the shared decision, `can_repair_building` adds damage.
             Command::ToggleRepair { entity_id } => {
-                if !self
-                    .substrate
-                    .entities
-                    .get(*entity_id)
-                    .is_some_and(|entity| entity.lifecycle.object_alive())
+                if !self.substrate.entities.is_object_alive(*entity_id)
                     || !production::player_repair_type_admits(
                         &self.substrate.entities,
                         &self.interner,
@@ -2237,12 +2241,12 @@ impl Simulation {
                 let target_info = self
                     .substrate
                     .entities
-                    .get(*target_building_id)
-                    .and_then(|b| {
+                    .get_with_status(*target_building_id)
+                    .and_then(|(b, b_status)| {
                         if b.category() != crate::map::entities::EntityCategory::Structure {
                             return None;
                         }
-                        if b.death.is_dying() {
+                        if b_status.is_dying() {
                             return None;
                         }
                         let obj = self.object_type(b.type_ref(), rules)?;
@@ -2592,10 +2596,7 @@ fn execute_archive_event(
     planning_detach_actor(&*entities, session, houses, planning, entity_id);
     // The target resolves only for a live object (`0x004C6DCD` precedes
     // `0x006E6E20`), so a dead one stamps no fallback Cell.
-    if !entities
-        .get(entity_id)
-        .is_some_and(|object| object.lifecycle.object_alive())
-    {
+    if !entities.is_object_alive(entity_id) {
         return false;
     }
     let target = resolve_event_token(&*entities, terrain_objects, terrain, target);
@@ -2692,8 +2693,8 @@ impl Simulation {
 ///   aircraft Unload arm bypass that prefix and keep a team member in
 ///   its team.
 pub(crate) fn order_actor_admits(entities: &EntityStore, stable_id: u64) -> bool {
-    entities.get(stable_id).is_some_and(|e| {
-        e.lifecycle.object_alive() && e.health.current() > 0 && !e.lifecycle.in_limbo()
+    entities.get_with_status(stable_id).is_some_and(|(e, status)| {
+        status.is_object_alive() && e.health.current() > 0 && !status.in_limbo()
     })
 }
 
@@ -2711,8 +2712,8 @@ pub(crate) fn order_object_token_admits(
     terrain_objects: &TerrainObjectStore,
     stable_id: u64,
 ) -> bool {
-    if let Some(e) = entities.get(stable_id) {
-        e.lifecycle.object_alive() && e.health.current() != 0 && !e.lifecycle.in_limbo()
+    if let Some((e, status)) = entities.get_with_status(stable_id) {
+        status.is_object_alive() && e.health.current() != 0 && !status.in_limbo()
     } else {
         // Event4C7225..725D reads Object lifetime/Health, not Techno RTTI.
         terrain_objects

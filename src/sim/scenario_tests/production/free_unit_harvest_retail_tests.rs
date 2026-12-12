@@ -153,7 +153,7 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
                     Some((rx, ry)) => {
                         let held = ready_building_entity_for_owner(sim, rules, owner, type_id)
                             .expect("ordinary paid Factory has a completed held product");
-                        assert!(sim.entities().get(held).unwrap().lifecycle.in_limbo());
+                        assert!(sim.entities().in_limbo(held));
                         assert!(
                             placement_preview_for_owner_with_overlays(
                                 sim,
@@ -213,12 +213,12 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
     let tank = tank.expect("actual refinery completion created its single MTNK");
     let building = scene.sim().entities().get(refinery.unwrap()).unwrap();
     assert!(building.building_art.actually_placed() && !building.building_up());
-    let actor = scene.sim().entities().get(tank).unwrap();
+    let (actor, actor_status) = scene.sim().entities().get_with_status(tank).unwrap();
     assert_eq!(actor.category(), EntityCategory::Unit);
     assert!(
-        actor.is_alive() && !actor.lifecycle.in_limbo() && scene.sim().miner_of(actor).is_none()
+        actor.is_alive() && !actor_status.in_limbo() && scene.sim().miner_of(actor).is_none()
     );
-    assert!(actor.lifecycle.cell_marked() && scene.sim().logic_order().contains(&tank));
+    assert!(actor_status.cell_marked() && scene.sim().logic_order().contains(&tank));
     assert_eq!(actor.mission.current().known(), Some(MissionType::Harvest));
     assert_eq!(actor.mission.queued(), MissionId::NONE);
     assert_eq!(actor.mission.handler_state(), 0);

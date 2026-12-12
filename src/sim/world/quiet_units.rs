@@ -105,6 +105,7 @@ pub(super) fn quiet_candidate(
 /// time-dependent fields or other external stores such as `bombs`.
 pub(super) fn quiet_impossible(
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     attack_target: crate::sim::combat::TarCom,
     object: &ObjectType,
     rules: &RuleSet,
@@ -118,9 +119,9 @@ pub(super) fn quiet_impossible(
         || attack_target.target().is_some()
         || entity.navigation.nav_com().is_some()
         || entity.health.current() != object.strength
-        || !entity.lifecycle.object_alive()
-        || entity.lifecycle.in_limbo()
-        || entity.death.is_dying()
+        || !status.is_object_alive()
+        || status.in_limbo()
+        || status.is_dying()
         || entity.active_tube().is_some()
         || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
@@ -221,11 +222,14 @@ pub(crate) fn rests(
             frame,
         )
         && !ai.move_sound(slot).is_active()
-        && entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
-        // The prologue also advances an erase head when the tank can act.
-        && !entity.needs_warp_ai()
+        && {
+            let status = ai.status(slot);
+            status.is_object_alive()
+                && !status.in_limbo()
+                && !status.is_dying()
+                // The prologue also advances an erase head when the tank can act.
+                && !entity.needs_warp_ai(status)
+        }
         // The tube tests (`UnitClass::AI @ 0x007360C0`) and the death count
         // (`0x0073635B`).
         && entity.active_tube().is_none()

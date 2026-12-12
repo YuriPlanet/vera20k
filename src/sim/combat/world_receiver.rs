@@ -928,13 +928,15 @@ fn area_record_dispatches(
     rules: &RuleSet,
     event: &EntityDamageEvent,
 ) -> bool {
-    entities.get(event.target_id).is_some_and(|target| {
-        target.is_live_on_map()
-            && !(target.category() == EntityCategory::Structure
-                && interner
-                    .object_type(target.type_ref(), rules)
-                    .is_some_and(|object| object.invisible_in_game))
-    })
+    entities
+        .get_with_status(event.target_id)
+        .is_some_and(|(target, status)| {
+            status.is_live_on_map(target.is_alive())
+                && !(target.category() == EntityCategory::Structure
+                    && interner
+                        .object_type(target.type_ref(), rules)
+                        .is_some_and(|object| object.invisible_in_game))
+        })
 }
 
 /// Dispatch one concrete receiver. Wave75F42C reuses the returned damage in
@@ -1865,10 +1867,10 @@ fn commit_entity(
         }
         if let Some(duration_frames) = postmortem_candidate {
             let current_frame = current_tick as u32 as i32;
-            let target = world
+            let (target, status) = world
                 .substrate
                 .entities
-                .get_mut(target_id)
+                .get_mut_with_status(target_id)
                 .expect("PostMortem exact-zero callbacks retain the represented target");
             // RecordKill already consumed this exact-zero attribution in the
             // shared RecordTheKill receiver before the PostMortem Destroy hook. Native retains no killer on the
@@ -1880,9 +1882,9 @@ fn commit_entity(
                 .pending_c4_detonation
                 .arm_post_mortem(current_frame, duration_frames);
             // PostMortem's restore (`0x00701F60`, `0x00701F67`).
-            target.lifecycle.restore_alive();
+            status.lifecycle_mut().restore_alive();
             target.health.set(1);
-            target.death.restore();
+            status.death_mut().restore();
             #[cfg(any(test, feature = "test-support"))]
             death
                 .receiver_stage_trace
@@ -1940,7 +1942,7 @@ fn commit_entity(
         // Uncloak70281D, smoke and retaliation, not at app sound publication.
         // Original executed controls: input_oracle/unit_voice_playback.
         if receive_state == damage::DamageState::Yellow
-            && let Some(target) = world.substrate.entities.get(target_id)
+            && let Some((target, target_status)) = world.substrate.entities.get_with_status(target_id)
             && let Some(object) = world.interner.object_type(target.type_ref(), rules)
             && !object.voice_feedback.is_empty()
             && world.main_rng.next_range_i32_inclusive(0, 99) < 0x1E
@@ -1952,6 +1954,7 @@ fn commit_entity(
             // pack only this presentation receipt, never move the actor.
             let coord = crate::sim::movement::ground_pose::object_get_coords(
                 target,
+                target_status.on_bridge(),
                 world.map.resolved_terrain.as_ref(),
             );
             let mut position = target.position;
@@ -2352,12 +2355,11 @@ fn commit_entity(
             && let Some(system) = world
                 .substrate
                 .entities
-                .get(target_id)
-                .filter(|target| {
-                    target.category() == EntityCategory::Structure
-                        && target.lifecycle.object_alive()
+                .get_with_status(target_id)
+                .filter(|&(target, status)| {
+                    target.category() == EntityCategory::Structure && status.is_object_alive()
                 })
-                .and_then(|target| target.building.natural_particle_system.system())
+                .and_then(|(target, _)| target.building.natural_particle_system.system())
             && let Some(sys) = world.substrate.particle_systems.get_mut(system)
         {
             sys.slow_spawning_at_yellow();
@@ -2365,9 +2367,9 @@ fn commit_entity(
         if matches!(
             receive_state,
             damage::DamageState::Yellow | damage::DamageState::Red
-        ) && let Some(target) = world.substrate.entities.get(target_id)
+        ) && let Some((target, status)) = world.substrate.entities.get_with_status(target_id)
             && target.category() == EntityCategory::Structure
-            && target.lifecycle.object_alive()
+            && status.is_object_alive()
         {
             if sound_enabled
                 && world
@@ -2642,10 +2644,9 @@ fn commit_entity(
             && world
                 .substrate
                 .entities
-                .get(target_id)
-                .is_some_and(|target| {
-                    target.category() == EntityCategory::Structure
-                        && target.lifecycle.object_alive()
+                .get_with_status(target_id)
+                .is_some_and(|(target, status)| {
+                    target.category() == EntityCategory::Structure && status.is_object_alive()
                 })
         {
             // Building44297B completes NotifyUnderAttack inline, including
@@ -2735,10 +2736,10 @@ fn finish_building_art_receiver(
     if state == damage::DamageState::AlreadyDead {
         return;
     }
-    let Some(target) = substrate.entities.get(target_id) else {
+    let Some((target, status)) = substrate.entities.get_with_status(target_id) else {
         return;
     };
-    if !target.lifecycle.object_alive() {
+    if !status.is_object_alive() {
         return;
     }
     let Some(object) = interner.object_type(target.type_ref(), rules) else {

@@ -822,20 +822,23 @@ fn select_all_type(ctx: &mut MobileHudCtx<'_>, type_name: &str) {
     );
     let ids: Vec<u64> = sim
         .entities()
-        .values_sorted()
-        .filter(|entity| {
+        .iter_sorted()
+        .filter(|&(id, entity)| {
             sim.interner()
                 .resolve(entity.type_ref())
                 .eq_ignore_ascii_case(type_name)
                 && control.can_select(entity.owner())
-                && crate::app::input::entity_pick::is_local_player_selectable_object(
-                    sim.interner(),
-                    &control,
-                    rules,
-                    entity,
-                )
+                && sim.entities().status(id).is_some_and(|status| {
+                    crate::app::input::entity_pick::is_local_player_selectable_object(
+                        sim.interner(),
+                        &control,
+                        rules,
+                        entity,
+                        status,
+                    )
+                })
         })
-        .map(|entity| entity.stable_id())
+        .map(|(id, _)| id)
         .collect();
     if !ids.is_empty() {
         select(ctx, ids);

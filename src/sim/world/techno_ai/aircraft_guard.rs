@@ -104,10 +104,10 @@ fn aircraft_guard_facts(
     id: u64,
     rules: &RuleSet,
 ) -> GuardFacts {
-    let entity = entities.get(id).expect("aircraft dispatch");
+    let (entity, status) = entities.get_with_status(id).expect("aircraft dispatch");
     let object = interner.object_type(entity.type_ref(), rules);
     GuardFacts {
-        height: air_movement::current_fly_height(entity, terrain),
+        height: air_movement::current_fly_height(entity, status.on_bridge(), terrain),
         flight_level: air_movement::type_flight_level(entity, Some((rules, interner))),
         team: teams.team_of(id).is_some(),
         nav_com: entity.navigation.nav_com().is_some(),
@@ -159,8 +159,8 @@ pub(crate) fn house_nearest_bridge_unit(
         ) else {
             continue;
         };
-        let unit = entities.get(unit_id).expect("listed unit");
-        if unit.lifecycle.in_limbo() {
+        let (unit, status) = entities.get_with_status(unit_id).expect("listed unit");
+        if status.in_limbo() {
             continue;
         }
         let owner = unit.owner();
@@ -172,10 +172,15 @@ pub(crate) fn house_nearest_bridge_unit(
         ) {
             continue;
         }
-        let there = crate::sim::movement::ground_pose::object_get_coords(unit, terrain);
+        let there = crate::sim::movement::ground_pose::object_get_coords(
+            unit,
+            status.on_bridge(),
+            terrain,
+        );
         let there = [there.x, there.y, there.z];
         if !house_outside_zones(houses, terrain, owner, there, ra2)
-            || air_movement::current_fly_height(unit, terrain) < BRIDGE_TARGET_MIN_HEIGHT
+            || air_movement::current_fly_height(unit, status.on_bridge(), terrain)
+                < BRIDGE_TARGET_MIN_HEIGHT
             || unit.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
         {
             continue;
@@ -361,8 +366,15 @@ impl GuardHost for WorldGuard<'_> {
     }
 
     fn in_air(&mut self) -> bool {
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("aircraft dispatch");
         air_movement::is_high_flying(
-            self.entity(),
+            entity,
+            status,
             self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )

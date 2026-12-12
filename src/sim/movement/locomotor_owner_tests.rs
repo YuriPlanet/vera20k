@@ -45,8 +45,14 @@ fn fixture() -> (Simulation, RuleSet) {
         rules.object("CMIN").expect("CMIN type"),
         0,
     ));
-    entity.lifecycle.set_in_limbo_for_test(false);
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     (sim, rules)
 }
 

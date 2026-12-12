@@ -141,7 +141,6 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64, Vec<InternedId>) {
         passenger.set_type_ref_for_test(sim.interner.intern("E1"));
         passenger.set_owner_for_test(houses[owner.as_u64().unwrap() as usize]);
         passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(id, false));
-        passenger.lifecycle.set_in_limbo_for_test(true);
         passenger.locomotor = Some(
             crate::sim::movement::locomotor::LocomotorState::for_test_kind(
                 crate::rules::locomotor_type::LocomotorKind::Walk,
@@ -152,6 +151,12 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64, Vec<InternedId>) {
             .occupants_mut()
             .add_for_test(passenger_id);
         sim.substrate.entities.insert(passenger);
+        sim.substrate
+            .entities
+            .status_mut_for_test(passenger_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
     }
     sim.substrate.entities.insert(building);
     assert!(matches!(
@@ -340,9 +345,9 @@ fn building_ai_caller_admission_matches_native_unwarped_gates() {
         let (mut sim, mut rules, id, _) = fixture(&fixture_input);
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(input["alive"].as_bool().unwrap());
         rules.general.condition_red = -1.0; // no ejection or death dependency
         let old_owner = sim.substrate.entities.get(id).unwrap().owner();

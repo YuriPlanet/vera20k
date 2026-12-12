@@ -292,9 +292,9 @@ fn drop_passenger(
     passenger: u64,
     ammo: i32,
 ) -> Result<(DriveCoord, u8), DepartureFailure> {
-    match substrate.entities.get(passenger) {
+    match substrate.entities.status(passenger) {
         None => return Err(DepartureFailure::MissingPassenger),
-        Some(rider) if !(rider.lifecycle.object_alive() && rider.lifecycle.in_limbo()) => {
+        Some(status) if !(status.is_object_alive() && status.in_limbo()) => {
             return Err(DepartureFailure::NotReady);
         }
         Some(_) => {}
@@ -307,11 +307,15 @@ fn drop_passenger(
             .get(passenger)
             .is_some_and(|rider| rider.category() != EntityCategory::Infantry)
     {
-        let Some(plane_entity) = substrate.entities.get(plane) else {
+        let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
             return Err(DepartureFailure::Placement);
         };
         let [x, y] = ground_pose::position_world_xy(&plane_entity.position);
-        let z = ground_pose::object_world_z_leptons(plane_entity, map.resolved_terrain.as_ref());
+        let z = ground_pose::object_world_z_leptons(
+            plane_entity,
+            plane_status.on_bridge(),
+            map.resolved_terrain.as_ref(),
+        );
         let landing = DriveCoord {
             x: (x & !0x7F) | 0x80,
             y: (y & !0x7F) | 0x80,
@@ -321,7 +325,7 @@ fn drop_passenger(
     }
     let frame = session.binary_frame();
     let terrain = map.resolved_terrain.as_ref();
-    let Some(plane_entity) = substrate.entities.get(plane) else {
+    let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
         return Err(DepartureFailure::Placement);
     };
     let Some(plane_facing) = substrate.entities.body_facing_current(plane, frame) else {
@@ -333,7 +337,7 @@ fn drop_passenger(
         plane_facing,
         ammo,
     );
-    let z = ground_pose::object_world_z_leptons(plane_entity, terrain);
+    let z = ground_pose::object_world_z_leptons(plane_entity, plane_status.on_bridge(), terrain);
     let point = DriveCoord { x, y, z };
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::CellAt([x, y, z]));
@@ -608,9 +612,9 @@ fn paradrop(
     // over a bridge drops later as if onto a deck. Its locomotor layer is the
     // OnBridge projection.
     if flags & BRIDGE_FLAG_STRUCTURAL != 0
-        && let Some(rider) = entities.get_mut(passenger)
+        && let Some((rider, status)) = entities.get_mut_with_status(passenger)
     {
-        rider.on_bridge.store(true);
+        status.on_bridge_mut().store(true);
         if let Some(locomotor) = rider.locomotor.as_mut() {
             locomotor.store_ground_layer(true);
         }
@@ -667,15 +671,17 @@ fn paradrop(
     // Unlimbo places the passenger at the spot PlaceInfantryInCell chose; the
     // falling Z keeps the plane's. OnBridge, from this cell or an earlier
     // refused one, makes GetHeight measure the fall to the deck's height.
-    let on_bridge = entities.get_mut(passenger).is_some_and(|rider| {
-        if rider.category() == EntityCategory::Infantry {
-            rider.seldom.sub_cell.hold(spot);
-        } else {
-            rider.seldom.sub_cell.release();
-        }
-        rider.passenger_role_mut().clear_carrier_relation();
-        rider.on_bridge()
-    });
+    let on_bridge = entities
+        .get_mut_with_status(passenger)
+        .is_some_and(|(rider, status)| {
+            if rider.category() == EntityCategory::Infantry {
+                rider.seldom.sub_cell.hold(spot);
+            } else {
+                rider.seldom.sub_cell.release();
+            }
+            rider.passenger_role_mut().clear_carrier_relation();
+            status.on_bridge()
+        });
     if !begin_parachute_descent(entities, passenger, landing.z) {
         return Err(DepartureFailure::ParachuteAttach);
     }
@@ -714,16 +720,25 @@ fn land_tail(
         entity.passenger_role_mut().clear_transporter();
         entity.seldom.on_carryall.set(false);
     }
-    let Some(plane_entity) = substrate.entities.get(plane) else {
+    let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
         return;
     };
     #[cfg(any(test, feature = "test-support"))]
     {
-        let location = ground_pose::object_location(plane_entity, resolved_terrain.as_ref());
+        let location = ground_pose::object_location(
+            plane_entity,
+            plane_status.on_bridge(),
+            resolved_terrain.as_ref(),
+        );
         observe(Observed::PlayAt([location.x, location.y, location.z]));
     }
     sounds.emit(SimSoundEvent::ChuteSound {
-        world: ground_pose::object_location(plane_entity, resolved_terrain.as_ref()).into(),
+        world: ground_pose::object_location(
+            plane_entity,
+            plane_status.on_bridge(),
+            resolved_terrain.as_ref(),
+        )
+        .into(),
     });
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::CellAt([landing.x, landing.y, landing.z]));
@@ -1036,10 +1051,10 @@ mod tests {
                 &rules,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let passenger = sim.substrate.entities.get(2).unwrap();
+            let (passenger, passenger_status) = sim.substrate.entities.get_with_status(2).unwrap();
             if blocked {
                 assert_eq!(cargo(&sim.substrate.entities, 1), vec![2]);
-                assert!(passenger.lifecycle.in_limbo());
+                assert!(passenger_status.in_limbo());
                 assert!(!passenger.is_falling_down());
             } else {
                 assert!(cargo(&sim.substrate.entities, 1).is_empty());
@@ -1047,7 +1062,7 @@ mod tests {
                     (passenger.position.rx(), passenger.position.ry()),
                     native_cell
                 );
-                assert!(!passenger.lifecycle.in_limbo());
+                assert!(!passenger_status.in_limbo());
             }
         }
     }
@@ -1153,10 +1168,10 @@ mod tests {
                 &rules,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let passenger = sim.substrate.entities.get(2).unwrap();
+            let (passenger, passenger_status) = sim.substrate.entities.get_with_status(2).unwrap();
             (
                 passenger.passenger_role().is_inside_transport(),
-                passenger.on_bridge(),
+                passenger_status.on_bridge(),
             )
         };
 
@@ -1230,15 +1245,19 @@ mod tests {
                     .timer(),
                 rearm
             );
-            let passenger = sim.substrate.entities.get(passenger_id).unwrap();
+            let (passenger, passenger_status) = sim
+                .substrate
+                .entities
+                .get_with_status(passenger_id)
+                .unwrap();
             assert_eq!(
                 passenger.passenger_role().inside_transport_id(),
                 Some(aircraft_id)
             );
             assert!(!passenger.is_falling_down());
-            assert!(passenger.lifecycle.object_alive() && passenger.lifecycle.in_limbo());
+            assert!(passenger_status.is_object_alive() && passenger_status.in_limbo());
             assert!(
-                !passenger.lifecycle.cell_marked() && !passenger.seldom.in_logic_vector.is_member()
+                !passenger_status.cell_marked() && !passenger.seldom.in_logic_vector.is_member()
             );
             assert_eq!(
                 passenger.seldom.discovery.discovered_by_current_house(),
@@ -1314,8 +1333,8 @@ mod tests {
             "{observed:?}"
         );
         assert!(cargo(&sim.substrate.entities, 1).is_empty());
-        let tank = sim.substrate.entities.get(2).unwrap();
-        assert!(tank.is_falling_down() && !tank.lifecycle.in_limbo());
+        let (tank, tank_status) = sim.substrate.entities.get_with_status(2).unwrap();
+        assert!(tank.is_falling_down() && !tank_status.in_limbo());
         assert_eq!(
             (tank.position.rx(), tank.position.ry()),
             (50, 20),

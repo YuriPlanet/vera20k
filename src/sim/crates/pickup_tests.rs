@@ -891,16 +891,16 @@ fn unit_crate_places_a_goodie_vehicle_and_returns_false() {
     ));
 
     assert_eq!(tanks(&sim), 2);
-    let free = sim
+    let (free, free_status) = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
+        .values_with_status()
+        .find(|(entity, _)| {
             entity.stable_id() != actor && sim.interner.resolve(entity.type_ref()) == "TNK"
         })
         .expect("the free tank");
     assert_eq!((free.position.rx(), free.position.ry()), (21, 22));
-    assert!(free.lifecycle.cell_marked() && !free.lifecycle.in_limbo());
+    assert!(free_status.cell_marked() && !free_status.in_limbo());
     assert_eq!(free.owner(), owner);
     assert_eq!(overlay_at(&sim, (21, 22)), None);
     assert_eq!(
@@ -936,11 +936,11 @@ fn unit_crate_under_its_picker_lands_the_goodie_on_the_first_ring_at_any_level()
         &mut crate::sim::world::FrameEffects::default()
     ));
 
-    let free = sim
+    let (free, free_status) = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
+        .values_with_status()
+        .find(|(entity, _)| {
             entity.stable_id() != actor && sim.interner.resolve(entity.type_ref()) == "TNK"
         })
         .expect("the goodie was placed");
@@ -950,7 +950,7 @@ fn unit_crate_under_its_picker_lands_the_goodie_on_the_first_ring_at_any_level()
         1,
         "the first ring, two levels up: {cell:?}"
     );
-    assert!(free.lifecycle.cell_marked() && !free.lifecycle.in_limbo());
+    assert!(free_status.cell_marked() && !free_status.in_limbo());
     assert_eq!(free.owner(), owner);
 }
 

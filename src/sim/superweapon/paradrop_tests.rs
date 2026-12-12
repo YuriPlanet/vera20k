@@ -133,11 +133,11 @@ fn planes(sim: &Simulation) -> Vec<u64> {
     let mut planes: Vec<u64> = sim
         .substrate
         .entities
-        .values()
-        .filter(|entity| {
-            sim.interner.resolve(entity.type_ref()) == "PDPLANE" && !entity.death.is_dying()
+        .values_with_status()
+        .filter(|(entity, status)| {
+            sim.interner.resolve(entity.type_ref()) == "PDPLANE" && !status.is_dying()
         })
-        .map(|entity| entity.stable_id())
+        .map(|(entity, _)| entity.stable_id())
         .collect();
     planes.sort_unstable();
     planes
@@ -597,8 +597,8 @@ fn send_paradrop_planes_matches_native() {
         assert_eq!(cargo(&sim, plane), infantry, "{row}");
         assert_eq!(infantry.len(), int(&row["cargo"][0]) as usize, "{row}");
         for &passenger in &infantry {
-            let passenger = sim.substrate.entities.get(passenger).unwrap();
-            assert!(passenger.lifecycle.in_limbo());
+            let (passenger, status) = sim.substrate.entities.get_with_status(passenger).unwrap();
+            assert!(status.in_limbo());
             assert_eq!(
                 passenger.passenger_role().inside_transport_id(),
                 Some(plane)

@@ -219,6 +219,7 @@ pub(crate) fn update_unit_simple_deploy(
     // GetHeight (vt+0x1C8) at `0x00739ADE` and `0x00739B22`.
     let height = crate::sim::movement::air_movement::current_fly_height(
         entity,
+        substrate.entities.on_bridge(id),
         map.resolved_terrain.as_ref(),
     );
     // Ares 3.0 UnitClass_SimpleDeploy_Height (1004C380, hook 0x739ADA)
@@ -492,13 +493,16 @@ fn start_unit_deploy_anim(
     reverse: bool,
     rules: &RuleSet,
 ) -> Result<u64, String> {
-    let entity = substrate
+    let (entity, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("deployment animation owner retired")?;
     let position = &entity.position;
-    let coord =
-        crate::sim::movement::ground_pose::object_location(entity, resolved_terrain.as_ref());
+    let coord = crate::sim::movement::ground_pose::object_location(
+        entity,
+        status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     // GetRemapColour705D70 freezes the owner's current/disguised palette
     // at this producer, rather than following later owner/disguise changes.
     let remap_house = entity

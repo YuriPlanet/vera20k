@@ -101,12 +101,18 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
             6,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.lifecycle.set_cell_marked_for_test(true);
-        entity.set_in_playfield(true);
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.position.set_exact_z_leptons_for_test(Some(624));
         sim.test_parts_mut().substrate.entities.insert(entity);
+        let status = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status.set_in_playfield_for_test(true);
         let scan = sim
             .test_parts_mut().substrate
             .entities
@@ -133,8 +139,13 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
         let cell = crate::map::cell_index::NativeCellIdentity::Real(20 * 25 + x);
         terrain.write_native_cell_flags(cell, flags);
-        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-        entity.set_on_bridge(deck);
+        let (entity, status) = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.set_on_bridge_for_test(deck);
         entity.position.set_rx_for_test(x as u16);
         entity.position.set_ry_for_test(20);
         entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -428,12 +439,18 @@ fn move_retail_fv(
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let entity = runtime.simulation.test_parts().substrate.entities.get(id).unwrap();
+        let (entity, status) = runtime
+            .simulation
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_status(id)
+            .unwrap();
         if (entity.position.rx(), entity.position.ry()) == stop_at
             && crate::sim::movement::motion_query::is_moving(&entity) != Some(true)
         {
             assert_eq!(
-                entity.on_bridge(),
+                status.on_bridge(),
                 deck,
                 "ordinary Move selected wrong layer at {stop_at:?}"
             );
@@ -485,7 +502,7 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
             let before_hot = live.test_parts().substrate.entities.hot_of(id).unwrap();
             let after_hot = restored.test_parts().substrate.entities.hot_of(id).unwrap();
             assert_eq!(json!(before.position), json!(after.position));
-            assert_eq!(before.on_bridge(), after.on_bridge());
+            assert_eq!(before_hot.status().on_bridge(), after_hot.status().on_bridge());
             assert_eq!(
                 before_hot.passive_scan().timer(),
                 after_hot.passive_scan().timer()
@@ -505,11 +522,11 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
             assert_eq!(before_hot.estimated_health(), after_hot.estimated_health());
             assert_eq!(before.health.current(), after.health.current());
             assert_eq!(
-                before.lifecycle.object_alive(),
-                after.lifecycle.object_alive()
+                before_hot.status().is_object_alive(),
+                after_hot.status().is_object_alive()
             );
-            assert_eq!(before.lifecycle.in_limbo(), after.lifecycle.in_limbo());
-            assert_eq!(before.death.is_dying(), after.death.is_dying());
+            assert_eq!(before_hot.status().in_limbo(), after_hot.status().in_limbo());
+            assert_eq!(before_hot.status().is_dying(), after_hot.status().is_dying());
         }
     }
     for xy in [(64, 69), (66, 69)] {
@@ -682,8 +699,8 @@ pub(super) fn retail_hills_collapsed_scene(
     assert_eq!(first.state_hash(), second.state_hash());
     for sim in [&first, &second] {
         for (id, deck, xy) in [(source, true, (64, 69)), (target, false, (66, 69))] {
-            let e = sim.test_parts().substrate.entities.get(id).unwrap();
-            assert_eq!(e.on_bridge(), deck);
+            let (e, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
+            assert_eq!(status.on_bridge(), deck);
             assert_eq!(
                 e.position.exact_z_leptons(),
                 Some(if deck { 1040 } else { 624 })

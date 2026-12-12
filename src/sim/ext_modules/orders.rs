@@ -659,11 +659,7 @@ impl SimExtOrders for Simulation {
         for subject in subjects {
             // The receiver names what it checked; an actor that is no
             // longer alive explains an unnamed refusal.
-            let gone = subject != 0
-                && self
-                    .entities()
-                    .get(subject)
-                    .is_none_or(|entity| !entity.is_active());
+            let gone = subject != 0 && !self.entities().is_active(subject);
             let reason = match refusal {
                 CommandRefusal::Other if gone => CommandRefusal::Gone,
                 reason => reason,

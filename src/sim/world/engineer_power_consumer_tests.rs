@@ -75,19 +75,22 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
         5,
         false,
     );
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     // The original fixture supplies +41B=1 for the plant, drain and radar
     // providers (house_power_consumers.py:51/59/70).
     entity
         .seldom
         .discovery
         .set_discovered_by_current_house_for_test(true);
-    entity.set_in_playfield(true);
     entity.building_art.set_actually_placed_for_test(true);
     mission(&mut entity, MissionType::Guard as i32, -1);
     sim.substrate.entities.insert(entity);
+    {
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status.set_in_playfield_for_test(true);
+    }
     sim.substrate
         .entities
         .finish_building_construction_for_test(id);
@@ -533,17 +536,21 @@ fn native_local_radar_projection_uses_represented_provider_predicates_and_house_
                 vec![PLANT, DRAIN, SECOND_RADAR, RADAR, PRODUCER]
             );
         }
-        let provider = sim.substrate.entities.get_mut(RADAR).unwrap();
+        let (provider, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(RADAR)
+            .unwrap();
         mission(
             provider,
             input["mission"].as_i64().unwrap_or(5) as i32,
             input["queued"].as_i64().unwrap_or(-1) as i32,
         );
-        provider
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(flag(input, "marked", true));
-        provider
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(flag(input, "limbo", false));
         let power = input["power"].as_array();
         let mut state = PowerState::default();

@@ -385,17 +385,21 @@ fn spent_patrol_flies_home_lands_reloads_and_guards() {
     let mut transitions = Vec::new();
     for _ in 0..4000 {
         sim.advance_tick(&[], Some(&rules), None, None, 33);
-        let entity = sim
+        let (entity, status) = sim
             .substrate
             .entities
-            .get(plane)
+            .get_with_status(plane)
             .expect("returning aircraft survives");
         let transition = (entity.mission.current(), entity.mission.suspended());
         if transitions.last() != Some(&transition) {
             transitions.push(transition);
         }
         entered |= entity.mission.current().known() == Some(MissionType::Enter);
-        landed_linked |= crate::sim::movement::air_movement::current_fly_height(entity, None) == 0
+        landed_linked |= crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            None,
+        ) == 0
             && entity.seldom.radio_contacts.contains(dock)
             && sim
                 .substrate

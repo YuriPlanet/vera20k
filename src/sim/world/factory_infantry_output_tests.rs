@@ -310,15 +310,19 @@ fn ground_command_fixture(
         sim.substrate
             .mission_commence_exact(target, sim.session.binary_frame())
             .unwrap();
-        let target_actor = sim.substrate.entities.get(target).unwrap();
+        let (target_actor, target_status) = sim
+            .substrate
+            .entities
+            .get_with_status(target)
+            .unwrap();
         assert_ne!(target_actor.owner(), owner);
         assert_eq!(
             target_actor.health.current(),
             prior["health"].as_i64().unwrap() as i32
         );
-        assert_eq!(target_actor.is_object_alive(), prior["alive"] != 0);
-        assert_eq!(target_actor.lifecycle.in_limbo(), prior["limbo"] != 0);
-        assert_eq!(target_actor.lifecycle.cell_marked(), prior["marked"] != 0);
+        assert_eq!(target_status.is_object_alive(), prior["alive"] != 0);
+        assert_eq!(target_status.in_limbo(), prior["limbo"] != 0);
+        assert_eq!(target_status.cell_marked(), prior["marked"] != 0);
         assert_eq!(
             ground_pose::position_world_coord(&target_actor.position),
             target_location
@@ -367,6 +371,7 @@ fn ground_command_fixture(
             value[2].as_i64().unwrap().try_into().unwrap(),
         )
     };
+    let actor_status = sim.substrate.entities.status(id).unwrap();
     let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(
         actor.locomotor.as_ref().unwrap().active_kind(),
@@ -411,8 +416,8 @@ fn ground_command_fixture(
             actor.health.current(),
             state["health"].as_i64().unwrap() as i32
         );
-        assert_eq!(actor.lifecycle.object_alive(), state["alive"] != 0);
-        assert_eq!(actor.lifecycle.in_limbo(), state["limbo"] != 0);
+        assert_eq!(actor_status.is_object_alive(), state["alive"] != 0);
+        assert_eq!(actor_status.in_limbo(), state["limbo"] != 0);
     } else {
         actor
             .mission_leaf
@@ -557,7 +562,11 @@ fn ground_command_fixture(
         sim.substrate
             .mission_commence_exact(target, sim.session.binary_frame())
             .unwrap();
-        let target_actor = sim.substrate.entities.get(target).unwrap();
+        let (target_actor, target_status) = sim
+            .substrate
+            .entities
+            .get_with_status(target)
+            .unwrap();
         let ambient = occupant
             .get("ambient")
             .expect("refreshed original redirect exports its live target inputs");
@@ -567,10 +576,10 @@ fn ground_command_fixture(
             target_actor.health.current(),
             ambient["health"].as_i64().unwrap() as i32
         );
-        assert_eq!(target_actor.is_object_alive(), ambient["alive"] != 0);
-        assert_eq!(target_actor.lifecycle.in_limbo(), ambient["limbo"] != 0);
-        assert_eq!(target_actor.lifecycle.cell_marked(), ambient["marked"] != 0);
-        assert_eq!(target_actor.on_bridge(), ambient["on_bridge"] != 0);
+        assert_eq!(target_status.is_object_alive(), ambient["alive"] != 0);
+        assert_eq!(target_status.in_limbo(), ambient["limbo"] != 0);
+        assert_eq!(target_status.cell_marked(), ambient["marked"] != 0);
+        assert_eq!(target_status.on_bridge(), ambient["on_bridge"] != 0);
         assert_eq!(
             target_actor.seldom.in_logic_vector.is_member(),
             ambient["logic_registered"] != 0
@@ -1904,22 +1913,10 @@ fn joined_two_paid_gi(route: OutputRoute) {
             if !products.iter().any(|p| p.id == held) {
                 assert_eq!(products.len(), 1, "exactly two identities are constructed");
                 assert!(
-                    !sim.substrate
-                        .entities
-                        .get(first)
-                        .unwrap()
-                        .lifecycle
-                        .in_limbo(),
+                    !sim.substrate.entities.in_limbo(first),
                     "the FIFO successor constructs only after the first PLACE admits"
                 );
-                assert!(
-                    sim.substrate
-                        .entities
-                        .get(held)
-                        .unwrap()
-                        .lifecycle
-                        .in_limbo()
-                );
+                assert!(sim.substrate.entities.in_limbo(held));
                 assert_eq!(view.progress, 0);
                 assert!(view.queue.is_empty());
                 products.push(ProductProgress {
@@ -1930,8 +1927,8 @@ fn joined_two_paid_gi(route: OutputRoute) {
             let progress = products.iter_mut().find(|p| p.id == held).unwrap();
             if view.complete_object().is_some() && progress.completed_frame.is_none() {
                 progress.completed_frame = Some(frame);
-                let entity = sim.substrate.entities.get(held).unwrap();
-                assert!(entity.lifecycle.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+                let (entity, status) = sim.substrate.entities.get_with_status(held).unwrap();
+                assert!(status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
                 assert!(
                     !pending_command_snapshot(&sim.substrate.entities, &sim.session, &sim.houses, &sim.pending_commands, &sim.local_commands).iter().any(|command| {
                         matches!(&command.payload, Command::SynchronizedRecord { record } if crate::sim::command::PlaceRecord::decode(record).is_some())
@@ -1941,17 +1938,15 @@ fn joined_two_paid_gi(route: OutputRoute) {
             }
         }
         for (index, progress) in products.iter_mut().enumerate() {
-            let entity = sim.substrate.entities.get(progress.id).unwrap();
-            if entity.lifecycle.in_limbo() {
-                assert!(
-                    !entity.seldom.in_logic_vector.is_member() && !entity.lifecycle.cell_marked()
-                );
+            let (entity, status) = sim.substrate.entities.get_with_status(progress.id).unwrap();
+            if status.in_limbo() {
+                assert!(!entity.seldom.in_logic_vector.is_member() && !status.cell_marked());
                 continue;
             }
             let golden = &native_products[index];
             let state = local_state(&sim, progress.id);
             let context = format!("{route:?} GI[{index}]={} frame={frame}", progress.id);
-            assert!(entity.lifecycle.cell_marked() && entity.seldom.in_logic_vector.is_member());
+            assert!(status.cell_marked() && entity.seldom.in_logic_vector.is_member());
             assert!(sim.substrate.occupancy.contains_entity(
                 entity.position.rx(),
                 entity.position.ry(),

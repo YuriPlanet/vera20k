@@ -402,8 +402,6 @@ fn update_scene(corpus: &Value, input: &Value) -> (Simulation, RuleSet, Option<u
         5,
         false,
     );
-    building.lifecycle.set_in_limbo_for_test(false);
-    building.set_in_playfield(true);
     building
         .building
         .repairing
@@ -441,6 +439,11 @@ fn update_scene(corpus: &Value, input: &Value) -> (Simulation, RuleSet, Option<u
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
     sim.substrate.entities.insert(building);
+    {
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_in_playfield_for_test(true);
+    }
     *sim.substrate
         .entities
         .estimated_health_mut_for_test(1)

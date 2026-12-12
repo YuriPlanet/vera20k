@@ -635,8 +635,13 @@ mod tests {
         entity.set_type_ref_for_test(sim.interner.intern("B"));
         entity.set_owner_for_test(sim.interner.intern("A"));
         entity.health.set_for_test(current);
-        entity.lifecycle.set_in_limbo_for_test(false);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         (sim, id)
     }
 

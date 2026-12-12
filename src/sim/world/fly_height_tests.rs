@@ -106,11 +106,15 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
             .unwrap()
             .set_passenger_role_for_test(PassengerRole::transport(cargo));
     }
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(1)
+        .unwrap();
     entity
         .position
         .set_exact_z_leptons_for_test(Some(integer("z", 0)));
-    entity.set_on_bridge(flag("on_bridge"));
+    status.set_on_bridge_for_test(flag("on_bridge"));
     entity.health.set_for_test(integer("health", 100));
     let loco = entity.locomotor.as_mut().unwrap();
     if flag("landing") {
@@ -687,7 +691,7 @@ fn takeoff_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
 }
 
 fn assert_native_takeoff_result(sim: &Simulation, row: &serde_json::Value) {
-    let entity = sim.substrate.entities.get(1).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
     let loco = entity.locomotor.as_ref().unwrap();
     let (_, taking_off, landing) = loco.fly_runtime().unwrap().height_hash_fields();
     assert_eq!(
@@ -707,7 +711,7 @@ fn assert_native_takeoff_result(sim: &Simulation, row: &serde_json::Value) {
         "{row}"
     );
     assert_eq!(
-        entity.on_bridge(),
+        status.on_bridge(),
         row["on_bridge"].as_bool().unwrap(),
         "{row}"
     );
@@ -772,12 +776,16 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
         }
         let peer = sim.substrate.allocate_stable_id();
         insert_entity(&mut sim, peer, EntityCategory::Aircraft);
-        let owner = sim.substrate.entities.get(1).unwrap();
+        let (owner, owner_status) = sim.substrate.entities.get_with_status(1).unwrap();
         let (position, on_bridge, loco) =
-            (owner.position, owner.on_bridge(), owner.locomotor.clone());
-        let other = sim.substrate.entities.get_mut(peer).unwrap();
+            (owner.position, owner_status.on_bridge(), owner.locomotor.clone());
+        let (other, other_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(peer)
+            .unwrap();
         other.position = position;
-        other.set_on_bridge(on_bridge);
+        other_status.set_on_bridge_for_test(on_bridge);
         other.locomotor = loco;
         Simulation::submit_entity_display(
             &sim.interner,
@@ -809,12 +817,7 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
         );
         assert_native_takeoff_result(&sim, &row);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .lifecycle
-                .cell_marked(),
+            sim.substrate.entities.status(1).unwrap().cell_marked(),
             row["marked"].as_bool().unwrap(),
             "{row}"
         );
@@ -856,12 +859,16 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
         let (mut sim, rules) = takeoff_fixture(&row);
         let peer = sim.substrate.allocate_stable_id();
         insert_entity(&mut sim, peer, EntityCategory::Aircraft);
-        let owner = sim.substrate.entities.get(1).unwrap();
+        let (owner, owner_status) = sim.substrate.entities.get_with_status(1).unwrap();
         let (position, on_bridge, loco) =
-            (owner.position, owner.on_bridge(), owner.locomotor.clone());
-        let other = sim.substrate.entities.get_mut(peer).unwrap();
+            (owner.position, owner_status.on_bridge(), owner.locomotor.clone());
+        let (other, other_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(peer)
+            .unwrap();
         other.position = position;
-        other.set_on_bridge(on_bridge);
+        other_status.set_on_bridge_for_test(on_bridge);
         other.locomotor = loco;
         Simulation::submit_entity_display(
             &sim.interner,
@@ -887,7 +894,7 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
             &mut crate::sim::world::FrameEffects::default()
         ));
         assert_native_takeoff_result(&sim, &row);
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
         let state = entity.locomotor.as_ref().unwrap().fly_runtime().unwrap();
         assert_eq!(state.cruise_mode(), row["mode"].as_bool().unwrap(), "{row}");
         assert_eq!(
@@ -896,7 +903,7 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
             "{row}"
         );
         assert_eq!(
-            entity.lifecycle.cell_marked(),
+            status.cell_marked(),
             row["marked"].as_bool().unwrap(),
             "{row}"
         );

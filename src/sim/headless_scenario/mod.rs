@@ -2241,14 +2241,14 @@ mod retail_construction_tests {
             let sim = scenario.sim();
             reactor = sim
                 .entities()
-                .values()
-                .find(|entity| {
+                .values_with_status()
+                .find(|(entity, status)| {
                     entity.owner() == soviet
-                        && !entity.death.is_dying()
-                        && !entity.lifecycle.in_limbo()
+                        && !status.is_dying()
+                        && !status.in_limbo()
                         && sim.interner().resolve(entity.type_ref()) == "NAPOWR"
                 })
-                .map(|entity| entity.stable_id());
+                .map(|(entity, _)| entity.stable_id());
             if reactor.is_some() {
                 break;
             }
@@ -2410,8 +2410,8 @@ mod retail_construction_tests {
             }
             if sim
                 .entities()
-                .get(reactor)
-                .is_none_or(|reactor| reactor.death.is_dying())
+                .status(reactor)
+                .is_none_or(crate::sim::entity_store::HotStatus::is_dying)
             {
                 died = Some(frame);
                 break;
@@ -2427,8 +2427,8 @@ mod retail_construction_tests {
             scenario
                 .sim()
                 .entities()
-                .get(tanya)
-                .is_some_and(|tanya| !tanya.death.is_dying() && tanya.health.current() > 0),
+                .get_with_status(tanya)
+                .is_some_and(|(tanya, status)| !status.is_dying() && tanya.health.current() > 0),
             "Tanya died"
         );
     }
@@ -2453,10 +2453,10 @@ mod retail_construction_tests {
             let sim = scenario.sim();
             miner = sim
                 .entities()
-                .values()
-                .find(|entity| {
+                .values_with_status()
+                .find(|(entity, status)| {
                     entity.owner() == soviet
-                        && !entity.death.is_dying()
+                        && !status.is_dying()
                         && sim.interner().resolve(entity.type_ref()) == "HARV"
                         && entity.seldom.radio_contacts.is_empty()
                         && entity.mission.current() == harvest
@@ -2464,7 +2464,7 @@ mod retail_construction_tests {
                             .miner(entity.stable_id())
                             .is_some_and(|miner| miner.cargo().len() >= 5)
                 })
-                .map(|entity| entity.stable_id());
+                .map(|(entity, _)| entity.stable_id());
             if miner.is_some() {
                 break;
             }
@@ -2544,14 +2544,14 @@ mod retail_construction_tests {
         // `limbo`, in limbo too (a factory's product).
         let of_type = |sim: &Simulation, name: &str, limbo: bool| -> Vec<u64> {
             sim.entities()
-                .values()
-                .filter(|entity| {
-                    !entity.death.is_dying()
-                        && (limbo || !entity.lifecycle.in_limbo())
+                .values_with_status()
+                .filter(|(entity, status)| {
+                    !status.is_dying()
+                        && (limbo || !status.in_limbo())
                         && entity.owner() == soviet
                         && sim.interner().resolve(entity.type_ref()) == name
                 })
-                .map(crate::sim::game_entity::GameEntity::stable_id)
+                .map(|(entity, _)| entity.stable_id())
                 .collect()
         };
         let mut standing = None;

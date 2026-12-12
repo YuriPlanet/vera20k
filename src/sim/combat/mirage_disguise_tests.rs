@@ -167,10 +167,6 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
         let mut interner = test_interner();
         target.health.set_for_test(int(&before["health"]));
         target
-            .lifecycle
-            .set_object_alive_for_test(before["alive"] == 1);
-        target.lifecycle.set_in_limbo_for_test(before["limbo"] == 1);
-        target
             .veterancy
             .set_raw_for_test(NativeF32Bits::from_bits(word(&input["veterancy_bits"])));
         target
@@ -204,6 +200,13 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
             .houses
             .register(HouseState::new(owner, 0, Some(owner), false, 0, 0));
         world.substrate.entities.insert(target);
+        let status = world.substrate.entities.status_mut_for_test(1).unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(before["alive"] == 1);
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(before["limbo"] == 1);
         world.session.set_binary_frame_for_test(frame);
         let warhead = interner.intern(input["warhead"].as_str().unwrap());
         // The original receiver controls have no attacker or sourceHouse.

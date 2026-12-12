@@ -38,9 +38,15 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
         entity.set_category_for_test(category);
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.health.set_for_test(100);
         sim.test_parts_mut().substrate.entities.insert(entity);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         *sim.test_parts_mut().substrate
             .entities
             .estimated_health_mut_for_test(1)
@@ -111,7 +117,6 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
         entity.set_category_for_test(category);
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             1,
@@ -122,6 +127,13 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
             },
         )));
         sim.test_parts_mut().substrate.entities.insert(entity);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         *sim.test_parts_mut().substrate
             .entities
             .estimated_health_mut_for_test(1)
@@ -162,8 +174,14 @@ fn save_restore_preserves_negative_reservations_and_ai_continuation() {
     let id = sim.substrate_mut_for_test().allocate_stable_id();
     let mut entity = GameEntity::test_default(id, "E1", "Americans", 5, 5);
     entity.set_category_for_test(EntityCategory::Infantry);
-    entity.lifecycle.set_in_limbo_for_test(false);
     sim.test_parts_mut().substrate.entities.insert(entity);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     *sim.test_parts_mut().substrate
         .entities
         .estimated_health_mut_for_test(id)
@@ -220,10 +238,16 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
     let mut sim = Simulation::new();
     let mut entity = GameEntity::test_default(1, "E1", "Americans", 5, 5);
     entity.set_category_for_test(EntityCategory::Infantry);
-    entity.lifecycle.set_in_limbo_for_test(false);
     entity.health.set_for_test(10);
     *sim.test_parts_mut().interner = crate::sim::intern::test_interner();
     sim.test_parts_mut().substrate.entities.insert(entity);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     *sim.test_parts_mut().substrate
         .entities
         .estimated_health_mut_for_test(1)

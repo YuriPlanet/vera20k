@@ -8,7 +8,7 @@ use crate::sim::animation::Animation;
 use crate::sim::cloak_disguise::StealthAbility;
 use crate::sim::combat::{Health, TarCom};
 use crate::sim::components::{NavigationState, Position};
-use crate::sim::entity_store::HotRow;
+use crate::sim::entity_store::{HotRow, HotStatus};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionCom, MissionLeafState};
 use crate::sim::movement::locomotor::LocomotorState;
@@ -42,9 +42,9 @@ pub struct GameEntityWireRef<'a> {
     veterancy: &'a crate::sim::combat::veterancy::Veterancy,
     flashing: crate::sim::flashing::Flashing,
     is_voxel: bool,
-    deactivated: &'a crate::sim::powered_unit::Deactivation,
-    lifecycle: &'a ObjectLifecycle,
-    in_playfield: &'a crate::sim::world::PlayfieldMembership,
+    deactivated: crate::sim::powered_unit::Deactivation,
+    lifecycle: ObjectLifecycle,
+    in_playfield: crate::sim::world::PlayfieldMembership,
     foot_air: foot_air::FootAirState,
     locomotor: &'a Option<LocomotorState>,
     navigation: &'a NavigationState,
@@ -67,7 +67,7 @@ pub struct GameEntityWireRef<'a> {
     ares_super_weapon: Option<crate::sim::hunter_seeker::AttachedSuper>,
     ares_super_target: Option<(u16, u16)>,
     damage_fires: &'a Sparse<crate::sim::anim_class::DamageFires>,
-    on_bridge: &'a crate::sim::movement::movement_bridge::OnBridge,
+    on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: &'a Option<Animation>,
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
@@ -79,7 +79,7 @@ pub struct GameEntityWireRef<'a> {
     berserk: &'a crate::sim::combat::BerserkState,
     pending_entry: &'a crate::sim::docking::building_dock::PendingEntry,
     mover_facts: crate::sim::world::MoverFacts,
-    death: &'a crate::sim::world::TerminalLifetime,
+    death: crate::sim::world::TerminalLifetime,
     move_sound: crate::sim::world::MoveSoundState,
     crash: &'a crate::sim::world::CrashLatch,
     sinking: &'a crate::sim::world::SinkingState,
@@ -110,6 +110,7 @@ impl<'a> GameEntityWireRef<'a> {
         if owed_visits != 0 {
             mission.add_owed_ai_visits(owed_visits);
         }
+        let status = hot.status();
         Self {
             stable_id: entity.stable_id,
             emp: &entity.emp,
@@ -127,9 +128,9 @@ impl<'a> GameEntityWireRef<'a> {
             veterancy: &entity.veterancy,
             flashing: hot.flashing(),
             is_voxel: entity.is_voxel,
-            deactivated: &entity.deactivated,
-            lifecycle: &entity.lifecycle,
-            in_playfield: &entity.in_playfield,
+            deactivated: status.deactivated(),
+            lifecycle: status.lifecycle(),
+            in_playfield: status.playfield_membership(),
             foot_air: entity
                 .foot_air
                 .as_deref()
@@ -156,7 +157,7 @@ impl<'a> GameEntityWireRef<'a> {
             ares_super_weapon: entity.rare_links.ares_super_weapon,
             ares_super_target: entity.rare_links.ares_super_target,
             damage_fires: &entity.damage_fires,
-            on_bridge: &entity.on_bridge,
+            on_bridge: status.on_bridge_state(),
             animation: &entity.animation,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state: entity.low_bridge_tube_state.as_deref(),
@@ -164,11 +165,11 @@ impl<'a> GameEntityWireRef<'a> {
             invulnerability: &entity.invulnerability,
             airstrike_tint: hot.airstrike_tint(),
             temporal: &entity.temporal,
-            being_warped_out: entity.being_warped_out,
+            being_warped_out: status.is_warped_out(),
             berserk: &entity.berserk,
             pending_entry: &entity.pending_entry,
             mover_facts: hot.mover_facts(),
-            death: &entity.death,
+            death: status.death(),
             move_sound: hot.move_sound(),
             crash: &entity.crash,
             sinking: &entity.sinking,
@@ -320,6 +321,14 @@ pub struct GameEntityWire {
 
 impl GameEntityWire {
     pub(in crate::sim) fn into_parts(self) -> (GameEntity, HotRow) {
+        let status = HotStatus::from_parts(
+            self.lifecycle,
+            self.death,
+            self.in_playfield,
+            self.on_bridge,
+            self.deactivated,
+            self.being_warped_out,
+        );
         let hot = HotRow::from_parts(
             self.body_frame_counter,
             self.unit_firing_counter,
@@ -342,6 +351,7 @@ impl GameEntityWire {
             self.rearm_timer,
             self.body_facing,
             self.attack_target,
+            status,
         );
         let mut rare_links = Sparse::<RareEntityLinks>::default();
         if self.ares_super_weapon.is_some()
@@ -366,9 +376,6 @@ impl GameEntityWire {
             category: self.category,
             veterancy: self.veterancy,
             is_voxel: self.is_voxel,
-            deactivated: self.deactivated,
-            lifecycle: self.lifecycle,
-            in_playfield: self.in_playfield,
             foot_air,
             locomotor: self.locomotor,
             navigation: self.navigation,
@@ -383,7 +390,6 @@ impl GameEntityWire {
             unit_delivery_no_base: self.unit_delivery_no_base,
             rare_links,
             damage_fires: self.damage_fires,
-            on_bridge: self.on_bridge,
             animation: self.animation,
             cloak: None,
             stealth_ability: self.stealth_ability,
@@ -393,10 +399,8 @@ impl GameEntityWire {
             fall: self.fall,
             invulnerability: self.invulnerability,
             temporal: self.temporal,
-            being_warped_out: self.being_warped_out,
             berserk: self.berserk,
             pending_entry: self.pending_entry,
-            death: self.death,
             crash: self.crash,
             sinking: self.sinking,
             passenger_role: self.passenger_role,

@@ -74,18 +74,20 @@ pub(crate) fn apply_foot_radiation(
         .entities
         .mover_facts(stable_id)
         .is_some_and(|facts| facts.immune_to_radiation());
+    let status = world.substrate.entities.status(stable_id).unwrap_or_default();
     if !matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-    ) || !entity.lifecycle.object_alive()
+    ) || !status.is_object_alive()
         || entity.temporal.chain_head().is_some()
         || entity.module_immune(Radiation, rad_immune || immune_to_radiation)
         || crate::sim::movement::air_movement::is_high_flying(
             entity,
+            status,
             world.map.resolved_terrain.as_ref(),
             Some((rules, &world.interner)),
         )
-        || entity.lifecycle.in_limbo()
+        || status.in_limbo()
     {
         return None;
     }
@@ -212,12 +214,7 @@ pub(crate) fn apply_foot_radiation(
                 if receipt.is_some() {
                     last_receipt = receipt;
                 }
-                if !world
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_some_and(|entity| entity.lifecycle.object_alive())
-                {
+                if !world.substrate.entities.is_object_alive(stable_id) {
                     break 'groups;
                 }
                 if level >= remain {
@@ -441,13 +438,13 @@ pub(crate) fn apply_building_radiation(
         return None;
     }
     let (origin, foundation, exempt) = {
-        let entity = world.substrate.entities.get(stable_id)?;
+        let (entity, status) = world.substrate.entities.get_with_status(stable_id)?;
         if entity.category() != EntityCategory::Structure
-            || !entity.lifecycle.object_alive()
-            || entity.lifecycle.in_limbo()
-            || entity.is_warped_out()
+            || !status.is_object_alive()
+            || status.in_limbo()
+            || status.is_warped_out()
             || entity.temporal.chain_head().is_some()
-            || entity.ai_frozen()
+            || entity.ai_frozen(status)
         {
             return None;
         }
@@ -540,12 +537,7 @@ pub(crate) fn apply_building_radiation(
                 if receipt.is_some() {
                     last_receipt = receipt;
                 }
-                if !world
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_some_and(|entity| entity.lifecycle.object_alive())
-                {
+                if !world.substrate.entities.is_object_alive(stable_id) {
                     break 'cells;
                 }
                 if level >= remain {

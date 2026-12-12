@@ -98,8 +98,8 @@ pub(crate) fn target_present(
         None => false,
         Some(TargetKind::Cell(..)) => true,
         Some(TargetKind::Entity(id)) => {
-            if let Some(target) = entities.get(id) {
-                !target.death.is_dying() && target.health.current() > 0
+            if let Some((target, status)) = entities.get_with_status(id) {
+                !status.is_dying() && target.health.current() > 0
             } else {
                 terrain_objects
                     .objects()
@@ -308,8 +308,8 @@ pub(super) fn attack_world_z_leptons(
 ) -> i32 {
     match target {
         TargetKind::Entity(entity_id) => entities
-            .get(entity_id)
-            .map(|entity| object_world_z_leptons(entity, terrain))
+            .get_with_status(entity_id)
+            .map(|(entity, status)| object_world_z_leptons(entity, status.on_bridge(), terrain))
             .or_else(|| {
                 terrain_objects
                     .objects()

@@ -789,23 +789,37 @@ mod lifecycle_hash_tests {
     #[test]
     fn lifecycle_authority_axes_and_pending_queue_change_state_hash() {
         {
-            assert_entity_mutation_changes_hash(|entity| {
-                entity
-                    .lifecycle
-                    .set_object_alive_for_test(!entity.lifecycle.object_alive());
+            let assert_status_mutation_changes_hash =
+                |mutate: fn(&mut crate::sim::entity_store::HotStatus)| {
+                    let mut sim = Simulation::new();
+                    sim.substrate
+                        .entities
+                        .insert(GameEntity::test_default(1, "E1", "Americans", 5, 5));
+                    let before = sim.state_hash();
+                    mutate(sim.substrate.entities.status_mut_for_test(1).unwrap());
+                    assert_ne!(sim.state_hash(), before);
+                };
+            assert_status_mutation_changes_hash(|status| {
+                let alive = status.is_object_alive();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(!alive);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity
-                    .lifecycle
-                    .set_in_limbo_for_test(!entity.lifecycle.in_limbo());
+            assert_status_mutation_changes_hash(|status| {
+                let in_limbo = status.in_limbo();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(!in_limbo);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity
-                    .lifecycle
-                    .set_cell_marked_for_test(!entity.lifecycle.cell_marked());
+            assert_status_mutation_changes_hash(|status| {
+                let marked = status.cell_marked();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(!marked);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity.death.set_dying_for_test(!entity.death.is_dying());
+            assert_status_mutation_changes_hash(|status| {
+                let dying = status.is_dying();
+                status.death_mut_for_test().set_dying_for_test(!dying);
             });
             assert_entity_mutation_changes_hash(|entity| {
                 let eligible = entity.seldom.removal_facts.dirty_rect_eligible();
@@ -825,8 +839,9 @@ mod lifecycle_hash_tests {
                 let occupier = entity.seldom.removal_facts.occupier();
                 entity.seldom.removal_facts.set_occupier_for_test(!occupier);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity.set_in_playfield(!entity.in_playfield());
+            assert_status_mutation_changes_hash(|status| {
+                let in_playfield = status.in_playfield();
+                status.set_in_playfield_for_test(!in_playfield);
             });
             {
                 let mut mutated = Simulation::new();

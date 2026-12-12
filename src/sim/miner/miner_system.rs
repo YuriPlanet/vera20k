@@ -99,9 +99,9 @@ fn return_exceeds_too_far_threshold(
     refinery_sid: u64,
     threshold_cells: i32,
 ) -> Option<bool> {
-    let miner = entities.get(miner_sid)?;
-    let refinery = entities.get(refinery_sid)?;
-    if refinery.death.is_dying() || refinery.health.current() == 0 {
+    let (miner, miner_status) = entities.get_with_status(miner_sid)?;
+    let (refinery, refinery_status) = entities.get_with_status(refinery_sid)?;
+    if refinery_status.is_dying() || refinery.health.current() == 0 {
         return None;
     }
 
@@ -110,9 +110,13 @@ fn return_exceeds_too_far_threshold(
     // Both GetCoords (vt+0x48): the refinery's foundation centre
     // (`0x00447AC0`) at its Location's Z.
     let terrain = resolved_terrain;
-    let refinery_coord = object_get_coords(refinery, terrain);
+    let refinery_coord = object_get_coords(refinery, refinery_status.on_bridge(), terrain);
     let (refinery_x, refinery_y) = (i64::from(refinery_coord.x), i64::from(refinery_coord.y));
-    let miner_z = i64::from(object_world_z_leptons(miner, terrain));
+    let miner_z = i64::from(object_world_z_leptons(
+        miner,
+        miner_status.on_bridge(),
+        terrain,
+    ));
     let refinery_z = i64::from(refinery_coord.z);
 
     let dx = X87Chop53::load_i32(i32::try_from(miner_x - refinery_x).ok()?);
@@ -274,10 +278,10 @@ pub(super) fn build_miner_snapshot(
     miners: &crate::sim::miner::MinerStore,
     id: u64,
 ) -> Option<MinerSnapshot> {
-    let entity = entities.get(id)?;
+    let (entity, status) = entities.get_with_status(id)?;
     // A Dying miner corpse (sold/captured this tick, awaiting the end-of-tick
     // drain) must not move, harvest, or deposit.
-    if entity.death.is_dying() {
+    if status.is_dying() {
         return None;
     }
     // A Slave Miner's own Mission_Harvest is HandleReturnedSlaves
@@ -338,15 +342,18 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
     if substrate.entities.is_quiet(id) {
         return;
     }
-    let clears = substrate.entities.get(id).is_some_and(|entity| {
-        !entity.death.is_dying()
-            && entity.category() == EntityCategory::Unit
-            && !native_mission_is_harvest(entity)
-            && substrate
-                .miners
-                .get(id)
-                .is_some_and(|miner| miner.harvesting)
-    });
+    let clears = substrate
+        .entities
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| {
+            !status.is_dying()
+                && entity.category() == EntityCategory::Unit
+                && !native_mission_is_harvest(entity)
+                && substrate
+                    .miners
+                    .get(id)
+                    .is_some_and(|miner| miner.harvesting)
+        });
     if clears {
         substrate.update_miner(id, |miner| miner.harvesting = false);
     }
@@ -2231,8 +2238,8 @@ fn scan_docking_type(
     ignore_dock_capacity: bool,
 ) -> Option<(u64, i64)> {
     let (owner, own_x, own_y, aircraft) = {
-        let entity = substrate.entities.get(requester)?;
-        let coords = object_get_coords(entity, terrain);
+        let (entity, status) = substrate.entities.get_with_status(requester)?;
+        let coords = object_get_coords(entity, status.on_bridge(), terrain);
         (
             entity.owner(),
             coords.x,
@@ -2257,16 +2264,16 @@ fn scan_docking_type(
     let mut found: Option<u64> = None;
     let mut nearest = -1_i64;
     for &sid in &buildings {
-        let Some(entity) = substrate.entities.get(sid) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(sid) else {
             continue;
         };
         let e_type = interner.resolve(entity.type_ref());
-        if !e_type.eq_ignore_ascii_case(dock_type) || entity.lifecycle.in_limbo() {
+        if !e_type.eq_ignore_ascii_case(dock_type) || status.in_limbo() {
             continue;
         }
         // gamemd removes a dead building from the house list through
         // Limbo; VERA keeps the entity through its death animation.
-        if entity.death.is_dying() || entity.health.current() == 0 {
+        if status.is_dying() || entity.health.current() == 0 {
             continue;
         }
         if !wide && !entity.seldom.radio_contacts.has_free_or(requester) {
@@ -2275,7 +2282,7 @@ fn scan_docking_type(
         // `BuildingClass::GetCoords @ 0x00447AC0`: foundation centre, the
         // point the zone gate and the distance measure to, and the same point
         // the state-2 too-far test measures to.
-        let centre = object_get_coords(entity, terrain);
+        let centre = object_get_coords(entity, status.on_bridge(), terrain);
         if !aircraft
             && !dock_zone_reachable(
                 playfield_bounds,
@@ -2452,8 +2459,8 @@ pub(crate) fn count_purifiers_for_owner(
     owner: InternedId,
 ) -> i32 {
     entities
-        .values()
-        .filter(|e| e.owner() == owner && counts_as_purifier(interner, rules, e))
+        .values_with_status()
+        .filter(|&(e, status)| e.owner() == owner && counts_as_purifier(interner, rules, e, status))
         .count() as i32
 }
 
@@ -2463,12 +2470,13 @@ pub(crate) fn counts_as_purifier(
     interner: &StringInterner,
     rules: &RuleSet,
     e: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
 ) -> bool {
     // A Dying purifier corpse (sold/destroyed this tick) must not keep paying
     // its deposit bonus until the end-of-tick drain; a limbo'd one already
     // took the native Limbo `DEC`.
-    !e.death.is_dying()
-        && !e.lifecycle.in_limbo()
+    !status.is_dying()
+        && !status.in_limbo()
         && !e.building_up()
         && e.category() == EntityCategory::Structure
         && interner

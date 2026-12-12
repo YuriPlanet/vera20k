@@ -325,12 +325,12 @@ fn retail_builds_step_at_the_native_frames() {
                     object, held,
                     "{unit}: completion preserves the held identity"
                 );
-                let entity = sim
+                let (entity, entity_status) = sim
                     .substrate
                     .entities
-                    .get(held.unwrap())
+                    .get_with_status(held.unwrap())
                     .expect("held head");
-                assert!(entity.lifecycle.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+                assert!(entity_status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
                 break;
             }
         }

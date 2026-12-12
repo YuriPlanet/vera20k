@@ -147,13 +147,15 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
     ));
     sim.apply_call_follow_ups_for_test(&rules);
     // BeingWarpedOut (`+0x270`): a Temporal chain's head.
-    sim.substrate
+    let (tank_entity, tank_status) = sim
+        .substrate
         .entities
-        .get_mut(tank)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-            wingman,
-        ));
+        .get_mut_with_status_for_test(tank)
+        .unwrap();
+    tank_entity.set_temporal_for_test(
+        tank_status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(wingman),
+    );
 
     assert!(
         sim.substrate

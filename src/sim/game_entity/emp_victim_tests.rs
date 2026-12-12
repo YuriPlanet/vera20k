@@ -90,9 +90,7 @@ pub(super) fn emp(sim: &Simulation, id: u64) -> i32 {
 }
 
 pub(super) fn offline(sim: &Simulation, id: u64) -> bool {
-    sim.entities()
-        .get(id)
-        .is_some_and(|entity| entity.deactivated.is_offline())
+    sim.entities().is_offline(id)
 }
 
 /// Steps until `until` holds, at most `frames` frames; whether it held.

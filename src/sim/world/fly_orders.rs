@@ -121,13 +121,17 @@ impl Simulation {
             return;
         };
         let high = requested.object_id().is_some_and(|target| {
-            self.substrate.entities.get(target).is_some_and(|e| {
-                air_movement::is_high_flying(
-                    e,
-                    self.map.resolved_terrain.as_ref(),
-                    Some((rules, &self.interner)),
-                )
-            })
+            self.substrate
+                .entities
+                .get_with_status(target)
+                .is_some_and(|(e, status)| {
+                    air_movement::is_high_flying(
+                        e,
+                        status,
+                        self.map.resolved_terrain.as_ref(),
+                        Some((rules, &self.interner)),
+                    )
+                })
         });
         if high {
             foot_null_destination(
@@ -698,7 +702,7 @@ impl Simulation {
         timing: Option<DestinationTiming>,
         rules: &RuleSet,
     ) -> bool {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return false;
         };
         if entity
@@ -707,7 +711,7 @@ impl Simulation {
             .and_then(|l| l.fly_runtime())
             .is_some_and(|state| state.ignores_destination(request))
             || request == (DriveCoord { x: 0, y: 0, z: 0 })
-            || !air_movement::fly_coordinate_admitted(entity)
+            || !air_movement::fly_coordinate_admitted(entity, status)
         {
             return false;
         }
@@ -732,7 +736,7 @@ impl Simulation {
                 .unwrap_or(0)
             });
         }
-        let entity = substrate.entities.get(id).unwrap();
+        let (entity, status) = substrate.entities.get_with_status(id).unwrap();
         let begin_takeoff = entity
             .locomotor
             .as_ref()
@@ -745,7 +749,13 @@ impl Simulation {
                 );
                 state.should_begin_takeoff(
                     entity.health.current(),
-                    || air_movement::current_fly_height(entity, resolved_terrain.as_ref()),
+                    || {
+                        air_movement::current_fly_height(
+                            entity,
+                            status.on_bridge(),
+                            resolved_terrain.as_ref(),
+                        )
+                    },
                     base,
                 )
             });
@@ -807,10 +817,10 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) -> bool {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return false;
         };
-        if crate::sim::movement::locomotor_owner::owner_is_warping(entity)
+        if crate::sim::movement::locomotor_owner::owner_is_warping(entity, status)
             || entity
                 .locomotor
                 .as_ref()

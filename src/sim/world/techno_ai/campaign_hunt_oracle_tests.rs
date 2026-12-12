@@ -97,7 +97,6 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
     let mut actor = GameEntity::test_default(ACTOR, "MOVER", "Russians", x, y);
     actor.set_type_ref_for_test(sim.intern("MOVER"));
     actor.set_owner_for_test(owner);
-    actor.lifecycle.set_in_limbo_for_test(false);
     actor.position.set_sub_x_for_test(SimFixed::from_num(128));
     actor.position.set_sub_y_for_test(SimFixed::from_num(128));
     actor.mission.apply_test_fixture(MissionTestFixture {
@@ -146,6 +145,12 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
             .install_record_for_test(ACTOR, manager);
     }
     sim.substrate.entities.insert(actor);
+    sim.substrate
+        .entities
+        .status_mut_for_test(ACTOR)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     sim.scenario_rng = SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
     (sim, rules)
 }

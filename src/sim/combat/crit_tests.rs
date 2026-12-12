@@ -67,8 +67,8 @@ fn detonation(
     damage: i32,
 ) -> ProjectileDetonation {
     let coords = {
-        let target = sim.entities().get(target).expect("target");
-        object_get_coords(target, sim.map.resolved_terrain.as_ref())
+        let (target, status) = sim.entities().get_with_status(target).expect("target");
+        object_get_coords(target, status.on_bridge(), sim.map.resolved_terrain.as_ref())
     };
     ProjectileDetonation {
         projectile_id: target,
@@ -102,8 +102,8 @@ fn shoot(
 fn phobos_zero_spread_direct_area_keeps_the_intended_target() {
     let (mut sim, rules, firer, target) = scene("", "Crit.Chance=0\n", "", "", "Russians");
     let impact = {
-        let firer = sim.entities().get(firer).expect("firer");
-        object_get_coords(firer, sim.map.resolved_terrain.as_ref())
+        let (firer, status) = sim.entities().get_with_status(firer).expect("firer");
+        object_get_coords(firer, status.on_bridge(), sim.map.resolved_terrain.as_ref())
     };
     let warhead = rules.warhead("WH").expect("warhead");
     let source_house = sim.entities().get(firer).map(|entity| entity.owner());

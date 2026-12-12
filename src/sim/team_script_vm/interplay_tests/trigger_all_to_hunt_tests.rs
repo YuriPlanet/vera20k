@@ -114,7 +114,7 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
                 let owner = houses[actor["owner"].as_u64().unwrap() as usize];
                 let foot = actor["foot"].as_bool().unwrap();
                 let ty = sim.interner().get(if foot { "U" } else { "B" }).unwrap();
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let entity = GameEntity::new_at_frame_zero_for_test(
                     id,
                     10,
                     10,
@@ -132,13 +132,17 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
                     5,
                     false,
                 );
-                entity
-                    .lifecycle
-                    .set_cell_marked_for_test(actor["down"].as_bool().unwrap());
-                entity
-                    .lifecycle
-                    .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
                 sim.entities_mut_for_test().insert(entity);
+                let status = sim
+                    .entities_mut_for_test()
+                    .status_mut_for_test(id)
+                    .unwrap();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(actor["down"].as_bool().unwrap());
+                status
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
                 if actor["team"].as_bool().unwrap() {
                     let script = sim.interner_mut_for_test().intern("SUPPLIED_TEAM");
                     sim.team_script_vm_mut().vm_mut().register_script(

@@ -243,8 +243,10 @@ pub(crate) fn dispatch_mission(
     ctx: &mut ObjectAiCtx<'_>,
 ) -> Option<DamageCommitReceipt> {
     let now = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get(id)?;
-    if entity.category() != EntityCategory::Aircraft || !entity.mission_handler_due(now) {
+    let (entity, status) = sim.substrate.entities.get_with_status(id)?;
+    if entity.category() != EntityCategory::Aircraft
+        || !entity.mission_handler_due_with(status, now)
+    {
         return None;
     }
     let registry = ctx.overlay_registry;

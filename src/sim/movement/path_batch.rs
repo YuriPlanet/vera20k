@@ -1835,7 +1835,7 @@ fn foot_search_key(
     rules: &RuleSet,
 ) -> Option<FootSearchKey> {
     let id = request.entity_id;
-    let actor = entities.get(id)?;
+    let (actor, status) = entities.get_with_status(id)?;
     let category = actor.category();
     let infantry = category == EntityCategory::Infantry;
     // Can_Enter_Cell reads the receiver's own class's type; the train and
@@ -1849,7 +1849,7 @@ fn foot_search_key(
         start,
         goal,
         urgency: request.urgency,
-        on_bridge: actor.on_bridge(),
+        on_bridge: status.on_bridge(),
         cell: (actor.position.rx(), actor.position.ry()),
         location: (!infantry || is_train).then(|| {
             let location = super::ground_pose::position_world_coord(&actor.position);
@@ -1877,7 +1877,7 @@ fn foot_search_key(
         threat_coefficient: foot_path_threat_coefficient(entities, teams, id).bits(),
         owner: actor.owner(),
         veterancy: actor.veterancy.rank(),
-        in_playfield: actor.in_playfield(),
+        in_playfield: status.in_playfield(),
         outside_playfield: foot_allows_outside_playfield(
             playfield_bounds,
             entities,

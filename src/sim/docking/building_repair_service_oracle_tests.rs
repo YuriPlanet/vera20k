@@ -175,7 +175,7 @@ impl Scene {
     }
 
     fn snapshot(&self) -> Value {
-        let unit = self.sim.substrate.entities.get(self.tank).unwrap();
+        let (unit, unit_status) = self.sim.substrate.entities.get_with_status(self.tank).unwrap();
         let building = self.sim.substrate.entities.get(self.depot).unwrap();
         let house = &self.sim.houses[&unit.owner()];
         let stage = building
@@ -188,6 +188,7 @@ impl Scene {
         let archive = unit.archive_target().map(NavTargetRef::from);
         let at = crate::sim::movement::ground_pose::object_get_coords(
             unit,
+            unit_status.on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         );
         let destination = unit
@@ -442,10 +443,14 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             .set_for_test((int(&before[tether]) != 0).then_some(peer));
     }
     {
-        let unit = sim.substrate.entities.get_mut(tank).unwrap();
+        let (unit, unit_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(tank)
+            .unwrap();
         if let Some(in_playfield) = case["unit_in_playfield"].as_bool() {
             assert_eq!(
-                unit.in_playfield(),
+                unit_status.in_playfield(),
                 in_playfield,
                 "admitted native membership"
             );
@@ -463,7 +468,10 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             ));
             path.set_retries_left_for_test(foot["retries_left"].as_u64().unwrap() as u32);
             path.set_path_blocked_for_test(foot["path_blocked"].as_bool().unwrap());
-            assert_eq!(unit.in_playfield(), foot["in_playfield"].as_bool().unwrap());
+            assert_eq!(
+                unit_status.in_playfield(),
+                foot["in_playfield"].as_bool().unwrap()
+            );
             assert_eq!(
                 unit.is_mission_only(),
                 foot["mission_only"].as_bool().unwrap()

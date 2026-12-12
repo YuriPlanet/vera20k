@@ -122,11 +122,5 @@ fn engineer_repairable_no_keeps_engineers_off_a_damaged_building() {
         sim.substrate.entities.get(shed).unwrap().health.current(),
         100
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(engineer)
-            .unwrap()
-            .is_object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(engineer));
 }

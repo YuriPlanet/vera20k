@@ -234,8 +234,12 @@ fn spawn_with_vision(store: &mut EntityStore, id: u64, owner: &str, rx: u16, ry:
         range,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    store.insert(entity);
+    let id = store.insert(entity);
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 }
 
 fn ti() -> intern::StringInterner {
@@ -753,10 +757,16 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
         0,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
     entity.position.put_location(coord);
     entity.seldom.sight.stamp_type_sight(amcv.sight);
-    world.substrate.entities.insert(entity);
+    let id = world.substrate.entities.insert(entity);
+    world
+        .substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     seat_fixture_clients(&mut world, &HouseAllianceMap::new(), &[]);
     let config = default_config();
     let mut context = crate::sim::world::UninitContext::default();
@@ -810,8 +820,10 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
             expected["latch"].as_u64().unwrap() != 0,
             "the accepted viewer contribution has its own active bit"
         );
+        let (entity, status) = world.entities().get_with_status(1).unwrap();
         let location = crate::sim::movement::ground_pose::object_location(
-            world.entities().get(1).unwrap(),
+            entity,
+            status.on_bridge(),
             None,
         );
         assert_eq!(

@@ -1639,7 +1639,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(object) = entities.get(id) else {
+    let Some((object, status)) = entities.get_with_status(id) else {
         return false;
     };
     // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
@@ -1660,6 +1660,7 @@ pub(crate) fn can_be_perma_mind_controlled(
         && !object_type.balloon_hover
         && !crate::sim::movement::air_movement::is_high_flying(
             object,
+            status,
             terrain,
             Some((rules, interner)),
         )
@@ -2004,9 +2005,9 @@ impl Simulation {
             ProjectileTarget::Entity(id) => self
                 .substrate
                 .entities
-                .get(id)
-                .map_or((None, None), |target| {
-                    (Some((id, target.is_object_alive())), Some(target.owner()))
+                .get_with_status(id)
+                .map_or((None, None), |(target, status)| {
+                    (Some((id, status.is_object_alive())), Some(target.owner()))
                 }),
             ProjectileTarget::Terrain(id) => (
                 self.terrain_objects
@@ -2086,17 +2087,22 @@ impl Simulation {
             return;
         };
         let location = match initial.target {
-            ProjectileTarget::Entity(id) => self.substrate.entities.get(id).map(|target| {
-                let location = crate::sim::movement::ground_pose::object_location(
-                    target,
-                    self.map.resolved_terrain.as_ref(),
-                );
-                AnimWorldCoord {
-                    x: location.x,
-                    y: location.y,
-                    z: location.z,
-                }
-            }),
+            ProjectileTarget::Entity(id) => self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .map(|(target, status)| {
+                    let location = crate::sim::movement::ground_pose::object_location(
+                        target,
+                        status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    );
+                    AnimWorldCoord {
+                        x: location.x,
+                        y: location.y,
+                        z: location.z,
+                    }
+                }),
             ProjectileTarget::Terrain(id) => {
                 self.terrain_objects.objects().get(&id).map(|target| {
                     let location = target.world_coord();
@@ -3255,10 +3261,7 @@ pub(crate) fn capture_overload_aftermath(
     // with FCHS for draws below 50, not an ApplyRocker impulse. The common
     // Techno rocking slot already ran, so integration waits for its next
     // visit; preserve both angles and the forward rate here.
-    let alive = substrate
-        .entities
-        .get(controller_id)
-        .is_some_and(|controller| controller.lifecycle.object_alive());
+    let alive = substrate.entities.is_object_alive(controller_id);
     if index > 0 && alive {
         let lean_left = rng.next_range_i32_inclusive(0, 100) < 50;
         let magnitude = if index == 1 { 0x3c75_c28f } else { 0x3cf5_c28f };

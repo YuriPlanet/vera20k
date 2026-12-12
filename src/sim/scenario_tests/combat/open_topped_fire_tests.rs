@@ -442,7 +442,10 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
         let [rider, transport] =
             [gi, bfrt].map(|id| sim.test_parts().substrate.entities.get(id).expect("object lives"));
         assert!(inside(&fortress), "frame {frame}: still inside");
-        assert!(rider.lifecycle.in_limbo(), "frame {frame}: in limbo");
+        assert!(
+            sim.test_parts().substrate.entities.in_limbo(gi),
+            "frame {frame}: in limbo"
+        );
         assert_eq!(
             position_world_coord(&rider.position),
             arrival,
@@ -719,14 +722,15 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                             .wrapping_mul(256),
                     "release must follow the production retail distance limit"
                 );
-                let victim = fortress
+                let (victim, victim_status) = fortress
                     .scenario
                     .sim()
-                    .test_parts().substrate
+                    .test_parts()
+                    .substrate
                     .entities
-                    .get(target)
+                    .get_with_status(target)
                     .unwrap();
-                assert!(!victim.ai_frozen());
+                assert!(!victim.ai_frozen(victim_status));
                 assert_eq!(victim.health.current(), original_health);
                 completed = true;
                 break;
@@ -736,8 +740,9 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
             let actor = sim.test_parts().substrate.entities.get(rider).unwrap();
             if actor.temporal.warp_target() == Some(target) {
                 assert!(!actor.is_warping_in());
-                let victim = sim.test_parts().substrate.entities.get(target).unwrap();
-                assert!(victim.ai_frozen());
+                let (victim, victim_status) =
+                    sim.test_parts().substrate.entities.get_with_status(target).unwrap();
+                assert!(victim.ai_frozen(victim_status));
                 assert_eq!(victim.health.current(), original_health);
                 frozen = true;
                 if !stop_issued {
@@ -775,7 +780,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                         native_stop["temporal_target"].as_u64().unwrap() != 0
                     );
                     assert_eq!(
-                        victim.ai_frozen(),
+                        victim.ai_frozen(victim_status),
                         native_stop["victim_warped"].as_bool().unwrap()
                     );
                     stop_observed = true;
@@ -794,12 +799,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     }
                 }
             }
-            if sim
-                .test_parts().substrate
-                .entities
-                .get(target)
-                .is_none_or(|victim| !victim.lifecycle.object_alive())
-            {
+            if !sim.test_parts().substrate.entities.is_object_alive(target) {
                 assert!(
                     !release_by_moving,
                     "the range-release scenario must preserve a living victim"

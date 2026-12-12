@@ -160,11 +160,12 @@ fn deploy(sim: &mut Simulation, rules: &RuleSet, source: u64, into: &str) -> u64
     ));
     sim.substrate
         .entities
-        .values()
-        .find(|entity| {
-            entity.lifecycle.object_alive() && sim.interner.resolve(entity.type_ref()) == into
+        .values_with_status()
+        .find(|(entity, status)| {
+            status.is_object_alive() && sim.interner.resolve(entity.type_ref()) == into
         })
         .unwrap()
+        .0
         .stable_id()
 }
 
@@ -190,11 +191,12 @@ fn undeploy(sim: &mut Simulation, rules: &RuleSet, building: u64, into: &str) ->
     sim.advance_tick(&[], Some(rules), None, None, 22);
     sim.substrate
         .entities
-        .values()
-        .find(|entity| {
-            entity.lifecycle.object_alive() && sim.interner.resolve(entity.type_ref()) == into
+        .values_with_status()
+        .find(|(entity, status)| {
+            status.is_object_alive() && sim.interner.resolve(entity.type_ref()) == into
         })
         .unwrap()
+        .0
         .stable_id()
 }
 

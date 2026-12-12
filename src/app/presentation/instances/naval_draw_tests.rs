@@ -111,8 +111,11 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
     use crate::sim::movement::locomotor::LocomotorState;
     let mut ship = GameEntity::test_default(8, "DEST", "Americans", 10, 10);
     ship.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Ship));
-    ship.lifecycle.set_object_alive_for_test(true);
-    ship.lifecycle.set_in_limbo_for_test(false);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     let from = DriveCoord::cell(10, 10, 0);
     ship.position.put_location(from);
     let mut body_facing = crate::sim::movement::FacingClass::default();
@@ -121,7 +124,13 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
     let mut motion = UnitMotion::default();
     let band = EntityDrawBand::Ground;
     motion.begin_draw(12, Some(1.), 1.5);
-    let previous = ObjectRecord::of_test_with_body_facing(&ship, body_facing);
+    let previous = ObjectRecord::of_test_in_with_hot(
+        &ship,
+        body_facing,
+        status,
+        None,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     let start = VehicleGeometry::read(&previous, band, 12, None, None, Some(&motion), || true);
     motion.drawn(ship.stable_id(), start.sample.unwrap());
     motion.commit_presented();
@@ -136,7 +145,13 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
         .as_mut()
         .unwrap()
         .set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(-0.5));
-    let current = ObjectRecord::of_test_with_body_facing(&ship, body_facing);
+    let current = ObjectRecord::of_test_in_with_hot(
+        &ship,
+        body_facing,
+        status,
+        None,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     motion.begin_draw(13, Some(0.5), 1.5);
     let mid = VehicleGeometry::read(&current, band, 13, None, None, Some(&motion), || true);
     assert_eq!(mid.xyz, [from.x + 64, from.y, 0]);
@@ -150,7 +165,13 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
         x: from.x + 160,
         ..from
     });
-    let mut grabbed = ObjectRecord::of_test_with_body_facing(&ship, body_facing);
+    let mut grabbed = ObjectRecord::of_test_in_with_hot(
+        &ship,
+        body_facing,
+        status,
+        None,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     grabbed.parasite_infested = true;
     motion.begin_draw(14, Some(0.), 1.5);
     let grapple = VehicleGeometry::read(&grabbed, band, 14, None, None, Some(&motion), || true);

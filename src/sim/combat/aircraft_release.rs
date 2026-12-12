@@ -453,10 +453,14 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
 
     fn location(&mut self) -> ProjectileCoord {
         let world = &*self.strike.world;
-        self.entity()
-            .map_or(ProjectileCoord::new(0, 0, 0), |entity| {
+        world
+            .substrate
+            .entities
+            .get_with_status(self.strike.id)
+            .map_or(ProjectileCoord::new(0, 0, 0), |(entity, status)| {
                 let location = crate::sim::movement::ground_pose::object_location(
                     entity,
+                    status.on_bridge(),
                     world.map.resolved_terrain.as_ref(),
                 );
                 ProjectileCoord::new(location.x, location.y, location.z)
@@ -491,12 +495,13 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     fn reveal_area(&mut self, client: InternedId, final_pass: bool) {
         let strike = &mut *self.strike;
         let world = &mut *strike.world;
-        let Some(entity) = world.substrate.entities.get(strike.id) else {
+        let Some((entity, status)) = world.substrate.entities.get_with_status(strike.id) else {
             return;
         };
         let owner = entity.owner();
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
+            status.on_bridge(),
             world.map.resolved_terrain.as_ref(),
         );
         let radius = strike

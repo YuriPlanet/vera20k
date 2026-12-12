@@ -1301,11 +1301,11 @@ impl DeployTeam {
     fn yards(&self) -> Vec<(u16, u16)> {
         self.sim
             .entities()
-            .values()
-            .filter(|entity| {
-                !entity.death.is_dying() && self.sim.interner().resolve(entity.type_ref()) == "YARD"
+            .values_with_status()
+            .filter(|(entity, status)| {
+                !status.is_dying() && self.sim.interner().resolve(entity.type_ref()) == "YARD"
             })
-            .map(|entity| (entity.position.rx(), entity.position.ry()))
+            .map(|(entity, _)| (entity.position.rx(), entity.position.ry()))
             .collect()
     }
 

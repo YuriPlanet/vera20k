@@ -562,11 +562,16 @@ mod tests {
                 5,
                 false,
             );
-            actor.lifecycle.set_in_limbo_for_test(false);
             actor.position.set_sub_x_for_test(SimFixed::from_num(64));
             actor.position.set_sub_y_for_test(SimFixed::from_num(64));
             actor.set_archive_target(Some(TargetKind::Cell(6, 5)));
             sim.substrate.entities.insert(actor);
+            sim.substrate
+                .entities
+                .status_mut_for_test(1)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
             sim.map.resolved_terrain = Some(terrain);
             sim.map.zone_grid = Some(zones.into());
             sim.substrate.raw_cell_occupation = raw;

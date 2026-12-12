@@ -235,11 +235,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     for _ in 0..8 {
         let commands = sim.take_due_commands();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-        if sim
-            .entities()
-            .get(harvester)
-            .is_none_or(|entity| !entity.is_object_alive())
-        {
+        if !sim.entities().is_object_alive(harvester) {
             break;
         }
     }
@@ -266,9 +262,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         )
     });
     assert!(
-        sim.entities()
-            .get(harvester)
-            .is_none_or(|entity| !entity.is_object_alive()),
+        !sim.entities().is_object_alive(harvester),
         "native sale gate should consume the first accepted RepairTick; {stop_state:?} {unit_state:?}"
     );
     assert_eq!(

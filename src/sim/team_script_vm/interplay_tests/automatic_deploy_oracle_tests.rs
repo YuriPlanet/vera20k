@@ -47,14 +47,16 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                 let actors: Vec<_> = self
                     .actors
                     .iter()
-                    .filter_map(|id| sim.entities().get(*id))
-                    .filter(|actor| {
+                    .filter_map(|id| sim.entities().get_with_status(*id))
+                    .filter(|(actor, status)| {
                         let location = crate::sim::movement::ground_pose::object_location(
                             actor,
+                            status.on_bridge(),
                             sim.resolved_terrain(),
                         );
                         position == [location.x, location.y, location.z]
                     })
+                    .map(|(actor, _)| actor)
                     .collect();
                 assert_eq!(actors.len(), 1, "one stock actor owns this cue location");
                 let actor = actors[0];

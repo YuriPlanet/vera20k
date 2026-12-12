@@ -404,7 +404,7 @@ impl Simulation {
             ge.animation = Some(Animation::new(SequenceKind::Stand));
         }
         let Some(obj) = obj else {
-            install_authored_bridge(ge, origin);
+            install_authored_bridge(ge, hot, origin);
             return;
         };
         if category == EntityCategory::Structure {
@@ -493,7 +493,7 @@ impl Simulation {
         ) {
             ge.parasite.allocate_class(session.binary_frame());
         }
-        install_authored_bridge(ge, origin);
+        install_authored_bridge(ge, hot, origin);
 
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {
@@ -629,7 +629,11 @@ impl GameEntity {
     }
 }
 
-fn install_authored_bridge(ge: &mut GameEntity, origin: ComponentOrigin) {
+fn install_authored_bridge(
+    ge: &mut GameEntity,
+    hot: &mut crate::sim::entity_store::HotRow,
+    origin: ComponentOrigin,
+) {
     if let ComponentOrigin::Authored {
         bridge_deck: Some(_),
         ..
@@ -640,7 +644,7 @@ fn install_authored_bridge(ge: &mut GameEntity, origin: ComponentOrigin) {
         if let Some(loco) = &mut ge.locomotor {
             loco.store_ground_layer(true);
         }
-        ge.on_bridge.store(true);
+        hot.status_mut().on_bridge_mut().store(true);
     }
 }
 

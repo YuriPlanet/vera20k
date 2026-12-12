@@ -545,10 +545,12 @@ pub fn place_production_with_overlays<'k>(
             // Source: factory_infantry_output native notification controls;
             // a fallback GI can occupy14,15 while radar6 names15,15.
             if owner_is_human(&sim.session, &sim.houses, owner_id)
-                && let Some(factory_entity) = sim.substrate.entities.get(producer)
+                && let Some((factory_entity, factory_status)) =
+                    sim.substrate.entities.get_with_status(producer)
             {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
                     factory_entity,
+                    factory_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 sim.sound_events
@@ -1353,9 +1355,9 @@ pub fn is_within_build_area(
         return false;
     }
     let ares = rules.ares_form();
-    for e in entities.values() {
+    for (e, status) in entities.values_with_status() {
         // A dying structure provides no build-area adjacency during its window.
-        if e.death.is_dying() || e.lifecycle.in_limbo() {
+        if status.is_dying() || status.in_limbo() {
             continue;
         }
         if e.category() != EntityCategory::Structure {

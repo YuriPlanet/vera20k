@@ -63,7 +63,10 @@ fn is_ship(case: &Value) -> bool {
     case["input"]["family"] == "ship"
 }
 
-fn mirrored_state(entity: &GameEntity) -> Value {
+fn mirrored_state(
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> Value {
     let locomotor = entity.locomotor.as_ref().unwrap();
     let (track, head, destination, valid, target) =
         match locomotor.selected_ship_runtime().and_then(|r| r.retained()) {
@@ -98,8 +101,8 @@ fn mirrored_state(entity: &GameEntity) -> Value {
         "track_valid": u8::from(valid),
         "target_fraction_bits": format!("{:016x}", target.to_num::<f64>().to_bits()),
         "applied_fraction_bits": format!("{:016x}", entity.foot_speed.applied_fraction().to_num::<f64>().to_bits()),
-        "owner_limbo": u8::from(entity.lifecycle.in_limbo()),
-        "owner_alive": u8::from(entity.lifecycle.object_alive()),
+        "owner_limbo": u8::from(status.in_limbo()),
+        "owner_alive": u8::from(status.is_object_alive()),
     })
 }
 
@@ -159,13 +162,19 @@ fn fixture(case: &Value) -> Simulation {
     ));
     // These are separate native bytes. In particular, dead-but-present owners
     // must not acquire a new success-path gate from health or LogicVector.
-    entity
-        .lifecycle
+    let mut hot = crate::sim::entity_store::HotRow::constructed(
+        entity.construction_frame_hint(),
+        entity.health.current(),
+    );
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(integer(&before["owner_alive"]) != 0);
-    entity
-        .lifecycle
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(integer(&before["owner_limbo"]) != 0);
-    entity.lifecycle.set_cell_marked_for_test(false);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
     let occupation_enabled = input["occupation_enabled"].as_bool().unwrap_or(false);
     entity
         .foot_speed
@@ -201,9 +210,13 @@ fn fixture(case: &Value) -> Simulation {
                 .with_target_speed_fraction_for_test(fraction(&before["target_fraction_bits"])),
         ))
     });
-    assert_eq!(mirrored_state(&entity), *before, "fixture: {input}");
+    assert_eq!(
+        mirrored_state(&entity, hot.status()),
+        *before,
+        "fixture: {input}"
+    );
     let id = entity.stable_id();
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_with_hot_for_test(entity, hot);
     sim.substrate
         .entities
         .set_foot_occupation_enabled_for_test(id, occupation_enabled);
@@ -277,8 +290,10 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             crate::rules::ruleset::RuleSet::empty_for_test(),
             None
         ));
+        let (direct_entity, direct_status) =
+            direct.substrate.entities.get_with_status(UNIT).unwrap();
         assert_eq!(
-            mirrored_state(direct.substrate.entities.get(UNIT).unwrap()),
+            mirrored_state(direct_entity, direct_status),
             stage(case, "bunker_after_force_before_owner_speed").unwrap()["state"]
         );
         assert_raw_cells(&direct, case);
@@ -341,9 +356,9 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             2,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let entity = sim.substrate.entities.get(UNIT).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(UNIT).unwrap();
         assert_eq!(
-            mirrored_state(entity),
+            mirrored_state(entity, status),
             case["output"]["state"],
             "{}",
             case["input"]

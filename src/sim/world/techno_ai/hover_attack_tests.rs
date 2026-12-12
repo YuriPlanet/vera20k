@@ -106,6 +106,7 @@ fn a_landed_rocketeer_holding_a_target_re_anchors_on_guard_and_attack() {
     assert_ne!(
         crate::sim::movement::air_movement::current_fly_height(
             sim.substrate.entities.get(aloft).unwrap(),
+            sim.substrate.entities.on_bridge(aloft),
             sim.map.resolved_terrain.as_ref(),
         ),
         0
@@ -392,10 +393,11 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
         }
         assert_eq!(restored.state_hash(), sim.state_hash());
     }
-    let entity = sim.substrate.entities.get(actor).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(actor).unwrap();
     assert!(
         crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref()
         ) > 0,
         "failed relocation still starts the Jumpjet lift"

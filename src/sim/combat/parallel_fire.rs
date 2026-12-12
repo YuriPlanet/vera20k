@@ -564,7 +564,8 @@ pub(crate) fn compute_post_move_and_turn_batch(
             else {
                 return (dead_post_move, PostTurnPlan::Deferred);
             };
-            if entity.death.is_dying() || !entity.lifecycle.object_alive() {
+            let status = view.entities.combat_columns().status(slot);
+            if !status.is_active() {
                 return (dead_post_move, PostTurnPlan::Deferred);
             }
             let (post_move, quiet_after_post_move, move_sound_active_after) =
@@ -601,7 +602,7 @@ pub(crate) fn compute_post_move_and_turn_batch(
                     _ if stamped => PostTurnPlan::Deferred,
                     PostTurnPlan::DeferredFire(_) if touched => PostTurnPlan::Deferred,
                     PostTurnPlan::DeferredFire(answer)
-                        if !answer_reads_only_stamped(view, entity, &answer) =>
+                        if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
                     {
                         PostTurnPlan::Deferred
                     }
@@ -633,7 +634,8 @@ pub(crate) fn compute_post_turn_batch(
         let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id) else {
             return Some(PostTurnPlan::Deferred);
         };
-        if entity.death.is_dying() || !entity.lifecycle.object_alive() {
+        let status = view.entities.combat_columns().status(slot);
+        if !status.is_active() {
             return Some(PostTurnPlan::Deferred);
         }
         let quiet = candidate.entered_quiet && view.entities.is_quiet_at(slot);
@@ -654,7 +656,7 @@ pub(crate) fn compute_post_turn_batch(
             _ if stamped => PostTurnPlan::Deferred,
             PostTurnPlan::DeferredFire(_) if touched => PostTurnPlan::Deferred,
             PostTurnPlan::DeferredFire(answer)
-                if !answer_reads_only_stamped(view, entity, &answer) =>
+                if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
             {
                 PostTurnPlan::Deferred
             }
@@ -786,6 +788,7 @@ pub(crate) fn apply_pure_post_turn_batch(
 fn answer_reads_only_stamped(
     view: &PostTurnView<'_>,
     shooter: &GameEntity,
+    shooter_on_bridge: bool,
     answer: &FireAnswer,
 ) -> bool {
     if shooter.spawn_manager().is_some() {
@@ -834,10 +837,10 @@ fn answer_reads_only_stamped(
     let TargetKind::Entity(id) = answer.target else {
         return false;
     };
-    let Some(target) = view.entities.get(id) else {
+    let Some((target, target_status)) = view.entities.get_with_status(id) else {
         return false;
     };
-    if target.on_bridge() != shooter.on_bridge() {
+    if target_status.on_bridge() != shooter_on_bridge {
         return false;
     }
     let Some(obj) = view.interner.object_type(target.type_ref(), view.rules) else {
@@ -866,7 +869,7 @@ fn compute_post_turn_one_resolved(
     speed_rules: SpeedRules<'_>,
     switches: PlanSwitches,
 ) -> PostTurnPlan {
-    if !quiet && entity.ai_frozen() {
+    if !quiet && entity.ai_frozen(view.entities.combat_columns().status(slot)) {
         return PostTurnPlan::Deferred;
     }
     match entity.category() {
@@ -887,7 +890,12 @@ fn compute_post_turn_one_resolved(
 
 /// Shared Foot post-movement checks (`object_turn.rs` lines 2683-2716).
 /// Returns `false` if any shared Foot callback would run and require deferral.
-fn shared_foot_tail_is_pure(view: &PostTurnView<'_>, entity: &GameEntity, quiet: bool) -> bool {
+fn shared_foot_tail_is_pure(
+    view: &PostTurnView<'_>,
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    quiet: bool,
+) -> bool {
     if (!quiet && entity.falling_edge_pending())
         || entity.sinking.sound_edge_pending()
         || entity.crash.sound_edge_pending()
@@ -897,7 +905,7 @@ fn shared_foot_tail_is_pure(view: &PostTurnView<'_>, entity: &GameEntity, quiet:
     let binary_frame = view.session.binary_frame();
     if binary_frame & 0x3F == 0x3F
         && entity.navigation.nav_com().is_none()
-        && !entity.on_bridge()
+        && !status.on_bridge()
         && let Some(terrain) = view.resolved_terrain
     {
         let cells = NativeCellQuery::canonical(terrain);
@@ -905,7 +913,7 @@ fn shared_foot_tail_is_pure(view: &PostTurnView<'_>, entity: &GameEntity, quiet:
         let cell = query_object_cell(&cells, location);
         if cells.ground_fields(cell).1 == 0
             && terrain_projection_differs(&cells, [location.x, location.y])
-            && current_fly_height(entity, Some(terrain)) == 0
+            && current_fly_height(entity, status.on_bridge(), Some(terrain)) == 0
         {
             return false;
         }
@@ -930,7 +938,8 @@ fn compute_pure_unit(
     quiet: bool,
     switches: PlanSwitches,
 ) -> PostTurnPlan {
-    if !shared_foot_tail_is_pure(view, entity, quiet) {
+    let status = view.entities.combat_columns().status(slot);
+    if !shared_foot_tail_is_pure(view, entity, status, quiet) {
         return PostTurnPlan::Deferred;
     }
     let Some(obj) = view.interner.object_type_in_category(
@@ -1022,7 +1031,7 @@ fn compute_pure_unit(
     }
 
     let clear_ion_lift = combat.ion_blast_lift(slot) != 0;
-    if quiet || !unit_fire_visit_admitted_entity(entity) {
+    if quiet || !unit_fire_visit_admitted_entity(entity, status) {
         return PostTurnPlan::PureUnit {
             slot,
             clear_ion_lift,
@@ -1246,7 +1255,7 @@ fn compute_pure_unit(
     } else {
         UnitFireOutcome::NoTarget
     };
-    let reaches_update = unit_reaches_fire_update_entity(entity);
+    let reaches_update = unit_reaches_fire_update_entity(entity, status);
     // A Gattling's tail advances `+0x148` by the value its stage call
     // leaves, so the commit's tail decides it.
     let gattling = (obj.is_gattling && reaches_update).then_some(outcome);
@@ -1344,7 +1353,8 @@ fn compute_pure_infantry(
     switches: PlanSwitches,
 ) -> PostTurnPlan {
     let combat = view.entities.combat_columns();
-    if !shared_foot_tail_is_pure(view, entity, quiet) || combat.ion_blast_lift(slot) != 0 {
+    let status = combat.status(slot);
+    if !shared_foot_tail_is_pure(view, entity, status, quiet) || combat.ion_blast_lift(slot) != 0 {
         return PostTurnPlan::Deferred;
     }
     let (Some(infantry), Some(leaf)) =
@@ -1365,12 +1375,12 @@ fn compute_pure_infantry(
     // handling (`infantry.rs:507`).
     if view.rules.ares()
         && (entity.techno_ammo_reloads(obj, binary_frame as i32)
-            || (entity.deactivated.is_offline() && infantry.fear_level() > 0))
+            || (status.is_offline() && infantry.fear_level() > 0))
     {
         return PostTurnPlan::Deferred;
     }
     // `scatter_idle_infantry_from_building` (`object_turn.rs:281-297`).
-    if !entity.lifecycle.in_limbo()
+    if !status.in_limbo()
         && matches!(
             entity.mission.effective().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
@@ -1380,7 +1390,7 @@ fn compute_pure_infantry(
         return PostTurnPlan::Deferred;
     }
     // `infantry_action_turn` early guards (`infantry_action.rs:886-968`).
-    if (entity.in_playfield() && view.teams.member_team_leaving_map(stable_id) == Some(false))
+    if (status.in_playfield() && view.teams.member_team_leaving_map(stable_id) == Some(false))
         || (matches!(
             entity.navigation.nav_com(),
             Some(NavTargetRef::Object { .. })
@@ -1403,7 +1413,7 @@ fn compute_pure_infantry(
     // triggering a prone/stand-up/panic transition, the only write is
     // `fear_level -= 1`.
     let ares_form = view.rules.ares_form();
-    if ares_form && entity.deactivated.is_offline() && infantry.fear_level() > 0 {
+    if ares_form && status.is_offline() && infantry.fear_level() > 0 {
         return PostTurnPlan::Deferred;
     }
     let fear = infantry.fear_level();
@@ -1664,6 +1674,7 @@ fn compute_pure_infantry(
         };
         let Some(decision) = plan_pure_infantry_do_action(
             entity,
+            status.on_bridge(),
             current_doing,
             sequences,
             obj.movement_zone,
@@ -1674,6 +1685,7 @@ fn compute_pure_infantry(
             || {
                 is_high_flying(
                     entity,
+                    status,
                     view.resolved_terrain,
                     Some((view.rules, view.interner)),
                 )
@@ -1742,7 +1754,7 @@ fn compute_pure_infantry(
         if !keeps
             && moving_opt == Some(false)
             && entity.seldom.tether.partner().is_none()
-            && entity.in_playfield()
+            && status.in_playfield()
             && !foot_can_reach_navigation_cell(
                 view.playfield_bounds,
                 view.playfield_size_height,
@@ -1796,6 +1808,7 @@ fn compute_pure_infantry(
         if let Some(req_move) = requested {
             let Some(decision) = plan_pure_infantry_do_action(
                 entity,
+                status.on_bridge(),
                 current_doing,
                 sequences,
                 obj.movement_zone,
@@ -1806,6 +1819,7 @@ fn compute_pure_infantry(
                 || {
                     is_high_flying(
                         entity,
+                        status,
                         view.resolved_terrain,
                         Some((view.rules, view.interner)),
                     )
@@ -2459,16 +2473,20 @@ mod tests {
                 jumpjet_facing: None,
                 body_facing: None,
             };
-            let shooter = sim.substrate.entities.get(shooter).expect("shooter");
-            answer_reads_only_stamped(&view, shooter, &answer)
+            let (shooter_entity, shooter_status) = sim
+                .substrate
+                .entities
+                .get_with_status(shooter)
+                .expect("shooter");
+            answer_reads_only_stamped(&view, shooter_entity, shooter_status.on_bridge(), &answer)
         };
         assert!(offered(&sim, victim), "a tank on the ground");
         assert!(!offered(&sim, hidden), "an invisible tank");
         sim.substrate
             .entities
-            .get_mut(victim)
+            .status_mut_for_test(victim)
             .expect("victim")
-            .set_on_bridge(true);
+            .set_on_bridge_for_test(true);
         assert!(!offered(&sim, victim), "a tank on a bridge deck");
     }
 

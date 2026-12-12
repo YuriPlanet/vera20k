@@ -143,19 +143,21 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let suspended_target = f.target(&pointer(&before["suspended_target"]));
         let suspended_nav = f.nav(&pointer(&before["suspended_nav"]));
         let aux = f.nav(&pointer(&before["navigation"]["aux"]));
-        let (actor, attack_target) = f
+        let (actor, mut hot) = f
             .sim
             .substrate
             .entities
-            .get_mut_with_attack_target(id)
+            .hot_slot_mut_for_test(id)
             .unwrap();
         // Pose and active-list/cell registration come from the existing
         // original Unlimbo observations; these histories do not relocate them.
         let coord = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
         assert_eq!([coord.x, coord.y, coord.z], xyz(&before["position"]));
-        actor.lifecycle.set_in_limbo_for_test(before["limbo"] != 0);
-        actor
-            .lifecycle
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(before["limbo"] != 0);
+        hot.status_mut()
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(before["alive"] != 0);
         actor.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(signed(&before["mission"])),
@@ -171,7 +173,7 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             ),
         });
         actor.set_archive_target(archive);
-        attack_target.set_for_test(target);
+        hot.attack_target_mut().set_for_test(target);
         actor
             .seldom
             .suspended_attack_target
@@ -212,7 +214,8 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         assert_eq!(before["loco_head"], json!([0, 0, 0]));
         assert_eq!(before["navigation"]["destination"], json!([0, 0, 0]));
         assert_eq!(before["scan"], 0);
-        actor.set_on_bridge(before["on_bridge"] != 0);
+        hot.status_mut()
+            .set_on_bridge_for_test(before["on_bridge"] != 0);
         actor
             .mission_leaf
             .set_foot_firing_sequence(signed(&before["firing"]) as u8);

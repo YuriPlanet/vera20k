@@ -881,8 +881,8 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
     assert_eq!(pilot.health.current(), 50);
     assert_eq!(pilot.veterancy.raw().bits(), 2_f32.to_bits());
     for id in escaped.into_iter().chain([passenger]) {
-        let entity = sim.entities().get(id).unwrap();
-        assert!(entity.is_object_alive() && !entity.lifecycle.in_limbo());
+        let (entity, status) = sim.entities().get_with_status(id).unwrap();
+        assert!(status.is_object_alive() && !status.in_limbo());
         assert!(entity.passenger_role().inside_transport().is_none());
         assert!(
             !entity

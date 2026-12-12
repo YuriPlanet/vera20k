@@ -321,10 +321,11 @@ pub(crate) fn emit_bunker_wall_sound(
     building_id: u64,
     up: bool,
 ) {
-    let Some(b) = substrate.entities.get(building_id) else {
+    let Some((b, b_status)) = substrate.entities.get_with_status(building_id) else {
         return;
     };
-    let world = crate::sim::movement::ground_pose::object_location(b, terrain).into();
+    let world = crate::sim::movement::ground_pose::object_location(b, b_status.on_bridge(), terrain)
+        .into();
     sound_events.emit(if up {
         SimSoundEvent::BunkerWallsUp { world }
     } else {
@@ -665,11 +666,15 @@ fn power_and_force_release(
         .power_on();
     #[cfg(test)]
     release_tests::record(&substrate.entities, building_id, unit_id, "power");
-    let Some(building) = substrate.entities.get(building_id) else {
+    let Some((building, building_status)) = substrate.entities.get_with_status(building_id) else {
         return;
     };
     //4593F0..459407: the building's GetCoords, X - 128 and Y + 128, Z kept.
-    let mut head = object_get_coords(building, resolved_terrain.as_ref());
+    let mut head = object_get_coords(
+        building,
+        building_status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     head.x = head.x.wrapping_sub(128);
     head.y = head.y.wrapping_add(128);
     // No entity borrow spans Force's synchronous world receiver. Its bool
@@ -1543,15 +1548,15 @@ mod tests {
             BunkerState::Occupied
         );
 
-        let unit = sim.substrate.entities.get(1).unwrap();
+        let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::Installed(2));
         assert!(
             unit.seldom.in_logic_vector.is_member(),
             "install leaves the unit active"
         );
-        assert!(unit.lifecycle.object_alive());
-        assert!(!unit.lifecycle.in_limbo());
-        assert!(unit.lifecycle.cell_marked());
+        assert!(unit_status.is_object_alive());
+        assert!(!unit_status.in_limbo());
+        assert!(unit_status.cell_marked());
         assert!(!unit.seldom.selection.is_selected());
         assert_eq!(unit.object_group(), -1);
         let follow: Vec<_> = sim
@@ -1784,16 +1789,11 @@ mod tests {
         );
 
         assert!(
-            !sim.substrate
-                .entities
-                .get(2)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            !sim.substrate.entities.is_object_alive(2),
             "the bunker dies to the splash"
         );
-        let tank = sim.substrate.entities.get(1).unwrap();
-        assert!(tank.lifecycle.object_alive(), "the installed tank survives");
+        let (tank, tank_status) = sim.substrate.entities.get_with_status(1).unwrap();
+        assert!(tank_status.is_object_alive(), "the installed tank survives");
         assert_eq!(
             tank.health.current(),
             400,
@@ -1939,17 +1939,12 @@ mod tests {
         );
 
         assert!(
-            !sim.substrate
-                .entities
-                .get(bunker)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            !sim.substrate.entities.is_object_alive(bunker),
             "the bunker dies to the splash"
         );
-        let tank_after = sim.substrate.entities.get(tank).unwrap();
+        let (tank_after, tank_after_status) = sim.substrate.entities.get_with_status(tank).unwrap();
         assert!(
-            tank_after.lifecycle.object_alive(),
+            tank_after_status.is_object_alive(),
             "the installed tank survives the splash"
         );
         assert_eq!(
@@ -2045,9 +2040,9 @@ mod tests {
             &mut Vec::new(),
         );
 
-        let tank = sim.substrate.entities.get(1).unwrap();
+        let (tank, tank_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert!(
-            !tank.lifecycle.object_alive(),
+            !tank_status.is_object_alive(),
             "the penetrating splash kills the installed tank"
         );
         assert_eq!(
@@ -2055,9 +2050,9 @@ mod tests {
             BunkerLink::None,
             "the kill instant cleared the tank's link"
         );
-        let bunker = sim.substrate.entities.get(2).unwrap();
+        let (bunker, bunker_status) = sim.substrate.entities.get_with_status(2).unwrap();
         assert!(
-            !bunker.lifecycle.object_alive(),
+            !bunker_status.is_object_alive(),
             "the bunker's record read the emptied occupant and took the splash"
         );
         assert_eq!(

@@ -58,11 +58,14 @@ fn offline_sparks_match_original_execution() {
             .position
             .set_exact_z_leptons_for_test(Some(location[2]));
         entity.set_native_unique_id_for_test(int(&row["id"]));
-        entity
-            .deactivated
-            .set_for_test(row["deactivated"].as_bool().unwrap());
         let mut sim = Simulation::new();
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .deactivated_mut_for_test()
+            .set_for_test(row["deactivated"].as_bool().unwrap());
         sim.session
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         let seed = row["seed"].as_u64().unwrap();
@@ -234,12 +237,7 @@ fn run_until(
 }
 
 fn offline(sim: &Simulation, id: u64) -> bool {
-    sim.substrate
-        .entities
-        .get(id)
-        .unwrap()
-        .deactivated
-        .is_offline()
+    sim.substrate.entities.is_offline(id)
 }
 
 fn sounds(rules: &RuleSet, events: &[SimSoundEvent], name: &str) -> usize {
@@ -278,8 +276,8 @@ fn destroy(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     assert!(
         sim.substrate
             .entities
-            .get(id)
-            .is_none_or(|entity| entity.death.is_dying())
+            .status(id)
+            .is_none_or(|status| status.is_dying())
     );
 }
 
@@ -291,8 +289,10 @@ fn cell(sim: &Simulation, id: u64) -> (u16, u16) {
 
 /// The object's height above the ground (GetHeight).
 fn height(sim: &Simulation, id: u64) -> i32 {
+    let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
     crate::sim::movement::air_movement::current_fly_height(
-        sim.substrate.entities.get(id).unwrap(),
+        entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     )
 }
@@ -703,12 +703,12 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         terrain_cell.land_type = 2;
         terrain_cell.base_land_type = 2;
         run_until(&mut sim, &rules, &grid, 60, &mut events, |sim| {
-            let tank = sim
+            let (tank, tank_status) = sim
                 .substrate
                 .entities
-                .get(water_tank)
+                .get_with_status(water_tank)
                 .expect("powered water hover remains alive");
-            assert!(!tank.deactivated.is_offline() && !tank.was_dropped_as_bomb());
+            assert!(!tank_status.is_offline() && !tank.was_dropped_as_bomb());
             assert!(tank.health.current() > 0);
             false
         });
@@ -760,16 +760,17 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
             0
         );
         run_until(&mut sim, &rules, &grid, 120, &mut events, |_| false);
-        let land_tank = sim
+        let (land_tank, land_tank_status) = sim
             .substrate
             .entities
-            .get(land_tank)
+            .get_with_status(land_tank)
             .expect("land hover stays represented");
-        assert!(land_tank.deactivated.is_offline() && land_tank.health.current() > 0);
+        assert!(land_tank_status.is_offline() && land_tank.health.current() > 0);
         assert!(!land_tank.was_dropped_as_bomb() && !land_tank.is_falling_down());
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 land_tank,
+                land_tank_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref()
             ),
             0
@@ -808,9 +809,9 @@ fn robot_tank_state_is_saved_and_hashed() {
     let mut seen = vec![sim.state_hash()];
     sim.substrate
         .entities
-        .get_mut(tank)
+        .status_mut_for_test(tank)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(true);
     seen.push(sim.state_hash());
     sim.substrate
@@ -829,15 +830,7 @@ fn robot_tank_state_is_saved_and_hashed() {
     let bytes = GameSnapshot::save(&sim, 0, 0, "robot tanks", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
-    assert!(
-        restored
-            .substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .deactivated
-            .is_offline()
-    );
+    assert!(restored.substrate.entities.is_offline(tank));
     assert!(
         restored
             .substrate
@@ -877,9 +870,13 @@ fn ares_deactivated_infantry_only_counts_fear_down_and_never_scatters() {
         sim.substrate.entities.get_mut(id).unwrap().mission_leaf =
             crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 0);
     }
-    let entity = sim.substrate.entities.get_mut(offline).unwrap();
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(offline)
+        .unwrap();
     entity.infantry.as_mut().unwrap().set_fear_level_for_test(3);
-    entity.deactivated.set_for_test(true);
+    status.deactivated_mut_for_test().set_for_test(true);
     assert!(
         !sim.infantry_fear_turn(offline, &rules, None, &mut FrameEffects::default())
             .unwrap()

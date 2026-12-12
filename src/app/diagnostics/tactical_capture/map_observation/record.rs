@@ -212,6 +212,7 @@ impl TacticalCaptureSession {
                 // Read the existing cloak/type owners, without advancing a
                 // timer or inferring a phase from the rendered pixels. Signed
                 // +224 progress is what the native visual query consumes.
+                let status = sim.entities().status(id).unwrap_or_default();
                 let cloak = if let Some(cloak) = entity.cloak() {
                     let rules = rules.context("cloak observation rules absent")?;
                     let object = rules
@@ -227,7 +228,7 @@ impl TacticalCaptureSession {
                     if profile.observe_cloak == Some(true) {
                         snapshot["runtime"] = cloak_runtime_observation(
                             cloak,
-                            entity.in_playfield(),
+                            status.in_playfield(),
                             sim.session().binary_frame() as i32,
                         );
                     }
@@ -239,20 +240,20 @@ impl TacticalCaptureSession {
                     "stable_id": id, "owner": owner,
                     "type_id": type_name, "category": entity.category(),
                     "cell": [entity.position.rx(), entity.position.ry()],
-                    "physical_leptons": [coord.x, coord.y, coord.z], "on_bridge": entity.on_bridge(),
-                    "health": entity.health.current(), "active": entity.is_active(),
+                    "physical_leptons": [coord.x, coord.y, coord.z], "on_bridge": status.on_bridge(),
+                    "health": entity.health.current(), "active": status.is_active(),
                     "veterancy_raw_bits": entity.veterancy.raw().bits(),
                     "veterancy_rank_cache": entity.veterancy.rank_cache(),
                     "elite_flash_frames": sim
                         .entities()
                         .flashing(id)
                         .map_or(0, |flashing| flashing.frames()),
-                    "object_alive": entity.is_object_alive(),
-                    "in_limbo": entity.lifecycle.in_limbo(), "dying": entity.death.is_dying(),
+                    "object_alive": status.is_object_alive(),
+                    "in_limbo": status.in_limbo(), "dying": status.is_dying(),
                     // Techno +0x1C8, the offline latch (`sim::powered_unit`).
-                    "deactivated": entity.deactivated,
+                    "deactivated": status.deactivated(),
                     // Mark and Logic membership are independent retained facts.
-                    "cell_marked": entity.lifecycle.cell_marked(),
+                    "cell_marked": status.cell_marked(),
                     "in_logic_vector": entity.seldom.in_logic_vector.is_member(),
                     "mission": {"current": entity.mission.current().raw(),
                         "queued": entity.mission.queued().raw(), "suspended": entity.mission.suspended().raw(),

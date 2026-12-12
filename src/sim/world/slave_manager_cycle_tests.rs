@@ -228,9 +228,12 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             "it cheers"
         );
     }
-    let inside = sim.substrate.entities.get(s.slaves[&2]).unwrap();
     assert!(
-        !inside.lifecycle.object_alive(),
+        !sim.substrate
+            .entities
+            .status(s.slaves[&2])
+            .unwrap()
+            .is_object_alive(),
         "the slave inside dies with it"
     );
     // The first freed is the last node's live slave: node 1.
@@ -357,10 +360,9 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
     let alive = |sim: &Simulation, id: u64| {
         sim.substrate
             .entities
-            .get(id)
+            .status(id)
             .unwrap()
-            .lifecycle
-            .object_alive()
+            .is_object_alive()
     };
     let smin = sim
         .spawn_object_at_height("SMIN", "YuriCountry", 10, 10, 0, 0, &rules)
@@ -583,11 +585,12 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     let miner = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
-            entity.lifecycle.object_alive() && sim.interner.resolve(entity.type_ref()) == "SMIN"
+        .values_with_status()
+        .find(|(entity, status)| {
+            status.is_object_alive() && sim.interner.resolve(entity.type_ref()) == "SMIN"
         })
         .expect("the Slave Miner")
+        .0
         .stable_id();
     assert_eq!(
         sim.substrate.entities.attack_target_of(tank),
@@ -687,28 +690,30 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
         let mut converted = None;
         for _ in 0..800 {
             frame(&mut s);
-            if let Some(unit) = s.scene.sim.entities().values().find(|entity| {
-                entity.is_object_alive()
-                    && s
-                        .scene
-                        .sim
-                        .substrate
-                        .slave_managers
-                        .get(entity.stable_id())
-                        .is_some()
-                    && entity.category() == crate::map::entities::EntityCategory::Unit
-            }) {
+            if let Some((unit, _)) = s
+                .scene
+                .sim
+                .entities()
+                .values_with_status()
+                .find(|(entity, status)| {
+                    status.is_object_alive()
+                        && s
+                            .scene
+                            .sim
+                            .substrate
+                            .slave_managers
+                            .get(entity.stable_id())
+                            .is_some()
+                        && entity.category() == crate::map::entities::EntityCategory::Unit
+                })
+            {
                 converted = Some(unit.stable_id());
                 break;
             }
         }
         let converted = converted.expect("SELL must convert through the production frame");
         let sim = &s.scene.sim;
-        assert!(
-            sim.entities()
-                .get(old)
-                .is_none_or(|entity| !entity.is_object_alive())
-        );
+        assert!(!sim.entities().is_object_alive(old));
         let unit = sim.entities().get(converted).unwrap();
         let destination = unit
             .navigation
@@ -862,8 +867,8 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
         assert_eq!(node_states(&s), vec![SlaveState::Scanning; 2]);
         let slave = s.slaves[&0];
         let at = {
-            let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
-            assert!(!entity.lifecycle.in_limbo(), "the slave is out working");
+            let (entity, status) = s.scene.sim.substrate.entities.get_with_status(slave).unwrap();
+            assert!(!status.in_limbo(), "the slave is out working");
             (entity.position.rx(), entity.position.ry())
         };
         let cleg = (2..6)
@@ -915,15 +920,15 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
             frame(&mut s);
         }
         let sim = &s.scene.sim;
-        let target = sim.substrate.entities.get(slave);
-        let erased = target.is_none_or(|entity| !entity.lifecycle.object_alive());
+        let target = sim.substrate.entities.get_with_status(slave);
+        let erased = target.is_none_or(|(_, status)| !status.is_object_alive());
         if free_mid_warp {
             // Now the Legionnaire's own house's, the slave is let go, not
             // erased, and holds no warp.
-            let entity = target.expect("the freed slave");
+            let (entity, status) = target.expect("the freed slave");
             assert!(!erased, "the freed slave lives");
             assert_eq!(entity.temporal.chain_head(), None);
-            assert!(!entity.is_warped_out());
+            assert!(!status.is_warped_out());
         } else {
             assert!(erased, "the warp erases the slave");
             // The manager no longer counts it as one of its slaves.
@@ -934,8 +939,8 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
                     .any(|id| id == slave)
             );
         }
-        let attacker = sim.substrate.entities.get(cleg).unwrap();
-        assert!(attacker.lifecycle.object_alive());
+        let (attacker, attacker_status) = sim.substrate.entities.get_with_status(cleg).unwrap();
+        assert!(attacker_status.is_object_alive());
         assert!(
             attacker.temporal.references().next().is_none(),
             "free_mid_warp={free_mid_warp}: no link outlives the warp"

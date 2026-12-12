@@ -75,12 +75,15 @@ fn world(row: &Value) -> Simulation {
         ai_counter: 0,
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
-    plane.set_in_playfield(flag(row, "in_playfield"));
     if flag(row, "mission_only") {
         plane.seldom.mission_only.mark();
     }
     let mut sim = Simulation::with_seed(0);
     sim.entities_mut_for_test().insert(plane);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(1)
+        .unwrap()
+        .set_in_playfield_for_test(flag(row, "in_playfield"));
     if flag(row, "target") {
         sim.entities_mut_for_test()
             .attack_target_mut_for_test(1)
@@ -120,7 +123,7 @@ fn removal_past_the_map_matches_native() {
         sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(removed, flag(&row, "removed"), "{row}");
         // UnInit: dead, and deleted at the frame's end.
-        let alive = sim.entities().get(1).unwrap().lifecycle.object_alive();
+        let alive = sim.entities().is_object_alive(1);
         assert_eq!(alive, !removed, "{row}");
         assert_eq!(sim.pending_delete().contains_object(&1), removed, "{row}");
     }
@@ -144,12 +147,15 @@ fn removal_releases_the_planes_sounds() {
         sim.reveal(1),
         crate::sim::world::RevealOutcome::Revealed { .. }
     ));
-    let plane = sim.entities_mut_for_test().get_mut(1).unwrap();
+    let (plane, plane_status) = sim
+        .entities_mut_for_test()
+        .get_mut_with_status_for_test(1)
+        .unwrap();
     // Reveal recomputes +3D5 from this already-outside location. Reapply
     // the original row's AI-entry pose and retained visited-playfield byte;
     // the excluded flight that reached this boundary is not being replayed.
     plane.position = position;
-    plane.set_in_playfield(flag(&row, "in_playfield"));
+    plane_status.set_in_playfield_for_test(flag(&row, "in_playfield"));
     *sim.entities_mut_for_test()
         .move_sound_mut_for_test(1)
         .unwrap() = crate::sim::world::move_sound::MoveSoundState::new_for_test(true, 3);

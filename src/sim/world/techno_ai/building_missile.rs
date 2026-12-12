@@ -564,7 +564,7 @@ pub(crate) fn emp_cannon_detonate_self(
     rules: &RuleSet,
     registry: bool,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     let Some(weapon) = weapon_zero(entities, interner, rules, entity) else {
@@ -573,8 +573,11 @@ pub(crate) fn emp_cannon_detonate_self(
     let Some(warhead) = weapon.warhead.as_deref() else {
         return;
     };
-    let impact =
-        crate::sim::movement::ground_pose::object_get_coords(entity, map.resolved_terrain.as_ref());
+    let impact = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        status.on_bridge(),
+        map.resolved_terrain.as_ref(),
+    );
     let payload = ProjectilePayload::new(
         weapon.damage,
         interner.intern(warhead),
@@ -688,7 +691,7 @@ fn emp_arc_pitch(
     cell: (u16, u16),
     speed: i32,
 ) -> Option<u16> {
-    let entity = entities.get(id)?;
+    let (entity, status) = entities.get_with_status(id)?;
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     let to = crate::sim::movement::ground_pose::target_get_coords(
         TargetKind::Cell(cell.0, cell.1),
@@ -709,7 +712,11 @@ fn emp_arc_pitch(
     let high_root = match weapon_zero(entities, interner, rules, entity) {
         None => true,
         Some(weapon) => {
-            let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+            let location = crate::sim::movement::ground_pose::object_location(
+                entity,
+                status.on_bridge(),
+                terrain,
+            );
             let tar_com = entities.attack_target_of(entity.stable_id()).and_then(|target| {
                 crate::sim::movement::ground_pose::target_get_coords(
                     target,

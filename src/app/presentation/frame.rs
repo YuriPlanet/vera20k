@@ -312,6 +312,7 @@ struct PhobosAnswers {
 impl Answers {
     fn of(
         entity: &GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         unit_death_counter: crate::sim::animation::UnitDeathCounter,
         stage: crate::sim::StageClass,
     ) -> Self {
@@ -320,7 +321,7 @@ impl Answers {
             unit_deploying: entity.unit_deploying(),
             current_turret_index: entity.current_turret_index(),
             is_falling_down: entity.is_falling_down(),
-            is_warped_out: entity.is_warped_out(),
+            is_warped_out: status.is_warped_out(),
             is_warping_in: entity.is_warping_in(),
             construction_stage_value: stage.value(),
             building_construction_control: entity.built_construction_control(),
@@ -331,7 +332,7 @@ impl Answers {
             building_online: entity.building_online(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
-            is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
+            is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(status),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
             phobos: (entity.shield().is_some() || !entity.phobos_attach_effects().is_empty()).then(
@@ -582,6 +583,7 @@ impl Place {
     /// `world_z_leptons` is `object_world_z_leptons` on the live map.
     fn of(
         entity: &GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         attack_target: Option<crate::sim::combat::TargetKind>,
         pose: &RenderPose,
         world_z_leptons: i32,
@@ -633,6 +635,7 @@ impl Place {
             world_z_leptons,
             flight_height: crate::sim::movement::air_movement::queried_flight_height(
                 entity,
+                status.on_bridge(),
                 at.cells.as_ref(),
             ),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
@@ -643,6 +646,7 @@ impl Place {
             hover_draw_slope: if locomotor == Some(LocomotorKind::Hover) {
                 crate::sim::movement::hover::hover_draw_slope(
                     entity,
+                    status.on_bridge(),
                     at.cells.as_ref(),
                     pose.angles,
                 )
@@ -651,7 +655,9 @@ impl Place {
             },
             moving: crate::sim::movement::motion_query::is_moving(entity),
             world_z_leptons_off_map: crate::sim::movement::ground_pose::object_world_z_leptons(
-                entity, None,
+                entity,
+                status.on_bridge(),
+                None,
             ),
             jumpjet_target_facing: attack_target
                 .filter(|_| {
@@ -673,6 +679,7 @@ impl Place {
                 .then(|| {
                     crate::app::presentation::target_lines::action_line_endpoints(
                         entity,
+                        status.on_bridge(),
                         sim,
                         Some(at.rules()),
                         at.cells.as_ref(),
@@ -771,21 +778,27 @@ impl ObjectRecord {
         hot: crate::sim::entity_store::PresentationHot,
         at: &Capture<'_>,
     ) -> Self {
+        let status = hot.status();
         let pose = RenderPose::read(
             entity,
             hot.body_facing(),
+            status.on_bridge(),
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
             at.high_terrain,
         );
-        let answers = Answers::of(entity, hot.unit_death_counter(), hot.stage());
+        let answers = Answers::of(entity, status, hot.unit_death_counter(), hot.stage());
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.
-        let location =
-            crate::sim::movement::ground_pose::object_location(entity, at.sim.resolved_terrain());
-        let place = Place::of(entity, hot.attack_target(), &pose, location.z, at);
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            at.sim.resolved_terrain(),
+        );
+        let place = Place::of(entity, status, hot.attack_target(), &pose, location.z, at);
         let seen = Seen::of(entity, at);
-        let hud = crate::app::presentation::ui_overlays::HudFacts::capture(entity, at, location);
+        let hud =
+            crate::app::presentation::ui_overlays::HudFacts::capture(entity, status, at, location);
 
         let scene =
             crate::app::presentation::frame_scene::SceneFacts::capture(entity, at, location);
@@ -797,7 +810,7 @@ impl ObjectRecord {
             type_ref: entity.type_ref(),
             owner: entity.owner(),
             is_voxel: entity.is_voxel(),
-            on_bridge: entity.on_bridge(),
+            on_bridge: status.on_bridge(),
             ion_blast_lift: hot.ion_blast_lift_pixels(),
             position: entity.position,
             body_facing: hot.body_facing(),
@@ -814,12 +827,12 @@ impl ObjectRecord {
                 frames: hot.flashing().frames(),
             },
             deactivated: Deactivated {
-                offline: entity.deactivated.is_offline(),
+                offline: status.is_offline(),
             },
             repairing: Repairing {
                 on: entity.building.repairing.is_on(),
             },
-            lifecycle: entity.lifecycle,
+            lifecycle: status.lifecycle(),
             in_tube: entity.low_bridge_tube_state.is_some(),
             locomotor: entity.locomotor.as_ref().map(|locomotor| {
                 LocomotorView::of(locomotor, || {
@@ -894,9 +907,9 @@ impl ObjectRecord {
             scene,
             pose,
             shp_body_facing: if at.rules().ares() {
-                hot.body_facing_current_ares(at.binary_frame)
+                hot.body_facing().current_ares(at.binary_frame)
             } else {
-                hot.body_facing_current(at.binary_frame)
+                hot.body_facing().current(at.binary_frame)
             },
             tether_draw,
         }
@@ -1941,6 +1954,24 @@ impl ObjectRecord {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Self {
+        Self::of_test_in_with_hot(
+            entity,
+            body_facing,
+            crate::sim::entity_store::HotStatus::default(),
+            terrain,
+            rules,
+        )
+    }
+
+    /// [`Self::of_test_in`] with explicit `body_facing` and `status` installed
+    /// in the dense SoA columns before presentation capture.
+    pub(crate) fn of_test_in_with_hot(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Self {
         let mut sim = Simulation::new();
         *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
         // A fixture may have interned the entity's names elsewhere: give the
@@ -1956,6 +1987,9 @@ impl ObjectRecord {
         *sim.entities_mut_for_test()
             .body_facing_mut_for_test(entity.stable_id())
             .unwrap() = body_facing;
+        *sim.entities_mut_for_test()
+            .status_mut_for_test(entity.stable_id())
+            .unwrap() = status;
         PresentationFrame::of_test(&sim, rules)
             .object(entity.stable_id())
             .cloned()

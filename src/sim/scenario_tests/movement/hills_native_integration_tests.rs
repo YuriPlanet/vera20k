@@ -313,7 +313,7 @@ fn await_ordinary_route(
         let facts = sim.path_grid().unwrap().cell(start.0, start.1).unwrap();
         assert_eq!(
             actor.position.z(),
-            facts.ground_level + if actor.on_bridge() { 4 } else { 0 }
+            facts.ground_level + if sim.entities().on_bridge(id) { 4 } else { 0 }
         );
         scenario.tick();
         let queue = scenario
@@ -345,7 +345,7 @@ fn await_stopped_deck_pose(
             cell,
             "paid Stop head changed the native fixture cell"
         );
-        assert!(actor.on_bridge());
+        assert!(sim.entities().on_bridge(id));
         assert_eq!(actor.position.z(), 6);
         assert!(
             actor.navigation.nav_com().is_none(),
@@ -378,7 +378,7 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
     let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let actor = sim.entities().get(id).unwrap();
     assert_eq!(actor.position.z(), 6);
-    assert!(!actor.on_bridge());
+    assert!(!sim.entities().on_bridge(id));
     for row in native["movement_admissions"].as_array().unwrap() {
         let coord = (
             row["coord"][0].as_i64().unwrap() as i16,
@@ -539,8 +539,8 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
         parked.passive_acquire_mission(),
         crate::sim::mission::MissionType::Guard
     );
-    for entity in [parked, actor] {
-        assert!(entity.on_bridge());
+    for (entity_id, entity) in [(blocker, parked), (mover, actor)] {
+        assert!(sim.entities().on_bridge(entity_id));
         assert_eq!(entity.position.z(), 6);
         assert!(entity.navigation.nav_com().is_none());
     }
@@ -622,12 +622,12 @@ fn hills_opposing_ordinary_moves_repath_on_the_deck() {
         let facts = sim.path_grid().unwrap().cell(cell.0, cell.1).unwrap();
         if facts.bridge_structural {
             assert!(
-                actor.on_bridge(),
+                sim.entities().on_bridge(forward),
                 "blocked mover fell beneath its deck at {cell:?}"
             );
             assert_eq!(actor.movement_layer_or_ground(), MovementLayer::Bridge);
             assert_eq!(actor.position.z(), facts.ground_level + 4);
-            met_on_deck |= other.on_bridge()
+            met_on_deck |= sim.entities().on_bridge(reverse)
                 && actor.position.rx().abs_diff(other.position.rx()) <= 2
                 && actor.position.ry().abs_diff(other.position.ry()) <= 1;
         }
@@ -729,8 +729,9 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             sim.substrate_mut_for_test()
                 .mission_assign_exact(id, MissionId::from_known(MissionType::Move), frame)
                 .unwrap();
-            let actor = sim.test_parts().substrate.entities.get(id).unwrap();
-            assert!(!actor.on_bridge());
+            let (actor, actor_status) =
+                sim.test_parts().substrate.entities.get_with_status(id).unwrap();
+            assert!(!actor_status.on_bridge());
             assert_eq!(actor.position.z(), case["height"].as_u64().unwrap() as u8);
             assert!(actor.navigation.nav_com().is_none());
             assert!(sim.test_parts().substrate.entities.foot_occupation_enabled(id));
@@ -1027,8 +1028,9 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             "search/entry/markers/cleanup are RNG-neutral"
         );
         for id in [mover, peer] {
-            let actor = sim.test_parts().substrate.entities.get(id).unwrap();
-            assert!(actor.lifecycle.cell_marked());
+            let (actor, actor_status) =
+                sim.test_parts().substrate.entities.get_with_status(id).unwrap();
+            assert!(actor_status.cell_marked());
             assert!(sim.test_parts().substrate.occupancy.contains_entity(
                 actor.position.rx(),
                 actor.position.ry(),

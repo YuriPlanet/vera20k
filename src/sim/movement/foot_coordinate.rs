@@ -27,7 +27,7 @@ pub(super) fn current_coordinate(entity: &GameEntity) -> DriveCoord {
     DriveCoord {
         x,
         y,
-        z: super::ground_pose::object_world_z_leptons(entity, None),
+        z: super::ground_pose::object_world_z_leptons(entity, false, None),
     }
 }
 
@@ -106,7 +106,9 @@ pub(crate) fn foot_should_be_on_bridge(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Result<bool, String> {
-    let entity = entities.get(id).ok_or("Foot bridge owner disappeared")?;
+    let (entity, status) = entities
+        .get_with_status(id)
+        .ok_or("Foot bridge owner disappeared")?;
     let terrain = resolved_terrain.ok_or("ShouldBeOnBridge requires map cells")?;
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let current = super::ground_pose::position_world_coord(&entity.position);
@@ -120,7 +122,7 @@ pub(crate) fn foot_should_be_on_bridge(
         &cells,
         navigation,
         current,
-        entity.on_bridge(),
+        status.on_bridge(),
         in_tube,
     )
 }

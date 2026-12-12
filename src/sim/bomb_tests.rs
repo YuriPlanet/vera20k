@@ -429,7 +429,7 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
             };
             let owner = format!("house{}", techno["house"].as_u64().unwrap_or(0));
             let id = spawn(&mut sim, rules, kind, &owner, 10 + 4 * n as u16, 10);
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
             if let Some(location) = techno["location"].as_array() {
                 let axis = |i: usize| location[i].as_i64().unwrap() as i32;
                 entity.position.set_rx_for_test((axis(0) / 256) as u16);
@@ -451,7 +451,7 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
                     .into_iter()
                     .flatten()
                     .any(|listed| listed.as_u64() == Some(n as u64));
-            entity.lifecycle.set_in_limbo_for_test(
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(
                 techno["in_limbo"].as_bool() == Some(true) || unlisted_detector,
             );
             id
@@ -1177,17 +1177,17 @@ fn a_limbo_carrier_does_not_expire_its_bomb() {
 
     sim.substrate
         .entities
-        .get_mut(carrier)
+        .status_mut_for_test(carrier)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert!(!expired(&sim), "a limbo carrier waits");
 
     sim.substrate
         .entities
-        .get_mut(carrier)
+        .status_mut_for_test(carrier)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
     assert!(expired(&sim), "the fuse does not restart on unlimbo");
 }

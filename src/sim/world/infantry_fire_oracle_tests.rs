@@ -84,15 +84,15 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     row["rng_before"] = case["rng_initial"].clone();
     let mut fixture = SuppliedFootFixture::new(&row, rules);
     install_recorded_cell_coordinates(&mut fixture);
-    let (actor, stage) = fixture
+    let (actor, mut hot) = fixture
         .sim
         .substrate
         .entities
-        .get_mut_with_stage(fixture.actor)
+        .hot_slot_mut_for_test(fixture.actor)
         .unwrap();
     let before = &case["actor_before"];
     let words = &before["stage_timer_words"];
-    *stage = StageClass::from_native_fixture(
+    *hot.stage_mut() = StageClass::from_native_fixture(
         signed(&before["frame_f8"]),
         signed(&before["stage_changed_fc"]) as u8,
         CdTimer::from_raw(signed(&words[0]), signed(&words[2])),
@@ -100,9 +100,11 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         signed(&words[4]),
     );
     actor.health = Health::new(signed(&before["health"]));
-    actor.lifecycle.set_in_limbo_for_test(before["limbo"] != 0);
-    actor
-        .lifecycle
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(before["limbo"] != 0);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(before["alive"] != 0);
     fixture
         .sim
@@ -115,7 +117,12 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             signed(&before["rearm_timer_words"][2]),
         ));
     let target_id = fixture.id(&case["input"]["target"]).unwrap();
-    let target = fixture.sim.substrate.entities.get_mut(target_id).unwrap();
+    let (target, target_status) = fixture
+        .sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(target_id)
+        .unwrap();
     let before = &case["target_before"];
     let position = xyz(&before["position"]);
     target.position.set_rx_for_test((position[0] / 256) as u16);
@@ -129,11 +136,13 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     target
         .position
         .set_exact_z_leptons_for_test(Some(position[2]));
-    target.set_on_bridge(before["on_bridge"] != 0);
+    target_status.set_on_bridge_for_test(before["on_bridge"] != 0);
     target.health = Health::new(signed(&before["health"]));
-    target.lifecycle.set_in_limbo_for_test(before["limbo"] != 0);
-    target
-        .lifecycle
+    target_status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(before["limbo"] != 0);
+    target_status
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(before["alive"] != 0);
     target.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(signed(&before["mission"])),
@@ -152,11 +161,16 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     // original ground object heads and EMPTY upper lists, including deck rows.
     for pose in case["poses"].as_array().unwrap() {
         let id = fixture.id(&pose["actor"]).unwrap();
-        let actor = fixture.sim.substrate.entities.get_mut(id).unwrap();
+        let (actor, actor_status) = fixture
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
         if !pose["supplied_xyz"].is_null() {
             set_recorded_position(actor, &pose["supplied_xyz"]);
         }
-        actor.set_on_bridge(pose["supplied_on_bridge"] != 0);
+        actor_status.set_on_bridge_for_test(pose["supplied_on_bridge"] != 0);
         let cell = &pose["cell_after"];
         let x = signed(&cell["cell"][0]) as i16;
         let y = signed(&cell["cell"][1]) as i16;
@@ -182,7 +196,12 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
 }
 
 fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
-    let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
+    let (actor, actor_status) = fixture
+        .sim
+        .substrate
+        .entities
+        .get_with_status(fixture.actor)
+        .unwrap();
     let leaf = actor.mission_leaf.as_infantry().unwrap();
     let stage = fixture.sim.substrate.entities.stage(fixture.actor).unwrap();
     let words = &expected["stage_timer_words"];
@@ -193,7 +212,7 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: physical source XYZ"
     );
     assert_eq!(
-        actor.on_bridge(),
+        actor_status.on_bridge(),
         expected["on_bridge"] != 0,
         "{name}: source layer"
     );
@@ -326,12 +345,12 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: HP"
     );
     assert_eq!(
-        actor.lifecycle.in_limbo(),
+        actor_status.in_limbo(),
         expected["limbo"] != 0,
         "{name}: limbo"
     );
     assert_eq!(
-        actor.lifecycle.object_alive(),
+        actor_status.is_object_alive(),
         expected["alive"] != 0,
         "{name}: alive"
     );
@@ -528,9 +547,14 @@ fn emission_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     );
     for pose in case["poses"].as_array().unwrap() {
         let id = fixture.id(&pose["actor"]).unwrap();
-        let actor = fixture.sim.substrate.entities.get_mut(id).unwrap();
+        let (actor, actor_status) = fixture
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
         set_recorded_position(actor, &pose["position"]);
-        actor.set_on_bridge(
+        actor_status.set_on_bridge_for_test(
             case["input"][if id == fixture.actor {
                 "source_on_bridge"
             } else {
@@ -640,7 +664,7 @@ fn assert_memberships(sim: &Simulation, expected: &Value, ids: &BTreeMap<String,
 
 fn assert_target(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
     let id = fixture.id(&expected["pointer"]).unwrap();
-    let target = fixture.sim.substrate.entities.get(id).unwrap();
+    let (target, target_status) = fixture.sim.substrate.entities.get_with_status(id).unwrap();
     let position = position_world_coord(&target.position);
     assert_eq!(
         [position.x, position.y, position.z],
@@ -668,17 +692,17 @@ fn assert_target(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: synchronous MTNK retaliation target"
     );
     assert_eq!(
-        target.on_bridge(),
+        target_status.on_bridge(),
         expected["on_bridge"] != 0,
         "{name}: target layer"
     );
     assert_eq!(
-        target.lifecycle.object_alive(),
+        target_status.is_object_alive(),
         expected["alive"] != 0,
         "{name}: target alive"
     );
     assert_eq!(
-        target.lifecycle.in_limbo(),
+        target_status.in_limbo(),
         expected["limbo"] != 0,
         "{name}: target limbo"
     );
@@ -962,10 +986,15 @@ fn original_single_listener_expiry_clears_pending_shot_and_shortens_passive_time
                 assert_source(&fixture, &expiry["before"], name);
                 assert_rng(&fixture.sim, &expiry["rng_before"], name);
                 let target_id = fixture.id(&case["input"]["target"]).unwrap();
-                let target = fixture.sim.substrate.entities.get(target_id).unwrap();
+                let (target, target_status) = fixture
+                    .sim
+                    .substrate
+                    .entities
+                    .get_with_status(target_id)
+                    .unwrap();
                 let owner = target.owner();
                 let health = target.health.current();
-                let alive = target.lifecycle.object_alive();
+                let alive = target_status.is_object_alive();
                 let xyz = xyz(&case["target_before"]["position"]);
                 // Original direct51AA10(control1), with the expired pointer
                 // STILL alive and registered. Do not substitute UnInit or a
@@ -990,10 +1019,9 @@ fn original_single_listener_expiry_clears_pending_shot_and_shortens_passive_time
                         .sim
                         .substrate
                         .entities
-                        .get(target_id)
+                        .status(target_id)
                         .unwrap()
-                        .lifecycle
-                        .object_alive()
+                        .is_object_alive()
                 );
                 assert!(fixture.sim.logic_order().contains(&target_id));
                 compared += 1;

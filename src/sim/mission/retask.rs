@@ -89,12 +89,12 @@ pub(crate) fn begin_megamission_retask(
             .seldom
             .radio_contacts
             .slot(0)
-            .and_then(|contact| substrate.entities.get(contact))
-            .filter(|contact| {
-                contact.is_object_alive()
+            .and_then(|contact| substrate.entities.get_with_status(contact))
+            .filter(|(contact, status)| {
+                status.is_object_alive()
                     && contact.category() == crate::map::entities::EntityCategory::Structure
             })
-            .and_then(|contact| interner.object_type(contact.type_ref(), rules))
+            .and_then(|(contact, _)| interner.object_type(contact.type_ref(), rules))
             .is_some_and(|object| object.dock_unload);
     if !tethered || break_tether {
         crate::sim::radio::transmit_object_message_to_contact(

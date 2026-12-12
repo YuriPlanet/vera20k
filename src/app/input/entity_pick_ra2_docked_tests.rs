@@ -42,13 +42,16 @@ fn docked_on_depot(ra2: bool) -> (Simulation, RuleSet, u64) {
         0,
         false,
     );
-    depot.lifecycle.set_object_alive_for_test(true);
-    depot.lifecycle.set_in_limbo_for_test(false);
     depot
         .seldom
         .type_facts
         .set_foundation_for_test("1x1".to_owned().into());
     sim.entities_mut_for_test().insert(depot);
+    let status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
 
     let mut tank = GameEntity::new_at_frame_zero_for_test(
         2,
@@ -64,10 +67,13 @@ fn docked_on_depot(ra2: bool) -> (Simulation, RuleSet, u64) {
         5,
         false,
     );
-    tank.lifecycle.set_object_alive_for_test(true);
-    tank.lifecycle.set_in_limbo_for_test(false);
     tank.seldom.tether.set_for_test(Some(1));
     sim.entities_mut_for_test().insert(tank);
+    let status = sim.entities_mut_for_test().status_mut_for_test(2).unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
 
     (sim, rules, 2)
 }
@@ -125,10 +131,13 @@ fn docked_unit_off_the_building_stays_selectable_in_both_modes() {
             5,
             false,
         );
-        tank.lifecycle.set_object_alive_for_test(true);
-        tank.lifecycle.set_in_limbo_for_test(false);
         tank.seldom.tether.set_for_test(Some(999));
         sim.entities_mut_for_test().insert(tank);
+        let status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
 
         let unit = sim.entities().get(1).unwrap();
         assert!(

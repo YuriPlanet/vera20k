@@ -281,7 +281,7 @@ fn unloaded_passengers_rejoin_the_team() {
     assert!(f.cargo(apc).is_empty());
     assert_eq!(f.members(team), [passengers[0], passengers[1], apc]);
     for &passenger in &passengers {
-        assert!(!f.entity(passenger).lifecycle.in_limbo());
+        assert!(!f.sim.entities().in_limbo(passenger));
     }
 }
 
@@ -659,13 +659,16 @@ impl OracleTeam {
                     crate::sim::occupancy::CellListInsertion::AppendBuilding,
                 );
             }
-            let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
-            entity
-                .lifecycle
+            let (entity, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(flag(&member["active"]));
             entity.health.set_for_test(int(&member["health"]));
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(flag(&member["limbo"]));
             let count = usize::try_from(int(&member["count"])).unwrap();
             if count > 0 {
@@ -966,7 +969,7 @@ fn deploy_matches_the_original() {
             }
             let index = usize::try_from(event[1].as_u64().unwrap()).unwrap();
             let id = team.members[index];
-            let entity = team.sim.entities().get(id).unwrap();
+            let (entity, status) = team.sim.entities().get_with_status(id).unwrap();
             let at = format!("case {case} member {index}");
             let cell = [
                 i64::from(entity.position.rx()),
@@ -974,7 +977,7 @@ fn deploy_matches_the_original() {
             ];
             match kind {
                 "mark" => assert!(
-                    entity.lifecycle.cell_marked()
+                    status.cell_marked()
                         && team.sim.occupancy().contains_entity(
                             entity.position.rx(),
                             entity.position.ry(),

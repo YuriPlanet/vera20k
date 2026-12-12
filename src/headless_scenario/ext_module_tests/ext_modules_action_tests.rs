@@ -40,18 +40,17 @@ fn mem_i32(scene: &HeadlessScenario, at: usize) -> i32 {
 
 /// The first live, placed unit or infantryman with more than 50 health.
 fn ground_object(scene: &HeadlessScenario) -> (u64, (u16, u16)) {
-    scene
-        .sim()
-        .entities()
+    let entities = scene.sim().entities();
+    entities
         .iter_sorted()
-        .find(|(_, e)| {
+        .find(|&(id, e)| {
             matches!(
                 e.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
             ) && e.health.current() > 50
-                && e.lifecycle.object_alive()
-                && e.lifecycle.cell_marked()
-                && !e.lifecycle.in_limbo()
+                && entities
+                    .status(id)
+                    .is_some_and(|s| s.is_object_alive() && s.cell_marked() && !s.in_limbo())
         })
         .map(|(id, e)| (id, (e.position.rx(), e.position.ry())))
         .expect("the map has a placed ground object")
@@ -391,10 +390,12 @@ fn a_timed_convert_reverts() {
     let (unit, from) = sim
         .entities()
         .iter_sorted()
-        .filter(|(_, e)| {
+        .filter(|&(id, e)| {
             e.category() == EntityCategory::Unit
-                && e.lifecycle.object_alive()
-                && !e.lifecycle.in_limbo()
+                && sim
+                    .entities()
+                    .status(id)
+                    .is_some_and(|s| s.is_object_alive() && !s.in_limbo())
         })
         .find_map(|(id, e)| Some((id, entity_object_type(sim.interner(), e, rules)?)))
         .expect("the map has a vehicle");

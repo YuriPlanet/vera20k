@@ -246,8 +246,16 @@ fn ares_traversing_occupants<'w>(
     // CoordStruct::DistanceFrom (sqrt of the squared sum) <= 256.0: the
     // integer square compares the same.
     let terrain = resolved_terrain;
-    let from = crate::sim::movement::ground_pose::object_location(source, terrain);
-    let to = crate::sim::movement::ground_pose::object_location(target, terrain);
+    let from = crate::sim::movement::ground_pose::object_location(
+        source,
+        entities.on_bridge(source.stable_id()),
+        terrain,
+    );
+    let to = crate::sim::movement::ground_pose::object_location(
+        target,
+        entities.on_bridge(target.stable_id()),
+        terrain,
+    );
     let [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z].map(i64::from);
     if dx * dx + dy * dy + dz * dz > 256 * 256 {
         return None;

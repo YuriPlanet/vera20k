@@ -559,7 +559,7 @@ impl NativeScene {
     }
 
     fn snapshot(&self) -> Value {
-        let unit = self.sim.substrate.entities.get(self.unit).unwrap();
+        let (unit, unit_status) = self.sim.substrate.entities.get_with_status(self.unit).unwrap();
         let bunker = self.sim.substrate.entities.get(self.bunker).unwrap();
         let other = self.sim.substrate.entities.get(self.other).unwrap();
         let second = self.sim.substrate.entities.get(self.second).unwrap();
@@ -576,6 +576,7 @@ impl NativeScene {
         };
         let position = crate::sim::movement::ground_pose::object_get_coords(
             unit,
+            unit_status.on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         );
         let rng = self.sim.scenario_rng.logical_view();

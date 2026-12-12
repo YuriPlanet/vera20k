@@ -734,8 +734,12 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
     entity.rearm_after_fire(rearm_timer, 100, 16);
     batch_target_scans(&mut sim.scan_batch);
     let scan_coord = {
-        let e = sim.substrate.entities.get(turret).unwrap();
-        Some(direct_scan_coord(sim.map.resolved_terrain.as_ref(), e))
+        let (e, status) = sim.substrate.entities.get_with_status(turret).unwrap();
+        Some(direct_scan_coord(
+            sim.map.resolved_terrain.as_ref(),
+            e,
+            status.on_bridge(),
+        ))
     };
     let run_direct = |sim: &mut Simulation| {
         answer_batched_direct_scans(

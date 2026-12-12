@@ -154,9 +154,9 @@ fn attack_move_fight(rules: &RuleSet) -> Simulation {
     for id in [1, 2] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .set_in_playfield(true);
+            .set_in_playfield_for_test(true);
     }
     sim
 }
@@ -365,13 +365,13 @@ fn test_lethal_hit_restore_refuses_the_dying_archived_target() {
         }
     }
 
-    let victim = sim
+    let (victim, victim_status) = sim
         .substrate
         .entities
-        .get(2)
+        .get_with_status(2)
         .expect("the corpse stays stored for its die sequence");
     assert_eq!(victim.health.current(), 0);
-    assert!(victim.lifecycle.object_alive());
+    assert!(victim_status.is_object_alive());
     let tank = sim.substrate.entities.get(1).expect("the killer survives");
     assert!(
         sim.substrate.entities.attack_target_of(1).is_none(),
@@ -434,13 +434,13 @@ fn test_lethal_hit_stuns_the_dying_infantry() {
         &mut crate::sim::world::FrameEffects::default(),
     );
 
-    let gi = sim
+    let (gi, gi_status) = sim
         .substrate
         .entities
-        .get(1)
+        .get_with_status(1)
         .expect("the corpse stays stored for its die sequence");
     assert_eq!(gi.health.current(), 0);
-    assert!(gi.lifecycle.object_alive());
+    assert!(gi_status.is_object_alive());
     assert!(
         sim.substrate.entities.attack_target_of(1).is_none(),
         "TechnoClass::Stun Assign_Target(NULL)"

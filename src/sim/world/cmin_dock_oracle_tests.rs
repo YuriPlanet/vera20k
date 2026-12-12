@@ -191,7 +191,12 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     }
     let nav = input.get("nav").filter(|n| !n.is_null()).map(cell);
     let terrain = s.sim.map.resolved_terrain.clone();
-    let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
+    let (entity, status) = s
+        .sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(s.miner)
+        .unwrap();
     if input["loco"] == "drive_piggy" {
         assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(entity, frame));
         if input["moving"] == true {
@@ -233,9 +238,10 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
             .set_paralysis_for_test(crate::sim::timer::CdTimer::started(frame as i32, 30));
     }
     if input["warp_out"] == true {
-        entity.set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-            s.other,
-        ));
+        entity.set_temporal_for_test(
+            status,
+            crate::sim::temporal::TemporalState::warped_by_for_test(s.other),
+        );
     }
     if input["latch_27c"] == true {
         // Techno+0x27C, which only the Chronosphere's warp writes in VERA:

@@ -395,7 +395,7 @@ pub(crate) fn ares_can_kill_driver(
     threshold: NativeF64Bits,
     rules: &RuleSet,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((actor, status)) = entities.get_with_status(id) else {
         return false;
     };
     let Some(kind) = entity_object_type(interner, actor, rules) else {
@@ -409,7 +409,7 @@ pub(crate) fn ares_can_kill_driver(
         EntityCategory::Unit | EntityCategory::Aircraft
     ) || actor.category() == EntityCategory::Aircraft
         && (kind.airport_bound || !kind.dock.is_empty())
-        || actor.is_warped_out()
+        || status.is_warped_out()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
             actor.invulnerability.as_ref(),
             binary_frame,
@@ -424,7 +424,7 @@ pub(crate) fn ares_can_kill_driver(
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let cell = ground_pose::query_object_cell(
                 &cells,
-                ground_pose::object_location(actor, Some(terrain)),
+                ground_pose::object_location(actor, status.on_bridge(), Some(terrain)),
             );
             let (rx, ry) = cells.coord(cell);
             u16::try_from(rx)
@@ -703,12 +703,7 @@ impl Simulation {
         // ReplaceDriver10045995 passes mode 0; the later AI enforcement uses 1.
         let _ = self.assign_destination_keeping_queue(target, None, rules, context.effects());
         self.dispatch_object_tag_event(target, 68, Some(target), invoker, context.reborrow());
-        if self
-            .substrate
-            .entities
-            .get(target)
-            .is_some_and(|actor| actor.lifecycle.object_alive())
-        {
+        if self.substrate.entities.is_object_alive(target) {
             self.dispatch_object_tag_event(target, 67, Some(target), None, context);
         }
         true

@@ -36,14 +36,7 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
         )
         .unwrap();
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .lifecycle
-                .cell_marked()
-        );
+        assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
         assert!(
             sim.substrate
                 .occupancy
@@ -63,11 +56,8 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
             rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng
         );
-        let actor = sim.substrate.entities.get(id).unwrap();
-        assert!(
-            actor.lifecycle.cell_marked(),
-            "Mark1 must restore the actor"
-        );
+        let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        assert!(status.cell_marked(), "Mark1 must restore the actor");
         assert!(
             sim.substrate
                 .occupancy

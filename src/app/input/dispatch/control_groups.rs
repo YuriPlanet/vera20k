@@ -224,11 +224,7 @@ pub fn team_walk_members(
     };
     let mut members: Vec<u64> = live_group_members(Some(sim), group)
         .into_iter()
-        .filter(|id| {
-            sim.entities()
-                .get(*id)
-                .is_some_and(|entity| !entity.in_limbo())
-        })
+        .filter(|id| sim.entities().status(*id).is_some_and(|status| !status.in_limbo()))
         .collect();
     members.sort_unstable();
     members

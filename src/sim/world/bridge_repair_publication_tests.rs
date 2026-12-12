@@ -104,9 +104,9 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         &rules,
         Some(&registry),
     );
-    let e = sim.substrate.entities.get(id).unwrap();
+    let (e, e_status) = sim.substrate.entities.get_with_status(id).unwrap();
     assert_eq!(ground_pose::position_world_coord(&e.position), crossing);
-    assert!(e.lifecycle.cell_marked() && sim.substrate.entities.foot_occupation_enabled(id));
+    assert!(e_status.cell_marked() && sim.substrate.entities.foot_occupation_enabled(id));
     assert_eq!(e.sub_cell(), Some(0));
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
     assert_eq!(e.navigation.path_replay().clone(), queue);
@@ -390,9 +390,9 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
     // Registry membership survives Limbo and is independent of Logic's list.
     sim.substrate
         .entities
-        .get_mut(c)
+        .status_mut_for_test(c)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     // The hut itself is not an Infantry receiver even if it holds the pointer.
     sim.substrate
@@ -465,9 +465,9 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         y: 10624,
         z: 0,
     };
-    let e = sim.substrate.entities.get_mut(id).unwrap();
-    e.lifecycle.set_object_alive_for_test(false);
-    e.lifecycle.set_in_limbo_for_test(true);
+    let (e, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(false);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
     e.locomotor.as_mut().unwrap().set_step_head(Some(head));
     assert!(
         !sim.scatter_building_infantry(
@@ -721,15 +721,15 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
                 .is_some_and(|t| t.bridge_repair_hut)
         );
         let describe = |world: &Simulation| {
-            let e = world.substrate.entities.get(engineer);
+            let e = world.substrate.entities.get_with_status(engineer);
             format!(
                 "actor={:?}; first_hut={:?}; overlay={:?}; wood={}; sounds={:?}",
-                e.map(|e| (
+                e.map(|(e, status)| (
                     crate::sim::movement::ground_pose::position_world_coord(&e.position),
                     e.mission.current(),
                     e.navigation.nav_com(),
                     e.locomotor.as_ref().and_then(|l| l.step_head()),
-                    e.lifecycle,
+                    status.lifecycle(),
                 )),
                 world.substrate.occupancy.first_building_on_layer(
                     16,
@@ -936,7 +936,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             &rules
         ));
         sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
-        let e = sim.substrate.entities.get(id).unwrap();
+        let (e, e_status) = sim.substrate.entities.get_with_status(id).unwrap();
         let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
         assert_eq!(
             i64::from(e.health.current()),
@@ -954,7 +954,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         assert_eq!(json!(state.phase()), row["output"]["state"]["phase"]);
         if row["input"]["health"] == 100 {
             assert!(
-                e.death.is_dying() || !e.is_alive(),
+                e_status.is_dying() || !e.is_alive(),
                 "fatal receiver/lifecycle completed before Stop returns"
             );
             assert_eq!(row["output"]["damage_trace"][1]["health"], 0);
@@ -965,7 +965,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             );
         } else {
             assert!(
-                !e.death.is_dying(),
+                !e_status.is_dying(),
                 "nonpositive-health Stop never dispatches damage"
             );
             assert!(row["output"]["damage_trace"].as_array().unwrap().is_empty());
@@ -1193,15 +1193,15 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
     assert!(
         sim.substrate
             .entities
-            .get(infantry)
-            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+            .get_with_status(infantry)
+            .is_none_or(|(e, status)| !e.is_alive() || status.is_dying()),
         "infantry on detached bridge middle must be destroyed"
     );
     assert!(
         sim.substrate
             .entities
-            .get(tank)
-            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+            .get_with_status(tank)
+            .is_none_or(|(e, status)| !e.is_alive() || status.is_dying()),
         "tank on detached bridge middle must be destroyed"
     );
 
@@ -1308,8 +1308,8 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
     assert!(
         sim.substrate
             .entities
-            .get(sub_in_gap)
-            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+            .get_with_status(sub_in_gap)
+            .is_none_or(|(e, status)| !e.is_alive() || status.is_dying()),
         "naval unit inside the gap when bridge is repaired must be destroyed"
     );
 

@@ -172,9 +172,9 @@ fn one_cell_undeploy_navcom_stays_at_the_separate_conversion_boundary() {
     // +14 bit1 is Techno RTTI. Cell marking must not bypass Building+80.
     sim.substrate
         .entities
-        .get_mut(OTHER)
+        .status_mut_for_test(OTHER)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_cell_marked_for_test(false);
     assert_eq!(
         infantry_per_cell_building_admission(

@@ -324,14 +324,17 @@ fn render_original_body_pixels(
         y: int(&actor["xyz"][1]),
         z: int(&actor["xyz"][2]),
     });
-    gi.lifecycle
-        .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
-    gi.lifecycle
-        .set_object_alive_for_test(actor["alive"].as_bool().unwrap());
     gi.mission_leaf
         .set_infantry_doing_verified(int(&actor["doing"]))
         .unwrap();
     sim.entities_mut_for_test().insert(gi);
+    let status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(actor["alive"].as_bool().unwrap());
     sim.submit_object_display_for_test(1, DisplayLayer::GROUND);
     let order = NativeDisplayOrder::from_world(&sim, None);
     let resources = SimResources::new(rules);

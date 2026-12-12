@@ -841,7 +841,12 @@ impl Fixture {
     }
 
     fn assert_state(&self, native: &Value, boundary: &str) {
-        let entity = self.sim.substrate.entities.get(self.building).unwrap();
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.building)
+            .unwrap();
         assert_eq!(
             entity.health.current(),
             int(&native["health"]),
@@ -853,17 +858,17 @@ impl Fixture {
             "{boundary}: sampled health"
         );
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             native["alive"] == 1,
             "{boundary}: alive"
         );
         assert_eq!(
-            entity.lifecycle.in_limbo(),
+            status.in_limbo(),
             native["limbo"] == 1,
             "{boundary}: limbo"
         );
         assert_eq!(
-            entity.lifecycle.cell_marked(),
+            status.cell_marked(),
             native["marked"] == 1,
             "{boundary}: cell mark"
         );
@@ -1274,7 +1279,7 @@ impl Fixture {
     }
 
     fn assert_stock_put_boundary(&self, id: u64, native: &Value, boundary: &str) {
-        let actor = self.sim.substrate.entities.get(id).unwrap();
+        let (actor, status) = self.sim.substrate.entities.get_with_status(id).unwrap();
         let expected = &native["building"];
         let location = ground_pose::position_world_coord(&actor.position);
         let timer = actor.mission.dispatch_timer();
@@ -1283,9 +1288,9 @@ impl Fixture {
                 "id": actor.native_unique_id(),
                 "health": actor.health.current(),
                 "sampled_health": actor.building_power_health_sample().unwrap(),
-                "alive": u8::from(actor.lifecycle.object_alive()),
-                "limbo": u8::from(actor.lifecycle.in_limbo()),
-                "marked": u8::from(actor.lifecycle.cell_marked()),
+                "alive": u8::from(status.is_object_alive()),
+                "limbo": u8::from(status.in_limbo()),
+                "marked": u8::from(status.cell_marked()),
                 "logic": u8::from(self.sim.logic_order().contains(&id)),
                 "placed": u8::from(actor.building_art.actually_placed()),
                 "location": [location.x, location.y, location.z],

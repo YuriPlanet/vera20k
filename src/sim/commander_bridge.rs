@@ -545,11 +545,11 @@ impl KillWitnesses {
         if !self.batching {
             return;
         }
-        let Some(victim) = entities.get(victim) else {
+        let Some((victim, status)) = entities.get_with_status(victim) else {
             return;
         };
         let owner = victim.owner();
-        if victim.in_limbo()
+        if status.in_limbo()
             || !houses
                 .get(&owner)
                 .is_some_and(|house| !house.is_defeated() && house.plays_commander())
@@ -602,8 +602,8 @@ pub(crate) fn kill_seen_by_commanders(
     if commanders.is_empty() {
         return None;
     }
-    let victim = entities.get(victim_id)?;
-    if victim.in_limbo()
+    let (victim, status) = entities.get_with_status(victim_id)?;
+    if status.in_limbo()
         || victim.tracking_facts().dont_score()
         || (victim.category() == EntityCategory::Structure && victim.building_loss_index() == -1)
     {
@@ -713,9 +713,9 @@ pub(crate) fn credit_witnessed_kills(
                     .is_some_and(|house| house.spy_sat_active());
             if !unit_sees
                 && (!satellite
-                    || entities.values().any(|entity| {
+                    || entities.values_with_status().any(|(entity, status)| {
                         entity.is_alive()
-                            && !entity.in_limbo()
+                            && !status.in_limbo()
                             && entity.owner() != owner
                             && entity.category() == EntityCategory::Structure
                             && crate::sim::world::hostile_gap_for_viewer(
@@ -743,9 +743,9 @@ pub(crate) fn credit_witnessed_kills(
                     commander.army.mode == Mode::Advance && {
                         let (mut sx, mut sy, mut n) = (0i64, 0i64, 0i64);
                         for &id in &commander.army.wave {
-                            if let Some(unit) = entities.get(id)
+                            if let Some((unit, status)) = entities.get_with_status(id)
                                 && unit.is_alive()
-                                && !unit.in_limbo()
+                                && !status.in_limbo()
                                 && unit.owner() == owner
                             {
                                 sx += i64::from(unit.position.rx());
@@ -813,8 +813,8 @@ impl SightIndex {
         let position = |owner: InternedId| owners.binary_search(&owner).ok();
         let sources = entities.par_filter_map_of_owners(
             |owner| position(owner).is_some(),
-            |_, entity| {
-                if !entity.is_alive() || entity.in_limbo() {
+            |id, entity| {
+                if !entity.is_alive() || entities.in_limbo(id) {
                     return None;
                 }
                 let sight = interner
@@ -922,8 +922,8 @@ fn witnesses_with_sight(
     };
     let seeing = entities.par_filter_map_of_owners(
         |owner| witness(owner).is_some(),
-        |_, entity| {
-            if !entity.is_alive() || entity.in_limbo() {
+        |id, entity| {
+            if !entity.is_alive() || entities.in_limbo(id) {
                 return None;
             }
             let sight = interner
@@ -1177,14 +1177,14 @@ mod tests {
             .set_for_test(0);
         sim.substrate
             .entities
-            .get_mut(limbo)
+            .status_mut_for_test(limbo)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
 
         let sees_alone = |sim: &Simulation, owner: InternedId, cell: (u16, u16)| {
-            sim.substrate.entities.values().any(|entity| {
-                if !entity.is_alive() || entity.in_limbo() || entity.owner() != owner {
+            sim.substrate.entities.values_with_status().any(|(entity, status)| {
+                if !entity.is_alive() || status.in_limbo() || entity.owner() != owner {
                     return false;
                 }
                 let sight = sim

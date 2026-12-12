@@ -136,12 +136,12 @@ fn scene() -> Option<(SimRuntime, u64)> {
         sim.map.overlay_grid.as_ref(),
         &rules
     ));
-    let yard = sim
+    let (yard, yard_status) = sim
         .entities()
-        .values()
-        .find(|entity| sim.interner().resolve(entity.type_ref()) == "GACNST")
+        .values_with_status()
+        .find(|(entity, _)| sim.interner().resolve(entity.type_ref()) == "GACNST")
         .unwrap();
-    assert!(yard.lifecycle.cell_marked() && !yard.in_limbo() && !yard.building_up());
+    assert!(yard_status.cell_marked() && !yard_status.in_limbo() && !yard.building_up());
     assert_eq!(yard.archive_target(), None);
     let yard = yard.stable_id();
     Some((
@@ -160,14 +160,14 @@ fn scene() -> Option<(SimRuntime, u64)> {
 // capability the refused conversion deletes the limbo Unit instead (see
 // `failed_undeploy_defeat_tests`).
 fn assert_retained(sim: &Simulation, owner: InternedId, id: u64) {
-    let unit = sim
+    let (unit, status) = sim
         .entities()
-        .get(id)
+        .get_with_status(id)
         .expect("failed placement keeps its constructed AMCV");
     assert_eq!(sim.interner().resolve(unit.type_ref()), "AMCV");
     assert_eq!(unit.owner(), owner);
-    assert!(unit.is_object_alive() && unit.in_limbo());
-    assert!(!unit.lifecycle.cell_marked() && !unit.death.is_dying());
+    assert!(status.is_object_alive() && status.in_limbo());
+    assert!(!status.cell_marked() && !status.is_dying());
     assert_eq!(
         (unit.position.rx(), unit.position.ry(), unit.position.z()),
         (0, 0, 0)

@@ -371,6 +371,7 @@ pub(crate) fn rally_target(
 /// the last queued waypoint or the NavCom.
 pub(crate) fn action_line_endpoints(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     sim: &Simulation,
     rules: Option<&RuleSet>,
     cells: Option<&NativeCellQuery<'_>>,
@@ -417,7 +418,7 @@ pub(crate) fn action_line_endpoints(
     {
         end.z = query_surface_z(cells, end, true).ok()?;
     }
-    let start = object_location(entity, terrain);
+    let start = object_location(entity, on_bridge, terrain);
     Some(SelectedActionLine {
         start: project(start.x, start.y, start.z),
         end: project(end.x, end.y, end.z),

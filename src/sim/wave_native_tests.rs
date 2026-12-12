@@ -381,8 +381,10 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
             .spawn_object("MTNK", "Russians", 50, 48, 0, rules)
             .unwrap();
         for (id, key) in [(source, "source"), (target, "target")] {
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             let location = crate::sim::movement::ground_pose::object_location(
-                sim.substrate.entities.get(id).unwrap(),
+                entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(

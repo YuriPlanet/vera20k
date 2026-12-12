@@ -324,9 +324,9 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
     assert_eq!(sim.lifecycle_test_events_for_test().iter().filter(|event| {
         matches!(event, LifecycleTestEvent::RecordKillBookkeeping { stable_id } if *stable_id == aircraft)
     }).count(), 1);
-    let plane = sim.entities().get(aircraft).unwrap();
+    let (plane, plane_status) = sim.entities().get_with_status(aircraft).unwrap();
     assert_eq!(plane.health.current(), 0);
-    assert!(plane.lifecycle.object_alive() && plane.crash.is_crashing());
+    assert!(plane_status.is_object_alive() && plane.crash.is_crashing());
     assert_eq!(
         draws.len(),
         3,
@@ -457,8 +457,8 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
             accepted,
             "event{kind}: a callback removal still accepts Crash"
         );
-        let entity = sim.entities().get(victim).unwrap();
-        assert!(!entity.is_object_alive(), "event{kind}: real C4/UnInit");
+        let (entity, status) = sim.entities().get_with_status(victim).unwrap();
+        assert!(!status.is_object_alive(), "event{kind}: real C4/UnInit");
         assert_eq!(entity.health.current(), 0);
         assert!(
             !entity.crash.is_crashing(),

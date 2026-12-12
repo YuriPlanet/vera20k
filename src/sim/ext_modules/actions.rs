@@ -1021,8 +1021,11 @@ impl Run<'_, '_, '_, '_> {
         let sim = &*self.sim;
         let placed = move |id: u64| {
             sim.entities()
-                .get(id)
-                .filter(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
+                .get_with_status(id)
+                .filter(|(_, entity_status)| {
+                    entity_status.is_object_alive() && !entity_status.in_limbo()
+                })
+                .map(|(entity, _)| entity)
         };
         let (Some(transport), Some(rider)) = (placed(carrier), placed(passenger)) else {
             return status(Status::Refused);
@@ -1144,10 +1147,10 @@ impl Run<'_, '_, '_, '_> {
             arg => return invalid(format!("unknown Blocked {arg}")),
         };
         let rules = self.ctx.rules;
-        let infantry = match self.sim.entities().get(id) {
-            Some(entity)
-                if entity.lifecycle.object_alive()
-                    && !entity.lifecycle.in_limbo()
+        let infantry = match self.sim.entities().get_with_status(id) {
+            Some((entity, entity_status))
+                if entity_status.is_object_alive()
+                    && !entity_status.in_limbo()
                     && entity.passenger_role().transporter().is_none() =>
             {
                 match entity.category() {
@@ -1213,12 +1216,17 @@ impl Run<'_, '_, '_, '_> {
     /// `C4Warhead=` (stock action 32, `0x006E2050`), crediting the source.
     fn kill(&mut self, id: u64) -> Act<i64> {
         let rules = self.ctx.rules;
-        let Some(health) = self.sim.entities().get(id).and_then(|entity| {
-            (entity.health.current() > 0
-                && entity.lifecycle.object_alive()
-                && !entity.lifecycle.in_limbo())
-            .then_some(entity.health.current())
-        }) else {
+        let Some(health) =
+            self.sim
+                .entities()
+                .get_with_status(id)
+                .and_then(|(entity, entity_status)| {
+                    (entity.health.current() > 0
+                        && entity_status.is_object_alive()
+                        && !entity_status.in_limbo())
+                    .then_some(entity.health.current())
+                })
+        else {
             return status(Status::Refused);
         };
         let Some(c4) = rules.warhead(&rules.bridge_warheads.c4_name) else {
@@ -1243,11 +1251,15 @@ impl Run<'_, '_, '_, '_> {
         if damage < 0 {
             return invalid(format!("negative damage {damage}"));
         }
-        let alive = self.sim.entities().get(id).is_some_and(|entity| {
-            entity.health.current() > 0
-                && entity.lifecycle.object_alive()
-                && !entity.lifecycle.in_limbo()
-        });
+        let alive =
+            self.sim
+                .entities()
+                .get_with_status(id)
+                .is_some_and(|(entity, entity_status)| {
+                    entity.health.current() > 0
+                        && entity_status.is_object_alive()
+                        && !entity_status.in_limbo()
+                });
         if !alive {
             return status(Status::Refused);
         }
@@ -1289,9 +1301,12 @@ impl Run<'_, '_, '_, '_> {
     /// object.
     fn set_owner(&mut self, id: u64) -> Act<i64> {
         let new_owner = self.house(self.params.house)?;
-        let placed =
-            self.sim.entities().get(id).is_some_and(|entity| {
-                entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
+        let placed = self
+            .sim
+            .entities()
+            .status(id)
+            .is_some_and(|entity_status| {
+                entity_status.is_object_alive() && !entity_status.in_limbo()
             });
         if !placed {
             return status(Status::Refused);
@@ -1534,11 +1549,15 @@ impl Run<'_, '_, '_, '_> {
     /// the owners the executor calls for each tagged object.
     fn stock_object(&mut self, kind: i32, id: u64) -> Act<i64> {
         let rules = self.ctx.rules;
-        let building = self.sim.entities().get(id).is_some_and(|entity| {
-            entity.category() == EntityCategory::Structure
-                && entity.lifecycle.object_alive()
-                && !entity.lifecycle.in_limbo()
-        });
+        let building =
+            self.sim
+                .entities()
+                .get_with_status(id)
+                .is_some_and(|(entity, entity_status)| {
+                    entity.category() == EntityCategory::Structure
+                        && entity_status.is_object_alive()
+                        && !entity_status.in_limbo()
+                });
         let done = match kind {
             14 => return self.set_owner(id),
             32 => return self.kill(id),

@@ -30,8 +30,12 @@ fn retail_shipyard_target_offset_reaches_effect_coordinate() {
         let id = sim
             .spawn_object(name, "Russians", 10, 20, 0, &rules)
             .unwrap();
-        let target = sim.substrate.entities.get(id).unwrap();
-        let centre = crate::sim::movement::ground_pose::object_get_coords(target, None);
+        let (target, target_status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let centre = crate::sim::movement::ground_pose::object_get_coords(
+            target,
+            target_status.on_bridge(),
+            None,
+        );
         assert_eq!(
             super::fire_coord::effect_target_coordinate(
                 &sim.substrate.entities,
@@ -551,12 +555,13 @@ impl Duel {
     }
 
     fn location(&self, id: u64) -> ProjectileCoord {
-        let entity = self.sim.substrate.entities.get(id).unwrap();
+        let (entity, status) = self.sim.substrate.entities.get_with_status(id).unwrap();
         ProjectileCoord::new(
             i32::from(entity.position.rx()) * 256 + entity.position.sub_x().to_num::<i32>(),
             i32::from(entity.position.ry()) * 256 + entity.position.sub_y().to_num::<i32>(),
             crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
+                status.on_bridge(),
                 self.sim.map.resolved_terrain.as_ref(),
             ),
         )

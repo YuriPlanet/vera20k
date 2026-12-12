@@ -398,12 +398,7 @@ fn retail_ai_engineer_hunt_acquires_enters_repairs_and_is_consumed() {
             .current()
             == full
         {
-            assert!(
-                sim.substrate
-                    .entities
-                    .get(engineer)
-                    .is_none_or(|e| !e.lifecycle.object_alive())
-            );
+            assert!(!sim.substrate.entities.is_object_alive(engineer));
             return;
         }
     }

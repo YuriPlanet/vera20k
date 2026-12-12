@@ -107,6 +107,16 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
             assert_eq!(before["burst"], 0);
             assert_eq!(before["scan"], 0);
             assert_eq!(before["nav_queue_count"], 0);
+            let status = sim
+                .entities_mut_for_test()
+                .status_mut_for_test(id)
+                .unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(integer(&before["alive"]) != 0);
+            status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(integer(&before["limbo"]) != 0);
             let (actor, stage) = sim
                 .entities_mut_for_test()
                 .get_mut_with_stage_for_test(id)
@@ -121,12 +131,6 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
                 .position
                 .set_exact_z_leptons_for_test(Some(integer(&xyz[2])));
             actor.health.set_for_test(integer(&before["health"]));
-            actor
-                .lifecycle
-                .set_object_alive_for_test(integer(&before["alive"]) != 0);
-            actor
-                .lifecycle
-                .set_in_limbo_for_test(integer(&before["limbo"]) != 0);
             actor
                 .mission
                 .set_handler_state_for_test(integer(&before["status"]) as u32);

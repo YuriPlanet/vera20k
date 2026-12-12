@@ -76,6 +76,7 @@ pub(super) trait ObjectHealthHost {
     }
     fn object(&self) -> Option<&GameEntity>;
     fn object_mut(&mut self) -> Option<&mut GameEntity>;
+    fn is_object_alive(&self) -> bool;
     fn current_strength(&self) -> Option<i32>;
     fn write_damage(&mut self, _damage: i32) {}
     /// Ares ObjectClass_ReceiveDamage_Culling (10053A10): whether a positive
@@ -194,10 +195,7 @@ pub(super) fn commit(
                 with_source: false,
             });
         }
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         host.invoke(HealthCallback::Tag {
@@ -205,10 +203,7 @@ pub(super) fn commit(
             with_source: false,
         });
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return DamageState::AlreadyDead;
     }
     if result == DamageState::Red {
@@ -218,10 +213,7 @@ pub(super) fn commit(
                 with_source: false,
             });
         }
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         host.invoke(HealthCallback::Tag {
@@ -229,10 +221,7 @@ pub(super) fn commit(
             with_source: false,
         });
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return DamageState::AlreadyDead;
     }
     //5F56AD..573F reads live HP/Type once before the first-damage group.
@@ -249,20 +238,14 @@ pub(super) fn commit(
                 with_source: false,
             });
         }
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         host.invoke(HealthCallback::Tag {
             kind: 41,
             with_source: false,
         });
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         if source_present {
@@ -272,10 +255,7 @@ pub(super) fn commit(
             });
         }
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return DamageState::AlreadyDead;
     }
     //5F5752 retains the pre-Tag HP snapshot, then575A re-reads live HP.
@@ -297,15 +277,11 @@ pub(super) fn commit(
         //callback changed HP or Alive. Later Alive gates return local result.
         host.invoke(HealthCallback::Destroy);
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return result;
     }
     fn alive(host: &impl ObjectHealthHost) -> bool {
-        host.object()
-            .is_some_and(|target| target.lifecycle.object_alive())
+        host.is_object_alive()
     }
     // Ares 3.0 ObjectClass_ReceiveDamage_Trigger (100505A0, hook 0x5F57B5)
     // raises 6 and 44 also without an attacker, then 84 and 83 (attacked or
@@ -353,7 +329,7 @@ impl crate::sim::world::Simulation {
         rules: &crate::rules::ruleset::RuleSet,
     ) -> vera20k_wasm_ext_abi::Status {
         use vera20k_wasm_ext_abi::Status;
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Status::Gone;
         };
         let Some(strength) = crate::sim::world::entity_object_type(&self.interner, entity, rules)
@@ -361,10 +337,10 @@ impl crate::sim::world::Simulation {
         else {
             return Status::Refused;
         };
-        if !entity.lifecycle.object_alive() {
+        if !status.is_object_alive() {
             return Status::Gone;
         }
-        if value <= 0 || entity.death.is_dying() || entity.health.current() <= 0 {
+        if value <= 0 || status.is_dying() || entity.health.current() <= 0 {
             return Status::Refused;
         }
         let health = i32::try_from(value)

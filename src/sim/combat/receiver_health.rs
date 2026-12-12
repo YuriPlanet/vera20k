@@ -79,6 +79,13 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
         self.world.substrate.entities.get_mut(self.event.target_id)
     }
 
+    fn is_object_alive(&self) -> bool {
+        self.world
+            .substrate
+            .entities
+            .is_object_alive(self.event.target_id)
+    }
+
     fn current_strength(&self) -> Option<i32> {
         let target = self.world.substrate.entities.get(self.event.target_id)?;
         Some(

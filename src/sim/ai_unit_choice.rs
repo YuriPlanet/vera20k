@@ -652,10 +652,10 @@ fn smart_macro_defers_harvester(
         }
         if money < harvester_cost.saturating_mul(2) {
             let combat_vehicles = entities
-                .values()
-                .filter(|entity| {
+                .values_with_status()
+                .filter(|(entity, status)| {
                     entity.is_alive()
-                        && !entity.in_limbo()
+                        && !status.in_limbo()
                         && entity.owner() == owner
                         && entity.category() == EntityCategory::Unit
                         && interner
@@ -887,14 +887,14 @@ fn candidates(
     let objects = entities
         .owned_ids(owner, class)
         .iter()
-        .filter_map(|&id| entities.get(id))
-        .filter_map(|entity| {
+        .filter_map(|&id| entities.get_with_status(id))
+        .filter_map(|(entity, status)| {
             let index = type_index(entity.type_ref())?;
             let considered = considered_by_index
                 .get(index)
                 .and_then(Option::as_deref)
                 .unwrap_or(&[]);
-            Some((index, considered, entity))
+            Some((index, considered, (entity, status)))
         });
     let money = crate::sim::credit_income::available_money(houses, owner);
     let class_type = |index: usize| rules.type_array_at(category, index as i32);
@@ -902,7 +902,7 @@ fn candidates(
         type_count,
         teams,
         objects,
-        |entity| is_recruitable(team_script_vm, rules, entity, owner),
+        |(entity, status)| is_recruitable(team_script_vm, rules, entity, status, owner),
         money,
         |index| {
             class_type(index).map_or(CanBuild::No, |obj| {
@@ -997,11 +997,12 @@ fn is_recruitable(
     teams: &dyn TeamRoster,
     rules: &RuleSet,
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     owner: InternedId,
 ) -> bool {
     entity.owner() == owner
-        && entity.is_active()
-        && !entity.lifecycle.in_limbo()
+        && status.is_active()
+        && !status.in_limbo()
         && teams.team_of(entity.stable_id()).is_none()
         && crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective())
         && entity.seldom.base_defense_response.recruitable_a()

@@ -241,12 +241,7 @@ pub(crate) fn foot_on_sold(
         if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, context.registry(), context.effects());
         }
-        if !sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.is_object_alive())
-        {
+        if !sim.substrate.entities.is_object_alive(id) {
             return true;
         }
     }
@@ -301,7 +296,7 @@ pub fn foot_can_be_sold(
     rules: &RuleSet,
     id: u64,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     if !matches!(
@@ -327,7 +322,8 @@ pub fn foot_can_be_sold(
     ) else {
         return false;
     };
-    let at = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let at =
+        crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
     crate::util::native_x87::distance_3d_leptons([at.x, at.y, at.z], [dock.x, dock.y, dock.z])
         < 0x80
 }
@@ -613,11 +609,7 @@ pub fn sell_back(
             if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
                 sim.bomb_detonate(id, rules, registry, frame_effects);
             }
-            destroyed = !sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.is_object_alive());
+            destroyed = !sim.substrate.entities.is_object_alive(id);
         }
         if gates.firestorm_wall && !destroyed {
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
@@ -901,19 +893,24 @@ pub fn sell_stage_zero(
         }
         // `0x0044A9F9..0x0044AA38`: at the building's Location, its
         // north-west cell centre (not the foundation centre).
-        let sound = sim.substrate.entities.get(id).and_then(|entity| {
-            let sound = sim
-                .object_type(entity.type_ref(), rules)?
-                .deploy_sound
-                .clone()?;
-            Some((
-                sound,
-                crate::sim::movement::ground_pose::object_location(
-                    entity,
-                    sim.map.resolved_terrain.as_ref(),
-                ),
-            ))
-        });
+        let sound = sim
+            .substrate
+            .entities
+            .get_with_status(id)
+            .and_then(|(entity, status)| {
+                let sound = sim
+                    .object_type(entity.type_ref(), rules)?
+                    .deploy_sound
+                    .clone()?;
+                Some((
+                    sound,
+                    crate::sim::movement::ground_pose::object_location(
+                        entity,
+                        status.on_bridge(),
+                        sim.map.resolved_terrain.as_ref(),
+                    ),
+                ))
+            });
         if let Some((sound, location)) = sound {
             let deploy_sound_id = sim.interner.intern(&sound);
             sim.sound_events.emit(SimSoundEvent::EntityDeployed {
@@ -1324,12 +1321,7 @@ pub(crate) fn sell_complete(
         if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, registry, context.effects());
         }
-        if !sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.is_object_alive())
-        {
+        if !sim.substrate.entities.is_object_alive(id) {
             return false;
         }
     }

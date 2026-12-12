@@ -402,8 +402,9 @@ fn building_anim_world_coord(
     id: u64,
     config: &BuildingAnimConfig,
 ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
-    let entity = entities.get(id)?;
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let (entity, status) = entities.get_with_status(id)?;
+    let location =
+        crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
     let (base, _) =
         crate::sim::movement::ground_pose::building_render_order_parts(location, false, false);
     let (dx, dy) = session
@@ -1979,7 +1980,7 @@ fn allocate_building_anim_slot(
     // sets the key.
     // 0x00451B17..0x00451B25: a building being erased (`vt+0x1D4`,
     // Techno `+0x270`) freezes the new anim.
-    if substrate.entities.get(id)?.is_warped_out() {
+    if substrate.entities.status(id)?.is_warped_out() {
         substrate.anims.get_mut(new_id)?.temporal_pause();
     }
     Some(new_id)
@@ -2307,10 +2308,10 @@ fn building_anim_slot_expired(
     }) else {
         return;
     };
-    let Some(entity) = substrate.entities.get(owner) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(owner) else {
         return;
     };
-    if !entity.is_object_alive()
+    if !status.is_object_alive()
         || entity.building_art.anim_slots[usize::from(slot)] != Some(expired)
     {
         return;
@@ -3285,9 +3286,9 @@ mod slot_tests {
         let timer = sim.anim(replaced).unwrap().runtime().frame_timer;
         // This synthetic owner has never been marked; enter through the real
         // coordinate commit and verify its already retained slot moves in place.
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(true);
-        entity.lifecycle.set_cell_marked_for_test(false);
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
         let outcome = sim.try_reveal_entity_with_context(
             id,
             RevealRequest {
@@ -3487,9 +3488,9 @@ mod slot_tests {
         let before_logic = sim.logic_order().to_vec();
         sim.uninit_with_rules(id, &rules);
 
-        let building = sim.entities().get(id).expect("deferred Building");
-        assert!(!building.lifecycle.object_alive());
-        assert!(building.lifecycle.in_limbo());
+        let (building, status) = sim.entities().get_with_status(id).expect("deferred Building");
+        assert!(!status.is_object_alive());
+        assert!(status.in_limbo());
         assert_eq!(building.building_art.anim_slots[3], Some(anim_id));
         let anim = sim.anim(anim_id).expect("slot survives Building UnInit");
         assert_eq!(anim.owner_entity(), None);

@@ -445,8 +445,7 @@ fn a_kamikaze_missile_is_removed_after_its_shot() {
     assert!(sim.kamikaze.contains(1));
     let result = dispatch(&mut sim, &rules);
     assert_eq!(result.len(), 1, "it fires");
-    let missile = sim.substrate.entities.get(1).unwrap();
-    assert!(!missile.lifecycle.object_alive(), "UnInit");
+    assert!(!sim.substrate.entities.is_object_alive(1), "UnInit");
     assert!(sim.substrate.pending_delete.contains_object(&1));
 }
 

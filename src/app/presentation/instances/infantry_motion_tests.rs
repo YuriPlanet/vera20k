@@ -534,8 +534,8 @@ fn a_terror_drone_in_its_host_leaves_no_shape_and_starts_fresh_on_release() {
             && rt
                 .simulation
                 .entities()
-                .get(id)
-                .is_some_and(|d| !d.in_limbo())
+                .status(id)
+                .is_some_and(|status| !status.in_limbo())
         {
             motion.begin_draw(rt.simulation.session().binary_frame(), Some(0.5), 1.0);
             let fresh = draw_parts(&rt, id, "DRON", Some(&motion)).unwrap().0;

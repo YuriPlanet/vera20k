@@ -130,7 +130,7 @@ fn assert_boarded(sim: &Simulation, ifv: u64, passenger: u64) {
     assert_eq!(cargo.total_size, 1);
     let pax = entity(sim, passenger);
     assert_eq!(pax.passenger_role().inside_transport(), Some((ifv, false)));
-    assert!(pax.lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(passenger));
     assert!(!sim.live_object_order_snapshot().contains(&passenger));
 }
 
@@ -175,7 +175,7 @@ fn unload_at_clear_exit(sim: &mut Simulation, rules: &RuleSet, ifv: u64, passeng
     assert_eq!(cargo.total_size, 0);
     let pax = entity(sim, passenger);
     assert!(pax.passenger_role().is_none());
-    assert!(!pax.lifecycle.in_limbo());
+    assert!(!sim.substrate.entities.in_limbo(passenger));
     assert_eq!((pax.position.rx(), pax.position.ry()), exit);
     assert_eq!(
         sim.live_object_order_snapshot()
@@ -333,7 +333,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
         entity(&sim, ifv).passenger_role().inside_transport_id(),
         None
     );
-    assert!(!entity(&sim, ifv).lifecycle.in_limbo());
+    assert!(!sim.substrate.entities.in_limbo(ifv));
     assert_eq!(
         serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap(),
         initial_cargo

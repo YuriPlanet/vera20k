@@ -185,9 +185,10 @@ pub(crate) fn fired(
     // (`0x006FD600`), so a Limbo Unit's slot stays taken by an unowned bolt
     // and its later bolts never follow; here the slot stays free. Trigger: a
     // Limbo Unit firing an IsElectricBolt weapon; no retail case is known.
+    let source_status = substrate.entities.status(source_id).unwrap_or_default();
     let owner = (source.category() == crate::map::entities::EntityCategory::Unit
-        && source.is_object_alive()
-        && !source.in_limbo())
+        && source_status.is_object_alive()
+        && !source_status.in_limbo())
     .then_some(ElectricBoltOwner {
         unit: source_id,
         weapon_index: index,
@@ -243,12 +244,13 @@ pub(crate) fn create(
     from: ProjectileCoord,
     owner: Option<ElectricBoltOwner>,
 ) {
-    let Some(source) = substrate.entities.get(source_id) else {
+    let Some((source, source_status)) = substrate.entities.get_with_status(source_id) else {
         return;
     };
     let z_adjust = super::fire_coord::effect_z_adjust(
         terrain,
         source,
+        source_status.on_bridge(),
         from,
         super::fire_coord::EffectDepthProjection::ClampedBuilding,
     );

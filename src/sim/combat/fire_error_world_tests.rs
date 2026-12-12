@@ -42,8 +42,12 @@ fn spawn(
     let mut entity = GameEntity::test_default(id, type_name, owner, at.0, at.1);
     entity.set_category_for_test(category);
     entity.health.set_for_test(300);
-    entity.lifecycle.set_in_limbo_for_test(false);
     store.insert(entity);
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 }
 
 /// A flat 16x16 map whose row `y = 10` from `x = 10` to `x = 12` is a bridge
@@ -259,8 +263,13 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
         EntityCategory::Infantry,
     );
     rider.health.set_for_test(100);
-    rider.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(rider);
+    sim.substrate
+        .entities
+        .status_mut_for_test(2)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     sim.interner = test_interner();
     let error = |sim: &crate::sim::world::Simulation| {
         crate::sim::combat::fire_error_world::FireSubject {

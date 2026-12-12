@@ -591,16 +591,19 @@ fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames()
         }
     }
     let actor_state = |id| {
-        sim.substrate.entities.get(id).map(|actor| {
-            (
-                actor.health.current(),
-                actor.lifecycle.object_alive(),
-                format!(
-                    "{:?}",
-                    sim.substrate.entities.attack_target(id).unwrap()
-                ),
-            )
-        })
+        sim.substrate
+            .entities
+            .get_with_status(id)
+            .map(|(actor, status)| {
+                (
+                    actor.health.current(),
+                    status.is_object_alive(),
+                    format!(
+                        "{:?}",
+                        sim.substrate.entities.attack_target(id).unwrap()
+                    ),
+                )
+            })
     };
     let (id, _) = first_runner.unwrap_or_else(|| {
         panic!(
@@ -610,18 +613,8 @@ fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames()
             actor_state(infantry),
         )
     });
-    assert!(
-        sim.substrate
-            .entities
-            .get(oil)
-            .is_none_or(|e| !e.lifecycle.object_alive())
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(infantry)
-            .is_none_or(|e| !e.lifecycle.object_alive())
-    );
+    assert!(!sim.substrate.entities.is_object_alive(oil));
+    assert!(!sim.substrate.entities.is_object_alive(infantry));
     assert!(
         moved,
         "the ordinary LogicVector must move its retained FLAMEGUY"

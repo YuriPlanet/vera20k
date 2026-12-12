@@ -152,8 +152,8 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
     let mut ascended = false;
     for _ in 0..600 {
         ordinary_frame(&mut sim, &rules);
-        let source = sim.substrate.entities.get(kirov).unwrap();
-        assert!(source.lifecycle.object_alive() && source.health.current() > 0);
+        let (source, source_status) = sim.substrate.entities.get_with_status(kirov).unwrap();
+        assert!(source_status.is_object_alive() && source.health.current() > 0);
         if position_world_coord(&source.position).z >= hover {
             ascended = true;
             break;
@@ -211,18 +211,18 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
                     .projectile_type()
                     .is_some_and(|id| sim.interner.resolve(id) == "BlimpBombP")
         });
-        let direct = sim
+        let (direct, direct_status) = sim
             .substrate
             .entities
-            .get(target)
+            .get_with_status(target)
             .expect("first stock bomb is nonlethal");
-        let adjacent = sim
+        let (adjacent, adjacent_status) = sim
             .substrate
             .entities
-            .get(neighbor)
+            .get_with_status(neighbor)
             .expect("first stock bomb preserves its neighboring tank");
-        assert!(direct.lifecycle.object_alive() && direct.health.current() > 0);
-        assert!(adjacent.lifecycle.object_alive() && adjacent.health.current() > 0);
+        assert!(direct_status.is_object_alive() && direct.health.current() > 0);
+        assert!(adjacent_status.is_object_alive() && adjacent.health.current() > 0);
         if actual_shot {
             timeline.push_back(format!(
                 "frame={} kirov={:?} target={:?} neighbor={:?} shots={:?} bombs={:?}",
@@ -308,8 +308,9 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
                 },
             ));
             ordinary_frame(&mut sim, &rules);
-            let adjacent = sim.substrate.entities.get(neighbor).unwrap();
-            assert!(adjacent.lifecycle.object_alive() && adjacent.health.current() > 0);
+            let (adjacent, adjacent_status) =
+                sim.substrate.entities.get_with_status(neighbor).unwrap();
+            assert!(adjacent_status.is_object_alive() && adjacent.health.current() > 0);
             let rock = adjacent.rocking.as_ref().unwrap();
             assert!(
                 [rock.angle_sideways(), rock.angle_forwards()]
@@ -324,8 +325,9 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
                     later.iter().all(|shot| shot.attacker_id != kirov),
                     "ordinary Stop/Move must bound the selected first bomb"
                 );
-                let adjacent = sim.substrate.entities.get(neighbor).unwrap();
-                assert!(adjacent.lifecycle.object_alive());
+                let (adjacent, adjacent_status) =
+                    sim.substrate.entities.get_with_status(neighbor).unwrap();
+                assert!(adjacent_status.is_object_alive());
                 assert_eq!(adjacent.health.current(), retained_health);
             }
             let adjacent = sim.substrate.entities.get(neighbor).unwrap();
@@ -345,14 +347,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
                     .all(|(_, bullet)| bullet.source_id() != kirov),
                 "the observed physical bomb must retire through its ordinary impact"
             );
-            assert!(
-                sim.substrate
-                    .entities
-                    .get(kirov)
-                    .unwrap()
-                    .lifecycle
-                    .object_alive()
-            );
+            assert!(sim.substrate.entities.is_object_alive(kirov));
             return;
         }
     }
@@ -615,11 +610,11 @@ fn synchronous_source_death_retains_its_raw_location_for_the_original_area_argum
                 .position,
         );
         scene.apply("BlimpHE", 250, Some(scene.source), false);
-        let source = scene
+        let (source, source_status) = scene
             .sim
             .substrate
             .entities
-            .get(scene.source)
+            .get_with_status(scene.source)
             .expect("UnInit retains raw storage until frame-tail destruction");
         assert_eq!(position_world_coord(&source.position), source_before);
         if damage_self {
@@ -628,7 +623,7 @@ fn synchronous_source_death_retains_its_raw_location_for_the_original_area_argum
                 0,
                 "actual shared area receiver must kill the authored DamageSelf source"
             );
-            assert!(!source.lifecycle.object_alive());
+            assert!(!source_status.is_object_alive());
             assert!(
                 scene
                     .sim
@@ -636,10 +631,10 @@ fn synchronous_source_death_retains_its_raw_location_for_the_original_area_argum
                     .pending_delete
                     .contains_object(&scene.source)
             );
-            assert!(!source.lifecycle.cell_marked());
+            assert!(!source_status.cell_marked());
             assert!(!scene.sim.substrate.logic.as_slice().contains(&scene.source));
         } else {
-            assert!(source.health.current() > 0 && source.lifecycle.object_alive());
+            assert!(source.health.current() > 0 && source_status.is_object_alive());
         }
         assert!(scene.health(scene.center) > 0);
         assert!(has_rates(scene.words(scene.center)));
@@ -650,16 +645,7 @@ fn synchronous_source_death_retains_its_raw_location_for_the_original_area_argum
                 scene.sim.substrate.entities.get(scene.source).is_none(),
                 "normal deferred drain eventually frees the original source"
             );
-            assert!(
-                scene
-                    .sim
-                    .substrate
-                    .entities
-                    .get(scene.center)
-                    .unwrap()
-                    .lifecycle
-                    .object_alive()
-            );
+            assert!(scene.sim.substrate.entities.is_object_alive(scene.center));
         }
     }
     assert_eq!(

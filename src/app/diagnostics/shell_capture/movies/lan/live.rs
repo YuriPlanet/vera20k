@@ -253,7 +253,7 @@ impl AiActivity {
             .map(|entity| {
                 let saved_entity = serde_json::to_value(entity)?;
                 Ok(json!({"id":entity.stable_id(),"type":sim.interner().resolve(entity.type_ref()),
-                    "alive":entity.is_alive(),"limbo":entity.in_limbo(),"health":entity.health.current(),
+                    "alive":entity.is_alive(),"limbo":sim.entities().in_limbo(entity.stable_id()),"health":entity.health.current(),
                     "position":entity.position,"mission":entity.mission.current().raw(),
                     "queued_mission":entity.mission.queued().raw(),"handler_state":entity.mission.handler_state(),
                     "dispatch_timer":entity.mission.dispatch_timer(),
@@ -310,9 +310,9 @@ impl AiActivity {
         );
         ensure!(
             sim.entities()
-                .values_sorted()
-                .filter(|entity| entity.is_alive()
-                    && !entity.in_limbo()
+                .values_with_status()
+                .filter(|(entity, status)| entity.is_alive()
+                    && !status.in_limbo()
                     && matches!(
                         entity.category(),
                         crate::map::entities::EntityCategory::Infantry
@@ -335,9 +335,9 @@ impl AiActivity {
             self.first_frame = frame;
             self.initial_entities = sim
                 .entities()
-                .values_sorted()
-                .filter(|entity| entity.owner() == owner && entity.is_alive() && !entity.in_limbo())
-                .map(|entity| entity.stable_id())
+                .iter_sorted()
+                .filter(|&(id, entity)| entity.owner() == owner && entity.is_alive() && !sim.entities().in_limbo(id))
+                .map(|(id, _)| id)
                 .collect();
         }
         for factory in sim.production().factories().iter_insertion_ordered() {
@@ -358,11 +358,11 @@ impl AiActivity {
         }
         if initialized
             && self.activity.is_none()
-            && let Some(entity) = sim.entities().values_sorted().find(|entity| {
+            && let Some((_, entity)) = sim.entities().iter_sorted().find(|&(id, entity)| {
                 entity.owner() == owner
                     && entity.is_alive()
-                    && !entity.in_limbo()
-                    && !self.initial_entities.contains(&entity.stable_id())
+                    && !sim.entities().in_limbo(id)
+                    && !self.initial_entities.contains(&id)
             })
         {
             self.activity = Some(json!({"kind":"new_ai_entity","native_frame":frame,
@@ -1968,7 +1968,7 @@ impl LiveLanCapture {
             "process_id":std::process::id(),
             "participant_count":self.startup.as_ref().and_then(|startup|startup["sources"].as_array()).map_or(self.expected_players,Vec::len),
             "configured_participant_count":self.expected_players,"active_participant_count":live.map(|live|live.peers().len()+1),"cpu_count":usize::from(self.ai.is_some()),
-            "active_mobile_count":sim.entities().values_sorted().filter(|entity|entity.is_alive() && !entity.in_limbo() && matches!(entity.category(),crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).count(),
+            "active_mobile_count":sim.entities().values_with_status().filter(|(entity, status)|entity.is_alive() && !status.in_limbo() && matches!(entity.category(),crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).count(),
             "required_frames":self.required_frames(),"battle":self.battle.as_ref().map(|battle| battle.receipt(match_state, rules)).transpose()?,
             "failure":self.failure.as_ref().map(|failure| failure.receipt()),"mass_input":self.mass.as_ref().map(mass::MassInput::receipt),
             "ai_activity":self.ai.as_ref().map(AiActivity::receipt).transpose()?,

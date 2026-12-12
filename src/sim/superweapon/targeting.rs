@@ -122,11 +122,11 @@ pub(super) fn prepare(
     // both, plus Building IsPowerOnline4555D0 for inhibitors only.
     // Query XY is pure; coalescing the two scans draws no RNG and writes no
     // timer, detach, fog or cell state.
-    for entity in entities.values() {
-        if !entity.is_object_alive()
+    for (entity, status) in entities.values_with_status() {
+        if !status.is_object_alive()
             || entity.health.current() == 0
-            || entity.lifecycle.in_limbo()
-            || entity.deactivated.is_offline()
+            || status.in_limbo()
+            || status.is_offline()
         {
             continue;
         }
@@ -372,9 +372,9 @@ pub(super) fn check_with_data(
         .get(cell.0, cell.1)
         .into_iter()
         .flat_map(|occupancy| occupancy.iter_layer(layer))
-        .filter_map(|occupant| entities.get(occupant.entity_id))
-        .filter(|entity| entity.is_object_alive() && !entity.lifecycle.in_limbo())
-        .map(|entity| TargetContent {
+        .filter_map(|occupant| entities.get_with_status(occupant.entity_id))
+        .filter(|&(_, status)| status.is_object_alive() && !status.in_limbo())
+        .map(|(entity, _)| TargetContent {
             kind: match entity.category() {
                 EntityCategory::Infantry => TargetMask::INFANTRY,
                 EntityCategory::Structure => TargetMask::BUILDING,
@@ -466,7 +466,7 @@ pub(super) fn launch_site(
     let emp_pulse = (sw.kind == crate::rules::superweapon_type::SuperWeaponKind::EMPulse)
         .then(|| rules.super_weapon_metadata(&sw.id))
         .flatten();
-    let entity = entities.get(id)?;
+    let (entity, status) = entities.get_with_status(id)?;
     let provides = || {
         super::building_has_super_weapon(
             entities,
@@ -494,14 +494,15 @@ pub(super) fn launch_site(
     if !site {
         return None;
     }
-    let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let coord =
+        crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
     let range =
         emp_pulse.map(|metadata| emp_pulse_site_range(entities, interner, rules, metadata, entity));
     Some(LaunchSite {
         center: (coord.x / 256, coord.y / 256),
         eligible: entity.owner() == owner
-            && entity.is_object_alive()
-            && !entity.lifecycle.in_limbo()
+            && status.is_object_alive()
+            && !status.in_limbo()
             && building_operational_state(
                 entities,
                 interner,

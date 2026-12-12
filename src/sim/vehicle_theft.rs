@@ -332,12 +332,17 @@ impl Simulation {
         ) else {
             self.assign_destination_represented(actor_id, None, rules, effects)
                 .map_err(|e| format!("refused vehicle capture destination: {e}"))?;
-            let from = self.substrate.entities.get(target_id).map(|target| {
-                crate::sim::movement::ground_pose::object_get_coords(
-                    target,
-                    self.map.resolved_terrain.as_ref(),
-                )
-            });
+            let from = self
+                .substrate
+                .entities
+                .get_with_status(target_id)
+                .map(|(target, target_status)| {
+                    crate::sim::movement::ground_pose::object_get_coords(
+                        target,
+                        target_status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    )
+                });
             let changed = self.scatter(
                 actor_id,
                 from,
@@ -543,12 +548,7 @@ impl Simulation {
             Some(actor_id),
             context.reborrow(),
         );
-        if self
-            .substrate
-            .entities
-            .get(target_id)
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if self.substrate.entities.is_object_alive(target_id) {
             self.dispatch_object_tag_event(
                 target_id,
                 69,
@@ -559,11 +559,7 @@ impl Simulation {
         }
         // Wasm module `ThievedBy` (stock 3) on the taken vehicle, the captor
         // as `other`, before the caller consumes the captor.
-        if self
-            .substrate
-            .entities
-            .get(target_id)
-            .is_some_and(|target| target.lifecycle.object_alive())
+        if self.substrate.entities.is_object_alive(target_id)
             && let Some(event) = ModuleEvent::infiltration(3, target_id, actor_id)
         {
             self.raise_module_event(rules, context.effects(), event);
@@ -631,11 +627,11 @@ pub(crate) fn ares_vehicle_capture_mode(
     target_id: u64,
     rules: &RuleSet,
 ) -> Option<VehicleCaptureMode> {
-    let actor = entities.get(actor_id)?;
-    let target = entities.get(target_id)?;
+    let (actor, actor_status) = entities.get_with_status(actor_id)?;
+    let (target, target_status) = entities.get_with_status(target_id)?;
     if actor.category() != EntityCategory::Infantry
-        || !actor.lifecycle.object_alive()
-        || !target.lifecycle.object_alive()
+        || !actor_status.is_object_alive()
+        || !target_status.is_object_alive()
     {
         return None;
     }
@@ -656,7 +652,7 @@ pub(crate) fn ares_vehicle_capture_mode(
     }
     if target.mission.current().known() == Some(MissionType::Selling)
         || target.parasite.eater().is_some()
-        || target.is_warped_out()
+        || target_status.is_warped_out()
         || target_type.is_train
         || target_type.balloon_hover
     {
@@ -668,12 +664,16 @@ pub(crate) fn ares_vehicle_capture_mode(
     let low_flying = || match cells.as_ref() {
         Some(cells) => crate::sim::movement::air_movement::is_low_flying_in_query(
             target,
+            target_status,
             cells,
             Some((rules, interner)),
         ),
-        None => {
-            crate::sim::movement::air_movement::is_low_flying(target, None, Some((rules, interner)))
-        }
+        None => crate::sim::movement::air_movement::is_low_flying(
+            target,
+            target_status,
+            None,
+            Some((rules, interner)),
+        ),
     };
     //100451A8 skips vt+80 for a Unit, including a NonVehicle Unit.
     if target.category() != EntityCategory::Unit
@@ -921,9 +921,9 @@ mod tests {
         );
         sim.substrate
             .entities
-            .get_mut(host)
+            .status_mut_for_test(host)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(false);
         assert_eq!(
             ares_vehicle_capture_mode(

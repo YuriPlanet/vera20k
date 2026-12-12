@@ -142,8 +142,13 @@ fn parent_id(sim: &mut Simulation, category: EntityCategory, id: u64) -> u64 {
         crate::util::fixed_math::SimFixed::ZERO,
     );
     e.building.building_light.stamp(true);
-    e.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(e);
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(id + 1));
     id
 }

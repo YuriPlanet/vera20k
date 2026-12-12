@@ -771,10 +771,10 @@ fn validate_support_tower(
     slave: u64,
 ) -> bool {
     let entities = entity_store;
-    let Some(entity) = entities.get(slave) else {
+    let Some((entity, status)) = entities.get_with_status(slave) else {
         return false;
     };
-    if !entity.lifecycle.object_alive() {
+    if !status.is_object_alive() {
         return false;
     }
     let Some((object, prism)) = tower_type(entity_store, interner, rules, slave) else {
@@ -801,7 +801,7 @@ fn validate_support_tower(
         || slave == target
         || entity.building.pending_building_fire.remaining_ticks() >= 1
         || entity.drain.draining_me().is_some()
-        || entity.is_warped_out()
+        || status.is_warped_out()
         || busy
         || !ares_is_powered(entity_store, interner, houses, slave, rules)
         || !ares_is_operated(entity_store, interner, slave, rules)

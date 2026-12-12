@@ -47,7 +47,7 @@ fn next_object(
         .copied();
     let control = sim.control_projection();
     let eligible = |id| {
-        let Some(entity) = sim.entities().get(id) else {
+        let Some((entity, status)) = sim.entities().get_with_status(id) else {
             return false;
         };
         crate::app::input::entity_pick::is_local_player_selectable_object(
@@ -55,6 +55,7 @@ fn next_object(
             &control,
             rules,
             entity,
+            status,
         ) && crate::app::input::entity_pick::selection_dynamic_prefix(
             entity,
             sim.entities(),
@@ -182,8 +183,8 @@ fn combatant_selection(
     // Limbo, discovery or in-playfield state. These are not N/M candidates.
     let local_alive = |id: &u64| {
         sim.entities()
-            .get(*id)
-            .is_some_and(|entity| entity.lifecycle.object_alive() && player_owned(entity.owner()))
+            .get_with_status(*id)
+            .is_some_and(|(entity, status)| status.is_object_alive() && player_owned(entity.owner()))
     };
     // Final7325C0 calls the existing dynamic13C prefix (which refuses the
     // offline latch +1C8) and Object138 owner.
@@ -447,11 +448,13 @@ fn category_selection(
             .iter()
             .copied()
             .filter(|id| {
-                sim.entities().get(*id).is_some_and(|entity| {
-                    entity.lifecycle.object_alive()
-                        && entity.category() != EntityCategory::Structure
-                        && control.can_select(entity.owner())
-                })
+                sim.entities()
+                    .get_with_status(*id)
+                    .is_some_and(|(entity, status)| {
+                        status.is_object_alive()
+                            && entity.category() != EntityCategory::Structure
+                            && control.can_select(entity.owner())
+                    })
             })
             .collect()
     } else {
@@ -810,7 +813,7 @@ mod tests {
             } else {
                 sim.detach_all_pointer_expired(20, &rules, &mut FrameEffects::empty());
             }
-            assert!(sim.entities().get(20).unwrap().is_object_alive());
+            assert!(sim.entities().is_object_alive(20));
             let frame = sim
                 .advance_app_frame(
                     &[],
@@ -874,7 +877,7 @@ mod tests {
                 input.type_select().selection_scope_view(),
                 ("veterancy", true, None)
             );
-            assert!(sim.entities().get(20).unwrap().is_object_alive());
+            assert!(sim.entities().is_object_alive(20));
             let next = sim
                 .advance_app_frame(
                     &[],

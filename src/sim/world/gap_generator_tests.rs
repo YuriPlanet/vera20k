@@ -74,9 +74,6 @@ fn insert(
         3,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
-    entity.set_in_playfield(true);
     if name == "SIGHT" {
         let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
         loco.set_layer_for_test(MovementLayer::Air);
@@ -92,6 +89,12 @@ fn insert(
     }
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(id + 1));
     sim.substrate.entities.insert(entity);
+    {
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+        status.set_in_playfield_for_test(true);
+    }
     // Building Unlimbo's House+0x68 append, which the SpySat scan walks.
     if kind == EntityCategory::Structure {
         append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);

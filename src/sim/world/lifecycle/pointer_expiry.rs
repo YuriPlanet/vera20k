@@ -471,12 +471,12 @@ impl Simulation {
         let mut listeners =
             EntityStore::descending_ids(|category| category == EntityCategory::Infantry);
         while let Some(listener_id) = listeners.next(&self.substrate.entities) {
-            let Some(hut) = self.substrate.entities.get(hut_id) else {
+            let Some((hut, hut_status)) = self.substrate.entities.get_with_status(hut_id) else {
                 return;
             };
             let facts = (
                 object_get_coords_cell(hut),
-                hut.lifecycle.object_alive,
+                hut_status.is_object_alive(),
                 hut.health.current(),
                 hut.mission.current().known() == Some(crate::sim::mission::MissionType::Selling),
                 hut.owner(),
@@ -1140,7 +1140,7 @@ fn projectile_lost_target(
     target_id: u64,
     context: UninitContext<'_>,
 ) -> ProjectileTarget {
-    let entity = entities.get(target_id);
+    let entity_with_status = entities.get_with_status(target_id);
     // NPATCH (NPExt bug-fix changelog item 99, issue #2951): a dying or
     // docking aircraft is low, so native's repair substitutes the pad's
     // ground cell and the missile flew into the airbase. The repair
@@ -1150,12 +1150,13 @@ fn projectile_lost_target(
     // so it covers any padded aircraft not in the air, parked or taking
     // off too; an aircraft in the air already loses the target below.
     if context.rules().drops_expired_low_aircraft_target()
-        && let Some(entity) = entity
+        && let Some((entity, status)) = entity_with_status
         && entity.category() == crate::map::entities::EntityCategory::Aircraft
-        && (entity.death.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
+        && (status.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
     {
         return ProjectileTarget::None;
     }
+    let entity = entity_with_status.map(|(entity, _)| entity);
     let xy = entity
         .map(crate::sim::movement::ground_pose::object_center_xy)
         .or_else(|| {
@@ -1184,9 +1185,10 @@ fn projectile_lost_target(
     );
     let terrain = context.terrain().or(resolved_terrain);
     if object_placement_scope_active(object_placement_scope_depth)
-        || entity.is_some_and(|entity| {
+        || entity_with_status.is_some_and(|(entity, status)| {
             crate::sim::movement::air_movement::is_high_flying(
                 entity,
+                status,
                 terrain,
                 Some((context.rules(), interner)),
             )
@@ -1403,11 +1405,11 @@ impl Simulation {
         )) = self
             .substrate
             .entities
-            .get(expired_id)
-            .map(|expired| {
+            .get_with_status(expired_id)
+            .map(|(expired, status)| {
                 (
                     object_get_coords_cell(expired),
-                    expired.lifecycle.object_alive,
+                    status.is_object_alive(),
                     expired.health.current(),
                     expired.mission.current().known()
                         == Some(crate::sim::mission::MissionType::Selling),
@@ -1683,8 +1685,8 @@ impl Simulation {
                 let (target_alive, target_in_limbo) = self
                     .substrate
                     .entities
-                    .get(expired_id)
-                    .map(|target| (target.lifecycle.object_alive, target.lifecycle.in_limbo))
+                    .status(expired_id)
+                    .map(|status| (status.is_object_alive(), status.in_limbo()))
                     .or_else(|| {
                         self.substrate
                             .particle_systems

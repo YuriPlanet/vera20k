@@ -156,11 +156,11 @@ fn converted(
 ) -> u64 {
     for _ in 0..600 {
         if runtime.simulation.entities().get(original).is_none() {
-            let replacement = runtime
+            let (replacement, replacement_status) = runtime
                 .simulation
                 .entities()
-                .values()
-                .find(|entity| {
+                .values_with_status()
+                .find(|(entity, _)| {
                     runtime
                         .simulation
                         .interner()
@@ -168,9 +168,9 @@ fn converted(
                         .is_some_and(|object| object.id == type_id)
                 })
                 .expect("conversion constructed its new object");
-            assert!(replacement.lifecycle.object_alive());
+            assert!(replacement_status.is_object_alive());
             assert!(
-                !replacement.in_limbo(),
+                !replacement_status.in_limbo(),
                 "successful Unlimbo precedes the native Group copy"
             );
             return replacement.stable_id();

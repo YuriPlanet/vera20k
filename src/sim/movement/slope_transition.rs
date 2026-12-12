@@ -31,9 +31,13 @@ pub fn state_for_entity(entity: &GameEntity) -> Option<&SlopeTransitionState> {
 
 /// The shared slope phase for the model and its firing coordinates. Bridge
 /// entry can happen after Process sampled the old cell this frame.
-pub fn phase_for_entity(entity: &GameEntity, binary_frame: u32) -> Option<SlopeRenderPhase> {
+pub fn phase_for_entity(
+    entity: &GameEntity,
+    on_bridge: bool,
+    binary_frame: u32,
+) -> Option<SlopeRenderPhase> {
     state_for_entity(entity).map(|state| {
-        if entity.on_bridge() {
+        if on_bridge {
             SlopeRenderPhase::Stable(0)
         } else {
             state.render_phase(binary_frame)
@@ -53,19 +57,24 @@ fn state_for_entity_mut(entity: &mut GameEntity) -> Option<&mut SlopeTransitionS
 /// slope slot at `0x004D71A9` only after TechnoClass::Unlimbo succeeds.
 pub(crate) fn snap_after_successful_unlimbo(
     entity: &mut GameEntity,
+    on_bridge: bool,
     sampled_slope: u8,
     binary_frame: u32,
 ) {
-    let slope = if entity.on_bridge() { 0 } else { sampled_slope };
+    let slope = if on_bridge { 0 } else { sampled_slope };
     if let Some(state) = state_for_entity_mut(entity) {
         state.snap(slope, binary_frame);
     }
 }
 
 /// Whether [`sample_process_entry`] will change the locomotor-owned state.
-pub(crate) fn process_entry_changes(entity: &GameEntity, sampled_slope: u8) -> bool {
+pub(crate) fn process_entry_changes(
+    entity: &GameEntity,
+    on_bridge: bool,
+    sampled_slope: u8,
+) -> bool {
     state_for_entity(entity).is_some_and(|state| {
-        if entity.on_bridge() {
+        if on_bridge {
             // Cancel an unfinished approach tilt when reaching the deck.
             state.current_slope() != 0 || state.previous_slope() != 0
         } else {
@@ -76,8 +85,12 @@ pub(crate) fn process_entry_changes(entity: &GameEntity, sampled_slope: u8) -> b
 
 /// Drive Process `0x004B050B..0x004B0557` and Ship Process
 /// `0x0069FC1B..0x0069FC67` sample before any track/movement branch.
-pub(crate) fn sample_process_entry(entity: &mut GameEntity, sampled_slope: u8, binary_frame: u32) {
-    let on_bridge = entity.on_bridge();
+pub(crate) fn sample_process_entry(
+    entity: &mut GameEntity,
+    on_bridge: bool,
+    sampled_slope: u8,
+    binary_frame: u32,
+) {
     if let Some(state) = state_for_entity_mut(entity) {
         // Compatibility for an independent high deck: the stock Cell+11C
         // sample describes the terrain below the Foot. Reset to the level

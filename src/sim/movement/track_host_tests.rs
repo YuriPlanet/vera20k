@@ -18,9 +18,6 @@ fn fixture(family: TrackFamily, budget: i32) -> (Simulation, TrackInvocation, i3
             crate::rules::locomotor_type::LocomotorKind::Ship
         },
     ));
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     let head = DriveCoord {
         x: 10 * 256 + 128,
         y: 9 * 256 + 128,
@@ -59,6 +56,12 @@ fn fixture(family: TrackFamily, budget: i32) -> (Simulation, TrackInvocation, i3
     }
     sim.interner = crate::sim::intern::test_interner();
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     (
@@ -222,7 +225,11 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
             &mut |sim, id, event| {
                 if event == TrackWorldEvent::PerCell {
                     callbacks += 1;
-                    let entity = sim.substrate.entities.get_mut(id).unwrap();
+                    let (entity, status) = sim
+                        .substrate
+                        .entities
+                        .get_mut_with_status_for_test(id)
+                        .unwrap();
                     let loco = entity.locomotor.as_mut().unwrap();
                     let mut state = loco.track_progress(family).unwrap();
                     assert_eq!(state.turn_index(), selected.turn_track_index as i32);
@@ -243,7 +250,7 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
                         .foot_speed
                         .set_speed_fraction(SimFixed::from_num(0.25));
                     if retire_in_callback {
-                        entity.lifecycle.set_in_limbo_for_test(true);
+                        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
                     }
                 }
             },
@@ -413,12 +420,20 @@ fn per_cell_partner_fixture(
         .seldom
         .type_facts
         .set_foundation_for_test("1x1".into());
-    producer.set_on_bridge(producer_on_bridge);
-    producer.lifecycle.set_object_alive_for_test(true);
-    producer.lifecycle.set_in_limbo_for_test(false);
-    producer.lifecycle.set_cell_marked_for_test(true);
     producer.mission.apply_test_fixture(guard);
+    let producer_id = producer.stable_id();
     sim.substrate.entities.insert(producer);
+    let status = sim
+        .substrate
+        .entities
+        .status_mut_for_test(producer_id)
+        .unwrap();
+    status.set_on_bridge_for_test(producer_on_bridge);
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     assert_eq!(
@@ -528,7 +543,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
     }
 
     fn observed(sim: &Simulation, tank: u64, depot: u64, other: Option<u64>) -> Value {
-        let unit = sim.substrate.entities.get(tank).unwrap();
+        let (unit, unit_status) = sim.substrate.entities.get_with_status(tank).unwrap();
         let building = sim.substrate.entities.get(depot).unwrap();
         let house = &sim.houses[&unit.owner()];
         let name = |id: Option<u64>| match id {
@@ -548,8 +563,11 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             Some(TargetKind::Cell(rx, ry)) => json!([rx, ry]),
             Some(TargetKind::Entity(id)) => name(Some(id)),
         };
-        let at =
-            super::super::ground_pose::object_get_coords(unit, sim.map.resolved_terrain.as_ref());
+        let at = super::super::ground_pose::object_get_coords(
+            unit,
+            unit_status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        );
         let destination = unit
             .locomotor
             .as_ref()
@@ -866,9 +884,10 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             track_survives(&sim.substrate.entities, tank),
             "{context}: admitted live Unit"
         );
-        let building = sim.substrate.entities.get(depot).unwrap();
+        let (building, building_status) = sim.substrate.entities.get_with_status(depot).unwrap();
         let center = super::super::ground_pose::object_get_coords(
             building,
+            building_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         assert_eq!(
@@ -984,10 +1003,13 @@ fn idle_base_fixture(category: EntityCategory) -> Simulation {
     // Original fixture end=none, +687=0 and no planning/Archive work. No
     // active controller or class tail is supplied by this comparison.
     actor.locomotor = None;
-    actor.lifecycle.set_object_alive_for_test(true);
-    actor.lifecycle.set_in_limbo_for_test(false);
-    actor.lifecycle.set_cell_marked_for_test(false);
     sim.substrate.entities.insert(actor);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     sim
 }
@@ -1257,8 +1279,10 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
         assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["pre_entry"]);
         let advance_speed = |sim: &mut Simulation| {
             let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
+            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
             super::super::track_speed::advance(
-                sim.substrate.entities.get_mut(1).unwrap(),
+                entity,
+                status.on_bridge(),
                 mover_facts,
                 rules.object("MTNK"),
                 &rules,
@@ -1305,8 +1329,10 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             sim.substrate.entities.get(1).unwrap(),
             &row["retained_speed"],
         );
+        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
         super::super::track_speed::publish_fresh_track_target(
-            sim.substrate.entities.get_mut(1).unwrap(),
+            entity,
+            status.on_bridge(),
             300,
             &rules,
             sim.map.resolved_terrain.as_ref().unwrap(),
@@ -1398,7 +1424,7 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
         1
     );
     let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
-    let actor = sim.substrate.entities.get_mut(1).unwrap();
+    let (actor, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
     assert!(actor.foot_speed.crush_slowdown());
     assert_eq!(
         actor.foot_speed.applied_fraction(),
@@ -1407,6 +1433,7 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
     );
     super::super::track_speed::advance(
         actor,
+        status.on_bridge(),
         mover_facts,
         Some(object),
         &rules,

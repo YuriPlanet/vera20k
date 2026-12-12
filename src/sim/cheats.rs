@@ -734,22 +734,28 @@ impl Simulation {
             let mut healed_structure = false;
             let (entities, interner) =
                 entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
-            for entity in entities.values_mut() {
-                if entity.owner() != owner
-                    || !entity.lifecycle.object_alive()
-                    || entity.death.is_dying()
-                    || entity.health.current() <= 0
-                {
-                    continue;
-                }
-                if let Some(object) = interner.object_type(entity.type_ref(), rules)
-                    && object.strength > entity.health.current()
-                {
-                    entity.health.set(object.strength);
-                    healed_structure |=
-                        entity.category() == crate::map::entities::EntityCategory::Structure;
-                }
-            }
+            entities.for_each_entry_mut(
+                |_| true,
+                |entry| {
+                    let status = entry.status();
+                    let entity = entry.get();
+                    if entity.owner() != owner
+                        || !status.is_object_alive()
+                        || status.is_dying()
+                        || entity.health.current() <= 0
+                    {
+                        return;
+                    }
+                    if let Some(object) = interner.object_type(entity.type_ref(), rules)
+                        && object.strength > entity.health.current()
+                    {
+                        let entity = entry.into_mut();
+                        entity.health.set(object.strength);
+                        healed_structure |=
+                            entity.category() == crate::map::entities::EntityCategory::Structure;
+                    }
+                },
+            );
             // The paused action bypasses Building AI's ordinary health sample.
             // Ask the existing House owner to refresh retained generation even
             // if the building's next live AI visit is gated.
@@ -758,15 +764,19 @@ impl Simulation {
             }
         }
         if pending & 2 != 0 {
-            for entity in self.substrate.entities.values_mut() {
-                if entity.owner() == owner
-                    && entity.lifecycle.object_alive()
-                    && !entity.death.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
-                {
-                    entity.veterancy.set_elite();
-                }
-            }
+            self.substrate.entities.for_each_entry_mut(
+                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |entry| {
+                    let status = entry.status();
+                    let entity = entry.get();
+                    if entity.owner() == owner
+                        && status.is_object_alive()
+                        && !status.is_dying()
+                    {
+                        entry.into_mut().veterancy.set_elite();
+                    }
+                },
+            );
         }
         if pending & 4 != 0 {
             let frame = self.session.binary_frame();
@@ -777,16 +787,20 @@ impl Simulation {
             }
         }
         if pending & 8 != 0 {
-            for entity in self.substrate.entities.values_mut() {
-                if entity.owner() == owner
-                    && entity.lifecycle.object_alive()
-                    && !entity.death.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
-                    && entity.seldom.selection.is_selected()
-                {
-                    entity.veterancy.set_elite();
-                }
-            }
+            self.substrate.entities.for_each_entry_mut(
+                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |entry| {
+                    let status = entry.status();
+                    let entity = entry.get();
+                    if entity.owner() == owner
+                        && status.is_object_alive()
+                        && !status.is_dying()
+                        && entity.seldom.selection.is_selected()
+                    {
+                        entry.into_mut().veterancy.set_elite();
+                    }
+                },
+            );
         }
         if pending & 16 != 0 {
             self.reveal_map_for_owner(owner, rules);
@@ -1508,13 +1522,13 @@ mod tests {
         assert_eq!(sim.debug_tools.owner, Some(owner));
         let enemy_units = sim
             .entities()
-            .values()
-            .filter(|e| e.owner() == enemy && e.is_live_on_map())
+            .values_with_status()
+            .filter(|(e, status)| e.owner() == enemy && status.is_live_on_map(e.is_alive()))
             .count();
         let local_units = sim
             .entities()
-            .values()
-            .filter(|e| e.owner() == owner && e.is_live_on_map())
+            .values_with_status()
+            .filter(|(e, status)| e.owner() == owner && status.is_live_on_map(e.is_alive()))
             .count();
         assert_eq!(enemy_units, 1_100);
         assert_eq!(local_units, 0);
@@ -1672,8 +1686,13 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             1,
             false,
         );
-        bld.lifecycle.set_in_limbo_for_test(false);
-        sim.substrate.entities.insert(bld);
+        let bld_id = sim.substrate.entities.insert(bld);
+        sim.substrate
+            .entities
+            .status_mut_for_test(bld_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         crate::sim::world::append_house_base_building_for_test(&sim.substrate, &mut sim.houses, 1);
         assert_eq!(sim.trainer_clear_granted_superweapons(&rules), Ok(4));
         assert!(!sim.has_any_trainer_granted_superweapon());

@@ -137,11 +137,16 @@ pub(super) fn commit_web_burst(
                 continue;
             };
             for id in occupants.snapshot_layer(layer) {
-                if world.substrate.entities.get(id).is_some_and(|object| {
-                    object.is_object_alive()
-                        && !object.lifecycle.in_limbo()
-                        && object.health.current() > 0
-                }) {
+                if world
+                    .substrate
+                    .entities
+                    .get_with_status(id)
+                    .is_some_and(|(object, status)| {
+                        status.is_object_alive()
+                            && !status.in_limbo()
+                            && object.health.current() > 0
+                    })
+                {
                     let hit = EntityDamageEvent::direct_receiver(
                         id,
                         0,

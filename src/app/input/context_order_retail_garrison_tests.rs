@@ -207,13 +207,13 @@ fn retail_gi_group_boards_a_4x4_garrison_from_its_far_side() {
             .collect::<Vec<_>>()
     );
     for &gi in &gis {
-        let occupant = sim.entities().get(gi).unwrap();
+        let (occupant, occupant_status) = sim.entities().get_with_status(gi).unwrap();
         assert_eq!(
             occupant.passenger_role().inside_transport_id(),
             Some(castle)
         );
-        assert!(occupant.lifecycle.in_limbo());
-        assert!(!occupant.lifecycle.cell_marked());
+        assert!(occupant_status.in_limbo());
+        assert!(!occupant_status.cell_marked());
         assert!(!occupant.seldom.in_logic_vector.is_member());
         assert!(!sim.live_object_order_snapshot().contains(&gi));
     }
@@ -318,9 +318,9 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
         let mut left_order = false;
         for _ in 0..600 {
             advance_garrison_frame(runtime);
-            let actor = runtime.simulation.entities().get(gi).unwrap();
+            let (actor, actor_status) = runtime.simulation.entities().get_with_status(gi).unwrap();
             assert!(
-                !actor.lifecycle.in_limbo(),
+                !actor_status.in_limbo(),
                 "{control}: refused GI stays visible"
             );
             assert!(actor.passenger_role().is_none(), "{control}");
@@ -333,7 +333,7 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
                 break;
             }
         }
-        let actor = runtime.simulation.entities().get(gi).unwrap();
+        let (actor, actor_status) = runtime.simulation.entities().get_with_status(gi).unwrap();
         assert!(
             left_order,
             "{control}: GI must leave Capture and the foundation; at {:?}, NavCom {:?}",
@@ -341,7 +341,7 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
             actor.navigation.nav_com()
         );
         assert!(
-            actor.lifecycle.cell_marked() && actor.seldom.in_logic_vector.is_member(),
+            actor_status.cell_marked() && actor.seldom.in_logic_vector.is_member(),
             "{control}"
         );
         assert!(

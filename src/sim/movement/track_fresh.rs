@@ -206,10 +206,10 @@ impl Simulation {
 
     fn track_process_movement(&mut self, call: &mut FreshCall<'_>) -> Result<bool, String> {
         let id = call.id;
-        let actor = self
+        let (actor, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("retired Drive/Ship Process_Movement owner")?;
         let head = path_word(actor, 0);
         let (moving, _) = super::track_head::motion_state(actor, call.family);
@@ -239,7 +239,7 @@ impl Simulation {
             return Ok(false);
         }
         //4B26F9..4B2719: the warp bytes (+270/+271 via vt+1D4/+1D8).
-        if super::locomotor_owner::owner_is_warping(actor) {
+        if super::locomotor_owner::owner_is_warping(actor, status) {
             return Ok(false);
         }
         //4B271F..4B273E: launched missiles out (+2D0, 0x6B7D80).
@@ -372,10 +372,10 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship fresh arm requires map cells")?;
-        let actor = self
+        let (actor, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("retired Drive/Ship fresh owner")?;
         //4B32A1..4B32D5: the candidate is Foot XY plus the direction delta,
         //Z unchanged.
@@ -384,9 +384,9 @@ impl Simulation {
         let cell = coord_cell(candidate);
         //4B32F0..4B3332: the current Cell's level, +4 on a bridge.
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let height = ground_pose::query_object_cell_height(&cells, location, actor.on_bridge());
+        let height = ground_pose::query_object_cell_height(&cells, location, status.on_bridge());
         //4B3376..4B3391: the candidate Cell's bridge bit against OnBridge.
-        let bridge_mismatch = (cells.flags(cells.lookup(cell)) & 0x100 != 0) != actor.on_bridge();
+        let bridge_mismatch = (cells.flags(cells.lookup(cell)) & 0x100 != 0) != status.on_bridge();
         let door_closed = actor.door_phase() == crate::sim::door::DoorPhase::ClosedStable;
         if bridge_mismatch {
             self.substrate.latch_foot_68b(id);
@@ -1080,9 +1080,9 @@ impl Simulation {
             let (in_limbo, alive) = self
                 .substrate
                 .entities
-                .get(id)
-                .map_or((false, false), |actor| {
-                    (actor.lifecycle.in_limbo(), actor.lifecycle.object_alive())
+                .status(id)
+                .map_or((false, false), |status| {
+                    (status.in_limbo(), status.is_object_alive())
                 });
             if !in_limbo {
                 if !alive {
@@ -1377,11 +1377,12 @@ fn track_fresh_finalize(
         reference,
         Some(call.rules.overlay_registry()),
     );
-    let actor = substrate
+    let (actor, status) = substrate
         .entities
-        .get_mut(id)
+        .get_mut_with_status(id)
         .ok_or("retired Drive/Ship finalize owner")?;
-    if !actor.lifecycle.in_limbo() {
+    let (in_limbo, alive) = (status.in_limbo(), status.is_object_alive());
+    if !in_limbo {
         //4B46FC..4B4705: Apply_Track_Occupation_Mode(head, 1).
         Simulation::track_apply_occupation(
             &mut *substrate,
@@ -1395,7 +1396,7 @@ fn track_fresh_finalize(
         return Ok(false);
     }
     //4B4716..4B473C: a limbo owner: a live owner drops the head again.
-    if actor.lifecycle.object_alive() {
+    if alive {
         clear_track_head(actor);
     }
     substrate.track_finalize_stop(id)
@@ -1587,11 +1588,13 @@ fn publish_fresh_speed(
         return;
     };
     let terrain_speed = *&terrain_speed_config;
-    let Some(actor) = entities.get_mut(id) else {
+    let Some((actor, status)) = entities.get_mut_with_status(id) else {
         return;
     };
+    let on_bridge = status.on_bridge();
     super::track_speed::publish_fresh_track_target(
         actor,
+        on_bridge,
         strength,
         rules,
         terrain,
@@ -1818,7 +1821,7 @@ fn track_crusher_pre_scatter(
     let Some(terrain) = resolved_terrain else {
         return Ok(());
     };
-    let Some(actor) = entities.get(call.id) else {
+    let Some((actor, status)) = entities.get_with_status(call.id) else {
         return Ok(());
     };
     let Some(object) = interner.object_type(actor.type_ref(), call.rules) else {
@@ -1835,7 +1838,7 @@ fn track_crusher_pre_scatter(
         let deck_level = terrain
             .corrected_high_bridge_deck_at(native)
             .map_or(level + BRIDGE_DECK_HEIGHT_LEVELS, i32::from);
-        actor.on_bridge() || i32::from(cells.ground_fields(here).0 as i8) == deck_level
+        status.on_bridge() || i32::from(cells.ground_fields(here).0 as i8) == deck_level
     };
     if !crusher {
         return Ok(());

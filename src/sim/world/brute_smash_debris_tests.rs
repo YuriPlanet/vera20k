@@ -192,18 +192,18 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
             assert_eq!(shot.target, TargetKind::Entity(tank));
             saw_smash = true;
         }
-        let source = sim
+        let (source, source_status) = sim
             .substrate
             .entities
-            .get(brute)
+            .get_with_status(brute)
             .expect("Brute survives its first smash");
-        assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-        let target = sim
+        assert!(source_status.is_object_alive() && source.health.current() > 0);
+        let (target, target_status) = sim
             .substrate
             .entities
-            .get(tank)
+            .get_with_status(tank)
             .expect("first smash must not kill the tank");
-        assert!(target.lifecycle.object_alive() && target.health.current() > 0);
+        assert!(target_status.is_object_alive() && target.health.current() > 0);
         if target.health.current() < initial_tank_health {
             assert!(
                 saw_smash,
@@ -235,6 +235,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                 );
                 let target_coord = crate::sim::movement::ground_pose::object_get_coords(
                     target,
+                    target_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 for (_, piece) in pieces {
@@ -391,12 +392,12 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                     );
                 }
                 for id in [brute, tank] {
-                    let actor = sim
+                    let (actor, actor_status) = sim
                         .substrate
                         .entities
-                        .get(id)
+                        .get_with_status(id)
                         .expect("both actors survive debris cleanup");
-                    assert!(actor.lifecycle.object_alive() && actor.health.current() > 0);
+                    assert!(actor_status.is_object_alive() && actor.health.current() > 0);
                 }
                 for (id, anim) in sim.anims() {
                     let name = sim.interner.resolve(anim.type_id());
@@ -1106,12 +1107,13 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
                 &rules,
             )
             .unwrap();
-        let entity = world.substrate.entities.get(source).unwrap();
+        let (entity, entity_status) = world.substrate.entities.get_with_status(source).unwrap();
         let owner = entity.owner();
         assert_eq!(json!(entity.native_unique_id()), prior["native_id"]);
         assert_eq!(json!(entity.health.current()), prior["health"]);
         let actual_location = crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            entity_status.on_bridge(),
             world.map.resolved_terrain.as_ref(),
         );
         assert_eq!(
@@ -1119,15 +1121,15 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             prior["location"]
         );
         assert_eq!(
-            json!(entity.lifecycle.object_alive()),
+            json!(entity_status.is_object_alive()),
             json!(prior["alive"] == 1)
         );
         assert_eq!(
-            json!(entity.lifecycle.in_limbo()),
+            json!(entity_status.in_limbo()),
             json!(prior["limbo"] == 1)
         );
         assert_eq!(
-            json!(entity.lifecycle.cell_marked()),
+            json!(entity_status.cell_marked()),
             json!(prior["marked"] == 1)
         );
         assert_eq!(
@@ -1205,21 +1207,21 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             row["native_cursor_after"],
             "{context}: no deferred second allocation"
         );
-        let source_after = world
+        let (source_after, source_after_status) = world
             .substrate
             .entities
-            .get(source)
+            .get_with_status(source)
             .expect("dead source retained until pending-delete drain");
         assert_eq!(
             json!(source_after.health.current()),
             row["source_after"]["health"]
         );
         assert_eq!(
-            source_after.lifecycle.object_alive(),
+            source_after_status.is_object_alive(),
             row["source_after"]["alive"] == 1
         );
         assert_eq!(
-            source_after.lifecycle.in_limbo(),
+            source_after_status.in_limbo(),
             row["source_after"]["limbo"] == 1
         );
         let pieces: Vec<_> = world.voxel_anims().iter().collect();

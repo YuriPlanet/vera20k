@@ -535,8 +535,9 @@ pub(crate) fn dropped_bomb_water_death_location(
     shared_cell_dummy: &SharedCellDummy,
     id: u64,
 ) -> Option<AnimWorldCoord> {
-    let entity = entities.get(id)?;
-    if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 10
+    let (entity, status) = entities.get_with_status(id)?;
+    if crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
+        > 10
         || !entity.was_dropped_as_bomb()
     {
         return None;

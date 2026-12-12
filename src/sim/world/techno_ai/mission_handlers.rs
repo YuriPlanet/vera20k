@@ -115,11 +115,11 @@ mod area_guard_post_tests;
 ///
 /// [`GameEntity::mission_handler_due`]: crate::sim::game_entity::GameEntity::mission_handler_due
 fn foot_mission_handler_due(entities: &EntityStore, id: u64, now: u32) -> bool {
-    entities.get(id).is_some_and(|entity| {
+    entities.get_with_status(id).is_some_and(|(entity, status)| {
         matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
-        ) && entity.mission_handler_due(now)
+        ) && entity.mission_handler_due_with(status, now)
     })
 }
 
@@ -1518,6 +1518,7 @@ pub(in crate::sim::world) fn steady_due_handler(
     module_mission_step_active: bool,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     object: &crate::rules::object_type::ObjectType,
     id: u64,
     rules: &RuleSet,
@@ -1625,6 +1626,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                 if object.hover_attack
                     && crate::sim::movement::air_movement::current_fly_height(
                         entity,
+                        status.on_bridge(),
                         resolved_terrain,
                     ) == 0
                 {
@@ -1712,8 +1714,11 @@ pub(in crate::sim::world) fn steady_due_handler(
                 _ => return None,
             }
             if (object.hover_attack
-                && crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain)
-                    == 0)
+                && crate::sim::movement::air_movement::current_fly_height(
+                    entity,
+                    status.on_bridge(),
+                    resolved_terrain,
+                ) == 0)
                 || entity.seldom.tesla_charger.is_active()
             {
                 return None;
@@ -1828,7 +1833,7 @@ fn infantry_automatic_guard_delay(
     rules: &RuleSet,
     mission: MissionType,
 ) -> i32 {
-    let Some(actor) = substrate.entities.get(id) else {
+    let Some((actor, actor_status)) = substrate.entities.get_with_status(id) else {
         return -1;
     };
     let Some(house) = houses.get(&actor.owner()) else {
@@ -1869,7 +1874,7 @@ fn infantry_automatic_guard_delay(
         use crate::sim::movement::ground_pose::{object_get_coords, target_get_coords};
         use crate::util::lepton::lepton_to_cell_packed;
         let terrain = map.resolved_terrain.as_ref();
-        let here = object_get_coords(actor, terrain);
+        let here = object_get_coords(actor, actor_status.on_bridge(), terrain);
         let Some(post) = target_get_coords(
             archive,
             &substrate.entities,
@@ -2803,9 +2808,9 @@ fn c4_sabotage_building(
     let crate::sim::combat::TargetKind::Entity(building) = entities.attack_target_of(id)? else {
         return None;
     };
-    let target = entities.get(building)?;
+    let (target, target_status) = entities.get_with_status(building)?;
     if target.category() != EntityCategory::Structure
-        || target.death.is_dying()
+        || target_status.is_dying()
         || !target.is_alive()
     {
         return None;
@@ -2917,9 +2922,9 @@ fn computer_capture_building(
     let crate::sim::combat::TargetKind::Entity(building) = entities.attack_target_of(id)? else {
         return None;
     };
-    let target = entities.get(building)?;
+    let (target, target_status) = entities.get_with_status(building)?;
     if target.category() != EntityCategory::Structure
-        || target.death.is_dying()
+        || target_status.is_dying()
         || !target.is_alive()
     {
         return None;
@@ -3746,9 +3751,9 @@ fn guard_queues_sabotage(
     matches!(
         entities.attack_target_of(id),
         Some(crate::sim::combat::TargetKind::Entity(target)) if entities
-            .get(target)
-            .is_some_and(|target| target.category() == EntityCategory::Structure
-                && !target.death.is_dying()
+            .get_with_status(target)
+            .is_some_and(|(target, status)| target.category() == EntityCategory::Structure
+                && !status.is_dying()
                 && target.is_alive())
     )
 }
@@ -3787,7 +3792,7 @@ fn hover_attack_reanchor(
     rules: &RuleSet,
     id: u64,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     if !interner
@@ -3795,6 +3800,7 @@ fn hover_attack_reanchor(
         .is_some_and(|object| object.hover_attack)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             map.resolved_terrain.as_ref(),
         ) != 0
     {
@@ -4076,7 +4082,7 @@ fn foot_dispatch_in_cadence_band(
     /// forms are equivalent on integers.
     const CLOSE_PRIMARY_RANGE_LEPTONS: i64 = 0x201;
 
-    let Some(attacker) = entities.get(id) else {
+    let Some((attacker, attacker_status)) = entities.get_with_status(id) else {
         return false;
     };
     if !foot_type_takes_cadence_band(interner, rules, attacker, CLOSE_PRIMARY_RANGE_LEPTONS) {
@@ -4099,7 +4105,11 @@ fn foot_dispatch_in_cadence_band(
     ) else {
         return false;
     };
-    let source = crate::sim::movement::ground_pose::object_get_coords(attacker, terrain);
+    let source = crate::sim::movement::ground_pose::object_get_coords(
+        attacker,
+        attacker_status.on_bridge(),
+        terrain,
+    );
     native_distance_is_in_cadence_band(source, target)
 }
 

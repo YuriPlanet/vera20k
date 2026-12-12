@@ -49,13 +49,14 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
             "one retained Wave per firer"
         );
         assert_eq!(wave.wave_type, 3);
-        let held = sim.substrate.entities.get(target).unwrap();
+        let (held, held_status) = sim.substrate.entities.get_with_status(target).unwrap();
         assert!(
             held.lift.swap_active(),
             "the ordinary shot installs the lift"
         );
         let target_coord = crate::sim::movement::ground_pose::object_get_coords(
             held,
+            held_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         // Update_Wave762AF0 reverses the Magnetic arguments for

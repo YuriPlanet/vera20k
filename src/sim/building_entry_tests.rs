@@ -588,7 +588,11 @@ fn of_equidistant_absorbers_the_later_built_takes_the_foot() {
         let reactors =
             cells.map(|(rx, ry)| spawn(&mut sim, &rules, "UABSORB", "YuriCountry", rx, ry));
         let coords = |id| {
-            let coords = object_get_coords(entity(&sim, id), sim.map.resolved_terrain.as_ref());
+            let coords = object_get_coords(
+                entity(&sim, id),
+                sim.substrate.entities.on_bridge(id),
+                sim.map.resolved_terrain.as_ref(),
+            );
             [coords.x, coords.y, coords.z]
         };
         let [first, later] =
@@ -736,6 +740,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     );
     let foot_coords = crate::sim::movement::ground_pose::object_get_coords(
         entity(&sim, passenger),
+        sim.substrate.entities.on_bridge(passenger),
         sim.map.resolved_terrain.as_ref(),
     );
     let (foot_rx, foot_ry, foot_sub_x, foot_sub_y, _) = crate::sim::anim_class::AnimWorldCoord {
@@ -826,7 +831,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
             .inside_transport_id(),
         Some(reactor)
     );
-    assert!(entity(&sim, passenger).lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(passenger));
     assert_eq!(entity(&sim, passenger).health.current(), health);
     assert_eq!(sim.scenario_rng.logical_state(), rate_only_state);
     assert!(!sim.sound_events.iter().any(|event| matches!(
@@ -896,11 +901,12 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
             .unwrap()
             .is_empty()
     );
-    assert!(!entity(&sim, passenger).lifecycle.in_limbo());
-    assert!(entity(&sim, passenger).lifecycle.cell_marked());
+    assert!(!sim.substrate.entities.in_limbo(passenger));
+    assert!(sim.substrate.entities.status(passenger).unwrap().cell_marked());
     assert_eq!(sim.scenario_rng.logical_state(), successful_state);
     let building_coords = crate::sim::movement::ground_pose::object_get_coords(
         entity(&sim, reactor),
+        sim.substrate.entities.on_bridge(reactor),
         sim.map.resolved_terrain.as_ref(),
     );
     let (building_rx, building_ry, building_sub_x, building_sub_y, _) =
@@ -991,9 +997,9 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
     let health_before = entity(&sim, passenger).health.current();
     sim.substrate
         .entities
-        .get_mut(passenger)
+        .status_mut_for_test(passenger)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_cell_marked_for_test(true);
     sim.power_states.map_mut_for_test().insert(
         owner,
@@ -1016,7 +1022,7 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
         released.passenger_role().inside_transport_id(),
         Some(reactor)
     );
-    assert!(released.lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(passenger));
     assert_eq!(released.health.current(), health_before);
     assert_eq!(sim.scenario_rng.logical_state(), expected_state);
     assert!(!sim.power_states[&owner].power_recheck_for_test());
@@ -1078,8 +1084,9 @@ fn absorbed_infantry_tracking_is_restored_after_building_death_and_sale() {
         }
 
         let released = entity(&sim, passenger);
-        assert!(!released.lifecycle.in_limbo());
-        assert!(released.lifecycle.cell_marked());
+        let released_status = sim.substrate.entities.status(passenger).unwrap();
+        assert!(!released_status.in_limbo());
+        assert!(released_status.cell_marked());
         assert!(released.house_tracking_latches().is_counted());
         assert!(!released.house_tracking_latches().is_absorbed());
         assert_eq!(sim.houses[&owner].tracking().infantry(), 1);
@@ -1496,7 +1503,11 @@ fn of_equidistant_tank_bunkers_the_later_built_takes_the_tank() {
         let bunkers =
             cells.map(|(rx, ry)| spawn(&mut sim, &rules, "NATBNK", "YuriCountry", rx, ry));
         let coords = |id| {
-            let coords = object_get_coords(entity(&sim, id), sim.map.resolved_terrain.as_ref());
+            let coords = object_get_coords(
+                entity(&sim, id),
+                sim.substrate.entities.on_bridge(id),
+                sim.map.resolved_terrain.as_ref(),
+            );
             [coords.x, coords.y, coords.z]
         };
         let [first, later] =

@@ -73,11 +73,11 @@ fn selling_visits_refund_one_upgrade_each_before_the_host_sale_tail() {
         constructor_rng.next_u32();
         sim.session.set_binary_frame_for_test(frame);
         sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
-        let host = sim.entities().get(1).unwrap();
+        let (host, host_status) = sim.entities().get_with_status(1).unwrap();
         assert_eq!(host.building_upgrades().count(), count);
         assert_eq!(*host.building_upgrades().types(), types);
         assert_eq!(host.health.current(), 1000);
-        assert!(host.is_object_alive() && !host.lifecycle.in_limbo());
+        assert!(host_status.is_object_alive() && !host_status.in_limbo());
         assert_eq!(host.mission.current().known(), Some(MissionType::Selling));
         assert_eq!(host.mission.queued(), MissionId::NONE);
         assert_eq!(host.mission.handler_state(), 0, "Guard Queue is refused");
@@ -241,8 +241,8 @@ fn selling_installed_turret_upgrade_drops_the_counted_stack_after_one_refund() {
         *host.building_upgrades().types(),
         [Some(turret), Some(turret), None]
     );
-    assert!(!sim.entities().get(2).unwrap().is_object_alive());
-    assert!(!sim.entities().get(3).unwrap().is_object_alive());
+    assert!(!sim.entities().is_object_alive(2));
+    assert!(!sim.entities().is_object_alive(3));
 
     sim.apply_command(
         "Americans",

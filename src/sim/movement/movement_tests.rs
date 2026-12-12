@@ -51,8 +51,12 @@ fn test_drive_arrival_clears_navcom_same_tick() {
                     })
             ))
     );
-    e.lifecycle.set_in_limbo_for_test(false);
     entities.insert(e);
+    entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     entities
         .mover_facts_mut_for_test(1)
         .unwrap()
@@ -778,8 +782,12 @@ fn gsi_06_13_fixture_mover(
     e.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     let mut hot = crate::sim::entity_store::HotRow::default();
     hot.body_facing_mut().snap(u16::from(facing) << 8, 0);
-    e.lifecycle.set_in_limbo_for_test(false);
-    e.lifecycle.set_cell_marked_for_test(true);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     let goal = *path.last().expect("non-empty path");
     e.navigation
         .set_path_replay_for_test(crate::sim::components::FootPathQueue::for_test(

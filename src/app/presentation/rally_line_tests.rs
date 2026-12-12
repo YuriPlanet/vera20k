@@ -263,9 +263,7 @@ fn simulation_fixture_for_type(
         .seldom
         .selection
         .set_selected_for_test(input["selected"].as_bool().unwrap_or(true));
-    entity
-        .lifecycle
-        .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
+    let alive = input["alive"].as_bool().unwrap_or(true);
     entity
         .seldom
         .type_facts
@@ -292,9 +290,10 @@ fn simulation_fixture_for_type(
     );
     for (index, [x, y, z]) in sources.into_iter().enumerate() {
         let mut factory = entity.clone();
-        factory.set_stable_id_for_test(first_id + index as u64);
+        let factory_id = first_id + index as u64;
+        factory.set_stable_id_for_test(factory_id);
         factory.position.put_location(DriveCoord { x, y, z });
-        let coords = crate::sim::movement::ground_pose::object_get_coords(&factory, None);
+        let coords = crate::sim::movement::ground_pose::object_get_coords(&factory, false, None);
         let expected = if input.get("sources").is_some() {
             &row["source_coords"][index]
         } else {
@@ -302,6 +301,11 @@ fn simulation_fixture_for_type(
         };
         assert_eq!([coords.x, coords.y, coords.z], point::<3>(expected));
         sim.entities_mut_for_test().insert(factory);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(factory_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(alive);
     }
     let width = u16::try_from(tx + 1).unwrap().max(32);
     let height = u16::try_from(ty + 1).unwrap().max(32);

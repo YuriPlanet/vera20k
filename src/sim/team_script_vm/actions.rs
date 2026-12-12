@@ -982,13 +982,16 @@ impl SimTeamActions for Simulation {
                         .get(&team_id)
                         .and_then(|team| team.members().next());
                     while let Some(current) = member {
-                        let health = self.entities().get(current).and_then(|entity| {
-                            (entity.health.current() > 0
-                                && entity.lifecycle.object_alive()
-                                && entity.lifecycle.cell_marked()
-                                && !entity.lifecycle.in_limbo())
-                            .then_some(entity.health.current())
-                        });
+                        let health =
+                            self.entities()
+                                .get_with_status(current)
+                                .and_then(|(entity, status)| {
+                                    (entity.health.current() > 0
+                                        && status.is_object_alive()
+                                        && status.cell_marked()
+                                        && !status.in_limbo())
+                                    .then_some(entity.health.current())
+                                });
                         if let Some(health) = health {
                             self.commit_direct_damage_receiver(
                                 rules,
@@ -1225,10 +1228,18 @@ impl SimTeamActions for Simulation {
                     .map(|team| team.members().collect())
                     .unwrap_or_default();
                 for member in members {
-                    let Some(cell) = self.entities().get(member).map(|entity| {
-                        let coord = object_get_coords(entity, self.resolved_terrain());
-                        ((coord.x / 256) as i16 as u16, (coord.y / 256) as i16 as u16)
-                    }) else {
+                    let Some(cell) =
+                        self.entities()
+                            .get_with_status(member)
+                            .map(|(entity, status)| {
+                                let coord = object_get_coords(
+                                    entity,
+                                    status.on_bridge(),
+                                    self.resolved_terrain(),
+                                );
+                                ((coord.x / 256) as i16 as u16, (coord.y / 256) as i16 as u16)
+                            })
+                    else {
                         continue;
                     };
                     if let Err(error) = self.reduce_tiberium_around(cell, rules, registry) {
@@ -1770,19 +1781,17 @@ impl SimTeamActions for Simulation {
             else {
                 break;
             };
-            let Some(entity) = self.entities().get(member) else {
-                continue;
-            };
-            if !entity.lifecycle.object_alive() {
+            if !self.entities().is_object_alive(member) {
                 continue;
             }
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, status)) = self.entities().get_with_status(member) else {
                 continue;
             };
             if !member_is_live_joined(
                 entity,
+                status,
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                 self.object_placement_scope_active(),
             ) || self.entities().attack_target_of(member).is_some()
@@ -1925,12 +1934,13 @@ impl SimTeamActions for Simulation {
                     break;
                 }
                 self.team_member_join_up(team_id, position, member, rules);
-                let Some(entity) = self.entities().get(member) else {
+                let Some((entity, status)) = self.entities().get_with_status(member) else {
                     continue;
                 };
                 if member == transport
                     || !member_is_live_joined(
                         entity,
+                        status,
                         team_member_initiated(
                             self.team_script_vm().vm(),
                             team_id,
@@ -2393,7 +2403,7 @@ pub(crate) fn team_leader(
     let mut leader = team.members.first()?.id;
     let mut best = -1i32;
     for member in &team.members {
-        let Some(entity) = entities.get(member.id) else {
+        let Some((entity, status)) = entities.get_with_status(member.id) else {
             continue;
         };
         let rating = interner
@@ -2401,6 +2411,7 @@ pub(crate) fn team_leader(
             .map_or(0, |object| object.leadership_rating);
         if member_is_live_joined(
             entity,
+            status,
             member.initiated,
             object_placement_scope_active(object_placement_scope_depth),
         ) && rating > best
@@ -2425,7 +2436,7 @@ fn team_find_own_building(
 ) -> Option<u64> {
     let index = argument & 0xFFFF;
     let mode = (argument as u32) >> 16;
-    let leader = entities.get(leader)?;
+    let (leader, leader_status) = entities.get_with_status(leader)?;
     let house = crate::sim::house_state::house_state_for_owner_id(houses, leader.owner())?;
     let terrain = resolved_terrain;
     let buildings: Vec<(u64, [i32; 3])> = house
@@ -2433,14 +2444,14 @@ fn team_find_own_building(
         .buildings()
         .iter()
         .filter_map(|&id| {
-            let building = entities.get(id)?;
+            let (building, building_status) = entities.get_with_status(id)?;
             (building.seldom.type_facts.base_plan_type_index() == index)
-                .then(|| (id, location_xyz(building, terrain)))
+                .then(|| (id, location_xyz(building, building_status.on_bridge(), terrain)))
         })
         .collect();
     own_building_pick(
         &buildings,
-        location_xyz(leader, terrain),
+        location_xyz(leader, leader_status.on_bridge(), terrain),
         mode,
         |building| building_threat(entities, houses, resolved_terrain, leader.owner(), building),
     )
@@ -2467,7 +2478,7 @@ fn team_building_approach_cell(
     building: u64,
     rules: &RuleSet,
 ) -> Option<(u16, u16)> {
-    let leader = entities.get(leader)?;
+    let (leader, leader_status) = entities.get_with_status(leader)?;
     let object = interner.object_type(leader.type_ref(), rules)?;
     let building = entities.get(building)?;
     let location = position_world_coord(&building.position);
@@ -2485,7 +2496,7 @@ fn team_building_approach_cell(
         terrain,
         leader_cell,
         object.movement_zone,
-        leader.on_bridge(),
+        leader_status.on_bridge(),
     )?;
     nearby_passable_cell(
         playfield_bounds,
@@ -2534,7 +2545,7 @@ pub(super) fn team_find_target_building(
 ) -> Option<u64> {
     let index = argument & 0xFFFF;
     let mode = (argument as u32) >> 16;
-    let unit_entity = entities.get(unit)?;
+    let (unit_entity, unit_status) = entities.get_with_status(unit)?;
     let owner = unit_entity.owner();
     let enemy = houses.get(&owner).and_then(|house| house.enemy_house());
     let terrain = resolved_terrain;
@@ -2546,7 +2557,7 @@ pub(super) fn team_find_target_building(
         })
         .map(|(id, building)| TargetBuilding {
             id,
-            location: location_xyz(building, terrain),
+            location: location_xyz(building, entities.on_bridge(id), terrain),
             enemy_owned: Some(building.owner()) == enemy,
             allied: alliances.is_allied(interner, owner, building.owner()),
             passive: houses
@@ -2563,7 +2574,7 @@ pub(super) fn team_find_target_building(
         .is_some_and(|metadata| metadata.only_target_house_enemy);
     target_building_pick(
         &buildings,
-        location_xyz(unit_entity, terrain),
+        location_xyz(unit_entity, unit_status.on_bridge(), terrain),
         mode,
         only_enemy,
         |building| building_threat(entities, houses, resolved_terrain, owner, building),
@@ -2581,8 +2592,14 @@ fn building_threat(
     building: u64,
 ) -> i32 {
     let coords = entities
-        .get(building)
-        .map(|building| crate::sim::movement::ground_pose::object_get_coords(building, terrain))
+        .get_with_status(building)
+        .map(|(building, status)| {
+            crate::sim::movement::ground_pose::object_get_coords(
+                building,
+                status.on_bridge(),
+                terrain,
+            )
+        })
         .expect("a scored building is live");
     let cell = crate::util::lepton::lepton_to_cell_packed;
     house_threat_at_cell(houses, terrain, owner, (cell(coords.x), cell(coords.y)))
@@ -2670,9 +2687,10 @@ fn member_ammo(entity: &GameEntity, object: &crate::rules::object_type::ObjectTy
 /// An object's Location (`+0x9C`) as the building finders read it.
 fn location_xyz(
     entity: &GameEntity,
+    on_bridge: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> [i32; 3] {
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let location = crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
     [location.x, location.y, location.z]
 }
 

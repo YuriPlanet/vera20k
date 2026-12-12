@@ -47,11 +47,15 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
             .set_for_test(Some(TargetKind::Entity(target_id)));
     }
     {
-        let target = sim.substrate.entities.get_mut(target_id).unwrap();
+        let (target, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(target_id)
+            .unwrap();
         target.position.set_rx_for_test(4);
         target.position.set_ry_for_test(0);
         target.health.set_for_test(0);
-        target.death.set_dying_for_test(true);
+        status.death_mut_for_test().set_dying_for_test(true);
     }
 
     let wave_id = sim.substrate.allocate_stable_id();

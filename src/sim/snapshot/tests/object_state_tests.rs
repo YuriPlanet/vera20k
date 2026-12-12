@@ -189,9 +189,12 @@ fn restore_rejects_a_live_infantryman_with_the_dying_mark() {
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "E1", "Americans", 5, 5);
         entity.set_category_for_test(category);
-        entity.death.set_dying_for_test(true);
-        entity.lifecycle.set_object_alive_for_test(object_alive);
         sim.substrate.entities.insert(entity);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.death_mut_for_test().set_dying_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(object_alive);
         let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         assert_eq!(
@@ -1262,8 +1265,6 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     let mut sim = Simulation::new();
     let entity_id = sim.substrate.allocate_stable_id();
     let mut entity = GameEntity::test_default(entity_id, "MTNK", "Americans", 5, 7);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
     entity.seldom.in_logic_vector.set_for_test(true);
     entity.position.set_z_for_test(3);
     entity.position.set_exact_z_leptons_for_test(Some(-37));
@@ -1277,6 +1278,15 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         },
     )));
     sim.substrate.entities.insert(entity);
+    let status = sim
+        .substrate
+        .entities
+        .status_mut_for_test(entity_id)
+        .unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
     sim.substrate
         .logic
         .try_push(entity_id, crate::sim::world::ObjectKind::Entity)
@@ -1298,10 +1308,10 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         .restore_after_snapshot_load()
         .expect("active detached tube object restores");
 
-    let restored_entity = restored
+    let (restored_entity, restored_status) = restored
         .substrate
         .entities
-        .get(entity_id)
+        .get_with_status(entity_id)
         .expect("tube mover restored");
     assert_eq!(restored_entity.position.z(), 3);
     assert_eq!(restored_entity.position.exact_z_leptons(), Some(-37));
@@ -1317,7 +1327,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
             }
         ))
     );
-    assert!(!restored_entity.lifecycle.cell_marked());
+    assert!(!restored_status.cell_marked());
     assert!(
         !restored
             .substrate

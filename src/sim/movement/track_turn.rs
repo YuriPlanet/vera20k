@@ -87,10 +87,10 @@ impl Simulation {
         bridge_state_changed: &mut bool,
     ) -> Result<TrackProcessEntry, crate::sim::world::FrameAdvanceError> {
         let frame = self.session.binary_frame();
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(TrackProcessEntry::Return);
         };
-        if entity.death.is_dying() || !entity.lifecycle.object_alive() {
+        if status.is_dying() || !status.is_object_alive() {
             return Ok(TrackProcessEntry::Return);
         }
         if super::track_head::active_track_family(entity).is_some() {
@@ -229,9 +229,14 @@ impl Simulation {
                 effects,
             )?;
             // Native reloads these three bytes after the synchronous callback.
-            if !self.substrate.entities.get(id).is_some_and(|e| {
-                e.lifecycle.object_alive() && !e.lifecycle.in_limbo() && !e.is_falling_down()
-            }) {
+            if !self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(e, status)| {
+                    status.is_object_alive() && !status.in_limbo() && !e.is_falling_down()
+                })
+            {
                 return Ok(TrackProcessEntry::Return);
             }
         }
@@ -276,8 +281,8 @@ pub(crate) fn track_process_rest_tail(
     id: u64,
     rules: &RuleSet,
 ) {
-    if !entities.get(id).is_some_and(|entity| {
-        entity.lifecycle.object_alive()
+    if !entities.get_with_status(id).is_some_and(|(entity, status)| {
+        status.is_object_alive()
             && entity
                 .locomotor
                 .as_ref()
@@ -311,13 +316,13 @@ pub(crate) fn track_process_rest_tail(
 /// SetSpeedFraction(0). Original whole-Process controls: track_order_path
 /// --rest.
 pub(crate) fn track_rest_speed_tail(entities: &mut EntityStore, id: u64) {
-    if let Some(entity) = entities.get_mut_if(id, |entity| {
+    if let Some((entity, _)) = entities.get_mut_if_with_status(id, |entity, status| {
         entity.locomotor.as_ref().is_some_and(|loco| {
             // The speed first: a unit at rest is let go without its
             // path being read (VERA-only order; every test only reads).
             TrackFamily::from_kind(loco.active_kind()).is_some_and(|family| {
                 entity.foot_speed.speed_fraction_is_positive()
-                    && entity.lifecycle.object_alive()
+                    && status.is_object_alive()
                     && loco.track_destination(family).is_none()
                     && loco.track_head(family).is_none()
                     && entity
@@ -353,7 +358,7 @@ fn track_movement_gates(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     let moving = super::motion_query::is_moving(entity).unwrap_or(false);
@@ -386,8 +391,14 @@ fn track_movement_gates(
             )
         {
             let terrain = resolved_terrain;
-            if let Some(entity) = entities.get_mut(id) {
-                super::navcom::track_move_to(entity, coord, terrain, session.binary_frame());
+            if let Some((entity, status)) = entities.get_mut_with_status(id) {
+                super::navcom::track_move_to(
+                    entity,
+                    *status,
+                    coord,
+                    terrain,
+                    session.binary_frame(),
+                );
             }
         }
         return false;
@@ -398,7 +409,7 @@ fn track_movement_gates(
     // No turn was active above; dropping the track clears +40, and the
     // waypoint's Move_To sets only +4C. The immediate Is_Moving_Now
     // wake test therefore fails. Wakes are sampled in the frame batch.
-    if entity.in_playfield() && mission != Some(MissionType::Enter) && moving {
+    if status.in_playfield() && mission != Some(MissionType::Enter) && moving {
         let destination = super::track_path::track_destination_or_null(entity);
         // Unrepresented precheck inputs (no zone topology or bounds in a
         // component fixture) admit Process_Movement unchanged.

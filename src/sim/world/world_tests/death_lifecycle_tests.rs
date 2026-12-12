@@ -151,12 +151,12 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         vec![11, 31, 10]
     );
     for id in [11, 31, 10] {
-        let entity = fatal.substrate.entities.get(id).unwrap();
+        let (entity, status) = fatal.substrate.entities.get_with_status(id).unwrap();
         // KillPassengers (`0x00707CB0`) stores no Health: the passenger
         // keeps its own through RecordKill and UnInit.
         let health = if id == 11 { 100 } else { 0 };
         assert_eq!(entity.health.current(), health, "object {id}");
-        assert!(!entity.lifecycle.object_alive());
+        assert!(!status.is_object_alive());
         assert!(!entity.seldom.in_logic_vector.is_member());
     }
     let listener = fatal.substrate.entities.get(30).unwrap();
@@ -360,7 +360,7 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
     sim.process_rocket(1, &rules, &mut crate::sim::world::FrameEffects::default());
 
     assert!(
-        !sim.substrate.entities.get(1).unwrap().is_object_alive(),
+        !sim.substrate.entities.is_object_alive(1),
         "Detonate UnInits the missile"
     );
     assert_eq!(
@@ -419,14 +419,14 @@ fn mutual_same_tick_death_both_dying_then_flushed() {
     assert!(
         a.substrate
             .entities
-            .get(1)
-            .is_some_and(|e| e.death.is_dying())
+            .status(1)
+            .is_some_and(crate::sim::entity_store::HotStatus::is_dying)
     );
     assert!(
         a.substrate
             .entities
-            .get(2)
-            .is_some_and(|e| e.death.is_dying())
+            .status(2)
+            .is_some_and(crate::sim::entity_store::HotStatus::is_dying)
     );
     // Drain order = death (enqueue) order, deterministic.
     assert_eq!(a.substrate.pending_delete.object_ids(), vec![1, 2]);

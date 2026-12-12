@@ -84,14 +84,14 @@ pub fn team_remove_member(
     if !teams.drop_member(team_id, entity_id, member_type) {
         return;
     }
-    let idles = entities.get_mut(entity_id).is_some_and(|entity| {
-        entity.mission.clear_suspended();
-        entity.navigation.clear_suspended_nav_com();
-        entity.seldom.suspended_attack_target.clear();
-        entity.lifecycle.object_alive()
-            && !entity.crash.is_crashing()
-            && !entity.lifecycle.in_limbo()
-    });
+    let idles = entities
+        .get_mut_with_status(entity_id)
+        .is_some_and(|(entity, status)| {
+            entity.mission.clear_suspended();
+            entity.navigation.clear_suspended_nav_com();
+            entity.seldom.suspended_attack_target.clear();
+            status.is_object_alive() && !entity.crash.is_crashing() && !status.in_limbo()
+        });
     let scoped = object_placement_scope_active(object_placement_scope_depth);
     if idles && !no_idle && !scoped {
         call_follow_ups.idle(entity_id);

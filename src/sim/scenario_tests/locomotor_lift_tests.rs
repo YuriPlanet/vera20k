@@ -72,6 +72,7 @@ fn climb(sim: &mut Simulation, rules: &RuleSet, grid: &PathGrid, tank: u64) {
         run_until(sim, rules, grid, 200, |sim| {
             crate::sim::movement::air_movement::current_fly_height(
                 entity(sim, tank),
+                sim.test_parts().substrate.entities.on_bridge(tank),
                 sim.test_parts().map.resolved_terrain.as_ref(),
             ) > 200
         }),
@@ -182,6 +183,7 @@ fn pull_sensor_ship_across_cell(
             && at != origin
             && crate::sim::movement::air_movement::is_high_flying(
                 held,
+                sim.test_parts().substrate.entities.status(ship).unwrap_or_default(),
                 sim.test_parts().map.resolved_terrain.as_ref(),
                 Some((&runtime.resources.rules, &sim.test_parts().interner)),
             )
@@ -330,7 +332,7 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
     );
     let sim = &runtime.simulation;
     let freed = entity(sim, ship);
-    assert!(freed.lifecycle.object_alive());
+    assert!(sim.test_parts().substrate.entities.is_object_alive(ship));
     assert_eq!(freed.owner(), player);
     assert_eq!((freed.position.rx(), freed.position.ry()), at);
     assert_eq!(
@@ -775,7 +777,7 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
         climb(&mut sim, &rules, &grid, tank);
         if death {
             kill(&mut sim, &rules, magnetron, tank);
-            assert!(!entity(&sim, magnetron).lifecycle.object_alive());
+            assert!(!sim.test_parts().substrate.entities.is_object_alive(magnetron));
         } else {
             move_away(&mut sim, magnetron);
             assert!(
@@ -845,7 +847,7 @@ fn retail_tank_killed_in_the_air_is_uninit_at_once() {
         }
         kill(&mut sim, &rules, tank, magnetron);
         assert!(
-            !entity(&sim, tank).lifecycle.object_alive(),
+            !sim.test_parts().substrate.entities.is_object_alive(tank),
             "dropped {dropped}"
         );
         assert_eq!(

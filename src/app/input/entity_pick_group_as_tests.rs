@@ -32,7 +32,7 @@ fn scene() -> Simulation {
         (6, "BETA", EntityCategory::Unit),
     ] {
         let ty = sim.intern(name);
-        let mut e = GameEntity::new_at_frame_zero_for_test(
+        let e = GameEntity::new_at_frame_zero_for_test(
             id,
             10,
             10,
@@ -46,9 +46,17 @@ fn scene() -> Simulation {
             5,
             false,
         );
-        e.lifecycle.set_object_alive_for_test(true);
-        e.lifecycle.set_in_limbo_for_test(id == 6);
         sim.entities_mut_for_test().insert(e);
+        let status = sim
+            .entities_mut_for_test()
+            .status_mut_for_test(id)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(id == 6);
     }
     sim
 }

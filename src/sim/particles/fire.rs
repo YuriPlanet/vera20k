@@ -145,10 +145,10 @@ impl FireWorld for LiveFire<'_> {
         // (AttachedSystem=) is no Techno, so the caller ends spawning
         // (vt+0xF8, 0x0062FBC9) as for no owner.
         let owner_id = owner?;
-        let entity = entities.get(owner_id)?;
+        let (entity, status) = entities.get_with_status(owner_id)?;
         let body_facing = entities.body_facing(owner_id)?;
         let attack_target = entities.attack_target_of(owner_id);
-        let alive = entity.is_object_alive();
+        let alive = status.is_object_alive();
         let frame = binary_frame;
         let terrain = resolved_terrain;
         // 0x0062FA20 tests +0x2B4, which the killing hit already cleared.
@@ -167,7 +167,7 @@ impl FireWorld for LiveFire<'_> {
                     terrain_objects,
                     cells.as_ref(),
                 )?;
-                let location = object_location(entity, terrain);
+                let location = object_location(entity, status.on_bridge(), terrain);
                 let flh = fire_coordinate(
                     entities,
                     interner,
@@ -627,13 +627,19 @@ fn damage_cell(
     while let Some(member) = current {
         let terrain = sim.map.resolved_terrain.as_ref();
         let receiver = match member {
-            CellObjectMember::Entity(id) => sim.substrate.entities.get(id).map(|entity| {
-                let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
-                (
-                    [location.x, location.y, location.z],
-                    entity.health.current() > 0 && entity.is_object_alive() && Some(id) != owner,
-                )
-            }),
+            CellObjectMember::Entity(id) => {
+                sim.substrate.entities.get_with_status(id).map(|(entity, status)| {
+                    let location = crate::sim::movement::ground_pose::object_location(
+                        entity,
+                        status.on_bridge(),
+                        terrain,
+                    );
+                    (
+                        [location.x, location.y, location.z],
+                        entity.health.current() > 0 && status.is_object_alive() && Some(id) != owner,
+                    )
+                })
+            }
             CellObjectMember::Terrain(id) => sim.terrain_objects.objects().get(&id).map(|object| {
                 let location = object.world_coord();
                 (

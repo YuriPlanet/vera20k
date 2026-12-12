@@ -107,6 +107,7 @@ fn veterancy_promotion_step(
     {
         return None;
     }
+    let on_bridge = substrate.entities.on_bridge(id);
     let (entity, flashing) = substrate.entities.get_mut_with_flashing(id)?;
     let promotion = entity
         .veterancy
@@ -116,7 +117,8 @@ fn veterancy_promotion_step(
     // out so the accessibility line can name the game's own object without a
     // second lookup or a guessed translation. Transient fact only.
     let type_id = entity.type_ref();
-    let world = crate::sim::movement::ground_pose::object_location(entity, terrain).into();
+    let world =
+        crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain).into();
     let sound = match promotion {
         crate::sim::combat::veterancy::Promotion::Elite => {
             rules.general.upgrade_elite_sound.as_deref()
@@ -624,9 +626,17 @@ pub(super) fn drop_airborne_target_step(
     else {
         return false;
     };
-    if !entities.get(target_id).is_some_and(|target| {
-        crate::sim::movement::air_movement::is_high_flying(target, terrain, Some((rules, interner)))
-    }) {
+    if !entities
+        .get_with_status(target_id)
+        .is_some_and(|(target, target_status)| {
+            crate::sim::movement::air_movement::is_high_flying(
+                target,
+                target_status,
+                terrain,
+                Some((rules, interner)),
+            )
+        })
+    {
         return false;
     }
     let _ = leave_target_represented(
@@ -800,10 +810,7 @@ pub(super) fn mission_counter_step(
 /// [`GameEntity::is_object_alive`]: crate::sim::game_entity::GameEntity::is_object_alive
 /// [`GameEntity::mission_handler_due`]: crate::sim::game_entity::GameEntity::mission_handler_due
 pub(crate) fn ai_alive(substrate: &ObjectSubstrate, id: u64) -> bool {
-    substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.is_object_alive())
+    substrate.entities.is_object_alive(id)
 }
 
 /// `TechnoClass::AI_Update`'s leading common steps, in native order: the
@@ -1889,20 +1896,21 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
     if !drops {
         return false;
     }
-    let target = target_slot.and_then(|slot| entities.get_slot(slot));
-    let target_obj = target.and_then(|target| interner.object_type(target.type_ref(), rules));
+    let target = target_slot.and_then(|slot| Some((slot, entities.get_slot(slot)?)));
+    let target_obj = target.and_then(|(_, target)| interner.object_type(target.type_ref(), rules));
     if target.is_some() && target_obj.is_none() {
         return false;
     }
     let infantry = entity.category() == EntityCategory::Infantry;
     let target_building = target
-        .and_then(|target| target_obj.map(|target_obj| (target, target_obj)))
-        .filter(|(target, _)| target.category() == EntityCategory::Structure);
+        .and_then(|(slot, target)| target_obj.map(|target_obj| (slot, target, target_obj)))
+        .filter(|(_, target, _)| target.category() == EntityCategory::Structure);
     let occupiable = infantry
-        && target_building.is_some_and(|(target, target_obj)| {
+        && target_building.is_some_and(|(slot, target, target_obj)| {
             crate::sim::passenger::can_dock_occupier_garrison(
                 entity,
                 target,
+                entities.status_at(slot),
                 obj,
                 target_obj,
                 target.passenger_role().occupants(),
@@ -1916,7 +1924,7 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
             )
         });
     let engineer = infantry && obj.engineer;
-    let overpowers = target_building.is_some_and(|(_, target_obj)| target_obj.overpowerable)
+    let overpowers = target_building.is_some_and(|(_, _, target_obj)| target_obj.overpowerable)
         && target_scan::weapon_at_index(entities, interner, rules, id, 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
@@ -1933,7 +1941,7 @@ fn update_attached_managers<'sim>(
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
-) -> Option<&'sim GameEntity> {
+) -> Option<(&'sim GameEntity, crate::sim::entity_store::HotStatus)> {
     if crate::sim::bomb::bomb_fuse_expired(&sim.substrate.entities, &sim.bombs, &sim.session, id) {
         sim.bomb_detonate(id, rules, ctx.overlay_registry, &mut ctx.effects);
     }
@@ -1967,7 +1975,7 @@ fn update_attached_managers<'sim>(
             rules,
         );
     }
-    sim.substrate.entities.get(id)
+    sim.substrate.entities.get_with_status(id)
 }
 
 /// The shared post-acquisition sequence of `TechnoClass::AI_Update`:
@@ -1996,6 +2004,7 @@ pub(super) fn techno_after_acquisition(
     let Some((mut entity, quiet)) = sim.substrate.entities.get_and_quiet(id) else {
         return false;
     };
+    let mut status = sim.substrate.entities.status(id).unwrap_or_default();
     // Defense-in-depth: never let `QUIET` skip an attached bomb's fuse step
     // even in release builds where `check_quiet` debug assertions are off.
     if !quiet || sim.bombs.has_bomb(id) {
@@ -2003,12 +2012,15 @@ pub(super) fn techno_after_acquisition(
             || sim.substrate.slave_managers.get(id).is_some()
             || entity.capture_manager().is_some()
         {
-            let Some(updated) = update_attached_managers(sim, id, rules, ctx, outcome) else {
+            let Some((updated, updated_status)) =
+                update_attached_managers(sim, id, rules, ctx, outcome)
+            else {
                 return false;
             };
             entity = updated;
+            status = updated_status;
         }
-        if !entity.is_object_alive() {
+        if !status.is_object_alive() {
             return false;
         }
     }
@@ -2414,9 +2426,10 @@ pub fn object_seen_by(
     terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     viewer: crate::sim::intern::InternedId,
 ) -> bool {
-    if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+    if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
     let owner = entity.owner();
@@ -2584,9 +2597,9 @@ pub(super) fn healer_target_drop_step(
     let Some(TargetKind::Entity(target_id)) = target(entities) else {
         return;
     };
-    let Some(aircraft) = entities
-        .get(target_id)
-        .filter(|object| object.category() == EntityCategory::Aircraft)
+    let Some((aircraft, aircraft_status)) = entities
+        .get_with_status(target_id)
+        .filter(|(object, _)| object.category() == EntityCategory::Aircraft)
     else {
         return;
     };
@@ -2598,6 +2611,7 @@ pub(super) fn healer_target_drop_step(
     }
     let airborne = crate::sim::movement::air_movement::current_fly_height(
         aircraft,
+        aircraft_status.on_bridge(),
         map.resolved_terrain.as_ref(),
     ) > 0;
     let padded = occupancy
@@ -2702,13 +2716,15 @@ pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame
 /// A building whose countdown ran and flipped its flash phase relights its
 /// slot anims (`0x006FAC62..0x006FACC8`).
 fn flash_step(substrate: &mut ObjectSubstrate, id: u64, frame: u32) {
-    let Some((slot, entity)) = substrate.entities.get_in_hot_slot(id) else {
+    let Some(slot) = substrate.entities.slot_of(id) else {
         return;
     };
-    if !entity.is_object_alive() || !substrate.entities.flashing_at(slot).counting() {
+    if !substrate.entities.status_at(slot).is_object_alive()
+        || !substrate.entities.flashing_at(slot).counting()
+    {
         return;
     }
-    let category = entity.category();
+    let category = substrate.entities.category_at(slot);
     let Some(flashing) = substrate.entities.flashing_mut(id) else {
         return;
     };

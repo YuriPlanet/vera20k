@@ -453,9 +453,13 @@ fn a_launch_asks_the_missiles_aircraft_entry_query() {
                 &mut crate::sim::world::FrameEffects::default(),
             );
         }
-        let child = sim.substrate.entities.get(child_id).expect("child alive");
+        let (child, child_status) = sim
+            .substrate
+            .entities
+            .get_with_status(child_id)
+            .expect("child alive");
         (
-            child.lifecycle.in_limbo(),
+            child_status.in_limbo(),
             position_world_coord(&child.position) == before,
             (child.position.rx(), child.position.ry()),
         )
@@ -938,8 +942,8 @@ fn retail_launches(
         let child = owner_entity.spawn_manager().unwrap().slots[slot]
             .spawn
             .expect("the slot keeps its missile");
-        let missile = sim.substrate.entities.get(child).unwrap();
-        assert!(!missile.lifecycle.in_limbo(), "slot {slot} launched");
+        let (missile, missile_status) = sim.substrate.entities.get_with_status(child).unwrap();
+        assert!(!missile_status.in_limbo(), "slot {slot} launched");
         launches.push((
             child,
             RetailLaunch {
@@ -947,6 +951,7 @@ fn retail_launches(
                 missile_exact_z: missile.position.exact_z_leptons(),
                 missile_height: crate::sim::movement::air_movement::current_fly_height(
                     missile,
+                    missile_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 ),
                 owner: position_world_coord(&owner_entity.position),
@@ -1088,12 +1093,5 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     let missile = docked(&sim).expect("a docked missile");
     sim.detach_all_pointer_expired(v3, &rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(docked(&sim), Some(missile));
-    assert!(
-        sim.substrate
-            .entities
-            .get(missile)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(missile));
 }

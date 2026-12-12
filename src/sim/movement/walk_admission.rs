@@ -117,13 +117,13 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "test-support"))]
         self.export_bridge_engineer_entry_inputs(id, rules, "walk-prehead");
-        let actor = self
+        let (actor, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("retired Walk admission owner")?;
         let physical = ground_pose::position_world_coord(&actor.position);
-        let on_bridge = actor.on_bridge();
+        let on_bridge = status.on_bridge();
         //75B302 retains the original word for+1AC. Only the coordinate
         //vector uses &7 at75B5A7; an empty (-1) word therefore selects NW.
         let direction = actor
@@ -278,15 +278,17 @@ impl Simulation {
                     rules,
                 );
             }
-            let (actor, body_facing) = self
+            let (actor, mut hot) = self
                 .substrate
                 .entities
-                .get_mut_with_body_facing(id)
+                .hot_slot_mut(id)
                 .ok_or("retired Walk head owner")?;
             if selected {
+                let alive = hot.status().is_object_alive();
                 super::walk_head::finish_fresh_head(
                     actor,
-                    body_facing,
+                    alive,
+                    hot.body_facing_mut(),
                     self.session.binary_frame(),
                 );
             } else {

@@ -522,11 +522,14 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
     owner.set_fall_rate_for_test(cap);
     let bytes = serde_json::to_vec(owner).unwrap();
     let mut restored: GameEntity = serde_json::from_slice(&bytes).unwrap();
-    restored.lifecycle.set_in_limbo_for_test(false);
-    restored.lifecycle.set_cell_marked_for_test(false);
     restored.position.put_z(512);
     restored.begin_bomb_fall();
     *sim.substrate.entities.get_mut(101).unwrap() = restored;
+    let status = sim.substrate.entities.status_mut_for_test(101).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
     sim.object_ai_fall(101, &rules, None, &mut FrameEffects::default())
         .unwrap();
     let owner = sim.substrate.entities.get(101).unwrap();

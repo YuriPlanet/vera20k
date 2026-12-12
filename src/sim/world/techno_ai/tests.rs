@@ -152,9 +152,12 @@ fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
     sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(prior));
     sim.object_ai_visit_one(victim, Some(&rules), &mut ObjectAiCtx::default());
     assert!(
-        sim.substrate.entities.get(victim).is_none_or(|entity| {
-            !entity.lifecycle.object_alive() || entity.health.current() <= 0
-        }),
+        sim.substrate
+            .entities
+            .get_with_status(victim)
+            .is_none_or(|(entity, status)| {
+                !status.is_object_alive() || entity.health.current() <= 0
+            }),
         "Rocking's C4 request must reach the real fatal receiver, not a no-op hook"
     );
 }
@@ -260,7 +263,9 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                     None,
                     &mut FrameEffects::default(),
                 );
-                assert!(sim.substrate.entities.get(victim).unwrap().ai_frozen());
+                let (victim_entity, victim_status) =
+                    sim.substrate.entities.get_with_status(victim).unwrap();
+                assert!(victim_entity.ai_frozen(victim_status));
             }
             "tube" => {
                 sim.substrate
@@ -279,14 +284,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
             }
             "limbo" => {
                 sim.techno_limbo_with_context(victim, super::super::UninitContext::new(&rules));
-                assert!(
-                    sim.substrate
-                        .entities
-                        .get(victim)
-                        .unwrap()
-                        .lifecycle
-                        .in_limbo()
-                );
+                assert!(sim.substrate.entities.in_limbo(victim));
             }
             _ => unreachable!(),
         }
@@ -977,13 +975,17 @@ fn insert_s2_scoped_move_unit(
     // Out of limbo, where `FootClass::AI` admits a Process (`0x004DA86E`).
     // The ground corridor's Walk Process takes its idle tail (Walk75BCE3)
     // on the first Process.
-    e.lifecycle.set_in_limbo_for_test(false);
     e.locomotor = Some(
         crate::sim::movement::locomotor::LocomotorState::for_test_kind(
             crate::rules::locomotor_type::LocomotorKind::Walk,
         ),
     );
     entities.insert(e);
+    entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 }
 
 /// Load trusts serialized MissionCom: a save carrying a verb-committed

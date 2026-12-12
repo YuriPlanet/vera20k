@@ -50,8 +50,12 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     Simulation::initialize_airstrike(&sim.interner, &mut sim.substrate, 999, &manager_rules);
     // The oracle's target mark is Object+0x74, which IsHighFlying reads.
     let marked = input["target_marked"].as_bool().unwrap_or(true);
-    let target = sim.substrate.entities.get_mut(2).unwrap();
-    target.lifecycle.set_cell_marked_for_test(marked);
+    sim.substrate
+        .entities
+        .status_mut_for_test(2)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(marked);
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     let state = input["state"].as_u64().unwrap_or(3) as u8;
     entity.mission.set_handler_state(u32::from(state));

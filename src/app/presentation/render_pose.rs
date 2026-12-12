@@ -76,6 +76,7 @@ impl RenderPose {
     pub fn read(
         entity: &GameEntity,
         body_facing: crate::sim::movement::FacingClass,
+        on_bridge: bool,
         ion_blast_lift: i8,
         frame: u32,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
@@ -98,7 +99,9 @@ impl RenderPose {
                 .map_or(0., |r| r.draw_pitch()),
             visual_lift: f32::from(ion_blast_lift),
             recoil: entity.voxel_recoil(),
-            slope: crate::sim::movement::slope_transition::phase_for_entity(entity, frame),
+            slope: crate::sim::movement::slope_transition::phase_for_entity(
+                entity, on_bridge, frame,
+            ),
             turret: entity
                 .barrel_facing
                 .as_ref()

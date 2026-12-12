@@ -438,9 +438,12 @@ fn apc_world_xy(sim: &Simulation, apc_id: u64) -> [i32; 2] {
 }
 
 fn assert_apc_matches(actual: &Simulation, expected: &Simulation, apc_id: u64) {
-    let got = actual.entities().get(apc_id).expect("reloaded APC");
+    let (got, got_status) = actual
+        .entities()
+        .get_with_status(apc_id)
+        .expect("reloaded APC");
     let want = expected.entities().get(apc_id).expect("reference APC");
-    assert!(got.lifecycle.object_alive() && !got.lifecycle.in_limbo());
+    assert!(got_status.is_object_alive() && !got_status.in_limbo());
     assert_eq!(apc_world_xy(actual, apc_id), apc_world_xy(expected, apc_id));
     assert_eq!(got.health.current(), want.health.current());
     assert_eq!(

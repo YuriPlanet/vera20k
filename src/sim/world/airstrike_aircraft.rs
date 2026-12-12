@@ -43,7 +43,8 @@ impl Simulation {
             return result;
         };
         let house_id = boris.owner();
-        let Some(target_entity) = self.substrate.entities.get(target) else {
+        let Some((target_entity, target_status)) = self.substrate.entities.get_with_status(target)
+        else {
             return result;
         };
         //41D8C9 calls GetCoords (+48), not TargetCoords (+A4), and divides
@@ -56,8 +57,11 @@ impl Simulation {
         let target = if keep_object {
             TargetKind::Entity(target)
         } else {
-            let coord =
-                ground_pose::object_get_coords(target_entity, self.map.resolved_terrain.as_ref());
+            let coord = ground_pose::object_get_coords(
+                target_entity,
+                target_status.on_bridge(),
+                self.map.resolved_terrain.as_ref(),
+            );
             TargetKind::Cell(
                 crate::util::lepton::lepton_to_cell_packed(coord.x) as u16,
                 crate::util::lepton::lepton_to_cell_packed(coord.y) as u16,
@@ -195,8 +199,11 @@ mod tests {
             return;
         };
         let owner = sim.substrate.entities.get(boris).unwrap().owner();
+        let (target_entity, target_status) =
+            sim.substrate.entities.get_with_status(target).unwrap();
         let at = ground_pose::object_get_coords(
-            sim.substrate.entities.get(target).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         let sortie = sim.create_airstrike_aircraft(
@@ -213,7 +220,7 @@ mod tests {
         let first = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
         let position = (first.position.rx(), first.position.ry());
         for id in sortie.aircraft {
-            let plane = sim.substrate.entities.get(id).unwrap();
+            let (plane, plane_status) = sim.substrate.entities.get_with_status(id).unwrap();
             assert_eq!(plane.owner(), owner);
             assert_eq!(plane.airstrike_link(), Some(boris));
             assert!(plane.seldom.spawn_owner_id.owner().is_none());
@@ -228,7 +235,7 @@ mod tests {
             // the designated Cell; CreateAir65EA5C's final Commence retains it.
             assert_eq!(plane.mission.current().known(), Some(MissionType::Hunt));
             assert_eq!((plane.position.rx(), plane.position.ry()), position);
-            assert!(!plane.lifecycle.in_limbo());
+            assert!(!plane_status.in_limbo());
         }
     }
 
@@ -270,8 +277,11 @@ mod tests {
         let target = sim
             .spawn_object_limbo_at_height("MTNK", "Americans", 41, 40, 0, 0, &rules)
             .unwrap();
+        let (target_entity, target_status) =
+            sim.substrate.entities.get_with_status(target).unwrap();
         let at = ground_pose::object_get_coords(
-            sim.substrate.entities.get(target).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         let sortie = sim.create_airstrike_aircraft(

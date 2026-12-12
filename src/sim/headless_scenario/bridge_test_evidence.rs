@@ -711,12 +711,7 @@ fn repair_ordinary_bridge(
             )
             .unwrap();
         published |= output.tick.bridge_state_changed;
-        if scene
-            .sim()
-            .entities()
-            .get(engineer)
-            .is_none_or(|e| !e.lifecycle.object_alive())
-        {
+        if !scene.sim().entities().is_object_alive(engineer) {
             consumed = true;
             eprintln!(
                 "BRIDGE_ENGINEER hut{hut_coord:?} consumed frame{}",

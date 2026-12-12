@@ -274,9 +274,6 @@ fn damage_feedback_matches_original_draws_house_admission_coordinates_and_contin
         let mut target = GameEntity::test_default(1, "E1", "FeedbackHouse", 13, 14);
         target.set_category_for_test(EntityCategory::Infantry);
         target.health.set_for_test(100);
-        target.lifecycle.set_in_limbo_for_test(false);
-        target.lifecycle.set_cell_marked_for_test(true);
-        target.set_in_playfield(true);
         let coordinate = &input["coordinate"];
         target.position.put_location(DriveCoord {
             x: coordinate[0].as_i64().unwrap() as i32,
@@ -303,6 +300,10 @@ fn damage_feedback_matches_original_draws_house_admission_coordinates_and_contin
             },
         ));
         sim.substrate.entities.insert(target);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status.set_in_playfield_for_test(true);
         let warhead = sim.interner.intern("FeedbackWH");
         sim.main_rng = SimRng::from_native_state_hex_for_test(boundary(row, "before", "main"));
         sim.scenario_rng =

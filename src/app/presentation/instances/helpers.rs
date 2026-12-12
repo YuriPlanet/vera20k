@@ -926,18 +926,25 @@ mod tests {
                 0,
                 false,
             );
-            building
-                .lifecycle
+            let mut status = crate::sim::entity_store::HotStatus::default();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["active"].as_bool().unwrap_or(true));
-            building
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
             let coord = crate::sim::movement::ground_pose::position_world_coord(&building.position);
             assert_eq!(
                 serde_json::json!([coord.x, coord.y, coord.z]),
                 native["object_coords"]
             );
-            let building = ObjectRecord::of_test(&building);
+            let building = ObjectRecord::of_test_in_with_hot(
+                &building,
+                crate::sim::movement::FacingClass::default(),
+                status,
+                None,
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+            );
             let admitted = |purpose| {
                 tactical_entity_admission(
                     purpose,
@@ -1014,11 +1021,12 @@ mod tests {
                 0,
                 true,
             );
-            entity
-                .lifecycle
+            let mut status = crate::sim::entity_store::HotStatus::default();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
             // Native fixture supplies its coordinate independently of class
             // construction; match it rather than testing Infantry's default slot.
@@ -1048,7 +1056,13 @@ mod tests {
             if revealed {
                 fog.mark_visible_for_owner(local, 10, 20);
             }
-            let entity = ObjectRecord::of_test(&entity);
+            let entity = ObjectRecord::of_test_in_with_hot(
+                &entity,
+                crate::sim::movement::FacingClass::default(),
+                status,
+                None,
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+            );
             let admitted = |purpose| {
                 tactical_entity_admission(
                     purpose,
@@ -1099,8 +1113,12 @@ mod tests {
         );
         aircraft.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
         aircraft.position.set_exact_z_leptons_for_test(Some(900));
-        aircraft.lifecycle.set_in_limbo_for_test(true);
         sim.entities_mut_for_test().insert(aircraft);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
         sim.reveal(1);
         // A headless Reveal commits no exact Z; lift the aircraft back to 900
         // and resubmit its display, as a takeoff does.

@@ -47,7 +47,10 @@ fn gsi_04_05_attack_frame_rules_with_general(general: &str) -> RuleSet {
 fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     let rules = gsi_04_05_attack_frame_rules();
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     for (id, type_name) in [
         (2, "NORMAL"),
         (3, "MOD1X1"),
@@ -57,15 +60,18 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     ] {
         let mut target = make_entity_owned(id, type_name, id as u16 + 3, 4, 100, "Victim");
         target.set_category_for_test(EntityCategory::Structure);
-        entities.insert(target);
+        insert_live(&mut entities, target);
     }
     let mut unit_target = make_entity_owned(7, "SOURCE", 10, 4, 100, "Victim");
     unit_target.set_category_for_test(EntityCategory::Unit);
-    entities.insert(unit_target);
-    entities.insert(make_entity_owned(8, "SOURCE", 11, 4, 100, "Victim"));
+    insert_live(&mut entities, unit_target);
+    insert_live(
+        &mut entities,
+        make_entity_owned(8, "SOURCE", 11, 4, 100, "Victim"),
+    );
     let mut dead_target = make_entity_owned(9, "NORMAL", 12, 4, 0, "Victim");
     dead_target.set_category_for_test(EntityCategory::Structure);
-    entities.insert(dead_target);
+    insert_live(&mut entities, dead_target);
 
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
@@ -244,10 +250,13 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
 fn gsi_04_05_building_attack_frame_precedes_immune_receiver_exit() {
     let rules = gsi_04_05_attack_frame_rules();
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     let mut target = make_entity_owned(2, "IMMUNE", 5, 4, 100, "Victim");
     target.set_category_for_test(EntityCategory::Structure);
-    entities.insert(target);
+    insert_live(&mut entities, target);
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
     let source_owner = interner.intern("Enemy");
@@ -301,10 +310,13 @@ fn laser_fence_building_returns_before_techno_damage_without_ignore_defenses() {
     .expect("LaserFence rules parse");
     assert!(rules.object("FENCE").unwrap().laser_fence);
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     let mut fence = make_entity_owned(2, "FENCE", 5, 4, 100, "Victim");
     fence.set_category_for_test(EntityCategory::Structure);
-    entities.insert(fence);
+    insert_live(&mut entities, fence);
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
     let source_owner = interner.intern("Enemy");
@@ -361,7 +373,10 @@ fn laser_fence_building_returns_before_techno_damage_without_ignore_defenses() {
 fn gsi_04_05_protected_techno_response_runs_only_on_result_one() {
     let rules = gsi_04_05_attack_frame_rules();
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     for id in 2..=6 {
         let owner = if id == 6 { "Ally" } else { "Victim" };
         let mut victim = make_entity_owned(id, "PROTECTED", id as u16 + 3, 4, 100, owner);
@@ -371,7 +386,7 @@ fn gsi_04_05_protected_techno_response_runs_only_on_result_one() {
                 crate::rules::locomotor_type::LocomotorKind::Drive,
             ),
         );
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
     }
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
@@ -447,7 +462,7 @@ fn sourceless_infantry_hit_takes_the_refused_scatter_arm_and_the_fear_ladder() {
         );
         set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
         let mut entities = EntityStore::new();
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
         let mut interner = test_interner();
         let owner = interner.intern("Test");
         let wh = interner.intern("HITWH");
@@ -1061,7 +1076,7 @@ fn gsi_04_05_building_self_damage_return_zero_stops_receiver_commit() {
     let mut entities = EntityStore::new();
     let mut target = make_entity_owned(5, "SELFNO", 5, 4, 100, "Victim");
     target.set_category_for_test(EntityCategory::Structure);
-    entities.insert(target);
+    insert_live(&mut entities, target);
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
     let wh = interner.intern("HITWH");

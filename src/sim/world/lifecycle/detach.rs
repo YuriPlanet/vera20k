@@ -309,30 +309,42 @@ impl Simulation {
         let mut death_effects = crate::sim::combat::DeathEffects::default();
         let mut under_attack_events = Vec::new();
         // `0x00442532`/`0x00442543`: both ends are GetCoords (vt+0x48).
-        let Some((centre, helipad)) = self.substrate.entities.get(building_id).and_then(|b| {
-            let object = self.object_type(b.type_ref(), rules)?;
-            let centre = crate::sim::movement::ground_pose::object_get_coords(
-                b,
-                self.map.resolved_terrain.as_ref(),
-            );
-            Some((
-                [
-                    i64::from(centre.x),
-                    i64::from(centre.y),
-                    i64::from(centre.z),
-                ],
-                object.helipad,
-            ))
-        }) else {
+        let Some((centre, helipad)) =
+            self.substrate
+                .entities
+                .get_with_status(building_id)
+                .and_then(|(b, b_status)| {
+                    let object = self.object_type(b.type_ref(), rules)?;
+                    let centre = crate::sim::movement::ground_pose::object_get_coords(
+                        b,
+                        b_status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    );
+                    Some((
+                        [
+                            i64::from(centre.x),
+                            i64::from(centre.y),
+                            i64::from(centre.z),
+                        ],
+                        object.helipad,
+                    ))
+                })
+        else {
             return (death_effects, under_attack_events);
         };
         for &contact in contacts {
-            let Some(at) = self.substrate.entities.get(contact).map(|c| {
-                crate::sim::movement::ground_pose::object_get_coords(
-                    c,
-                    self.map.resolved_terrain.as_ref(),
-                )
-            }) else {
+            let Some(at) = self
+                .substrate
+                .entities
+                .get_with_status(contact)
+                .map(|(c, c_status)| {
+                    crate::sim::movement::ground_pose::object_get_coords(
+                        c,
+                        c_status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    )
+                })
+            else {
                 continue;
             };
             let d = [

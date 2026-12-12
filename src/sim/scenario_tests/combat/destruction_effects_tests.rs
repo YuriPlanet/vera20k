@@ -423,25 +423,18 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
                 assert_eq!(sim.test_parts().scenario_rng.state(), before, "no selection draw");
             }
             if kind == "ROCKET" && height > 0 {
-                let entity = sim.test_parts().substrate.entities.get(id).unwrap();
+                let (entity, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
                 assert!(
                     entity.crash.is_crashing(),
                     "common Crashable tail follows splash"
                 );
-                assert!(entity.lifecycle.object_alive());
+                assert!(status.is_object_alive());
                 assert_eq!(entity.health.current(), 0);
-                assert!(!entity.death.is_dying());
+                assert!(!status.is_dying());
                 assert!(!sim.test_parts().substrate.pending_delete.contains_object(&id));
                 continue;
             }
-            assert!(
-                !sim.test_parts().substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .lifecycle
-                    .object_alive()
-            );
+            assert!(!sim.test_parts().substrate.entities.is_object_alive(id));
             assert!(sim.test_parts().substrate.pending_delete.contains_object(&id));
         } else if kind == "SHIP" {
             assert!(played.is_empty(), "ship sinking precedes water splash");
@@ -654,18 +647,23 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             // Original Unit ReceiveDamage737E33..737E5E restores the ship
             // after the fatal receiver and retains it for Unit AI's sinking
             // suffix.
-            let retained = sim.test_parts().substrate.entities.get(ship).expect("retained hull");
+            let (retained, retained_status) = sim
+                .test_parts()
+                .substrate
+                .entities
+                .get_with_status(ship)
+                .expect("retained hull");
             assert_eq!(
                 retained.health.current(),
                 1,
                 "a sinking hull retains native Health 1 until its terminal AI visit"
             );
-            assert!(retained.lifecycle.object_alive());
-            assert!(!retained.lifecycle.in_limbo());
+            assert!(retained_status.is_object_alive());
+            assert!(!retained_status.in_limbo());
             assert!(retained.seldom.in_logic_vector.is_member());
             assert!(!sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
-                !retained.lifecycle.cell_marked(),
+                !retained_status.cell_marked(),
                 "native737F7A still unmarks the hull"
             );
             let owner = retained.owner();
@@ -728,10 +726,11 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 direct_hit,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let retained = sim.test_parts().substrate.entities.get(ship).unwrap();
+            let (retained, retained_status) =
+                sim.test_parts().substrate.entities.get_with_status(ship).unwrap();
             assert_eq!(i64::from(retained.health.current()), repeat["health"]);
             assert_eq!(
-                u64::from(retained.lifecycle.object_alive()),
+                u64::from(retained_status.is_object_alive()),
                 repeat["alive"]
             );
             assert_eq!(u64::from(retained.sinking.is_active()), repeat["sinking"]);
@@ -739,7 +738,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 u64::from(sim.test_parts().houses[&owner].stats().units_lost()),
                 repeat["losses"]
             );
-            assert!(!retained.lifecycle.cell_marked());
+            assert!(!retained_status.cell_marked());
             assert!(retained.seldom.in_logic_vector.is_member());
             for (stream, rng) in [
                 ("main", sim.test_parts().main_rng.native_state_hex()),

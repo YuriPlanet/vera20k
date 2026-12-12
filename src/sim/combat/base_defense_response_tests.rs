@@ -37,11 +37,15 @@ fn response_world(frame: u32, attacker_at: (u16, u16)) -> Simulation {
         EntityCategory::Structure,
     );
     sim.substrate.entities.insert(victim);
-    let mut attacker =
-        GameEntity::test_default(2, "ATTACKER", "Enemy", attacker_at.0, attacker_at.1);
-    attacker.lifecycle.set_in_limbo_for_test(false);
-    attacker.lifecycle.set_cell_marked_for_test(true);
+    let attacker = GameEntity::test_default(2, "ATTACKER", "Enemy", attacker_at.0, attacker_at.1);
     sim.substrate.entities.insert(attacker);
+    let attacker_status = sim.substrate.entities.status_mut_for_test(2).unwrap();
+    attacker_status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    attacker_status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim
 }
 
@@ -209,16 +213,18 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
         ));
         sim.set_playfield_size_height_for_test(Some(8));
+        let (victim, victim_hot) = native::candidate(&row["victim"], 1, "VICTIM");
         sim.substrate
             .entities
-            .insert(native::candidate(&row["victim"], 1, "VICTIM"));
+            .insert_with_hot_for_test(victim, victim_hot);
         if victim_is_slave {
             *sim.substrate.entities.get_mut(1).unwrap().seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(99), Vec::new());
         }
+        let (defender, defender_hot) = native::candidate(input, 3, "DEFENDER");
         sim.substrate
             .entities
-            .insert(native::candidate(input, 3, "DEFENDER"));
+            .insert_with_hot_for_test(defender, defender_hot);
         let seed = 0x708080;
         sim.scenario_rng = SimRng::new(seed);
         let mut expected_rng = SimRng::new(seed);
@@ -418,12 +424,20 @@ fn defender_answers(ra2: bool, defender: &str) -> bool {
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
     ));
     sim.set_playfield_size_height_for_test(Some(8));
+    let (victim, victim_hot) = native::candidate(&row["victim"], 1, "VICTIM");
     sim.substrate
         .entities
-        .insert(native::candidate(&row["victim"], 1, "VICTIM"));
-    let mut candidate = native::candidate(input, 3, "DEFENDER");
-    candidate.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(candidate);
+        .insert_with_hot_for_test(victim, victim_hot);
+    let (candidate, candidate_hot) = native::candidate(input, 3, "DEFENDER");
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(candidate, candidate_hot);
+    sim.substrate
+        .entities
+        .status_mut_for_test(3)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     sim.scenario_rng = SimRng::new(0x708080);
     respond(&mut sim, &rules);
     sim.substrate.entities.attack_target_of(3) == Some(TargetKind::Entity(2))

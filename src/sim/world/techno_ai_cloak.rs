@@ -124,9 +124,10 @@ fn stock_cloak_tick_facts(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let rank_cloak = has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Cloak);
     let intrinsic_cloak = has_stealth_ability(entity, object, rules.ares());
+    let status = entities.status_at(slot);
     // vt+0x1D4 / vt+0x1D8 (`0x0070C5B0` / `0x0070C5C0`, reading
     // `TechnoClass+0x270`/`+0x271`): a Chrono teleport or a Temporal warp.
-    let chrono_active = entity.is_warped_out() || entity.is_warping_in();
+    let chrono_active = status.is_warped_out() || entity.is_warping_in();
     // `FootClass::IsCloakable @ 0x004DBDA0` (vtable +0x288) =
     // `HasStealthAbility() && !(CloakStop(+0xC93) && locomotor->Is_Moving_Now())`,
     // the locomotor's ILocomotion+0x80 at `0x004DBDDD`, asked only under
@@ -179,7 +180,7 @@ fn stock_cloak_tick_facts(
         // ShouldNotCloak10043A97 falls back to the generator-cell test at
         //10043B04 when driverless; it does not reject generator cloak.
         (is_cloakable || rank_cloak)
-            && !entity.deactivated.is_offline()
+            && !status.is_offline()
             && !entity.driver_killed()
             && ares_self_cloak_condition_holds(
                 entities,
@@ -245,10 +246,13 @@ fn stock_cloak_tick_facts(
     // replaces stock CanAutoCloak's `GetHeight() < 1` gate below.
     let cloaked_by_own_house = if rules.ares() {
         cloaked_by_own_house
-            && crate::sim::movement::air_movement::current_fly_height(entity, terrain)
-                <= rules
-                    .ares_cloak_power()
-                    .cloak_height(rules.general.hover_height)
+            && crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) <= rules
+                .ares_cloak_power()
+                .cloak_height(rules.general.hover_height)
     } else {
         cloaked_by_own_house
     };
@@ -289,7 +293,11 @@ fn stock_cloak_tick_facts(
         // 8. `GetHeight() < 1`. Ares CloakAllowed10043990 has no height
         //    gate; the passive arm above applies CloakHeight instead.
         && (rules.ares()
-            || crate::sim::movement::air_movement::current_fly_height(entity, terrain) < 1)
+            || crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) < 1)
         // `IsReadyToCloak_Wrapper`: a ready object still refuses while any
         // active effect forces a decloak.
         && !entity.effect_force_decloak();

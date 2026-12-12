@@ -164,7 +164,6 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             0,
             false,
         );
-        actor.lifecycle.set_in_limbo_for_test(false);
         actor.seldom.tesla_charger = crate::sim::tesla_charging::TeslaCharger::for_test(
             before["byte68e"].as_u64().unwrap() != 0,
         );
@@ -208,6 +207,12 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         sim.substrate.entities.insert(actor);
         sim.substrate
             .entities
+            .status_mut_for_test(actor_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.substrate
+            .entities
             .attack_target_mut_for_test(actor_id)
             .unwrap()
             .set_for_test(initial_target);
@@ -220,7 +225,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             .unwrap()
             .set_passively_acquired_target_for_test(before["passive"].as_u64().unwrap() != 0);
         for id in [2, 3] {
-            let mut recipient = GameEntity::new_at_frame_zero_for_test(
+            let recipient = GameEntity::new_at_frame_zero_for_test(
                 id,
                 11,
                 10,
@@ -234,13 +239,18 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                 0,
                 true,
             );
+            sim.substrate.entities.insert(recipient);
             if consumer == TargetConsumer::OrderedAttack {
                 // The event admits only out-of-limbo object tokens. This
                 // additional caller premise does not change the represented
                 // class setter's alive-target results.
-                recipient.lifecycle.set_in_limbo_for_test(false);
+                sim.substrate
+                    .entities
+                    .status_mut_for_test(id)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
             }
-            sim.substrate.entities.insert(recipient);
         }
         let requested = match input["target"].as_str().unwrap() {
             "assign" | "replace" | "same" => Some(TargetKind::Entity(2)),

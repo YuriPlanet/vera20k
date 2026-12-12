@@ -66,9 +66,10 @@ fn ares_deactivated_mcv_selects_itself_instead_of_deploying() {
     let mcv = sim
         .spawn_object("AMCV", "Americans", 12, 12, 0, rules)
         .expect("mcv");
-    sim.entity_mut_for_test(mcv)
+    sim.entities_mut_for_test()
+        .status_mut_for_test(mcv)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(true);
     assert_eq!(
         self_click(&sim, rules, mcv, HoverTargetKind::FriendlyUnit, false),

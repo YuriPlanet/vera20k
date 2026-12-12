@@ -293,14 +293,18 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
             );
             let input = &row["input"];
             let xyz: [i32; 3] = serde_json::from_value(input["xyz"].clone()).unwrap();
-            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
             entity.position.put_location(DriveCoord {
                 x: xyz[0],
                 y: xyz[1],
                 z: xyz[2],
             });
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
             let mut shot = super::super::lifecycle_tests::gsi_05_02_projectile(1, None);
             shot.target = ProjectileTarget::Entity(1);

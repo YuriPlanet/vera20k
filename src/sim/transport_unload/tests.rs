@@ -244,8 +244,8 @@ impl Fixture {
         self.sim
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|e| !e.lifecycle.in_limbo())
+            .status(id)
+            .is_some_and(|status| !status.in_limbo())
     }
 
     fn cargo_ids(&self, transport: u64) -> Vec<u64> {
@@ -937,9 +937,9 @@ fn vehicle_passenger_off_the_playfield_exit_lands_on_raised_in_playfield_ground(
     fx.sim
         .substrate
         .entities
-        .get_mut(bggy)
+        .status_mut_for_test(bggy)
         .expect("passenger")
-        .set_in_playfield(false);
+        .set_in_playfield_for_test(false);
     assert!(fx.apply(Command::UnloadPassengers { transport_id: bfrt }));
 
     let order = fx.run_until_revealed_with_missions(&[bggy], 200);

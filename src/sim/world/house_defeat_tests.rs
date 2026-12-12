@@ -679,9 +679,13 @@ fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
                     &rules,
                 )
                 .unwrap();
-                let entity = sim.substrate.entities.get_mut(id).unwrap();
-                entity
-                    .lifecycle
+                let (entity, status) = sim
+                    .substrate
+                    .entities
+                    .get_mut_with_status_for_test(id)
+                    .unwrap();
+                status
+                    .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(object["limbo"].as_bool().unwrap());
                 if object["parasite"] == true {
                     entity.parasite.allocate_class(100);
@@ -766,14 +770,18 @@ fn native_blowup_subsets_corpus() {
                 let id = sim
                     .spawn_object_at_height(type_id, &owner_name, 10 + n as u16, 10, 0, 0, &rules)
                     .expect("fixture constructor");
-                let entity = sim.substrate.entities.get_mut(id).unwrap();
+                let (entity, status) = sim
+                    .substrate
+                    .entities
+                    .get_mut_with_status_for_test(id)
+                    .unwrap();
                 entity
                     .health
                     .set_for_test(object["health"].as_i64().unwrap_or(100) as i32);
                 //The native corpus also supplies byte81 directly. This checks
                 //sweep admission, not the unrelated lifecycle producing this byte.
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(object["limbo"].as_bool().unwrap_or(false));
                 id
             })
@@ -950,7 +958,7 @@ fn native_blowup_all_corpus() {
                     None,
                     &mut crate::sim::world::FrameEffects::default(),
                 );
-                assert!(sim.substrate.entities.get(ids[n]).unwrap().is_warped_out());
+                assert!(sim.substrate.entities.is_warped_out(ids[n]));
                 warpers.push((ids[n], cleg));
             }
         }
@@ -1027,7 +1035,7 @@ fn native_blowup_all_corpus() {
         }
         for (target, _) in &warpers {
             assert!(
-                !sim.substrate.entities.get(*target).unwrap().is_warped_out(),
+                !sim.substrate.entities.is_warped_out(*target),
                 "{name}: the chain let go"
             );
         }

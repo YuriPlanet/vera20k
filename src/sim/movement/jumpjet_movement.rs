@@ -333,10 +333,10 @@ pub(crate) fn release_jumpjet_occupation_before_foot_limbo(
     id: u64,
     ares: bool,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    if entity.lifecycle.in_limbo() {
+    if status.in_limbo() {
         return;
     }
     let eligible = entity.locomotor.as_ref().is_some_and(|locomotor| {

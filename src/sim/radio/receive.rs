@@ -545,11 +545,19 @@ fn building_object_arms(
             // is answered ROGER (`0x0043CD4D..0x0043CDC8`).
             if (object.unit_repair || object.bunker)
                 && sender
-                    .and_then(|from| substrate.entities.get(from))
-                    .zip(substrate.entities.get(building))
-                    .is_some_and(|(from, dock)| {
-                        let a = crate::sim::movement::ground_pose::object_get_coords(dock, terrain);
-                        let b = crate::sim::movement::ground_pose::object_get_coords(from, terrain);
+                    .and_then(|from| substrate.entities.get_with_status(from))
+                    .zip(substrate.entities.get_with_status(building))
+                    .is_some_and(|((from, from_status), (dock, dock_status))| {
+                        let a = crate::sim::movement::ground_pose::object_get_coords(
+                            dock,
+                            dock_status.on_bridge(),
+                            terrain,
+                        );
+                        let b = crate::sim::movement::ground_pose::object_get_coords(
+                            from,
+                            from_status.on_bridge(),
+                            terrain,
+                        );
                         crate::util::native_x87::distance_3d_leptons(
                             [a.x, a.z, a.y],
                             [b.x, b.z, b.y],
@@ -1155,22 +1163,29 @@ fn building_docking(
         && sim
             .substrate
             .entities
-            .get(building_id)
-            .and_then(|building| {
+            .get_with_status(building_id)
+            .and_then(|(building, building_status)| {
                 building
                     .seldom
                     .radio_contacts
                     .slot(0)
-                    .map(|id| (building, id))
+                    .map(|id| (building, building_status, id))
             })
-            .and_then(|(building, id)| sim.substrate.entities.get(id).map(|unit| (building, unit)))
-            .is_some_and(|(building, unit)| {
+            .and_then(|(building, building_status, id)| {
+                sim.substrate
+                    .entities
+                    .get_with_status(id)
+                    .map(|(unit, unit_status)| (building, building_status, unit, unit_status))
+            })
+            .is_some_and(|(building, building_status, unit, unit_status)| {
                 let a = crate::sim::movement::ground_pose::object_get_coords(
                     building,
+                    building_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 let b = crate::sim::movement::ground_pose::object_get_coords(
                     unit,
+                    unit_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 crate::util::native_x87::distance_3d_leptons([a.x, a.y, a.z], [b.x, b.y, b.z]) > 128
@@ -1651,10 +1666,10 @@ fn unit_want_ride(
     unit: u64,
     rules: &RuleSet,
 ) -> RadioResponse {
-    let Some(entity) = entities.get(unit) else {
+    let Some((entity, status)) = entities.get_with_status(unit) else {
         return RadioResponse::None;
     };
-    if entity.is_warped_out() {
+    if status.is_warped_out() {
         return RadioResponse::None;
     }
     let in_tube = entity.low_bridge_tube_state.is_some();
@@ -1676,7 +1691,7 @@ fn unit_want_ride(
                 &cells,
                 coord,
                 crate::sim::movement::ground_pose::position_world_coord(&entity.position),
-                entity.on_bridge(),
+                status.on_bridge(),
                 in_tube,
             )
             .unwrap_or(false);
@@ -1918,7 +1933,7 @@ pub(crate) fn unit_can_enter_radio(
             transport.owner(),
             passenger.owner(),
         )
-        || transport.is_warped_out()
+        || entities.is_warped_out(unit)
     {
         return RadioResponse::None;
     }
@@ -2901,8 +2916,12 @@ fn foot_move_here(
     let target_cell = payload.target.and_then(|target| match target {
         NavTargetRef::Cell { rx, ry } => Some((i32::from(rx), i32::from(ry))),
         NavTargetRef::Object { id } => {
-            let coords =
-                crate::sim::movement::ground_pose::object_get_coords(entities.get(id)?, terrain);
+            let (target_entity, target_status) = entities.get_with_status(id)?;
+            let coords = crate::sim::movement::ground_pose::object_get_coords(
+                target_entity,
+                target_status.on_bridge(),
+                terrain,
+            );
             Some((coords.x / 256, coords.y / 256))
         }
     });
@@ -3764,10 +3783,10 @@ fn radio_anim_stop(
 ) -> RadioResponse {
     #[cfg(any(test, feature = "test-support"))]
     let sender_state = sender
-        .and_then(|id| substrate.entities.get(id))
-        .map(|entity| {
+        .and_then(|id| substrate.entities.get_with_status(id))
+        .map(|(entity, status)| {
             (
-                entity.lifecycle.cell_marked(),
+                status.cell_marked(),
                 substrate.occupancy.contains_entity(
                     entity.position.rx(),
                     entity.position.ry(),

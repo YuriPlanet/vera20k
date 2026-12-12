@@ -274,10 +274,13 @@ pub(crate) fn engineer_repair(
         rules,
     );
     if let Some(sound) = rules.general.building_repaired_sound.as_deref()
-        && let Some(entity) = substrate.entities.get(id)
+        && let Some((entity, status)) = substrate.entities.get_with_status(id)
     {
-        let coord =
-            crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain.as_ref());
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            resolved_terrain.as_ref(),
+        );
         let mut position = entity.position;
         position.put_world_xy([coord.x, coord.y]);
         position.put_z(coord.z);

@@ -183,11 +183,11 @@ fn launch_spy_planes(
 fn spy_planes(sim: &Simulation) -> Vec<u64> {
     sim.substrate
         .entities
-        .values()
-        .filter(|entity| {
-            sim.interner.resolve(entity.type_ref()) == "SPYP" && !entity.death.is_dying()
+        .values_with_status()
+        .filter(|(entity, status)| {
+            sim.interner.resolve(entity.type_ref()) == "SPYP" && !status.is_dying()
         })
-        .map(|entity| entity.stable_id())
+        .map(|(entity, _)| entity.stable_id())
         .collect()
 }
 

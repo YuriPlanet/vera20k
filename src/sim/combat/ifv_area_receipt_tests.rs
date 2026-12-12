@@ -341,7 +341,11 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             let id = world
                 .spawn_object("FV", "Americans", 10, 20, 0, &rules)
                 .unwrap();
-            let entity = world.substrate.entities.get_mut(id).unwrap();
+            let (entity, status) = world
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             entity.position.set_sub_x_for_test(SimFixed::from_num(
                 128 + input["distance"].as_i64().unwrap() as i32,
             ));
@@ -350,14 +354,14 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             entity
                 .health
                 .set_for_test(input["health"].as_i64().unwrap() as i32);
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["alive"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
             entity.invulnerability = (input["ic"] == true).then(|| {
                 InvulnerabilityState::new(

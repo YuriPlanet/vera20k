@@ -176,11 +176,15 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
     sim.substrate.update_cloak(id, |cloak| {
         cloak.establish_unlimbo_fully_cloaked();
     });
-    sim.substrate
+    let (entity, status) = sim
+        .substrate
         .entities
-        .get_mut(id)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(99));
+        .get_mut_with_status_for_test(id)
+        .unwrap();
+    entity.set_temporal_for_test(
+        status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(99),
+    );
     tick_stock_cloak_producer(
         &mut sim,
         id,

@@ -47,8 +47,8 @@ fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
     building.cell_x = 8;
     building.cell_y = 8;
     assert_eq!(sim.spawn_from_map(&[building], Some(&rules)), 1);
-    let placed = sim.substrate.entities.values().next().unwrap();
-    assert!(placed.lifecycle.cell_marked());
+    let (placed, placed_status) = sim.substrate.entities.values_with_status().next().unwrap();
+    assert!(placed_status.cell_marked());
     assert!(
         sim.substrate
             .occupancy
@@ -161,8 +161,6 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             5,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.lifecycle.set_cell_marked_for_test(false);
         if category == EntityCategory::Unit {
             entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(Some(
@@ -201,6 +199,17 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         )));
         let entity_id = entity.stable_id();
         sim.substrate.entities.insert(entity);
+        let entity_status = sim
+            .substrate
+            .entities
+            .status_mut_for_test(entity_id)
+            .unwrap();
+        entity_status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        entity_status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
         if category != EntityCategory::Unit {
             sim.substrate
                 .entities
@@ -216,7 +225,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         let original_building_owner = sim.interner.intern("Russians");
         // Keep the later combat/capture target adjacent to the Tube exit.
         // A marked building on the exit itself correctly blocks finalization.
-        let mut building = GameEntity::new_at_frame_zero_for_test(
+        let building = GameEntity::new_at_frame_zero_for_test(
             2,
             2,
             0,
@@ -230,8 +239,13 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             5,
             true,
         );
-        building.lifecycle.set_in_limbo_for_test(false);
         sim.substrate.entities.insert(building);
+        sim.substrate
+            .entities
+            .status_mut_for_test(2)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         // The player has seen the building: the campaign scan gate needs +0x41B.
         crate::sim::arena_fixture::discover(&mut sim, 2);
         sim.add_entity_occupancy(2);
@@ -258,7 +272,11 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
 
         {
-            let entity = sim.substrate.entities.get(1).expect("Tube mover survives");
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_with_status(1)
+                .expect("Tube mover survives");
             // The leaf's Per_Cell_Process(2) promotes the queue: the Unit
             // override (`0x0073603F`) at its arrival checkpoint
             // (`0x0073ACC2` Ready_To_Commence, `0x0073ACD1` Commence), the
@@ -276,7 +294,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             );
             assert_eq!(entity.mission.queued(), MissionId::NONE, "{category:?}");
             assert!(entity.low_bridge_tube_state.is_none(), "{category:?}");
-            assert!(entity.lifecycle.cell_marked(), "{category:?}");
+            assert!(status.cell_marked(), "{category:?}");
             assert!(
                 sim.substrate
                     .occupancy

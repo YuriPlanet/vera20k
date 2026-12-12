@@ -14,11 +14,12 @@ use crate::sim::game_entity::GameEntity;
 /// retained base power owner, rather than the object's Deactivated byte.
 pub(crate) fn is_powered(
     entity: &GameEntity,
+    on_bridge: bool,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<bool> {
     let locomotor = entity.locomotor.as_ref()?;
     Some(if locomotor.active_kind() == LocomotorKind::Hover {
-        super::hover::hover_is_powered(entity, cells)
+        super::hover::hover_is_powered(entity, on_bridge, cells)
     } else {
         locomotor.is_powered()
     })

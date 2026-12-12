@@ -251,9 +251,9 @@ fn a_bridge_cell_lists_a_bridge_occupant_on_its_deck() {
     let set_on_bridge = |sim: &mut Simulation, on: bool| {
         sim.substrate
             .entities
-            .get_mut(tank)
+            .status_mut_for_test(tank)
             .unwrap()
-            .set_on_bridge(on);
+            .set_on_bridge_for_test(on);
     };
     let set_level = |sim: &mut Simulation, cell: (u16, u16), level: u8| {
         let terrain = sim.map.resolved_terrain.as_mut().unwrap();

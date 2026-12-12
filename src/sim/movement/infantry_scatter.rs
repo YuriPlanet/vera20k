@@ -218,13 +218,13 @@ pub(super) fn infantry_scatter_admitted(
     flags: ScatterFlags,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let infantry = substrate
+    let (infantry, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("Scatter lost its infantryman")?;
     // Ares InfantryClass_Scatter1004CC60 (hook51D0DD): a Deactivated
     // infantryman returns before the Doing test.
-    if rules.ares_form() && infantry.deactivated.is_offline() {
+    if rules.ares_form() && status.is_offline() {
         return Ok(false);
     }
     let doing = infantry
@@ -1315,7 +1315,11 @@ fn jumpjet_destination_in_own_cell(
 ) -> bool {
     let terrain = resolved_terrain;
     let cells = terrain.map(NativeCellQuery::canonical);
-    let here = super::ground_pose::object_get_coords(actor, terrain);
+    let here = super::ground_pose::object_get_coords(
+        actor,
+        entities.on_bridge(actor.stable_id()),
+        terrain,
+    );
     let Some(there) = super::ground_pose::target_get_coords(
         crate::sim::combat::TargetKind::from(requested),
         entities,

@@ -3187,7 +3187,7 @@ fn installed_campaign_runtime_receipt(
             .then(|| json!({
                 "id": id, "type": sim.interner().resolve(entity.type_ref()),
                 "cell": [entity.position.rx(), entity.position.ry()],
-                "in_playfield": entity.in_playfield(),
+                "in_playfield": sim.entities().in_playfield(id),
                 "discovered": entity.seldom.discovery.discovered_by_current_house(),
                 "opened": entity.building_art.actually_placed(),
                 "ready": entity.building_ready_latch(),

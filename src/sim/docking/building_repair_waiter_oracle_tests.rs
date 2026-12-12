@@ -29,7 +29,12 @@ fn waiter_scene(golden: &Value, case: &Value, control: &Value) -> Scene {
 }
 
 fn compare_foot(scene: &Scene, expected: &Value) {
-    let actor = scene.sim.substrate.entities.get(scene.tank).unwrap();
+    let (actor, actor_status) = scene
+        .sim
+        .substrate
+        .entities
+        .get_with_status(scene.tank)
+        .unwrap();
     let path = actor.navigation.path_runtime();
     let drive = actor
         .locomotor
@@ -55,7 +60,7 @@ fn compare_foot(scene: &Scene, expected: &Value) {
             "retries_left": path.retries_left(), "path_blocked": path.path_blocked(),
             "nav_queue_count": actor.navigation.nav_queue().len(), "path": words,
             "head": [head.x, head.y, head.z], "selector": drive.track().turn_index(),
-            "valid": u8::from(drive.track_valid()), "in_playfield": actor.in_playfield(),
+            "valid": u8::from(drive.track_valid()), "in_playfield": actor_status.in_playfield(),
             "mission_only": actor.is_mission_only()
         }),
         *expected,

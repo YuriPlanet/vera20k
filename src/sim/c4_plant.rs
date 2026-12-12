@@ -481,13 +481,13 @@ pub(crate) fn infantry_per_cell_sabotage(
     rules: &RuleSet,
 ) -> bool {
     let frame = session.binary_frame();
-    let Some(target) = substrate.entities.get(building) else {
+    let Some((target, target_status)) = substrate.entities.get_with_status(building) else {
         return false;
     };
     let refused = crate::sim::superweapon::invulnerability::is_invulnerable(
         target.invulnerability.as_ref(),
         frame,
-    ) || target.is_warped_out()
+    ) || target_status.is_warped_out()
         || target.mission.effective().known() == Some(MissionType::Selling);
     if refused {
         if let Some(infantry) = substrate.entities.get_mut(id) {
@@ -720,11 +720,7 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, effects);
         }
-        let alive = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|infantry| infantry.lifecycle.object_alive());
+        let alive = self.substrate.entities.is_object_alive(id);
         if alive {
             foot_mark_put(
                 self.playfield_bounds(),

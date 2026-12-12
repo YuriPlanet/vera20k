@@ -11,9 +11,9 @@ use crate::sim::world::retain_process_state_for_load;
 fn pair() -> EntityStore {
     let mut store = EntityStore::new();
     let firer = make_infantry_entity(1, "E1", 5, 5, 125);
-    store.insert(firer);
+    insert_live(&mut store, firer);
     *store.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0x8123, 5);
-    store.insert(make_infantry_entity(2, "E2", 8, 5, 125));
+    insert_live(&mut store, make_infantry_entity(2, "E2", 8, 5, 125));
     store
 }
 
@@ -355,10 +355,10 @@ fn cell_and_building_fire_headings_match_original_coordinate_getters() {
                 .seldom
                 .type_facts
                 .set_foundation_for_test("2x3".to_string().into());
-            store.insert(target);
+            insert_live(&mut store, target);
             TargetKind::Entity(2)
         };
-        store.insert(firer);
+        insert_live(&mut store, firer);
         store
             .attack_target_mut_for_test(1)
             .unwrap()

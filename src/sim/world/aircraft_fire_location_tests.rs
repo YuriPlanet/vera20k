@@ -57,10 +57,11 @@ fn insert(
         .position
         .set_sub_y_for_test(SimFixed::from_num(point[1] % 256));
     entity.position.set_exact_z_leptons_for_test(Some(point[2]));
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_cell_marked_for_test(marked);
-    entity.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(marked);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(id + 1));
 }
 
@@ -248,9 +249,9 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
             // member; insert() already supplied the independent marked byte.
             sim.substrate
                 .entities
-                .get_mut(4)
+                .status_mut_for_test(4)
                 .unwrap()
-                .lifecycle
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(false);
             sim.add_entity_occupancy(4);
         }
@@ -266,8 +267,9 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
                 [1, 1, 0],
                 input["reservation_marked"].as_bool().unwrap_or(true),
             );
-            let e = sim.substrate.entities.get_mut(id).unwrap();
-            e.lifecycle
+            let (e, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["reservation_limbo"].as_bool().unwrap_or(false));
             e.navigation.set_nav_com_for_test(Some(NavTargetRef::cell(
                 cell[0].as_u64().unwrap() as u16,
@@ -286,8 +288,8 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
             [1, 1, 0],
             true,
         );
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.lifecycle.set_in_limbo_for_test(true);
+        let (e, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
         e.veterancy
             .set_rank_for_test((passenger["veterancy"].as_u64().unwrap_or(0) * 100) as u16);
         e.set_gunner_selection_for_test(passenger["current"].as_i64().unwrap_or(0) as i32, -1);
@@ -831,9 +833,11 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     let enemy = sim
         .spawn_object("AEGIS", "Russians", 63, 65, 0, &rules)
         .unwrap();
+    let (carrier_entity, carrier_status) = sim.substrate.entities.get_with_status(carrier).unwrap();
     assert!(
         !crate::sim::combat::in_range::is_on_bridge_for_firing(
-            sim.substrate.entities.get(carrier).unwrap(),
+            carrier_entity,
+            carrier_status.on_bridge(),
             sim.map.resolved_terrain.as_ref().unwrap(),
         ),
         "the adjacent deck must not suppress the Spawner weapon"
@@ -855,8 +859,8 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         );
     }
     let target = Some(NavTargetRef::cell(59, 64));
-    let actor = sim.substrate.entities.get(hornet).unwrap();
-    assert!(!actor.lifecycle.in_limbo());
+    let (actor, actor_status) = sim.substrate.entities.get_with_status(hornet).unwrap();
+    assert!(!actor_status.in_limbo());
     assert_eq!(actor.navigation.nav_com(), target, "launch Adjacent(0)");
     assert_eq!(
         actor.mission.queued().known(),
@@ -889,9 +893,9 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             .handler_state(),
         0
     );
-    let ship_entity = sim.substrate.entities.get(ship).unwrap();
-    assert!(ship_entity.lifecycle.cell_marked());
-    assert!(!ship_entity.on_bridge.get());
+    let (ship_entity, ship_status) = sim.substrate.entities.get_with_status(ship).unwrap();
+    assert!(ship_status.cell_marked());
+    assert!(!ship_status.on_bridge());
     assert!(ship_entity.spawn_manager().is_none());
     assert!(!aircraft_cell_free_for_landing(
         sim.playfield_bounds(),
@@ -920,11 +924,11 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         },
     );
     sim.commit_noncombat_aoe_hits(&rules, None, &[hit], &mut FrameEffects::default());
-    let retained = sim.substrate.entities.get(ship).unwrap();
+    let (retained, retained_status) = sim.substrate.entities.get_with_status(ship).unwrap();
     assert!(retained.sinking.is_active());
     assert_eq!(retained.health.current(), 1);
-    assert!(retained.lifecycle.object_alive() && !retained.lifecycle.in_limbo());
-    assert!(!retained.lifecycle.cell_marked());
+    assert!(retained_status.is_object_alive() && !retained_status.in_limbo());
+    assert!(!retained_status.cell_marked());
     assert!(!sim.substrate.pending_delete.contains_object(&ship));
     assert!(aircraft_cell_free_for_landing(
         sim.playfield_bounds(),

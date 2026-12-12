@@ -113,9 +113,10 @@ fn spawn(
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, id + 1);
     id
 }
@@ -131,9 +132,9 @@ fn spawn_building(
     let id = spawn(sim, owner, type_id, EntityCategory::Structure, health);
     sim.substrate
         .entities
-        .get_mut(id)
+        .status_mut_for_test(id)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(limbo);
     append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     id
@@ -1367,9 +1368,9 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
             ));
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
     }
 
@@ -1393,9 +1394,9 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         ));
     sim.substrate
         .entities
-        .get_mut(3)
+        .status_mut_for_test(3)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
 
     bias_base_center_to_spawn(&mut sim, &rules, owner);

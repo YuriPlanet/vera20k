@@ -53,9 +53,13 @@ fn stock_selected_mastermind_submits_real_capture_count_and_overload_pips() {
         .get(scene.mind())
         .unwrap()
         .owner();
-    let controller = scene.simulation().entities().get(scene.mind()).unwrap();
+    let (controller, controller_status) = scene
+        .simulation()
+        .entities()
+        .get_with_status(scene.mind())
+        .unwrap();
     assert!(controller.seldom.selection.is_selected());
-    assert!(controller.lifecycle.object_alive() && !controller.lifecycle.in_limbo());
+    assert!(controller_status.is_object_alive() && !controller_status.in_limbo());
     assert_eq!(
         controller.health.current(),
         scene.rules().object("MIND").unwrap().strength,
@@ -238,12 +242,12 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
     let mut reduced = false;
     for _ in 0..500 {
         let shots = scene.step();
-        let controller = scene
+        let (controller, controller_status) = scene
             .simulation()
             .entities()
-            .get(scene.mind())
+            .get_with_status(scene.mind())
             .expect("ordinary captive destruction must precede fatal overload");
-        assert!(controller.lifecycle.object_alive() && controller.health.current() > 0);
+        assert!(controller_status.is_object_alive() && controller.health.current() > 0);
         for shot in shots.iter().filter(|shot| {
             shot.attacker_id == attacker && shot.target == TargetKind::Entity(victim)
         }) {
@@ -314,9 +318,9 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
                 scene
                     .simulation()
                     .entities()
-                    .get(victim)
+                    .get_with_status(victim)
                     .is_none_or(
-                        |actor| actor.health.current() == 0 && !actor.lifecycle.object_alive()
+                        |(actor, status)| actor.health.current() == 0 && !status.is_object_alive()
                     )
             );
             assert!(!scene.victims().contains(&victim));
@@ -352,8 +356,12 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
         .current();
     for _ in 0..180 {
         scene.step();
-        let controller = scene.simulation().entities().get(scene.mind()).unwrap();
-        assert!(controller.lifecycle.object_alive());
+        let (controller, controller_status) = scene
+            .simulation()
+            .entities()
+            .get_with_status(scene.mind())
+            .unwrap();
+        assert!(controller_status.is_object_alive());
         assert!(
             controller.health.current() >= retained_health,
             "three retained nodes select the nondamaging row while native self-healing continues"
@@ -397,9 +405,9 @@ fn stock_fatal_overload_releases_real_captives_and_retires_rings_and_sparks() {
         let health = scene
             .simulation()
             .entities()
-            .get(scene.mind())
-            .filter(|actor| actor.lifecycle.object_alive())
-            .map_or(0, |actor| actor.health.current());
+            .get_with_status(scene.mind())
+            .filter(|(_, status)| status.is_object_alive())
+            .map_or(0, |(actor, _)| actor.health.current());
         if health < previous_health {
             let after = spark_ids(&scene);
             eprintln!(
@@ -458,9 +466,9 @@ fn stock_fatal_overload_releases_real_captives_and_retires_rings_and_sparks() {
                 scene
                     .simulation()
                     .entities()
-                    .get(scene.mind())
+                    .get_with_status(scene.mind())
                     .is_none_or(
-                        |actor| actor.health.current() == 0 && !actor.lifecycle.object_alive()
+                        |(actor, status)| actor.health.current() == 0 && !status.is_object_alive()
                     )
             );
             for &id in &scene.targets() {

@@ -159,14 +159,7 @@ fn eaten_idles_when_its_grinder_expires_without_falling_back_to_hunt() {
             .known(),
         Some(MissionType::Guard)
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(civ)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(civ));
     let owner = sim.interner.get("Russians").unwrap();
     assert_eq!(sim.houses[&owner].economy().credits(), 0);
 }

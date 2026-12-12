@@ -28,9 +28,12 @@ fn gsi_08_05_elite_rof_and_firepower_abilities_reach_the_fire_path() {
         if elite {
             firer.veterancy.set_elite();
         }
-        store.insert(firer);
+        insert_live(&mut store, firer);
         let _ = test_intern("HTNK");
-        store.insert(make_entity_owned(2, "HTNK", 8, 5, 400, "Americans"));
+        insert_live(
+            &mut store,
+            make_entity_owned(2, "HTNK", 8, 5, 400, "Americans"),
+        );
         let mut interner = test_interner();
         install_entity_attack_target_for_test(&mut store, 1, 2);
         align_attackers_to_targets(&mut store);
@@ -74,9 +77,15 @@ fn gsi_08_05_a_sonic_shot_carries_no_damage() {
     ))
     .expect("Sonic fixture parses");
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(1, "DLPH", 5, 5, 200, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(1, "DLPH", 5, 5, 200, "Soviet"),
+    );
     let _ = test_intern("TARGET");
-    store.insert(make_entity_owned(2, "TARGET", 8, 5, 100, "Americans"));
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "TARGET", 8, 5, 100, "Americans"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -126,18 +135,18 @@ fn gsi_08_12_a_garrison_kill_pays_the_occupant_next_in_line() {
         .passenger_role_mut_for_test()
         .occupants_mut()
         .set_ids_for_test(vec![3, 1]);
-    store.insert(building);
+    insert_live(&mut store, building);
     for id in [1, 3] {
         let mut occupant = make_infantry_entity(id, "E1", 5, 5, 125);
         occupant.set_owner_for_test(test_intern("Soviet"));
         occupant.set_passenger_role_for_test(
             crate::sim::passenger::PassengerRole::inside_for_test(10, false),
         );
-        store.insert(occupant);
+        insert_live(&mut store, occupant);
     }
     let mut victim = make_infantry_entity(2, "E2", 8, 5, 1);
     victim.set_owner_for_test(test_intern("Americans"));
-    store.insert(victim);
+    insert_live(&mut store, victim);
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 10, 2);
     // The occupant at fire index 0 shoots; the one after it is next in line.
@@ -184,7 +193,7 @@ fn gsi_08_05_a_mixed_garrison_rearms_with_the_next_occupants_weapon() {
         .passenger_role_mut_for_test()
         .occupants_mut()
         .set_ids_for_test(vec![3, 1]);
-    store.insert(building);
+    insert_live(&mut store, building);
     // Whichever occupant sits at index 0 shoots with the quick gun; the one
     // after it carries the slow gun.
     let (shooter, next) = {
@@ -197,11 +206,11 @@ fn gsi_08_05_a_mixed_garrison_rearms_with_the_next_occupants_weapon() {
         occupant.set_passenger_role_for_test(
             crate::sim::passenger::PassengerRole::inside_for_test(10, false),
         );
-        store.insert(occupant);
+        insert_live(&mut store, occupant);
     }
     let mut victim = make_infantry_entity(2, "E3", 8, 5, 400);
     victim.set_owner_for_test(test_intern("Americans"));
-    store.insert(victim);
+    insert_live(&mut store, victim);
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 10, 2);
     tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(1));
@@ -238,9 +247,12 @@ fn gsi_08_12_a_base_defence_kill_pays_nobody() {
     .expect("defence fixture parses");
     assert!(!rules.object("PILL").unwrap().trainable);
     let mut store = EntityStore::new();
-    store.insert(make_structure_entity(1, "PILL", 5, 5, 400, 400));
+    insert_live(&mut store, make_structure_entity(1, "PILL", 5, 5, 400, 400));
     let _ = test_intern("HTNK");
-    store.insert(make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"));
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -331,18 +343,18 @@ fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line_with(npatch: boo
         .passenger_role_mut_for_test()
         .occupants_mut()
         .set_ids_for_test(vec![3, 1]);
-    store.insert(building);
+    insert_live(&mut store, building);
     for id in [1, 3] {
         let mut occupant = make_infantry_entity(id, "E1", 5, 5, 125);
         occupant.set_owner_for_test(test_intern("Soviet"));
         occupant.set_passenger_role_for_test(
             crate::sim::passenger::PassengerRole::inside_for_test(10, false),
         );
-        store.insert(occupant);
+        insert_live(&mut store, occupant);
     }
     let mut victim = make_infantry_entity(2, "E2", 8, 5, 1);
     victim.set_owner_for_test(test_intern("Americans"));
-    store.insert(victim);
+    insert_live(&mut store, victim);
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 10, 2);
     let (shooter, next) = {

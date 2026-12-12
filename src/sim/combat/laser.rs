@@ -419,6 +419,7 @@ pub(crate) fn create_with_options<'w>(
                 super::fire_coord::effect_z_adjust(
                     terrain,
                     source,
+                    source_hot.is_some_and(|hot| hot.status().on_bridge()),
                     from,
                     super::fire_coord::EffectDepthProjection::ClampedBuilding,
                 ),

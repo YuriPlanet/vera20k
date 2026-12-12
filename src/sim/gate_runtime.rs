@@ -379,11 +379,15 @@ fn play_gate_sound(
         .building_type_ext()
         .gate_sound(up)
         .unwrap_or(rules.general.gate_sound(up));
-    let (Some(sound), Some(entity)) = (sound, entities.get(id)) else {
+    let (Some(sound), Some((entity, status))) = (sound, entities.get_with_status(id)) else {
         return;
     };
-    let event =
-        crate::sim::world::SimSoundEvent::voc_at_location(rules.sound_name(sound), entity, terrain);
+    let event = crate::sim::world::SimSoundEvent::voc_at_location(
+        rules.sound_name(sound),
+        entity,
+        status.on_bridge(),
+        terrain,
+    );
     sounds.emit(event);
 }
 
@@ -494,10 +498,11 @@ mod tests {
             .set_building_ready_latch(input["ready"].as_u64().unwrap_or(0) as u8);
         // The native fixture supplies an already admitted cell-list object;
         // class construction/reveal is outside this comparison boundary.
-        gate.lifecycle.set_in_limbo_for_test(false);
-        gate.lifecycle.set_cell_marked_for_test(true);
-        gate.set_in_playfield(true);
-        sim.substrate.entities.insert(gate);
+        let gate_id = sim.substrate.entities.insert(gate);
+        let gate_status = sim.substrate.entities.status_mut_for_test(gate_id).unwrap();
+        gate_status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        gate_status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        gate_status.set_in_playfield_for_test(true);
         let mover_type = sim.interner.intern("MTNK");
         sim.substrate
             .entities

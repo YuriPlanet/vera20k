@@ -100,9 +100,13 @@ pub(crate) fn issue_order(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !sim.substrate.entities.get(id).is_some_and(|e| {
-        e.lifecycle.object_alive()
-            && !e.lifecycle.in_limbo()
+    if !sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .is_some_and(|(e, status)| {
+            status.is_object_alive()
+                && !status.in_limbo()
             && e.seldom.tether.partner().is_none()
             // Event9 has no occupant/cargo gate. Selection730B28 owns the
             // garrison D admission; an accepted Building event may be empty.
@@ -426,7 +430,7 @@ pub fn can_deploy_slash_unload(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -490,7 +494,7 @@ pub fn can_deploy_slash_unload(
             if ares && object.techno_combat().movement().no_manual_unload() && !bunkered {
                 return false;
             }
-            if entity.on_bridge() {
+            if status.on_bridge() {
                 return false;
             }
             if let Some(terrain) = terrain
@@ -566,9 +570,9 @@ impl Simulation {
         if !matches!(requested, 27 | 31) {
             return Ok(());
         }
-        let actor = substrate
+        let (actor, status) = substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("deployment sound receiver retired")?;
         let object = interner
             .object_type(actor.type_ref(), rules)
@@ -581,7 +585,9 @@ impl Simulation {
         let Some(sound) = sound else {
             return Ok(());
         };
-        let world = crate::sim::movement::ground_pose::object_location(actor, terrain).into();
+        let world =
+            crate::sim::movement::ground_pose::object_location(actor, status.on_bridge(), terrain)
+                .into();
         let sound_id = interner.intern(sound);
         sound_events.emit(if requested == 27 {
             SimSoundEvent::EntityDeployed {

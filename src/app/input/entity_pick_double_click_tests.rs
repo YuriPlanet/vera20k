@@ -45,7 +45,7 @@ fn world() -> World {
 }
 
 fn spawn(sim: &mut Simulation, sid: u64, rx: u16, ry: u16, owner: InternedId, type_id: &str) {
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let entity = GameEntity::new_at_frame_zero_for_test(
         sid,
         rx,
         ry,
@@ -59,8 +59,12 @@ fn spawn(sim: &mut Simulation, sid: u64, rx: u16, ry: u16, owner: InternedId, ty
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(entity);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(sid)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 }
 
 /// The production double-click path at the clicked object's own drawn point.

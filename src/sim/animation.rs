@@ -446,6 +446,7 @@ pub fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
 /// `air_rate` is the type's Ares `AirRate` (0 in a stock game).
 pub fn foot_body_frame_due(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     body_facing: crate::sim::movement::FacingClass,
     has_attack_target: bool,
     rules: crate::sim::movement::SpeedRules<'_>,
@@ -458,6 +459,7 @@ pub fn foot_body_frame_due(
 ) -> bool {
     foot_body_frame_due_cached(
         entity,
+        status,
         body_facing,
         has_attack_target,
         rules,
@@ -476,6 +478,7 @@ pub fn foot_body_frame_due(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn foot_body_frame_due_cached(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     body_facing: crate::sim::movement::FacingClass,
     has_attack_target: bool,
     rules: crate::sim::movement::SpeedRules<'_>,
@@ -487,9 +490,9 @@ pub(crate) fn foot_body_frame_due_cached(
     binary_frame: u32,
 ) -> (bool, Option<bool>) {
     if !entity.category().is_foot()
-        || entity.death.is_dying()
-        || !entity.lifecycle.object_alive()
-        || entity.lifecycle.in_limbo()
+        || status.is_dying()
+        || !status.is_object_alive()
+        || status.in_limbo()
         || entity.is_falling_down()
     {
         return (false, None);
@@ -497,7 +500,7 @@ pub(crate) fn foot_body_frame_due_cached(
 
     if entity.locomotor.is_none()
         || entity.lift.swap_active()
-        || entity.is_warped_out()
+        || status.is_warped_out()
         || entity.is_warping_in()
     {
         return (false, None);
@@ -505,7 +508,12 @@ pub(crate) fn foot_body_frame_due_cached(
     // Ares 3.0 FootClass_Update_AnimRate (100493D0, hook 0x4DA8B2), past the
     // same warp and locomotor-swap refusals: a nonzero `AirRate` alone
     // decides an airborne (GetHeight > 0) Foot's step.
-    if air_rate != 0 && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0
+    if air_rate != 0
+        && crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            terrain,
+        ) > 0
     {
         return ((binary_frame as i32).wrapping_rem(air_rate) == 0, None);
     }
@@ -521,7 +529,11 @@ pub(crate) fn foot_body_frame_due_cached(
         // HoverAttack reads cannot change the answer.
         return (
             deploy_to_land
-                && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0,
+                && crate::sim::movement::air_movement::current_fly_height(
+                    entity,
+                    status.on_bridge(),
+                    terrain,
+                ) > 0,
             None,
         );
     }
@@ -540,7 +552,11 @@ pub(crate) fn foot_body_frame_due_cached(
         || (cadence.idle_rate != 0 && !moving && (binary_frame as i32) % cadence.idle_rate == 0)
         // GetHeight (vt+0x1C8) at `0x004DA9CD`.
         || (deploy_to_land
-            && crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0);
+            && crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) > 0);
     (due, Some(moving))
 }
 
@@ -713,13 +729,14 @@ fn tick_animations_impl(
     let mut completion_facings: Vec<(u64, u8)> = Vec::new();
     let visit = |entry: crate::sim::entity_store::EntryMut<'_>| {
             let id = entry.id();
+            let status = entry.status();
             let entity = entry.get();
-            if entity.death.is_dying() && !tick_dying {
+            if status.is_dying() && !tick_dying {
                 return;
             }
             // The stage steps in TechnoClass::AI_Update (`0x006FAC4D`), which a
             // warped object never reaches (`GameEntity::ai_frozen`): its pose holds.
-            if !entity.death.is_dying() && entity.ai_frozen() {
+            if !status.is_dying() && entity.ai_frozen(status) {
                 return;
             }
             // Its Doing's sequence, which its actions restart and whose stage
@@ -730,7 +747,7 @@ fn tick_animations_impl(
             }
             if entity.animation.is_none() {
                 // Dying entity with no animation → ready for despawn.
-                if entity.death.is_dying() {
+                if status.is_dying() {
                     dying_finished.push(id);
                 }
                 return;
@@ -744,7 +761,7 @@ fn tick_animations_impl(
                 .expect("an animated entity was just read");
 
             // Dying entities: only advance the death animation, skip all transitions.
-            if entity.death.is_dying() {
+            if status.is_dying() {
                 if anim.finished {
                     dying_finished.push(id);
                     return;
@@ -868,15 +885,14 @@ pub(crate) fn tick_non_dying_animations(
 /// Advance one dying object's death sequence during its own scheduler turn.
 /// Missing animation/type/sequence data takes the immediate-finish path used
 /// by the prior app-owned completion fallback.
-/// VERA-only: steps a sequence the `TerminalLifetime` dying mark keeps in the
-/// store, which native lacks (see that record); the assert checks the mark.
+/// VERA-only: steps a death sequence kept in the store while an object is
+/// marked dying (`TerminalLifetime`).
 pub(crate) fn tick_dying_animation(
     entity: &mut crate::sim::game_entity::GameEntity,
     sequence_set: Option<&SequenceSet>,
     game_options: &crate::sim::game_options::GameOptions,
     _binary_frame: u32,
 ) -> bool {
-    debug_assert!(entity.death.is_dying());
     let Some(anim) = entity.animation.as_mut() else {
         return true;
     };

@@ -40,11 +40,17 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
             5,
             false,
         );
-        entity.lifecycle.set_object_alive_for_test(true);
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.seldom.selection.set_selected_for_test(id != 2);
         entity.set_object_group_for_test(if id == 1 { 8 } else { 9 });
         sim.entities_mut_for_test().insert(entity);
+        let status = sim
+            .entities_mut_for_test()
+            .status_mut_for_test(id)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     }
     let mut input = MatchInputState::new(Default::default());
     input.selection_order = vec![3, 1];

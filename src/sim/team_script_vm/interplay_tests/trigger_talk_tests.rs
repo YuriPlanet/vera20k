@@ -189,6 +189,7 @@ fn talk_reveal_passes_native_s28_height_gate_to_the_shared_visibility_owner() {
         assert_eq!(
             crate::sim::movement::ground_pose::object_get_coords(
                 sim.entities().get(actor).unwrap(),
+                sim.entities().on_bridge(actor),
                 sim.resolved_terrain()
             )
             .z,

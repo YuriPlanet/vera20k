@@ -389,26 +389,28 @@ fn compute_pre_move_one(
                             && let Some(object) =
                                 view.interner.object_type(entity.type_ref(), view.rules)
                         {
+                            let status = view.entities.status_at(slot);
                             debug_assert!(
-                                !entity.death.is_dying()
-                                    && entity.lifecycle.object_alive()
-                                    && !entity.ai_frozen()
+                                !status.is_dying()
+                                    && status.is_object_alive()
+                                    && !entity.ai_frozen(status)
                                     && entity.active_tube().is_none(),
                                 "steady entity {stable_id} failed basic steady invariants"
                             );
-                            debug_assert!(!entity.mission_handler_due(frame));
+                            debug_assert!(!entity.mission_handler_due_with(status, frame));
                             debug_assert!(view.entities.attack_target_at(slot).target().is_none());
                             debug_assert_eq!(entity.mission.queued(), MissionId::NONE);
                             debug_assert_eq!(entity.health.current(), actual_health);
                             debug_assert_eq!(actual_health < object.strength, summary.is_hurt());
-                            debug_assert_eq!(entity.on_bridge(), summary.on_bridge());
+                            debug_assert_eq!(status.on_bridge(), summary.on_bridge());
                             debug_assert_eq!(object.is_gattling, summary.is_gattling());
                             debug_assert!(
                                 entered_quiet || entity.mission_leaf.foot_idle_entry_latch() == 0
                             );
-                            debug_assert!(entity.in_playfield() || !object.balloon_hover);
+                            debug_assert!(status.in_playfield() || !object.balloon_hover);
                             debug_assert!(!is_high_flying(
                                 entity,
+                                status,
                                 view.resolved_terrain,
                                 Some((view.rules, view.interner)),
                             ));
@@ -490,28 +492,30 @@ fn compute_pre_move_one(
             view.rules,
         );
     }
+    let ai = view.entities.ai_columns();
+    let status = ai.status(slot);
     // `ai_rests` guarantees alive, not dying, not warping/frozen, and no active
     // tube for every `already_steady || newly_steady` entity; keep a lightweight
     // guard only for tests that manually call `set_steady` without `SteadySummary`.
     if !newly_steady && !view.entities.steady_summary_at(slot).is_valid() {
-        if entity.death.is_dying()
-            || !entity.lifecycle.object_alive()
-            || (!entered_quiet && (entity.ai_frozen() || entity.active_tube().is_some()))
+        if status.is_dying()
+            || !status.is_object_alive()
+            || (!entered_quiet && (entity.ai_frozen(status) || entity.active_tube().is_some()))
         {
             return PreMovePlan::Deferred;
         }
     } else {
         debug_assert!(
-            !entity.death.is_dying()
-                && entity.lifecycle.object_alive()
-                && (entered_quiet || (!entity.ai_frozen() && entity.active_tube().is_none())),
+            !status.is_dying()
+                && status.is_object_alive()
+                && (entered_quiet || (!entity.ai_frozen(status) && entity.active_tube().is_none())),
             "steady entity {stable_id} violated basic ai_rests gates"
         );
     }
     // A due handler that only arms the dispatch timer (Move, Guard/Sticky, or
     // no-op Attack) is planned with the visit; any other due handler sends the
     // object to the serial walk.
-    let due_handler = if entity.mission_handler_due(frame) {
+    let due_handler = if entity.mission_handler_due_with(status, frame) {
         if serial_handler {
             return PreMovePlan::DeferredFullAi;
         }
@@ -540,6 +544,7 @@ fn compute_pre_move_one(
             view.module_mission_step_active,
             view.overlay_registry,
             entity,
+            status,
             object,
             stable_id,
             view.rules,
@@ -651,7 +656,7 @@ fn compute_pre_move_one(
     ) {
         return PreMovePlan::Deferred;
     }
-    if !entity.in_playfield() {
+    if !status.in_playfield() {
         let object =
             cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules));
         if object.is_some_and(|object| object.balloon_hover) {
@@ -661,6 +666,7 @@ fn compute_pre_move_one(
     }
     if is_high_flying(
         entity,
+        status,
         view.resolved_terrain,
         Some((view.rules, view.interner)),
     ) {
@@ -690,7 +696,7 @@ fn compute_pre_move_one(
     let plan_deps = (u8::from(has_target) * DEP_HAS_TARGET)
         | (u8::from(entity.mission.queued() != MissionId::NONE) * DEP_HAS_QUEUED)
         | (u8::from(actual_health < object_strength) * DEP_HURT)
-        | (u8::from(entity.on_bridge()) * DEP_ON_BRIDGE);
+        | (u8::from(status.on_bridge()) * DEP_ON_BRIDGE);
     // The handler's, the scan's and the recover's writes clear the quiet
     // mark, so the Process that follows reads the body frame counter as a
     // loud object's does.

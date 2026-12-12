@@ -2139,8 +2139,8 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        let entity = self.substrate.entities.get_mut(stable_id)?;
-        entity.on_bridge.store(on_bridge);
+        let (entity, status) = self.substrate.entities.get_mut_with_status(stable_id)?;
+        status.on_bridge_mut().store(on_bridge);
         if let Some(locomotor) = entity.locomotor.as_mut() {
             locomotor.store_ground_layer(on_bridge);
         }
@@ -2609,7 +2609,7 @@ impl Simulation {
 
         // This boundary receives newly constructed objects. Make those constructor
         // facts explicit so storage can never imply cell or logic presence.
-        ge.lifecycle.reset_constructed();
+        hot.status_mut().lifecycle_mut().reset_constructed();
         // ObjectClass's constructor clears IsInLogic (`0x005F398D`).
         ge.seldom.in_logic_vector.mark(false);
         ge.seldom.kill_record.reset_constructed();
@@ -2654,10 +2654,10 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
+        let Some(status) = self.substrate.entities.status(stable_id) else {
             return false;
         };
-        debug_assert!(entity.lifecycle.in_limbo() && !entity.lifecycle.cell_marked());
+        debug_assert!(status.in_limbo() && !status.cell_marked());
         let spawn_children = self
             .substrate
             .entities
@@ -3318,16 +3318,19 @@ impl Simulation {
         rules: &RuleSet,
     ) {
         let Some((category, veterancy, in_playfield, type_ref, stealth_ability, attached_cloak)) =
-            substrate.entities.get(stable_id).map(|entity| {
-                (
-                    entity.category(),
-                    entity.veterancy.rank(),
-                    entity.in_playfield(),
-                    entity.type_ref(),
-                    entity.stealth_ability,
-                    entity.cloak_attached(),
-                )
-            })
+            substrate
+                .entities
+                .get_with_status(stable_id)
+                .map(|(entity, status)| {
+                    (
+                        entity.category(),
+                        entity.veterancy.rank(),
+                        status.in_playfield(),
+                        entity.type_ref(),
+                        entity.stealth_ability,
+                        entity.cloak_attached(),
+                    )
+                })
         else {
             return;
         };
@@ -3579,10 +3582,10 @@ impl Simulation {
         // Native early exits on a NavCom (0x7393E4) or the locomotor's
         // Is_Moving (vt+0x10 at 0x00739405, 0x73940A) retain runtime +0x68C.
         // They must not attempt placement while stopping.
-        let Some(source) = self.substrate.entities.get(stable_id) else {
+        let Some(source_status) = self.substrate.entities.status(stable_id) else {
             return false;
         };
-        if source.death.is_dying() || source.lifecycle.in_limbo() {
+        if source_status.is_dying() || source_status.in_limbo() {
             return false;
         }
         // Deploy asks CanDeploySlashUnload (vslot +0x314) first (0x007393CC);
@@ -3611,7 +3614,11 @@ impl Simulation {
             return false;
         }
         // Read deploy data from EntityStore before mutating.
-        let deploy_data = self.substrate.entities.get(stable_id).and_then(|entity| {
+        let deploy_data =
+            self.substrate
+                .entities
+                .get_with_status(stable_id)
+                .and_then(|(entity, status)| {
             let unit_type = self.interner.object_type(entity.type_ref(), rules)?;
             let deploy_sound = if rules.ra2() {
                 rules.general.building_drop.as_deref()
@@ -3648,6 +3655,7 @@ impl Simulation {
                         sound,
                         crate::sim::movement::ground_pose::object_location(
                             entity,
+                            status.on_bridge(),
                             self.map.resolved_terrain.as_ref(),
                         ),
                     )
@@ -4131,18 +4139,18 @@ impl Simulation {
         let targeters: Vec<(u64, bool)> = self
             .substrate
             .entities
-            .iter_sorted()
-            .filter(|(id, entity)| {
-                *id != stable_id
-                    && *id != new_sid
-                    && entity.lifecycle.object_alive()
+            .iter_with_status()
+            .filter(|&(id, _, status)| {
+                id != stable_id
+                    && id != new_sid
+                    && status.is_object_alive()
                     && self
                         .substrate
                         .entities
-                        .attack_target_of(*id)
+                        .attack_target_of(id)
                         .is_some_and(|target| target == TargetKind::Entity(stable_id))
             })
-            .map(|(id, entity)| {
+            .map(|(id, entity, _)| {
                 let drops = hijacker_drops
                     && entity.category() == EntityCategory::Infantry
                     && self
@@ -4531,18 +4539,18 @@ impl Simulation {
         let targeters: Vec<u64> = self
             .substrate
             .entities
-            .iter_sorted()
-            .filter(|(id, entity)| {
-                *id != sid
-                    && *id != new_sid
-                    && entity.lifecycle.object_alive()
+            .iter_with_status()
+            .filter(|&(id, _, status)| {
+                id != sid
+                    && id != new_sid
+                    && status.is_object_alive()
                     && self
                         .substrate
                         .entities
-                        .attack_target_of(*id)
+                        .attack_target_of(id)
                         .is_some_and(|target| target == TargetKind::Entity(sid))
             })
-            .map(|(id, _)| id)
+            .map(|(id, _, _)| id)
             .collect();
         // Phobos `ShieldClass::SyncShieldToAnother` moves the yard's shield
         // onto the unit before the building is limbod.

@@ -463,7 +463,7 @@ fn rhino_chase(start: (u16, u16), goal: (u16, u16), head_start: u32, computer: b
             matches!(e, SimSoundEvent::EntityCrushed {crush_sound_id,..}
             if sim.interner().resolve(*crush_sound_id).eq_ignore_ascii_case("InfantrySquish"))
         }) {
-            assert!(sim.entities().get(gi).is_none_or(|e| !e.is_active()));
+            assert!(sim.entities().status(gi).is_none_or(|s| !s.is_active()));
             return;
         }
     }

@@ -82,7 +82,6 @@ fn retaliates(case: RetaliationCase) -> bool {
         .set_sub_x_for_test(crate::util::fixed_math::SimFixed::from_num(
             case.source_sub_x,
         ));
-    source.lifecycle.set_cell_marked_for_test(true);
     if case.rider {
         source.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
             3, true,
@@ -90,16 +89,14 @@ fn retaliates(case: RetaliationCase) -> bool {
         let mut transport = make_entity(3, "SOURCE", source_rx, 5, case.source_health);
         transport.set_owner_for_test(source_owner);
         transport.set_type_ref_for_test(interner.intern("SOURCE"));
-        transport.lifecycle.set_cell_marked_for_test(true);
-        entities.insert(transport);
+        insert_marked(&mut entities, transport);
     }
-    entities.insert(source);
+    insert_marked(&mut entities, source);
     let mut victim = make_entity(2, "VICTIM", victim_rx, 5, 100);
     victim.set_owner_for_test(victim_owner);
     victim.set_type_ref_for_test(interner.intern("VICTIM"));
-    victim.lifecycle.set_cell_marked_for_test(true);
     set_mission(&mut victim, case.mission, MissionId::NONE);
-    entities.insert(victim);
+    insert_marked(&mut entities, victim);
     entities.body_facing_mut_for_test(2).unwrap().snap(0xC000, 0);
 
     let mut occupancy = OccupancyGrid::new();
@@ -216,10 +213,8 @@ fn retaliation_gate_world(
         entity.set_type_ref_for_test(sim.interner.intern(type_name));
         entity.set_category_for_test(category);
         entity.health.set_for_test(health);
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.lifecycle.set_cell_marked_for_test(true);
         set_mission(&mut entity, MissionType::Guard, MissionId::NONE);
-        sim.substrate.entities.insert(entity);
+        insert_marked(&mut sim.substrate.entities, entity);
     }
     (sim, rules)
 }
@@ -324,15 +319,18 @@ fn gsi_04_07_damage_retaliation_peek_rejects_limbo_attacker() {
         let mut source = make_entity(1, "SOURCE", 6, 5, 200);
         source.set_owner_for_test(source_owner);
         source.set_type_ref_for_test(source_type);
-        source.lifecycle.set_in_limbo_for_test(attacker_in_limbo);
-        source
-            .lifecycle
-            .set_cell_marked_for_test(!attacker_in_limbo);
         entities.insert(source);
+        let source_status = entities.status_mut_for_test(1).unwrap();
+        source_status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(attacker_in_limbo);
+        source_status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(!attacker_in_limbo);
 
         let mut victim = marked_entity(2, "VICTIM", 8, 5, 100, victim_owner, victim_type);
         set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
-        entities.insert(victim);
+        insert_marked(&mut entities, victim);
 
         let event = EntityDamageEvent::area(2, 10, 0, 1, Some(source_owner), hit_wh);
         commit_hits(
@@ -642,13 +640,11 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
 
         let mut entities = EntityStore::new();
         let source = marked_entity(1, "SOURCE", 6, 5, 100, source_owner, source_type);
-        entities.insert(source);
+        insert_marked(&mut entities, source);
 
         let mut victim = make_structure_entity(2, "YAPSYT", 8, 5, 100, 100);
         victim.set_owner_for_test(victim_owner);
         victim.set_type_ref_for_test(victim_type);
-        victim.lifecycle.set_in_limbo_for_test(false);
-        victim.lifecycle.set_cell_marked_for_test(true);
         set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
         let links: Vec<u64> = (0..link_count).map(|offset| 10 + offset as u64).collect();
         for (offset, &id) in links.iter().enumerate() {
@@ -657,9 +653,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             controlled.set_type_ref_for_test(link_type);
             controlled.seldom.mind_control =
                 crate::sim::capture_manager::MindControlLink::controlled_by_for_test(2);
-            controlled.lifecycle.set_in_limbo_for_test(false);
-            controlled.lifecycle.set_cell_marked_for_test(true);
-            entities.insert(controlled);
+            insert_marked(&mut entities, controlled);
         }
         // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
         victim.install_capture_manager(Box::new(
@@ -667,7 +661,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
                 3, false, &links,
             ),
         ));
-        entities.insert(victim);
+        insert_marked(&mut entities, victim);
 
         let event = EntityDamageEvent::area(2, 1, 0, 1, Some(source_owner), hit_wh);
         commit_hits(
@@ -735,15 +729,12 @@ fn gsi_04_07_damage_receiver_updates_grudge_before_retaliation() {
     ))
     .expect("anger feedback rules parse");
     let mut entities = EntityStore::new();
-    let mut source = make_entity_owned(1, "SOURCE", 7, 5, 1000, "B");
-    source.lifecycle.set_in_limbo_for_test(false);
-    entities.insert(source);
-    let mut damaged = make_entity_owned(2, "TARGET", 5, 5, 1000, "A");
-    damaged.lifecycle.set_in_limbo_for_test(false);
-    entities.insert(damaged);
-    let mut zero = make_entity_owned(3, "ZERO", 6, 5, 1000, "A");
-    zero.lifecycle.set_in_limbo_for_test(false);
-    entities.insert(zero);
+    let source = make_entity_owned(1, "SOURCE", 7, 5, 1000, "B");
+    insert_live(&mut entities, source);
+    let damaged = make_entity_owned(2, "TARGET", 5, 5, 1000, "A");
+    insert_live(&mut entities, damaged);
+    let zero = make_entity_owned(3, "ZERO", 6, 5, 1000, "A");
+    insert_live(&mut entities, zero);
 
     // `GameEntity::test_default` interns through the thread-local test
     // registry. Clone it only after constructing the fixture so every entity

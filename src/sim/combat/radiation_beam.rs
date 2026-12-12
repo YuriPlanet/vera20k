@@ -155,6 +155,7 @@ pub(crate) fn create(
     let z_adjust = super::fire_coord::effect_z_adjust(
         terrain,
         source,
+        hot.status().on_bridge(),
         from,
         super::fire_coord::EffectDepthProjection::ChangedY,
     );

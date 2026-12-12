@@ -55,9 +55,17 @@ fn place(sim: &mut Simulation, id: u64, kind: &str, cell: (u16, u16)) {
     let mut entity = GameEntity::test_default(id, kind, "Americans", cell.0, cell.1);
     entity.set_type_ref_for_test(sim.test_parts_mut().interner.intern(kind));
     entity.set_owner_for_test(owner);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_object_alive_for_test(true);
     sim.test_parts_mut().substrate.entities.insert(entity);
+    let status = sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     sim.test_parts_mut().substrate.occupancy.add(
         cell.0,
         cell.1,

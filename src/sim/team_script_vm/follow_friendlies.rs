@@ -61,8 +61,12 @@ pub(super) fn team_follow_friendly_center(
     let mut best = None;
     let mut best_distance = -1;
     for category in [EntityCategory::Unit, EntityCategory::Infantry] {
-        for candidate in entities.values_of_category(category) {
-            if !member_is_live(candidate, object_placement_scope_active(object_placement_scope_depth))
+        for (candidate, status) in entities.values_of_category_with_status(category) {
+            if !member_is_live(
+                candidate,
+                status,
+                object_placement_scope_active(object_placement_scope_depth),
+            )
                 || teams.member_team.get(&candidate.stable_id()) == Some(&team_id)
                 // 6EAF7E/6EB079: the CANDIDATE asks whether the team
                 // owner is allied. Do not turn this into a mutual test.
@@ -159,10 +163,15 @@ impl SimTeamFollowFriendlies for Simulation {
             member = team.next_member_after(id);
             let initiated = team.member_initiated(position, id);
             position += 1;
-            let Some(entity) = self.entities().get(id) else {
+            let Some((entity, status)) = self.entities().get_with_status(id) else {
                 continue;
             };
-            if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
+            if !member_is_live_joined(
+                entity,
+                status,
+                initiated,
+                self.object_placement_scope_active(),
+            ) {
                 continue;
             }
             let Some(_) = self.entities().get(friendly) else {

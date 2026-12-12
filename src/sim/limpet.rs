@@ -340,8 +340,8 @@ fn change_limpets(
 ) {
     let config = sight_reveal_config(playfield_bounds, playfield_size_height, &*houses, rules);
     let sees = entities
-        .get(id)
-        .is_some_and(|entity| crate::sim::vision::holds_sight(entity, &config));
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| crate::sim::vision::holds_sight(entity, status, &config));
     let mut context = UninitContext::new(rules).with_effects(effects);
     if sees {
         release_object_sight_with_context(

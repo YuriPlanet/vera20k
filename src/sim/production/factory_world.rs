@@ -294,13 +294,18 @@ mod tests {
                 5,
                 false,
             );
-            producer.lifecycle.set_in_limbo_for_test(false);
             *producer.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
                 EntityCategory::Structure,
                 rules.object("PRODUCER"),
                 &rules,
             );
             sim.substrate.entities.insert(producer);
+            sim.substrate
+                .entities
+                .status_mut_for_test(1)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
             crate::sim::house_tracking::HouseTracking::register_factory(
                 &mut sim.substrate,
                 &mut sim.houses,

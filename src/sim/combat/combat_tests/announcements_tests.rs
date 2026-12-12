@@ -20,7 +20,10 @@ fn selected_campaign_death_sounds(
     main_rng: &mut SimRng,
 ) -> Vec<String> {
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(2, "E1", 8, 5, 1, "Americans"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(2, "E1", 8, 5, 1, "Americans"),
+    );
     let mut interner = test_interner();
     let owner = test_intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), is_human, 5_000, 10);
@@ -92,8 +95,10 @@ fn a_building_with_no_die_sound_falls_back_to_the_global_building_die_sound() {
         let building = sim
             .spawn_object(kind, "Americans", 12, 12, 0, &rules)
             .unwrap();
+        let (entity, status) = sim.entities().get_with_status(building).unwrap();
         let location = crate::sim::movement::ground_pose::object_location(
-            sim.entities().get(building).unwrap(),
+            entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         sim.take_sound_events_for_test();
@@ -189,17 +194,21 @@ fn a_struck_building_sounds_the_global_damage_cue_only_on_a_state_crossing() {
         // exist before the snapshot or their type ids resolve to whatever the
         // clone happens to hold at that index.
         let mut entities = EntityStore::new();
-        let mut attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
-        attacker.lifecycle.set_in_limbo_for_test(false);
-        attacker.set_in_playfield(true);
-        entities.insert(attacker);
+        let attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+        insert_live(&mut entities, attacker);
+        entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .set_in_playfield_for_test(true);
         let mut victim = GameEntity::test_default(2, victim_type, "Soviet", 4, 7);
         victim.set_category_for_test(victim_category);
         victim.health = Health::new(100);
         victim.position.put_location(coordinate);
-        victim.lifecycle.set_in_limbo_for_test(false);
-        victim.set_in_playfield(true);
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
+        entities
+            .status_mut_for_test(2)
+            .unwrap()
+            .set_in_playfield_for_test(true);
 
         let mut interner = test_interner();
         let allies = interner.intern("Americans");
@@ -374,16 +383,20 @@ fn a_techno_speaks_its_voice_feedback_only_on_the_half_strength_crossing() {
                damage: i32|
      -> (Vec<SimSoundEvent>, i32) {
         let mut entities = EntityStore::new();
-        let mut attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
-        attacker.lifecycle.set_in_limbo_for_test(false);
-        attacker.set_in_playfield(true);
-        entities.insert(attacker);
+        let attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+        insert_live(&mut entities, attacker);
+        entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .set_in_playfield_for_test(true);
         let mut victim = GameEntity::test_default(2, victim_type, "Soviet", 4, 7);
         victim.set_category_for_test(victim_category);
         victim.health = Health::new(100);
-        victim.lifecycle.set_in_limbo_for_test(false);
-        victim.set_in_playfield(true);
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
+        entities
+            .status_mut_for_test(2)
+            .unwrap()
+            .set_in_playfield_for_test(true);
 
         let mut interner = test_interner();
         let allies = interner.intern("Americans");
@@ -548,8 +561,14 @@ fn fatal_sound_selection_uses_human_voice_then_die_sound_main_draws() {
     .expect("death-sound rules parse");
 
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "MTNK", 5, 5, 100, "Soviet"));
-    entities.insert(make_entity_owned(2, "E1", 8, 5, 1, "Americans"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "MTNK", 5, 5, 100, "Soviet"),
+    );
+    insert_live(
+        &mut entities,
+        make_entity_owned(2, "E1", 8, 5, 1, "Americans"),
+    );
     const HERE: crate::sim::anim_class::AnimWorldCoord = crate::sim::anim_class::AnimWorldCoord {
         x: 2176,
         y: 1408,
@@ -714,10 +733,10 @@ fn unit_lost_events_come_from_damage_kills_of_unspawned_non_buildings() {
     let mut main_rng = SimRng::new(1);
     let mut run_kill = |victim: GameEntity| -> CombatTickResult {
         let mut store = EntityStore::new();
-        store.insert(victim);
+        insert_live(&mut store, victim);
         let mut attacker = make_infantry_entity(1, "E1", 5, 5, 125);
         attacker.set_owner_for_test(test_intern("Attacker"));
-        store.insert(attacker);
+        insert_live(&mut store, attacker);
         let mut interner = test_interner();
         install_entity_attack_target_for_test(&mut store, 1, 10);
         tick(&mut store, &rules, &mut interner, 0, &mut main_rng)

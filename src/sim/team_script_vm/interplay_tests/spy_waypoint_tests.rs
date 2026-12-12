@@ -222,7 +222,7 @@ fn expired_spy_target_advances_without_discovering_its_replacement() {
         "NULL advances to EOF"
     );
     assert!(sim.team_script_vm().team_for_member(spy).is_none());
-    assert!(sim.entities().get(spy).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(spy));
     assert_eq!(sim.entities().get(replacement).unwrap().owner(), owner);
     assert_eq!(
         sim.power_states()[&owner].blackout_remaining(sim.session().binary_frame()),

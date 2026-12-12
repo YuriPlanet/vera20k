@@ -383,13 +383,15 @@ impl Fixture {
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
         } else if name == "enemy_warped_refusal" {
-            sim.substrate
+            let (entity, status) = sim
+                .substrate
                 .entities
-                .get_mut(building)
-                .unwrap()
-                .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-                    0xf001,
-                ));
+                .get_mut_with_status_for_test(building)
+                .unwrap();
+            entity.set_temporal_for_test(
+                status,
+                crate::sim::temporal::TemporalState::warped_by_for_test(0xf001),
+            );
         } else if name == "missing_physical_building" {
             for y in 10..12 {
                 for x in 10..12 {
@@ -403,7 +405,7 @@ impl Fixture {
             let other_owner = sim.interner.intern("UnregisteredPrior");
             let type_ref = sim.interner.intern("GAPOWR");
             let other = 90_000;
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let entity = GameEntity::new_at_frame_zero_for_test(
                 other,
                 10,
                 10,
@@ -417,9 +419,12 @@ impl Fixture {
                 5,
                 false,
             );
-            entity.lifecycle.set_object_alive_for_test(true);
-            entity.lifecycle.set_in_limbo_for_test(false);
             sim.substrate.entities.insert(entity);
+            {
+                let status = sim.substrate.entities.status_mut_for_test(other).unwrap();
+                status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+                status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            }
             sim.substrate.occupancy.remove(10, 10, building);
             for id in [other, building] {
                 sim.substrate.occupancy.add(
@@ -486,7 +491,12 @@ impl Fixture {
     }
 
     fn assert_building(&self, native: &Value, boundary: &str) {
-        let entity = self.sim.substrate.entities.get(self.building).unwrap();
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.building)
+            .unwrap();
         assert_eq!(
             entity.health.current(),
             int(&native["actual_hp"]),
@@ -553,7 +563,11 @@ impl Fixture {
             "{boundary}: ART foundation"
         );
         assert_eq!(
-            ground_pose::object_get_coords(entity, self.sim.map.resolved_terrain.as_ref()),
+            ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                self.sim.map.resolved_terrain.as_ref()
+            ),
             coord(&native["get_coords"]),
             "{boundary}: Building GetCoords"
         );
@@ -712,7 +726,7 @@ impl Fixture {
         self.assert_building(&native["building"], boundary);
         self.assert_houses(&native["houses"], boundary);
         let id = self.engineers[index];
-        let entity = self.sim.substrate.entities.get(id).unwrap();
+        let (entity, status) = self.sim.substrate.entities.get_with_status(id).unwrap();
         let expected = &native["engineer"];
         assert_eq!(
             entity.health.current(),
@@ -720,17 +734,17 @@ impl Fixture {
             "{boundary}: Engineer HP"
         );
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             expected["alive"] == 1,
             "{boundary}: Engineer alive"
         );
         assert_eq!(
-            entity.lifecycle.in_limbo(),
+            status.in_limbo(),
             expected["limbo"] == 1,
             "{boundary}: Engineer limbo"
         );
         assert_eq!(
-            entity.lifecycle.cell_marked(),
+            status.cell_marked(),
             expected["marked"] == 1,
             "{boundary}: cell mark"
         );

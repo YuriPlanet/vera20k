@@ -110,7 +110,7 @@ pub fn selection_voice_request<'a>(
     entity_id: u64,
     voices_enabled: bool,
 ) -> Option<&'a str> {
-    let entity = entities.get(entity_id)?;
+    let (entity, status) = entities.get_with_status(entity_id)?;
     let audible_owner = control_projection(session, houses).can_order(entity.owner());
     let passive = houses
         .get(&entity.owner())
@@ -121,7 +121,7 @@ pub fn selection_voice_request<'a>(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let voices = if entity.seldom.slave.owner().is_some() {
         &object.voice_select_enslaved
-    } else if entity.deactivated.is_offline() {
+    } else if status.is_offline() {
         &object.voice_select_deactivated
     } else {
         &object.voice_select

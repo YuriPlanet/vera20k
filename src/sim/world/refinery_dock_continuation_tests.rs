@@ -292,8 +292,14 @@ fn fixture(row: &Value) -> Scene {
     if let Some(name) = before["pending_entry"].as_str() {
         let pending = s.id(name);
         building_dock::set_pending_entry(&mut s.sim.substrate.entities, s.miner, Some(pending));
-        let e = s.sim.substrate.entities.get_mut(pending).unwrap();
-        e.lifecycle
+        let (e, status) = s
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(pending)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(case["pending_alive"] != false);
         if let Some(health) = case["pending_health"].as_i64() {
             e.health.set_for_test(health as i32);
@@ -305,10 +311,11 @@ fn fixture(row: &Value) -> Scene {
 }
 
 fn compare(s: &Scene, native: &Value, context: &str) {
-    let e = s.sim.substrate.entities.get(s.miner).unwrap();
+    let (e, e_status) = s.sim.substrate.entities.get_with_status(s.miner).unwrap();
     let b = s.sim.substrate.entities.get(s.refinery).unwrap();
     let at = crate::sim::movement::ground_pose::object_get_coords(
         e,
+        e_status.on_bridge(),
         s.sim.map.resolved_terrain.as_ref(),
     );
     let archive = e.archive_target().map(NavTargetRef::from);
@@ -682,9 +689,16 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 .unwrap();
         }
         "building_now_dead_contacts" => {
-            let e = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+            let (e, status) = s
+                .sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(s.refinery)
+                .unwrap();
             e.health.set_for_test(0);
-            e.lifecycle.set_object_alive_for_test(false);
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(false);
             s.sim.building_now_dead_contacts(
                 s.refinery,
                 &[s.miner],
@@ -694,9 +708,15 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             );
         }
         "pointer_expiry" => {
-            let e = s.sim.substrate.entities.get(s.refinery).unwrap();
+            let (e, e_status) = s
+                .sim
+                .substrate
+                .entities
+                .get_with_status(s.refinery)
+                .unwrap();
             let at = crate::sim::movement::ground_pose::object_get_coords(
                 e,
+                e_status.on_bridge(),
                 s.sim.map.resolved_terrain.as_ref(),
             );
             let owner = e.owner();

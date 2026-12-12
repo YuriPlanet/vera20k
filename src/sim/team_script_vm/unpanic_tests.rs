@@ -216,12 +216,12 @@ fn retail_map_script_unpanics_then_releases_the_surviving_gi() {
     assert!(sim.team_script_vm().vm().team_for_member(actor).is_none());
     for _ in 0..8 {
         tick(&mut sim, &rules);
-        let entity = sim
+        let (entity, status) = sim
             .entities()
-            .get(actor)
+            .get_with_status(actor)
             .expect("Team release does not UnInit the GI");
-        assert!(entity.lifecycle.object_alive());
-        assert!(!entity.lifecycle.in_limbo());
+        assert!(status.is_object_alive());
+        assert!(!status.in_limbo());
         assert_eq!(entity.health.current(), health);
         assert_eq!(entity.infantry_for_test().unwrap().fear_level(), 0);
     }

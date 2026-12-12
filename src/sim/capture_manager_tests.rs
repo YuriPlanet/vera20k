@@ -831,11 +831,7 @@ fn native_overload_update_corpus() {
         }
 
         let final_state = &case["final"];
-        let alive = sim
-            .substrate
-            .entities
-            .get(mind)
-            .is_some_and(|entity| entity.lifecycle.object_alive());
+        let alive = sim.substrate.entities.is_object_alive(mind);
         assert_eq!(alive, final_state["alive"] != 0, "{name}");
         if alive {
             // This legacy fixture executes only CaptureManager::Update:
@@ -951,19 +947,20 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         })
     };
     let compare_actor = |world: &Simulation, id: u64, expected: &Value| {
-        let actor = world.substrate.entities.get(id).unwrap();
+        let (actor, status) = world.substrate.entities.get_with_status(id).unwrap();
         let manager = actor.capture_manager().unwrap();
         let point = crate::sim::movement::ground_pose::object_location(
             actor,
+            status.on_bridge(),
             world.map.resolved_terrain.as_ref(),
         );
         assert_eq!(json!(actor.health.current()), expected["health"]);
         assert_eq!(
-            json!(u8::from(actor.lifecycle.object_alive())),
+            json!(u8::from(status.is_object_alive())),
             expected["alive"]
         );
         assert_eq!(
-            json!(u8::from(actor.lifecycle.in_limbo())),
+            json!(u8::from(status.in_limbo())),
             expected["limbo"]
         );
         assert_eq!(json!([point.x, point.y, point.z]), expected["location"]);
@@ -1351,8 +1348,8 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
 
     for _ in 0..=fuse_visits {
         let sim = scene.simulation();
-        let controller = sim.entities().get(mind).unwrap();
-        assert!(controller.lifecycle.object_alive());
+        let (controller, controller_status) = sim.entities().get_with_status(mind).unwrap();
+        assert!(controller_status.is_object_alive());
         let expired = sim
             .bombs
             .record(mind)
@@ -1364,11 +1361,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
             let before = spark_ids(&scene);
             scene.step();
             assert!(
-                scene
-                    .simulation()
-                    .entities()
-                    .get(mind)
-                    .is_none_or(|actor| !actor.lifecycle.object_alive()),
+                !scene.simulation().entities().is_object_alive(mind),
                 "the real Ivan blast must kill the controller"
             );
             let original_owner = scene.simulation().interner.get("Russians").unwrap();

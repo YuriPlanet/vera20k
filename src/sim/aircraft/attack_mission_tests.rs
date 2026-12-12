@@ -710,8 +710,13 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
             pad.seldom
                 .type_facts
                 .set_foundation_for_test("2x2".to_string().into());
-            pad.lifecycle.set_in_limbo_for_test(false);
             sim.substrate.entities.insert(pad);
+            sim.substrate
+                .entities
+                .status_mut_for_test(2)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
         }
         // After `test_default` interned the names.
         sim.interner = crate::sim::intern::test_interner();
@@ -756,9 +761,14 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
         // In flight, on the map: a grounded plane takes Enter_Idle_Mode's
         // landed arm, and an unmarked one is not in the air (vt+0x54).
         plane.position.set_exact_z_leptons_for_test(Some(1500));
-        plane.lifecycle.set_cell_marked_for_test(true);
         let plane_id = plane.stable_id();
         sim.substrate.entities.insert(plane);
+        sim.substrate
+            .entities
+            .status_mut_for_test(plane_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         sim.substrate
             .entities
             .attack_target_mut_for_test(plane_id)

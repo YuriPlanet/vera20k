@@ -216,11 +216,7 @@ impl Arena {
     }
 
     fn in_limbo(&self, id: u64) -> bool {
-        self.sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|e| e.lifecycle.in_limbo())
+        self.sim.substrate.entities.in_limbo(id)
     }
 
     /// One direct ReceiveDamage call at distance zero.
@@ -311,12 +307,7 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
     let gi = arena.spawn(&rules, "E1", "Americans", (11, 10));
     arena.attack(dog, gi);
 
-    arena.until(&rules, 100, |sim| {
-        sim.substrate
-            .entities
-            .get(dog)
-            .is_some_and(|d| d.lifecycle.in_limbo())
-    });
+    arena.until(&rules, 100, |sim| sim.substrate.entities.in_limbo(dog));
     // TechnoClass::Fire LimboLaunch: the dog rides its bullet.
     assert!(arena.in_limbo(dog));
 
@@ -331,8 +322,8 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
     arena.until(&rules, 100, |sim| {
         sim.substrate
             .entities
-            .get(dog)
-            .is_some_and(|d| !d.lifecycle.in_limbo())
+            .status(dog)
+            .is_some_and(|s| !s.in_limbo())
     });
     let dog_entity = arena.sim.substrate.entities.get(dog).unwrap();
     assert!(dog_entity.health.current() > 0, "the dog survives its kill");
@@ -394,8 +385,8 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
         7
     );
     arena.hit(&rules, tank, None, 4, "SonicWarhead");
-    let actor = arena.sim.substrate.entities.get(drone).unwrap();
-    assert!(actor.lifecycle.object_alive() && !actor.lifecycle.in_limbo());
+    let (actor, actor_status) = arena.sim.substrate.entities.get_with_status(drone).unwrap();
+    assert!(actor_status.is_object_alive() && !actor_status.in_limbo());
     let facing = arena
         .sim
         .substrate
@@ -517,8 +508,8 @@ fn a_teleport_warp_drops_the_drone_onto_ore() {
     );
 
     assert_eq!(arena.cell(tank), (20, 20));
-    let released = arena.sim.substrate.entities.get(drone).unwrap();
-    assert!(!released.lifecycle.in_limbo() && released.lifecycle.object_alive());
+    let released_status = arena.sim.substrate.entities.status(drone).unwrap();
+    assert!(!released_status.in_limbo() && released_status.is_object_alive());
     let (rx, ry) = arena.cell(drone);
     assert!(
         bales_at(&arena.sim, rx, ry) > 0,
@@ -569,12 +560,7 @@ fn the_reselect_memo_stays_out_of_the_peer_hash() {
             .selection
             .set_selected_for_test(selected);
         arena.attack(dog, gi);
-        arena.until(&rules, 100, |sim| {
-            sim.substrate
-                .entities
-                .get(dog)
-                .is_some_and(|d| d.lifecycle.in_limbo())
-        });
+        arena.until(&rules, 100, |sim| sim.substrate.entities.in_limbo(dog));
         let memo = arena
             .sim
             .substrate
@@ -724,9 +710,11 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
     }
     // The drone rides inside the victim: limboed, like the native host ride.
     {
-        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(true);
-        entity.lifecycle.set_cell_marked_for_test(false);
+        let status = arena.sim.substrate.entities.status_mut_for_test(drone).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
     }
     // Attach the drone by hand: the eject (PointerExpired) path is what the
     // fix changes, not the capture admission.
@@ -763,9 +751,9 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
         &mut crate::sim::world::FrameEffects::default(),
     );
 
-    let released = arena.sim.substrate.entities.get(drone).unwrap();
+    let (released, released_status) = arena.sim.substrate.entities.get_with_status(drone).unwrap();
     assert!(
-        !released.lifecycle.in_limbo() && released.lifecycle.object_alive(),
+        !released_status.in_limbo() && released_status.is_object_alive(),
         "the drone ejected alive"
     );
     assert!(
@@ -800,9 +788,11 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
         entity.position.set_exact_z_leptons_for_test(Some(3000));
     }
     {
-        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(true);
-        entity.lifecycle.set_cell_marked_for_test(false);
+        let status = arena.sim.substrate.entities.status_mut_for_test(drone).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
     }
     let frame = arena.frame();
     {
@@ -837,9 +827,9 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
         &mut crate::sim::world::FrameEffects::default(),
     );
 
-    let released = arena.sim.substrate.entities.get(drone).unwrap();
+    let (released, released_status) = arena.sim.substrate.entities.get_with_status(drone).unwrap();
     assert!(
-        !released.lifecycle.in_limbo() && released.lifecycle.object_alive(),
+        !released_status.in_limbo() && released_status.is_object_alive(),
         "the drone ejected alive"
     );
     assert!(

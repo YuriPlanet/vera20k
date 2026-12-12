@@ -60,10 +60,7 @@ fn arena() -> (Simulation, RuleSet) {
 }
 
 fn alive(sim: &Simulation, id: u64) -> bool {
-    sim.substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.lifecycle.object_alive())
+    sim.substrate.entities.is_object_alive(id)
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet, count: usize) {
@@ -675,8 +672,11 @@ fn sell_starts_the_selling_mission_or_falls_back_to_kill() {
         .spawn_object("BARR", "Americans", 10, 10, 0, &rules)
         .expect("BARR spawns");
     tick(&mut sim, &rules, 2);
-    let entity = sim.entities().get(building).expect("the building lives");
-    assert!(entity.lifecycle.object_alive());
+    let (entity, status) = sim
+        .entities()
+        .get_with_status(building)
+        .expect("the building lives");
+    assert!(status.is_object_alive());
     assert_eq!(
         entity.mission.current().known(),
         Some(crate::sim::mission::MissionType::Selling),

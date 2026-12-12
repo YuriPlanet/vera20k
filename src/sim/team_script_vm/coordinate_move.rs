@@ -100,22 +100,29 @@ impl SimTeamCoordinateMove for Simulation {
                 let Some(team) = vm.teams.get(&team_id) else {
                     break 'walk;
                 };
-                let Some(mut entity) = self.entities().get(member) else {
+                let Some((mut entity, mut status)) = self.entities().get_with_status(member) else {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = base_stray;
-                if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
+                if member_awaits_join_up(
+                    entity,
+                    status,
+                    initiated,
+                    self.object_placement_scope_active(),
+                ) {
                     let sent = self.team_member_join_up(team_id, position, member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     cached_focus = None;
                     if sent {
                         finished = false;
                     }
-                    let Some(joining) = self.entities().get(member) else {
+                    let Some((joining, joining_status)) = self.entities().get_with_status(member)
+                    else {
                         continue;
                     };
                     entity = joining;
+                    status = joining_status;
                     initiated = team_member_initiated(
                         self.team_script_vm().vm(),
                         team_id,
@@ -134,6 +141,7 @@ impl SimTeamCoordinateMove for Simulation {
                 if unloading
                     || !member_is_live_joined(
                         entity,
+                        status,
                         initiated,
                         self.object_placement_scope_active(),
                     )
@@ -143,6 +151,7 @@ impl SimTeamCoordinateMove for Simulation {
                 let terrain = self.resolved_terrain();
                 if crate::sim::movement::air_movement::is_high_flying(
                     entity,
+                    status,
                     terrain,
                     Some((rules, self.interner())),
                 ) {
@@ -156,7 +165,7 @@ impl SimTeamCoordinateMove for Simulation {
                     });
                     match endpoint {
                         Some((to, foundation)) => {
-                            let from = object_get_coords(entity, terrain);
+                            let from = object_get_coords(entity, status.on_bridge(), terrain);
                             crate::util::native_x87::object_distance(
                                 [from.x, from.y, from.z],
                                 [to.x, to.y, to.z],
@@ -177,7 +186,11 @@ impl SimTeamCoordinateMove for Simulation {
                 };
                 let mut near = distance <= stray;
                 if near
-                    && crate::sim::movement::air_movement::current_fly_height(entity, terrain) < 0
+                    && crate::sim::movement::air_movement::current_fly_height(
+                        entity,
+                        status.on_bridge(),
+                        terrain,
+                    ) < 0
                     && next_action != 3
                 {
                     near = false;
@@ -191,7 +204,8 @@ impl SimTeamCoordinateMove for Simulation {
                         },
                         |terrain| {
                             let cells = NativeCellQuery::canonical(terrain);
-                            let coord = object_get_coords(entity, Some(terrain));
+                            let coord =
+                                object_get_coords(entity, status.on_bridge(), Some(terrain));
                             let current = cells.lookup_world(coord.x, coord.y);
                             focus.target_kind().cell_identity(terrain) == Some(current)
                         },

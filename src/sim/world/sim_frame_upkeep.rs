@@ -88,11 +88,11 @@ fn house_has_spy_sat_provider(
     let house = &houses[&owner];
     let require_discovery = building_services_require_discovery(session, house);
     for &stable_id in house.base_projection().buildings() {
-        let Some(entity) = entities.get(stable_id) else {
+        let Some((entity, status)) = entities.get_with_status(stable_id) else {
             continue;
         };
-        let coarse_candidate = !entity.lifecycle.in_limbo()
-            && entity.lifecycle.cell_marked()
+        let coarse_candidate = !status.in_limbo()
+            && status.cell_marked()
             && (!require_discovery || entity.seldom.discovery.discovered_by_current_house())
             && entity.mission.current() != selling
             && entity.mission.queued() != selling
@@ -110,7 +110,7 @@ fn house_has_spy_sat_provider(
         }
         // The first coarse candidate decides the house. Warp-out is a
         // blocking result, not a reason to continue to a later uplink.
-        return !entity.is_warped_out();
+        return !status.is_warped_out();
     }
     false
 }
@@ -421,9 +421,9 @@ pub(crate) fn announce_super_weapon_building_complete(
     stable_id: u64,
     rules: &RuleSet,
 ) {
-    let Some(building) = entities
-        .get(stable_id)
-        .filter(|e| e.category() == EntityCategory::Structure && !e.death.is_dying())
+    let Some((building, _)) = entities
+        .get_with_status(stable_id)
+        .filter(|(e, status)| e.category() == EntityCategory::Structure && !status.is_dying())
     else {
         return;
     };
@@ -474,7 +474,7 @@ impl Simulation {
         use crate::sim::building_construction::PackUpFrame;
         let now = self.session.binary_frame() as i32;
         let visit = {
-            let Some(entity) = self.substrate.entities.get(sid) else {
+            let Some((entity, hot_status)) = self.substrate.entities.get_with_status(sid) else {
                 return;
             };
             // The visit is the Selling mission's handler; Assign_Mission
@@ -482,9 +482,9 @@ impl Simulation {
             if !entity.building_down()
                 || entity.mission.current().known()
                     != Some(crate::sim::mission::MissionType::Selling)
-                || entity.ai_frozen()
-                || !entity.is_ai_alive()
-                || entity.lifecycle.in_limbo()
+                || entity.ai_frozen(hot_status)
+                || !entity.is_ai_alive_with(hot_status)
+                || hot_status.in_limbo()
             {
                 return;
             }
@@ -581,14 +581,18 @@ pub(crate) fn spawn_wakes_for_frame(
     let water_land = crate::rules::terrain_rules::LandType::Water.as_index();
     let wake_positions: Vec<(crate::sim::anim_class::AnimWorldCoord, String)> = substrate
         .entities
-        .values_filtered(|category| {
-            matches!(category, EntityCategory::Unit | EntityCategory::Infantry)
+        .live_slots()
+        .filter(|slot| {
+            matches!(
+                slot.category(),
+                EntityCategory::Unit | EntityCategory::Infantry
+            ) && !slot.status().on_bridge()
         })
-        .filter_map(|entity| {
+        .filter_map(|slot| {
+            let entity = slot.entity()?;
             // Check cell water and bridge before loading ObjectType or
             // evaluating locomotor speed: 99%+ of ground units are on land.
-            if entity.on_bridge()
-                || entity.sinking.is_active()
+            if entity.sinking.is_active()
                 || terrain
                     .cell(entity.position.rx(), entity.position.ry())
                     .is_none_or(|cell| cell.land_type != water_land)
@@ -604,10 +608,8 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = object.underwater;
             let (world, name) = wake_anchor_for(
                 entity,
-                substrate
-                    .entities
-                    .body_facing(entity.stable_id())
-                    .unwrap_or_default(),
+                slot.body_facing(),
+                false,
                 object,
                 rules,
                 rules_context,

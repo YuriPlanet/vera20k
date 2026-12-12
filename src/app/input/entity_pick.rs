@@ -589,7 +589,7 @@ pub fn compute_click_selection_snapshot_with_playfield(
         };
     };
 
-    let picked = entities.get(picked_sid)?;
+    let (picked, picked_status) = entities.get_with_status(picked_sid)?;
     let type_str = interner.map_or("", |i| i.resolve(picked.type_ref()));
     // A nonempty selection delegates to WhatActionOnObject; its source/target
     // and modifier gates differ. Don't apply the no-selection leaf to that
@@ -598,7 +598,13 @@ pub fn compute_click_selection_snapshot_with_playfield(
     let object_fog_active = player.is_none_or(|p| source.object_fog_active(p));
     let admitted = (!current_selection.is_empty()
         || !no_selection_refuses_select(picked, fog, player, object_fog_active))
-        && static_selection_gate(picked, type_str, rules, require_playfield_membership);
+        && static_selection_gate(
+            picked,
+            picked_status,
+            type_str,
+            rules,
+            require_playfield_membership,
+        );
     // A shift-click adds when the selection it is joining is the local player's,
     // whatever was clicked. The native toggle-select arm (action 8,
     // `cmp ebx, 8` at 0x004ABD24; the ordinary ACTION_SELECT arm at
@@ -717,10 +723,10 @@ pub fn band_rect_contains_drawn_object(
 ) -> bool {
     let entities = source.entities();
     encounter_order.iter().any(|id| {
-        let Some(entity) = entities.get(*id) else {
+        let Some((entity, status)) = entities.get_with_status(*id) else {
             return false;
         };
-        if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+        if !status.is_object_alive() || status.in_limbo() {
             return false;
         }
         let (sx, sy) = source.screen_position(entity);
@@ -757,10 +763,11 @@ pub fn band_rect_contains_drawn_object(
 /// derive this byte too. Tooltips retain their separately repeated gate.
 pub fn pick_admits_object(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     fog: Option<&FogState>,
     player: Option<InternedId>,
 ) -> bool {
-    if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+    if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
     let (Some(fog), Some(player)) = (fog, player) else {
@@ -1101,10 +1108,10 @@ fn type_select_candidates(
     source_order
         .iter()
         .filter_map(|id| {
-            let entity = entities.get(*id)?;
+            let (entity, status) = entities.get_with_status(*id)?;
             let owner = interner.map_or("", |i| i.resolve(entity.owner()));
             let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
-            if !entity.lifecycle.object_alive()
+            if !status.is_object_alive()
                 || !type_select_owner_admits(control, local_owner, entity, interner)
                 || !seeds.iter().any(|&seed| {
                     type_selection_matches(
@@ -1129,7 +1136,7 @@ fn type_select_candidates(
             }
             let dynamic = selection_dynamic_prefix(entity, entities, rules, interner)
                 && type_is_selectable(type_id, rules)
-                && (!require_playfield_membership || entity.in_playfield());
+                && (!require_playfield_membership || status.in_playfield());
             // The ID match's independent building arm (732C61..732C83)
             // admits UndeploysInto even when the dynamic virtual refuses it.
             let structure_admission = entity.category() == EntityCategory::Structure
@@ -1171,9 +1178,9 @@ fn type_select_final_admissions(
         .iter()
         .copied()
         .filter(|id| {
-            entities.get(*id).is_some_and(|entity| {
+            entities.get_with_status(*id).is_some_and(|(entity, status)| {
                 let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
-                static_selection_gate(entity, type_id, rules, require_playfield_membership)
+                static_selection_gate(entity, status, type_id, rules, require_playfield_membership)
             })
         })
         .collect()
@@ -1270,12 +1277,18 @@ pub fn compute_double_click_type_select_with_playfield(
     )?;
     let entities = source.entities();
     let control = source.selection_control();
-    let clicked = entities.get(clicked_id)?;
+    let (clicked, clicked_status) = entities.get_with_status(clicked_id)?;
     if !type_select_owner_admits(control.as_ref(), local_owner, clicked, interner) {
         return None;
     }
     let type_id = interner.map_or("", |i| i.resolve(clicked.type_ref()));
-    if !static_selection_gate(clicked, type_id, rules, require_playfield_membership) {
+    if !static_selection_gate(
+        clicked,
+        clicked_status,
+        type_id,
+        rules,
+        require_playfield_membership,
+    ) {
         return None;
     }
     let mut seeds = Vec::new();
@@ -1329,11 +1342,11 @@ pub fn compute_type_select_box_mutation_with_playfield(
     let entities = source.entities();
     let mut represented_types = Vec::new();
     for &id in screen_order {
-        let Some(entity) = entities.get(id) else {
+        let Some((entity, status)) = entities.get_with_status(id) else {
             continue;
         };
         let (sx, sy) = source.screen_position(entity);
-        if !entity.lifecycle.object_alive()
+        if !status.is_object_alive()
             || sx < min_x
             || sx > max_x
             || sy < min_y
@@ -1387,10 +1400,10 @@ fn matching_type_group(
     source_order
         .iter()
         .filter_map(|id| {
-            let entity = source.entities().get(*id)?;
+            let (entity, status) = source.entities().get_with_status(*id)?;
             let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
-            if !entity.lifecycle.object_alive()
-                || entity.lifecycle.in_limbo()
+            if !status.is_object_alive()
+                || status.in_limbo()
                 || !type_selection_matches(
                     (entity.type_ref(), entity.category()),
                     type_ref,
@@ -1399,7 +1412,13 @@ fn matching_type_group(
                 )
                 || !type_select_owner_admits(control, local_owner, entity, interner)
                 || (selecting
-                    && !static_selection_gate(entity, type_id, rules, require_playfield_membership))
+                    && !static_selection_gate(
+                        entity,
+                        status,
+                        type_id,
+                        rules,
+                        require_playfield_membership,
+                    ))
             {
                 return None;
             }
@@ -1427,7 +1446,7 @@ fn entities_in_rect(
     let covered: Vec<u64> = encounter_order
         .iter()
         .filter_map(|entity| {
-            let entity = entities.get(*entity)?;
+            let (entity, status) = entities.get_with_status(*entity)?;
             // Rectangle first, the way the native walk does it: the per-object
             // filter only runs for objects the box actually covers.
             let (sx, sy) = source.screen_position(entity);
@@ -1441,6 +1460,7 @@ fn entities_in_rect(
                 local_owner,
                 owner_str,
                 entity,
+                status,
                 type_str,
                 rules,
                 require_playfield_membership,
@@ -1546,7 +1566,7 @@ pub fn selection_dynamic_prefix(
     {
         return false;
     }
-    if entity.seldom.slave.owner().is_some() || entity.deactivated.is_offline() {
+    if entity.seldom.slave.owner().is_some() || entities.is_offline(entity.stable_id()) {
         return false;
     }
     let bunker_linked = if building {
@@ -1578,10 +1598,11 @@ pub fn is_local_player_selectable_object(
     control: &ControlProjection<'_>,
     rules: Option<&RuleSet>,
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
 ) -> bool {
     entity.health.current() > 0
-        && !entity.lifecycle.in_limbo()
-        && entity.in_playfield()
+        && !status.in_limbo()
+        && status.in_playfield()
         && entity.category() != EntityCategory::Structure
         && entity.seldom.discovery.discovered_by_current_house()
         && type_is_selectable(interner.resolve(entity.type_ref()), rules)
@@ -1600,10 +1621,10 @@ pub fn is_local_player_selectable_object(
 /// Read the existing marked-footprint owner. Bounding rectangles must not hide
 /// tethered units standing in a hole of an Ares custom foundation.
 fn building_covers_cell(entities: &EntityStore, rx: u16, ry: u16) -> bool {
-    entities.values().any(|candidate| {
+    entities.values_with_status().any(|(candidate, status)| {
         if candidate.category() != EntityCategory::Structure
-            || candidate.lifecycle.in_limbo()
-            || !candidate.lifecycle.object_alive()
+            || status.in_limbo()
+            || !status.is_object_alive()
         {
             return false;
         }
@@ -1695,7 +1716,7 @@ pub fn pick_object_at_point<'a>(
     let mut best: Option<(CellObjectMember, i32)> = None;
 
     for &stable_id in encounter_order {
-        let Some(entity) = entities.get(stable_id) else {
+        let Some((entity, status)) = entities.get_with_status(stable_id) else {
             continue;
         };
         // Native6DA380 tests lifecycle/cloak after the clicked Cell gate;
@@ -1707,7 +1728,7 @@ pub fn pick_object_at_point<'a>(
         let distance = pick_distance_sq(sx - world_x, sy - world_y) as i32;
         if distance < PICK_DISTANCE_THRESHOLD as i32
             && best.is_none_or(|(_, best_distance)| distance < best_distance)
-            && pick_admits_object(entity, fog, player)
+            && pick_admits_object(entity, status, fog, player)
             && !source.conceals(entity)
             && !source.invisible_in_game_building(entity)
         {
@@ -1731,9 +1752,9 @@ pub fn pick_object_at_point<'a>(
         Some((member, _)) => Some(member),
         None => match source.first_ground_cell_object(click_cell)? {
             CellObjectMember::Entity(id) => entities
-                .get(id)
-                .filter(|entity| {
-                    pick_admits_object(entity, fog, player) && !source.conceals(entity)
+                .get_with_status(id)
+                .filter(|(entity, status)| {
+                    pick_admits_object(entity, *status, fog, player) && !source.conceals(entity)
                 })
                 .map(|_| CellObjectMember::Entity(id)),
             terrain => Some(terrain),
@@ -1801,20 +1822,21 @@ pub fn no_selection_refuses_select(
 /// active warp-out.
 fn static_selection_gate(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     entity_type: &str,
     rules: Option<&RuleSet>,
     require_playfield_membership: bool,
 ) -> bool {
-    entity.lifecycle.object_alive()
+    status.is_object_alive()
         // `0x006F32D3`: no Health — a crashing aircraft falls alive at 0.
         && entity.health.current() > 0
-        && !entity.lifecycle.in_limbo()
-        && !entity.is_warped_out()
+        && !status.in_limbo()
+        && !status.is_warped_out()
         // The mouse/type caller's aggregate admission includes +0x3D5.
         // This helper is not the complete virtual+64; see its owner above.
         // The app supplies the live MapClass authority gate;
         // headless selection fixtures leave it disabled.
-        && (!require_playfield_membership || entity.in_playfield())
+        && (!require_playfield_membership || status.in_playfield())
         && type_is_selectable(entity_type, rules)
 }
 
@@ -1832,6 +1854,7 @@ fn is_local_band_candidate(
     local_owner: Option<&str>,
     entity_owner: &str,
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     entity_type: &str,
     rules: Option<&RuleSet>,
     require_playfield_membership: bool,
@@ -1840,7 +1863,13 @@ fn is_local_band_candidate(
         control
             .map(|control| control.can_order(entity.owner()))
             .unwrap_or_else(|| entity_owner.eq_ignore_ascii_case(local))
-    }) && static_selection_gate(entity, entity_type, rules, require_playfield_membership)
+    }) && static_selection_gate(
+        entity,
+        status,
+        entity_type,
+        rules,
+        require_playfield_membership,
+    )
 }
 
 #[cfg(all(test, tests_app_input_d_z))]
@@ -1887,8 +1916,8 @@ mod tests {
         type_ref: InternedId,
         category: EntityCategory,
         selected: bool,
-    ) -> GameEntity {
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+    ) -> (GameEntity, crate::sim::entity_store::HotRow) {
+        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
             id,
             rx,
             ry,
@@ -1901,11 +1930,16 @@ mod tests {
             0,
             5,
             category == EntityCategory::Aircraft,
+            0,
         );
-        entity.lifecycle.set_object_alive_for_test(true);
-        entity.lifecycle.set_in_limbo_for_test(false);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         entity.seldom.selection.set_selected_for_test(selected);
-        entity
+        (entity, hot)
     }
 
     /// The pick asks its admission tests only of an object near enough to
@@ -1938,15 +1972,10 @@ mod tests {
         let viewer = sim.intern("viewer");
         let typ = sim.intern("INIT");
         for (id, rx) in [(1, 10), (2, 30), (3, 50)] {
-            sim.entities_mut_for_test().insert(item83_entity(
-                id,
-                rx,
-                10,
-                viewer,
-                typ,
-                EntityCategory::Infantry,
-                false,
-            ));
+            let (entity, hot) =
+                item83_entity(id, rx, 10, viewer, typ, EntityCategory::Infantry, false);
+            sim.entities_mut_for_test()
+                .insert_with_hot_for_test(entity, hot);
         }
         let asked = std::cell::Cell::new(0);
         let source = Counting {
@@ -1998,15 +2027,10 @@ mod tests {
             let viewer = sim.intern("viewer");
             let typ = sim.intern("INIT");
             for id in [1, 2] {
-                sim.entities_mut_for_test().insert(item83_entity(
-                    id,
-                    10,
-                    10,
-                    viewer,
-                    typ,
-                    EntityCategory::Infantry,
-                    false,
-                ));
+                let (entity, hot) =
+                    item83_entity(id, 10, 10, viewer, typ, EntityCategory::Infantry, false);
+                sim.entities_mut_for_test()
+                    .insert_with_hot_for_test(entity, hot);
             }
             let order: Vec<_> = row["registration_order"]
                 .as_array()
@@ -2069,7 +2093,7 @@ mod tests {
         let enemy = sim.intern("enemy");
         let tank = sim.intern("HTNK");
         for (id, owner) in [(1, me), (2, enemy)] {
-            sim.entities_mut_for_test().insert(item83_entity(
+            let (entity, hot) = item83_entity(
                 id,
                 10 + id as u16,
                 10,
@@ -2077,7 +2101,9 @@ mod tests {
                 tank,
                 EntityCategory::Unit,
                 false,
-            ));
+            );
+            sim.entities_mut_for_test()
+                .insert_with_hot_for_test(entity, hot);
         }
         for selection in [&[][..], &[2]] {
             let tap = compute_type_select_tap_with_playfield(
@@ -2108,11 +2134,12 @@ mod tests {
         let viewer = sim.intern("viewer");
         let typ = sim.intern("HTNK");
         let building_type = sim.intern("GAPOWR");
-        let unit = item83_entity(1, 10, 10, viewer, typ, EntityCategory::Unit, false);
+        let (unit, unit_hot) = item83_entity(1, 10, 10, viewer, typ, EntityCategory::Unit, false);
         let (x, y) =
             crate::render::locomotor_visual::screen_position(&unit, HighTerrainLift::Native);
-        sim.entities_mut_for_test().insert(unit);
-        sim.entities_mut_for_test().insert(item83_entity(
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(unit, unit_hot);
+        let (bldg, bldg_hot) = item83_entity(
             2,
             9,
             9,
@@ -2120,7 +2147,9 @@ mod tests {
             building_type,
             EntityCategory::Structure,
             false,
-        ));
+        );
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(bldg, bldg_hot);
         for (id, insertion) in [
             (2, CellListInsertion::AppendBuilding),
             (1, CellListInsertion::PrependNonBuilding),
@@ -2208,14 +2237,14 @@ mod tests {
         let type_ref = interner.intern("PLANE");
         for row in rows {
             let mut entities = EntityStore::new();
-            let mut plane =
+            let (mut plane, plane_hot) =
                 item83_entity(1, 10, 10, owner, type_ref, EntityCategory::Aircraft, false);
             if row["mission_only"].as_bool().unwrap() {
                 plane.seldom.mission_only.mark();
             }
             let (x, y) =
                 crate::render::locomotor_visual::screen_position(&plane, HighTerrainLift::Native);
-            entities.insert(plane);
+            entities.insert_with_hot_for_test(plane, plane_hot);
             let result = compute_click_selection_snapshot(
                 &entities,
                 &[1],
@@ -2259,7 +2288,7 @@ mod tests {
         let bunker_type = sim.intern("NATBNK");
         let mut at = |id, type_ref, category, coords: &serde_json::Value| {
             let xyz: [i32; 3] = std::array::from_fn(|i| coords[i].as_i64().unwrap() as i32);
-            let mut entity = item83_entity(
+            let (mut entity, mut hot) = item83_entity(
                 id,
                 (xyz[0] / 256) as u16,
                 (xyz[1] / 256) as u16,
@@ -2275,8 +2304,9 @@ mod tests {
                 .position
                 .set_sub_y_for_test(SimFixed::from_num(xyz[1] % 256));
             entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-            entity.set_in_playfield(true);
-            sim.entities_mut_for_test().insert(entity);
+            hot.status_mut_for_test().set_in_playfield_for_test(true);
+            sim.entities_mut_for_test()
+                .insert_with_hot_for_test(entity, hot);
         };
         at(
             2,

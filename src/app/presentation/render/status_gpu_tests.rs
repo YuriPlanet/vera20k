@@ -77,8 +77,11 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let entity = sim.entity_mut_for_test(id).unwrap();
-    entity.lifecycle.set_in_limbo_for_test(false);
+    let (entity, status) = sim
+        .entities_mut_for_test()
+        .get_mut_with_status_for_test(id)
+        .unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     entity
         .seldom
         .discovery
@@ -90,8 +93,9 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
     assert!(sim.display_layers().layer_of(id).is_some());
     *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
     sim.fog_mut_for_test().reveal_all_for_owner(owner);
-    let entity = sim.entities().get(id).unwrap();
-    let coord = crate::sim::movement::ground_pose::object_get_coords(entity, None);
+    let (entity, status) = sim.entities().get_with_status(id).unwrap();
+    let coord =
+        crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), None);
     let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
     let mut cam = camera(size);
     cam.camera_pos = [x - 64.0, y - 60.0];
@@ -330,7 +334,6 @@ fn native_self_heal_draw_fault_order() {
             5,
             false,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.seldom.selection.set_selected_for_test(true);
         entity
             .seldom
@@ -339,6 +342,11 @@ fn native_self_heal_draw_fault_order() {
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
         sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         sim.resubmit_entity_display_for_test(1);
         let strip = techno_extras_for_parent(
             &sim,
@@ -628,15 +636,16 @@ fn native_building_status_labels(fixture: &'static str) {
                     y: xyz[1],
                     z: xyz[2],
                 });
-                entity.lifecycle.set_in_limbo_for_test(false);
-                entity
-                    .lifecycle
-                    .set_cell_marked_for_test(actor["marked"].as_bool().unwrap());
                 entity
                     .seldom
                     .selection
                     .set_selected_for_test(actor["selected"].as_bool().unwrap());
                 sim.entities_mut_for_test().insert(entity);
+                let status = sim.entities_mut_for_test().status_mut_for_test(id).unwrap();
+                status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+                status
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(actor["marked"].as_bool().unwrap());
                 sim.append_house_base_building_for_test(id);
                 if actor["primary"].as_bool().unwrap() {
                     assert!(sim.apply_command(
@@ -1070,7 +1079,6 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     y: xyz[1],
                     z: xyz[2],
                 });
-                entity.lifecycle.set_in_limbo_for_test(false);
                 if let Some(repairing) = actor["repairing"].as_bool() {
                     crate::sim::arena_fixture::install_status_repair(&mut entity, repairing);
                 }
@@ -1335,6 +1343,11 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     assert_eq!(serde_json::json!(rgb), native_actor["house_rgb"]);
                 }
                 sim.entities_mut_for_test().insert(entity);
+                sim.entities_mut_for_test()
+                    .status_mut_for_test(id)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
                 sim.resubmit_entity_display_for_test(id);
                 if let Some(start) = actor["bomb_start_frame"].as_i64() {
                     // Drawing-consumer prior established by native Attach.
@@ -1344,7 +1357,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     let planter = 90_000 + index as u64;
                     let ivan = rules.object("IVAN").expect("physical Crazy Ivan");
                     let ivan_type = sim.intern("IVAN");
-                    let mut entity = GameEntity::new_at_frame_zero_for_test(
+                    let entity = GameEntity::new_at_frame_zero_for_test(
                         planter,
                         50,
                         50,
@@ -1358,8 +1371,12 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         5,
                         false,
                     );
-                    entity.lifecycle.set_in_limbo_for_test(false);
                     sim.entities_mut_for_test().insert(entity);
+                    sim.entities_mut_for_test()
+                        .status_mut_for_test(planter)
+                        .unwrap()
+                        .lifecycle_mut_for_test()
+                        .set_in_limbo_for_test(false);
                     if !sim.houses().contains_key(&owner) {
                         sim.houses_mut_for_test().register(
                             crate::sim::house_state::HouseState::new(owner, 0, None, false, 0, 10),
@@ -1715,6 +1732,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 if wrench_composed && actor["selected"] == true {
                     let center = crate::sim::movement::ground_pose::object_get_coords(
                         sim.entities().get(id).unwrap(),
+                        sim.entities().on_bridge(id),
                         sim.resolved_terrain(),
                     );
                     // Native6F53F5..542B uses87F6C4/index15 on these

@@ -593,12 +593,18 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
     }
     // Refinery state.
     {
-        let building = s.sim.substrate.entities.get_mut(refinery).unwrap();
+        let (building, status) = s
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(refinery)
+            .unwrap();
         building
             .health
             .set_for_test(input["refinery_health"].as_i64().unwrap_or(900) as i32);
         if input["online"] == false {
             building.set_temporal_for_test(
+                status,
                 crate::sim::temporal::TemporalState::warped_by_for_test(other),
             );
         }

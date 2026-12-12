@@ -498,7 +498,7 @@ fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
         !entity(sim, infantry).seeking_building_entry()
     }));
     let foot = entity(&sim, infantry);
-    assert!(!foot.lifecycle.in_limbo());
+    assert!(!sim.entities().in_limbo(infantry));
     assert!(foot.passenger_role().is_none());
     assert_ne!(
         foot.mission.current(),

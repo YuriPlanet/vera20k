@@ -177,10 +177,15 @@ fn prepare(row: &Value) -> Scene {
         .sim
         .session
         .set_binary_frame_for_test(u32::try_from(first["frame"].as_u64().unwrap()).unwrap());
-    let entity = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
+    let (entity, status) = scene
+        .sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(scene.miner)
+        .unwrap();
     // dress_cmin already owns list placement and XY. Publish the measured Z too.
     entity.position.put_location(coord(&native["physical"]));
-    entity.set_on_bridge(byte(&native["on_bridge"]) != 0);
+    status.set_on_bridge_for_test(byte(&native["on_bridge"]) != 0);
     entity
         .foot_speed
         .set_speed_fraction_native_bits(fraction(&native["applied_speed_bits"]).bits());
@@ -242,7 +247,12 @@ fn prepare(row: &Value) -> Scene {
 }
 
 fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) {
-    let entity = scene.sim.substrate.entities.get(scene.miner).unwrap();
+    let (entity, status) = scene
+        .sim
+        .substrate
+        .entities
+        .get_with_status(scene.miner)
+        .unwrap();
     let foot = &expected["state"]["foot"];
     let loco = entity.locomotor.as_ref().unwrap();
     assert_eq!(
@@ -256,7 +266,7 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
         "{context}: independent Foot applied speed"
     );
     assert_eq!(
-        entity.on_bridge(),
+        status.on_bridge(),
         byte(&foot["on_bridge"]) != 0,
         "{context}: OnBridge"
     );

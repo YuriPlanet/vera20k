@@ -625,8 +625,14 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 .attack_target_mut_for_test(id)
                 .unwrap()
                 .set_for_test(Some(TargetKind::Cell(87, 54)));
-            let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-            actor.set_in_playfield(row["input"].get("in_playfield").is_none_or(|v| v == 1));
+            let (actor, actor_status) = sim
+                .test_parts_mut()
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            actor_status
+                .set_in_playfield_for_test(row["input"].get("in_playfield").is_none_or(|v| v == 1));
             actor.mission.apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(row["before"]["mission"].as_i64().unwrap() as i32),
                 suspended: MissionId::NONE,

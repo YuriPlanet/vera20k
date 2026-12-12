@@ -66,7 +66,17 @@ impl WorldEnter<'_> {
 
 impl EnterHost for WorldEnter<'_> {
     fn height(&mut self) -> i32 {
-        air_movement::current_fly_height(self.entity(), self.sim.map.resolved_terrain.as_ref())
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("aircraft dispatch");
+        air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            self.sim.map.resolved_terrain.as_ref(),
+        )
     }
 
     fn airport_bound(&mut self) -> bool {
@@ -254,7 +264,13 @@ impl EnterHost for WorldEnter<'_> {
             ),
         }
         .expect("a live NavCom has a coordinate");
-        let here = ground_pose::object_location(self.entity(), terrain);
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("aircraft dispatch");
+        let here = ground_pose::object_location(entity, status.on_bridge(), terrain);
         let step = |to: i32, from: i32| {
             to.wrapping_sub(from)
                 .clamp(-DOCK_STEP_LEPTONS, DOCK_STEP_LEPTONS)

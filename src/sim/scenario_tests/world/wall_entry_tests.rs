@@ -95,9 +95,14 @@ fn wall_fixture() -> (
         mover.set_owner_for_test(owner);
         mover.set_type_ref_for_test(sim.intern(name));
         mover.set_category_for_test(category);
-        mover.set_in_playfield(true);
         mover.locomotor = Some(LocomotorState::for_test_kind(kind));
         sim.test_parts_mut().substrate.entities.insert(mover);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .set_in_playfield_for_test(true);
     }
     (sim, rules, registry)
 }

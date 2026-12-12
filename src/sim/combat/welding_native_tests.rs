@@ -407,9 +407,9 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
     // Supply an admitted live target to reach that same guard in production.
     sim.substrate
         .entities
-        .get_mut(roles["target"])
+        .status_mut_for_test(roles["target"])
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
     let actor = sim.entities().get(roles["owner"]).unwrap();
     let object = rules.object("FV").unwrap();
@@ -552,9 +552,9 @@ fn original_welding_pointer_expiry_and_target_setters_preserve_their_distinct_au
             // bounds its claim to Stop's destination/target setter fragment.
             sim.substrate
                 .entities
-                .get_mut(roles["owner"])
+                .status_mut_for_test(roles["owner"])
                 .unwrap()
-                .lifecycle
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(false);
             assert!(sim.apply_command(
                 "Americans",

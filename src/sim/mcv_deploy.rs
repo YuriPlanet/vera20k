@@ -692,7 +692,10 @@ pub(crate) fn finish_initial_attempt(
     id: u64,
     rules: &RuleSet,
 ) {
-    if let Some(e) = entities.get(id).filter(|e| !e.death.is_dying()) {
+    if let Some((e, _)) = entities
+        .get_with_status(id)
+        .filter(|(_, status)| !status.is_dying())
+    {
         if e.seldom.mcv_deploy_pending.is_pending() {
             entities.get_mut(id).unwrap().mission.set_handler_state(2);
         } else {
@@ -752,8 +755,8 @@ pub(crate) fn per_cell_process(
     // 0x739EEC..0x739EF8 has no current-mission guard. Stop and Move do not
     // erase pending intent; native Deploy decides whether NavCom allows it.
     if entities
-        .get(id)
-        .is_some_and(|e| !e.death.is_dying() && e.seldom.mcv_deploy_pending.is_pending())
+        .get_with_status(id)
+        .is_some_and(|(e, status)| !status.is_dying() && e.seldom.mcv_deploy_pending.is_pending())
     {
         call_follow_ups.push(CallFollowUp::McvDeploy {
             id,

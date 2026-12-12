@@ -435,7 +435,7 @@ pub(crate) fn respond_to_base_attack(
         || houses
             .get(&victim_owner)
             .is_some_and(|house| house.commander_controls_units(rules))
-        || attacker.lifecycle.in_limbo()
+        || entities.in_limbo(attacker.stable_id())
         // `0x00708114`: `[g_GameMode 0x00A8B238] == 0 && this->Is_Armed
         // (vt+0x2AC)` — an armed victim in that game mode defends itself
         // instead of calling for help.
@@ -607,11 +607,17 @@ pub(crate) fn respond_to_base_attack_scan(
     // Admission retains native lazy map-query effects on shared Dummy. Entity
     // and mission mutations follow the scan.
     let entities = &*entity_store;
-    let (Some(victim), Some(attacker)) = (entities.get(victim_id), entities.get(attacker_id))
-    else {
+    let (Some(victim), Some((attacker, attacker_status))) = (
+        entities.get(victim_id),
+        entities.get_with_status(attacker_id),
+    ) else {
         return;
     };
-    let attacker_coord = ground_pose::object_get_coords(attacker, map.resolved_terrain.as_ref());
+    let attacker_coord = ground_pose::object_get_coords(
+        attacker,
+        attacker_status.on_bridge(),
+        map.resolved_terrain.as_ref(),
+    );
     let attacker_coord = [attacker_coord.x, attacker_coord.y, attacker_coord.z];
     let victim_is_self_anchor = victim.archive_target() == Some(TargetKind::Entity(victim_id));
     for class in [ResponderClass::Infantry, ResponderClass::Unit] {
@@ -627,7 +633,7 @@ pub(crate) fn respond_to_base_attack_scan(
             if !selection.can_scan() {
                 break;
             }
-            let Some(candidate) = entities.get(candidate_id) else {
+            let Some((candidate, candidate_status)) = entities.get_with_status(candidate_id) else {
                 continue;
             };
             let Some(candidate_object) = interner.object_type(candidate.type_ref(), rules) else {
@@ -725,7 +731,11 @@ pub(crate) fn respond_to_base_attack_scan(
                 continue;
             }
 
-            let current_coord = ground_pose::object_get_coords(candidate, Some(terrain));
+            let current_coord = ground_pose::object_get_coords(
+                candidate,
+                candidate_status.on_bridge(),
+                Some(terrain),
+            );
             let raw_score = evaluate_target_threat(ThreatFacts {
                 threat_posed: live_threat_posed(
                     candidate,

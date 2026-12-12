@@ -98,15 +98,16 @@ impl GuardScene {
             // The player has seen the Kirov, a VehicleType: the campaign scan
             // gate needs +0x41B.
             crate::sim::arena_fixture::discover(&mut sim, id);
-            let actor = sim.substrate.entities.get(id).unwrap();
-            assert!(!actor.lifecycle.in_limbo());
-            assert!(actor.lifecycle.cell_marked());
-            assert!(actor.in_playfield());
+            let (actor, actor_status) = sim.substrate.entities.get_with_status(id).unwrap();
+            assert!(!actor_status.in_limbo());
+            assert!(actor_status.cell_marked());
+            assert!(actor_status.in_playfield());
             assert_eq!(actor.air_tracker_cell(), (x as i16, y as i16));
             assert!(actor.air_spatial_bucket().is_some());
             assert_eq!(
                 crate::sim::occupancy::cell_list_layer_for_entity(
                     actor,
+                    actor_status,
                     sim.map.resolved_terrain.as_ref()
                 ),
                 None,

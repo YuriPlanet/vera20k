@@ -521,8 +521,8 @@ pub(super) fn attach_effect_weapon_detonation(
     let weapon = rules.weapon(&shot.weapon)?;
     let warhead_name = weapon.warhead.as_deref()?;
     let impact = {
-        let target = entities.get(target_id)?;
-        crate::sim::movement::ground_pose::object_get_coords(target, terrain)
+        let (target, status) = entities.get_with_status(target_id)?;
+        crate::sim::movement::ground_pose::object_get_coords(target, status.on_bridge(), terrain)
     };
     let warhead_ref = interner.intern(warhead_name);
     let weapon_ref = interner.intern(&weapon.id);
@@ -565,8 +565,8 @@ fn attach_effect_warhead_detonation(
 )> {
     let warhead = rules.warhead(warhead_name)?;
     let impact = {
-        let target = entities.get(target_id)?;
-        crate::sim::movement::ground_pose::object_get_coords(target, terrain)
+        let (target, status) = entities.get_with_status(target_id)?;
+        crate::sim::movement::ground_pose::object_get_coords(target, status.on_bridge(), terrain)
     };
     let warhead_ref = interner.intern(warhead_name);
     Some((

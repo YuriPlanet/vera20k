@@ -255,9 +255,9 @@ fn follow_friendlies_placement_scope_admits_limbo_without_leaking() {
     let friendly = f.spawn("TANK", "Russians", 12, 4);
     f.sim
         .entities_mut_for_test()
-        .get_mut(friendly)
+        .status_mut_for_test(friendly)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert_eq!(f.center(), None);
     let team = f.team;

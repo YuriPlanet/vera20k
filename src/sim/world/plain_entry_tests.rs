@@ -49,9 +49,13 @@ fn fixture() -> (Simulation, RuleSet) {
         mover.set_owner_for_test(owner);
         mover.set_type_ref_for_test(sim.intern(name));
         mover.set_category_for_test(category);
-        mover.set_in_playfield(true);
         mover.locomotor = Some(LocomotorState::for_test_kind(kind));
         sim.substrate.entities.insert(mover);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .set_in_playfield_for_test(true);
     }
     (sim, rules)
 }

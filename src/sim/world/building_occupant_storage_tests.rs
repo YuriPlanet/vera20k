@@ -151,7 +151,7 @@ impl Scene {
         self.until(|scene| {
             scene.actor(id).passenger_role().inside_transport_id() == Some(building)
         });
-        assert!(self.actor(id).lifecycle.in_limbo());
+        assert!(self.0.simulation.entities().in_limbo(id));
         id
     }
 
@@ -316,14 +316,7 @@ fn captured_stock_bio_reactor_retains_absorber_cargo_without_publishing_occupant
             .resolve(scene.actor(reactor).owner())
             == "Americans"
     });
-    assert!(
-        scene
-            .0
-            .simulation
-            .entities()
-            .get(engineer)
-            .is_none_or(|actor| !actor.is_object_alive())
-    );
+    assert!(!scene.0.simulation.entities().is_object_alive(engineer));
     assert_eq!(scene.cargo(reactor), [second, first]);
     scene.until(|scene| scene.output("Americans") == 550 && scene.output("Russians") == 150);
     // GetOccupantCount4581F0 and Threat708B40 read Building+694, not Cargo.
@@ -466,7 +459,7 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
         scene.0.resources.rules.object("YAPOWR").unwrap()
     ));
     for id in [gi, conscript, second] {
-        assert!(!scene.actor(id).lifecycle.in_limbo());
+        assert!(!scene.0.simulation.entities().in_limbo(id));
         assert_eq!(scene.actor(id).passenger_role().inside_transport_id(), None);
     }
     assert_eq!(
@@ -476,7 +469,7 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert_eq!(scene.threat(reactor), 0);
     assert_eq!(scene.output("Americans"), 450);
     scene.until(|scene| scene.cargo(reactor).is_empty());
-    assert!(!scene.actor(first).lifecycle.in_limbo());
+    assert!(!scene.0.simulation.entities().in_limbo(first));
     assert_eq!(scene.output("Americans"), 350);
 }
 
@@ -654,8 +647,8 @@ mod extra_upgrade_crates {
         for _ in 0..100 {
             scene.frame();
         }
-        assert!(scene.actor(gi).lifecycle.in_limbo());
-        assert!(scene.actor(rider).lifecycle.in_limbo());
+        assert!(scene.0.simulation.entities().in_limbo(gi));
+        assert!(scene.0.simulation.entities().in_limbo(rider));
         // 3 crates heal 6% of 125 (7) every 45 frames: twice in 100.
         for (n, id) in ids.into_iter().enumerate() {
             assert!(

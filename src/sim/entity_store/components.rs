@@ -28,6 +28,9 @@ use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
 use crate::sim::world::unit_post::TurretRotationLatch;
 use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
 
+use super::hot_status::HotStatus;
+use super::mut_views::{HotMut, MovementHotMut};
+
 /// Generational storage slot handle within [`super::EntityStore`].
 ///
 /// Pairs a dense column index with a unique nonzero generation assigned on
@@ -95,6 +98,7 @@ pub struct HotRow {
     rearm_timer: RearmTimer,
     body_facing: FacingClass,
     attack_target: TarCom,
+    status: HotStatus,
 }
 
 impl HotRow {
@@ -133,6 +137,7 @@ impl HotRow {
             rearm_timer: RearmTimer::new(construction_frame as i32),
             body_facing: FacingClass::new(u16::from(facing) << 8, 0),
             attack_target: TarCom::default(),
+            status: HotStatus::default(),
         }
     }
 
@@ -160,6 +165,7 @@ impl HotRow {
         rearm_timer: RearmTimer,
         body_facing: FacingClass,
         attack_target: TarCom,
+        status: HotStatus,
     ) -> Self {
         Self {
             body_frame_counter,
@@ -183,6 +189,7 @@ impl HotRow {
             rearm_timer,
             body_facing,
             attack_target,
+            status,
         }
     }
 
@@ -311,6 +318,23 @@ impl HotRow {
         self.attack_target
     }
 
+    #[inline]
+    pub const fn status(self) -> HotStatus {
+        self.status
+    }
+
+    /// Borrow the row's packed hot status during construction before insertion.
+    #[inline]
+    pub(in crate::sim) fn status_mut(&mut self) -> &mut HotStatus {
+        &mut self.status
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn status_mut_for_test(&mut self) -> &mut HotStatus {
+        &mut self.status
+    }
+
     /// Borrow the row's body facing during entity construction before insertion.
     #[inline]
     pub(in crate::sim) fn body_facing_mut(&mut self) -> &mut FacingClass {
@@ -392,6 +416,7 @@ pub(super) struct HotComponents {
     rearm_timers: Vec<RearmTimer>,
     body_facings: Vec<FacingClass>,
     attack_targets: Vec<TarCom>,
+    statuses: Vec<HotStatus>,
 }
 
 impl HotComponents {
@@ -417,6 +442,7 @@ impl HotComponents {
         self.rearm_timers.reserve(additional);
         self.body_facings.reserve(additional);
         self.attack_targets.reserve(additional);
+        self.statuses.reserve(additional);
     }
 
     pub(super) fn push(&mut self, row: HotRow) {
@@ -442,6 +468,7 @@ impl HotComponents {
         self.rearm_timers.push(row.rearm_timer);
         self.body_facings.push(row.body_facing);
         self.attack_targets.push(row.attack_target);
+        self.statuses.push(row.status);
     }
 
     pub(super) fn insert(&mut self, slot: usize, row: HotRow) {
@@ -473,6 +500,7 @@ impl HotComponents {
         self.rearm_timers.insert(slot, row.rearm_timer);
         self.body_facings.insert(slot, row.body_facing);
         self.attack_targets.insert(slot, row.attack_target);
+        self.statuses.insert(slot, row.status);
     }
 
     #[inline]
@@ -498,6 +526,7 @@ impl HotComponents {
         self.rearm_timers[slot] = row.rearm_timer;
         self.body_facings[slot] = row.body_facing;
         self.attack_targets[slot] = row.attack_target;
+        self.statuses[slot] = row.status;
     }
 
     #[inline]
@@ -524,6 +553,7 @@ impl HotComponents {
             rearm_timer: self.rearm_timers[slot],
             body_facing: self.body_facings[slot],
             attack_target: self.attack_targets[slot],
+            status: self.statuses[slot],
         }
     }
 
@@ -549,6 +579,7 @@ impl HotComponents {
         self.rearm_timers.swap(a, b);
         self.body_facings.swap(a, b);
         self.attack_targets.swap(a, b);
+        self.statuses.swap(a, b);
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -573,6 +604,7 @@ impl HotComponents {
         self.rearm_timers.truncate(len);
         self.body_facings.truncate(len);
         self.attack_targets.truncate(len);
+        self.statuses.truncate(len);
     }
 
     #[inline]
@@ -785,6 +817,31 @@ impl HotComponents {
     }
 
     #[inline]
+    pub(super) fn status(&self, slot: usize) -> HotStatus {
+        self.statuses[slot]
+    }
+    #[inline]
+    pub(super) fn status_mut(&mut self, slot: usize) -> &mut HotStatus {
+        &mut self.statuses[slot]
+    }
+
+    #[inline]
+    pub(super) fn hot_mut(&mut self, slot: usize) -> HotMut<'_> {
+        HotMut::from_parts(
+            &mut self.statuses[slot],
+            &mut self.body_facings[slot],
+            &mut self.attack_targets[slot],
+            &mut self.rearm_timers[slot],
+            &mut self.stages[slot],
+        )
+    }
+
+    #[inline]
+    pub(super) fn movement_hot_mut(&mut self, slot: usize) -> MovementHotMut<'_> {
+        MovementHotMut::from_parts(&mut self.statuses[slot], &mut self.body_facings[slot])
+    }
+
+    #[inline]
     pub(super) fn body_frame_counters_slice(&self) -> &[BodyFrameCounter] {
         &self.body_frame_counters
     }
@@ -839,5 +896,9 @@ impl HotComponents {
     #[inline]
     pub(super) fn attack_targets_slice(&self) -> &[TarCom] {
         &self.attack_targets
+    }
+    #[inline]
+    pub(super) fn statuses_slice(&self) -> &[HotStatus] {
+        &self.statuses
     }
 }

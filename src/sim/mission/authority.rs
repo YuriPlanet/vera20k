@@ -188,8 +188,9 @@ pub struct LiveReadyInputProvider<'r> {
 fn unit_signed_height(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
 ) -> i32 {
-    crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain)
+    crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, resolved_terrain)
 }
 
 /// Live Unit-readiness world: Radio contact slot 0 identity and the
@@ -270,7 +271,11 @@ impl UnitReadyWorld for LiveUnitWorld<'_> {
     }
 
     fn signed_height(&self) -> i32 {
-        unit_signed_height(self.world.resolved_terrain, self.entity)
+        unit_signed_height(
+            self.world.resolved_terrain,
+            self.entity,
+            self.world.entities.on_bridge(self.entity.stable_id()),
+        )
     }
 }
 
@@ -1719,7 +1724,6 @@ mod tests {
                     0,
                     false,
                 );
-                actor.lifecycle.set_in_limbo_for_test(false);
                 actor.mission.apply_test_fixture(MissionTestFixture {
                     current: MOVE,
                     suspended: MissionId::NONE,
@@ -1766,6 +1770,12 @@ mod tests {
                     0,
                 );
                 sim.substrate.entities.insert(actor);
+                sim.substrate
+                    .entities
+                    .status_mut_for_test(1)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
                 sim.substrate
                     .entities
                     .attack_target_mut_for_test(1)

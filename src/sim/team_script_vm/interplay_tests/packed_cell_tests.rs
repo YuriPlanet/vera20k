@@ -239,8 +239,8 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
         .unwrap()
             <= scene.runtime.resources.rules.general.stray
     );
-    let member = sim.entities().get(member).unwrap();
-    assert!(member.lifecycle.object_alive());
+    let (member, member_status) = sim.entities().get_with_status(member).unwrap();
+    assert!(member_status.is_object_alive());
     assert_ne!(
         (member.position.rx(), member.position.ry()),
         (origin.rx(), origin.ry())

@@ -148,11 +148,5 @@ fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
     }
     assert_eq!(sim.houses()[&owner].economy().credits(), credits + 75);
-    assert!(
-        sim.entities()
-            .get(grinder)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.entities().is_object_alive(grinder));
 }

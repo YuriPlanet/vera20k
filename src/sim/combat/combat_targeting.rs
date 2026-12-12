@@ -258,6 +258,7 @@ pub(crate) fn retaliation_weapon_index(
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
     let source_as_target = techno_target_facts(
         source,
+        entities.status(source.stable_id()).unwrap_or_default(),
         source_type,
         terrain,
         allied,
@@ -310,13 +311,10 @@ pub(crate) fn should_retaliate(
         return false;
     };
     let victim_target = entities.attack_target_at(victim_slot).target();
+    let victim_status = entities.status_at(victim_slot);
     // The receiver asks only in its surviving arms; a victim the represented
     // lifecycle already retired cannot be one.
-    if !victim.is_alive()
-        || victim.death.is_dying()
-        || !victim.lifecycle.object_alive()
-        || victim.lifecycle.in_limbo()
-    {
+    if !victim_status.reachable_in_cell_list(victim.is_alive()) {
         return false;
     }
     let (Some(victim_type), Some(source_type)) = (

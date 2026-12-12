@@ -258,8 +258,8 @@ mod tests {
                 .is_recorded()
         );
         assert!(!sim.live_object_order_snapshot().contains(&gi));
-        let head = sim.substrate.entities.get(terror).unwrap();
-        assert!(!head.death.is_dying() && head.lifecycle.object_alive());
+        let (head, head_status) = sim.substrate.entities.get_with_status(terror).unwrap();
+        assert!(!head_status.is_dying() && head_status.is_object_alive());
         assert_eq!(head.health.current(), 0);
         assert!(head.seldom.kill_record.is_recorded());
         assert!(sim.live_object_order_snapshot().contains(&terror));
@@ -267,22 +267,15 @@ mod tests {
         // UnInit does not count either fatal callback again. This test does
         // not assert animation duration (completion calls UnInit520CAD).
         for frame in 1..=120 {
-            if !sim
-                .substrate
-                .entities
-                .get(terror)
-                .unwrap()
-                .lifecycle
-                .object_alive()
-            {
+            if !sim.substrate.entities.is_object_alive(terror) {
                 break;
             }
             sim.session.set_binary_frame_for_test(frame);
             sim.advance_live_object_turn(terror, &rules, &mut Default::default())
                 .expect("the corpse's ordinary turn completes");
         }
-        let head = sim.substrate.entities.get(terror).unwrap();
-        assert!(!head.lifecycle.object_alive());
+        let (head, head_status) = sim.substrate.entities.get_with_status(terror).unwrap();
+        assert!(!head_status.is_object_alive());
         assert!(head.seldom.kill_record.is_recorded());
         assert!(!sim.live_object_order_snapshot().contains(&terror));
         assert_eq!(sim.houses[&owner].stats().units_lost(), 2);
@@ -315,14 +308,7 @@ mod tests {
                 | SimSoundEvent::VocAtCoord { .. }
                 | SimSoundEvent::EntityDied { .. }
         )));
-        assert!(
-            sim.substrate
-                .entities
-                .get(building)
-                .unwrap()
-                .lifecycle
-                .object_alive()
-        );
+        assert!(sim.substrate.entities.is_object_alive(building));
         assert!(sim.substrate.pending_delete.is_empty());
     }
 
@@ -351,9 +337,9 @@ mod tests {
             4,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let hut = sim.substrate.entities.get(hut).unwrap();
+        let (hut, hut_status) = sim.substrate.entities.get_with_status(hut).unwrap();
         assert_eq!(hut.health.current(), hut_type.strength);
-        assert!(hut.lifecycle.object_alive());
+        assert!(hut_status.is_object_alive());
         assert!(sim.substrate.pending_delete.is_empty());
     }
 

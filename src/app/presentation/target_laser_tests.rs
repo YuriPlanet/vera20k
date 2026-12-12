@@ -229,6 +229,10 @@ fn an_infantry_attack_line_starts_where_its_shot_leaves() {
         crate::util::lepton::absolute_leptons_to_screen(x, y, z).into()
     };
     assert_eq!(start, at(muzzle.x, muzzle.y, muzzle.z));
-    let feet = crate::sim::movement::ground_pose::object_location(entity, sim.resolved_terrain());
+    let feet = crate::sim::movement::ground_pose::object_location(
+        entity,
+        sim.entities().on_bridge(gi),
+        sim.resolved_terrain(),
+    );
     assert_ne!(start, at(feet.x, feet.y, feet.z));
 }

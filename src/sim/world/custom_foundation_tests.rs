@@ -30,8 +30,8 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
         let id = sim
             .spawn_object("CUSTOM_TEST", "Americans", 20, 20, 0, &rules)
             .expect("synthetic custom Building through production Unlimbo");
-        let entity = sim.entities().get(id).unwrap();
-        assert!(entity.lifecycle.cell_marked());
+        let (entity, status) = sim.entities().get_with_status(id).unwrap();
+        assert!(status.cell_marked());
         assert_eq!(
             entity.seldom.type_facts.foundation(),
             &rules.object("CUSTOM_TEST").unwrap().foundation

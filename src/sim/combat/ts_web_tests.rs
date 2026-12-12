@@ -150,7 +150,12 @@ fn scene(rules: &RuleSet) -> (Simulation, PathGrid, [u64; 3]) {
 
 /// One `WebLauncher` bullet from `firer` bursting on `target`.
 fn web(sim: &mut Simulation, rules: &RuleSet, firer: u64, target: u64) {
-    let coords = object_get_coords(sim.entities().get(target).unwrap(), sim.resolved_terrain());
+    let (target_entity, target_status) = sim.entities().get_with_status(target).unwrap();
+    let coords = object_get_coords(
+        target_entity,
+        target_status.on_bridge(),
+        sim.resolved_terrain(),
+    );
     let payload = ProjectilePayload::new(10, sim.interner.intern("WebMass"), None, false)
         .with_installed_weapon(Some(sim.interner.intern("WebLauncher")));
     let detonation = ProjectileDetonation {
@@ -301,7 +306,8 @@ fn each_cell_is_webbed_right_after_its_particle_is_made() {
 fn a_web_particle_without_a_webby_warhead_leaves_its_cell_unharmed() {
     let rules = rules();
     let (mut sim, grid, [_, man, _]) = scene(&rules);
-    let coords = object_get_coords(sim.entities().get(man).unwrap(), sim.resolved_terrain());
+    let (man_entity, man_status) = sim.entities().get_with_status(man).unwrap();
+    let coords = object_get_coords(man_entity, man_status.on_bridge(), sim.resolved_terrain());
     let point = glam::IVec3::new(coords.x, coords.y, coords.z);
     let system = spawn_particle_system(
         &mut sim.substrate,

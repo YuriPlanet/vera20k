@@ -303,12 +303,15 @@ pub(crate) fn death_weapon_detonation(
     rules: &RuleSet,
     weapon_override: Option<&WeaponType>,
 ) -> Option<ProjectileDetonation> {
-    let entity = substrate.entities.get(id)?;
+    let (entity, status) = substrate.entities.get_with_status(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let current_weapon =
         combat_weapon::current_weapon(entity, object, &substrate.entities, rules, interner);
-    let impact =
-        crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain.as_ref());
+    let impact = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     let DeathWeaponPayload {
         damage,
         warhead,

@@ -239,11 +239,11 @@ pub(crate) fn force_track(
     );
     let survives = substrate
         .entities
-        .get(id)
-        .is_some_and(|entity| !entity.lifecycle.in_limbo());
+        .status(id)
+        .is_some_and(|status| !status.in_limbo());
     if !survives {
-        if let Some(entity) = substrate.entities.get_mut(id)
-            && entity.lifecycle.object_alive()
+        if let Some((entity, status)) = substrate.entities.get_mut_with_status(id)
+            && status.is_object_alive()
             && let Some(loco) = entity.locomotor.as_mut()
         {
             loco.store_track_head(family, None);
@@ -289,10 +289,14 @@ pub(crate) fn track_process_prefix(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<Option<i32>, String> {
-    let (object, mover_facts) = match substrate.entities.get_in_hot_slot(invocation.entity_id) {
+    let (object, mover_facts, on_bridge) = match substrate
+        .entities
+        .get_in_hot_slot(invocation.entity_id)
+    {
         Some((slot, e)) => (
             interner.object_type(e.type_ref(), rules),
             substrate.entities.mover_facts_at(slot),
+            substrate.entities.status_at(slot).on_bridge(),
         ),
         None => return Ok(None),
     };
@@ -308,6 +312,7 @@ pub(crate) fn track_process_prefix(
     let current_grid = map.path_grid.as_deref();
     let (fresh_budget, first_car) = super::track_speed::advance(
         entity,
+        on_bridge,
         mover_facts,
         object,
         rules,
@@ -362,8 +367,8 @@ impl Simulation {
 }
 
 pub(super) fn track_survives(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(|entity| {
-        entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo() && !entity.is_falling_down()
+    entities.get_with_status(id).is_some_and(|(entity, status)| {
+        status.is_object_alive() && !status.in_limbo() && !entity.is_falling_down()
     })
 }
 
@@ -550,12 +555,7 @@ impl Simulation {
                 {
                     return Ok(pass.abort());
                 }
-                if !self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|e| e.lifecycle.object_alive())
-                {
+                if !self.substrate.entities.is_object_alive(id) {
                     return Ok(pass);
                 }
                 // +504 false/alive admits the residual tail directly. It must
@@ -626,19 +626,14 @@ impl Simulation {
                 effects,
             );
             pass.moved = pass.moved.saturating_add(1);
-            if !self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.lifecycle.object_alive())
-            {
+            if !self.substrate.entities.is_object_alive(id) {
                 return Ok(pass);
             }
             // A live object's SetHeight(0) runs with Marked cleared (Drive
             // `0x004B1A8B`/`0x004B1AA8`, Ship `0x006A10CD`/`0x006A10E7`).
             let marked = self.substrate.replace_foot_marked_byte(id, false);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                let on_bridge = entity.on_bridge();
+            if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
+                let on_bridge = status.on_bridge();
                 entity.position.set_height(
                     on_bridge,
                     0,
@@ -863,7 +858,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(train) = self.substrate.entities.get(id) else {
+        let Some((train, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
         if train.is_unit_follower()
@@ -879,8 +874,8 @@ impl Simulation {
         };
         let warhead_ref = self.interner.intern(&warhead.id);
         let terrain = self.map.resolved_terrain.as_ref();
-        let location = super::ground_pose::object_location(train, terrain);
-        let layer = if train.on_bridge()
+        let location = super::ground_pose::object_location(train, status.on_bridge(), terrain);
+        let layer = if status.on_bridge()
             || location.z
                 >= super::ground_pose::ground_surface_z_at(
                     [location.x, location.y],
@@ -1038,12 +1033,12 @@ impl Simulation {
             None
         };
         let grid = self.map.path_grid.as_deref();
-        if crossing && let Some(entity) = self.substrate.entities.get_mut(id) {
+        if crossing && let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
             if !terminal {
                 // Crossing uses actual current cell; this predicate instead
                 // uses the previous transformed cached point (or current at
                 // cursor0). The resolver also stores the entered cell's level.
-                let on_bridge = entity.on_bridge();
+                let on_bridge = status.on_bridge();
                 let update = super::movement_bridge::resolve_cell_transition_bridge_state(
                     &mut entity.position,
                     grid,
@@ -1054,7 +1049,7 @@ impl Simulation {
                 );
                 super::movement_bridge::apply_bridge_layer_state(
                     &mut entity.locomotor,
-                    &mut entity.on_bridge,
+                    status.on_bridge_mut(),
                     update,
                 );
             } else if let Some(entered) =
@@ -1068,7 +1063,7 @@ impl Simulation {
                     });
                 entity.position.store_cell_level_on_deck(
                     entered.ground_level,
-                    entity.on_bridge(),
+                    status.on_bridge(),
                     deck,
                 );
             }
@@ -1077,17 +1072,12 @@ impl Simulation {
             self.track_train_smash(id, selected_cell, rules, registry, effects);
             // Drive4B197E/Ship6A100A: a train its own smash killed leaves
             // before Mark(DOWN).
-            if !self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.lifecycle.object_alive())
-            {
+            if !self.substrate.entities.is_object_alive(id) {
                 return;
             }
         }
-        if terminal && let Some(entity) = self.substrate.entities.get_mut(id) {
-            let on_bridge = entity.on_bridge();
+        if terminal && let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
+            let on_bridge = status.on_bridge();
             entity.position.set_height(
                 on_bridge,
                 0,
@@ -1324,7 +1314,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
         bridge_state_changed: &mut bool,
     ) -> Result<bool, String> {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(false);
         };
         let Some(from) = call.chain_target_facing() else {
@@ -1356,7 +1346,7 @@ impl Simulation {
             let height = super::ground_pose::query_object_cell_height(
                 &cells,
                 position_world_coord(&entity.position),
-                entity.on_bridge(),
+                status.on_bridge(),
             );
             (height, cells.lookup(target))
         };
@@ -1504,11 +1494,11 @@ impl Simulation {
             registry,
             effects,
         );
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) else {
             return Ok(true);
         };
-        if !(picked && !entity.lifecycle.in_limbo()) {
-            if entity.lifecycle.object_alive() {
+        if !(picked && !status.in_limbo()) {
+            if status.is_object_alive() {
                 set_head(entity, family, None);
                 set_track_valid(entity, family, false);
             }
@@ -1691,15 +1681,22 @@ impl Simulation {
         // Foot4D8472..852A: Archive belongs to Techno, and +2DC is
         // SlaveOwner, not Team (+5D4). The same-cell comparison calls
         // virtual+48 on both owners and truncates signed leptons /256.
-        let archived = self.substrate.entities.get(id).and_then(|entity| {
-            if entity.category() != EntityCategory::Infantry
-                || entity.seldom.slave.owner().is_some()
-            {
-                return None;
-            }
-            let target = entity.archive_target()?;
-            let here =
-                super::ground_pose::object_get_coords(entity, self.map.resolved_terrain.as_ref());
+        let archived = self
+            .substrate
+            .entities
+            .get_with_status(id)
+            .and_then(|(entity, status)| {
+                if entity.category() != EntityCategory::Infantry
+                    || entity.seldom.slave.owner().is_some()
+                {
+                    return None;
+                }
+                let target = entity.archive_target()?;
+                let here = super::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    self.map.resolved_terrain.as_ref(),
+                );
             let there = super::ground_pose::target_get_coords(
                 target,
                 &self.substrate.entities,

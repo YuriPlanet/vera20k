@@ -243,9 +243,9 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
         let sim = &runtime.simulation;
         for (&id, &producer) in &produced {
             if !built_on_pad.contains(&id)
-                && let Some(entity) = sim.entities().get(id)
-                && entity.lifecycle.object_alive()
-                && !entity.lifecycle.in_limbo()
+                && let Some((entity, status)) = sim.entities().get_with_status(id)
+                && status.is_object_alive()
+                && !status.in_limbo()
             {
                 let dock = entity.ammo().unwrap().dock().expect("product's dock");
                 assert_eq!(dock, producer, "first exit retains its actual factory");
@@ -259,7 +259,11 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                         .contains(id)
                 );
                 assert_eq!(
-                    air_movement::current_fly_height(entity, sim.resolved_terrain()),
+                    air_movement::current_fly_height(
+                        entity,
+                        sim.entities().on_bridge(id),
+                        sim.resolved_terrain()
+                    ),
                     0
                 );
                 let pad = crate::sim::movement::building_dock_coordinate(
@@ -274,6 +278,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                 assert_eq!(
                     crate::sim::movement::ground_pose::object_get_coords(
                         entity,
+                        sim.entities().on_bridge(id),
                         sim.resolved_terrain()
                     ),
                     pad,
@@ -322,7 +327,11 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                             .object_type(dock.type_ref(), &runtime.resources.rules)
                             .is_some_and(|kind| kind.unit_reload)
                 });
-            let height = air_movement::current_fly_height(entity, sim.resolved_terrain());
+            let height = air_movement::current_fly_height(
+                entity,
+                sim.entities().on_bridge(harrier),
+                sim.resolved_terrain(),
+            );
             seen.landed_linked |= seen.spent && seen.entered && linked && height == 0;
             if seen.spent && !seen.reloaded && ammo.current() == ammo.max() {
                 assert!(
@@ -346,9 +355,9 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
         if snapshot_product.is_none()
             && team.is_some()
             && held.is_some_and(|(id, _)| {
-                sim.entities().get(id).is_some_and(|entity| {
-                    entity.lifecycle.object_alive() && entity.lifecycle.in_limbo()
-                })
+                sim.entities()
+                    .status(id)
+                    .is_some_and(|status| status.is_object_alive() && status.in_limbo())
             })
         {
             let sim = &runtime.simulation;
@@ -392,7 +401,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                 .unwrap();
             assert_eq!(factory.object().unwrap().entity_id, Some(held_id));
             assert_eq!((factory.progress(), factory.balance()), saved_factory);
-            assert!(loaded.entities().get(held_id).unwrap().lifecycle.in_limbo());
+            assert!(loaded.entities().in_limbo(held_id));
             loaded.rebuild_caches_after_load(
                 restore_terrain.clone(),
                 sim.terrain_speed_config().clone(),

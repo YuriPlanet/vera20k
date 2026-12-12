@@ -96,6 +96,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::HotStatus;
 use crate::sim::ext_modules::held::ext_module_image;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -206,7 +207,12 @@ impl Reader<'_> {
     }
 
     /// The appendix 7.1 properties `object_property` leaves to this module.
-    pub(super) fn more_object_property(&self, entity: &GameEntity, name: &str) -> (i64, Status) {
+    pub(super) fn more_object_property(
+        &self,
+        entity: &GameEntity,
+        status: HotStatus,
+        name: &str,
+    ) -> (i64, Status) {
         let object = || entity_object_type(self.interner, entity, self.rules);
         let frame = self.session.binary_frame();
         let id = entity.stable_id();
@@ -338,13 +344,13 @@ impl Reader<'_> {
             // Alive and out of limbo: not in its factory, a transport, a
             // building it garrisons, or anything else that holds it off
             // the map.
-            "OnMap" => i64::from(entity.is_object_alive() && !entity.in_limbo()),
+            "OnMap" => i64::from(status.is_object_alive() && !status.in_limbo()),
             "UnderConstruction" => i64::from(
                 entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
             ),
             "Parasite" => entity.parasite.eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
-            "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other| Some(other.owner())),
+            "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
                 None => 0,
                 Some(target) => {
@@ -411,7 +417,7 @@ impl Reader<'_> {
     pub(super) fn nearby_enemy_count(
         &self,
         entity: &GameEntity,
-        owner_of: impl Fn(&GameEntity) -> Option<InternedId>,
+        owner_of: impl Fn(&GameEntity, HotStatus) -> Option<InternedId>,
     ) -> i64 {
         use crate::sim::movement::ground_pose::position_world_xy;
         let Some(owner) = self.houses.index_of(entity.owner()) else {
@@ -424,14 +430,14 @@ impl Reader<'_> {
         let reach = i64::from(entity.sight_range().max(0)) * 256;
         let [x, y] = position_world_xy(&entity.position);
         self.entities
-            .values()
-            .filter(|other| other.lifecycle.object_alive() && !other.lifecycle.in_limbo())
-            .filter(|other| {
+            .values_with_status()
+            .filter(|(_, other_status)| other_status.is_object_alive() && !other_status.in_limbo())
+            .filter(|(other, _)| {
                 let [ox, oy] = position_world_xy(&other.position);
                 let (dx, dy) = (i64::from(ox) - i64::from(x), i64::from(oy) - i64::from(y));
                 dx * dx + dy * dy <= reach * reach
             })
-            .filter_map(owner_of)
+            .filter_map(|(other, other_status)| owner_of(other, other_status))
             .filter(|&owner| self.relation(owner, view) == (RELATION_ENEMY, Status::Ok))
             .count() as i64
     }
@@ -570,7 +576,12 @@ impl Reader<'_> {
 
     /// `Visible`: the viewpoint house sees the object now, as its screen
     /// shows it (`Simulation::object_seen_by`).
-    pub(super) fn visible(&self, entity: &GameEntity, view: View) -> (i64, Status) {
+    pub(super) fn visible(
+        &self,
+        entity: &GameEntity,
+        status: HotStatus,
+        view: View,
+    ) -> (i64, Status) {
         match self.viewpoint(view) {
             Ok(viewer) => (
                 i64::from(object_seen_by(
@@ -581,6 +592,7 @@ impl Reader<'_> {
                     self.resolved_terrain,
                     self.rules,
                     entity,
+                    status,
                     viewer,
                 )),
                 Status::Ok,

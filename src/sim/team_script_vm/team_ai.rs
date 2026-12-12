@@ -36,7 +36,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::in_range::techno_can_fire_at_target;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntityStore, HotStatus};
 use crate::sim::ext_modules::module_claims;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::world::house_threat_at_cell;
@@ -80,20 +80,25 @@ mod cadence_tests;
 /// The team code's live-member test (`0x006EF9E0`, inlined throughout):
 /// active (`+0x90`), with Health (`+0x6C`), out of limbo (`+0x81`;
 /// the shared ScenarioInit/placement scope admits limbo members).
-pub(super) fn member_is_live(entity: &GameEntity, placement_scope_active: bool) -> bool {
-    entity.lifecycle.object_alive()
+pub(super) fn member_is_live(
+    entity: &GameEntity,
+    status: HotStatus,
+    placement_scope_active: bool,
+) -> bool {
+    status.is_object_alive()
         && entity.health.current() != 0
-        && (placement_scope_active || !entity.lifecycle.in_limbo())
+        && (placement_scope_active || !status.in_limbo())
 }
 
 /// A live member that has joined up (`+0x689`) or is an aircraft, which
 /// team code treats as joined wherever it is.
 pub(super) fn member_is_live_joined(
     entity: &GameEntity,
+    status: HotStatus,
     initiated: bool,
     placement_scope_active: bool,
 ) -> bool {
-    member_is_live(entity, placement_scope_active)
+    member_is_live(entity, status, placement_scope_active)
         && (initiated || entity.category() == EntityCategory::Aircraft)
 }
 
@@ -113,13 +118,15 @@ pub(super) struct CenterSample {
 /// member (or aircraft) in the playfield (`+0x3D5`) counts.
 pub(super) fn center_sample(
     entity: &GameEntity,
+    status: HotStatus,
     initiated: bool,
     doubled: bool,
     naval_transport: bool,
     placement_scope_active: bool,
 ) -> Option<CenterSample> {
-    (member_is_live_joined(entity, initiated, placement_scope_active) && entity.in_playfield())
-        .then(|| CenterSample {
+    (member_is_live_joined(entity, status, initiated, placement_scope_active)
+        && status.in_playfield())
+    .then(|| CenterSample {
             id: entity.stable_id(),
             xy: crate::sim::movement::ground_pose::position_world_xy(&entity.position),
             doubled,
@@ -188,10 +195,11 @@ fn first_weapon_armed(interner: &StringInterner, entity: &GameEntity, rules: &Ru
 /// the step would change nothing.
 pub(super) fn member_awaits_join_up(
     entity: &GameEntity,
+    status: HotStatus,
     initiated: bool,
     placement_scope_active: bool,
 ) -> bool {
-    member_is_live(entity, placement_scope_active) && !initiated
+    member_is_live(entity, status, placement_scope_active) && !initiated
 }
 
 impl TeamScriptState {
@@ -765,20 +773,22 @@ impl SimTeamAi for Simulation {
             else {
                 break;
             };
-            let Some(entity) = self.entities().get(member) else {
-                continue;
-            };
-            if !entity.lifecycle.object_alive() {
+            if !self.entities().is_object_alive(member) {
                 continue;
             }
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, status)) = self.entities().get_with_status(member) else {
                 continue;
             };
             let initiated =
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member);
-            if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
+            if !member_is_live_joined(
+                entity,
+                status,
+                initiated,
+                self.object_placement_scope_active(),
+            ) {
                 continue;
             }
             let stray = team_stray(self.team_script_vm().vm(), team_id, rules);
@@ -870,10 +880,11 @@ impl SimTeamAi for Simulation {
         if let Some(house) = self.houses().get(&owner) {
             // 6EA173 iterates the retained House Building array, in order.
             for &building_id in house.base_projection().buildings() {
-                let Some(building) = self.entities().get(building_id) else {
+                let Some((building, building_status)) = self.entities().get_with_status(building_id)
+                else {
                     continue;
                 };
-                if building.lifecycle.in_limbo() {
+                if building_status.in_limbo() {
                     continue;
                 }
                 let Some(object) = self.object_type(building.type_ref(), rules) else {
@@ -984,13 +995,18 @@ impl SimTeamAi for Simulation {
         rules: &RuleSet,
     ) -> bool {
         use crate::sim::mission::MissionType;
-        let Some(entity) = self.entities().get(member) else {
+        let Some((entity, status)) = self.entities().get_with_status(member) else {
             return false;
         };
         let vm = self.team_script_vm().vm();
         let team = vm.teams.get(&team_id);
         let initiated = team.is_some_and(|team| team.member_initiated(position, member));
-        if !member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
+        if !member_awaits_join_up(
+            entity,
+            status,
+            initiated,
+            self.object_placement_scope_active(),
+        ) {
             return false;
         }
         let zone = team.and_then(|team| team.zone);
@@ -1263,12 +1279,13 @@ pub(super) fn compute_team_center_readonly(
         )
     });
     let samples = team.members.iter().filter_map(|member| {
-        let entity = entities.get(member.id)?;
+        let (entity, status) = entities.get_with_status(member.id)?;
         let naval_transport = interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.passengers > 0 && object.naval);
         center_sample(
             entity,
+            status,
             member.initiated,
             guard_slower && guard_slower_weight(interner, type_tech_levels, entity, rules),
             naval_transport,
@@ -1636,7 +1653,7 @@ fn ares_team_retaliate(
             return;
         }
     }
-    let Some(attacker_entity) = entities.get(attacker) else {
+    let Some((attacker_entity, attacker_status)) = entities.get_with_status(attacker) else {
         return;
     };
     if attacker_entity.category() == EntityCategory::Aircraft
@@ -1647,7 +1664,7 @@ fn ares_team_retaliate(
             attacker_entity.owner(),
         )
         || (attacker_entity.category().is_foot()
-            && (attacker_entity.lifecycle.in_limbo()
+            && (attacker_status.in_limbo()
                 || interner
                     .object_type(attacker_entity.type_ref(), rules)
                     .is_some_and(|object| object.considered_aircraft)))

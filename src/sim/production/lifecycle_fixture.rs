@@ -86,8 +86,6 @@ pub(super) fn spawn_structure(
         5,
         false,
     );
-    ge.lifecycle.set_in_limbo_for_test(false);
-    ge.set_in_playfield(true);
     ge.building_art.set_actually_placed_for_test(true);
     *ge.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
         crate::map::entities::EntityCategory::Structure,
@@ -95,6 +93,9 @@ pub(super) fn spawn_structure(
         rules,
     );
     sim.substrate.entities.insert(ge);
+    let status = sim.substrate.entities.status_mut_for_test(sid).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.set_in_playfield_for_test(true);
     sim.substrate
         .entities
         .finish_building_construction_for_test(sid);
@@ -310,12 +311,12 @@ pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
                 .unwrap_or_default()
         };
     for &id in &ids {
-        let child = sim
+        let (child, status) = sim
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .expect("held manager child remains represented");
-        assert!(child.lifecycle.in_limbo() && !child.lifecycle.cell_marked());
+        assert!(status.in_limbo() && !status.cell_marked());
         assert!(
             child.seldom.spawn_owner_id.owner() == Some(parent)
                 || child.seldom.slave.owner() == Some(parent)

@@ -358,8 +358,11 @@ fn retail_ore_deposit_funds_the_retained_cash_stalled_build() {
             .sim
             .substrate
             .entities
-            .values()
-            .filter(|e| s.sim.interner.resolve(e.type_ref()) == "E1" && !e.lifecycle.in_limbo())
+            .values_with_status()
+            .filter(|(e, status)| {
+                s.sim.interner.resolve(e.type_ref()) == "E1" && !status.in_limbo()
+            })
+            .map(|(e, _)| e)
             .collect();
         assert_eq!(products.len(), 2);
         assert!(products.iter().any(|e| e.stable_id() == head));
@@ -632,8 +635,8 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
         None,
         "NowDead clears pending500 even though it names another building",
     );
-    let building = s.sim.substrate.entities.get(refinery).unwrap();
-    assert!(!building.lifecycle.object_alive() && !building.lifecycle.cell_marked());
+    let building_status = s.sim.substrate.entities.status(refinery).unwrap();
+    assert!(!building_status.is_object_alive() && !building_status.cell_marked());
     let trace = &s.sim.lifecycle_test_events_for_test()[trace_start..];
     let expiry = trace
         .iter()

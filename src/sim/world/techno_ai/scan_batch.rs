@@ -461,6 +461,7 @@ impl PassScans<'_> {
                         debug_assert!(
                             !scan_may_be_due(
                                 entity,
+                                entities.status_at(slot),
                                 entities.attack_target_at(slot),
                                 passive_scan,
                                 self.now,
@@ -473,8 +474,15 @@ impl PassScans<'_> {
             }
         }
         let entity = entities.get_slot(slot)?;
+        let status = entities.status_at(slot);
         let quiet = entities.is_quiet_at(slot);
-        if !scan_may_be_due(entity, entities.attack_target_at(slot), passive_scan, self.now) {
+        if !scan_may_be_due(
+            entity,
+            status,
+            entities.attack_target_at(slot),
+            passive_scan,
+            self.now,
+        ) {
             return None;
         }
         self.scan(
@@ -525,6 +533,7 @@ impl PassScans<'_> {
                     planning,
                     id,
                     entity,
+                    status,
                     passive_scan,
                     quiet,
                     self.rules,
@@ -803,7 +812,7 @@ pub(crate) fn answer_batched_direct_scans(
     };
     let answers = crate::sim::parallel::filter_map_indices(scanners.len(), |index| {
         let id = scanners[index];
-        let entity = entities.get(id)?;
+        let (entity, status) = entities.get_with_status(id)?;
         scans.scan(
             playfield_bounds,
             playfield_size_height,
@@ -831,7 +840,7 @@ pub(crate) fn answer_batched_direct_scans(
             id,
             entity,
             ScanCall::Direct,
-            || Some((mask, Some(direct_scan_coord(terrain, entity)))),
+            || Some((mask, Some(direct_scan_coord(terrain, entity, status.on_bridge())))),
         )
     });
     install_scan_answers(
@@ -917,13 +926,14 @@ fn scan_ahead(
     planning: &PlanningState,
     id: u64,
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     passive_scan: crate::sim::world::PassiveScan,
     quiet: bool,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<(ScanMission, Option<[i32; 3]>)> {
     if !quiet
-        && (entity.ai_frozen()
+        && (entity.ai_frozen(status)
             || (matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
@@ -1309,6 +1319,7 @@ impl ScanBatch {
 /// lookups (VERA-only; the same answers).
 fn scan_may_be_due(
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     attack_target: crate::sim::combat::TarCom,
     passive_scan: crate::sim::world::PassiveScan,
     now: u32,
@@ -1324,7 +1335,7 @@ fn scan_may_be_due(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
         )
-        && entity.mission_handler_due(now);
+        && entity.mission_handler_due_with(status, now);
     handler_scans
         || match super::target_scan::targeting_slot(entity, passive_scan, now) {
             TargetingSlot::Skip => false,

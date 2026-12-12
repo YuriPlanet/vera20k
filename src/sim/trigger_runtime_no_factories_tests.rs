@@ -132,7 +132,7 @@ fn no_factories_event_matches_original_incoming_house_list_and_raw_class() {
                     .interner
                     .get(&format!("F{}", int(&building["factory_rtti"])))
                     .unwrap();
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let entity = GameEntity::new_at_frame_zero_for_test(
                     id,
                     10,
                     10,
@@ -146,13 +146,14 @@ fn no_factories_event_matches_original_incoming_house_list_and_raw_class() {
                     0,
                     false,
                 );
-                entity
-                    .lifecycle
-                    .set_in_limbo_for_test(building["limbo"].as_bool().unwrap());
-                entity
-                    .lifecycle
-                    .set_object_alive_for_test(building["ai_alive"].as_bool().unwrap());
                 sim.substrate.entities.insert(entity);
+                let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(building["limbo"].as_bool().unwrap());
+                status
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(building["ai_alive"].as_bool().unwrap());
                 append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
             }
             sim.houses
