@@ -278,10 +278,8 @@ pub struct AudioOutputChoice {
 pub enum LauncherButton {
     /// Keyboard, Mods or Main Menu: one of gamemd's parent exits.
     Exit(LauncherParentResult),
-    /// Show a settings category, including the Sidebar shortcut on Game Controls.
+    /// Show a settings category from the column or a Game Controls shortcut.
     Category(Category),
-    /// Show all settings categories from Game Controls.
-    InGameOptions,
     /// Step out of the categories or return to the pause menu.
     InGameBack,
     /// Check for Updates on the General page.
@@ -305,9 +303,8 @@ impl LauncherButton {
     pub fn on_page(self, category: Category) -> bool {
         match self {
             Self::InGameKeyboard | Self::InGameSound => category != Category::GameControls,
-            Self::Category(Category::Interface) => category == Category::GameControls,
-            Self::InGameOptions
-            | Self::CheckForUpdates
+            Self::Category(_) => category == Category::GameControls,
+            Self::CheckForUpdates
             | Self::EditLayout
             | Self::SetWindowSize
             | Self::InGameExperimental => true,

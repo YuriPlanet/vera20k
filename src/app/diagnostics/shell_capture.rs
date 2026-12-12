@@ -228,19 +228,24 @@ const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
 /// Skirmish dialogs reached through the running game's keys and buttons.
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 7] = [
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 8] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
     (
         "skirmish-pause-controls",
         skirmish::InGameMenuTarget::Controls,
     ),
-    (
-        "skirmish-pause-sidebar",
-        skirmish::InGameMenuTarget::Sidebar,
-    ),
+    // Keep the existing capture name for the Display page.
     (
         "skirmish-pause-options",
-        skirmish::InGameMenuTarget::Options,
+        skirmish::InGameMenuTarget::Display,
+    ),
+    (
+        "skirmish-pause-gameplay",
+        skirmish::InGameMenuTarget::Gameplay,
+    ),
+    (
+        "skirmish-pause-general",
+        skirmish::InGameMenuTarget::General,
     ),
     ("skirmish-pause-sound", skirmish::InGameMenuTarget::Sound),
     (

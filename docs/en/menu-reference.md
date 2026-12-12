@@ -138,10 +138,9 @@ In a match
 │   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips
 │   │   ├─ Sound → Themes, music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
 │   │   ├─ Keyboard → key bindings
-│   │   ├─ Sidebar → UI Options, including size, columns and Edit Layout
-│   │   ├─ Options → the six pages above, with Keyboard under Controls and Themes under Audio Options
-│   │   │   ├─ Display → Set Window Size beside Zoom (desktop)
-│   │   │   └─ Game Options → Connection and Game Speed in non-relay Internet matches (sent on Resume)
+│   │   ├─ Display → Display Options, including Set Window Size beside Zoom (desktop)
+│   │   ├─ Gameplay → Game Options, including Connection and Game Speed in non-relay Internet matches (sent on Resume)
+│   │   ├─ General → language, menus, startup and Experimental settings
 │   │   └─ Back → pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
 │   ├─ Abort Mission → Leave / Restart (campaign) or Observe (network) / Resume Mission

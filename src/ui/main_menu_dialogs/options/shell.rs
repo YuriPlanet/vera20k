@@ -347,12 +347,14 @@ fn game_controls(
         }
         out.push((Control::Setting(setting), px(dlu_rect(x, y, w, h))));
     }
-    // Keep VERA's extra settings one click away without using sidebar rows.
-    for (x, link) in [
-        (81, LauncherButton::Category(Category::Interface)),
-        (249, LauncherButton::InGameOptions),
+    // Keep the three shortcuts on one row, even at 640x480.
+    for (category, x) in [
+        (Category::Display, 73),
+        (Category::Gameplay, 167),
+        (Category::General, 261),
     ] {
-        out.push((Control::Button(link), px(dlu_rect(x, 270, 83, 15))));
+        let button = Control::Button(LauncherButton::Category(category));
+        out.push((button, px(dlu_rect(x, 270, 83, 15))));
     }
 }
 
@@ -1010,13 +1012,14 @@ impl OptionsDialogState {
             LauncherButton::Exit(LauncherParentResult::Mods) => crate::ui::mods_shell::TITLE_KEY,
             LauncherButton::Exit(LauncherParentResult::Terminal) => return Cow::Borrowed(""),
             LauncherButton::Category(Category::LauncherMain) => "VERA:Previous",
-            LauncherButton::Category(Category::Interface)
-                if self.category == Category::GameControls =>
-            {
-                "VERA:Sidebar"
+            LauncherButton::Category(category) if self.category == Category::GameControls => {
+                match category {
+                    Category::Display => "VERA:DisplayPage",
+                    Category::Gameplay => "VERA:GameplayPage",
+                    _ => category.heading(),
+                }
             }
             LauncherButton::Category(category) => category.heading(),
-            LauncherButton::InGameOptions => "GUI:OptionsMenu",
             LauncherButton::InGameBack => "GUI:Back",
             LauncherButton::CheckForUpdates => "VERA:CheckForUpdates",
             LauncherButton::EditLayout => "VERA:LayoutEdit",
@@ -1249,7 +1252,6 @@ impl OptionsDialogState {
         let in_game = layout.surface == OptionsSurface::InGame;
         Some(match id {
             LauncherButton::Category(category) => return category.help(),
-            LauncherButton::InGameOptions => "VERA:InGameOptionsHelp",
             LauncherButton::InGameBack if self.category == Category::GameControls => {
                 "STT:SoundOptButtonBack"
             }
@@ -1566,7 +1568,6 @@ impl OptionsDialogState {
         let event = match id {
             LauncherButton::Exit(result) => return self.request_result(result),
             LauncherButton::Category(category) => return self.select_category(category),
-            LauncherButton::InGameOptions => return self.select_category(Category::ALL[0]),
             LauncherButton::InGameBack if self.category == Category::GameControls => {
                 return self.request_result(LauncherParentResult::Back);
             }
@@ -1657,7 +1658,8 @@ impl OptionsDialogState {
 mod tests {
     use super::*;
     use crate::ui::main_menu_dialogs::options::{
-        DisplayChoice, DisplayTarget, LauncherOptionsLabels, LauncherOptionsValues,
+        DisplayChoice, DisplayTarget, LauncherOptionsFrameOutput, LauncherOptionsLabels,
+        LauncherOptionsValues,
     };
     use crate::ui::shell::pause_menu::{PauseMenuLayout, PauseMenuTemplate, pause_menu_layout};
 
@@ -1991,6 +1993,19 @@ mod tests {
         )
     }
 
+    fn click_in_game(
+        dialog: &mut OptionsDialogState,
+        id: LauncherButton,
+        internet: bool,
+    ) -> LauncherOptionsFrameOutput {
+        let layout = in_game((640, 480), dialog.category(), internet);
+        let rect = button(&layout, id);
+        let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+        dialog.shell_mouse_down(x, y, &layout);
+        dialog.shell_mouse_up(x, y, &layout);
+        dialog.drain_output()
+    }
+
     #[test]
     fn game_controls_links_and_back_follow_the_visible_pages() {
         use LauncherButton as B;
@@ -1998,14 +2013,7 @@ mod tests {
         let mut dialog = state();
         dialog.set_in_game_controls(String::new(), Vec::new(), 0);
         dialog.select_category(Category::GameControls);
-        let click = |dialog: &mut OptionsDialogState, id| {
-            let layout = in_game((640, 480), dialog.category(), false);
-            let rect = button(&layout, id);
-            let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
-            dialog.shell_mouse_down(x, y, &layout);
-            dialog.shell_mouse_up(x, y, &layout);
-            dialog.drain_output()
-        };
+        let click = |dialog: &mut OptionsDialogState, id| click_in_game(dialog, id, false);
         let quick = in_game((640, 480), Category::GameControls, false);
         assert!(quick.trackbar_rect(LauncherTrackbarId::Score).is_none());
         let sidebar: Vec<_> = quick
@@ -2027,6 +2035,13 @@ mod tests {
             [Event::InGameKeyboardRequested]
         );
 
+        assert!(
+            quick
+                .button_rect(B::Category(Category::Interface))
+                .is_none()
+        );
+        click(&mut dialog, B::Category(Category::General));
+        assert_eq!(dialog.category(), Category::General);
         click(&mut dialog, B::Category(Category::Interface));
         assert_eq!(dialog.category(), Category::Interface);
         let sidebar = in_game((640, 480), dialog.category(), false);
@@ -2040,7 +2055,7 @@ mod tests {
         assert_eq!(click(&mut dialog, B::InGameBack).result, None);
         assert_eq!(dialog.category(), Category::GameControls);
 
-        click(&mut dialog, B::InGameOptions);
+        click(&mut dialog, B::Category(Category::Display));
         assert_eq!(dialog.category(), Category::Display);
         if HAS_SET_WINDOW_SIZE {
             assert_eq!(
@@ -2063,6 +2078,46 @@ mod tests {
             click(&mut dialog, B::InGameBack).result,
             Some(LauncherParentResult::Back)
         );
+    }
+
+    #[test]
+    fn game_controls_shortcuts_open_each_page_directly_and_back_returns_to_controls() {
+        use LauncherButton as B;
+        let mut dialog = state();
+        dialog.set_in_game_controls(String::new(), Vec::new(), 0);
+        dialog.select_category(Category::GameControls);
+        for internet in [false, true] {
+            let quick = in_game((640, 480), Category::GameControls, internet);
+            let shortcuts = [
+                (Category::Display, "Display"),
+                (Category::Gameplay, "Gameplay"),
+                (Category::General, "General"),
+            ];
+            let on_page: Vec<_> = quick
+                .buttons()
+                .filter_map(|(id, _)| id.on_page(quick.category).then_some(id))
+                .collect();
+            assert_eq!(
+                on_page,
+                shortcuts.map(|(category, _)| B::Category(category))
+            );
+            let [display, gameplay, general] =
+                shortcuts.map(|(category, _)| button(&quick, B::Category(category)));
+            assert!(display.x < gameplay.x && gameplay.x < general.x);
+            assert_eq!(display.y, gameplay.y);
+            assert_eq!(gameplay.y, general.y);
+            for (category, label) in shortcuts {
+                let shortcut = B::Category(category);
+                assert_eq!(dialog.shell_button_label(shortcut), label);
+                assert_eq!(click_in_game(&mut dialog, shortcut, internet).result, None);
+                assert_eq!(dialog.category(), category);
+                assert_eq!(
+                    click_in_game(&mut dialog, B::InGameBack, internet).result,
+                    None
+                );
+                assert_eq!(dialog.category(), Category::GameControls);
+            }
+        }
     }
 
     #[test]

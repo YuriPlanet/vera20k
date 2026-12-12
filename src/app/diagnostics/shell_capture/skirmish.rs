@@ -113,8 +113,9 @@ pub enum InGameMenuTarget {
     /// Escape opens the match actions with no settings attached.
     Menu,
     Controls,
-    Sidebar,
-    Options,
+    Display,
+    Gameplay,
+    General,
     Sound,
     Keyboard,
     /// B5's Abort: the abort confirmation B6.
@@ -127,7 +128,9 @@ impl InGameMenuTarget {
         use crate::ui::pause_menu::InGameMenuState;
         match self {
             Self::Menu => InGameMenuState::Menu,
-            Self::Controls | Self::Sidebar | Self::Options => InGameMenuState::GameControls,
+            Self::Controls | Self::Display | Self::Gameplay | Self::General => {
+                InGameMenuState::GameControls
+            }
             Self::Sound => InGameMenuState::Sound,
             Self::Keyboard => InGameMenuState::Keyboard,
             Self::AbortConfirm => InGameMenuState::AbortConfirm,
@@ -2625,8 +2628,9 @@ impl SkirmishCapture {
             }
         }
         let link = match target {
-            Target::Options => Some(("Options", LauncherButton::InGameOptions)),
-            Target::Sidebar => Some(("Sidebar", LauncherButton::Category(Category::Interface))),
+            Target::Display => Some(("Display", LauncherButton::Category(Category::Display))),
+            Target::Gameplay => Some(("Gameplay", LauncherButton::Category(Category::Gameplay))),
+            Target::General => Some(("General", LauncherButton::Category(Category::General))),
             Target::Keyboard => Some(("Keyboard", LauncherButton::InGameKeyboard)),
             Target::Sound => Some(("Sound", LauncherButton::InGameSound)),
             _ => None,
@@ -2638,8 +2642,9 @@ impl SkirmishCapture {
         }
         let expected = match target {
             Target::Controls => Some(Category::GameControls),
-            Target::Options => Some(Category::Display),
-            Target::Sidebar => Some(Category::Interface),
+            Target::Display => Some(Category::Display),
+            Target::Gameplay => Some(Category::Gameplay),
+            Target::General => Some(Category::General),
             _ => None,
         };
         ensure!(

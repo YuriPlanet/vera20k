@@ -311,17 +311,10 @@ impl AbortReturnInput {
                         let point = click_in_game(host, rect);
                         route.push(json!({"frame": frame, "action": "Game Controls",
                             "dialog": dialog, "point": point}));
-                        for (step, button) in [
-                            ("Options", LauncherButton::InGameOptions),
-                            (
-                                "Game Options page",
-                                LauncherButton::Category(Category::Gameplay),
-                            ),
-                        ] {
-                            let point = click_setting(host, button)?;
-                            route.push(json!({"frame": frame, "action": step,
-                                "dialog": dialog, "point": point}));
-                        }
+                        let point =
+                            click_setting(host, LauncherButton::Category(Category::Gameplay))?;
+                        route.push(json!({"frame": frame, "action": "Gameplay",
+                            "dialog": dialog, "point": point}));
                         layout = current_pause_layout(host).context("missing Internet controls")?;
                         let internet = layout.internet.context(
                             "FF's Game Options page has no Internet Game Controls group",
