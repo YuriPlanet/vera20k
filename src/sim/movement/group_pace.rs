@@ -135,10 +135,16 @@ impl PathBatch {
         entities: &EntityStore,
         interner: &StringInterner,
         houses: &Houses,
+        grid: Option<&super::PathGrid>,
         frame: u32,
         rules: &RuleSet,
     ) {
         if self.paced.is_empty() {
+            return;
+        }
+        // New orders take effect immediately. In between, the speed ceiling
+        // changes over a whole cell of travel and can be sampled less often.
+        if !frame.is_multiple_of(4) && !self.paced.values().any(|m| m.cruise == 0) {
             return;
         }
         let mut streams = BTreeMap::<Group, Stream>::new();
@@ -172,6 +178,18 @@ impl PathBatch {
                 member.moved = frame;
             }
             if member.cruise == 0 || frame.is_multiple_of(16) {
+                if grid.is_some_and(|grid| {
+                    crate::sim::pathfinding::Passage::bridge_ahead(
+                        grid,
+                        (actor.position.rx(), actor.position.ry()),
+                        goal,
+                        16,
+                    )
+                }) {
+                    member.limit = i32::MAX;
+                    member.cruise = -1;
+                    return true;
+                }
                 let Some(ty) = interner.object_type(actor.type_ref(), rules) else {
                     return false;
                 };
@@ -215,11 +233,13 @@ impl PathBatch {
                     .entry(member.group())
                     .or_default()
                     .include(member.cruise, progress);
+                // Store this sample only until the reference for the
+                // entire group is known in the second pass below.
                 member.limit = progress;
             }
             true
         });
-        for member in self.paced.values_mut() {
+        for (&id, member) in &mut self.paced {
             if member.limit == i32::MAX {
                 continue;
             }
@@ -227,12 +247,26 @@ impl PathBatch {
             // Never throttle the slowest units. In equal-speed files this
             // also avoids brake waves travelling from the rear to the front.
             member.limit = if member.cruise > stream.speed {
-                stream.allowance(member.limit)
+                let limit = stream.allowance(member.limit);
+                if limit < member.cruise
+                    && let Some(slot) = self.arrivals.get_mut(&id)
+                {
+                    slot.extend_for_pacing(frame);
+                }
+                limit
             } else {
                 i32::MAX
             };
         }
     }
+}
+
+/// Only the initial shared move may set up a lateral translation. A
+/// driver that encounters a new obstacle later handles its own detour.
+pub(in crate::sim::movement) fn departing(batch: Option<&PathBatch>, id: u64) -> bool {
+    batch
+        .and_then(|b| b.paced.get(&id))
+        .is_some_and(|m| m.cruise > 0 && m.initial.abs_diff(distance(m.last, m.goal)) < CELL as u32)
 }
 
 /// Pacing can only reduce the paid movement. Both the parallel plan and

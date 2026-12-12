@@ -14,6 +14,9 @@ use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53, distance_3d_leptons, sqrt_approx_f32,
 };
 
+#[path = "formation_flow.rs"]
+mod formation_flow;
+
 const MAX_CANDIDATE_PROBES: usize = 6;
 
 /// One resolved FootClass member in its original staged-command order.
@@ -271,6 +274,19 @@ pub fn distribute_with_overflow(
         }
     }
 
+    if members.len() >= 3 && source_members.len() == members.len() && members.iter().all(can_spread)
+    {
+        formation_flow::align(
+            clicked_target,
+            &members[anchor_index],
+            members,
+            &mut destinations,
+            &source_members,
+            reserved_cells.len() < members.len(),
+            candidate_facts,
+        );
+    }
+
     members
         .iter()
         .enumerate()
@@ -443,6 +459,59 @@ mod tests {
         }
         let next = distribute_with_overflow((70, 70), &group, |_| true, |_, _| CLEAR);
         assert_eq!(next[15].destination, next[16].destination);
+    }
+
+    #[test]
+    fn corner_exit_keeps_the_inner_file_inside_and_the_front_row_ahead() {
+        let group: Vec<_> = (0..9)
+            .map(|i| member(i, i as u64, (19 + (i / 3) as i16, 39 + (i % 3) as i16)))
+            .collect();
+        let order = |width: i16| {
+            distribute_with_overflow(
+                (40, 20),
+                &group,
+                |_| true,
+                |_, (x, y)| CandidateFacts {
+                    same_zone: x > 35 || y > 35,
+                    can_enter_code: if x == 22 && (y - 40).abs() <= width {
+                        4
+                    } else {
+                        0
+                    },
+                    ..CLEAR
+                },
+            )
+        };
+        let routes = order(0);
+        for (driver, slot) in group.iter().zip(routes) {
+            let (x, y) = driver.source_cell;
+            assert_eq!(slot.destination, (y, 40 - x));
+        }
+        // No continuous exit left. Keep the ordinary assignments.
+        let original = distribute_group_destinations((40, 20), &group, |_, _| CLEAR);
+        assert_eq!(order(1), original);
+    }
+
+    #[test]
+    fn a_tight_destination_uses_reachable_slots_along_the_road() {
+        let group: Vec<_> = (0..28)
+            .map(|i| member(i, i as u64, (13 + (i / 4) as i16, 29 + (i % 4) as i16)))
+            .collect();
+        let routes = distribute_with_overflow(
+            (40, 30),
+            &group,
+            |_| true,
+            |_, (x, _)| CandidateFacts {
+                same_zone: (40..=41).contains(&x),
+                ..CLEAR
+            },
+        );
+        let used: BTreeSet<_> = routes.iter().map(|slot| slot.destination).collect();
+        assert_eq!(used.len(), group.len());
+        assert!(
+            used.iter()
+                .all(|&(x, y)| (40..=41).contains(&x) && y.abs_diff(30) <= 8)
+        );
     }
 
     #[test]

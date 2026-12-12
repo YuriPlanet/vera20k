@@ -270,6 +270,31 @@ sparse column is close to an entrance on a long route, local search
 finishes the approach. Vehicles leaving the column no longer change
 the tail's choice of entrance just by dropping out of the scan.
 
+## Coordinated moves and corners
+
+With [Move Together](../../../docs/en/formation-line.md#move-together),
+each vehicle or infantry unit receives its own move and a group number.
+The simulation checks each order independently. The [path batch](../movement/group_pace.rs)
+samples progress against the slowest moving members of the same order.
+Faster drivers can ease off or catch up within their own normal movement
+budgets. A stalled vehicle stops setting the pace. The approach to a
+bridge, the deck and the final parking manoeuvre can use the full budget.
+Ordinary moves keep their own speeds.
+
+With Corridor A* enabled, [turn guidance](corner.rs) uses the outside
+faces of an obstacle to estimate the available lanes. The inside file
+turns first. Wider files travel farther before turning. The route costs
+are preferences. Every step still needs the ordinary entry and collision
+checks. A paced group making a small sideways adjustment on open terrain
+can line up early so vehicles reach their slots without a last-cell turn.
+
+When a whole group receives a single move to a clear right-angle exit,
+[slot assignment](../movement/formation_flow.rs) can rotate the footprint
+to match the turn. If the spread would leave vehicles sharing a position,
+it can look for a connected set of open cells around the click. Both
+operations check the proposed placements for every driver. Explicit line
+and formation destinations keep their own assignments.
+
 ## High bridges
 
 [Bridge guidance](bridge_route.rs) reads the intact span and its ramps

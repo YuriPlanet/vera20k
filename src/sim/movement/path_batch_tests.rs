@@ -413,6 +413,7 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
                 &grid,
                 counts,
                 None,
+                false,
                 &sim.approach_threat_memos,
                 None,
                 &mut redirected_at,
@@ -1618,6 +1619,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             &grid,
                             counts,
                             None,
+                            false,
                             &sim.approach_threat_memos,
                             None,
                             &mut None,
@@ -2180,4 +2182,65 @@ fn move_together_mixed_orders_are_deterministic_and_keep_distinct_destinations()
             .install(&run)
     };
     assert_eq!(pool(1), pool(4));
+}
+
+#[test]
+fn move_together_cannot_recruit_a_vehicle_outside_the_senders_command() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let id = spawn(&mut sim, &rules, "TANK", (5, 6));
+    let order = group_order(&sim, id, (26, 6), 7);
+    sim.session.set_game_mode(ScenarioGameMode::Lan);
+    assert!(!sim.apply_command("Russians", &order.payload, Some(&rules)));
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none()
+    );
+    assert!(sim.path_batch.as_ref().unwrap().paced.is_empty());
+}
+
+#[test]
+fn move_together_keeps_equal_speeds_free_and_drops_a_stalled_pacesetter() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n[IFV]\nSpeed=12\n");
+    let (mut sim, grid) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let a = spawn(&mut sim, &rules, "IFV", (4, 6));
+    let b = spawn(&mut sim, &rules, "IFV", (4, 9));
+    let c = spawn(&mut sim, &rules, "TANK", (4, 12));
+    let orders = [
+        group_order(&sim, a, (28, 6), 7),
+        group_order(&sim, b, (28, 9), 7),
+    ];
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    for id in [a, b] {
+        assert_eq!(group_pace::limit(sim.path_batch.as_ref(), id, 100), 100);
+    }
+    let orders = [
+        group_order(&sim, a, (28, 6), 8),
+        group_order(&sim, b, (28, 9), 8),
+        group_order(&sim, c, (28, 12), 8),
+    ];
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    let batch = sim.path_batch.as_mut().unwrap();
+    // Read one fixed pose for a full blockage interval. No driver moves.
+    for frame in [4, 64] {
+        batch.pace_orders(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            Some(&grid),
+            frame,
+            &rules,
+        );
+        let capped = group_pace::limit(Some(batch), a, 100) < 100;
+        assert_eq!(capped, frame == 4);
+        assert_eq!(group_pace::limit(Some(batch), c, 100), 100);
+    }
 }
