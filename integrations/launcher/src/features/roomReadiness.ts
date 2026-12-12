@@ -3,14 +3,16 @@ import type { ActiveRoomState, LauncherOnlineRoomState } from '../state/store';
 type Room = LauncherOnlineRoomState;
 export type Readiness = NonNullable<Room['localSync']> | 'ready' | 'versionMismatch' | 'rulesMismatch';
 
-/** Reset reports together. A build difference survives new settings, but not a new room or host. */
+/** The lobby resets acknowledgments on every revision but only announces a
+ * continuing incompatibility once, even when the host changes settings. */
 export function resetRoomReports(room: Room, sameHost = false) {
   room.readyMap = {};
   room.mapStatusMap = {};
   room.localSync = null;
-  if (!sameHost) room.allReadyNotifiedKey = null;
-  for (const [name, issue] of room.compatibility) {
-    if (!sameHost || issue !== 'versionMismatch') room.compatibility.delete(name);
+  if (!sameHost) {
+    room.allReadyNotifiedKey = null;
+    room.rankedByLobby = null;
+    room.compatibility.clear();
   }
 }
 
@@ -57,6 +59,7 @@ export function roomReadiness(room: Room, name: string, local: boolean, host: bo
   const map = room.mapStatusMap[name];
   if (map === 2) return 'downloading';
   if (map === 0) return 'mapNeeded';
+  if (map !== 1) return 'syncing';
   return host || room.readyMap[name] === true ? 'ready' : 'syncing';
 }
 
@@ -69,4 +72,12 @@ export function participantReadiness(room: Room, roster: ActiveRoomState, live: 
     participants.set(seat.name, live ? roomReadiness(room, seat.name, seat.isMe, host) : 'ready');
   }
   return participants;
+}
+
+/** Unassigned members, including spectators, also have to verify the map. */
+export function allParticipantsReady(room: Room, participants: Map<string, Readiness>): boolean {
+  if (participants.size < 2 || room.compatibility.size) return false;
+  for (const status of participants.values()) if (status !== 'ready') return false;
+  const names = new Set([...participants.keys()].map(name => name.toLowerCase()));
+  return room.members.every(member => member.name.toLowerCase() === 'matchbot' || names.has(member.name.toLowerCase()));
 }

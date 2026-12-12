@@ -137,6 +137,7 @@ export interface LauncherOnlineRoomState {
   members: OnlineRoomMember[];
   readyMap: Record<string, boolean>;
   allReadyNotifiedKey: string | null;
+  rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
   localMapPath: string | null;
@@ -627,6 +628,7 @@ export function createInitialLauncherState(): LauncherState {
         members: [],
         readyMap: {},
         allReadyNotifiedKey: null,
+        rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
         localMapPath: null,

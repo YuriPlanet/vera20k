@@ -877,7 +877,20 @@ export function resolveDefaultRoomMapPath(): string | null {
   return state.localMaps[0]?.path || null;
 }
 
-export function computeRoomOdds(): {
+export function computeRoomOdds(): ReturnType<typeof estimateRoomOdds> {
+  const estimate = estimateRoomOdds();
+  const { inRoom, rankedByLobby } = state.online.room;
+  if (!isLiveOnline() || !inRoom || rankedByLobby == null) return estimate;
+  return {
+    ...estimate,
+    ranked: rankedByLobby,
+    reason: rankedByLobby
+      ? L('Ranked', '排位赛', 'Rangliste', 'จัดอันดับ', 'Xếp hạng')
+      : L('Unranked', '非排位赛', 'Ungewertet', 'ไม่จัดอันดับ', 'Không xếp hạng'),
+  };
+}
+
+function estimateRoomOdds(): {
   label: string;
   ranked: boolean;
   reason: string;

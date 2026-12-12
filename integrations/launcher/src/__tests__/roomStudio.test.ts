@@ -64,6 +64,8 @@ describe('Room readiness', () => {
   it('shows server-reported differences even for ready players, including spectators, and clears stale notices', () => {
     const rm = app.state.online.room;
     for (const { name } of rm.members) event('ready', { from: name, ready: true, revision: 3 });
+    expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('0/4 Ready');
+    for (const { name } of rm.members) event('map_status', { from: name, status: 1, revision: 3 });
     expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('4/4 Ready');
     const rules = notice('RulesDifferFromHost', 'Kironix');
     event('chat', { ...rules, from: { name: 'VERA20k', player_id: 'player' } });
@@ -158,6 +160,109 @@ describe('Room readiness', () => {
     expect(document.getElementById('room-probe-retry-btn')).not.toBeNull();
   });
 
+  it('keeps a reported conflict across a speed change even if map checks and ready reports succeed', async () => {
+    const rm = app.state.online.room;
+    const revised = {
+      ...options,
+      launch: { ...options.launch, humans: rm.members.map(m => ({ name: m.name })), options: { game_speed: 3 } },
+    };
+    event('chat', notice('RulesMismatch', 'NordicTank'));
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    event('options', { revision: 4, options: revised });
+    await vi.waitFor(() => expect(rm.localSync).toBeNull());
+    for (const { name } of rm.members) {
+      event('map_status', { from: name, status: 1, revision: 4 });
+      event('ready', { from: name, ready: true, revision: 4 });
+    }
+    expect(label('NordicTank')).toBe('Game data differs');
+    expect(document.querySelector('[data-room-verified-count]')?.textContent).toBe('3/4 Ready');
+    event('member_left', { name: 'NordicTank' });
+    expect(rm.compatibility.size).toBe(0);
+  });
+
+  it('retries the official map probe when archive verification and the fallback lookup both fail', async () => {
+    const rm = app.state.online.room;
+    const official = {
+      launch: { ...options.launch, selected_map_file: 'HECK.MAP' },
+      map_metadata: { ...options.map_metadata, official: true },
+    };
+    rm.hostOptions = official;
+    rm.officialRuleset = { version: 'yr-1.001-v1', source_sha256: 'b'.repeat(64) };
+    mocks.probeRoomMap.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+      ...probe, officialRulesVersion: 'yr-1.001-v1', officialRulesDigest: 'b'.repeat(64),
+    });
+    mocks.downloadRoomMap.mockRejectedValueOnce(new Error('Retail map'));
+    await app.syncGuestMapAndReady(3, official);
+    expect(label('Kironix')).toBe('Game check failed');
+    document.getElementById('room-probe-retry-btn')!.click();
+    await vi.waitFor(() => expect(label('Kironix')).toBe(''));
+    expect(mocks.probeRoomMap).toHaveBeenCalledTimes(2);
+    expect(rm.officialMapFileName).toBe('HECK.MAP');
+  });
+
+  it('lets the host resend a failed acknowledgment without changing room settings', async () => {
+    const rm = app.state.online.room;
+    rm.isHost = true;
+    app.state.online.nickname = rm.hostName;
+    for (const seat of app.state.activeRoom.seats) seat.isMe = seat.isHost;
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    mocks.sendLobbyCommand.mockRejectedValueOnce(new Error('Disconnected'));
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Halvor')).toBe('Sync failed');
+    expect(document.getElementById('room-change-map')).not.toBeNull();
+    document.getElementById('room-probe-retry-btn')!.click();
+    await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+    expect(document.getElementById('room-start-btn')).not.toBeNull();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('options', expect.anything());
+  });
+
+  it('starts Quick Match once when the local host confirms last, respecting known conflicts', async () => {
+    const rm = app.state.online.room;
+    const roster = app.state.activeRoom;
+    rm.isHost = rm.isQuickMatch = true;
+    rm.startPending = false;
+    app.state.online.nickname = rm.hostName;
+    roster.seats = roster.seats.slice(0, 2);
+    roster.spectators = [];
+    for (const seat of roster.seats) seat.isMe = seat.isHost;
+    rm.members = rm.members.slice(0, 2);
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    event('map_status', { from: 'Kironix', status: 1, revision: 3 });
+    event('ready', { from: 'Kironix', ready: true, revision: 3 });
+    event('chat', notice('BuildMismatch', 'Kironix'));
+    await app.syncGuestMapAndReady(3, options);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('start', expect.anything());
+    rm.compatibility.clear();
+    rm.readyMap.Halvor = false;
+    await app.syncGuestMapAndReady(3, options);
+    await vi.waitFor(() => expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.objectContaining({ revision: 3 })));
+    event('ready', { from: 'Kironix', ready: true, revision: 3 });
+    expect((mocks.sendLobbyCommand.mock.calls as unknown[][]).filter(([op]) => op === 'start')).toHaveLength(1);
+    rm.startPending = false;
+  });
+
+  it('coalesces paired map events but retries a pending upload after availability', async () => {
+    const rm = app.state.online.room;
+    const publish = (revision: number) => app.applyLobbyEvents({ cursor: 0, events: [
+      { kind: 'options', payload: { revision, options } },
+      { kind: 'map_available', payload: { resource: 'map', digest: sha } },
+    ] });
+    mocks.downloadRoomMap.mockRejectedValueOnce(new Error('map_pending')).mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    publish(4);
+    await vi.waitFor(() => expect(rm.readyMap.Kironix).toBe(true));
+    expect(mocks.downloadRoomMap).toHaveBeenCalledTimes(2);
+    rm.localMapProbe = null;
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    publish(5);
+    await vi.waitFor(() => expect(rm.readyMap.Kironix).toBe(true));
+    expect(mocks.downloadRoomMap).toHaveBeenCalledTimes(3);
+  });
+
   it('falls back to the final acknowledgement on a lobby that rejects transfer reports', async () => {
     mocks.downloadRoomMap.mockImplementationOnce(async (_bin, _sha, _file, onTransfer) => {
       onTransfer();
@@ -196,6 +301,7 @@ describe('Room chat notices', () => {
     r.spectators = [{ name: 'Observer', id: 'spec', isMe: false, os: 12 }];
     app.openActiveRoom();
     app.toggleChatDrawer(true);
+    for (const name of ['Host', 'Guest', 'Observer']) map(name, 1);
   });
 
   afterEach(() => {
@@ -222,7 +328,7 @@ describe('Room chat notices', () => {
     map('Guest', 1);
     ready('Guest');
     vi.advanceTimersByTime(3000);
-    expect(messages()).toHaveLength(2);
+    expect(messages().map(line => line.text)).toEqual(['GL HF!', 'Observer is downloading Heck Freezes Over.']);
     map('Observer', 1);
     ready('Observer');
     vi.advanceTimersByTime(1000);
@@ -233,6 +339,39 @@ describe('Room chat notices', () => {
     expect(document.querySelector('[data-chat-notice=transfer]')).toBeNull();
     expect(document.querySelector('[data-chat-notice=ready]')?.textContent).toContain('Everyone is ready.');
     expect(mocks.sendLobbyChat).not.toHaveBeenCalled();
+  });
+
+  it('retires current notices when a download fails, a player leaves or readiness is lost', () => {
+    map('Guest', 2);
+    vi.advanceTimersByTime(2700);
+    expect(messages()[0]?.notice).toBe('transfer');
+    map('Guest', 0);
+    expect(messages()).toHaveLength(0);
+    map('Guest', 1);
+    ready('Guest');
+    ready('Observer');
+    vi.advanceTimersByTime(1000);
+    expect(messages()[0]?.notice).toBe('ready');
+    event('ready', { from: 'Observer', ready: false, revision: 3 });
+    expect(messages()).toHaveLength(0);
+    map('Observer', 2);
+    vi.advanceTimersByTime(2700);
+    expect(messages()[0]?.notice).toBe('transfer');
+    event('member_left', { name: 'Observer' });
+    expect(messages()).toHaveLength(0);
+  });
+
+  it('removes a host build warning only after the last incompatible guest leaves', () => {
+    for (const name of ['One', 'Two']) {
+      event('member_joined', { member: { name, player_id: name, flags: 0 } });
+      event('chat', { from: service, text: 'Host build', phrases: [{ key: 'HostReleaseMismatch', values: { name: 'Host' } }] });
+    }
+    expect(messages()).toHaveLength(1);
+    event('member_left', { name: 'One' });
+    expect(app.state.online.room.compatibility.has('Host')).toBe(true);
+    event('member_left', { name: 'Two' });
+    expect(app.state.online.room.compatibility.has('Host')).toBe(false);
+    expect(messages()).toHaveLength(0);
   });
 
   it('keeps verified gameplay differences in the roster without repeating file guesses in chat', () => {
@@ -310,6 +449,12 @@ describe('Room chat notices', () => {
   });
 
   it('preserves the unranked reason once and leaves replies to team commands intact', () => {
+    const rankedLabel = () => document.querySelector('[data-room-odds-reason]')?.textContent;
+    event('chat', { from: service, text: 'Unranked by host.', phrases: [
+      { key: 'Unranked', values: { reason: { key: 'UnrankedByHost' } } },
+    ] });
+    expect(messages()).toHaveLength(0);
+    expect(rankedLabel()).toBe('Unranked');
     const unranked = { key: 'Unranked', values: { reason: { key: 'UnrankedUnevenTeams' } } };
     for (const odds of ['65%', '70%']) {
       event('chat', { from: service, text: odds + ' Uneven teams.', phrases: [
@@ -322,6 +467,7 @@ describe('Room chat notices', () => {
     expect(messages().at(-1)?.text).toBe('Teams balanced.');
     event('chat', { from: service, text: 'Ranked', phrases: [{ key: 'Ranked' }] });
     expect(messages().map(line => line.text)).toEqual(['Teams balanced.']);
+    expect(rankedLabel()).toBe('Ranked');
   });
 
   it('keeps a speed change only after confirmation and drops pending messages on a room switch', async () => {
@@ -1529,6 +1675,7 @@ describe('Online Room Studio & protocol parity', () => {
     app.state.activeRoom.queue = [];
     app.state.activeRoom.spectatorQueue = [];
     app.state.online.room.isHost = false;
+    app.state.online.room.readyMap.Halvor = true;
     mocks.sendLobbyCommand.mockClear();
     app.toggleRoomJoinQueue(); // Join queue -> observer: false with full validSlot
     expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', {
@@ -1544,6 +1691,8 @@ describe('Online Room Studio & protocol parity', () => {
       observer: false,
     });
     expect(app.state.activeRoom.spectatorQueue).toEqual(['Halvor']);
+    await flushAsync();
+    expect(app.state.online.room.readyMap.Halvor).toBe(false);
     app.toggleRoomJoinQueue(); // Leave queue -> observer: true
     expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', expect.objectContaining({ observer: true }));
     expect(app.state.activeRoom.spectatorQueue).toEqual([]);

@@ -652,6 +652,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     app.applyLobbyEvents({
       cursor: 500,
       events: [
+        { kind: 'map_status', payload: { from: app.state.activeRoom.seats[0].name, status: 1, revision: app.state.online.room.revision } },
         { sequence: 500, kind: 'ready', payload: { from: 'a"b\\c', ready: true, revision: app.state.online.room.revision } },
         {
           sequence: 501,

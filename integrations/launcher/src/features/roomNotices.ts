@@ -2,19 +2,20 @@ import type { ChatMessage } from '../state/catalog';
 import { L, state } from '../state/store';
 import { formatTimeFromEpoch } from '../ui/dom';
 import { playText } from './playText';
-import { isRoomNotice, noteCompatibility, participantReadiness } from './roomReadiness';
+import { allParticipantsReady, isRoomNotice, noteCompatibility, participantReadiness } from './roomReadiness';
 
 type Tone = NonNullable<ChatMessage['notice']>;
 
 /** The roster shows progress immediately. Only settled changes belong in room chat. */
-export function createRoomNotices(refresh: () => void) {
+export function createRoomNotices(refresh: () => void, onReady: () => void) {
   const room = state.online.room;
   let speed = '';
   let speedTimer: number | undefined;
   let statusTimer: number | undefined;
   let pending = '';
-  let announcedReady = '';
-  let announcedMap = '';
+  let displayed = '';
+  let lastJoin = '';
+  const hostConflicts = new Set<string>();
   let unrankedReason = '';
   let ranking: ChatMessage | undefined;
   let progress: ChatMessage | undefined;
@@ -29,12 +30,21 @@ export function createRoomNotices(refresh: () => void) {
   function forget(name: string) {
     remove(versionWarnings.get(name));
     versionWarnings.delete(name);
+    if (lastJoin === name) lastJoin = '';
+    if (hostConflicts.delete(name) && !hostConflicts.size) {
+      // HostReleaseMismatch names the host even though the newly joined
+      // member introduced the build difference.
+      if (room.compatibility.get(room.hostName) === 'versionMismatch') room.compatibility.delete(room.hostName);
+      remove(versionWarnings.get(room.hostName));
+      versionWarnings.delete(room.hostName);
+    }
   }
 
   function reset() {
     window.clearTimeout(speedTimer);
     window.clearTimeout(statusTimer);
-    pending = speed = announcedReady = announcedMap = unrankedReason = '';
+    pending = speed = displayed = lastJoin = unrankedReason = '';
+    hostConflicts.clear();
     remove(ranking);
     remove(progress);
     ranking = progress = undefined;
@@ -78,22 +88,28 @@ export function createRoomNotices(refresh: () => void) {
     const map = meta?.source_sha256 || mapName || state.activeRoom.mapId;
     const names = [...participants.keys()];
     const transfers = names.filter(name => participants.get(name) === 'downloading');
-    if (transfers.length && announcedMap !== map) {
-      return { kind: 'transfer' as const, key: map, transfers, mapName };
+    if (transfers.length) {
+      return { kind: 'transfer' as const, key: JSON.stringify([map, transfers]), transfers, mapName };
     }
-    if (room.compatibility.size || !room.members.every(m => participants.has(m.name)) ||
-        !names.every(name => participants.get(name) === 'ready')) return;
-    const key = JSON.stringify([map, names.sort()]);
-    if (announcedReady !== key) return { kind: 'ready' as const, key };
+    if (allParticipantsReady(room, participants)) {
+      return { kind: 'ready' as const, key: JSON.stringify([map, names.sort()]) };
+    }
   }
 
   function observe() {
     const next = status();
     const id = next ? next.kind + next.key : '';
-    if (id === pending) return;
+    if (progress && (id !== displayed || (next?.kind === 'ready' && !room.allReadyNotifiedKey))) {
+      remove(progress);
+      progress = undefined;
+      displayed = '';
+      refresh();
+    }
+    if (id === pending || progress) return;
     window.clearTimeout(statusTimer);
+    pending = '';
+    if (!next || (next.kind === 'ready' && room.allReadyNotifiedKey === next.key)) return;
     pending = id;
-    if (!next) return;
     const lines = room.roomChatLines;
     statusTimer = window.setTimeout(() => {
       pending = '';
@@ -102,14 +118,12 @@ export function createRoomNotices(refresh: () => void) {
       if (lines !== room.roomChatLines) return;
       const current = status();
       if (!current || current.kind !== next.kind || current.key !== next.key) return;
-      remove(progress);
+      displayed = id;
       if (current.kind === 'ready') {
-        for (const name of versionWarnings.keys()) forget(name);
-        announcedReady = current.key;
+        room.allReadyNotifiedKey = current.key;
         progress = add('ready', playText('roomReady'));
+        onReady();
       } else {
-        announcedReady = '';
-        announcedMap = current.key;
         const { transfers, mapName } = current;
         const names = transfers.slice(0, 2).join(', ') + (transfers.length > 2 ? ` +${transfers.length - 2}` : '');
         progress = add('transfer', transfers.length === 1 && mapName
@@ -130,6 +144,8 @@ export function createRoomNotices(refresh: () => void) {
     // game won't count, without repeating it on every change in team strength.
     if (phrases.length && phrases.every(p => ['Odds', 'Ranked', 'Unranked', 'BalanceHint'].includes(p?.key))) {
       const unranked = phrases.find(p => p.key === 'Unranked');
+      if (unranked) room.rankedByLobby = false;
+      else if (phrases.some(p => p.key === 'Ranked')) room.rankedByLobby = true;
       const reason = unranked ? JSON.stringify(unranked.values?.reason ?? unranked.key) : '';
       if (reason === unrankedReason) return true;
       unrankedReason = reason;
@@ -141,8 +157,8 @@ export function createRoomNotices(refresh: () => void) {
     }
     if (!noteCompatibility(room, payload)) return false;
     const name: string = phrases[0].values.name;
-    if (progress?.notice === 'ready') remove(progress);
-    announcedReady = '';
+    room.allReadyNotifiedKey = null;
+    if (phrases[0].key === 'HostReleaseMismatch' && lastJoin && lastJoin !== name) hostConflicts.add(lastJoin);
     // The lobby compares effective gameplay data, but its list of personal
     // file changes predates applying the room's INIs. Keep the difference
     // on the roster without blaming a file that may not be used.
@@ -152,5 +168,5 @@ export function createRoomNotices(refresh: () => void) {
     return true;
   }
 
-  return { reset, settings, observe, receive, forget };
+  return { reset, settings, observe, receive, forget, joined: (name: string) => { lastJoin = name; } };
 }

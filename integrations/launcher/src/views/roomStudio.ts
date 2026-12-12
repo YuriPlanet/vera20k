@@ -85,14 +85,15 @@ export interface RoomStudioViewContext {
   removeSeat: (id: string) => void;
 }
 
-function guestActions(isHost: boolean) {
+function syncActions(isHost: boolean) {
   const room = state.online.room;
   const mine = state.online.nickname || state.user.name;
   const status = roomReadiness(room, mine, true, isHost);
-  const retry = room.localSync === 'checkFailed' || room.localSync === 'syncFailed';
+  const retry = room.localSync === 'checkFailed' || room.localSync === 'syncFailed' ||
+    (isHost && room.localSync === 'mapNeeded');
   return {
     missingRoomMap: !isHost && status === 'mapNeeded',
-    roomProbeError: !isHost && retry ? room.roomProbe?.error || statusText(status) : '',
+    roomProbeError: room.inRoom && room.hostOptions && retry ? room.roomProbe?.error || statusText(status) : '',
   };
 }
 
@@ -167,7 +168,7 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
   const liveRoom = isLiveOnline() && state.online.connected && state.online.room.inRoom;
   const rm = state.online.room;
   const isHost = !liveRoom || rm.isHost;
-  const { missingRoomMap, roomProbeError } = guestActions(isHost);
+  const { missingRoomMap, roomProbeError } = syncActions(isHost);
 
   // Fall back to full render if structural banners or host/guest role flipped.
   if (
@@ -321,7 +322,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
     : [...availableRoomModes, roomOnlineMode];
   const odds = computeRoomOdds();
   const myNick = state.online.nickname || state.user.name;
-  const { missingRoomMap, roomProbeError } = guestActions(isHost);
+  const { missingRoomMap, roomProbeError } = syncActions(isHost);
   const startOccupants: Record<number, RoomSeat[]> = {};
   r.seats.forEach((s) => {
     if (s.start > 0) {
@@ -876,15 +877,15 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
 
     <div id="room-footer-actions" class="match-actions">
       ${
-        isHost
-          ? `<button id="room-start-btn" ${rm.startPending ? 'disabled' : ''} class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer ${rm.startPending ? 'opacity-65' : ''}">${esc(
+        roomProbeError
+          ? `<button id="room-probe-retry-btn" title="${esc(roomProbeError)}" class="btn-amber h-11 px-6 rounded-[3px] text-xs font-bold uppercase tracking-wider cursor-pointer truncate">${esc(playText('retrySync'))}</button>`
+          : isHost
+            ? `<button id="room-start-btn" ${rm.startPending ? 'disabled' : ''} class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer ${rm.startPending ? 'opacity-65' : ''}">${esc(
               rm.startPending ? L('STARTING MATCH…', '正在启动中继对局…', 'MATCH WIRD GESTARTET…', 'กำลังเริ่มแมตช์…', 'ĐANG BẮT ĐẦU TRẬN…') : t.startMatch
-            )}</button>
-             <button id="room-change-map" type="button" class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.changeMap)}</button>`
-          : roomProbeError
-            ? `<button id="room-probe-retry-btn" title="${esc(roomProbeError)}" class="btn-amber h-11 px-6 rounded-[3px] text-xs font-bold uppercase tracking-wider cursor-pointer truncate">${esc(playText('retrySync'))}</button>`
+            )}</button>`
             : `<span data-room-guest-status data-synced="${esc(L('SYNCED · WAITING FOR HOST', '已同步 · 等待房主开始比赛', 'SYNCHRONISIERT · WARTE AUF HOST', 'ซิงค์แล้ว · รอโฮสต์เริ่มเกม', 'Đã đồng bộ · Chờ chủ phòng'))}" class="h-11 px-6 rounded-[3px] recessed-panel border border-[#52a0f2]/40 text-xs font-mono inline-flex items-center truncate"></span>`
       }
+      ${isHost ? `<button id="room-change-map" type="button" class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.changeMap)}</button>` : ''}
       <button id="room-leave-btn" class="btn-steel h-11 px-6 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer shrink-0">${esc(t.leaveLobby)}</button>
     </div>
   `
@@ -1155,7 +1156,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         return;
       }
       if (target.closest('#room-dl-map-btn')) {
-        if (rm.hostOptions) void ctx.syncGuestMapAndReady(rm.revision, rm.hostOptions);
+        if (rm.hostOptions) void ctx.syncGuestMapAndReady(rm.revision, rm.hostOptions, true);
         return;
       }
       if (target.closest('#room-probe-retry-btn')) {
