@@ -240,9 +240,9 @@ fn print_tick_table(rows: &[TickRow]) {
 fn prepare_commanding_house(scenario: &mut crate::headless_scenario::HeadlessScenario) -> String {
     let sim = &mut scenario.runtime.simulation;
     let existing: Vec<String> = sim
-        .houses
+        .test_parts().houses
         .keys()
-        .map(|id| sim.interner.resolve(*id).to_string())
+        .map(|id| sim.test_parts().interner.resolve(*id).to_string())
         .collect();
     println!("map roster houses: {existing:?}");
     let name = existing
@@ -251,12 +251,12 @@ fn prepare_commanding_house(scenario: &mut crate::headless_scenario::HeadlessSce
         .cloned()
         .unwrap_or_else(|| {
             let name = "Americans".to_string();
-            let id = sim.interner.intern(&name);
-            sim.houses
+            let id = sim.test_parts_mut().interner.intern(&name);
+            sim.test_parts_mut().houses
                 .register(HouseState::new(id, 0, None, true, 10_000, 10));
             name
         });
-    for house in sim.houses.values_mut() {
+    for house in sim.test_parts_mut().houses.values_mut() {
         house.set_multiplay_passive_for_test(true);
     }
     name
@@ -312,12 +312,12 @@ fn diagnose_rejected_order(
         );
         println!(
             "zone_grid: {}, resolved_terrain: {}, playfield_bounds: {:?}",
-            sim.map.zone_grid.is_some(),
-            sim.map.resolved_terrain.is_some(),
+            sim.test_parts().map.zone_grid.is_some(),
+            sim.test_parts().map.resolved_terrain.is_some(),
             sim.playfield_bounds().is_some(),
         );
         if let Some(zones) = sim
-            .map
+            .test_parts().map
             .zone_grid
             .as_ref()
             .and_then(|grid| grid.map_for(movement_zone.unwrap_or(MovementZone::Normal)))
@@ -599,7 +599,7 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
         };
         let loco_layer = entity.movement_layer_or_ground();
         let row = TickRow {
-            tick: sim.session.tick(),
+            tick: sim.test_parts().session.tick(),
             cell,
             z: entity.position.z(),
             on_bridge: entity.on_bridge(),
@@ -624,7 +624,7 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
                 .copied()
                 .expect("the park cell is on the path grid");
             blocker_parked = Some((
-                sim.session.tick(),
+                sim.test_parts().session.tick(),
                 parked.position.z(),
                 parked.on_bridge(),
                 deck.bridge_structural,
@@ -961,7 +961,7 @@ fn record_until(
             );
         }
         rows.push(TickRow {
-            tick: sim.session.tick(),
+            tick: sim.test_parts().session.tick(),
             cell,
             z: entity.position.z(),
             on_bridge: entity.on_bridge(),
@@ -1091,10 +1091,10 @@ fn order_under_high_span(map_file: &str, unit_type: &str) -> Option<UnderSpanRun
     // through the ordinary tick lane, nothing disabled.
     let owner_id = scenario
         .sim()
-        .interner
+        .test_parts().interner
         .get(&owner_name)
         .expect("owner interned");
-    let execute_tick = scenario.sim().session.tick() + 1;
+    let execute_tick = scenario.sim().test_parts().session.tick() + 1;
     scenario
         .runtime
         .advance_frame(
@@ -1412,7 +1412,7 @@ fn tank_cannot_reach_the_riverbed_beside_bay_of_pigs_high_bridge() {
     );
     for cell in [under_a, under_b] {
         let rt = sim
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .and_then(|t| t.cell(cell.0, cell.1))

@@ -19,7 +19,7 @@ pub(crate) use vera20k_app_leaf::app::persistence::chat_hint;
 pub(crate) use vera20k_app_leaf::app::persistence::startup_backend;
 pub(crate) use vera20k_app_leaf::app::persistence::{
     account, intro_play, keyboard, options, options_profile, phobos_settings, profile_file,
-    rules_profile, state, wol_profile,
+    rules_profile, state,
 };
 pub(crate) use crate::sim::snapshot::repository::{SaveEntry, SaveRepository, SaveWriteError};
 #[cfg(any(feature = "dev-overlays", test))]

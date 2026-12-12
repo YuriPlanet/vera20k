@@ -486,7 +486,7 @@ impl PowerStates {
         self.by_house.entry(house).or_default()
     }
 
-    pub(crate) fn iter(&self) -> std::collections::btree_map::Iter<'_, InternedId, PowerState> {
+    pub fn iter(&self) -> std::collections::btree_map::Iter<'_, InternedId, PowerState> {
         self.by_house.iter()
     }
 
@@ -520,25 +520,9 @@ impl std::ops::Index<&InternedId> for PowerStates {
     }
 }
 
-/// `HouseClass @ 0x004FCE30`: the house's power ratio, left on the x87 stack.
-/// Output at least drain, or no drain, gives 1.0; no output gives 0.0;
-/// otherwise output / drain (FILD / FIDIV).
-/// Original4FCE33/39 reads the same retained House+53A4/+53A8 values as
-/// the IHouse getters above. The guarded signed-i32 divide uses the shared
-/// PC53/chop owner; neither the query nor its boolean reduction reassesses
-/// or clamps totals. `Is_Powered4F6910` is a separate signed-comparison query,
-/// not the ratio's `not<1` reduction in `PowerState::has_full_power`.
-pub(crate) fn native_power_ratio(output: i32, drain: i32) -> MaskedX87Value {
-    use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
-
-    if output >= drain || drain == 0 {
-        X87::load_f64(NativeF64Bits::ONE)
-    } else if output == 0 {
-        X87::load_f64(NativeF64Bits::POSITIVE_ZERO)
-    } else {
-        X87::div(X87::load_i32(output), X87::load_i32(drain))
-    }
-}
+/// Retail house power ratio (`output / drain` under 53-bit x87 chop).
+/// Canonical implementation lives in `sim::sim_geo::native_power_ratio`.
+pub(crate) use crate::sim::sim_geo::native_power_ratio;
 
 /// BuildingClass::GetPowerDrain44E880: both immediate House registration
 /// and the later assessment read this same live contribution. Health does

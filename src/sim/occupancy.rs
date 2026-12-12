@@ -457,7 +457,7 @@ impl RawCellOccupationGrid {
     /// particular, a later missing lookup does not allocate a cell. `owner` is
     /// the object's vtable `+0x38` answer: an infantryman's house, `None` (-1)
     /// for an anim (`0x00410490`).
-    pub(crate) fn write_occupant(
+    pub fn write_occupant(
         &mut self,
         key: RawCellKey,
         layer: MovementLayer,
@@ -512,7 +512,7 @@ impl RawCellOccupationGrid {
         *self.dummy_mut() = RawCellOccupation::default();
     }
 
-    pub(crate) fn dummy_for_hash(
+    pub fn dummy_for_hash(
         &self,
     ) -> Option<(u8, u8, Option<InternedId>, Option<InternedId>)> {
         (self.dummy != RawCellOccupation::default()).then_some((
@@ -684,6 +684,19 @@ impl HiddenOccupationGrid {
 
     pub(crate) fn count(&self, rx: u16, ry: u16) -> u32 {
         self.cells.get(&(rx, ry)).copied().unwrap_or(0)
+    }
+
+    /// A positive hidden count hides objects unless a ground building stands
+    /// on the cell and accounts for its only contribution. Only a count of
+    /// one needs the ground occupancy lookup.
+    pub(crate) fn cell_hides_objects(&self, occupancy: &OccupancyGrid, rx: u16, ry: u16) -> bool {
+        match self.count(rx, ry) {
+            0 => false,
+            1 => occupancy
+                .first_building_on_layer(rx, ry, MovementLayer::Ground)
+                .is_none(),
+            _ => true,
+        }
     }
 
     /// Apply the post-object-list enter contribution for one building.

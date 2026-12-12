@@ -314,25 +314,25 @@ fn retail_mobile_promotion_uses_offline_held_start_and_online_backup() {
                 );
                 continue;
             }
-            let held = &runtime.simulation.production.factories().factories[&holder];
-            assert_eq!(held.progress, 0, "{label}");
-            assert_eq!(held.step_timer.duration(), 0, "{label}");
-            assert!(held.auto_resume_blocked, "Resume1's native latch: {label}");
+            let held = runtime.simulation.production.factories().factory(holder).unwrap();
+            assert_eq!(held.progress(), 0, "{label}");
+            assert_eq!(held.step_timer().duration(), 0, "{label}");
+            assert!(held.auto_resume_blocked_for_test(), "Resume1's native latch: {label}");
             if category == ProductionCategory::Vehicle {
                 assert_eq!(
-                    held.progress as u64,
+                    held.progress() as u64,
                     expected_promoted["stage"].as_u64().unwrap()
                 );
                 assert_eq!(
-                    held.balance as i64,
+                    held.balance() as i64,
                     expected_promoted["balance"].as_i64().unwrap()
                 );
                 assert_eq!(
-                    held.step_timer.duration() as i64,
+                    held.step_timer().duration() as i64,
                     expected_promoted["timer_duration"].as_i64().unwrap()
                 );
                 assert_eq!(
-                    held.auto_resume_blocked,
+                    held.auto_resume_blocked_for_test(),
                     expected_promoted["latch"].as_bool().unwrap()
                 );
                 assert_eq!(
@@ -340,14 +340,14 @@ fn retail_mobile_promotion_uses_offline_held_start_and_online_backup() {
                     expected_promoted["credits"].as_i64().unwrap()
                 );
             }
-            let balance = held.balance;
+            let balance = held.balance();
             let wallet = runtime.simulation.houses[&owner].economy().clone();
             for _ in 0..8 {
                 frame(&mut runtime, owner, &[]);
             }
-            let held = &runtime.simulation.production.factories().factories[&holder];
+            let held = runtime.simulation.production.factories().factory(holder).unwrap();
             assert_eq!(
-                (held.progress, held.balance),
+                (held.progress(), held.balance()),
                 (0, balance),
                 "{label}: frozen progress/debt"
             );

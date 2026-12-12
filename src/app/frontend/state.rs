@@ -6,8 +6,8 @@
 //! audio objects live in `RendererState` / `AppAudioRuntime`.
 
 pub(crate) use super::frontend_owners::{
-    CampaignShellOwner, MainMenuOwner, ModFilesBox, ScorePagesOwner, ShellMessageBox,
-    ShellMessageBoxPurpose, SkirmishAuxOwner,
+    CampaignShellOwner, MainMenuOwner, ScorePagesOwner, ShellMessageBox, ShellMessageBoxPurpose,
+    SkirmishAuxOwner,
 };
 pub(crate) use super::shell_chrome::ShellChromeOwner;
 

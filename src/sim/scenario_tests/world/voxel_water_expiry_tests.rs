@@ -31,28 +31,28 @@ fn shoreline_runtime(loaded: &crate::headless_scenario::HeadlessScenario) -> Sim
     // Reuse the existing human/AI House fixture on an explicitly empty scene,
     // then replace its grid with the unchanged physical map and map authority.
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 17, terrain.width());
-    sim.session.set_map_width_for_test(terrain.width());
-    sim.session.set_map_height_for_test(terrain.height());
-    sim.session.set_map_name_for_test("Tsunami.mmx".to_owned());
+    sim.test_parts_mut().session.set_map_width_for_test(terrain.width());
+    sim.test_parts_mut().session.set_map_height_for_test(terrain.height());
+    sim.test_parts_mut().session.set_map_name_for_test("Tsunami.mmx".to_owned());
     sim.set_playfield_bounds_for_test(original.playfield_bounds());
     sim.set_playfield_size_height_for_test(original.playfield_size_height());
     sim.install_resolved_terrain_for_new_map(terrain.clone(),
     );
-    intern_rule_type_ids(&mut sim.interner, rules);
+    intern_rule_type_ids(&mut sim.test_parts_mut().interner, rules);
     sim.resolve_type_handles(rules);
     sim.resolve_rule_animation_lists(rules);
-    assert!(rebuild_dynamic_navigation(
-        sim.playfield_bounds(),
-        &sim.substrate.entities,
-        &sim.interner,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &mut sim.map.structure_navigation_cells,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.bridge_state.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+    assert!({ let __h_0_playfield_bounds = sim.playfield_bounds(); let __tp = sim.test_parts_mut(); rebuild_dynamic_navigation(
+        __h_0_playfield_bounds,
+        &*__tp.substrate.entities,
+        &*__tp.interner,
+        __tp.map.zone_grid,
+        __tp.map.path_grid,
+        __tp.map.structure_navigation_cells,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.map.bridge_state.as_ref(),
+        __tp.map.overlay_grid.as_ref(),
         rules
-    ));
+    ) });
     SimRuntime {
         simulation: sim,
         resources: std::sync::Arc::new(SimResources {
@@ -153,18 +153,18 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
         )
         .expect("ordinary HARV Unlimbo on the physical shore");
     let owner = sim.entities().get(miner).unwrap().owner();
-    assert!(sim.houses.get(&owner).unwrap().is_human());
+    assert!(sim.test_parts_mut().houses.get(&owner).unwrap().is_human());
     // Fixed pre-death component cursor, admitted by a finite fixture search.
     // The real receiver and constructors consume every subsequent draw; no
     // duration, velocity, location or bounce outcome is overwritten.
-    sim.scenario_rng = SimRng::new(2);
-    receive_own_health_c4(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &mut sim.interner,
+    *sim.test_parts_mut().scenario_rng = SimRng::new(2);
+    { let __tp = sim.test_parts_mut(); receive_own_health_c4(
+        &*__tp.substrate.entities,
+        __tp.substrate.call_follow_ups,
+        __tp.interner,
         miner,
         rules,
-    );
+    ) };
     sim.apply_call_follow_ups_for_test(rules);
     let pieces = sim.voxel_anims().ids();
     assert_eq!(
@@ -185,7 +185,7 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
         let sim = &runtime.simulation;
         assert!(
             sim.anims().all(|(_, anim)| !matches!(
-                sim.interner.resolve(anim.type_id()),
+                sim.test_parts().interner.resolve(anim.type_id()),
                 "WAKE1" | "H2O_EXP3"
             )),
             "the expiry pair must not be emitted on contact, frame{frame}"
@@ -223,8 +223,8 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
     );
     let (wake_id, wake) = created[0];
     let (splash_id, splash) = created[1];
-    assert_eq!(sim.interner.resolve(wake.type_id()), "WAKE1");
-    assert_eq!(sim.interner.resolve(splash.type_id()), "H2O_EXP3");
+    assert_eq!(sim.test_parts().interner.resolve(wake.type_id()), "WAKE1");
+    assert_eq!(sim.test_parts().interner.resolve(splash.type_id()), "H2O_EXP3");
     assert_eq!(
         wake.world_coord(),
         AnimWorldCoord {
@@ -341,24 +341,24 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
         resources.rules.overlay_registry(),
     )
     .expect("ordinary House survivor");
-    sim.scenario_rng = SimRng::new(2);
+    *sim.test_parts_mut().scenario_rng = SimRng::new(2);
     let origin = glam::IVec3::new(
         i32::from(source.0) * 256 + 128,
         i32::from(source.1) * 256 + 128,
         launch_z,
     );
-    emit_debris_voxel(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
+    { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); emit_debris_voxel(
+        __tp.substrate,
+        &*__tp.interner,
+        __tp.terrain_objects,
+        __tp.scenario_rng,
+        __tp.native_unique_ids,
+        __tp.lifecycle_test_events,
+        __tp.projectiles,
+        __tp.waves,
+        &*__tp_map.resolved_terrain,
+        __tp_map.smudge_grid.as_ref(),
+        __tp.alpha_shapes,
         kind_id,
         kind,
         None,
@@ -366,7 +366,7 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
         true,
         &mut Vec::new(),
         rules,
-    )
+    ) }
     .unwrap();
     let piece_id = sim.voxel_anims().ids()[0];
     let piece = sim.voxel_anims().get(piece_id).unwrap();
@@ -428,7 +428,7 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
     let created: Vec<_> = sim
         .anims()
         .filter(|(id, anim)| {
-            !prior.contains(id) && sim.interner.resolve(anim.type_id()) == "TWLT036"
+            !prior.contains(id) && sim.test_parts().interner.resolve(anim.type_id()) == "TWLT036"
         })
         .collect();
     assert_eq!(
@@ -456,5 +456,5 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
     assert!(sim.voxel_anims().get(piece_id).is_none());
     assert!(!sim.live_object_order_snapshot().contains(&piece_id));
     assert_eq!(sim.display_layers().layer_of(piece_id), None);
-    assert!(!sim.substrate.pending_delete.contains_object(&piece_id));
+    assert!(!sim.test_parts().substrate.pending_delete.contains_object(&piece_id));
 }

@@ -9,7 +9,7 @@
 //! - Part of sim/ — depends on rules/ only.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-pub mod piggyback;
+pub use vera20k_sim_world::sim::movement::locomotion::piggyback;
 pub mod power;
 
 pub use piggyback::{BeginOutcome, LocomotorRuntimePayload, StashedLocomotor};

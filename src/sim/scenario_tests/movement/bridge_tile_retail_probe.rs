@@ -19,8 +19,8 @@ fn retail_middle_bridge_resident_recalc_admits_both_families() {
     let scenario = crate::headless_scenario::load(&retail, &map_path, super::SEED)
         .expect("load actual retail mission");
     let sim = scenario.sim();
-    let initial = sim.map.resolved_terrain.as_ref().expect("resolved terrain");
-    let overlays = sim.map.overlay_grid.as_ref().expect("live overlays");
+    let initial = sim.test_parts().map.resolved_terrain.as_ref().expect("resolved terrain");
+    let overlays = sim.test_parts().map.overlay_grid.as_ref().expect("live overlays");
     let registry = scenario.runtime.resources.rules.overlay_registry();
     let keys = initial
         .high_bridge_rim_tiles()
@@ -115,12 +115,12 @@ fn retail_high_bridge_middle_tile_inputs() {
     let scenario = crate::headless_scenario::load(&retail, &map_name, super::SEED)
         .unwrap_or_else(|error| panic!("load {map_name}: {error}"));
     let sim = scenario.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().expect("resolved terrain");
-    let bridges = sim.map.bridge_state.as_ref().expect("bridge state");
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().expect("resolved terrain");
+    let bridges = sim.test_parts().map.bridge_state.as_ref().expect("bridge state");
     let keys = terrain
         .high_bridge_rim_tiles()
         .expect("retail theater keys");
-    let overlays = sim.map.overlay_grid.as_ref().expect("live overlays");
+    let overlays = sim.test_parts().map.overlay_grid.as_ref().expect("live overlays");
     let cells: Vec<_> = terrain
         .iter()
         .map(|cell| {

@@ -65,6 +65,13 @@ pub(crate) trait MoveHost {
     fn nav_cell_free(&mut self) -> bool;
     /// The Rate epilogue on the mission current now.
     fn epilogue(&mut self) -> i32;
+    /// Phobos `AircraftClass_Mission_Move_SmoothMoving` (`0x4168C7`,
+    /// `0x416A0A`): when close enough, queue the next planning node or enter
+    /// idle. Answers true when it handled the visit and the stock state
+    /// transition must not run.
+    fn smooth_move(&mut self) -> bool {
+        false
+    }
 }
 
 /// One Mission_Move visit from `state`: its writes, Mission+0xBC and the
@@ -89,6 +96,9 @@ pub(crate) fn move_visit(state: u8, host: &mut impl MoveHost) -> (u8, i32) {
             return (2, 1);
         }
         2 | 4 => {
+            if host.smooth_move() {
+                return (state, 1);
+            }
             let state = if !host.is_moving() || host.nav_com() && host.nav_cell_is_own() {
                 3
             } else if host.nav_com() && !host.nav_cell_free() {

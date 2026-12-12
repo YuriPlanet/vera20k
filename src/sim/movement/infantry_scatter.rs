@@ -1169,7 +1169,10 @@ impl Simulation {
                 )?;
                 self.apply_call_follow_ups(rules, frame_effects);
                 let actor = self.substrate.entities.get_mut(id).unwrap();
-                super::DestinationTiming::from_rules(frame, rules).accept(actor);
+                super::movement_commands::accept_destination_timing(
+                    super::DestinationTiming::from_rules(frame, rules),
+                    actor,
+                );
                 Ok(accepted)
             }
             LocomotorKind::Jumpjet => Ok(jumpjet_foot_destination(
@@ -1211,8 +1214,10 @@ impl Simulation {
                         .map_err(|error| error.cause)?;
                 }
                 if let Some(actor) = self.substrate.entities.get_mut(id) {
-                    super::DestinationTiming::from_rules(self.session.binary_frame(), rules)
-                        .accept(actor);
+                    super::movement_commands::accept_destination_timing(
+                        super::DestinationTiming::from_rules(self.session.binary_frame(), rules),
+                        actor,
+                    );
                 }
                 Ok(true)
             }

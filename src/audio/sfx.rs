@@ -91,7 +91,7 @@ use crate::audio::vox::{VoxNode, VoxQueue, VoxRequest};
 use crate::rules::sound_ini::{
     EvaPriority, EvaRegistry, EvaType, SoundEntry, SoundRegistry, VOLUME_SCALE, control, sound_type,
 };
-use crate::sim::snapshot::scenario_resources::SavedStaticSound;
+use crate::sim::snapshot::static_sound::SavedStaticSound;
 use crate::util::native_x87::X87Chop53;
 
 mod clip_cache;

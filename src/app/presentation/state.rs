@@ -34,6 +34,9 @@ pub struct MatchPresentationInit {
     /// Phobos `[Phobos] ShowWeedsCounter`: the client half of the sidebar
     /// weed total.
     pub show_weeds_counter: bool,
+    /// Phobos `[Phobos] TypeSelectUseIFVMode`: the client half of per-mode
+    /// IFV type selection.
+    pub type_select_use_ifv_mode: bool,
     pub superweapon_sidebar_required_significance: i32,
     pub software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     pub ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
@@ -127,6 +130,7 @@ impl MatchPresentationState {
                 init.show_flash_on_selecting,
                 init.show_power_plant_enhancer_range,
                 init.show_weeds_counter,
+                init.type_select_use_ifv_mode,
             ),
             huds: MatchHudTrees::new(),
             tooltips: init.tooltips,
@@ -372,6 +376,17 @@ impl MatchPresentationState {
         host: &mut crate::app::match_runtime::sim_host::SimHost,
     ) {
         self.effects.frame_cache_mut().ensure_frame(host);
+    }
+
+    /// Keep the optional placement outline out of ordinary frame captures.
+    pub fn capture_build_area(
+        &mut self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+        input: &crate::app::input::state::MatchInputState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) {
+        let on = settings.effective_build_perimeter() && input.building_placement_issuer().is_some();
+        self.effects.frame_cache_mut().capture_build_area(host, on);
     }
 
     /// Enable or disable capturing the local player's planning graph on the

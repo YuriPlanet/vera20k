@@ -645,7 +645,7 @@ impl Simulation {
             if terrain.native_cell_flags(identity) & flag == 0 {
                 continue;
             }
-            let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(
+            let bounds = crate::sim::cell_rect::native_start_bounds_from_session(
                 self.session(),
                 terrain,
             );

@@ -249,9 +249,11 @@ impl Simulation {
 
     /// Unit7364A1..7365BB and Aircraft414DB6..414ED0, after Foot AI and before the class
     /// suffix. Returns true only when the terminal arm UnInit'd the hull.
-    /// Every reached visit lowers raw Z by five; GetHeight subtracts the live
-    /// floor (and OnBridge height). Strictly below -400 records another kill
-    /// with no attacker, then UnInit, before the frame-mod-four wake gate.
+    /// Every reached visit lowers raw Z by the type's `SinkSpeed=` (default 5;
+    /// Phobos `0x7364DC` replaces the native five-lepton step, and Aircraft
+    /// keeps five); GetHeight subtracts the live floor (and OnBridge height).
+    /// Strictly below -400 records another kill with no attacker, then UnInit,
+    /// before the frame-mod-four wake gate.
     pub fn tick_ship_sinking(
         &mut self,
         id: u64,
@@ -287,7 +289,14 @@ impl Simulation {
         // animation.
         let wake_type = entity.type_ref();
         let wake_is_unit = entity.category() == EntityCategory::Unit;
-        coord.z = coord.z.wrapping_sub(5);
+        let sink_speed = if entity.category() == EntityCategory::Unit && rules.phobos() {
+            self.object_type(entity.type_ref(), rules)
+                .and_then(|object| object.sink_speed())
+                .unwrap_or(rules.general.sink_speed)
+        } else {
+            5
+        };
+        coord.z = coord.z.wrapping_sub(sink_speed);
         // Unit7364E3/Aircraft414DF8 call vt+1B4, Foot SetLocation4DB810. The fatal
         // receiver's Mark(UP) makes its unmarked arm4DB868 applicable; a
         // Chrono Warp's sink leaves the hull marked, so it takes the marked

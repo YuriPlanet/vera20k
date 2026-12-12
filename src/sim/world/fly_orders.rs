@@ -267,8 +267,10 @@ impl Simulation {
         );
         // Accepted Foot setter resets both timers even when Fly MoveTo refuses
         // (e.g. powered off). Retry count is preserved.
-        DestinationTiming::from_rules(self.session.binary_frame(), rules)
-            .accept(self.substrate.entities.get_mut(id).unwrap());
+        crate::sim::movement::movement_commands::accept_destination_timing(
+            DestinationTiming::from_rules(self.session.binary_frame(), rules),
+            self.substrate.entities.get_mut(id).unwrap(),
+        );
     }
 
     /// `0x0041AAE0..0x0041ACBE`: the class setter's dock handshake for
@@ -788,7 +790,7 @@ impl Simulation {
             );
         }
         if let Some(timing) = timing {
-            timing.accept(entity);
+            crate::sim::movement::movement_commands::accept_destination_timing(timing, entity);
         }
         true
     }

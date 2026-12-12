@@ -29,7 +29,7 @@ const ARCHIVE_LESS_UNDEPLOY_STAGE: i32 = 0x17;
 /// types; the silo (NAMISL) authors none of the four keys, so its modes run
 /// the constructor control exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuildingBodyMode {
+pub enum BuildingBodyMode {
     Construction,
     Idle,
     Active,
@@ -90,7 +90,7 @@ impl Default for BuildingBody {
 }
 
 impl BuildingBody {
-    pub(crate) fn bind_control(&mut self, control: [i32; 3]) {
+    pub fn bind_control(&mut self, control: [i32; 3]) {
         self.construction_control = control;
         // Ares: without a bound SellTime the sale runs at the control's own
         // rate (`1000F450` with `SellTime` unset); `bind_sell_rate` follows.
@@ -100,26 +100,26 @@ impl BuildingBody {
         }
     }
     /// Called only in a game read the Ares way (`RuleSet::ares_form`).
-    pub(crate) fn bind_sell_rate(&mut self, rate: i32) {
+    pub fn bind_sell_rate(&mut self, rate: i32) {
         self.sell_rate = Some(rate);
     }
-    pub(crate) const fn construction_control(&self) -> [i32; 3] {
+    pub const fn construction_control(&self) -> [i32; 3] {
         self.construction_control
     }
-    pub(crate) const fn state(&self) -> i32 {
+    pub const fn state(&self) -> i32 {
         self.state
     }
 
     /// Pin the construction state for tests (state 0 = constructing).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_state_for_test(&mut self, state: i32) {
+    pub fn set_state_for_test(&mut self, state: i32) {
         self.state = state;
     }
-    pub(crate) const fn queued(&self) -> i32 {
+    pub const fn queued(&self) -> i32 {
         self.queued
     }
     /// Whether a mode is queued, which [`Self::apply_queued`] applies or clears.
-    pub(crate) const fn is_queued(&self) -> bool {
+    pub const fn is_queued(&self) -> bool {
         self.queued != -1
     }
     fn control(&self) -> [i32; 3] {
@@ -134,7 +134,7 @@ impl BuildingBody {
     /// mode or Construction immediately. Map initialization uses its explicit
     /// scenario-init path below. `selling` is the building's current mission
     /// (`+0xAC`) being Selling, which only the Ares rate reads.
-    pub(crate) fn begin(
+    pub fn begin(
         &mut self,
         mode: BuildingBodyMode,
         stage: &mut StageClass,
@@ -146,13 +146,13 @@ impl BuildingBody {
             self.apply(stage, now, false, &GameOptions::default(), selling);
         }
     }
-    pub(crate) fn initialize_idle(&mut self, stage: &mut StageClass, now: i32) {
+    pub fn initialize_idle(&mut self, stage: &mut StageClass, now: i32) {
         self.queued = 1;
         self.apply(stage, now, false, &GameOptions::default(), false);
     }
     ///43FFB4..440042: an identical queued mode only clears the request.
     /// Different stock modes restart through SpeedNormalize, even mode0.
-    pub(crate) fn apply_queued(
+    pub fn apply_queued(
         &mut self,
         stage: &mut StageClass,
         now: i32,
@@ -194,7 +194,7 @@ impl BuildingBody {
     ///4509DE StageClass step,451145..451218 ready admission and451296 wrap.
     /// `ready_allowed` is !HasTurret OR effective Construction/Selling. Ready
     /// stays set until its mission or successful Commence clears it.
-    pub(crate) fn update(
+    pub fn update(
         &self,
         stage: &mut StageClass,
         now: i32,
@@ -220,7 +220,7 @@ impl BuildingBody {
     }
     /// [`Self::update`]'s answer when `stage` does not step: ready while the
     /// body is unset or its clock stands still.
-    pub(crate) fn ready_unstepped(&self, stage: &StageClass) -> bool {
+    pub fn ready_unstepped(&self, stage: &StageClass) -> bool {
         self.state == -1 || stage.rate() == 0
     }
 }
@@ -245,7 +245,7 @@ pub fn player_placement_frames_to_complete(
 
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy)]
-enum ConstructionEntry {
+pub enum ConstructionEntry {
     Queued,
     Commenced,
     DeployReady,
@@ -266,49 +266,26 @@ pub struct BuildingUp {
 
 #[cfg(any(test, feature = "test-support"))]
 impl BuildingUp {
-    pub(crate) const fn placed_by_player(control: [i32; 3], _now: i32) -> Self {
+    pub const fn placed_by_player(control: [i32; 3], _now: i32) -> Self {
         Self {
             control,
             entry: ConstructionEntry::Queued,
         }
     }
-    pub(crate) const fn placed_by_computer(control: [i32; 3], _now: i32) -> Self {
+    pub const fn placed_by_computer(control: [i32; 3], _now: i32) -> Self {
         Self {
             control,
             entry: ConstructionEntry::Commenced,
         }
     }
-    pub(crate) const fn deployed(control: [i32; 3], _now: i32) -> Self {
+    pub const fn deployed(control: [i32; 3], _now: i32) -> Self {
         Self {
             control,
             entry: ConstructionEntry::DeployReady,
         }
     }
-    pub(crate) fn install(
-        self,
-        entity: &mut crate::sim::game_entity::GameEntity,
-        stage: &mut StageClass,
-        now: i32,
-    ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        entity.bind_building_construction_control(self.control);
-        entity.begin_building_body(stage, BuildingBodyMode::Construction, now);
-        crate::sim::mission::authority::queue_entity_mission_deferred(
-            entity,
-            MissionId::from_known(MissionType::Construction),
-        );
-        match self.entry {
-            ConstructionEntry::Queued => {}
-            ConstructionEntry::Commenced => {
-                crate::sim::mission::authority::commence_entity_mission(entity, now as u32);
-            }
-            ConstructionEntry::DeployReady => entity.mission_leaf.set_building_ready_latch(1),
-            ConstructionEntry::WatchingReady => {
-                crate::sim::mission::authority::commence_entity_mission(entity, now as u32);
-                entity.mission.set_handler_state(1);
-                entity.mission_leaf.set_building_ready_latch(1);
-            }
-        }
+    pub const fn into_parts(self) -> ([i32; 3], ConstructionEntry) {
+        (self.control, self.entry)
     }
     pub fn completing_in_ticks(ticks: i32, current_frame: i32) -> Self {
         assert!(ticks >= 1);
@@ -325,7 +302,7 @@ impl BuildingUp {
 
 /// Sale route bookkeeping; body, ready and mission state stay with their owners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingDown {
+pub struct BuildingDown {
     undeploy_order: bool,
     // The admitted order may repack its AI-owned yard across later mission visits.
     delegated_owner: Option<crate::sim::intern::InternedId>,
@@ -341,33 +318,33 @@ impl std::hash::Hash for BuildingDown {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PackUpFrame {
+pub enum PackUpFrame {
     StageZero,
     StageOne,
     Waiting,
     Complete,
 }
 impl BuildingDown {
-    pub(crate) const fn commenced(_now: i32, undeploy_order: bool) -> Self {
+    pub const fn commenced(_now: i32, undeploy_order: bool) -> Self {
         Self {
             undeploy_order,
             delegated_owner: None,
         }
     }
-    pub(crate) const fn with_delegated_owner(
+    pub const fn with_delegated_owner(
         mut self,
         owner: crate::sim::intern::InternedId,
     ) -> Self {
         self.delegated_owner = Some(owner);
         self
     }
-    pub(crate) const fn delegated_owner(self) -> Option<crate::sim::intern::InternedId> {
+    pub const fn delegated_owner(self) -> Option<crate::sim::intern::InternedId> {
         self.delegated_owner
     }
-    pub(crate) const fn undeploy_order(self) -> bool {
+    pub const fn undeploy_order(self) -> bool {
         self.undeploy_order
     }
-    pub(crate) fn visit(self, status: &mut u32, ready: bool, has_upgrades: bool) -> PackUpFrame {
+    pub fn visit(self, status: &mut u32, ready: bool, has_upgrades: bool) -> PackUpFrame {
         match *status {
             // MissionSelling44AB4A returns before the ordinary44ABAC status
             // write. QueueGuard is refused while Selling, so later visits
@@ -381,302 +358,5 @@ impl BuildingDown {
             _ if ready => PackUpFrame::Complete,
             _ => PackUpFrame::Waiting,
         }
-    }
-}
-
-/// Test support: the native construction `route` rows
-/// (`tools/spatial_oracle/building_construction.json`) and one visited frame's
-/// comparison, shared by the route test and the production placement tests.
-#[cfg(test)] // shared by test groups
-pub(crate) mod native_route {
-    use serde_json::Value;
-
-    /// Compare the building after one frame's visit with that frame's row.
-    /// Answers whether it has opened.
-    pub(crate) fn assert_frame(
-        entity: &crate::sim::game_entity::GameEntity,
-        stage_value: i32,
-        frame: &Value,
-        context: &str,
-    ) -> bool {
-        assert_eq!(
-            i64::from(entity.mission.current().raw()),
-            frame["mission"].as_i64().unwrap(),
-            "{context}: mission"
-        );
-        assert_eq!(
-            i64::from(entity.mission.queued().raw()),
-            frame["queue"].as_i64().unwrap(),
-            "{context}: queue"
-        );
-        assert_eq!(
-            u64::from(entity.mission.handler_state()),
-            frame["status"].as_u64().unwrap(),
-            "{context}: status"
-        );
-        assert_eq!(
-            entity.building_body_state().map(i64::from),
-            frame["bstate"].as_i64(),
-            "{context}: BState"
-        );
-        assert_eq!(
-            entity.queued_building_body_state().map(i64::from),
-            frame["queued_bstate"].as_i64(),
-            "{context}: queued BState"
-        );
-        assert_eq!(
-            entity.building_art.actually_placed(),
-            frame["grand_opening"].as_bool().unwrap(),
-            "{context}: opening is visible to the next object"
-        );
-        assert_eq!(
-            u64::from(entity.building_ready_latch()),
-            frame["done"].as_u64().unwrap(),
-            "{context}: sole ready byte"
-        );
-        assert_eq!(
-            i64::from(stage_value),
-            frame["stage"].as_i64().unwrap(),
-            "{context}: stage"
-        );
-        entity.building_art.actually_placed()
-    }
-}
-
-#[cfg(all(test, tests_sim_a_b))]
-mod tests {
-    use super::*;
-    use crate::map::entities::EntityCategory;
-    use crate::sim::combat::Health;
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::intern::test_intern;
-    use serde_json::Value;
-
-    fn corpus() -> &'static Value {
-        crate::test_fixture::json("tools/spatial_oracle/building_construction.json")
-    }
-
-    fn options(speed: i64) -> GameOptions {
-        GameOptions {
-            game_speed: speed as i32,
-            ..GameOptions::default()
-        }
-    }
-
-    fn control(input: &Value) -> [i32; 3] {
-        serde_json::from_value(input["control"].clone()).unwrap()
-    }
-
-    /// Only the constructor clock and Building control receiver are exercised
-    /// here. Type controls and subsequent expected fields come from the saved
-    /// original rows, independently of this minimal actor's unrelated fields.
-    fn actor(origin: i32) -> GameEntity {
-        GameEntity::new_at_frame_for_test(
-            1,
-            0,
-            0,
-            0,
-            0,
-            test_intern("OracleOwner"),
-            Health::new(100),
-            test_intern("OracleBuilding"),
-            EntityCategory::Structure,
-            0,
-            0,
-            false,
-            origin as u32,
-        )
-    }
-
-    /// `Begin_Mode(0)` then `UpdateAnimation` frame by frame: the stage, its
-    /// timer and rate, and `+0x6DD`, under Construction and Selling (with the
-    /// archive-less UndeploysInto sale's stage-0x17 completion) and past the
-    /// last frame (the wrap through SpeedNormalize).
-    #[test]
-    fn stepping_matches_the_original_update_animation() {
-        let corpus = corpus();
-        let mut compared = 0;
-        for row in corpus["stepping"].as_array().unwrap() {
-            let input = &row["input"];
-            let name = input["name"].as_str().unwrap();
-            let options = options(row["game_speed"].as_i64().unwrap());
-            let frames = row["frames"].as_array().unwrap();
-            let origin = frames[0]["timer"][0].as_i64().unwrap() as i32;
-            let mission = input["mission"].as_str().unwrap_or("construction");
-            let archive_less_sale =
-                mission == "selling" && input["undeploys"] == true && input["archive"] != true;
-            let mut body = BuildingBody::default();
-            body.bind_control(control(input));
-            let mut stage = StageClass::constructed(origin);
-            body.begin(BuildingBodyMode::Construction, &mut stage, origin, false);
-            let mut done = false;
-            for frame in frames.iter().skip(1) {
-                let now = origin + frame["frame"].as_i64().unwrap() as i32;
-                // Only Construction and Selling gate the completion; the Guard
-                // row's fixture building answers vt+0x3FC false, which opens
-                // the same gate.
-                if body.update(&mut stage, now, archive_less_sale, true, &options) {
-                    done = true;
-                }
-                let context = format!("{name} frame {}", frame["frame"]);
-                assert_eq!(
-                    i64::from(stage.value()),
-                    frame["stage"].as_i64().unwrap(),
-                    "{context}: stage"
-                );
-                assert_eq!(
-                    i64::from(stage.rate()),
-                    frame["rate"].as_i64().unwrap(),
-                    "{context}: rate"
-                );
-                assert_eq!(
-                    [
-                        i64::from(stage.timer().start_frame()),
-                        i64::from(stage.timer().duration())
-                    ],
-                    [
-                        frame["timer"][0].as_i64().unwrap(),
-                        frame["timer"][1].as_i64().unwrap()
-                    ],
-                    "{context}: timer"
-                );
-                assert_eq!(
-                    u64::from(done),
-                    frame["done"].as_u64().unwrap(),
-                    "{context}: +0x6DD"
-                );
-            }
-            compared += 1;
-        }
-        assert_eq!(compared, 12);
-    }
-
-    fn int(frame: &Value, key: &str) -> i64 {
-        frame[key].as_i64().unwrap()
-    }
-
-    /// A row's call of the broadcast (`0x0065ACE0`) with `message`: stage 0
-    /// broadcasts RUN_AWAY (0x17), each stage-1 visit OVER_OUT (3).
-    fn broadcast(call: &Value, message: i64) -> bool {
-        call[0] == "radio" && call[1] == message
-    }
-
-    /// Replays one route row's Sell visits from the order at frame 0;
-    /// `tethered` is the building's `+0x418` at each frame's stage-1 visit.
-    fn replay_sell_visits(row: &Value, archive_less_sale: bool, tethered: impl Fn(i32) -> bool) {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let mut actor = actor(0);
-        let mut stage = crate::sim::stage::StageClass::constructed(0);
-        // The recorded sale begins on the live idle control, without a
-        // Begin_Mode(0) restart until the actual stage-one tail.
-        actor.bind_building_construction_control(control(input));
-        actor.begin_building_body(&mut stage, BuildingBodyMode::Idle, 0);
-        actor.install_building_down(BuildingDown::commenced(0, false));
-        let mut status = 0;
-        let mut completed = false;
-        for frame in row["frames"].as_array().unwrap() {
-            let now = int(frame, "frame") as i32;
-            let context = format!("{name} frame {now}");
-            // SELL was the command tail at0; no further object visit that
-            //frame. The scheduler, not a second countdown, owns this fact.
-            let step = if now == 0 {
-                None
-            } else {
-                actor.advance_building_body(&mut stage, now, archive_less_sale, false, &options(0));
-                Some(actor.advance_building_down(&mut status))
-            };
-            let calls = frame["calls"].as_array().unwrap();
-            assert_eq!(
-                step == Some(PackUpFrame::StageZero),
-                calls.iter().any(|call| broadcast(call, 0x17)),
-                "{context}: stage 0"
-            );
-            assert_eq!(
-                step == Some(PackUpFrame::StageOne),
-                calls.iter().any(|call| broadcast(call, 3)),
-                "{context}: stage 1"
-            );
-            if step == Some(PackUpFrame::StageOne) && !tethered(now) {
-                actor.begin_building_pack_up_stage_two(&mut stage, &mut status, now);
-            }
-            assert_eq!(
-                step == Some(PackUpFrame::Complete),
-                frame["converts"] == true,
-                "{context}: completes"
-            );
-            if step == Some(PackUpFrame::Complete) {
-                completed = true;
-                break;
-            }
-            assert_eq!(
-                i64::from(status),
-                int(frame, "status"),
-                "{context}: Sell stage"
-            );
-            let construction = status >= 2;
-            assert_eq!(
-                i64::from(!construction),
-                int(frame, "bstate"),
-                "{context}: BState"
-            );
-            assert_eq!(
-                i64::from(stage.value()),
-                int(frame, "stage"),
-                "{context}: stage"
-            );
-            assert_eq!(
-                u64::from(actor.building_ready_latch()),
-                frame["done"].as_u64().unwrap(),
-                "{context}: +0x6DD"
-            );
-        }
-        assert!(completed, "{name}: the row completes");
-    }
-
-    /// An UndeploysInto sale of an idle building, with and without an
-    /// ArchiveTarget, frame by frame through Update's pieces and
-    /// `BuildingClass::Mission_Selling`: its stage, BState, the stage, `+0x6DD`
-    /// and the frame whose stage-2 visit finds `+0x6DD` (the conversion).
-    #[test]
-    fn undeploy_sales_match_the_original_sell_visits() {
-        let corpus = corpus();
-        let mut compared = 0;
-        for row in corpus["route"].as_array().unwrap() {
-            let input = &row["input"];
-            if input["route"] != "sale" {
-                continue;
-            }
-            replay_sell_visits(row, input["archive"] != true, |_| false);
-            compared += 1;
-        }
-        assert_eq!(compared, 8);
-    }
-
-    /// A sale of a building that does not undeploy, from the SELL event
-    /// (`Sell_Back(-1)`) at frame 0: stage 0's RUN_AWAY (0x17), stage 1's
-    /// OVER_OUT (3) on every visit while the building stays tethered
-    /// (`+0x418`), then the stage-2 visit that finds `+0x6DD`
-    /// (`tools/spatial_oracle/building_sale.json` `route` rows; the row whose
-    /// type has no Buildup is Sell_Back's refusal, `production_sell`'s).
-    #[test]
-    fn sales_match_the_original_sell_visits() {
-        let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/building_sale.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for row in corpus["route"].as_array().unwrap() {
-            let input = &row["input"];
-            if input["buildup"] == false {
-                continue;
-            }
-            let tether_until = input["tether_until"].as_i64();
-            replay_sell_visits(row, false, |now| {
-                tether_until.is_some_and(|until| i64::from(now) < until)
-            });
-            compared += 1;
-        }
-        assert_eq!(compared, 9);
     }
 }

@@ -32,7 +32,7 @@ JumpjetClimbIgnoreBuilding=        ; boolean, defaults to [General]
 JumpjetRotateOnCrash=true          ; spin during the crash fall
 JumpjetAllowLayerDeviation=        ; boolean, defaults to [JumpjetControls]
 CrashROT=-1                        ; crash turn rate, -1 keeps stock 0x2D00
-NoTurret.TrackTarget=              ; boolean, defaults to [General]
+NoTurret.TrackTarget=              ; boolean, a VehicleType defaults to [General]
 
 [JumpjetControls]                  ; rulesmd.ini, Phobos only
 TurnRate=4                         ; JumpjetTurnRate default

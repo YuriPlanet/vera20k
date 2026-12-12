@@ -485,6 +485,7 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
   }
   const box = document.getElementById('social-list');
   if (!box) return;
+  const prevScrollTop = box.scrollTop;
   ensureSocialListDelegation(box);
 
   const needle = q.trim().toLowerCase();
@@ -553,6 +554,7 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
       `;
       })
       .join('');
+    box.scrollTop = prevScrollTop;
     return;
   }
 
@@ -582,4 +584,5 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
     `
     )
     .join('');
+  box.scrollTop = prevScrollTop;
 }

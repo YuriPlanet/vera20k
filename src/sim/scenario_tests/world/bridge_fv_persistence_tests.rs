@@ -13,12 +13,12 @@ use crate::util::save_codec;
 use serde_json::{Value, json};
 
 fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
-    let mut actor = sim.substrate.entities.get(source).unwrap().clone();
-    let owed = sim.substrate.entities.owed_visits(source);
+    let mut actor = sim.test_parts().substrate.entities.get(source).unwrap().clone();
+    let owed = sim.test_parts().substrate.entities.owed_visits(source);
     if owed != 0 {
         actor.settle_sleep(owed);
     }
-    let mut hot = sim.substrate.entities.hot_of(source).unwrap();
+    let mut hot = sim.test_parts().substrate.entities.hot_of(source).unwrap();
     if expected_load {
         // Unit/Foot Load executes FootClass::Load's audio-reset tail
         // @ 0x004DB60D..0x004DB624, rebuilding Foot+0x544 and clearing the
@@ -27,7 +27,7 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         hot.clear_move_sound_for_test();
     }
     let bullets: Vec<_> = sim
-        .projectiles
+        .test_parts().projectiles
         .iter()
         .map(|(_, bullet)| {
             let mut bullet = bullet.clone();
@@ -36,7 +36,7 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
                 // the remaining saved guidance, launch and fuse state survives.
                 bullet
                     .arm_timer_mut_for_test()
-                    .start(sim.session.binary_frame() as i32, 0);
+                    .start(sim.test_parts().session.binary_frame() as i32, 0);
             }
             json!({"state":bullet,"in_logic":bullet.in_logic_vector()})
         })
@@ -45,28 +45,28 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, 0)).unwrap()),
         "actor_in_logic":actor.seldom.in_logic_vector.is_member(),
         "bullets":bullets,
-        "anims":sim.substrate.anims.iter().map(|(_, anim)|
+        "anims":sim.test_parts().substrate.anims.iter().map(|(_, anim)|
             json!({"state":anim,"in_logic":anim.in_logic_vector(),
                 "building_slot":anim.building_slot(),"damage_fire_slot":anim.damage_fire_slot()})
         ).collect::<Vec<_>>(),
-        "logic":sim.substrate.logic.snapshot(),"display":sim.substrate.display,
-        "pending_delete":sim.substrate.pending_delete.object_ids(),
-        "native_id_cursor":sim.native_unique_ids.as_ref().unwrap().current_raw(),
+        "logic":sim.test_parts().substrate.logic.snapshot(),"display":sim.test_parts().substrate.display,
+        "pending_delete":sim.test_parts().substrate.pending_delete.object_ids(),
+        "native_id_cursor":sim.test_parts().native_unique_ids.as_ref().unwrap().current_raw(),
         "next_stable_id":sim.next_stable_object_id(),
-        "clock":[sim.session.tick(), u64::from(sim.session.binary_frame())],
+        "clock":[sim.test_parts().session.tick(), u64::from(sim.test_parts().session.binary_frame())],
         "bridge_authority":crate::util::sha256::sha256_hex(
-            &save_codec::serialize(&sim.map.bridge_state).unwrap()),
+            &save_codec::serialize(&sim.test_parts().map.bridge_state).unwrap()),
         "cell_memberships":crate::util::sha256::sha256_hex(
-            &save_codec::serialize(&sim.substrate.occupancy).unwrap()),
+            &save_codec::serialize(&sim.test_parts().substrate.occupancy).unwrap()),
     })
 }
 
 fn transient_ids(sim: &Simulation, ambient: &AmbientAnims) -> Vec<u64> {
-    sim.projectiles
+    sim.test_parts().projectiles
         .iter()
         .map(|(id, _)| *id)
         .chain(
-            sim.substrate
+            sim.test_parts().substrate
                 .anims
                 .iter()
                 .filter(|(id, _)| !ambient.contains(id))
@@ -76,7 +76,7 @@ fn transient_ids(sim: &Simulation, ambient: &AmbientAnims) -> Vec<u64> {
 }
 
 fn settled(sim: &Simulation, source: u64, ambient: &AmbientAnims) -> bool {
-    let actor = sim.substrate.entities.get(source).unwrap();
+    let actor = sim.test_parts().substrate.entities.get(source).unwrap();
     actor.attack_target.target().is_none()
         && actor.navigation.nav_com().is_none()
         && actor
@@ -88,7 +88,7 @@ fn settled(sim: &Simulation, source: u64, ambient: &AmbientAnims) -> bool {
         && actor.mission.current() == MissionId::from_known(MissionType::Guard)
         && actor.mission.queued() == MissionId::NONE
         && transient_ids(sim, ambient).is_empty()
-        && sim.substrate.pending_delete.is_empty()
+        && sim.test_parts().substrate.pending_delete.is_empty()
 }
 
 struct Checkpoint {
@@ -109,7 +109,7 @@ fn checkpoint(
     let sim = scene.sim();
     eprintln!(
         "FV restore checkpoint {name} before frame{}",
-        sim.session.binary_frame()
+        sim.test_parts().session.binary_frame()
     );
     Checkpoint {
         name,
@@ -121,7 +121,7 @@ fn checkpoint(
         ),
         transients: transient_ids(sim, ambient),
         collapsed: sim
-            .map
+            .test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -156,7 +156,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
     let map_path = directory.path().join("XMP03T4.MAP");
     let pristine = {
         let (healthy, _) = prepared_paid_scene("healthy", Some(&map_path));
-        healthy.sim().map.resolved_terrain.as_ref().unwrap().clone()
+        healthy.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone()
     };
     let (mut scene, ambient) = prepared_paid_scene("damaged", Some(&map_path));
     assert_eq!(
@@ -178,7 +178,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             )
             .unwrap();
         let sim = scene.sim();
-        let actor = sim.substrate.entities.get(source).unwrap();
+        let actor = sim.test_parts().substrate.entities.get(source).unwrap();
         let name = match checkpoints.len() {
             0 if actor.attack_target.target().is_some()
                 && actor.navigation.nav_com().is_some()
@@ -196,7 +196,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
                 Some("pursuing")
             }
             1 if sim
-                .projectiles
+                .test_parts().projectiles
                 .iter()
                 .filter(|(_, bullet)| bullet.source_id() == source && bullet.guidance().is_some())
                 .count()
@@ -207,7 +207,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             2 if output.tick.bridge_state_changed
                 && actor.attack_target.target().is_none()
                 && sim
-                    .map
+                    .test_parts().map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -254,16 +254,16 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
                 saved.name,
             );
             assert_eq!(
-                restored.scenario_rng.logical_state(),
+                restored.test_parts().scenario_rng.logical_state(),
                 crate::sim::rng::SimRng::new(0).logical_state()
             );
             assert_eq!(
-                restored.main_rng.logical_state(),
-                scene.sim().main_rng.logical_state()
+                restored.test_parts().main_rng.logical_state(),
+                scene.sim().test_parts().main_rng.logical_state()
             );
             assert_eq!(
-                restored.mapgen_rng.logical_state(),
-                scene.sim().mapgen_rng.logical_state()
+                restored.test_parts().mapgen_rng.logical_state(),
+                scene.sim().test_parts().mapgen_rng.logical_state()
             );
         }
         assert_eq!(
@@ -273,8 +273,8 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             saved.name
         );
         assert_eq!(
-            rng_state(&first.scenario_rng, &first.main_rng, &first.mapgen_rng),
-            rng_state(&second.scenario_rng, &second.main_rng, &second.mapgen_rng)
+            rng_state(&first.test_parts().scenario_rng, &first.test_parts().main_rng, &first.test_parts().mapgen_rng),
+            rng_state(&second.test_parts().scenario_rng, &second.test_parts().main_rng, &second.test_parts().mapgen_rng)
         );
         assert!(
             rebuilt_graphs(&first) == rebuilt_graphs(&second),
@@ -303,7 +303,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             );
             assert_eq!(
                 scene.sim().rng_state(),
-                rng_state(&second.scenario_rng, &second.main_rng, &second.mapgen_rng),
+                rng_state(&second.test_parts().scenario_rng, &second.test_parts().main_rng, &second.test_parts().mapgen_rng),
                 "{} restored RNG{frame}",
                 saved.name
             );
@@ -317,10 +317,10 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
         // A pre-collapse load can change later damage admission. Require the
         // saved missiles/effects to retire, without forcing a new collapse.
         for id in saved.transients {
-            assert!(scene.sim().projectiles.get(id).is_none());
-            assert!(scene.sim().substrate.anims.get(id).is_none());
-            assert!(!scene.sim().substrate.logic.snapshot().contains(&id));
-            assert!(!scene.sim().substrate.pending_delete.contains_object(&id));
+            assert!(scene.sim().test_parts().projectiles.get(id).is_none());
+            assert!(scene.sim().test_parts().substrate.anims.get(id).is_none());
+            assert!(!scene.sim().test_parts().substrate.logic.snapshot().contains(&id));
+            assert!(!scene.sim().test_parts().substrate.pending_delete.contains_object(&id));
         }
         if saved.collapsed {
             assert!(

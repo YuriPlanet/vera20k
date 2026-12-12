@@ -323,6 +323,11 @@ impl GameConfig {
     /// Explicit launch-local assets override; writable settings retain their
     /// existing owner and must still remain outside the selected retail root.
     pub fn with_retail_directory(mut self, directory: PathBuf) -> Result<Self> {
+        // The implicit legacy import source follows the installation. Keep
+        // an independently configured profile directory as the first source.
+        if self.paths.legacy_settings_dir == self.paths.ra2_dir {
+            self.paths.legacy_settings_dir = directory.clone();
+        }
         self.paths.ra2_dir = directory;
         self.paths.separate_settings_from_assets()?;
         Ok(self)

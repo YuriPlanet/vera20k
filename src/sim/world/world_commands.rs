@@ -203,7 +203,7 @@ fn trace_wall_sell_zone_repair_step(
 
 /// What [`Simulation::apply_megamission_command`] did with an order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MegaMissionExecution {
+pub(crate) enum MegaMissionExecution {
     /// The actor failed the admission gate: nothing changed.
     ActorRefused,
     /// An object token failed the admission gate: nothing changed, and the
@@ -617,7 +617,7 @@ impl Simulation {
                 actor,
             );
         }
-        match cmd {
+        let result = match cmd {
             Command::OpenOptions => {
                 // Execute_DoList64C8D8..64C911 dispatches OPTIONS only for
                 // the current House. Event4C7929 suppresses playback, then
@@ -2399,7 +2399,37 @@ impl Simulation {
                     frame_effects,
                 ))
             }
+        };
+        if result.is_ok()
+            && let Some(actor) = ordinary_actor
+            && let Some(batch) = self.path_batch.as_mut()
+        {
+            batch.cancel_arrival(actor);
+            if rules.general.astar_corridor
+                && !planned
+                && !house_order
+                && matches!(
+                    cmd,
+                    Command::Move { .. }
+                        | Command::MegaMission {
+                            mission: MissionType::Move,
+                            target: None,
+                            destination: Some(combat::TargetKind::Cell(..)),
+                            ..
+                        }
+                )
+                && let Some(unit) = self.substrate.entities.get(actor)
+            {
+                batch.prepare_move(
+                    unit,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &self.interner,
+                    rules,
+                );
+            }
         }
+        result
     }
 
     /// A superweapon command for `owner`. A refusal is `Prerequisite` when
@@ -2895,7 +2925,7 @@ impl Simulation {
     ///
     /// Before the setters the event flashes one object
     /// ([`Self::flash_order_object`]).
-    fn apply_megamission_command(
+    pub(crate) fn apply_megamission_command(
         &mut self,
         entity_id: u64,
         mission: MissionType,
@@ -3012,6 +3042,51 @@ impl Simulation {
                 actor.set_archive_target(archive);
             }
             return MegaMissionExecution::Executed;
+        }
+        // Phobos' 0x004C7462 hook: a Unit type with KeepTargetOnMove keeps
+        // the TarCom it already has when this ordinary Move carries no target
+        // object and the target is still in reach. It writes the destination
+        // itself and skips the SetTarget(NULL)/open-topped tail below. Every
+        // other Unit MegaMission that reaches this common path clears the
+        // latch before the setters; AreaGuard returned above.
+        let unit = self.substrate.entities.category_of(entity_id) == Some(EntityCategory::Unit);
+        let keep_target = mission == MissionType::Move
+            && target.is_none()
+            && unit
+            && super::keep_target_on_move::keep_target_on_move_keeps_move_target(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                entity_id,
+                rules,
+            );
+        if keep_target {
+            let destination = resolve_event_token(
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                destination,
+            );
+            if let Err(cause) = self.assign_destination_represented(
+                entity_id,
+                destination.map(Into::into),
+                rules,
+                frame_effects,
+            ) {
+                log::warn!("KeepTargetOnMove destination {entity_id}: {cause}");
+            }
+            if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+                actor.keep_target_on_move = true;
+            }
+            return MegaMissionExecution::Executed;
+        }
+        if unit && let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            actor.keep_target_on_move = false;
         }
         // `0x004C745B`, then the target setter.
         let target = resolve_event_token(

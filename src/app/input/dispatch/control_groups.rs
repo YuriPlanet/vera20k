@@ -331,6 +331,7 @@ pub fn handle_control_group_command(
             gadgets,
             sounds,
             crate::app::input::beacon::BeaconModeRequest::Off,
+            None,
         );
     }
     let selection = {

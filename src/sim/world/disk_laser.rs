@@ -391,7 +391,7 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     &self.map.shared_cell_dummy,
                     rules,
-                    target.projectile_target(
+                    crate::sim::combat::target_projectile_target(target,
                         &self.terrain_objects,
                         self.map.resolved_terrain.as_ref(),
                     ),
@@ -421,7 +421,7 @@ impl Simulation {
                         self.map.resolved_terrain.as_ref(),
                         rules,
                         source,
-                        target.projectile_target(
+                        crate::sim::combat::target_projectile_target(target,
                             &self.terrain_objects,
                             self.map.resolved_terrain.as_ref(),
                         ),

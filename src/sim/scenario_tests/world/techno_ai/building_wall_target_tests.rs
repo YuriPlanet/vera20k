@@ -39,10 +39,10 @@ impl WallScene {
         terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
         sim.install_resolved_terrain_for_new_map(terrain);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.test_parts_mut().map.overlay_grid = Some(OverlayGrid::new(32, 32));
         for (name, side) in [("Americans", 0), ("Russians", 1)] {
             let owner = sim.intern(name);
-            sim.houses
+            sim.test_parts_mut().houses
                 .register(HouseState::new(owner, side, Some(owner), human, 10_000, 10));
         }
         let building = sim
@@ -52,11 +52,11 @@ impl WallScene {
             .spawn_object_with_overlay_registry("E2", "Russians", 14, 20, 0, &rules, &registry)
             .expect("enemy on clear ground");
         // Original controls supply a stopped Infantry at the Cell center.
-        let enemy = sim.substrate.entities.get_mut(target).unwrap();
+        let enemy = sim.test_parts_mut().substrate.entities.get_mut(target).unwrap();
         enemy.position.set_sub_x_for_test(SimFixed::from_num(128));
         enemy.position.set_sub_y_for_test(SimFixed::from_num(128));
         enemy.position.set_exact_z_leptons_for_test(Some(0));
-        sim.session.set_binary_frame_for_test(FRAME);
+        sim.test_parts_mut().session.set_binary_frame_for_test(FRAME);
         set_mission(
             &mut sim,
             building,
@@ -86,7 +86,7 @@ impl WallScene {
             .expect("stock wall placement");
         assert_eq!(
             self.sim
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -97,18 +97,18 @@ impl WallScene {
     }
 
     fn old_target(&mut self) {
-        let entity = self.sim.substrate.entities.get_mut(self.building).unwrap();
+        let entity = self.sim.test_parts_mut().substrate.entities.get_mut(self.building).unwrap();
         entity
             .attack_target
             .set_for_test(Some(TargetKind::Entity(self.target)));
         for _ in 0..7 {
-            entity.seldom.weapon_burst.advance();
+            entity.seldom.weapon_burst_mut_for_test().advance();
         }
     }
 
     fn target(&self) -> Option<TargetKind> {
         self.sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(self.building)
             .unwrap()
@@ -141,16 +141,16 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
         };
         let before = scene
             .sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(scene.building)
             .unwrap()
             .mission
             .clone();
         let rng = (
-            scene.sim.main_rng.logical_state(),
-            scene.sim.scenario_rng.logical_state(),
-            scene.sim.mapgen_rng.logical_state(),
+            scene.sim.test_parts().main_rng.logical_state(),
+            scene.sim.test_parts().scenario_rng.logical_state(),
+            scene.sim.test_parts().mapgen_rng.logical_state(),
         );
         scene
             .sim
@@ -167,9 +167,9 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
             (!blocked).then_some(requested),
             "{wall_owner:?} endpoint={endpoint}"
         );
-        let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
+        let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
         assert_eq!(
-            entity.seldom.weapon_burst.index(),
+            entity.seldom.weapon_burst_for_test().index(),
             if blocked { cleared(&scene.rules) } else { 7 }
         );
         assert_eq!(
@@ -178,9 +178,9 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
         );
         assert_eq!(
             (
-                scene.sim.main_rng.logical_state(),
-                scene.sim.scenario_rng.logical_state(),
-                scene.sim.mapgen_rng.logical_state()
+                scene.sim.test_parts().main_rng.logical_state(),
+                scene.sim.test_parts().scenario_rng.logical_state(),
+                scene.sim.test_parts().mapgen_rng.logical_state()
             ),
             rng,
             "the setter draws no RNG"
@@ -210,7 +210,7 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
         .is_ok()
     );
     assert_eq!(scene.target(), None);
-    let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
+    let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
     assert_eq!(
         entity.mission.current(),
         MissionId::from_known(MissionType::Guard)
@@ -222,12 +222,12 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
     assert_eq!(
         scene
             .sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(scene.building)
             .unwrap()
             .seldom
-            .weapon_burst
+            .weapon_burst_for_test()
             .index(),
         cleared(&scene.rules)
     );
@@ -242,7 +242,7 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
     assert_eq!(
         scene
             .sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(scene.building)
             .unwrap()
@@ -266,22 +266,22 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
         }
         // Observe the generic wrapper directly: the later Building damage
         // response must not be allowed to mask an earlier incorrect assignment.
-        assert!(override_mission_on_damage_response(
-            &mut scene.sim.substrate.entities,
-            &mut scene.sim.substrate.call_follow_ups,
-            &scene.sim.substrate.voxel_anims,
-            &scene.sim.interner,
-            &scene.sim.terrain_objects,
-            &scene.sim.session,
-            &scene.sim.house_alliances,
-            &scene.sim.houses,
-            &scene.sim.map,
+        assert!({ let __tp = scene.sim.test_parts_owners_mut(); let __tp_sub = __tp.substrate.test_parts_mut(); override_mission_on_damage_response(
+            __tp_sub.entities,
+            __tp_sub.call_follow_ups,
+            &*__tp_sub.voxel_anims,
+            &*__tp.interner,
+            &*__tp.terrain_objects,
+            &*__tp.session,
+            &*__tp.house_alliances,
+            &*__tp.houses,
+            &*__tp.map,
             scene.building,
             scene.target,
             &scene.rules,
-        ));
+        ) });
         scene.sim.apply_call_follow_ups_for_test(&scene.rules);
-        let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
+        let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
         assert_eq!(
             entity.mission.current(),
             MissionId::from_known(MissionType::Attack)
@@ -299,7 +299,7 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             (!blocked).then_some(TargetKind::Entity(scene.target))
         );
         assert_eq!(
-            entity.seldom.weapon_burst.index(),
+            entity.seldom.weapon_burst_for_test().index(),
             if blocked { cleared(&scene.rules) } else { 7 }
         );
     }
@@ -311,20 +311,20 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
         return;
     };
     scene.old_target();
-    assert!(override_mission_on_damage_response(
-        &mut scene.sim.substrate.entities,
-        &mut scene.sim.substrate.call_follow_ups,
-        &scene.sim.substrate.voxel_anims,
-        &scene.sim.interner,
-        &scene.sim.terrain_objects,
-        &scene.sim.session,
-        &scene.sim.house_alliances,
-        &scene.sim.houses,
-        &scene.sim.map,
+    assert!({ let __tp = scene.sim.test_parts_owners_mut(); let __tp_sub = __tp.substrate.test_parts_mut(); override_mission_on_damage_response(
+        __tp_sub.entities,
+        __tp_sub.call_follow_ups,
+        &*__tp_sub.voxel_anims,
+        &*__tp.interner,
+        &*__tp.terrain_objects,
+        &*__tp.session,
+        &*__tp.house_alliances,
+        &*__tp.houses,
+        &*__tp.map,
         scene.building,
         scene.target,
         &scene.rules,
-    ));
+    ) });
     scene.sim.apply_call_follow_ups_for_test(&scene.rules);
     scene.wall("Russians", (12, 20));
     assert!(
@@ -338,8 +338,8 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
             .unwrap()
     );
     assert_eq!(scene.target(), None);
-    let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
-    assert_eq!(entity.seldom.weapon_burst.index(), cleared(&scene.rules));
+    let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
+    assert_eq!(entity.seldom.weapon_burst_for_test().index(), cleared(&scene.rules));
     assert_eq!(
         entity.mission.current(),
         MissionId::from_known(MissionType::Guard)
@@ -354,7 +354,7 @@ fn damage_retaliation_keeps_wall_geometry_through_the_mission_override() {
     scene.wall("Russians", (12, 20));
     let owner = scene
         .sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(scene.target)
         .unwrap()
@@ -378,7 +378,7 @@ fn damage_retaliation_keeps_wall_geometry_through_the_mission_override() {
     assert_eq!(
         scene
             .sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(scene.building)
             .unwrap()

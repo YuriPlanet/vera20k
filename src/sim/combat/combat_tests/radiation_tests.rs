@@ -74,6 +74,7 @@ fn irradiate_bound(
     spread: i32,
     rad_type: Option<&str>,
 ) {
+    let mut light_deltas = Vec::new();
     sim.radiation.apply_detonation(
         crate::sim::radiation::RadDetonation {
             rx,
@@ -88,8 +89,9 @@ fn irradiate_bound(
         sim.session.theater(),
         rules,
         sim.map.resolved_terrain.as_ref(),
-        &mut sim.lighting_sources,
+        &mut light_deltas,
     );
+    sim.lighting_sources.apply_radiation_deltas(light_deltas);
 }
 
 /// Radiation damage applies only on `frame % RadApplicationDelay == 0`
@@ -625,8 +627,10 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     // Decay the site below RadLevel/3 (= 166): effective = remaining×500/500
     // drops below 166 once remaining < 167.
     for frame in 3..=340 {
+        let mut light_deltas = Vec::new();
         sim.radiation
-            .tick_decay(frame, &rules, None, &mut sim.lighting_sources);
+            .tick_decay(frame, &rules, None, &mut light_deltas);
+        sim.lighting_sources.apply_radiation_deltas(light_deltas);
     }
     let site = sim.radiation.site_at((10, 10)).expect("site still alive");
     assert!(crate::sim::radiation::RadiationState::current_site_level(site) < 500 / 3);

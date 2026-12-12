@@ -804,6 +804,16 @@ MinLowPowerProductionSpeed=0.4\nMaxLowPowerProductionSpeed=0.85\n\n\
     RuleSet::from_ini(&IniFile::from_str(text)).expect("promotion test rules parse")
 }
 
+/// The same minimal rules with a fixed Vehicle: Phobos on and `Speed=0`.
+fn fixed_promotion_rules() -> RuleSet {
+    let text = "[General]\nPhobos=yes\n\
+BuildSpeed=0.75\nMultipleFactory=0.7\nLowPowerPenaltyModifier=1.25\n\
+MinLowPowerProductionSpeed=0.4\nMaxLowPowerProductionSpeed=0.85\n\n\
+[InfantryTypes]\n[VehicleTypes]\n1=TEST\n[AircraftTypes]\n[BuildingTypes]\n1=FACT\n\n\
+[TEST]\nSpeed=0\n\n[FACT]\nWeaponsFactory=yes\n";
+    RuleSet::from_ini(&IniFile::from_str(text)).expect("fixed promotion test rules parse")
+}
+
 /// Queue `mission` on `id` through the mission owner at frame 0.
 fn queue_mission(
     occupancy: &OccupancyGrid,
@@ -952,6 +962,44 @@ fn host_promotes_before_the_shared_native_mission_counter() {
 }
 
 // ===== In-loop dispatch authority =====
+
+/// Phobos `UnitClass_Mission_Hunt_DisallowMoving @ 0x0073EFC4` and the Move
+/// branch before `FootClass::Mission_Move`: a fixed Vehicle does not keep a
+/// movement mission. Both the Move and Hunt handlers queue Guard.
+#[test]
+fn fixed_vehicle_move_and_hunt_queue_guard() {
+    for mission in [MissionType::Move, MissionType::Hunt] {
+        let rules = fixed_promotion_rules();
+        let mut sim = Simulation::new();
+        insert_interned(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            EntityCategory::Unit,
+        );
+        queue_mission(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.substrate.miners,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            mission,
+        );
+
+        sim.session.set_binary_frame_for_test(7);
+        sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
+
+        let entity = sim.substrate.entities.get(1).unwrap();
+        assert_eq!(
+            entity.mission.queued().known(),
+            Some(MissionType::Guard),
+            "{mission:?} on a fixed Vehicle must queue Guard"
+        );
+    }
+}
 
 /// A scoped moving-unit fixture interned through the simulation's interner,
 /// so it survives a real `advance_tick` (test_intern ids don't exist in

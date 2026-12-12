@@ -447,6 +447,10 @@ export interface Translations {
     resultDraw: string;
     resultQuit: string;
     resultFailed: string;
+    skirmishRulesMismatch: string;
+    skirmishRulesRefreshing: string;
+    skirmishRulesRefreshed: string;
+    skirmishRulesRefreshFailed: string;
     teamNone: string;
     teamLabel: (n: number) => string;
     hideOnLaunchLabel: string;

@@ -97,31 +97,31 @@ fn wall_fixture() -> (
         mover.set_category_for_test(category);
         mover.set_in_playfield(true);
         mover.locomotor = Some(LocomotorState::for_test_kind(kind));
-        sim.substrate.entities.insert(mover);
+        sim.test_parts_mut().substrate.entities.insert(mover);
     }
     (sim, rules, registry)
 }
 
 /// A wall as the map loader leaves it: the overlay cell and the bridge facts.
 fn map_wall(sim: &mut Simulation, overlay: u8, data: u8) {
-    sim.map
+    sim.test_parts_mut().map
         .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(16, 15, overlay, data);
-    overlay_cell_mut_for_test(
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.map.overlay_grid,
+    { let __tp = sim.test_parts_mut(); overlay_cell_mut_for_test(
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.map.overlay_grid,
         16,
         15,
-    )
+    ) }
     .overlay_id = Some(overlay);
 }
 
 /// The class `Can_Enter_Cell` code of mover `id` for the wall cell (16, 15).
 fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
     let cell = sim
-        .map
+        .test_parts().map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -129,20 +129,20 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
     foot_can_enter(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
+        &sim.test_parts().substrate.occupancy,
+        &sim.test_parts().substrate.raw_cell_occupation,
+        &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
+        &sim.test_parts().interner,
+        &sim.test_parts().terrain_objects,
+        &sim.test_parts().session,
+        &sim.test_parts().debug_tools,
+        &sim.test_parts().fog,
+        &sim.test_parts().house_alliances,
+        &*sim.test_parts().team_script_vm,
+        &sim.test_parts().houses,
+        sim.test_parts().map.resolved_terrain.as_ref(),
+        sim.test_parts().map.overlay_grid.as_ref(),
+        &sim.test_parts().ares_firestorm,
         id,
         cell,
         InfantryEntryArgs::REPAIR,
@@ -182,15 +182,15 @@ fn a_map_wall_destroyed_in_play_admits_movers_again() {
     for id in [ENGINEER, TRUCK] {
         assert_eq!(entry(&sim, &rules, id), Ok(7), "{id}");
     }
-    let destroyed = damage_wall_overlay_with_terrain(
-        sim.map.overlay_grid.as_mut().unwrap(),
+    let destroyed = { let __tp = sim.test_parts_mut(); damage_wall_overlay_with_terrain(
+        __tp.map.overlay_grid.as_mut().unwrap(),
         &registry,
-        sim.map.resolved_terrain.as_mut(),
+        __tp.map.resolved_terrain.as_mut(),
         16,
         15,
         -1,
         &mut SimRng::new(1),
-    );
+    ) };
     assert_eq!(destroyed.destroyed_cells, vec![(16, 15)]);
     for id in [ENGINEER, TRUCK] {
         assert_eq!(entry(&sim, &rules, id), Ok(0), "{id}");
@@ -206,7 +206,7 @@ fn a_mover_that_can_shoot_a_wall_prices_it_by_its_owner() {
         assert_eq!(entry(&sim, &rules, id), Ok(5), "{id}");
     }
     let owner = sim.intern("Americans");
-    sim.map
+    sim.test_parts_mut().map
         .overlay_grid
         .as_mut()
         .unwrap()
@@ -217,7 +217,7 @@ fn a_mover_that_can_shoot_a_wall_prices_it_by_its_owner() {
     // A house that names the mover's House an ally: only the mover's own
     // Allies bits count.
     let other = sim.intern("Russians");
-    sim.map
+    sim.test_parts_mut().map
         .overlay_grid
         .as_mut()
         .unwrap()
@@ -271,7 +271,7 @@ fn the_land_row_refuses_after_the_wall_arm() {
     assert_eq!(entry(&sim, &rules, WALLI), Ok(5));
     // The arm accumulates 5, then the ground row read after the object list
     // (Infantry `0x0051C750`) refuses whatever it accumulated.
-    sim.map
+    sim.test_parts_mut().map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -345,14 +345,14 @@ fn assert_retail_wall_fire_profile(
     .unwrap();
     // App apply_map_load_result installs these execution modes before the
     // first Logic turn. Headless load deliberately defaults to serial mode.
-    batch_path_searches(&mut scene.runtime.simulation.path_batch);
-    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
+    batch_path_searches(&mut scene.runtime.simulation.test_parts_mut().path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.test_parts_mut().scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
     scene.runtime.simulation.hash_state_every(std::num::NonZeroU64::MAX);
     let initial_hash = scene.sim().state_hash();
-    let owner = scene.sim().session.current_house().unwrap();
+    let owner = scene.sim().test_parts().session.current_house().unwrap();
     let mut orders: Vec<_> = profile["commands"]
         .as_array()
         .unwrap()
@@ -456,7 +456,7 @@ fn assert_retail_wall_fire_profile(
     assert!(warhead.wall && warhead.wood && !warhead.wall_absolute_destroyer);
     let initial = scene
         .sim()
-        .map
+        .test_parts().map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -466,7 +466,7 @@ fn assert_retail_wall_fire_profile(
     assert_eq!(initial.overlay_data, if paid_wall { 0 } else { 5 });
     let cell = scene
         .sim()
-        .map
+        .test_parts().map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -506,7 +506,7 @@ fn assert_retail_wall_fire_profile(
         step += 1;
         let before: Vec<_> = patch
             .iter()
-            .map(|&(x, y)| *scene.sim().map.overlay_grid.as_ref().unwrap().cell(x, y))
+            .map(|&(x, y)| *scene.sim().test_parts().map.overlay_grid.as_ref().unwrap().cell(x, y))
             .collect();
         let due: Vec<_> = orders
             .iter()
@@ -532,7 +532,7 @@ fn assert_retail_wall_fire_profile(
             shot_frames.push(step);
         }
         let sim = scene.sim();
-        let grid = sim.map.overlay_grid.as_ref().unwrap();
+        let grid = sim.test_parts().map.overlay_grid.as_ref().unwrap();
         for (&at, old) in patch.iter().zip(&before) {
             let now = grid.cell(at.0, at.1);
             if now == old {
@@ -599,8 +599,8 @@ fn assert_retail_wall_fire_profile(
                     .is_none(),
                 "AreaDamage4896BA restores targets synchronously after wall cleanup"
             );
-            assert!(sim.dirty_cells.radar().contains(&source));
-            assert!(sim.dirty_cells.tactical_for_test().contains(&source));
+            assert!(sim.test_parts().dirty_cells.radar().contains(&source));
+            assert!(sim.test_parts().dirty_cells.tactical_for_test().contains(&source));
             removed_at = Some(step);
             shots_at_removal = Some(shots);
         }
@@ -621,7 +621,7 @@ fn assert_retail_wall_fire_profile(
                 "ordinary AP reaches stage two beside a pristine same-type child"
             );
         }
-        let house = scene.sim().houses.get(&owner).unwrap();
+        let house = scene.sim().test_parts().houses.get(&owner).unwrap();
         assert_eq!(house.economy().credits(), 8500);
         assert_eq!(house.economy().spent_credits(), 1500);
     }
@@ -748,33 +748,33 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     );
     let position = {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-            sim.map.resolved_terrain.as_ref().unwrap(),
+            sim.test_parts().map.resolved_terrain.as_ref().unwrap(),
         );
         crate::sim::movement::target_cell_coord(at.0, at.1, Some(&cells))
     };
-    foot_set_location_marked(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); foot_set_location_marked(
+        __h_0_playfield_bounds,
+        __h_0_object_placement_scope_depth,
+        __tp.substrate,
+        &*__tp.interner,
+        &*__tp.session,
+        &*__tp.fog,
+        __tp.lifecycle_test_events,
+        __tp.houses,
+        __tp_map.zone_grid,
+        __tp_map.path_grid,
+        &*__tp_map.structure_navigation_cells,
+        __tp_map.resolved_terrain,
+        __tp_map.overlay_grid,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         id,
         position,
         rules,
         Some(registry),
-    );
+    ) };
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -782,7 +782,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
             .overlay_id,
         Some(wall)
     );
-    let walled = wall_cell(sim.map.resolved_terrain.as_ref());
+    let walled = wall_cell(sim.test_parts().map.resolved_terrain.as_ref());
     cue.walled.set(Some(walled));
     sim.per_cell_process(
         id,
@@ -793,7 +793,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     )
     .unwrap();
     assert_ne!(
-        wall_cell(sim.map.resolved_terrain.as_ref()),
+        wall_cell(sim.test_parts().map.resolved_terrain.as_ref()),
         walled,
         "the destroy rewrites the cell the cue read"
     );
@@ -803,7 +803,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         "cue delivered synchronously through the existing owner"
     );
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -879,10 +879,10 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
         )
     }
     fn cell(sim: &Simulation, at: (u16, u16)) -> Value {
-        let grid = sim.map.overlay_grid.as_ref().unwrap();
+        let grid = sim.test_parts().map.overlay_grid.as_ref().unwrap();
         let overlay = grid.cell(at.0, at.1);
         let ground = sim
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -925,8 +925,8 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
         assert_eq!(expected["wall_owner"], -1);
     }
     fn snapshot(sim: &Simulation) -> Vec<Value> {
-        let grid = sim.map.overlay_grid.as_ref().unwrap();
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let grid = sim.test_parts().map.overlay_grid.as_ref().unwrap();
+        let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         (0..grid.height())
             .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
             .filter(|&(x, y)| terrain.cell(x, y).is_some())
@@ -934,8 +934,8 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             .collect()
     }
     fn rng(sim: &Simulation) -> Value {
-        json!({"scenario":sim.scenario_rng.native_state_hex(),
-            "main":sim.main_rng.native_state_hex(),"mapgen":sim.mapgen_rng.native_state_hex()})
+        json!({"scenario":sim.test_parts().scenario_rng.native_state_hex(),
+            "main":sim.test_parts().main_rng.native_state_hex(),"mapgen":sim.test_parts().mapgen_rng.native_state_hex()})
     }
 
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -1040,7 +1040,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             // The original component starts before the later Building/Foot
             // population. Run its wall Mark material through the shared owner;
             // do not copy its resulting data/122/zone fields from the packet.
-            sim.dirty_cells.take_radar();
+            sim.test_parts_mut().dirty_cells.take_radar();
             for placement in construction["placements"].as_array().unwrap() {
                 let coordinate = (
                     placement["cell"][0].as_u64().unwrap() as u16,
@@ -1081,7 +1081,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
         assert!(warhead.wall && warhead.wood && !warhead.wall_absolute_destroyer);
         let ap = sim.intern(&warhead.id);
         let nearby_foot = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .values()
             .filter_map(|entity| {
@@ -1106,16 +1106,16 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
         println!(
             "authored_fence_native_boundary seed={} source_owner={:?} (native pre-Building owner=-1)",
             case["input"]["seed"],
-            sim.map
+            sim.test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(source.0, source.1)
                 .wall_owner
-                .map(|owner| sim.interner.resolve(owner))
+                .map(|owner| sim.test_parts().interner.resolve(owner))
         );
         let center = crate::sim::cell_rect::get_cellclass_fallback(
-            sim.map.resolved_terrain.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
             i32::from(source.0),
             i32::from(source.1),
         )
@@ -1132,18 +1132,18 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             assert_cell(sim, expected, &neighbor_domain);
         }
         let seed = case["input"]["seed"].as_u64().unwrap();
-        sim.scenario_rng = SimRng::new(seed);
-        sim.main_rng = SimRng::new(seed);
-        sim.mapgen_rng = SimRng::new(seed);
+        *sim.test_parts_mut().scenario_rng = SimRng::new(seed);
+        *sim.test_parts_mut().main_rng = SimRng::new(seed);
+        *sim.test_parts_mut().mapgen_rng = SimRng::new(seed);
         assert_eq!(rng(sim), case["initial"]["rng"]);
         if case.get("construction").is_none() {
-            sim.dirty_cells.take_radar();
+            sim.test_parts_mut().dirty_cells.take_radar();
         }
         assert_eq!(
-            json!(sim.dirty_cells.radar()),
+            json!(sim.test_parts().dirty_cells.radar()),
             case["initial"]["radar"]["cells"]
         );
-        let cursor = native_identity_cursor(sim.native_unique_ids.as_ref());
+        let cursor = native_identity_cursor(sim.test_parts().native_unique_ids.as_ref());
         let mut expected_patch = case["initial_patch"]
             .as_array()
             .unwrap()
@@ -1157,7 +1157,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             }
             let before = snapshot(sim);
             let owners_before = sim
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -1165,7 +1165,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                 .iter()
                 .map(|cell| (cell.overlay_id, cell.wall_owner))
                 .collect::<Vec<_>>();
-            let tactical_start = sim.dirty_cells.tactical_for_test().len();
+            let tactical_start = sim.test_parts().dirty_cells.tactical_for_test().len();
             let (_, draws) = crate::sim::rng::trace_draws(|| {
                 if direct {
                     let at = at(&step["source"]);
@@ -1206,7 +1206,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             );
             assert_eq!(rng(sim), step["before_drain"]["rng"]);
             assert_eq!(
-                native_identity_cursor(sim.native_unique_ids.as_ref()),
+                native_identity_cursor(sim.test_parts().native_unique_ids.as_ref()),
                 cursor,
                 "wall Cell removal does not construct an object"
             );
@@ -1221,10 +1221,10 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                 .filter(|event| event["kind"] == "pointer_expiry" && event["caller"] == "004808B8")
                 .map(|event| at(&event["before"]))
                 .collect();
-            let grid_width = usize::from(sim.map.overlay_grid.as_ref().unwrap().width());
+            let grid_width = usize::from(sim.test_parts_mut().map.overlay_grid.as_ref().unwrap().width());
             for (index, (prior, current)) in owners_before
                 .iter()
-                .zip(sim.map.overlay_grid.as_ref().unwrap().cells())
+                .zip(sim.test_parts_mut().map.overlay_grid.as_ref().unwrap().cells())
                 .enumerate()
             {
                 let coordinate = ((index % grid_width) as u16, (index / grid_width) as u16);
@@ -1268,18 +1268,18 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                 assert_cell(sim, &change["after"], &neighbor_domain);
                 let coordinate = at(&change["after"]);
                 let ground = sim
-                    .map
+                    .test_parts().map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(coordinate.0, coordinate.1)
                     .unwrap();
                 assert!(
-                    sim.map
+                    sim.test_parts().map
                         .path_grid
                         .as_ref()
                         .unwrap()
-                        .resolved_cell_is_current(ground, sim.map.overlay_grid.as_ref(), false),
+                        .resolved_cell_is_current(ground, sim.test_parts().map.overlay_grid.as_ref(), false),
                     "wall navigation publication at {coordinate:?}"
                 );
                 if expected_patch.contains_key(&at(&change["after"])) {
@@ -1291,11 +1291,11 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             }
             assert_cell(sim, &step["source"], &neighbor_domain);
             assert_eq!(
-                json!(sim.dirty_cells.radar()),
+                json!(sim.test_parts().dirty_cells.radar()),
                 step["before_drain"]["radar"]["cells"]
             );
             assert_eq!(
-                json!(sim.substrate.pending_delete.len()),
+                json!(sim.test_parts().substrate.pending_delete.len()),
                 step["before_drain"]["pending_delete"]
             );
             // Original direct dirty call480E0C retains EDI=its wall receiver;
@@ -1327,13 +1327,13 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                 }
             }
             assert_eq!(
-                &sim.dirty_cells.tactical_for_test()[tactical_start..],
+                &sim.test_parts().dirty_cells.tactical_for_test()[tactical_start..],
                 expected_tactical
             );
             sim.process_pending_delete_with(rules, &mut FrameEffects::default(), 0, true);
             assert_eq!(rng(sim), step["after"]["rng"]);
             assert_eq!(
-                json!(sim.substrate.pending_delete.len()),
+                json!(sim.test_parts().substrate.pending_delete.len()),
                 step["after"]["pending_delete"]
             );
             for expected in expected_patch.values() {
@@ -1370,13 +1370,13 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         launch,
     )
     .unwrap();
-    batch_path_searches(&mut scene.runtime.simulation.path_batch);
-    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
+    batch_path_searches(&mut scene.runtime.simulation.test_parts_mut().path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.test_parts_mut().scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
     scene.runtime.simulation.hash_state_every(std::num::NonZeroU64::MAX);
-    let owner = scene.sim().session.current_house().unwrap();
+    let owner = scene.sim().test_parts().session.current_house().unwrap();
     let command: Command =
         serde_json::from_value(profile["commands"][0]["payload"].clone()).unwrap();
     let order = CommandEnvelope::new(owner, 0, command);
@@ -1401,7 +1401,7 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
             .unwrap();
         let sim = scene.sim();
         let actor = sim.entities().get(1376).unwrap();
-        let grid = sim.map.overlay_grid.as_ref().unwrap();
+        let grid = sim.test_parts().map.overlay_grid.as_ref().unwrap();
         if (actor.position.rx(), actor.position.ry()) == cells[0]
             && grid.cell(cells[0].0, cells[0].1).overlay_id.is_some()
         {
@@ -1413,8 +1413,8 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         for (index, &(x, y)) in cells.iter().enumerate() {
             if clears[index].is_none() && grid.cell(x, y).overlay_id.is_none() {
                 clears[index] = Some(step);
-                assert!(sim.dirty_cells.radar().contains(&(x, y)));
-                assert!(sim.dirty_cells.tactical_for_test().contains(&(x, y)));
+                assert!(sim.test_parts().dirty_cells.radar().contains(&(x, y)));
+                assert!(sim.test_parts().dirty_cells.tactical_for_test().contains(&(x, y)));
             }
         }
         sounds += output
@@ -1440,7 +1440,7 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
     assert_eq!(
         scene
             .sim()
-            .map
+            .test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()

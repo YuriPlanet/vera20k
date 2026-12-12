@@ -14,8 +14,8 @@ const CLEAR_PIXEL: [u8; 4] = [255, 0, 255, 255];
 pub(super) fn observe(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: &ShellFrontendView<'_>,
+    match_state: &ShellMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -76,18 +76,22 @@ pub(super) fn observe(
                 platform,
                 renderer,
                 frontend.chrome.screen(),
-                &match_state.match_presentation,
+                match_state.match_presentation,
                 settings,
                 &pool,
                 pieces,
                 policy,
             )?;
             let count = pixels
-                .chunks_exact(4)
-                .filter(|pixel| *pixel != CLEAR_PIXEL)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| *pixel != &CLEAR_PIXEL)
                 .count();
             let black = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| pixel[..3] == [0, 0, 0])
                 .count();
             let path = output_prefix
@@ -98,7 +102,7 @@ pub(super) fn observe(
                 path.display()
             );
             let mut rgba = pixels.clone();
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             image::save_buffer(
@@ -114,7 +118,7 @@ pub(super) fn observe(
             );
         }
         let shroud = match_state.match_presentation.atlases().shroud_buffer();
-        let input = &match_state.input;
+        let input = match_state.input;
         let gpu = &renderer.gpu;
         observations.push(json!({
             "id": entity.stable_id(), "type": sim.interner().resolve(entity.type_ref()),

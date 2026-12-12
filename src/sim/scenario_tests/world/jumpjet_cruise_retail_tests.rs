@@ -46,10 +46,10 @@ fn retail_dustbowl_kirov_flies_over_a_reactor_and_bombs_it() {
     };
     let sim = &scenario.runtime.simulation;
     let center = |sim: &crate::sim::world::Simulation, id: u64| {
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            sim.map.resolved_terrain.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
         )
     };
     let goal = center(sim, reactor);
@@ -58,8 +58,8 @@ fn retail_dustbowl_kirov_flies_over_a_reactor_and_bombs_it() {
         (goal.y / 256) as u16,
     );
     let mut orders = vec![CommandEnvelope::new(
-        sim.interner.get("Americans").expect("house"),
-        sim.session.tick() + 1,
+        sim.test_parts().interner.get("Americans").expect("house"),
+        sim.test_parts().session.tick() + 1,
         Command::Attack {
             attacker_id: kirov,
             target_id: reactor,
@@ -71,7 +71,7 @@ fn retail_dustbowl_kirov_flies_over_a_reactor_and_bombs_it() {
     for frame in 0..900u32 {
         retail_frame(&mut scenario, std::mem::take(&mut orders));
         let sim = &scenario.runtime.simulation;
-        let entity = sim.substrate.entities.get(kirov).expect("Kirov lives");
+        let entity = sim.test_parts().substrate.entities.get(kirov).expect("Kirov lives");
         if frame == 1 {
             assert_eq!(entity.navigation.nav_com(), Some(goal_cell));
         }
@@ -80,10 +80,10 @@ fn retail_dustbowl_kirov_flies_over_a_reactor_and_bombs_it() {
         if destroyed_at.is_none() {
             closest = closest.min(off);
         }
-        if destroyed_at.is_none() && !sim.substrate.entities.contains(reactor) {
+        if destroyed_at.is_none() && !sim.test_parts().substrate.entities.contains(reactor) {
             destroyed_at = Some((frame, off));
         }
-        for (&id, bomb) in sim.projectiles.iter() {
+        for (&id, bomb) in sim.test_parts().projectiles.iter() {
             if bomb.source_id() == kirov {
                 let here = [bomb.position().x, bomb.position().y];
                 bombs.entry(id).or_insert_with(Vec::new).push(here);
@@ -123,7 +123,7 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
             sim.techno_limbo_with_rules(rocketeer, &resources.rules,),
             crate::sim::world::ConcealOutcome::Concealed,
         );
-        let owner = sim.interner.intern("Americans");
+        let owner = sim.test_parts_mut().interner.intern("Americans");
         let plant_type = resources.rules.object("GAPOWR").unwrap();
         // Both fixture houses already have plants far from the flight.
         // Supply a nearer target inside the same checked level corridor,
@@ -135,16 +135,16 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
                 crate::sim::build_site::can_place_building_at(
                     sim.playfield_bounds(),
                     sim.object_placement_scope_depth(),
-                    &sim.substrate.occupancy,
-                    &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.map.overlay_grid.as_ref(),
+                    &sim.test_parts().substrate.occupancy,
+                    &sim.test_parts().substrate.raw_cell_occupation,
+                    &sim.test_parts().substrate.entities,
+                    &sim.test_parts().interner,
+                    &sim.test_parts().terrain_objects,
+                    &sim.test_parts().session,
+                    &sim.test_parts().debug_tools,
+                    &sim.test_parts().houses,
+                    sim.test_parts().map.resolved_terrain.as_ref(),
+                    sim.test_parts().map.overlay_grid.as_ref(),
                     &resources.rules,
                     Some(resources.rules.overlay_registry()),
                     plant_type,
@@ -169,24 +169,24 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
             )
             .expect("Kirov spawns");
         sim.resolve_type_handles(&resources.rules);
-        let now = sim.session.binary_frame();
-        sim.substrate
+        let now = sim.test_parts_mut().session.binary_frame();
+        sim.substrate_mut_for_test()
             .mission_assign_exact(kirov, MissionId::from_known(MissionType::Hunt), now)
             .unwrap();
         (kirov, plant)
     };
     let center = |sim: &crate::sim::world::Simulation, id: u64| {
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            sim.map.resolved_terrain.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
         )
     };
     let goal = center(&scenario.runtime.simulation, plant);
     let initial_health = scenario
         .runtime
         .simulation
-        .substrate
+        .test_parts().substrate
         .entities
         .get(plant)
         .unwrap()
@@ -199,7 +199,7 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
     for frame in 0..900u32 {
         retail_frame(&mut scenario, Vec::new());
         let sim = &scenario.runtime.simulation;
-        let entity = sim.substrate.entities.get(kirov).expect("Kirov lives");
+        let entity = sim.test_parts().substrate.entities.get(kirov).expect("Kirov lives");
         assert_eq!(
             entity.mission.current(),
             MissionId::from_known(MissionType::Hunt),
@@ -211,7 +211,7 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
         let at = center(sim, kirov);
         closest = closest.min(((at.x - goal.x) as f64).hypot((at.y - goal.y) as f64) as i32);
         damaged |= sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(plant)
             .is_none_or(|target| target.health.current() < initial_health);
@@ -269,17 +269,17 @@ fn retail_dustbowl_floating_disc_lasers_a_tank_from_range() {
         (disc, tank)
     };
     let center = |sim: &crate::sim::world::Simulation, id: u64| {
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            sim.map.resolved_terrain.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
         )
     };
     let sim = &scenario.runtime.simulation;
-    let strength = sim.substrate.entities.get(tank).unwrap().health.current();
+    let strength = sim.test_parts().substrate.entities.get(tank).unwrap().health.current();
     let mut orders = vec![CommandEnvelope::new(
-        sim.interner.get("Americans").expect("house"),
-        sim.session.tick() + 1,
+        sim.test_parts().interner.get("Americans").expect("house"),
+        sim.test_parts().session.tick() + 1,
         Command::Attack {
             attacker_id: disc,
             target_id: tank,
@@ -290,12 +290,12 @@ fn retail_dustbowl_floating_disc_lasers_a_tank_from_range() {
     for frame in 0..600u32 {
         retail_frame(&mut scenario, std::mem::take(&mut orders));
         let sim = &scenario.runtime.simulation;
-        let Some(target) = sim.substrate.entities.get(tank) else {
+        let Some(target) = sim.test_parts().substrate.entities.get(tank) else {
             damaged = true;
             break;
         };
         damaged |= target.health.current() < strength;
-        let entity = sim.substrate.entities.get(disc).expect("Disc lives");
+        let entity = sim.test_parts().substrate.entities.get(disc).expect("Disc lives");
         if frame > 0 {
             assert_eq!(
                 entity.mission.current(),

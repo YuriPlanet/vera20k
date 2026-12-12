@@ -1,0 +1,225 @@
+//! Partial refinement of the zone route. A long trip needs only the next
+//! queue of directions. Keep untried edges at the corridor boundary on
+//! the A* heap so a local obstacle can open the search without a restart.
+
+use super::{
+    AStarNode, HierarchyGate, LayeredPathStep, MovementLayer, PathGrid, SearchFootEntry,
+    chop_sum_f32,
+};
+
+type Point = (u16, u16);
+
+#[inline]
+fn delta(from: Point, goal: Point) -> (i32, i32) {
+    (
+        i32::from(goal.0) - i32::from(from.0),
+        i32::from(goal.1) - i32::from(from.1),
+    )
+}
+
+#[inline]
+fn heading(from: Point, goal: Point) -> (i32, i32) {
+    let (dx, dy) = delta(from, goal);
+    let sx = if dx.abs() >= dy.abs() { dx.signum() } else { 0 };
+    let sy = if dy.abs() >= dx.abs() { dy.signum() } else { 0 };
+    (sx, sy)
+}
+
+/// Favor a straight approach through a queue. On a short positioning
+/// request the unit may need to turn immediately to take its assigned slot.
+pub(super) const POSITIONING_RADIUS: u16 = 8;
+pub(super) const TURN_COST: f32 = 1.0 / 16.0;
+
+#[inline]
+pub(super) fn distance(a: (u16, u16), b: (u16, u16)) -> u16 {
+    a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
+}
+
+/// Keep the straight portion of a shortest eight-way route available
+/// until the remaining horizontal and vertical distances are equal.
+/// A zone boundary by itself need not make a driver turn early.
+#[inline]
+pub(super) fn direct_step(from: Point, next: Point, goal: Point) -> bool {
+    delta(from, next) == heading(from, goal)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Traffic {
+    Alone,
+    Formation,
+    Other,
+}
+
+/// A 2 by 2 block has three neighbours per driver. Look for that
+/// much agreement on the remaining displacement, even at the edge
+/// of a larger group. Opposing traffic always cancels the preference.
+pub(super) fn traffic<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    grid: &PathGrid,
+    start: Point,
+    goal: Point,
+) -> Traffic {
+    if !entry.corridor_driver() {
+        return Traffic::Other;
+    }
+    let (x, y) = start;
+    let (dx, dy) = delta(start, goal);
+    let mut alone = true;
+    let mut aligned = 0;
+    for i in x.saturating_sub(1)..=x.saturating_add(1) {
+        for j in y.saturating_sub(1)..=y.saturating_add(1) {
+            if (i, j) == start {
+                continue;
+            }
+            let Some(dest) = entry.corridor_peer((i, j), MovementLayer::Ground) else {
+                continue;
+            };
+            alone = false;
+            let (u, v) = delta((i, j), dest);
+            if i64::from(dx) * i64::from(u) + i64::from(dy) * i64::from(v) < 0 {
+                return Traffic::Other;
+            }
+            if (dx, dy) == (u, v) {
+                aligned += 1;
+            }
+        }
+    }
+    if alone {
+        Traffic::Alone
+    } else if aligned >= 3
+        && entry
+            .corridor_window()
+            .is_some_and(|window| clear_run(grid, start, goal, window))
+    {
+        Traffic::Formation
+    } else {
+        Traffic::Other
+    }
+}
+
+impl PathGrid {
+    /// Allow a brief wait for a driver in the same moving formation.
+    /// The two positions can update one cell apart. Give both drivers
+    /// room to find their own slots once the positioning areas overlap.
+    pub fn can_follow_on_ground(
+        &self,
+        (start, goal): (Point, Point),
+        (ahead, target): (Point, Point),
+        window: u16,
+    ) -> bool {
+        let (dx, dy) = delta(start, goal);
+        let (u, v) = delta(ahead, target);
+        distance(start, goal) > 2 * POSITIONING_RADIUS
+            && (dx - u).abs().max((dy - v).abs()) <= 1
+            && clear_run(self, start, goal, window)
+    }
+}
+
+/// Check the next queue of steps with a cell to either side. A ramp
+/// or a narrowing road requires a fresh lane choice. This only tests
+/// the room to manoeuvre. A* still checks each candidate normally.
+fn clear_run(grid: &PathGrid, mut here: Point, goal: Point, window: u16) -> bool {
+    let Some(origin) = grid.cell(here.0, here.1) else {
+        return false;
+    };
+    if window == 0 || origin.has_structural_bridge() || origin.slope_type != 0 {
+        return false;
+    }
+    for _ in 0..distance(here, goal).min(window) {
+        let (sx, sy) = heading(here, goal);
+        let x = i32::from(here.0) + sx;
+        let y = i32::from(here.1) + sy;
+        for side in -1..=1 {
+            let (Ok(i), Ok(j)) = (u16::try_from(x - side * sy), u16::try_from(y + side * sx))
+            else {
+                return false;
+            };
+            let Some(cell) = grid.cell(i, j) else {
+                return false;
+            };
+            if !cell.ground_walkable
+                || cell.has_structural_bridge()
+                || cell.ground_level != origin.ground_level
+                || cell.slope_type != 0
+            {
+                return false;
+            }
+        }
+        here = (x as u16, y as u16);
+    }
+    true
+}
+
+pub(super) struct Refinement<'a> {
+    gate: HierarchyGate<'a>,
+    goal: (u16, u16),
+    window: u16,
+    threshold: u16,
+}
+
+impl<'a> Refinement<'a> {
+    pub(super) fn new(
+        gate: HierarchyGate<'a>,
+        start: (u16, u16),
+        goal: (u16, u16),
+        window: u16,
+    ) -> Option<Self> {
+        let trip = distance(start, goal);
+        (window > 0 && trip > window.saturating_mul(2)).then(|| Self {
+            gate,
+            goal,
+            window,
+            threshold: trip - window,
+        })
+    }
+
+    /// Stop only once the route has made a window of progress and is back
+    /// on the coarse route. A blocker exemption or a deck cell alone cannot
+    /// certify the next stretch.
+    #[inline]
+    pub(super) fn reached(&self, node: &AStarNode) -> bool {
+        !node.on_bridge
+            && node.deferred == 0
+            && distance((node.x, node.y), self.goal) <= self.threshold
+            && self
+                .gate
+                .marked_level0
+                .contains(&self.gate.level0_zones.zone_at(node.x, node.y))
+    }
+
+    /// A detour may run backwards for a whole queue before turning
+    /// towards the goal. In that case plan the complete trip, so a partial
+    /// result cannot keep sending the unit back into the same dead end.
+    pub(super) fn advances(&self, path: &[LayeredPathStep]) -> bool {
+        path.get(usize::from(self.window)).is_none_or(|step| {
+            distance((step.rx, step.ry), self.goal) < self.threshold + self.window
+        })
+    }
+}
+
+/// All eight ordinary steps have the same base cost. Weight Chebyshev
+/// distance by 9/8 to favor progress on long stretches of equal-cost
+/// choices. Only the heap priority changes, never the paid cost.
+#[inline]
+pub(super) fn priority(g: f32, cell: (u16, u16), goal: (u16, u16), via: Option<u32>) -> f32 {
+    let direct = distance(cell, goal);
+    let priority = chop_sum_f32(g, f32::from(direct) * 1.125);
+    // Keep the normal tiebreaks and add the extra distance of the lane
+    // approach only to the heap priority.
+    match via {
+        Some(estimate) => priority + estimate.saturating_sub(u32::from(direct)) as f32 * 1.125,
+        None => priority,
+    }
+}
+
+/// Give the corridor two ordinary steps of leeway before looking outside
+/// it. A costly blocker can thus release a detour even if the corridor
+/// still has a route. Reusing the parent preserves its layer and height.
+#[inline]
+pub(super) fn boundary(parent: AStarNode, directions: u8) -> AStarNode {
+    AStarNode {
+        f_cost: chop_sum_f32(parent.f_cost, 2.0),
+        deferred: directions,
+        ..parent
+    }
+}

@@ -288,7 +288,7 @@ impl Economy {
 
     /// A captured or authored spending statistic for a test.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_spent_for_test(&mut self, spent: i32) {
+    pub fn set_spent_for_test(&mut self, spent: i32) {
         self.spent_credits = spent;
     }
 

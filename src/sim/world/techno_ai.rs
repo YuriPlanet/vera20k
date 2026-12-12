@@ -44,9 +44,10 @@ use common_body::techno_common_post;
 use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
-    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
-    house_heal_frame, house_heals, illegal_target_drop_frame, illegal_target_drops,
-    off_mission_clear_drops, stage_step, target_reach_acts,
+    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord,
+    behind_indicator_may_act, combat_damage_heals, house_heal_frame, house_heals,
+    illegal_target_drop_frame, illegal_target_drops, off_mission_clear_drops, stage_step,
+    target_reach_acts,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -1376,6 +1377,9 @@ fn techno_ai_shell(
     // `0x0043FE56`, whose early block consumes it. Only a structure writes it.
     let mut turret_rotate_sample = false;
     if category == EntityCategory::Structure {
+        // Phobos BuildingClass_AI_PoweredKillSpawns (hook 0x0043FBEF), at the
+        // start of BuildingClass::Update before its damage fire and Techno AI.
+        crate::sim::spawn_manager::phobos_powered_kill_spawns(sim, rules, id, &mut ctx.effects);
         update_building_damage_fire(
             sim.object_placement_scope_depth(),
             &mut sim.substrate,
@@ -2152,6 +2156,9 @@ fn techno_ai_shell(
                 return;
             }
             techno_common_post(sim, id, rules, &mut ctx.effects);
+            // Phobos AircraftClass_Update_UnlandableDamage (0x414DA8, hook
+            // 0x414DA8) runs after FootClass_Update.
+            aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
         }
     }
 }

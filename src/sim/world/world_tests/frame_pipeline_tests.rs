@@ -229,7 +229,7 @@ fn a_state_hash_interval_selects_frames_by_tick() {
 #[test]
 fn a_match_ending_frame_hashes_between_intervals() {
     let (mut sim, owner) = game_speed_command_sim();
-    let interval = crate::sim::replay::PLAY_HASH_INTERVAL;
+    let interval = vera20k_sim_world::sim::replay::PLAY_HASH_INTERVAL;
     hash_state_every(&mut sim.state_hash_interval, interval);
     let committed = sim.advance_tick(&[], None, None, None, 67);
     assert!(committed.frame_committed);

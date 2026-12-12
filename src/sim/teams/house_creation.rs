@@ -31,7 +31,7 @@ impl Default for HouseTeamCreation {
 impl HouseTeamCreation {
     /// Active Execute76 at 0x006DF364 stores the signed +0x90 dword unchanged.
     /// The selector 0x006F0AB0 consumes it on its next due pass; no timer reset.
-    pub(crate) fn set_trigger_ratio(&mut self, value: i32) {
+    pub fn set_trigger_ratio(&mut self, value: i32) {
         self.ratio = value;
     }
 
@@ -43,7 +43,7 @@ impl HouseTeamCreation {
 
     /// House ReadScenarioINI500D0D..500D25 uses the existing ratio as default;
     /// its temporary team timer is then overwritten by outer SetDifficulty.
-    pub(crate) fn read_scenario_ratio(&mut self, section: &crate::rules::ini_parser::IniSection) {
+    pub fn read_scenario_ratio(&mut self, section: &crate::rules::ini_parser::IniSection) {
         self.ratio = section.read_int("RatioAITriggerTeam", self.ratio);
     }
 
@@ -53,14 +53,14 @@ impl HouseTeamCreation {
     }
 
     /// Restart the team timer at `frame` for `delay` frames.
-    pub(crate) fn restart(&mut self, frame: i32, delay: i32) {
+    pub fn restart(&mut self, frame: i32, delay: i32) {
         self.timer.start(frame, delay);
     }
 
     /// Fold the timer and the ratio, each tagged and only off its
     /// constructor value, so a house that never ran team creation hashes as
     /// earlier schemas.
-    pub(crate) fn hash_state(&self, hasher: &mut impl Hasher) {
+    pub fn hash_state(&self, hasher: &mut impl Hasher) {
         let constructed = Self::default();
         if self.timer != constructed.timer {
             b"house-team-timer-v1".hash(hasher);

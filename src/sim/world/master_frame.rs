@@ -21,7 +21,7 @@ use crate::sim::building_power::ares_refresh_temporal_factories;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimFireEvent;
@@ -240,7 +240,7 @@ struct LogicRequest<'a> {
 }
 
 impl Simulation {
-    pub(crate) fn has_suspended_frame(&self) -> bool {
+    pub fn has_suspended_frame(&self) -> bool {
         self.frame_continuation.is_some()
     }
 }
@@ -274,6 +274,29 @@ pub(crate) fn take_frame_step_trace(frame_step_trace: &mut FrameStepTrace) -> Ve
 
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_master_frame_tick_for_test(
+        &mut self,
+        commands: &[CommandEnvelope],
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        tick_ms: u32,
+        lane: TickLane,
+        poll_triggers: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<TickResult, FrameAdvanceError> {
+        self.advance_master_frame(
+            commands,
+            rules,
+            overlay_registry,
+            tick_ms,
+            lane,
+            poll_triggers,
+            effects,
+        )
+        .map(MasterFrameOutput::into_tick)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn advance_master_frame_for_test(
         &mut self,
         commands: &[CommandEnvelope],
@@ -296,6 +319,16 @@ impl Simulation {
         .map(|_| ())
     }
 
+    /// A frame's Dummy stamps are simulation state, so no frame may run on
+    /// a thread that holds a detached run of its Dummy, where they would
+    /// stamp a private word (the game draw holds one while it draws).
+    fn debug_assert_dummy_attached(&self) {
+        debug_assert!(
+            !self.effective_shared_cell_dummy().detached_on_this_thread(),
+            "a simulation frame ran inside a detached run of its Dummy"
+        );
+    }
+
     /// Advance exactly one authoritative simulation frame.
     ///
     /// This is the sole Main_Tick-shaped entry point, reached in production
@@ -315,6 +348,7 @@ impl Simulation {
         poll_triggers: bool,
         effects: &mut FrameEffects<'_>,
     ) -> Result<MasterFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if self.frame_continuation.is_some() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -695,12 +729,14 @@ impl Simulation {
                     );
             }
             FrameStep::Radiation => {
+                let mut light_deltas = Vec::new();
                 self.radiation.tick_decay(
                     self.session.binary_frame(),
                     rules,
                     self.map.resolved_terrain.as_ref(),
-                    &mut self.lighting_sources,
+                    &mut light_deltas,
                 );
+                self.lighting_sources.apply_radiation_deltas(light_deltas);
                 // `LightSourceClass::UpdateLightConverts @ 0x00554D50`
                 // (0x0055B5EA..0x0055B5F1, a 6 ms budget) applies the cell
                 // light converts a deferred light change queued. Every light
@@ -1538,6 +1574,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if !self.trigger_movie_waiting() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -1675,6 +1712,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if pending_outcome_wait(&self.frame_continuation).is_none() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -1793,12 +1831,13 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         self.resume_failed_network_frame(rules, Some(rules.overlay_registry()), effects)
     }
 
     /// Resume a diagnostic replay with the same optional table its frame started with.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn resume_after_network_failure_for_test(
+    pub fn resume_after_network_failure_for_test(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
@@ -1893,6 +1932,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if !pending_network_wait(&self.frame_continuation) {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),

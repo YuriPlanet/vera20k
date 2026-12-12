@@ -25,7 +25,7 @@ net = ["net"]
 wasm = [
     "vera20k-util/wasm",
     "vera20k-skirmish-launch/wasm",
-    "vera20k-sim/wasm",
+    "vera20k-sim-world/wasm",
     "dep:web-time",
     "dep:js-sys",
 ]
@@ -34,7 +34,7 @@ wasm-lan = ["wasm-net"]
 test-support = [
     "vera20k-util/test-support",
     "vera20k-skirmish-launch/test-support",
-    "vera20k-sim/test-support",
+    "vera20k-sim-world/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -43,7 +43,10 @@ tests-net = []
 [dependencies]
 vera20k-util = { path = "../util" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
-vera20k-sim = { path = "../sim" }
+# The world's command vocabulary and the queues' trait (`NetworkQueues`), not
+# the simulation runtime: an edit to the runtime does not rebuild this crate.
+# The tests drive a whole simulation (`vera20k-sim-runtime`, below).
+vera20k-sim-world = { path = "../sim/ecs_world" }
 vera20k-relay-protocol = { path = "../../services/relay-protocol" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -61,7 +64,7 @@ vera20k-util = { path = "../util", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }
 vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
-vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-sim-runtime = { path = "../sim/runtime_crate", features = ["dev-overlays", "test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [lints]

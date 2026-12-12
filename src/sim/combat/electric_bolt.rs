@@ -205,7 +205,7 @@ pub(crate) fn fired(
         binary_frame,
         rules,
         source_id,
-        target.projectile_target(&*terrain_objects, terrain),
+        crate::sim::combat::target_projectile_target(target, &*terrain_objects, terrain),
         selected.weapon,
         from,
         owner,

@@ -786,7 +786,7 @@ mod tests {
             sim.ext_modules.projectiles.entry(1, 0).path = Some(path);
             let bytes = GameSnapshot::save_validated(&sim, 0, 0, "damaged path", 0);
             assert!(matches!(
-                GameSnapshot::load_with_resources(&bytes),
+                GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name()),
                 Err(SnapshotError::InvalidModuleProjectilePath)
             ));
         });

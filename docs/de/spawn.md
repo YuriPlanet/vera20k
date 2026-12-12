@@ -38,6 +38,8 @@ Es meldet den Mehrspielermodus `version` (`[Settings] ExpectedVersion`) und sein
 
 Der Moduskatalog ist standardmäßig `[Files] Modes` oder `MPModesMD.ini` des ausgewählten Mods. Der Standardwert des Probe ist der Lademodus 1, wenn seine Klasse Skirmish unterstützt, andernfalls der zuerst geladene Skirmish-Modus. Für einen Start, bei dem ein anderes `GameMode` ausgewählt wird, verwenden Sie den Digest dieser Zeile von `game_modes`. Benutzerdefinierte IDs werden ebenfalls gemeldet. Wenn der Katalog keinen Modus 1 hat, muss der Launcher seine gewählte ID explizit in `spawn.ini` benennen.
 
+Für ein Offline-Gefecht (ein menschlicher Spieler, kein Abschnitt `[Relay]`) übernimmt der Launcher `offline_rules_digest` aus der gewählten Zeile in `game_modes` als `ExpectedRulesDigest`. Dieser Wert berücksichtigt auch die persönlichen Einstellungen für Produktionswarteschlangen, Original-KI und einzelne Superwaffen. Fehlt das Feld bei einer älteren Engine, lässt der Launcher `ExpectedRulesDigest` für das Offline-Gefecht weg. Netzwerkspiele verwenden weiter `rules_digest` aus dem gewählten Modus oder dem Raum.
+
 <a id="rules-parts"></a>
 ### Regelteile
 

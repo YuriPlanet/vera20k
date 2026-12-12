@@ -28,20 +28,20 @@ impl Tether {
 
     /// TETHER's set (`0x006F4B72`), and `BuildingClass::ChangeOwner`'s on
     /// both ends of an object it takes along (`0x004492B7`, `0x004492C3`).
-    pub(crate) fn attach(&mut self, partner: u64) {
+    pub fn attach(&mut self, partner: u64) {
         self.partner = Some(partner);
     }
 
     /// UNTETHER's clear (`0x006F4BA6`) and the MegaMission event's
     /// (`0x004C7342`).
-    pub(crate) fn release(&mut self) {
+    pub fn release(&mut self) {
         self.partner = None;
     }
 
     /// Clear a latch set by `expired`, as its BREAK would have. VERA-only:
     /// the store's expiry (`EntityStore::clear_radio_contacts_for`) calls this
     /// for a partner leaving without the BREAK cascade.
-    pub(crate) fn forget(&mut self, expired: u64) {
+    pub fn forget(&mut self, expired: u64) {
         if self.partner == Some(expired) {
             self.partner = None;
         }

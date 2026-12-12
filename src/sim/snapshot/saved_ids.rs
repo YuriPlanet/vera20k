@@ -44,7 +44,7 @@ impl ser::Error for SavedIdError {
 
 /// Check every `InternedId` that `state` saves against an interner of
 /// `interned` strings.
-pub(super) fn check_saved_interned_ids<T: Serialize + ?Sized>(
+pub fn check_saved_interned_ids<T: Serialize + ?Sized>(
     state: &T,
     interned: usize,
 ) -> Result<(), SavedIdError> {

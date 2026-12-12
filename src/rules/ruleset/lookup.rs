@@ -151,6 +151,14 @@ impl RuleSet {
         self.type_handle(id).map(|h| self.object_by_handle(h))
     }
 
+    /// Test-only mutable view of one type, for fixtures that start from retail
+    /// rules and enable a Phobos key without rewriting a whole INI layer.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn object_mut_for_test(&mut self, id: &str) -> Option<&mut ObjectType> {
+        let handle = self.type_handle(id)?;
+        self.object_list.get_mut(handle.0 as usize)
+    }
+
     /// Cameo10034E75/10034F3F and SPECIAL_PLACE10038EB9 use the same
     /// retained flag. Expose the fact without exporting mutable SWExt state.
     pub fn super_weapon_uses_ai_targeting(&self, id: &str) -> bool {

@@ -52,7 +52,7 @@ const STATE_RAISE: i32 = 6;
 
 /// `PUSH 0x600`: the AnimClass draw flags of every rocket puff, Process's and
 /// the spawn manager's Boomer launch alike.
-pub(crate) const PUFF_DRAW_FLAGS: u32 = 0x600;
+pub const PUFF_DRAW_FLAGS: u32 = 0x600;
 
 /// `0x007E2820`, binary64 pi/2: the quarter-turn scale of the pitch keys.
 const HALF_PI: NativeF64Bits = NativeF64Bits::from_bits(0x3FF9_21FB_5444_2D18);
@@ -109,7 +109,7 @@ where
 impl RocketRuntime {
     /// The constructor (`0x00661EC0`): both timers start now with no length,
     /// the latch is set and every other field is zero.
-    pub(crate) fn constructed(binary_frame: u32) -> Self {
+    pub fn constructed(binary_frame: u32) -> Self {
         let now = binary_frame as i32;
         Self {
             destination: DriveCoord { x: 0, y: 0, z: 0 },
@@ -126,12 +126,12 @@ impl RocketRuntime {
     }
 
     /// `Is_Moving @ 0x00661F50`.
-    pub(crate) fn is_moving(&self) -> bool {
+    pub fn is_moving(&self) -> bool {
         self.destination != (DriveCoord { x: 0, y: 0, z: 0 })
     }
 
     /// `Is_Moving_Now @ 0x00661F90`: climbing, cruising or diving.
-    pub(crate) fn is_moving_now(&self) -> bool {
+    pub fn is_moving_now(&self) -> bool {
         (STATE_CLIMB..=STATE_DIVE).contains(&self.mission_state)
     }
 
@@ -189,7 +189,7 @@ impl RocketRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_mission_state_for_test(&mut self, state: i32) {
+    pub fn set_mission_state_for_test(&mut self, state: i32) {
         self.mission_state = state;
     }
 
@@ -199,19 +199,19 @@ impl RocketRuntime {
     }
 
     /// ILocomotion::Destination661FB0 copies the retained +14 coordinate.
-    pub(crate) fn destination(&self) -> DriveCoord {
+    pub fn destination(&self) -> DriveCoord {
         self.destination
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn current_speed_for_test(&self) -> f64 {
+    pub fn current_speed_for_test(&self) -> f64 {
         f64::from_bits(self.current_speed)
     }
 }
 
 /// What Process reads from and writes to its owner, the map and the shared
 /// subsystems. Coordinates are world leptons.
-pub(crate) trait RocketHost {
+pub trait RocketHost {
     /// `[0x00A8ED84]`, the frame the timers count from.
     fn binary_frame(&self) -> u32;
     fn trig(&self) -> &TrigTable;
@@ -312,7 +312,7 @@ pub fn move_to(
 /// `ext` is the owner type's puffs and impact weapon.
 /// The native return, Is_Moving, has no reader (`FootClass::AI` tests the
 /// owner's IsAlive instead).
-pub(crate) fn process(
+pub fn process(
     rocket: &mut RocketRuntime,
     block: &MissileSpawnParams,
     cmisl: bool,
@@ -762,7 +762,7 @@ fn store_f64(value: MaskedX87Value) -> u64 {
     M::store_f64_masked_chop(value).bits()
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::rules::missile_spawn::MissileSpawnRules;

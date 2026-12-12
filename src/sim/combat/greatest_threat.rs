@@ -167,39 +167,7 @@ const THREAT_SCORE_BASE: f64 = 100_000.0;
 ///   Foot's leave it.
 /// - [`Self::clear_for_rescue`]: `Mission_Rescue` resets it before its direct
 ///   mask-0 scan (`0x004DE03E`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct RetargetAfterStop(bool);
-
-impl RetargetAfterStop {
-    /// Whether the next scans narrow.
-    pub(crate) const fn get(self) -> bool {
-        self.0
-    }
-
-    /// A stop with a held target it cannot fire at.
-    pub(crate) fn mark_stopped_cannot_fire(&mut self) {
-        self.0 = true;
-    }
-
-    /// The Foot scan's clear when the completed base scan found nothing.
-    pub(crate) fn finish_scan(&mut self, found: bool) {
-        if !found {
-            self.0 = false;
-        }
-    }
-
-    /// `Mission_Rescue`'s reset before its direct scan.
-    pub(crate) fn clear_for_rescue(&mut self) {
-        self.0 = false;
-    }
-
-    /// The Foot scan's mask (`0x004D9931..0x004D9933`): set, it clears bit 2
-    /// and sets bit 1, changing AL only.
-    pub(crate) const fn coerce_mask(self, mask: u32) -> u32 {
-        if self.0 { (mask & !2) | 1 } else { mask }
-    }
-}
+pub(crate) use vera20k_sim_world::sim::combat::RetargetAfterStop;
 
 /// The five weights of `TechnoClass::Calculate_Threat_Score @ 0x0070CD10`, in
 /// the order the native body loads them.

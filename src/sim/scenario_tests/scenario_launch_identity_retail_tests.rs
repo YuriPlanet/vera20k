@@ -69,21 +69,21 @@ fn padded_ai_handle_does_not_turn_an_enemy_refinery_into_an_allied_target() {
     let mut scene = load_session(&root, name, 0x1234_5678, launch)
         .expect("ordinary three-participant retail Battle startup");
     let sim = scene.sim();
-    let player = sim.session.current_house().unwrap();
-    let computer = sim.interner.get("Computer1").unwrap();
-    let teammate = sim.interner.get("Computer2").unwrap();
+    let player = sim.test_parts().session.current_house().unwrap();
+    let computer = sim.test_parts().interner.get("Computer1").unwrap();
+    let teammate = sim.test_parts().interner.get("Computer2").unwrap();
     assert_ne!(player, computer);
     assert_ne!(player, teammate);
     assert_eq!(
-        crate::sim::world::Simulation::scenario_house_named(&sim.houses, "Computer"),
+        crate::sim::world::Simulation::scenario_house_named(&sim.test_parts().houses, "Computer"),
         Some(computer)
     );
     assert_eq!(
-        sim.houses[&player].native_scenario_name(),
+        sim.test_parts().houses[&player].native_scenario_name(),
         Some("<human player>")
     );
     assert!(crate::map::houses::are_houses_mutually_allied(
-        sim.house_alliances.as_map(),
+        sim.test_parts().house_alliances.as_map(),
         "Computer1",
         "Computer2"
     ));
@@ -91,7 +91,7 @@ fn padded_ai_handle_does_not_turn_an_enemy_refinery_into_an_allied_target() {
         .entities()
         .values()
         .find(|entity| {
-            sim.interner.resolve(entity.type_ref()) == "NAREFN"
+            sim.test_parts().interner.resolve(entity.type_ref()) == "NAREFN"
                 && entity.owner() == computer
                 && (entity.position.rx(), entity.position.ry()) == (31, 85)
         })
@@ -100,16 +100,16 @@ fn padded_ai_handle_does_not_turn_an_enemy_refinery_into_an_allied_target() {
     let spy = sim
         .entities()
         .values()
-        .find(|entity| sim.interner.resolve(entity.type_ref()) == "SPY" && entity.owner() == player)
+        .find(|entity| sim.test_parts().interner.resolve(entity.type_ref()) == "SPY" && entity.owner() == player)
         .expect("authored current-human SPY is actually admitted")
         .stable_id();
     assert!(
         infiltrator_building_action(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
+            &sim.test_parts().substrate.entities,
+            &sim.test_parts().interner,
+            &sim.test_parts().session,
+            &sim.test_parts().house_alliances,
+            &sim.test_parts().houses,
             spy,
             refinery,
             &scene.runtime.resources.rules
@@ -122,7 +122,7 @@ fn padded_ai_handle_does_not_turn_an_enemy_refinery_into_an_allied_target() {
     // After admission, use the ordinary command/frame and physical entry owners.
     let command = CommandEnvelope::new(
         player,
-        sim.session.tick() + 1,
+        sim.test_parts().session.tick() + 1,
         Command::CaptureBuilding {
             engineer_id: spy,
             target_building_id: refinery,
@@ -152,8 +152,8 @@ fn padded_ai_handle_does_not_turn_an_enemy_refinery_into_an_allied_target() {
             entered = true;
             break;
         }
-        assert_eq!(sim.houses[&computer].economy().credits(), 5000);
-        assert_eq!(sim.houses[&player].economy().credits(), 5000);
+        assert_eq!(sim.test_parts().houses[&computer].economy().credits(), 5000);
+        assert_eq!(sim.test_parts().houses[&player].economy().credits(), 5000);
     }
     assert!(
         entered,
@@ -162,8 +162,8 @@ fn padded_ai_handle_does_not_turn_an_enemy_refinery_into_an_allied_target() {
     assert_eq!(cash_entries, 1);
     let sim = scene.sim();
     assert_eq!(sim.entities().get(refinery).unwrap().owner(), computer);
-    assert_eq!(sim.houses[&player].economy().credits(), 7500);
-    assert_eq!(sim.houses[&computer].economy().credits(), 2500);
-    assert_eq!(sim.houses[&computer].economy().spent_credits(), 2500);
-    assert_eq!(sim.houses[&teammate].economy().credits(), 5000);
+    assert_eq!(sim.test_parts().houses[&player].economy().credits(), 7500);
+    assert_eq!(sim.test_parts().houses[&computer].economy().credits(), 2500);
+    assert_eq!(sim.test_parts().houses[&computer].economy().spent_credits(), 2500);
+    assert_eq!(sim.test_parts().houses[&teammate].economy().credits(), 5000);
 }

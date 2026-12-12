@@ -19,7 +19,9 @@ pub mod chronosphere;
 pub(crate) use chronosphere::AresChronoWarps;
 pub use chronosphere::CHRONO_WARP_SELECTION_INDEX;
 pub use chronosphere::ares_chrono_warp_for;
-pub mod airstrike_tint;
+pub use vera20k_sim_world::sim::superweapon::airstrike_tint;
+#[cfg(all(test, tests_sim_superweapon))]
+mod airstrike_tint_tests;
 #[cfg(all(test, tests_sim_superweapon))]
 mod ares_charge_tests;
 #[cfg(all(test, tests_sim_superweapon))]

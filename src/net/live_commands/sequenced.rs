@@ -23,7 +23,7 @@ use crate::sim::command::{
 };
 use crate::sim::command_queue::{FRAMEINFO_EVENT_OPCODE, FrameInfo, OUT_LIST_CAPACITY};
 use crate::sim::world::{
-    NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueuePass,
+    NetworkInterruption, NetworkQueueContext, NetworkQueuePass, NetworkQueues,
 };
 use crate::util::time::Instant;
 
@@ -2026,7 +2026,7 @@ impl SequencedSession {
     pub(super) fn service_pending_commands(
         &mut self,
         transport: &mut LanUdpTransport,
-        queues: &mut NetworkCommandQueues<'_>,
+        queues: &mut impl NetworkQueues,
         now: u32,
     ) {
         if !self.started || self.failed() {
@@ -2045,7 +2045,7 @@ impl SequencedSession {
     fn flush_local_commands(
         &mut self,
         transport: &mut LanUdpTransport,
-        queues: &mut NetworkCommandQueues<'_>,
+        queues: &mut impl NetworkQueues,
         context: NetworkQueueContext,
         now: u32,
     ) -> Result<(), LiveCommandError> {
@@ -2150,7 +2150,7 @@ impl SequencedSession {
     pub(super) fn poll(
         &mut self,
         transport: &mut LanUdpTransport,
-        queues: &mut NetworkCommandQueues<'_>,
+        queues: &mut impl NetworkQueues,
         context: NetworkQueueContext,
         now: u32,
     ) -> Result<NetworkQueuePass, LiveCommandError> {
@@ -2174,7 +2174,7 @@ impl SequencedSession {
     fn poll_frame(
         &mut self,
         transport: &mut LanUdpTransport,
-        queues: &mut NetworkCommandQueues<'_>,
+        queues: &mut impl NetworkQueues,
         context: NetworkQueueContext,
         now: u32,
     ) -> Result<NetworkQueuePass, LiveCommandError> {

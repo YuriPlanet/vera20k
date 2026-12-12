@@ -1,0 +1,132 @@
+[package]
+name = "vera20k-sim-scenario-tests"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Dedicated heavy scenario and cross-system simulation integration test crate above vera20k-sim-runtime"
+publish = false
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+sim-bridge-sim = ["sim::bridge_sim_tests"]
+sim-cross-system = [
+    "sim::ai_buildable_parent_tests",
+    "sim::ares_anim_type_tests",
+    "sim::ares_bugfixes_buffer_tests",
+    "sim::ares_bugfixes_tests",
+    "sim::bridge_parity_harness_tests",
+    "sim::estimated_health_tests",
+    "sim::global_parity_harness_tests",
+    "sim::mastermind_overload_tests",
+    "sim::production_shadow_tests",
+    "sim::radiation_overlap_tests",
+    "sim::replay_determinism_tests",
+    "sim::slice6_retask_tests",
+    "sim::stable_identity_tests",
+]
+sim-headless-movement = ["sim::scenario_tests::movement"]
+sim-headless-retail = ["sim::scenario_tests"]
+sim-headless-world = ["sim::scenario_tests::world"]
+sim-pathfinding-sim = ["sim::pathfinding_sim_tests"]
+
+[package.metadata.test-groups-follow]
+sim-bridge-sim = ["vera20k-sim-bridge"]
+sim-cross-system = ["vera20k-sim-production", "vera20k-sim-radiation"]
+sim-pathfinding-sim = ["vera20k-sim-pathfinding"]
+
+[features]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-assets/wasm",
+    "vera20k-rules/wasm",
+    "vera20k-map/wasm",
+    "vera20k-sim-base/wasm",
+    "vera20k-sim-pathfinding/wasm",
+    "vera20k-sim-bridge/wasm",
+    "vera20k-skirmish-launch/wasm",
+    "vera20k-sim-runtime/wasm",
+    "vera20k-sim-snapshot/wasm",
+]
+wasm-threads = [
+    "wasm",
+    "vera20k-util/wasm-threads",
+    "vera20k-sim-base/wasm-threads",
+    "vera20k-sim-pathfinding/wasm-threads",
+    "vera20k-sim-bridge/wasm-threads",
+    "vera20k-sim-runtime/wasm-threads",
+    "vera20k-sim-snapshot/wasm-threads",
+]
+dev-overlays = ["vera20k-sim-runtime/dev-overlays", "vera20k-sim-snapshot/dev-overlays"]
+telemetry = [
+    "vera20k-util/telemetry",
+    "vera20k-sim-base/telemetry",
+    "vera20k-sim-pathfinding/telemetry",
+    "vera20k-sim-bridge/telemetry",
+    "vera20k-sim-runtime/telemetry",
+    "vera20k-sim-snapshot/telemetry",
+]
+test-support = [
+    "vera20k-util/test-support",
+    "vera20k-assets/test-support",
+    "vera20k-rules/test-support",
+    "vera20k-map/test-support",
+    "vera20k-sim-base/test-support",
+    "vera20k-sim-pathfinding/test-support",
+    "vera20k-sim-bridge/test-support",
+    "vera20k-skirmish-launch/test-support",
+    "vera20k-sim-runtime/test-support",
+    "vera20k-sim-snapshot/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-sim-bridge-sim = []
+tests-sim-cross-system = []
+tests-sim-headless-movement = []
+tests-sim-headless-retail = []
+tests-sim-headless-world = []
+tests-sim-pathfinding-sim = []
+
+[dependencies]
+vera20k-util = { path = "../../util" }
+vera20k-assets = { path = "../../assets" }
+vera20k-rules = { path = "../../rules" }
+vera20k-map = { path = "../../map" }
+vera20k-sim-base = { path = "../base" }
+vera20k-sim-pathfinding = { path = "../pathfinding" }
+vera20k-sim-bridge = { path = "../bridge_state" }
+vera20k-skirmish-launch = { path = "../../skirmish_launch" }
+vera20k-sim-runtime = { path = "../runtime_crate" }
+vera20k-sim-snapshot = { path = "../snapshot_crate" }
+
+[dev-dependencies]
+vera20k-util = { path = "../../util", features = ["test-support"] }
+vera20k-assets = { path = "../../assets", features = ["test-support"] }
+vera20k-rules = { path = "../../rules", features = ["test-support"] }
+vera20k-map = { path = "../../map", features = ["test-support"] }
+vera20k-sim-base = { path = "../base", features = ["test-support"] }
+vera20k-sim-pathfinding = { path = "../pathfinding", features = ["test-support"] }
+vera20k-sim-bridge = { path = "../bridge_state", features = ["test-support"] }
+vera20k-skirmish-launch = { path = "../../skirmish_launch", features = ["test-support"] }
+vera20k-sim-runtime = { path = "../runtime_crate", features = ["dev-overlays", "test-support"] }
+vera20k-sim-snapshot = { path = "../snapshot_crate", features = ["dev-overlays", "test-support"] }
+fixed = { version = "1", features = ["serde"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
+rayon = "1.11"
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

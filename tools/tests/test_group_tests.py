@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools import group_tests
 
@@ -72,6 +73,17 @@ class TestGroupTests(unittest.TestCase):
         self.assertEqual(crate.groups_for_filter('sim::'), ['sim', 'sim-combat', 'sim-world'])
         # libtest matches anywhere in a test's path: only a path from the crate root names a group.
         self.assertEqual(crate.groups_for_filter('reloads'), [])
+
+    def test_filter_selection_needs_only_manifests_and_ownership_is_local_to_one_load(self):
+        with patch.object(group_tests, '_root_ownership', wraps=group_tests._root_ownership) as scan:
+            crates = group_tests.load(self.root)
+            self.assertEqual(crates['vera20k-core'].groups_for_filter('sim::world::'), ['sim-world'])
+            scan.assert_not_called()
+            for source in ('src/sim/world/mod.rs', 'src/sim/combat/mod.rs'):
+                self.assertEqual(group_tests.file_owner(source, crates).package, 'vera20k-core')
+            self.assertEqual(scan.call_count, 1)
+        (self.root / 'src/core_lib.rs').write_text('pub mod rules;\n', encoding='utf-8')
+        self.assertIsNone(group_tests.file_owner('src/sim/world/mod.rs', group_tests.load(self.root)))
 
     def test_tag_writes_each_group_and_keeps_borrowers_shared_modules_and_other_terms(self):
         untagged = group_tests.problems(self.root)

@@ -54,13 +54,13 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
     };
     let scene = crate::headless_scenario::load(&root, map, 0).unwrap();
     let rules = &scene.runtime.resources.rules;
-    let terrain = scene.sim().map.resolved_terrain.as_ref();
+    let terrain = scene.sim().test_parts().map.resolved_terrain.as_ref();
     let native = crate::test_fixture::json(packet);
     for history in native["histories"].as_array().unwrap() {
         let name = history["name"].as_str().unwrap();
         let input = &history["input"];
         assert_eq!(
-            scene.sim().session.theater(),
+            scene.sim().test_parts().session.theater(),
             input["setup"]["theater"]["source_value"].as_str().unwrap()
         );
         let center = cell(&input["center"]);
@@ -109,14 +109,16 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
             }
             source.clone()
         };
+        let mut light_deltas = Vec::new();
         state.apply_detonation(
             detonation.clone(),
             0,
-            &scene.sim().session.theater(),
+            &scene.sim().test_parts().session.theater(),
             rules,
             terrain,
-            &mut events,
+            &mut light_deltas,
         );
+        events.apply_radiation_deltas(light_deltas);
         let mut current_source = publish(&mut events);
         let mut frame = 0;
         let refresh = input["refresh_frame"].as_u64().map(|frame| frame as u32);
@@ -125,17 +127,19 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
             let end = expected["frame"].as_u64().unwrap() as u32;
             while frame < end {
                 frame += 1;
+                let mut light_deltas = Vec::new();
                 if refresh == Some(frame) {
                     state.apply_detonation(
                         detonation.clone(),
                         frame,
-                        &scene.sim().session.theater(),
+                        &scene.sim().test_parts().session.theater(),
                         rules,
                         terrain,
-                        &mut events,
+                        &mut light_deltas,
                     );
                 }
-                state.tick_decay(frame, rules, terrain, &mut events);
+                state.tick_decay(frame, rules, terrain, &mut light_deltas);
+                events.apply_radiation_deltas(light_deltas);
                 current_source = publish(&mut events);
             }
             if expected["site"].is_null() {
@@ -213,11 +217,11 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
                 // This is not saved-game Load: RadSite65B3D0 restarts both
                 // clocks, covered by the production DESO load regression.
                 let mut world = crate::sim::world::Simulation::with_seed(0);
-                world.session.set_binary_frame_for_test(frame);
+                world.test_parts_mut().session.set_binary_frame_for_test(frame);
                 world
-                    .session
-                    .set_theater_for_test(scene.sim().session.theater().to_owned());
-                world.radiation = state.clone();
+                    .test_parts_mut().session
+                    .set_theater_for_test(scene.sim().test_parts().session.theater().to_owned());
+                *world.test_parts_mut().radiation = state.clone();
                 let before = world.state_hash();
                 let bytes = save_codec::serialize(&state).unwrap();
                 let restored: RadiationState = save_codec::deserialize(&bytes).unwrap();
@@ -226,9 +230,9 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
                     bytes,
                     "raw component round-trip preserves retained clock bytes"
                 );
-                let site = world.radiation.site_at(center).unwrap().id();
+                let site = world.test_parts_mut().radiation.site_at(center).unwrap().id();
                 world
-                    .radiation
+                    .test_parts_mut().radiation
                     .site_mut_for_test(site)
                     .unwrap()
                     .start_light_timer_for_test(46, 90);
@@ -311,7 +315,7 @@ fn field_operations_match_native_overlap_controls() {
     ))
     .unwrap();
     let scene = crate::sim::arena_fixture::rival_arena_with_size(&fixture.rules, 31, 48);
-    let terrain = scene.map.resolved_terrain.as_ref();
+    let terrain = scene.test_parts().map.resolved_terrain.as_ref();
     for row in native["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let mut rules = fixture.rules.clone();
@@ -325,7 +329,7 @@ fn field_operations_match_native_overlap_controls() {
             row["factor_bits"]
         );
         let mut state = RadiationState::default();
-        let mut lights = crate::sim::light_sources::LightingSources::default();
+        let mut deltas = Vec::new();
         let mut frame = 0;
         for stage in row["stages"].as_array().unwrap() {
             let action = &stage["action"];
@@ -343,17 +347,17 @@ fn field_operations_match_native_overlap_controls() {
                             invoker: None,
                         },
                         frame,
-                        &scene.session.theater(),
+                        &scene.test_parts().session.theater(),
                         &rules,
                         terrain,
-                        &mut lights,
+                        &mut deltas,
                     );
                 }
                 "tick_to" => {
                     let end = u32::try_from(action["frame"].as_u64().unwrap()).unwrap();
                     while frame < end {
                         frame += 1;
-                        state.tick_decay(frame, &rules, terrain, &mut lights);
+                        state.tick_decay(frame, &rules, terrain, &mut deltas);
                     }
                 }
                 "decay" => {
@@ -451,7 +455,7 @@ fn stock_sites_stay_on_the_legacy_wire_without_a_bound_type() {
         "TEMPERATE",
         &rules,
         None,
-        &mut crate::sim::light_sources::LightingSources::default(),
+        &mut Vec::new(),
     );
     let site = state.sites().next().expect("site");
     assert!(
@@ -464,7 +468,8 @@ fn stock_sites_stay_on_the_legacy_wire_without_a_bound_type() {
 fn restore_rejects_missing_or_duplicate_radiation_update_slots() {
     use crate::sim::snapshot::SnapshotRestoreError;
     let mut sim = crate::sim::world::Simulation::new();
-    sim.radiation.apply_detonation(
+    let theater = sim.test_parts().session.theater().to_owned();
+    sim.test_parts_mut().radiation.apply_detonation(
         RadDetonation {
             rx: 10,
             ry: 10,
@@ -475,20 +480,20 @@ fn restore_rejects_missing_or_duplicate_radiation_update_slots() {
             invoker: None,
         },
         0,
-        &sim.session.theater(),
+        &theater,
         RuleSet::empty_for_test(),
         None,
-        &mut crate::sim::light_sources::LightingSources::default(),
+        &mut Vec::new(),
     );
-    let id = sim.radiation.sites().next().expect("site").id();
-    sim.radiation.creation_order_mut_for_test().push(id);
+    let id = sim.test_parts_mut().radiation.sites().next().expect("site").id();
+    sim.test_parts_mut().radiation.creation_order_mut_for_test().push(id);
     assert_eq!(
         sim.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InvalidRadiationSiteOrder(
             "duplicate radiation site in update order"
         ))
     );
-    sim.radiation.creation_order_mut_for_test().clear();
+    sim.test_parts_mut().radiation.creation_order_mut_for_test().clear();
     assert_eq!(
         sim.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InvalidRadiationSiteOrder(
@@ -507,7 +512,8 @@ fn equal_current_fields_with_different_update_order_hash_differently() {
         (&mut reverse, [centers[1], centers[0]]),
     ] {
         for (rx, ry) in order {
-            world.radiation.apply_detonation(
+            let theater = world.test_parts().session.theater().to_owned();
+            world.test_parts_mut().radiation.apply_detonation(
                 RadDetonation {
                     rx,
                     ry,
@@ -518,10 +524,10 @@ fn equal_current_fields_with_different_update_order_hash_differently() {
                     invoker: None,
                 },
                 0,
-                &world.session.theater(),
+                &theater,
                 RuleSet::empty_for_test(),
                 None,
-                &mut crate::sim::light_sources::LightingSources::default(),
+                &mut Vec::new(),
             );
         }
     }
@@ -531,7 +537,7 @@ fn equal_current_fields_with_different_update_order_hash_differently() {
             .map(|(cell, level)| (cell, level.to_bits()))
             .collect::<Vec<_>>()
     };
-    assert_eq!(bits(&forward.radiation), bits(&reverse.radiation));
+    assert_eq!(bits(&forward.test_parts().radiation), bits(&reverse.test_parts().radiation));
     assert_ne!(
         forward.state_hash(),
         reverse.state_hash(),
@@ -542,7 +548,8 @@ fn equal_current_fields_with_different_update_order_hash_differently() {
 #[test]
 fn serialized_radius_that_changes_future_decay_is_hash_relevant() {
     let mut original = crate::sim::world::Simulation::new();
-    original.radiation.apply_detonation(
+    let theater = original.test_parts().session.theater().to_owned();
+    original.test_parts_mut().radiation.apply_detonation(
         RadDetonation {
             rx: 17,
             ry: 24,
@@ -553,16 +560,17 @@ fn serialized_radius_that_changes_future_decay_is_hash_relevant() {
             invoker: None,
         },
         0,
-        &original.session.theater(),
+        &theater,
         RuleSet::empty_for_test(),
         None,
-        &mut crate::sim::light_sources::LightingSources::default(),
+        &mut Vec::new(),
     );
     let mut restored = crate::sim::world::Simulation::new();
-    restored.radiation =
-        save_codec::deserialize(&save_codec::serialize(&original.radiation).unwrap()).unwrap();
-    let site = restored.radiation.site_at((17, 24)).unwrap().id();
+    *restored.test_parts_mut().radiation =
+        save_codec::deserialize(&save_codec::serialize(original.test_parts().radiation).unwrap()).unwrap();
+    let site = restored.test_parts().radiation.site_at((17, 24)).unwrap().id();
     restored
+        .test_parts_mut()
         .radiation
         .site_mut_for_test(site)
         .unwrap()
@@ -570,8 +578,8 @@ fn serialized_radius_that_changes_future_decay_is_hash_relevant() {
     assert_eq!(original.restore_after_snapshot_load(), Ok(()));
     assert_eq!(restored.restore_after_snapshot_load(), Ok(()));
     assert_eq!(
-        original.radiation.cell_level((24, 24)).to_bits(),
-        restored.radiation.cell_level((24, 24)).to_bits()
+        original.test_parts().radiation.cell_level((24, 24)).to_bits(),
+        restored.test_parts().radiation.cell_level((24, 24)).to_bits()
     );
     assert_ne!(
         original.state_hash(),

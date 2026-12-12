@@ -1,7 +1,7 @@
 //! Locomotor unit tests — verifies locomotor state initialization, speed type mapping,
 //! and ObjectType-to-LocomotorState conversion for various unit categories.
 
-use super::*;
+use super::locomotor::*;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -201,20 +201,20 @@ fn test_override_teleport_round_trip() {
     let obj = make_obj(LocomotorKind::Drive, ObjectCategory::Vehicle);
     let mut state = LocomotorState::from_object_type(&obj, 0);
     assert!(!state.is_overridden());
-    assert_eq!(state.kind, LocomotorKind::Drive);
-    assert_eq!(state.layer, MovementLayer::Ground);
+    assert_eq!(state.active_kind(), LocomotorKind::Drive);
+    assert_eq!(state.layer(), MovementLayer::Ground);
 
     // Begin teleport override.
     state.begin_piggyback(LocomotorKind::Teleport, 0);
     assert!(state.is_overridden());
-    assert_eq!(state.kind, LocomotorKind::Teleport);
-    assert_eq!(state.layer, MovementLayer::Ground);
+    assert_eq!(state.active_kind(), LocomotorKind::Teleport);
+    assert_eq!(state.layer(), MovementLayer::Ground);
 
     // End override — should restore Drive.
     assert!(state.end_piggyback().is_some());
     assert!(!state.is_overridden());
-    assert_eq!(state.kind, LocomotorKind::Drive);
-    assert_eq!(state.layer, MovementLayer::Ground);
+    assert_eq!(state.active_kind(), LocomotorKind::Drive);
+    assert_eq!(state.layer(), MovementLayer::Ground);
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn retail_kirov_and_disc_reach_their_authored_hover_altitude() {
         );
         let state = LocomotorState::from_object_type(&obj, 0);
 
-        assert_eq!(state.kind, LocomotorKind::Jumpjet, "[{id}]");
+        assert_eq!(state.active_kind(), LocomotorKind::Jumpjet, "[{id}]");
         let params = state.jumpjet_runtime().unwrap().params();
         assert_eq!(
             params.height(),

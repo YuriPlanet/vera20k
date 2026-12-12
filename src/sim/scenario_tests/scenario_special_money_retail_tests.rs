@@ -58,15 +58,15 @@ fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
     let mut scene = load_session(&root, name, 0x1234_5678, launch)
         .expect("ordinary authored retail Battle startup");
     let sim = scene.sim();
-    let player = sim.session.current_house().unwrap();
-    let neutral = sim.interner.get("Neutral").unwrap();
-    let special = sim.interner.get("Special").unwrap();
-    let computer = sim.interner.get("Computer1").unwrap();
+    let player = sim.test_parts().session.current_house().unwrap();
+    let neutral = sim.test_parts().interner.get("Neutral").unwrap();
+    let special = sim.test_parts().interner.get("Special").unwrap();
+    let computer = sim.test_parts().interner.get("Computer1").unwrap();
     let refinery = sim
         .entities()
         .values()
         .find(|entity| {
-            sim.interner.resolve(entity.type_ref()) == "NAREFN"
+            sim.test_parts().interner.resolve(entity.type_ref()) == "NAREFN"
                 && entity.owner() == neutral
                 && (entity.position.rx(), entity.position.ry()) == (31, 85)
         })
@@ -75,7 +75,7 @@ fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
     let spy = sim
         .entities()
         .values()
-        .find(|entity| sim.interner.resolve(entity.type_ref()) == "SPY" && entity.owner() == player)
+        .find(|entity| sim.test_parts().interner.resolve(entity.type_ref()) == "SPY" && entity.owner() == player)
         .expect("authored current-human SPY is actually admitted")
         .stable_id();
     let rules = &scene.runtime.resources.rules;
@@ -84,19 +84,19 @@ fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
     assert!(!target_type.radar && target_type.power <= 0);
     assert!(!rules.is_build_tech("NAREFN") && target_type.super_weapon.is_none());
     assert!(infiltrator_building_action(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
+        &sim.test_parts().substrate.entities,
+        &sim.test_parts().interner,
+        &sim.test_parts().session,
+        &sim.test_parts().house_alliances,
+        &sim.test_parts().houses,
         spy,
         refinery,
         rules
     ));
-    assert!(sim.houses[&neutral].multiplay_passive() && sim.houses[&special].multiplay_passive());
-    assert_eq!(sim.houses[&player].economy().credits(), 5000);
-    assert_eq!(sim.houses[&computer].economy().credits(), 5000);
-    let initial_neutral_cash = sim.houses[&neutral].economy().credits();
+    assert!(sim.test_parts().houses[&neutral].multiplay_passive() && sim.test_parts().houses[&special].multiplay_passive());
+    assert_eq!(sim.test_parts().houses[&player].economy().credits(), 5000);
+    assert_eq!(sim.test_parts().houses[&computer].economy().credits(), 5000);
+    let initial_neutral_cash = sim.test_parts().houses[&neutral].economy().credits();
 
     // The consumed whole native4571E0 control uses balance0/percent.5 and
     // transfers zero. Initial target cash0 comes from the constructor/caller
@@ -116,7 +116,7 @@ fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
     assert_eq!(gain, 0);
     let command = CommandEnvelope::new(
         player,
-        sim.session.tick() + 1,
+        sim.test_parts().session.tick() + 1,
         Command::CaptureBuilding {
             engineer_id: spy,
             target_building_id: refinery,
@@ -143,7 +143,7 @@ fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
             break;
         }
         assert_eq!(
-            sim.houses[&neutral].economy().credits(),
+            sim.test_parts().houses[&neutral].economy().credits(),
             initial_neutral_cash,
             "no intervening Neutral income/spend before the actual spy entry"
         );
@@ -164,11 +164,11 @@ fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
     let sim = scene.sim();
     assert_eq!(sim.entities().get(refinery).unwrap().owner(), neutral);
     assert_eq!(
-        sim.houses[&player].economy().credits(),
+        sim.test_parts().houses[&player].economy().credits(),
         5000 + gain as i32,
         "a Neutral refinery starts with ctor cash0, not participant launch money; initial Neutral={initial_neutral_cash}"
     );
-    assert_eq!(sim.houses[&neutral].economy().credits(), 0);
-    assert_eq!(sim.houses[&neutral].economy().spent_credits(), 0);
-    assert_eq!(sim.houses[&special].economy().credits(), 0);
+    assert_eq!(sim.test_parts().houses[&neutral].economy().credits(), 0);
+    assert_eq!(sim.test_parts().houses[&neutral].economy().spent_credits(), 0);
+    assert_eq!(sim.test_parts().houses[&special].economy().credits(), 0);
 }

@@ -27,13 +27,13 @@ HasStupidGuardMode=no\n\
 [E1]\nStrength=100\n";
 
 fn mission(sim: &Simulation, id: u64) -> Option<MissionType> {
-    sim.substrate.entities.get(id)?.mission.current().known()
+    sim.test_parts().substrate.entities.get(id)?.mission.current().known()
 }
 
 /// Frames until `id`'s next mission dispatch; 0 or less is the next frame's.
 fn frames_to_dispatch(sim: &Simulation, id: u64) -> i32 {
     let timer = sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(id)
         .unwrap()
@@ -42,7 +42,7 @@ fn frames_to_dispatch(sim: &Simulation, id: u64) -> i32 {
     timer
         .start_frame()
         .wrapping_add(timer.delay())
-        .wrapping_sub(sim.session.binary_frame() as i32)
+        .wrapping_sub(sim.test_parts().session.binary_frame() as i32)
 }
 
 /// Runs frames until the next one dispatches `first` and `second`'s next
@@ -64,7 +64,7 @@ fn advance_until_dispatch_leads(
 }
 
 fn set_target(sim: &mut Simulation, id: u64, target: u64) {
-    sim.substrate
+    sim.test_parts_mut().substrate
         .entities
         .get_mut(id)
         .unwrap()
@@ -86,14 +86,14 @@ fn run_cycle(sim: &mut Simulation, rules: &RuleSet, orca: u64, airfield: u64) ->
     let mut seen = Milestones::default();
     for _ in 0..4000 {
         let _ = sim.advance_tick(&[], Some(rules), None, None, 33);
-        let entity = sim.substrate.entities.get(orca).expect("aircraft survives");
+        let entity = sim.test_parts().substrate.entities.get(orca).expect("aircraft survives");
         let linked = entity.seldom.radio_contacts.contains(airfield)
             && sim
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(airfield)
                 .is_some_and(|af| af.seldom.radio_contacts.contains(orca));
-        let height = air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref());
+        let height = air_movement::current_fly_height(entity, sim.test_parts().map.resolved_terrain.as_ref());
         seen.entered |= mission(sim, orca) == Some(MissionType::Enter);
         seen.linked |= linked;
         seen.landed_linked |= linked && height == 0;
@@ -119,8 +119,8 @@ fn run_cycle(sim: &mut Simulation, rules: &RuleSet, orca: u64, airfield: u64) ->
 /// An Orca of a human or a computer house, landed and out of Ammo.
 fn spent_orca(rules: &RuleSet, human: bool) -> (Simulation, u64, u64) {
     let mut sim = Simulation::new();
-    let owner = sim.interner.intern("Americans");
-    sim.houses
+    let owner = sim.test_parts_mut().interner.intern("Americans");
+    sim.test_parts_mut().houses
         .register(crate::sim::house_state::HouseState::new(
             owner, 0, None, human, 0, 10,
         ));
@@ -138,7 +138,7 @@ fn spent_orca(rules: &RuleSet, human: bool) -> (Simulation, u64, u64) {
         MissionType::AreaGuard
     };
     assert_eq!(mission(&sim, orca), Some(pick));
-    let entity = sim.substrate.entities.get_mut(orca).unwrap();
+    let entity = sim.test_parts_mut().substrate.entities.get_mut(orca).unwrap();
     entity.ammo_mut().unwrap().set_current_for_test(0);
     (sim, orca, airfield)
 }
@@ -182,7 +182,7 @@ fn a_guarding_aircraft_with_a_target_leaves_its_pad_to_attack() {
     let mut relaunched = false;
     for _ in 0..600 {
         let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
-        let entity = sim.substrate.entities.get(orca).expect("aircraft survives");
+        let entity = sim.test_parts().substrate.entities.get(orca).expect("aircraft survives");
         if entity.mission.current() == MissionId::from_known(MissionType::Attack)
             && air_movement::fly_moving(entity)
         {
@@ -199,7 +199,7 @@ fn a_guarding_aircraft_with_a_target_leaves_its_pad_to_attack() {
             "it keeps attacking"
         );
         assert!(
-            !sim.substrate
+            !sim.test_parts().substrate
                 .entities
                 .get(airfield)
                 .unwrap()
@@ -209,8 +209,8 @@ fn a_guarding_aircraft_with_a_target_leaves_its_pad_to_attack() {
             "off its pad it is no contact of the airfield"
         );
     }
-    let entity = sim.substrate.entities.get(orca).unwrap();
-    assert!(air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref()) > 0);
+    let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+    assert!(air_movement::current_fly_height(entity, sim.test_parts().map.resolved_terrain.as_ref()) > 0);
 }
 
 /// The other order: the airfield's Guard visit comes first and the
@@ -245,18 +245,18 @@ fn an_airfield_guard_first_puts_a_guarding_aircraft_with_a_target_to_sleep() {
     let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
     // Past two more Repair visits, `ReloadRate=` 270 frames apart.
     for _ in 0..600 {
-        let entity = sim.substrate.entities.get(orca).expect("aircraft survives");
+        let entity = sim.test_parts().substrate.entities.get(orca).expect("aircraft survives");
         assert_eq!(mission(&sim, orca), Some(MissionType::Sleep));
         assert!(
             entity.attack_target.target().is_some(),
             "it holds its Target"
         );
         assert_eq!(
-            air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref()),
+            air_movement::current_fly_height(entity, sim.test_parts().map.resolved_terrain.as_ref()),
             0
         );
         assert!(
-            sim.substrate
+            sim.test_parts().substrate
                 .entities
                 .get(airfield)
                 .unwrap()
@@ -288,7 +288,7 @@ fn an_airfield_killing_hit_destroys_all_four_docked_aircraft() {
         let id = sim
             .spawn_object("ORCA", "Americans", x, 12, 0, &rules)
             .unwrap();
-        sim.substrate
+        sim.test_parts_mut().substrate
             .entities
             .get_mut(id)
             .unwrap()
@@ -298,17 +298,17 @@ fn an_airfield_killing_hit_destroys_all_four_docked_aircraft() {
         aircraft.push(id);
     }
     let docked = |sim: &Simulation, id| {
-        let e = sim.substrate.entities.get(id).unwrap();
+        let e = sim.test_parts().substrate.entities.get(id).unwrap();
         e.seldom.radio_contacts.contains(airfield)
             && sim
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(airfield)
                 .unwrap()
                 .seldom
                 .radio_contacts
                 .contains(id)
-            && air_movement::current_fly_height(e, sim.map.resolved_terrain.as_ref()) == 0
+            && air_movement::current_fly_height(e, sim.test_parts().map.resolved_terrain.as_ref()) == 0
             && mission(sim, id) == Some(MissionType::Guard)
             && e.ammo().unwrap().current() == e.ammo().unwrap().max()
             && !air_movement::fly_moving(e)
@@ -327,14 +327,14 @@ fn an_airfield_killing_hit_destroys_all_four_docked_aircraft() {
     let airborne = sim
         .spawn_object_at_height("ORCA", "Americans", 18, 18, 0, 0, &rules)
         .unwrap();
-    sim.substrate
+    sim.test_parts_mut().substrate
         .entities
         .get_mut(airborne)
         .unwrap()
         .position
         .put_z(800);
     assert!(
-        !sim.substrate
+        !sim.test_parts().substrate
             .entities
             .get(airfield)
             .unwrap()
@@ -342,7 +342,7 @@ fn an_airfield_killing_hit_destroys_all_four_docked_aircraft() {
             .radio_contacts
             .contains(airborne)
     );
-    let c4 = sim.interner.intern("Super");
+    let c4 = sim.test_parts_mut().interner.intern("Super");
     sim.commit_direct_damage_receiver(
         &rules,
         None,
@@ -362,11 +362,11 @@ fn an_airfield_killing_hit_destroys_all_four_docked_aircraft() {
     );
     for id in aircraft {
         assert!(
-            sim.substrate.entities.get(id).is_none_or(|e| !e.is_alive()),
+            sim.test_parts().substrate.entities.get(id).is_none_or(|e| !e.is_alive()),
             "docked aircraft {id} must die in the building's killing hit",
         );
     }
-    assert!(sim.substrate.entities.get(airborne).unwrap().is_alive());
+    assert!(sim.test_parts_mut().substrate.entities.get(airborne).unwrap().is_alive());
 }
 
 /// The native Helipad gate does not test aircraft height. An already-linked
@@ -387,7 +387,7 @@ fn a_linked_airborne_aircraft_crashes_in_the_airfields_damage_transaction() {
     )))
     .unwrap();
     let (mut sim, plane, airfield) = spent_orca(&rules, true);
-    sim.substrate
+    sim.test_parts_mut().substrate
         .entities
         .get_mut(plane)
         .unwrap()
@@ -406,7 +406,7 @@ fn a_linked_airborne_aircraft_crashes_in_the_airfields_damage_transaction() {
         RadioResponse::Roger
     );
     assert!(
-        sim.substrate
+        sim.test_parts().substrate
             .entities
             .get(airfield)
             .unwrap()
@@ -414,7 +414,7 @@ fn a_linked_airborne_aircraft_crashes_in_the_airfields_damage_transaction() {
             .radio_contacts
             .contains(plane)
     );
-    let c4 = sim.interner.intern("DockC4");
+    let c4 = sim.test_parts_mut().interner.intern("DockC4");
     let effects = world_receiver::commit_entities(
         &mut sim,
         &mut world_receiver::ReceiverRun::default(),
@@ -436,7 +436,7 @@ fn a_linked_airborne_aircraft_crashes_in_the_airfields_damage_transaction() {
         &mut Vec::new(),
     );
     let plane = sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(plane)
         .expect("crashing plane remains represented");
@@ -477,8 +477,8 @@ fn a_non_helipad_kills_near_contacts_and_releases_distant_contacts() {
             .spawn_object("VICTIM", "Americans", 18, 10, 0, &rules)
             .unwrap();
         let centre =
-            ground_pose::object_get_coords(sim.substrate.entities.get(building).unwrap(), None);
-        sim.substrate
+            ground_pose::object_get_coords(sim.test_parts().substrate.entities.get(building).unwrap(), None);
+        sim.test_parts_mut().substrate
             .entities
             .get_mut(unit)
             .unwrap()
@@ -500,7 +500,7 @@ fn a_non_helipad_kills_near_contacts_and_releases_distant_contacts() {
             ),
             RadioResponse::Roger
         );
-        let c4 = sim.interner.intern("Super");
+        let c4 = sim.test_parts_mut().interner.intern("Super");
         sim.commit_direct_damage_receiver(
             &rules,
             None,
@@ -519,7 +519,7 @@ fn a_non_helipad_kills_near_contacts_and_releases_distant_contacts() {
             &mut FrameEffects::default(),
         );
         assert_eq!(
-            sim.substrate
+            sim.test_parts().substrate
                 .entities
                 .get(unit)
                 .is_none_or(|e| !e.is_alive()),
@@ -548,8 +548,8 @@ fn a_guarding_aircraft_scans_passively_unless_its_type_may_not_and_takes_nothing
         };
         let rules = RuleSet::from_ini(&IniFile::from_str(&text)).expect("rules");
         let (mut sim, orca, airfield) = spent_orca(&rules, true);
-        let enemy = sim.interner.intern("Russians");
-        sim.houses
+        let enemy = sim.test_parts_mut().interner.intern("Russians");
+        sim.test_parts_mut().houses
             .register(crate::sim::house_state::HouseState::new(
                 enemy, 1, None, true, 0, 10,
             ));
@@ -560,14 +560,14 @@ fn a_guarding_aircraft_scans_passively_unless_its_type_may_not_and_takes_nothing
         let mut scans = std::collections::BTreeSet::new();
         for _ in 0..300 {
             let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
-            let entity = sim.substrate.entities.get(orca).expect("aircraft survives");
+            let entity = sim.test_parts().substrate.entities.get(orca).expect("aircraft survives");
             assert_eq!(mission(&sim, orca), Some(MissionType::Guard));
             assert!(
                 entity.attack_target.target().is_none(),
                 "the scan takes nothing"
             );
             scans.insert(
-                sim.substrate
+                sim.test_parts().substrate
                     .entities
                     .passive_scan(orca)
                     .unwrap()
@@ -601,7 +601,7 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
         target: rhino,
     } = crate::headless_scenario::retail_harrier_dock_scene_on_map(&retail, "XMP03T4.MAP")
         .expect("retail scene");
-    let tick = runtime.simulation.session.tick() + 1;
+    let tick = runtime.simulation.test_parts().session.tick() + 1;
     let orders: Vec<CommandEnvelope> = harriers
         .iter()
         .map(|&attacker_id| {
@@ -625,7 +625,7 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
         let sim = &runtime.simulation;
         for (n, &harrier) in harriers.iter().enumerate() {
             let entity = sim
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(harrier)
                 .expect("Harrier survives");
@@ -633,12 +633,12 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
             fired[n] |= ammo.current() < ammo.max();
             let linked = entity.seldom.radio_contacts.contains(airfield)
                 && sim
-                    .substrate
+                    .test_parts().substrate
                     .entities
                     .get(airfield)
                     .is_some_and(|af| af.seldom.radio_contacts.contains(harrier));
             let height =
-                air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref());
+                air_movement::current_fly_height(entity, sim.test_parts().map.resolved_terrain.as_ref());
             let seen = &mut seen[n];
             seen.entered |= fired[n] && mission(sim, harrier) == Some(MissionType::Enter);
             seen.linked |= linked;
@@ -678,13 +678,13 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
     assert_eq!(rules.bridge_warheads.c4_name, "Super");
     let sim = &mut runtime.simulation;
     let health = sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(airfield)
         .unwrap()
         .health
         .current();
-    let c4 = sim.interner.intern(&rules.bridge_warheads.c4_name);
+    let c4 = sim.test_parts_mut().interner.intern(&rules.bridge_warheads.c4_name);
     sim.commit_direct_damage_receiver(
         rules,
         Some(runtime.resources.rules.overlay_registry()),
@@ -704,7 +704,7 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
     );
     for harrier in harriers {
         assert!(
-            sim.substrate
+            sim.test_parts().substrate
                 .entities
                 .get(harrier)
                 .is_none_or(|e| !e.is_alive()),

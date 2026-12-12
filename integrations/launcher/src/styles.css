@@ -44,18 +44,25 @@ html.app-booting #earth-canvas {
 
 /* Sleek cobalt scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(4, 10, 20, 0.35);
+  background: rgba(4, 10, 20, 0.42);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(86, 168, 255, 0.38);
-  border-radius: 3px;
+  background: rgba(94, 176, 255, 0.46);
+  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(114, 194, 255, 0.68);
+  background: rgba(124, 202, 255, 0.78);
+}
+::-webkit-scrollbar-thumb:active {
+  background: rgba(154, 218, 255, 0.92);
+}
+.overflow-y-auto,
+.overflow-auto {
+  overscroll-behavior: contain;
 }
 
 /* Orbital Earth instant backdrop fallback (clean deep-space navy-blue gradient) */
@@ -832,6 +839,50 @@ body.is-dragging-seat * {
 .team-drop-zone.drag-over {
   background: rgba(34, 98, 194, 0.24);
   box-shadow: inset 0 0 0 1px rgba(126, 198, 255, 0.62);
+}
+
+.color-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 5px 0 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #7aa8d4;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.color-picker-btn:hover:not(:disabled),
+.color-picker-btn[data-color-menu-open="true"] {
+  color: #ffffff;
+  background-color: rgba(28, 72, 138, 0.38);
+  border-color: rgba(112, 182, 255, 0.42);
+}
+.color-picker-btn:focus-visible {
+  outline: none;
+  color: #ffffff;
+  background-color: rgba(28, 72, 138, 0.44);
+  border-color: rgba(128, 198, 255, 0.65);
+}
+.color-list-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.color-list-swatch.is-random {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 32, 60, 0.85);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  color: #dbeeff;
+  border-style: dashed;
+  border-color: rgba(136, 204, 255, 0.85);
 }
 
 .color-dot {

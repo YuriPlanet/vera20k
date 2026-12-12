@@ -1,0 +1,250 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
+//! Lean ECS world and component data substrate (`vera20k-sim-world`).
+//!
+//! Sits cleanly above Layer 0 (`vera20k-sim-base`, `vera20k-sim-pathfinding`,
+//! `vera20k-sim-bridge`) and below sibling phase/subsystem crates and the
+//! `vera20k-sim` tick orchestrator. Preserves exact `src/sim/...` file paths
+//! and `sim::...` module paths.
+
+#![cfg_attr(
+    all(feature = "test-support", not(test)),
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "test-support compiles seams only higher crates' tests call"
+    )
+)]
+#![cfg_attr(
+    test_focus,
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "a focused test build compiles only its group's tests"
+    )
+)]
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
+compile_error!("browser builds require --features wasm");
+
+// Lower crates at the exact `crate::...` paths the simulation expects.
+use vera20k_map::{map, rules};
+use vera20k_skirmish_launch::skirmish_launch;
+use vera20k_util::util;
+
+#[cfg(any(test, feature = "test-support"))]
+use vera20k_rules::test_fixture;
+
+#[path = ".."]
+pub mod sim {
+    pub use vera20k_sim_base::sim::*;
+    pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
+    pub use vera20k_sim_pathfinding::sim::pathfinding;
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub mod ai_team_oracle_fixture;
+    pub mod authority_tokens;
+    pub mod bounce;
+    #[cfg(any(test, feature = "test-support"))]
+    pub mod bridge_hierarchy_fixture;
+    pub mod building_construction;
+    pub mod cell_kernel_math;
+    pub mod cell_neighbors_state;
+    pub mod command;
+    pub mod command_queue;
+    pub mod components;
+    pub mod flashing_state;
+    pub mod limpet_state;
+    pub mod selection;
+
+    pub mod anim_class {
+        pub mod runtime_state;
+        pub mod world_coord;
+
+        pub use runtime_state::{
+            AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime, COMBAT_EXPLOSION_DRAW_FLAGS,
+            COMBAT_EXPLOSION_Z_ADJUST,
+        };
+        pub use world_coord::AnimWorldCoord;
+    }
+
+    pub mod combat {
+        pub mod burst;
+        pub mod damage_event;
+        pub mod gattling_state;
+        pub mod health_state;
+        pub mod inviso_scatter;
+        pub mod parasite_state;
+        pub mod rof;
+        pub mod state;
+        pub mod tar_com;
+        pub mod target_kind;
+        pub mod threat_mask;
+        pub mod veterancy_state;
+
+        pub use damage_event::{
+            DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
+            TerrainDamageEvent,
+        };
+        pub use gattling_state::{GattlingState, Increase, Report, TurretAnimCounter};
+        pub use health_state::{Health, health_category};
+        pub use parasite_state::{
+            CHRONO_WARP_SUPPRESSION_FRAMES, FORCED_RELEASE_SUPPRESSION_FRAMES, FootParasite,
+            GrappleState, LAUNCH_LOCK_FRAMES, ParasiteState, owner_uses_grapple,
+        };
+        pub use state::{
+            BUNKER_AIR_WEAPON, BaseDefenseResponseState, BerserkState, CombatLightRequest,
+            KillRecord, LastFireFrame, RetargetAfterStop, ScreenShakeUpdate, WeaponSlot,
+        };
+        pub use tar_com::TarCom;
+        pub use target_kind::TargetKind;
+        pub use veterancy_state::{
+            LEVEL_ELITE, LEVEL_ROOKIE, LEVEL_UNSAMPLED, LEVEL_VETERAN, Promotion, RANK_ELITE_U16,
+            RANK_ROOKIE_U16, RANK_VETERAN_U16, Veterancy, VeterancyRank,
+        };
+    }
+
+    pub mod crates {
+        pub mod state;
+
+        pub use state::{
+            CRATE_SLOT_CAPACITY, CrateAuthority, CrateSlot, CrateSlotUpdates, crate_timer_words,
+        };
+    }
+
+    pub mod radio {
+        pub mod contacts;
+        pub mod tether;
+
+        pub use contacts::Contacts;
+        pub use tether::Tether;
+    }
+
+    pub mod mission {
+        pub mod control;
+        pub mod leaf;
+        pub mod state;
+        pub mod timer;
+        pub mod verb;
+
+        pub use crate::rules::mission_data::{MISSION_COUNT, MissionType};
+        pub use control::{MissionControl, MissionControlEntry};
+        pub use leaf::MissionLeafState;
+        pub use state::{MissionCom, MissionId};
+        pub use timer::{MissionDispatchTimer, MissionTimer};
+        pub const MISSION_STUB_FRAMES: i32 = 450;
+    }
+
+    pub mod movement {
+        pub mod drive_state;
+        pub mod facing_class;
+        pub mod fly_height;
+        pub mod group_destination;
+        pub mod hover_state;
+        pub mod infantry_entry;
+        pub mod jumpjet_state;
+        pub use jumpjet_state::jumpjet_flight;
+        pub mod locomotion {
+            pub mod piggyback;
+
+            pub use piggyback::{BeginOutcome, LocomotorRuntimePayload, StashedLocomotor};
+        }
+        pub mod locomotor;
+        pub mod locomotor_ready;
+        pub mod movement_bridge;
+        pub mod nav_state;
+        pub mod position;
+        pub mod rocket_movement;
+        pub mod slope_state;
+        pub mod state;
+        pub mod teleport_state;
+        pub mod track_fresh_dispatch;
+        pub mod track_state;
+        pub mod tunnel_movement;
+
+        pub use drive_state::{
+            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime,
+            TrackStateMutation,
+        };
+        pub use facing_class::FacingClass;
+        pub use hover_state::HoverRuntime;
+        pub use jumpjet_state::{JumpjetOrderHost, JumpjetRuntime, MoveToOutcome, StopOutcome};
+        pub use movement_bridge::{OnBridge, RuntimeBridgeTransitionState};
+        pub use nav_state::NavigationState;
+        pub use position::Position;
+        pub use slope_state::{SLOPE_TRANSITION_FRAMES, SlopeRenderPhase, SlopeTransitionState};
+        pub use state::{
+            DestinationTiming, FlySlowFacts, FlySpeedFacts, InfantrySpot,
+            LowBridgeTubeMovementState, MIN_CREEP_SPEED, OccupationEnable, ScatterFlags,
+            SetterForceReassign, coord_cell, current_fly_speed, fly_may_slow,
+        };
+        pub use teleport_state::{
+            ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState,
+        };
+        pub use track_state::{TrackFamily, TrackInvocation, TrackProgress, invocation_budget};
+    }
+
+    pub mod multiplayer_checksum {
+        pub mod retail;
+
+        pub use retail::{
+            ChecksumObject, RTTI_ANIM, RetailChecksumAccumulator, SYNC_EXEMPT_ANIM_ID,
+        };
+    }
+
+    pub mod production {
+        pub use vera20k_sim_base::sim::production_types;
+        pub mod state;
+
+        pub use production_types::ProductionCategory;
+        pub use state::{AiPlacementTimer, AiSellRepair, RepairByte};
+    }
+
+    pub mod projectile {
+        pub mod coord;
+
+        pub use coord::ProjectileCoord;
+    }
+
+    pub mod replay {
+        pub mod native_format;
+
+        pub use native_format::*;
+    }
+
+    pub mod snapshot {
+        pub mod retired_driver;
+        pub mod saved_ids;
+        pub mod static_sound;
+    }
+
+    pub mod superweapon {
+        pub mod airstrike_tint;
+        pub mod state;
+
+        pub use state::{
+            ChronoScreenCommand, ChronoScreenState, DropPodFlight, PaidSuperWeaponSelection,
+        };
+    }
+
+    pub mod teams {
+        pub mod house_creation;
+        pub mod table;
+    }
+
+    pub mod world {
+        pub mod frame_channel;
+        pub mod network_queue;
+        #[cfg(feature = "unit-ai-split")]
+        pub mod per_cell_profile;
+        pub mod sound_target;
+
+        pub use network_queue::{
+            NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,
+            NetworkQueues,
+        };
+        pub use sound_target::TriggerSoundTarget;
+    }
+}

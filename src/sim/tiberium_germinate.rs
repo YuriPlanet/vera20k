@@ -49,7 +49,7 @@ pub(super) fn finish_generated_ore(
     basic: &crate::map::basic::BasicSection,
     native_rect: (u16, u16),
 ) -> Result<GeneratedCellAttributesReceipt, crate::rules::overlay_types::TiberiumImageError> {
-    let queues = crate::sim::runtime::initialize_native_tiberium_queues(
+    let queues = crate::sim::ore_growth::initialize_native_tiberium_queues(
         occupancy,
         terrain_objects,
         ore_growth_config,

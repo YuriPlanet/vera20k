@@ -126,217 +126,10 @@ pub(crate) use grapple::reset_parasite_grapple;
 #[path = "parasite_grapple.rs"]
 mod grapple;
 
-/// Foot+698 launch lock: `TechnoClass::Fire @ 0x006FF81F` stores
-/// `Frame + 0x14`; GetFireError `0x006FCAE1` refuses parasite shots before it.
-pub(crate) const LAUNCH_LOCK_FRAMES: u32 = 0x14;
-
-/// Forced releases (repair `Receive_Radio 0x1C`, heal, Iron Curtain, grinder)
-/// arm the suppression timer with 50 frames before ExitUnit.
-pub(crate) const FORCED_RELEASE_SUPPRESSION_FRAMES: i32 = 50;
-
-/// The Chrono Warp's release of a Naval eater (`SuperClass::Launch` case 4,
-/// `0x006CC78F..0x006CC7B7`): suppression 500, then ExitUnit.
-pub(crate) const CHRONO_WARP_SUPPRESSION_FRAMES: i32 = 500;
-
-/// Retained ParasiteClass instance fields. The owner (`+0x24`) is the entity
-/// storing this value.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ParasiteState {
-    /// `+0x28` Victim (FootClass).
-    victim: Option<u64>,
-    /// `+0x2C` suppression timer. Armed by third-party damage and forced
-    /// releases; a release while it runs deletes the owner with its host.
-    suppression: CdTimer,
-    /// `+0x38` damage-delivery timer (bite cadence).
-    damage: CdTimer,
-    /// Parasite+44..54: retained animation and manager-controlled progress.
-    /// Load6295B0 preserves these while restarting only the two timers.
-    grapple: grapple::GrappleState,
-}
-
-impl std::hash::Hash for ParasiteState {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.victim.hash(state);
-        self.suppression.hash(state);
-        self.damage.hash(state);
-        // Preserve the established non-grapple hash while including every
-        // nondefault field named by native ComputeCRC6294D0.
-        if self.grapple != Default::default() {
-            b"parasite-grapple-v371".hash(state);
-            self.grapple.hash(state);
-        }
-    }
-}
-
-impl ParasiteState {
-    /// `ParasiteClass(owner) @ 0x006292B0`: both timers start at the current
-    /// frame with zero duration (already expired); no victim.
-    fn constructed(frame: u32) -> Self {
-        Self {
-            victim: None,
-            suppression: CdTimer::started(frame as i32, 0),
-            damage: CdTimer::started(frame as i32, 0),
-            grapple: Default::default(),
-        }
-    }
-
-    /// `+0x28` Victim, which the owner's own `Can_Enter_Cell` also reads
-    /// (Unit `0x0073F530`, Infantry `0x0051C259`).
-    pub(crate) fn victim(&self) -> Option<u64> {
-        self.victim
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_victim_for_test(&mut self, victim: Option<u64>) {
-        self.victim = victim;
-    }
-
-    pub(crate) fn grapple_anim(&self) -> Option<u64> {
-        self.grapple.anim()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn suppression(&self) -> &CdTimer {
-        &self.suppression
-    }
-
-    fn suppress(&mut self, frame: u32, duration: i32) {
-        self.suppression = CdTimer::started(frame as i32, duration);
-    }
-
-    /// ParasiteClass::Load `0x006295DB..0x006295F3`: both timers restart at
-    /// the load frame with zero duration.
-    fn restart_timers_after_load(&mut self, frame: u32) {
-        self.suppression = CdTimer::started(frame as i32, 0);
-        self.damage = CdTimer::started(frame as i32, 0);
-    }
-}
-
-/// A Foot's parasite fields: the ParasiteClass it owns as a parasite, the
-/// eater attached to it as a victim, the launch lock, its paralysis and the
-/// reselect memo.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct FootParasite {
-    /// Foot+69C `ParasiteImUsing`: this owner's ParasiteClass, allocated by
-    /// `TechnoClass::Init_Managers @ 0x006F4145` for a weapon-0 Parasite
-    /// warhead (attack dog, Terror Drone). Hashed and persisted (v193).
-    class: Option<Box<ParasiteState>>,
-    /// Foot+694 `ParasiteEatingMe`: the owner whose parasite is attached to
-    /// this victim (AttachTo `0x0062AB2B`). Hashed and persisted (v193).
-    eater: Option<u64>,
-    /// Foot+698: frame before which parasite shots at this Foot are refused
-    /// (`TechnoClass::Fire @ 0x006FF81F`, GetFireError `0x006FCAE1`).
-    launch_lock: u32,
-    /// Foot+6A0 ParalysisTimer. FootClass ctor `0x004D33FC` starts it at the
-    /// construction frame with zero duration; ParasiteClass arms it (bites,
-    /// release) and clears it, as does FootClass::IronCurtain `0x004DEAE0`.
-    /// The Squid grapple refreshes the host timer and clears the released
-    /// owner's timer (`0x0062987A`, `0x0062989E`, `0x00629CFF`).
-    paralysis: CdTimer,
-    /// Techno+432 ReselectIfLimboed memo (`TechnoClass::Fire @ 0x006FF79C`),
-    /// consumed by a successful parasite release. Process-local like
-    /// `selected`: written only for the local player's selection, so it is
-    /// saved but never folded into the peer hash.
-    limbo_reselect: bool,
-}
-
-impl FootParasite {
-    /// The FootClass constructor's fields: paralysis started at
-    /// `construction_frame` with zero duration (`0x004D33FC`).
-    pub(crate) fn new(construction_frame: u32) -> Self {
-        Self {
-            paralysis: CdTimer::started(construction_frame as i32, 0),
-            ..Self::default()
-        }
-    }
-
-    /// This owner's ParasiteClass, when it has one.
-    pub(crate) fn class(&self) -> Option<&ParasiteState> {
-        self.class.as_deref()
-    }
-
-    /// The owner whose parasite is attached to this victim.
-    pub fn eater(&self) -> Option<u64> {
-        self.eater
-    }
-
-    /// Foot+694's infestation test in What_Action700370..70038B. Queries
-    /// never expose or mutate the retained parasite-owner identity.
-    pub fn is_infested(&self) -> bool {
-        self.eater.is_some()
-    }
-
-    /// The frame before which parasite shots at this Foot are refused.
-    pub(crate) fn launch_lock(&self) -> u32 {
-        self.launch_lock
-    }
-
-    /// ParasiteClass `SuppressionTimer` (`+0x2C`) for a holder outside this
-    /// module: Phobos `PassengerDeletion` suppresses it for 50 frames before
-    /// `ExitUnit`.
-    pub(crate) fn suppress_parasite(&mut self, frame: u32, duration: i32) {
-        if let Some(class) = self.class_mut() {
-            class.suppress(frame, duration);
-        }
-    }
-
-    /// The ParalysisTimer.
-    pub(crate) fn paralysis(&self) -> CdTimer {
-        self.paralysis
-    }
-
-    /// `FootClass::IsParalyzed @ 0x004DE770` (vtable +0x380): the Foot+6A0
-    /// ParalysisTimer    /// has time left. Readers: GetFireError `0x006FC623`/`0x006FCCD5`,
-    /// CloakingTick `0x006FB775`, ShouldUncloak `0x006FBCC0`, and the
-    /// locomotor movement setters.
-    pub(crate) fn is_paralyzed(&self, frame: u32) -> bool {
-        self.paralysis.remaining(frame as i32) != 0
-    }
-
-    /// `TechnoClass::Init_Managers @ 0x006F4145`: allocate this owner's
-    /// ParasiteClass ([`type_allocates_parasite`]).
-    pub(crate) fn allocate_class(&mut self, frame: u32) {
-        self.class = Some(Box::new(ParasiteState::constructed(frame)));
-    }
-
-    fn class_mut(&mut self) -> Option<&mut ParasiteState> {
-        self.class.as_deref_mut()
-    }
-
-    /// ParalysisTimer = {Frame, 0}: a release's victim reset
-    /// (`0x0062A862`) and FootClass::IronCurtain `0x004DEAE0`.
-    pub(crate) fn end_paralysis(&mut self, frame: u32) {
-        self.paralysis = CdTimer::started(frame as i32, 0);
-    }
-
-    /// ParasiteClass::Load `0x006295DB..0x006295F3` for this owner's class.
-    pub(crate) fn restart_timers_after_load(&mut self, frame: u32) {
-        if let Some(class) = self.class_mut() {
-            class.restart_timers_after_load(frame);
-        }
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl FootParasite {
-    pub(crate) fn set_eater_for_test(&mut self, eater: Option<u64>) {
-        crate::sim::game_entity::NameNote::fixture();
-        self.eater = eater;
-    }
-
-    pub fn set_paralysis_for_test(&mut self, paralysis: CdTimer) {
-        self.paralysis = paralysis;
-    }
-}
-
-/// Naval+Organic owners (retail `[SQD]`) run the grapple machine `0x006297F0`
-/// from the class AI (`0x00629FE4..0x0062A00C`).
-///
-/// This predicate selects the separate grapple progression; launch,
-/// relationship, admission and release remain the same shared owners.
-pub(crate) fn owner_uses_grapple(object: &ObjectType) -> bool {
-    object.naval && object.organic
-}
+pub use vera20k_sim_world::sim::combat::parasite_state::{
+    CHRONO_WARP_SUPPRESSION_FRAMES, FORCED_RELEASE_SUPPRESSION_FRAMES, FootParasite,
+    LAUNCH_LOCK_FRAMES, ParasiteState, owner_uses_grapple,
+};
 
 /// `TechnoClass::Init_Managers @ 0x006F40FC..0x006F412A`: non-buildings whose
 /// weapon 0 (the elite weapon when elite, through `GetWeapon(0)`) carries a
@@ -435,7 +228,7 @@ impl Simulation {
             return;
         };
         // 0x0062A9D8: the first bite lands on the victim's next AI visit.
-        state.damage = CdTimer::started(frame as i32, 0);
+        state.arm_damage_timer(frame, 0);
         if !parasite_can_infect(
             &self.substrate.entities,
             &self.interner,
@@ -473,14 +266,14 @@ impl Simulation {
         let victim_entity = self.substrate.entities.get_mut(victim).unwrap();
         // The eater is a holding any expiry reaches (the pointer-expiry index).
         let _ = victim_entity.note_names();
-        victim_entity.parasite.eater = Some(owner);
+        victim_entity.parasite.attach_eater(owner);
         if let Some(state) = self
             .substrate
             .entities
             .get_mut(owner)
             .and_then(|o| o.parasite.class_mut())
         {
-            state.victim = Some(victim);
+            state.attach_victim(victim);
         }
     }
 
@@ -518,7 +311,8 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities, &mut self.substrate.slave_managers,
+            &mut self.substrate.entities,
+            &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -689,11 +483,11 @@ fn parasite_reselect(
     let Some(entity) = entities.get(owner) else {
         return;
     };
-    if !entity.parasite.limbo_reselect || !house_is_human_player(session, houses, entity.owner()) {
+    if !entity.parasite.limbo_reselect() || !house_is_human_player(session, houses, entity.owner()) {
         return;
     }
     if let Some(entity) = entities.get_mut(owner) {
-        entity.parasite.limbo_reselect = false;
+        entity.parasite.clear_limbo_reselect();
     }
     techno_select(
         entities,
@@ -724,7 +518,7 @@ impl Simulation {
             .substrate
             .entities
             .get(victim)
-            .and_then(|v| v.parasite.eater)
+            .and_then(|v| v.parasite.eater())
         else {
             return;
         };
@@ -734,7 +528,7 @@ impl Simulation {
         let Some(state) = owner_entity.parasite.class() else {
             return;
         };
-        let Some(victim) = state.victim else {
+        let Some(victim) = state.victim() else {
             return;
         };
         let Some(owner_object) = self.object_type(owner_entity.type_ref(), rules) else {
@@ -753,7 +547,7 @@ impl Simulation {
         let Some(warhead) = rules.weapon_warhead(weapon) else {
             return;
         };
-        if !state.damage.expired(frame as i32) {
+        if !state.damage_due(frame) {
             return;
         }
         let (rof, damage, paralyzes) = (weapon.rof, weapon.damage, warhead.paralyzes);
@@ -766,11 +560,11 @@ impl Simulation {
             .parasite
             .class_mut()
             .unwrap()
-            .damage = CdTimer::started(frame as i32, rof);
+            .arm_damage_timer(frame, rof);
         let Some(victim_entity) = self.substrate.entities.get_mut(victim) else {
             return;
         };
-        victim_entity.parasite.paralysis = CdTimer::started(frame as i32, paralyzes);
+        victim_entity.parasite.arm_paralysis(frame, paralyzes);
         let infantry = victim_entity.category() == EntityCategory::Infantry;
         let location = ground_pose::position_world_coord(&victim_entity.position);
         let raw = victim_entity.body_facing_current(frame);
@@ -930,7 +724,7 @@ impl Simulation {
         let Some(owner_entity) = self.substrate.entities.get(owner) else {
             return;
         };
-        let Some(victim) = owner_entity.parasite.class().and_then(|s| s.victim) else {
+        let Some(victim) = owner_entity.parasite.class().and_then(|s| s.victim()) else {
             return;
         };
         let Some(owner_object) = self.object_type(owner_entity.type_ref(), rules) else {
@@ -940,7 +734,7 @@ impl Simulation {
         let suppressed = owner_entity
             .parasite
             .class()
-            .is_some_and(|s| s.suppression.remaining(frame as i32) != 0);
+            .is_some_and(|s| s.is_suppressed(frame));
         let (speed_type, movement_zone) = (owner_object.speed_type, owner_object.movement_zone);
         let rof =
             weapon_zero(rules, owner_object, owner_entity.veterancy.rank()).map_or(0, |w| w.rof);
@@ -1034,7 +828,8 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                &mut self.substrate.entities,
+                &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1087,7 +882,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
-                entity.parasite.paralysis = CdTimer::started(frame as i32, rof.wrapping_mul(3));
+                entity.parasite.arm_paralysis(frame, rof.wrapping_mul(3));
             }
             // ExitUnit62A7E0..62A84B, before clearing the victim fields.
             reset_parasite_grapple(
@@ -1171,7 +966,7 @@ impl Simulation {
         else {
             return;
         };
-        if state.victim != Some(expired) {
+        if state.victim() != Some(expired) {
             return;
         }
         let victim = expired;
@@ -1184,7 +979,7 @@ impl Simulation {
             victim,
             rules,
         );
-        let suppressed = state.suppression.remaining(frame as i32) != 0;
+        let suppressed = state.is_suppressed(frame);
         // Owner vtable +0x160 (0x0041BF40): Iron Curtain protects it here.
         let owner_protected = self.substrate.entities.get(owner).is_some_and(|o| {
             crate::sim::superweapon::invulnerability::is_invulnerable(
@@ -1194,7 +989,7 @@ impl Simulation {
         });
         if suppressed && !owner_protected {
             if let Some(entity) = self.substrate.entities.get_mut(victim) {
-                entity.parasite.eater = None;
+                entity.parasite.clear_eater();
             }
             self.substrate.clear_parasite_victim(owner);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
@@ -1263,7 +1058,8 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                &mut self.substrate.entities,
+                &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1412,11 +1208,18 @@ fn parasite_release_coords(
         victim_cell.0.wrapping_add(dx as i16),
         victim_cell.1.wrapping_add(dy as i16),
     );
-    let naval_owner = substrate
+    let owner_object = substrate
         .entities
         .get(owner)
-        .and_then(|o| interner.object_type(o.type_ref(), rules))
-        .is_some_and(|o| o.naval);
+        .and_then(|o| interner.object_type(o.type_ref(), rules));
+    // Phobos' hook stops at `CanExistOnVictimCell`. The adjacent fallback
+    // reads `Naval=` again at `0x62AD5A`, before the Phobos hook, so a
+    // `Naval=yes` owner would still release beside the victim. VERA applies
+    // the documented `no` answer here too, so `no` refuses both release paths.
+    if owner_object.and_then(|object| object.parasite_allow_water_exit(rules)) == Some(false) {
+        return None;
+    }
+    let naval_owner = owner_object.is_some_and(|o| o.naval);
     if !naval_owner
         && land_blocks_release(resolved_terrain.as_ref(), overlays, adjacent, victim_cell)
     {
@@ -1489,19 +1292,32 @@ fn parasite_can_place_at_victim(
         victim_entity.position.ry() as i16,
     );
     let owner_entity = entities.get(owner);
-    let naval = owner_entity
-        .and_then(|o| interner.object_type(o.type_ref(), rules))
-        .is_some_and(|o| o.naval);
-    if !naval {
-        if owner_entity.is_some_and(|o| o.category() == EntityCategory::Unit)
-            && terrain_objects
-                .cell_index()
-                .contains_key(&(cell.0 as u16, cell.1 as u16))
-        {
-            return false;
-        }
-        if land_blocks_release(terrain, overlays, cell, cell) {
-            return false;
+    let owner_object = owner_entity.and_then(|o| interner.object_type(o.type_ref(), rules));
+    // Phobos `ParasiteClass_CanExistOnVictimCell_AllowWaterExit @ 0x0062AB69`
+    // (`src/Ext/Techno/Hooks.cpp`, hook length 6): the type's key, else
+    // `[General]`'s, else the native `Naval=` byte at `TechnoType+0xCCE`.
+    // `no` jumps to ForceFail `0x0062AB4B`; `yes` jumps over the non-naval
+    // Unit/terrain-object test at `0x0062AB77..0x0062ABA4` and the
+    // Water/Beach/Rock plus bridge tests at `0x0062ABA5..0x0062AC04` straight
+    // to the final `CellClass::GetBuilding 0x0047C520` test at `0x0062AC0F`,
+    // which every answer keeps.
+    match owner_object.and_then(|object| object.parasite_allow_water_exit(rules)) {
+        Some(false) => return false,
+        Some(true) => {}
+        None => {
+            let naval = owner_object.is_some_and(|o| o.naval);
+            if !naval {
+                if owner_entity.is_some_and(|o| o.category() == EntityCategory::Unit)
+                    && terrain_objects
+                        .cell_index()
+                        .contains_key(&(cell.0 as u16, cell.1 as u16))
+                {
+                    return false;
+                }
+                if land_blocks_release(terrain, overlays, cell, cell) {
+                    return false;
+                }
+            }
         }
     }
     occupancy
@@ -1654,7 +1470,8 @@ fn parasite_unlimbo_request(
         object_placement_scope.depth(),
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1715,7 +1532,7 @@ pub(crate) fn prepare_limbo_launch(
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
-        entities.get_mut(firer).unwrap().parasite.limbo_reselect = true;
+        entities.get_mut(firer).unwrap().parasite.mark_limbo_reselect();
     }
     // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
     // Infantry target remembers its team (+0x434) before the firer's
@@ -1760,7 +1577,7 @@ pub(crate) fn finish_limbo_launch(
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
         )
     {
-        target.parasite.launch_lock = frame.wrapping_add(LAUNCH_LOCK_FRAMES);
+        target.parasite.arm_launch_lock(frame);
     }
     // 0x006FF825..0x006FF86C: the firer's Limbo detached the bullet's
     // Owner, so the bullet is Limboed, re-Constructed (`0x004664C0`) with
@@ -1843,7 +1660,7 @@ impl Simulation {
             .substrate
             .entities
             .get(listener)
-            .and_then(|l| l.parasite.eater)
+            .and_then(|l| l.parasite.eater())
         else {
             return;
         };
@@ -1858,7 +1675,7 @@ impl Simulation {
         if eater == expired && eater_health(self, eater) == 0 {
             let frame = self.session.binary_frame();
             let entity = self.substrate.entities.get_mut(listener).unwrap();
-            entity.parasite.eater = None;
+            entity.parasite.clear_eater();
             if rules.ends_paralysis_with_dead_squid() {
                 entity.parasite.end_paralysis(frame);
             }
@@ -1868,7 +1685,7 @@ impl Simulation {
             .substrate
             .entities
             .get(listener)
-            .and_then(|l| l.parasite.eater)
+            .and_then(|l| l.parasite.eater())
             && eater_health(self, eater) > 0
             && removed
         {
@@ -1879,7 +1696,7 @@ impl Simulation {
             && removed
             && let Some(entity) = self.substrate.entities.get_mut(listener)
         {
-            entity.parasite.eater = None;
+            entity.parasite.clear_eater();
         }
     }
 
@@ -1902,7 +1719,7 @@ impl Simulation {
             .substrate
             .entities
             .get(victim)
-            .and_then(|v| v.parasite.eater)
+            .and_then(|v| v.parasite.eater())
         else {
             return;
         };
@@ -1996,8 +1813,8 @@ impl crate::sim::world::ObjectSubstrate {
                 rocking.set_angle_sideways(crate::util::fixed_math::SimFixed::ZERO);
             }
             entity.parasite.end_paralysis(frame);
-            if entity.parasite.eater == Some(owner) {
-                entity.parasite.eater = None;
+            if entity.parasite.eater() == Some(owner) {
+                entity.parasite.clear_eater();
             }
         }
         if let Some(state) = self
@@ -2005,7 +1822,7 @@ impl crate::sim::world::ObjectSubstrate {
             .get_mut(owner)
             .and_then(|o| o.parasite.class_mut())
         {
-            state.victim = None;
+            state.detach_victim();
         }
     }
     fn clear_parasite_victim(&mut self, owner: u64) {
@@ -2014,7 +1831,7 @@ impl crate::sim::world::ObjectSubstrate {
             .get_mut(owner)
             .and_then(|o| o.parasite.class_mut())
         {
-            state.victim = None;
+            state.detach_victim();
         }
     }
 }

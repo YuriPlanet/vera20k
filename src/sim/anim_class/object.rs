@@ -10,89 +10,9 @@ use crate::sim::timer::CdTimer;
 use crate::util::native_x87::NativeF64Bits;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct AnimRuntime {
-    pub current_frame: i32,
-    pub frame_step: i32,
-    /// AnimClass +0x184, a signed int: the constructor's delay or a drawn
-    /// `RandomLoopDelay=` pause.
-    pub delay_remaining: i32,
-    pub rate_reload: u16,
-    pub frame_timer: CdTimer,
-    pub loop_remaining: u8,
-    pub first_ai_guard: bool,
-    pub constructor_reverse: bool,
-    /// Native Anim+19B: request expiry on a later AI visit (owner expiry425196).
-    /// UnInit4255B0 preserves this byte. Pending deletion and retained Logic/
-    /// Display membership own retirement independently.
-    pub inactive: bool,
-    /// Anim+19E, pause/resume425260/425270. The absolute frame timer keeps running.
-    #[serde(default)]
-    pub paused: bool,
-    /// `AnimTypeClass::IsVeins`: Phobos' `VeinAttackAI` runs for this anim and
-    /// `AnimClass::Limbo` clears the cell's `IsAnimAttached` bit when it ends.
-    /// Native reads the type flag; VERA stores the resolved bit with the
-    /// instance so Limbo does not need the rules or an interned-name lookup.
-    #[serde(default)]
-    pub is_veins: bool,
-    /// Anim+11A: a building's Temporal erase freezes its slot anims
-    /// ([`AnimObject::set_temporal_erase`], [`AnimObject::temporal_pause`]).
-    /// AI stops on it just as on +19E (`0x004244A9`); the frame timer keeps
-    /// running.
-    #[serde(default)]
-    pub temporal_paused: bool,
-}
-
-/// Per-instance `AnimClass::DrawIt` bytes that are independent of the art
-/// type. They remain serialized simulation state because native effects may
-/// set them between frames; presentation only reads this resolved input.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct AnimDrawRuntime {
-    /// AnimClass `+0x19d`: unconditional draw suppression.
-    pub hidden: bool,
-    /// AnimClass `+0x199`, the fogged byte. DrawIt skips the anim when it is
-    /// set and the type's `ShouldFogRemove=` (`+0x374`, `0x004282DC`) is too
-    /// (`0x00423014..0x00423026`). Presentation ports that gate with the fog
-    /// query (`instances::overlays`), so nothing sets this field.
-    pub special_hidden: bool,
-    /// AnimClass `+0x178`: ramp/age input used by translucency selection.
-    pub translucency_ramp: u8,
-    /// AnimClass `+0x119`: draw at 50%, or 75% for a `DoubleThick=` type
-    /// (`AnimClass::DrawIt` reads type `+0x368` at `0x0042306B`).
-    pub forced_translucent: bool,
-}
-
-/// Retained Anim instance inputs to Display, independent of vector membership.
-/// Constructor422131 copies type+340 to instance+104; SetOwner424B50 tests
-/// Object+74 to gate only its normal-detach re-registration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct AnimDisplayState {
-    pub(super) marked_on_map: bool,
-    pub(super) y_sort_adjust: i32,
-}
-
-impl AnimDisplayState {
-    pub(crate) fn y_sort_adjust(&self) -> i32 {
-        self.y_sort_adjust
-    }
-}
-
-/// The producer-selected AnimClass+0xD4 palette conversion. A fixed scheme
-/// serves CellAnim; a deploy animation retains the house selected by
-/// Techno705D70 at creation. Presentation resolves that identity through the
-/// match's existing HouseColorMap, never through the owner's later state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum AnimRemap {
-    ColorScheme(HouseColorIndex),
-    House(InternedId),
-    /// Techno705D70's loaded `+0xDF0` group and house colour, frozen when
-    /// the producer assigns the Convert. The palette name survives the
-    /// source building's destruction and distinguishes simultaneous groups.
-    ExtraBuildingScheme {
-        house: InternedId,
-        palette: InternedId,
-    },
-}
+pub use vera20k_sim_world::sim::anim_class::runtime_state::{
+    AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnimObject {
@@ -163,6 +83,19 @@ pub struct AnimObject {
     /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
     #[serde(default)]
     pub(super) invoker_house: Option<InternedId>,
+    /// Phobos `AnimExt::FromDeathUnit` (`Ext/Anim/Body.h:26`): the anim came
+    /// from `AnimTypeExt::ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:55`).
+    #[serde(default)]
+    pub(super) from_death_unit: bool,
+    /// Phobos `AnimExt::DeathUnitFacing` (`Ext/Anim/Body.h:24`): the destroyed unit's body direction.
+    #[serde(default)]
+    pub(super) death_unit_facing: Option<u8>,
+    /// Phobos `AnimExt::DeathUnitHasTurret` (`Ext/Anim/Body.h:27`).
+    #[serde(default)]
+    pub(super) death_unit_has_turret: bool,
+    /// Phobos `AnimExt::DeathUnitTurretFacing` (`Ext/Anim/Body.h:25`, `DirStruct`, 16-bit raw).
+    #[serde(default)]
+    pub(super) death_unit_turret_facing: Option<u16>,
     /// Derived reverse index of Building+5C8's damage-fire slot, rebuilt on
     /// load. It survives owner expiry until the Anim's own UnInit broadcast.
     #[serde(skip)]
@@ -545,7 +478,7 @@ impl AnimObject {
     /// Minimal unattached object for tests of storage, lifecycle and checksum
     /// consumers. Runtime producers use the animation constructor below.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn new_unattached_for_test(
+    pub fn new_unattached_for_test(
         stable_id: AnimId,
         native_unique_id: i32,
         type_id: InternedId,
@@ -575,6 +508,10 @@ impl AnimObject {
             building_anim: false,
             invoker: None,
             invoker_house: None,
+            from_death_unit: false,
+            death_unit_facing: None,
+            death_unit_has_turret: false,
+            death_unit_turret_facing: None,
             damage_fire_slot: None,
             completed: false,
             start_sound_active: false,
@@ -610,6 +547,26 @@ impl AnimObject {
     /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
     pub fn invoker_house(&self) -> Option<InternedId> {
         self.invoker_house
+    }
+
+    /// Phobos `AnimExt::FromDeathUnit`: a destruction-animation receipt.
+    pub fn from_death_unit(&self) -> bool {
+        self.from_death_unit
+    }
+
+    /// Phobos `AnimExt::DeathUnitFacing`: the destroyed unit's body DirType.
+    pub fn death_unit_facing(&self) -> Option<u8> {
+        self.death_unit_facing
+    }
+
+    /// Phobos `AnimExt::DeathUnitHasTurret` (`Ext/Anim/Body.h:27`).
+    pub fn death_unit_has_turret(&self) -> bool {
+        self.death_unit_has_turret
+    }
+
+    /// Phobos `AnimExt::DeathUnitTurretFacing`: the turret's 16-bit direction.
+    pub fn death_unit_turret_facing(&self) -> Option<u16> {
+        self.death_unit_turret_facing
     }
 
     /// The bullet whose expiry ends this anim (`AnimClass+0x17C`).
@@ -676,6 +633,17 @@ impl AnimObject {
             b"anim-invoker-v1".hash(hasher);
             self.invoker.hash(hasher);
             self.invoker_house.hash(hasher);
+        }
+        if self.from_death_unit
+            || self.death_unit_facing.is_some()
+            || self.death_unit_has_turret
+            || self.death_unit_turret_facing.is_some()
+        {
+            b"anim-death-unit-v1".hash(hasher);
+            self.from_death_unit.hash(hasher);
+            self.death_unit_facing.hash(hasher);
+            self.death_unit_has_turret.hash(hasher);
+            self.death_unit_turret_facing.hash(hasher);
         }
         if let Some(state) = &self.flaming_guy {
             b"anim-flaming-guy-v1".hash(hasher);

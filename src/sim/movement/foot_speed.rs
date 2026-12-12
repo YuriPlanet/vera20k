@@ -168,7 +168,7 @@ pub(crate) fn owner_current_speed_from_type_leptons(
 #[cfg(any(test, feature = "test-support"))]
 /// An entity's live GetCurrentSpeed, for tests that observe a step's
 /// speed budget.
-pub(crate) fn current_speed_for_test(
+pub fn current_speed_for_test(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
     houses: &crate::sim::houses::Houses,

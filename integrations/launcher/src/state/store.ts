@@ -242,6 +242,7 @@ export interface LauncherSkirmishState {
   multiEngineer: boolean;
   harvesterTruce: boolean;
   alliesAllowed: boolean;
+  moreOptionsOpen?: boolean;
   seats: SkirmishSeat[];
 }
 

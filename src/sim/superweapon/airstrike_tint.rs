@@ -29,13 +29,13 @@ impl AirstrikeTintState {
     }
 
     /// 0070E340 starts the outer timer with zero; it does not reset the phase.
-    pub(crate) fn stop(&mut self, frame: i32) {
+    pub fn stop(&mut self, frame: i32) {
         self.timer.start(frame, 0);
     }
 
     /// Whether [`Self::update_tint`] can change anything: an admitted
     /// building, or a phase to reset.
-    pub(crate) fn updates(&self, active: bool) -> bool {
+    pub fn updates(&self, active: bool) -> bool {
         active || self.tint_stage != 0
     }
 
@@ -91,7 +91,7 @@ impl AirstrikeTintState {
         (scale.wrapping_mul(intensity) >> 8).min(2000)
     }
 
-    pub(crate) fn hash_state(&self, hasher: &mut impl Hasher) {
+    pub fn hash_state(&self, hasher: &mut impl Hasher) {
         if self == &Self::default() {
             return;
         }
@@ -102,15 +102,26 @@ impl AirstrikeTintState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_tint(tint_stage: u8, tint_timer: CdTimer) -> Self {
+    pub fn with_tint(tint_stage: u8, tint_timer: CdTimer) -> Self {
         Self {
             tint_stage,
             tint_timer,
             ..Self::default()
         }
     }
-}
 
-#[cfg(all(test, tests_sim_superweapon))]
-#[path = "airstrike_tint_tests.rs"]
-mod tests;
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn timer_for_test(&self) -> CdTimer {
+        self.timer
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn tint_timer_for_test(&self) -> CdTimer {
+        self.tint_timer
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn tint_stage_for_test(&self) -> u8 {
+        self.tint_stage
+    }
+}

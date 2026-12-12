@@ -49,7 +49,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::movement_tick::MovementPassCache;
 use crate::sim::occupancy::RawCellOccupationGrid;
-use crate::sim::snapshot::retains_snapshot_continuation;
+use crate::sim::snapshot_restore::retains_snapshot_continuation;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ice::CrackedIce;
 
@@ -1609,8 +1609,10 @@ impl Simulation {
         &mut self.map.crate_authority
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn radiation_mut_for_test(&mut self) -> &mut crate::sim::radiation::RadiationState {
-        &mut self.radiation
+    pub fn radiation_mut_for_test(&mut self) -> RadiationTestHandle<'_> {
+        RadiationTestHandle {
+            radiation: &mut self.radiation,
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2213,6 +2215,118 @@ impl Simulation {
     /// Original683610/686B20; cold Scenario ctor6833F3 word0x8088.
     pub fn retained_campaign_special_flags(&self) -> crate::map::basic::SpecialFlagsSection {
         retained_campaign_special_flags(&self.session, self.map.bridge_state.as_ref())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn dirty_cells_for_test(&self) -> &DirtyCells {
+        &self.dirty_cells
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn dirty_cells_mut_for_test(&mut self) -> &mut DirtyCells {
+        &mut self.dirty_cells
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ore_growth_state_for_test(&self) -> &crate::sim::ore_growth::OreGrowthState {
+        &self.ore_growth_state
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn validate_side_registry_for_load_for_test(
+        &self,
+        rules: &RuleSet,
+    ) -> Result<(), crate::sim::snapshot_restore::SnapshotRestoreError> {
+        self.validate_side_registry_for_load(rules)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn effective_shared_cell_dummy_for_test(
+        &self,
+    ) -> crate::map::resolved_terrain::SharedCellDummy {
+        super::effective_shared_cell_dummy(
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn raw_cell_occupation_for_test(&self) -> &RawCellOccupationGrid {
+        &self.substrate.raw_cell_occupation
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reserve_base_cell_for_test(&mut self, rx: i32, ry: i32, reservation_arg: i32) {
+        self.substrate
+            .base_reservations
+            .reserve(self.map.resolved_terrain.as_ref(), rx, ry, reservation_arg);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn base_reservations_dummy_mask_for_test(&self) -> u128 {
+        self.substrate.base_reservations.dummy_mask()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn repair_zone_hierarchy_around_cell_for_test(
+        &mut self,
+        cell: (i16, i16),
+        bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    ) {
+        let terrain = self.map.resolved_terrain.as_ref().unwrap();
+        let zones = self.map.zone_grid.as_mut().unwrap();
+        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+            zones,
+            cell,
+            bounds,
+            terrain,
+            &[],
+        );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_radiation_detonation_for_test(
+        &mut self,
+        detonation: crate::sim::radiation::RadDetonation,
+        theater: &str,
+        rules: &RuleSet,
+    ) {
+        let mut light_deltas = Vec::new();
+        self.radiation.apply_detonation(
+            detonation,
+            self.session.binary_frame(),
+            theater,
+            rules,
+            self.map.resolved_terrain.as_ref(),
+            &mut light_deltas,
+        );
+        self.lighting_sources.apply_radiation_deltas(light_deltas);
+    }
+}
+
+/// Test-only bridge for callers outside `vera20k-sim` that pass a
+/// [`crate::sim::light_sources::LightingSources`] alongside a radiation
+/// detonation.
+#[cfg(any(test, feature = "test-support"))]
+pub struct RadiationTestHandle<'a> {
+    radiation: &'a mut crate::sim::radiation::RadiationState,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl RadiationTestHandle<'_> {
+    pub fn apply_detonation(
+        &mut self,
+        det: crate::sim::radiation::RadDetonation,
+        frame: u32,
+        theater: &str,
+        rules: &RuleSet,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        lights: &mut crate::sim::light_sources::LightingSources,
+    ) {
+        let mut light_deltas = Vec::new();
+        self.radiation
+            .apply_detonation(det, frame, theater, rules, terrain, &mut light_deltas);
+        lights.apply_radiation_deltas(light_deltas);
     }
 }
 

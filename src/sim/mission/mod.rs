@@ -12,26 +12,20 @@
 pub mod authority;
 pub(crate) mod capture;
 pub mod concrete_effects;
-pub mod control;
+pub use vera20k_sim_world::sim::mission::control;
 pub(crate) mod eaten;
 pub(crate) mod enter;
-pub mod leaf;
+pub use vera20k_sim_world::sim::mission::leaf;
 pub(crate) mod mega_mission;
 pub(crate) mod readiness;
 pub(crate) mod rescue;
 pub mod retask;
 pub(crate) mod retreat;
-pub mod state;
-pub mod timer;
-pub mod verb;
+pub use vera20k_sim_world::sim::mission::state;
+pub use vera20k_sim_world::sim::mission::timer;
+pub use vera20k_sim_world::sim::mission::verb;
 
-pub use crate::rules::mission_data::{MISSION_COUNT, MissionType};
-pub use control::{MissionControl, MissionControlEntry};
-pub(crate) use leaf::MissionLeafState;
-pub use state::{MissionCom, MissionId};
-pub use timer::{MissionDispatchTimer, MissionTimer};
-
-/// What every `MissionClass` stub handler returns (`MOV EAX,0x1C2 ; RET`,
-/// `0x005B2E10..0x005B2FC0`): the frames until `MissionClass::AI` dispatches
-/// again. It reads no INI; `[Sleep] Rate=` never reaches a stub.
-pub(crate) const MISSION_STUB_FRAMES: i32 = 450;
+pub use vera20k_sim_world::sim::mission::{
+    MISSION_COUNT, MISSION_STUB_FRAMES, MissionCom, MissionControl, MissionControlEntry,
+    MissionDispatchTimer, MissionId, MissionLeafState, MissionTimer, MissionType,
+};

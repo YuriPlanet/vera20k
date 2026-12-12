@@ -344,123 +344,7 @@ pub fn reflect_slope_vector(
     )?)
 }
 
-/// Spark uses scalar one. Bullet AI4676FE..46771C and BounceClass::Update
-/// 439D91..439E89 narrow their Elasticity to f32 before the local reflection.
-pub(crate) fn reflect_slope_vector_with_elasticity(
-    probe_velocity: [NativeF32Bits; 3],
-    slope_matrix: [NativeF32Bits; 12],
-    elasticity: NativeF32Bits,
-) -> Result<[NativeF32Bits; 3], NativeX87Error> {
-    let axis_probe = [
-        probe_velocity[0],
-        negate_f32(probe_velocity[1])?,
-        probe_velocity[2],
-    ];
-    let inverse = inverse_orthonormal_matrix(slope_matrix)?;
-    let inverse_result = matrix_vector(inverse, axis_probe)?;
-    let mut local = [
-        multiply_store_f32(inverse_result[0], elasticity)?,
-        multiply_store_f32(inverse_result[1], elasticity)?,
-        multiply_store_f32(inverse_result[2], elasticity)?,
-    ];
-    local[2] = negate_f32(local[2])?;
-    let mut reflected = matrix_vector(slope_matrix, local)?;
-    reflected[1] = negate_f32(reflected[1])?;
-    Ok(reflected)
-}
-
-fn inverse_orthonormal_matrix(
-    matrix: [NativeF32Bits; 12],
-) -> Result<[NativeF32Bits; 12], NativeX87Error> {
-    let zero = NativeF32Bits::POSITIVE_ZERO;
-    let mut inverse = [zero; 12];
-    inverse[0] = matrix[0];
-    inverse[1] = matrix[4];
-    inverse[2] = matrix[8];
-    inverse[4] = matrix[1];
-    inverse[5] = matrix[5];
-    inverse[6] = matrix[9];
-    inverse[8] = matrix[2];
-    inverse[9] = matrix[6];
-    inverse[10] = matrix[10];
-    inverse[3] = negative_ordered_product_sum([
-        (matrix[0], matrix[3]),
-        (matrix[8], matrix[11]),
-        (matrix[4], matrix[7]),
-    ])?;
-    inverse[7] = negative_ordered_product_sum([
-        (matrix[1], matrix[3]),
-        (matrix[9], matrix[11]),
-        (matrix[5], matrix[7]),
-    ])?;
-    inverse[11] = negative_ordered_product_sum([
-        (matrix[2], matrix[3]),
-        (matrix[10], matrix[11]),
-        (matrix[6], matrix[7]),
-    ])?;
-    Ok(inverse)
-}
-
-fn negative_ordered_product_sum(
-    pairs: [(NativeF32Bits, NativeF32Bits); 3],
-) -> Result<NativeF32Bits, NativeX87Error> {
-    let first = multiply_value(pairs[0].0, pairs[0].1)?;
-    let second = multiply_value(pairs[1].0, pairs[1].1)?;
-    let third = multiply_value(pairs[2].0, pairs[2].1)?;
-    let partial = X87Chop53::add(first, second);
-    X87Chop53::store_f32(X87Chop53::neg(X87Chop53::add(partial, third)))
-}
-
-fn matrix_vector(
-    matrix: [NativeF32Bits; 12],
-    vector: [NativeF32Bits; 3],
-) -> Result<[NativeF32Bits; 3], NativeX87Error> {
-    Ok([
-        ordered_product_sum([
-            (matrix[1], vector[1]),
-            (matrix[2], vector[2]),
-            (matrix[0], vector[0]),
-        ])?,
-        ordered_product_sum([
-            (matrix[5], vector[1]),
-            (matrix[4], vector[0]),
-            (matrix[6], vector[2]),
-        ])?,
-        ordered_product_sum([
-            (matrix[9], vector[1]),
-            (matrix[8], vector[0]),
-            (matrix[10], vector[2]),
-        ])?,
-    ])
-}
-
-fn ordered_product_sum(
-    pairs: [(NativeF32Bits, NativeF32Bits); 3],
-) -> Result<NativeF32Bits, NativeX87Error> {
-    let first = multiply_value(pairs[0].0, pairs[0].1)?;
-    let second = multiply_value(pairs[1].0, pairs[1].1)?;
-    let third = multiply_value(pairs[2].0, pairs[2].1)?;
-    let partial = X87Chop53::add(first, second);
-    X87Chop53::store_f32(X87Chop53::add(partial, third))
-}
-
-fn multiply_value(lhs: NativeF32Bits, rhs: NativeF32Bits) -> Result<X87Value, NativeX87Error> {
-    Ok(X87Chop53::mul(
-        X87Chop53::load_f32(lhs)?,
-        X87Chop53::load_f32(rhs)?,
-    ))
-}
-
-fn multiply_store_f32(
-    lhs: NativeF32Bits,
-    rhs: NativeF32Bits,
-) -> Result<NativeF32Bits, NativeX87Error> {
-    X87Chop53::store_f32(multiply_value(lhs, rhs)?)
-}
-
-fn negate_f32(value: NativeF32Bits) -> Result<NativeF32Bits, NativeX87Error> {
-    X87Chop53::store_f32(X87Chop53::neg(X87Chop53::load_f32(value)?))
-}
+pub(crate) use crate::sim::bounce::reflect_slope_vector_with_elasticity;
 
 /// The colour step Spark and Railgun particles share (Railgun's copy is
 /// `ParticleClass::AI_Railgun @ 0x0062C494..0x0062C530`): the accumulator
@@ -745,7 +629,7 @@ mod tests {
             F32_ZERO,
             F32_ZERO,
         ];
-        let result = matrix_vector(matrix, [NativeF32Bits::ONE; 3]).unwrap();
+        let result = crate::sim::bounce::matrix_vector(matrix, [NativeF32Bits::ONE; 3]).unwrap();
         assert_eq!(result[0], NativeF32Bits::ONE);
     }
 }

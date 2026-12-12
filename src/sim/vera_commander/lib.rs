@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! VERA AI's commander (`vera20k-sim-commander`), layered above `vera20k-sim`.
+//! VERA AI's commander (`vera20k-sim-commander`), layered above `vera20k-sim-runtime`.
 //!
-//! Call [`attach`] on a [`vera20k_sim::sim::world::Simulation`] (or
-//! [`attach_snapshot`] on a [`vera20k_sim::sim::snapshot::GameSnapshot`] before
+//! Call [`attach`] on a [`vera20k_sim_runtime::sim::world::Simulation`] (or
+//! [`attach_snapshot`] on a [`vera20k_sim_snapshot::sim::snapshot::GameSnapshot`] before
 //! restore) to plug the commander tick driver into the simulation.
 
 #![cfg_attr(
@@ -36,8 +36,10 @@ use vera20k_rules::test_fixture;
 
 #[path = "."]
 pub mod sim {
-    pub use vera20k_sim::sim::ext_state as ext_modules;
-    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_runtime::sim::ext_state as ext_modules;
+    pub use vera20k_sim_runtime::sim::*;
+    #[cfg(test)]
+    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
 
     #[path = "mod.rs"]
     pub mod vera_commander;

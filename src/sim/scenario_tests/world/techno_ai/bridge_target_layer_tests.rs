@@ -46,7 +46,7 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         input["area_delay"]
     );
     let mut sim = Simulation::with_seed(31);
-    intern_rule_type_ids(&mut sim.interner, rules);
+    intern_rule_type_ids(&mut sim.test_parts_mut().interner, rules);
     let cells = (0..25)
         .flat_map(|y| {
             (0..25).map(move |x| {
@@ -76,16 +76,16 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
             local_width: 20,
             local_height: 20,
         });
-    sim.session
+    sim.test_parts_mut().session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.session.set_binary_frame_for_test(173);
+    sim.test_parts_mut().session.set_binary_frame_for_test(173);
     for (id, owner, x) in [
         (1, "Americans", 10),
         (2, "Russians", 12),
         (3, "Russians", 12),
     ] {
         let owner = sim.intern(owner);
-        sim.houses
+        sim.test_parts_mut().houses
             .get_or_register_for_test(owner, || HouseState::new(owner, 0, None, true, 0, 10));
         let mut entity = GameEntity::new_at_frame_zero_for_test(
             id,
@@ -106,15 +106,15 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         entity.set_in_playfield(true);
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.position.set_exact_z_leptons_for_test(Some(624));
-        sim.substrate.entities.insert(entity);
+        sim.test_parts_mut().substrate.entities.insert(entity);
         let scan = sim
-            .substrate
+            .test_parts_mut().substrate
             .entities
             .passive_scan_mut_for_test(id)
             .unwrap();
         scan.set_passive_scan_timer_for_test(MissionTimer::armed(0, 0));
         scan.set_last_target_scan_frame_for_test(0);
-        sim.substrate
+        sim.substrate_mut_for_test()
             .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
             .unwrap();
     }
@@ -124,16 +124,16 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
 
 fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
     use crate::sim::combat::TargetKind;
-    sim.session
+    sim.test_parts_mut().session
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap_or(173) as u32);
-    sim.substrate.occupancy = OccupancyGrid::new();
+    *sim.test_parts_mut().substrate.occupancy = OccupancyGrid::new();
     for (index, id, x) in [(0, 1, 10), (1, 2, 12)] {
         let deck = input["on_bridge"][index].as_i64().unwrap_or(0) != 0;
         let flags = input["flags"][index].as_u64().unwrap_or(0x100) as u32;
-        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
         let cell = crate::map::cell_index::NativeCellIdentity::Real(20 * 25 + x);
         terrain.write_native_cell_flags(cell, flags);
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
         entity.set_on_bridge(deck);
         entity.position.set_rx_for_test(x as u16);
         entity.position.set_ry_for_test(20);
@@ -142,7 +142,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         entity
             .position
             .set_exact_z_leptons_for_test(Some(if deck { 1040 } else { 624 }));
-        sim.substrate.occupancy.add(
+        sim.test_parts_mut().substrate.occupancy.add(
             x as u16,
             20,
             id,
@@ -157,10 +157,10 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
     }
     if let Some(mode) = input["alternative"].as_str() {
         let y = if mode == "other_cell" { 21 } else { 20 };
-        let alternate = sim.substrate.entities.get_mut(3).unwrap();
+        let alternate = sim.test_parts_mut().substrate.entities.get_mut(3).unwrap();
         alternate.position.set_ry_for_test(y);
         alternate.position.set_exact_z_leptons_for_test(Some(624));
-        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
         terrain.write_native_cell_flags(
             crate::map::cell_index::NativeCellIdentity::Real(usize::from(y) * 25 + 12),
             input["alternative_flags"].as_u64().unwrap_or(0x100) as u32,
@@ -168,8 +168,8 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         // Deliberately mixed tail is a native supplied-list control, not an
         // ordinary movement/admission claim. Add alternate first, then head.
         if mode == "same_list" {
-            sim.substrate.occupancy.remove(12, 20, 2);
-            sim.substrate.occupancy.add(
+            sim.test_parts_mut().substrate.occupancy.remove(12, 20, 2);
+            sim.test_parts_mut().substrate.occupancy.add(
                 12,
                 20,
                 3,
@@ -177,7 +177,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
                 None,
                 CellListInsertion::PrependNonBuilding,
             );
-            sim.substrate.occupancy.add(
+            sim.test_parts_mut().substrate.occupancy.add(
                 12,
                 20,
                 2,
@@ -186,7 +186,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
                 CellListInsertion::PrependNonBuilding,
             );
         } else {
-            sim.substrate.occupancy.add(
+            sim.test_parts_mut().substrate.occupancy.add(
                 12,
                 y,
                 3,
@@ -205,7 +205,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         )
         .unwrap();
     }
-    let source = sim.substrate.entities.get_mut(1).unwrap();
+    let source = sim.test_parts_mut().substrate.entities.get_mut(1).unwrap();
     if let Some(timer) = input["rearm"].as_array() {
         source.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
             timer[0].as_i64().unwrap() as i32,
@@ -214,7 +214,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
     }
     if let Some(timer) = input["timer"].as_array() {
         let source_id = source.stable_id();
-        sim.substrate
+        sim.test_parts_mut().substrate
             .entities
             .passive_scan_mut_for_test(source_id)
             .unwrap()
@@ -224,7 +224,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
             ));
     }
     if let Some(health) = input["health"].as_i64() {
-        sim.substrate
+        sim.test_parts_mut().substrate
             .entities
             .get_mut(2)
             .unwrap()
@@ -235,7 +235,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
 
 fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     use crate::sim::combat::TargetKind;
-    let source = sim.substrate.entities.get(1).unwrap();
+    let source = sim.test_parts().substrate.entities.get(1).unwrap();
     let name = match source.attack_target.target() {
         None => "null",
         Some(TargetKind::Entity(1)) => "source",
@@ -244,7 +244,7 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
         other => panic!("unexpected {other:?}"),
     };
     let scan = sim
-        .substrate
+        .test_parts().substrate
         .entities
         .passive_scan(source.stable_id())
         .unwrap();
@@ -271,7 +271,7 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     );
     assert_eq!(
         json!(
-            sim.map
+            sim.test_parts().map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -284,13 +284,13 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     );
     // Native +184 is inactive scratch residue, not represented timer state.
     assert_eq!(
-        json!(sim.substrate.entities.estimated_health(2).unwrap().get()),
+        json!(sim.test_parts().substrate.entities.estimated_health(2).unwrap().get()),
         state["estimated_health"],
         "{label}: estimate debit"
     );
     if !state["alternative_estimated_health"].is_null() {
         assert_eq!(
-            json!(sim.substrate.entities.estimated_health(3).unwrap().get()),
+            json!(sim.test_parts().substrate.entities.estimated_health(3).unwrap().get()),
             state["alternative_estimated_health"],
             "{label}: alternate debit"
         );
@@ -319,24 +319,24 @@ fn native_passive_bridge_histories_preserve_timers_rng_assignment_and_cell_list_
             supply_step(&mut sim, &rules, &step["supplied"]);
             assert_state(&sim, &step["before"], &format!("{label}/{index} before"));
             assert_eq!(
-                sim.scenario_rng.native_state_hex(),
+                sim.test_parts().scenario_rng.native_state_hex(),
                 step["rng_before_hex"].as_str().unwrap(),
                 "{label}/{index} before RNG"
             );
-            let main = sim.main_rng.logical_state();
-            let map = sim.mapgen_rng.logical_state();
-            let ids = sim.native_unique_ids.as_ref().unwrap().current_raw();
+            let main = sim.test_parts_mut().main_rng.logical_state();
+            let map = sim.test_parts_mut().mapgen_rng.logical_state();
+            let ids = sim.test_parts_mut().native_unique_ids.as_ref().unwrap().current_raw();
             passive_acquire_step(&mut sim, 1, &rules, &mut ObjectAiCtx::default());
             assert_state(&sim, &step["after"], &format!("{label}/{index} after"));
             assert_eq!(
-                sim.scenario_rng.native_state_hex(),
+                sim.test_parts().scenario_rng.native_state_hex(),
                 step["rng_after_hex"].as_str().unwrap(),
                 "{label}/{index} after RNG"
             );
-            assert_eq!(sim.main_rng.logical_state(), main);
-            assert_eq!(sim.mapgen_rng.logical_state(), map);
+            assert_eq!(sim.test_parts_mut().main_rng.logical_state(), main);
+            assert_eq!(sim.test_parts_mut().mapgen_rng.logical_state(), map);
             assert_eq!(
-                sim.native_unique_ids.as_ref().unwrap().current_raw(),
+                sim.test_parts_mut().native_unique_ids.as_ref().unwrap().current_raw(),
                 ids,
                 "scan allocates no native identity"
             );
@@ -357,7 +357,7 @@ fn move_retail_fv(
 ) -> u64 {
     use crate::sim::command::{Command, CommandEnvelope};
     let runtime = &mut scenario.runtime;
-    let owner_name = runtime.simulation.interner.resolve(owner).to_owned();
+    let owner_name = runtime.simulation.test_parts().interner.resolve(owner).to_owned();
     let id = runtime
         .simulation
         .spawn_object(
@@ -371,19 +371,20 @@ fn move_retail_fv(
         .expect("ordinary FV placement on bank/road");
     // Keep the isolated movement preparation from acquiring hostiles. The
     // targeting entry state is restored explicitly after both arrivals.
+    let frame = runtime.simulation.test_parts_mut().session.binary_frame();
     runtime
         .simulation
-        .substrate
+        .test_parts_mut().substrate
         .entities
         .passive_scan_mut_for_test(id)
         .unwrap()
         .set_passive_scan_timer_for_test(MissionTimer::armed(
-            runtime.simulation.session.binary_frame(),
+            frame,
             1_000_000,
         ));
     let command = CommandEnvelope::new(
         owner,
-        runtime.simulation.session.tick() + 1,
+        runtime.simulation.test_parts().session.tick() + 1,
         Command::Move {
             entity_id: id,
             target_rx: destination.0,
@@ -399,7 +400,7 @@ fn move_retail_fv(
             && destination != stop_at
             && runtime
                 .simulation
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(id)
                 .is_some_and(|e| (e.position.rx(), e.position.ry()) == stop_at))
@@ -407,7 +408,7 @@ fn move_retail_fv(
             stop_sent = true;
             CommandEnvelope::new(
                 owner,
-                runtime.simulation.session.tick() + 1,
+                runtime.simulation.test_parts().session.tick() + 1,
                 Command::Stop { entity_id: id },
             )
         });
@@ -423,7 +424,7 @@ fn move_retail_fv(
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let entity = runtime.simulation.substrate.entities.get(id).unwrap();
+        let entity = runtime.simulation.test_parts().substrate.entities.get(id).unwrap();
         if (entity.position.rx(), entity.position.ry()) == stop_at
             && crate::sim::movement::motion_query::is_moving(&entity) != Some(true)
         {
@@ -439,7 +440,7 @@ fn move_retail_fv(
             assert!(
                 runtime
                     .simulation
-                    .substrate
+                    .test_parts().substrate
                     .occupancy
                     .get(stop_at.0, stop_at.1)
                     .unwrap()
@@ -459,7 +460,7 @@ fn move_retail_fv(
     }
     panic!(
         "ordinary FV Move failed {start:?}->{destination:?}, stop {stop_at:?}: {:?}",
-        runtime.simulation.substrate.entities.get(id)
+        runtime.simulation.test_parts().substrate.entities.get(id)
     );
 }
 
@@ -469,16 +470,16 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
     // match a restored future. Compare the saved actors directly, then compare
     // the two restored continuations below without normalizing either state.
     assert_eq!(
-        restored.scenario_rng.logical_state(),
+        restored.test_parts().scenario_rng.logical_state(),
         crate::sim::rng::SimRng::new(0).logical_state()
     );
     for id in ids {
-        let before = live.substrate.entities.get(id);
-        let after = restored.substrate.entities.get(id);
+        let before = live.test_parts().substrate.entities.get(id);
+        let after = restored.test_parts().substrate.entities.get(id);
         assert_eq!(before.is_some(), after.is_some(), "restored actor {id}");
         if let (Some(before), Some(after)) = (before, after) {
-            let before_hot = live.substrate.entities.hot_of(id).unwrap();
-            let after_hot = restored.substrate.entities.hot_of(id).unwrap();
+            let before_hot = live.test_parts().substrate.entities.hot_of(id).unwrap();
+            let after_hot = restored.test_parts().substrate.entities.hot_of(id).unwrap();
             assert_eq!(json!(before.position), json!(after.position));
             assert_eq!(before.on_bridge(), after.on_bridge());
             assert_eq!(
@@ -506,14 +507,14 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
     }
     for xy in [(64, 69), (66, 69)] {
         let before = live
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(xy.0, xy.1)
             .unwrap();
         let after = restored
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -543,7 +544,7 @@ pub(super) fn retail_hills_collapsed_scene(
     let mut scenario = crate::headless_scenario::load(&retail, "Hills.mmx", 0x0B21_D6E5).unwrap();
     let pristine = scenario
         .sim()
-        .map
+        .test_parts().map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -562,7 +563,7 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(!cell.base_ground_walk_blocked);
         assert_ne!(cell.bridge_facts.raw_flags & 0x100, 0);
     }
-    let owner = scenario.sim().session.current_house().unwrap();
+    let owner = scenario.sim().test_parts().session.current_house().unwrap();
     let source = move_retail_fv(&mut scenario, owner, (64, 72), (64, 69), (64, 69), true);
     // Initially same owner so movement preparation cannot cause combat. The
     // hostile House link is a supplied acquisition-entry boundary below.
@@ -577,7 +578,7 @@ pub(super) fn retail_hills_collapsed_scene(
     scenario
         .runtime
         .simulation
-        .houses
+        .test_parts_mut().houses
         .get_or_register_for_test(enemy, || {
             let mut house = HouseState::new(enemy, 0, None, true, 0, 10);
             house.initialize_scenario_name("Russians");
@@ -595,27 +596,28 @@ pub(super) fn retail_hills_collapsed_scene(
             house.make_multiplay_passive();
             house
         });
-    if !scenario.runtime.simulation.houses.order().contains(&enemy) {}
+    if !scenario.runtime.simulation.test_parts_mut().houses.order().contains(&enemy) {}
     scenario
         .runtime
         .simulation
-        .substrate
+        .test_parts_mut().substrate
         .entities
         .change_owner(target, enemy);
     {
         let runtime = &mut scenario.runtime;
+        let frame = runtime.simulation.test_parts_mut().session.binary_frame();
         runtime
             .simulation
-            .substrate
+            .substrate_mut_for_test()
             .mission_assign_exact(
                 source,
                 MissionId::from_known(MissionType::Guard),
-                runtime.simulation.session.binary_frame(),
+                frame,
             )
             .unwrap();
         runtime
             .simulation
-            .substrate
+            .test_parts_mut().substrate
             .entities
             .passive_scan_mut_for_test(source)
             .unwrap()
@@ -623,7 +625,7 @@ pub(super) fn retail_hills_collapsed_scene(
             .clear();
         let entity = runtime
             .simulation
-            .substrate
+            .test_parts_mut().substrate
             .entities
             .get_mut(source)
             .unwrap();
@@ -631,7 +633,7 @@ pub(super) fn retail_hills_collapsed_scene(
         // reject earlier in T58; the busy deck source reaches Evaluate's G27.
         // The reverse direction rejects in InRange before G27.
         entity.seldom.rearm_timer.set_for_test(CdTimer::started(
-            runtime.simulation.session.binary_frame() as i32,
+            frame as i32,
             10,
         ));
         passive_acquire_step(
@@ -646,7 +648,7 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(
             runtime
                 .simulation
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(source)
                 .unwrap()
@@ -657,7 +659,7 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(
             !runtime
                 .simulation
-                .substrate
+                .test_parts().substrate
                 .entities
                 .passive_scan(source)
                 .unwrap()
@@ -677,14 +679,14 @@ pub(super) fn retail_hills_collapsed_scene(
     assert_eq!(first.state_hash(), second.state_hash());
     for sim in [&first, &second] {
         for (id, deck, xy) in [(source, true, (64, 69)), (target, false, (66, 69))] {
-            let e = sim.substrate.entities.get(id).unwrap();
+            let e = sim.test_parts().substrate.entities.get(id).unwrap();
             assert_eq!(e.on_bridge(), deck);
             assert_eq!(
                 e.position.exact_z_leptons(),
                 Some(if deck { 1040 } else { 624 })
             );
             assert!(
-                sim.substrate
+                sim.test_parts().substrate
                     .occupancy
                     .get(xy.0, xy.1)
                     .unwrap()
@@ -725,7 +727,7 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(
             runtime
                 .simulation
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(source)
                 .unwrap()
@@ -772,7 +774,7 @@ fn collapse_retail_scene(
         );
         if !runtime
             .simulation
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -788,7 +790,7 @@ fn collapse_retail_scene(
     assert!(
         !runtime
             .simulation
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -812,7 +814,7 @@ fn collapse_retail_scene(
     for restored in [&first, &second] {
         assert!(
             !restored
-                .map
+                .test_parts().map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()

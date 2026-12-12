@@ -20,7 +20,7 @@ use crate::sim::world::Simulation;
 
 /// Borrowed form written by a normal save.
 #[derive(Serialize)]
-pub(super) struct ManagerStoresRef<'a> {
+pub struct ManagerStoresRef<'a> {
     miners: &'a BTreeMap<u64, Miner>,
     bombs: &'a BTreeMap<u64, Bomb>,
     capture_managers: &'a BTreeMap<u64, CaptureManagerState>,
@@ -30,7 +30,7 @@ pub(super) struct ManagerStoresRef<'a> {
 }
 
 impl<'a> ManagerStoresRef<'a> {
-    pub(super) fn capture(sim: &'a Simulation) -> Self {
+    pub fn capture(sim: &'a Simulation) -> Self {
         Self {
             miners: sim.substrate.miners.records(),
             bombs: sim.bombs.records(),
@@ -44,7 +44,7 @@ impl<'a> ManagerStoresRef<'a> {
 
 /// Owned form decoded from a save and installed into the stores.
 #[derive(Serialize, Deserialize, Default)]
-pub(super) struct ManagerStores {
+pub struct ManagerStores {
     #[serde(default)]
     miners: BTreeMap<u64, Miner>,
     #[serde(default)]
@@ -62,7 +62,7 @@ pub(super) struct ManagerStores {
 impl ManagerStores {
     /// Copy the stores into the owned form the converter writes. A normal save
     /// uses [`ManagerStoresRef`] and does not call this.
-    pub(super) fn capture(sim: &Simulation) -> Self {
+    pub fn capture(sim: &Simulation) -> Self {
         Self {
             miners: sim.substrate.miners.records().clone(),
             bombs: sim.bombs.records().clone(),
@@ -75,7 +75,7 @@ impl ManagerStores {
 
     /// Build the tables from the entity caches an old save carries. Used by
     /// the layout converter before it writes the current block.
-    pub(super) fn from_entity_caches(sim: &Simulation) -> Self {
+    pub fn from_entity_caches(sim: &Simulation) -> Self {
         let mut stores = Self {
             // A live store already owns current bombs; an old layout decoded
             // them off the entity wire slot into the compatibility map.
@@ -111,7 +111,7 @@ impl ManagerStores {
     /// Install the decoded tables, dropping records whose entity the world
     /// did not admit. Entity caches are mirrored later, once the rest of the
     /// restore has run.
-    pub(super) fn install(&self, sim: &mut Simulation) {
+    pub fn install(&self, sim: &mut Simulation) {
         let ids: BTreeSet<u64> = sim.substrate.entities.keys_sorted().into_iter().collect();
         sim.substrate
             .restore_miners(only_entities(self.miners.clone(), &ids));
@@ -132,8 +132,38 @@ impl ManagerStores {
     }
 
     /// Replace the entity caches with the authoritative table records.
-    pub(super) fn mirror_caches(sim: &mut Simulation) {
+    pub fn mirror_caches(sim: &mut Simulation) {
         sim.substrate.mirror_manager_caches();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn miners(&self) -> &BTreeMap<u64, Miner> {
+        &self.miners
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bombs(&self) -> &BTreeMap<u64, Bomb> {
+        &self.bombs
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn capture_managers(&self) -> &BTreeMap<u64, CaptureManagerState> {
+        &self.capture_managers
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn spawn_managers(&self) -> &BTreeMap<u64, SpawnManagerState> {
+        &self.spawn_managers
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_managers(&self) -> &BTreeMap<u64, SlaveManager> {
+        &self.slave_managers
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cloaks(&self) -> &BTreeMap<u64, CloakRuntime> {
+        &self.cloaks
     }
 }
 

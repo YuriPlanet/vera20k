@@ -4,7 +4,7 @@
 
 //! JSON Lines control of one GPU-free skirmish (`vera20k-play-cli`).
 //!
-//! Sits above `vera20k-headless` and `vera20k-sim` without depending on `net`
+//! Sits above `vera20k-headless` and `vera20k-sim-runtime` without depending on `net`
 //! or `app`.
 
 #![cfg_attr(
@@ -30,7 +30,7 @@ compile_error!("browser builds require --features wasm");
 use vera20k_headless::headless_scenario;
 use vera20k_map::map;
 use vera20k_rules::rules;
-use vera20k_sim::sim;
+use vera20k_sim_runtime::sim;
 use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 use vera20k_util::util;
 

@@ -928,56 +928,7 @@ fn raise_ares_destroyed_by_house(
 /// next exact-zero callback and a PostMortem restore clear both
 /// ([`Self::clear`]); the construction boundary clears the guard
 /// ([`Self::reset_constructed`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct KillRecord {
-    #[serde(skip)]
-    killed_by: Option<InternedId>,
-    #[serde(default)]
-    destruction_recorded: bool,
-}
-
-impl KillRecord {
-    /// The house credited with the kill.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn killer(self) -> Option<InternedId> {
-        self.killed_by
-    }
-
-    /// The object's destruction is closed: credited or removed.
-    pub(crate) const fn is_recorded(self) -> bool {
-        self.destruction_recorded
-    }
-
-    /// UnInit or Destroy closed the record, booking nothing.
-    pub(crate) fn close(&mut self) {
-        self.destruction_recorded = true;
-    }
-
-    /// Drop the credit and the guard: a retained hull's next exact-zero
-    /// callback must capture its own credit
-    /// (`ObjectSubstrate::begin_receiver_kill_record`), and a PostMortem restore
-    /// keeps no killer.
-    pub(crate) fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    /// The construction boundary's fact: no loss booked.
-    pub(crate) fn reset_constructed(&mut self) {
-        self.destruction_recorded = false;
-    }
-
-    /// Install a fixture's killer.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_killed_by_for_test(&mut self, killer: Option<InternedId>) {
-        self.killed_by = killer;
-    }
-
-    /// Install a fixture's guard.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_destruction_recorded_for_test(&mut self, recorded: bool) {
-        self.destruction_recorded = recorded;
-    }
-}
+pub use vera20k_sim_world::sim::combat::KillRecord;
 
 /// The immediate House-accounting half of RecordKill70300F..7031DC.
 /// MatchStatistics owns all mutations; retained fatal attribution is an
@@ -1000,14 +951,14 @@ fn record_kill_credit(
     count_killer: bool,
     callback: KillCallback,
 ) {
-    victim.seldom.kill_record.killed_by = killer_owner;
-    if callback == KillCallback::Terminal
+    let mark_recorded = callback == KillCallback::Terminal
         || victim.health.current() == 0
         || killer_owner.is_some()
-        || victim.crash.is_crashing()
-    {
-        victim.seldom.kill_record.destruction_recorded = true;
-    }
+        || victim.crash.is_crashing();
+    victim
+        .seldom
+        .kill_record
+        .record_credit(killer_owner, mark_recorded);
     // Score is added before the Building Insignificant branch703045.
     if let Some(killer) = killer_owner
         && let Some(house) = houses.get_mut(&killer)

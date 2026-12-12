@@ -3,168 +3,27 @@ name = "vera20k-sim"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "VERA20k's deterministic simulation: world state, combat, movement, pathfinding, production, triggers, snapshots and AI"
+description = "Simulation, saves and replay API for VERA20k clients"
 publish = false
-# The manifest sits in `src/sim/` and the library root declares `pub mod sim;`
-# from `mod.rs`, keeping `src/sim/...` file paths and `sim::...` test paths.
-build = "../test_groups_build.rs"
-autobins = false
-autotests = false
-autoexamples = false
-autobenches = false
 
 [lib]
 path = "lib.rs"
-
-# Test groups: the module path prefixes each one owns; the longest prefix
-# decides. `python -m tools.group_tests check` holds the test modules to it.
-[package.metadata.test-groups]
-release-save-tests = ["sim::snapshot::release_save_tests"]
-scenario = ["sim::headless_scenario"]
-sim-a-b = ["sim::a", "sim::b"]
-sim-bridge-sim = ["sim::bridge_sim_tests"]
-sim-c-g = ["sim::c", "sim::d", "sim::e", "sim::f", "sim::g"]
-sim-combat-a-c = ["sim::combat::a", "sim::combat::b", "sim::combat::c"]
-sim-combat-d-z = ["sim::combat"]
-sim-headless-movement = ["sim::scenario_tests::movement"]
-sim-headless-retail = ["sim::scenario_tests"]
-sim-headless-world = ["sim::scenario_tests::world"]
-sim-h-o = [
-    "sim::h", "sim::i", "sim::j", "sim::k", "sim::l", "sim::m", "sim::n", "sim::o",
-]
-sim-movement = ["sim::movement"]
-sim-p-s = ["sim::p", "sim::q", "sim::r", "sim::s"]
-sim-pathfinding-sim = ["sim::pathfinding_sim_tests"]
-sim-production = ["sim::production"]
-sim-superweapon = ["sim::superweapon"]
-sim-t-z = ["sim"]
-sim-trigger = ["sim::trigger"]
-sim-world-a-b = ["sim::world::a", "sim::world::b"]
-sim-world-c-o = [
-    "sim::world::c", "sim::world::d", "sim::world::e", "sim::world::f", "sim::world::g",
-    "sim::world::h", "sim::world::i", "sim::world::j", "sim::world::k", "sim::world::l",
-    "sim::world::m", "sim::world::n", "sim::world::o",
-]
-sim-world-p-s = ["sim::world::p", "sim::world::q", "sim::world::r", "sim::world::s"]
-sim-world-t-z = ["sim::world"]
-sim-world-techno = ["sim::world::techno"]
-
-[package.metadata.test-groups-follow]
-sim-bridge-sim = ["vera20k-sim-bridge"]
-sim-pathfinding-sim = ["vera20k-sim-pathfinding"]
+test = false
+doctest = false
 
 [features]
-wasm = [
-    "vera20k-util/wasm",
-    "vera20k-assets/wasm",
-    "vera20k-rules/wasm",
-    "vera20k-map/wasm",
-    "vera20k-sim-base/wasm",
-    "vera20k-sim-pathfinding/wasm",
-    "vera20k-sim-bridge/wasm",
-    "vera20k-skirmish-launch/wasm",
-    "dep:web-time",
-    "dep:getrandom",
-]
-wasm-threads = [
-    "wasm",
-    "vera20k-util/wasm-threads",
-    "vera20k-sim-base/wasm-threads",
-    "vera20k-sim-pathfinding/wasm-threads",
-    "vera20k-sim-bridge/wasm-threads",
-    "dep:rayon",
-    "dep:wasm_sync",
-]
-dev-overlays = []
-telemetry = [
-    "vera20k-util/telemetry",
-    "vera20k-sim-base/telemetry",
-    "vera20k-sim-pathfinding/telemetry",
-    "vera20k-sim-bridge/telemetry",
-]
-unit-ai-split = ["telemetry"]
-debug-tools = ["telemetry"]
-test-support = [
-    "vera20k-util/test-support",
-    "vera20k-assets/test-support",
-    "vera20k-rules/test-support",
-    "vera20k-map/test-support",
-    "vera20k-sim-base/test-support",
-    "vera20k-sim-pathfinding/test-support",
-    "vera20k-sim-bridge/test-support",
-    "vera20k-skirmish-launch/test-support",
-]
-# A focused test build (tools/README.md, "Test groups").
-test-focus = []
-tests-release-save-tests = []
-tests-scenario = []
-tests-sim-a-b = []
-tests-sim-bridge-sim = []
-tests-sim-c-g = []
-tests-sim-combat-a-c = []
-tests-sim-combat-d-z = []
-tests-sim-h-o = []
-tests-sim-headless-movement = []
-tests-sim-headless-retail = []
-tests-sim-headless-world = []
-tests-sim-movement = []
-tests-sim-p-s = []
-tests-sim-pathfinding-sim = []
-tests-sim-production = []
-tests-sim-superweapon = []
-tests-sim-t-z = []
-tests-sim-trigger = []
-tests-sim-world-a-b = []
-tests-sim-world-c-o = []
-tests-sim-world-p-s = []
-tests-sim-world-t-z = []
-tests-sim-world-techno = []
+wasm = ["vera20k-sim-snapshot/wasm"]
+wasm-threads = ["vera20k-sim-snapshot/wasm-threads"]
+dev-overlays = ["vera20k-sim-snapshot/dev-overlays"]
+phobos = ["vera20k-sim-snapshot/phobos"]
+verax = ["vera20k-sim-snapshot/verax"]
+telemetry = ["vera20k-sim-snapshot/telemetry"]
+unit-ai-split = ["vera20k-sim-snapshot/unit-ai-split"]
+debug-tools = ["vera20k-sim-snapshot/debug-tools"]
+test-support = ["vera20k-sim-snapshot/test-support"]
 
 [dependencies]
-vera20k-util = { path = "../util" }
-vera20k-assets = { path = "../assets" }
-vera20k-rules = { path = "../rules" }
-vera20k-map = { path = "../map" }
-vera20k-sim-base = { path = "base" }
-vera20k-sim-pathfinding = { path = "pathfinding" }
-vera20k-sim-bridge = { path = "bridge_state" }
-vera20k-skirmish-launch = { path = "../skirmish_launch" }
-vera20k-wasm-ext-abi = { path = "../../crates/wasm-ext/abi" }
-glam = { workspace = true }
-fixed = { version = "1", features = ["serde"] }
-libm = "0.2.16"
-smallvec = { version = "1", features = ["const_new"] }
-serde = { workspace = true }
-serde_json = { workspace = true }
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-thiserror = { workspace = true }
-anyhow = { workspace = true }
-log = { workspace = true }
-
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-rayon = "1.11"
-same-file = "1.0.6"
-tempfile = "=3.27.0"
-
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-web-time = { version = "1", optional = true }
-rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
-wasm_sync = { version = "0.1.2", optional = true }
-getrandom = { version = "=0.3.4", optional = true, features = ["wasm_js"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[dev-dependencies]
-vera20k-util = { path = "../util", features = ["test-support"] }
-vera20k-assets = { path = "../assets", features = ["test-support"] }
-vera20k-rules = { path = "../rules", features = ["test-support"] }
-vera20k-map = { path = "../map", features = ["test-support"] }
-vera20k-sim-base = { path = "base", features = ["test-support"] }
-vera20k-sim-pathfinding = { path = "pathfinding", features = ["test-support"] }
-vera20k-sim-bridge = { path = "bridge_state", features = ["test-support"] }
-vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+vera20k-sim-snapshot = { path = "snapshot_crate" }
 
 [lints]
 workspace = true

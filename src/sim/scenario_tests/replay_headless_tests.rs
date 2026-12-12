@@ -86,14 +86,14 @@ fn authored_match_reconstructs(
     );
     let allocated_cursor = scene.sim().native_identity_cursor();
     assert!(
-        crate::sim::native_identity::install_accepted_native_id_prefix(
-            &scene.runtime.simulation.substrate.entities,
-            &mut scene.runtime.simulation.native_unique_ids,
-            &scene.runtime.simulation.houses,
-            scene.runtime.simulation.session.binary_frame(),
-            scene.runtime.simulation.session.tick(),
+        { let __tp = scene.runtime.simulation.test_parts_mut(); crate::sim::native_identity::install_accepted_native_id_prefix(
+            &*__tp.substrate.entities,
+            __tp.native_unique_ids,
+            &*__tp.houses,
+            __tp.session.binary_frame(),
+            __tp.session.tick(),
             cold_prefix
-        )
+        ) }
         .is_err(),
         "a loaded world cannot remap its existing native identities"
     );
@@ -116,18 +116,18 @@ fn authored_match_reconstructs(
     let sim = &mut scene.runtime.simulation;
     // Model the ordinary App handoff, including its authoritative path
     // and scan policy; the headless reconstruction must install the same.
-    crate::sim::movement::path_batch::batch_path_searches(&mut sim.path_batch);
-    crate::sim::world::batch_target_scans(&mut sim.scan_batch);
-    crate::sim::anim_class::present_effect_anims(&mut sim.effect_anims);
+    crate::sim::movement::path_batch::batch_path_searches(&mut sim.test_parts_mut().path_batch);
+    crate::sim::world::batch_target_scans(&mut sim.test_parts_mut().scan_batch);
+    crate::sim::anim_class::present_effect_anims(&mut sim.test_parts_mut().effect_anims);
     sim.separate_turn_streams(true);
     assert_eq!(
         sim.houses()[&sim.session().current_house().unwrap()].native_scenario_name(),
         Some("ReplayGuest")
     );
-    sim.session.install_network_timing(40);
-    sim.session
+    sim.test_parts_mut().session.install_network_timing(40);
+    sim.test_parts_mut().session
         .install_network_command_timing(0, std::num::NonZeroU8::new(1).unwrap(), [0]);
-    sim.session.configure_sequenced_clock(45);
+    sim.test_parts_mut().session.configure_sequenced_clock(45);
     sim.hash_state_every(std::num::NonZeroU64::MIN);
     let actor = sim
         .entities()

@@ -115,10 +115,59 @@ export function preserveFocusedInputSelection(run: () => void): void {
   if (focusedId) {
     const el = document.getElementById(focusedId) as HTMLInputElement | null;
     if (el) {
-      el.focus();
+      el.focus({ preventScroll: true });
       if (selStart != null && selEnd != null) el.setSelectionRange(selStart, selEnd);
     }
   }
+}
+
+export interface ScrollSnapshot {
+  rootTop: number;
+  rootLeft: number;
+  byId: Map<string, { top: number; left: number }>;
+  byKey: Map<string, { top: number; left: number }>;
+  byIndex: Map<number, { top: number; left: number }>;
+}
+
+const SCROLLABLE_SELECTOR = '[data-scroll-key], .overflow-y-auto, .overflow-auto';
+
+export function snapshotScrollPositions(root: HTMLElement): ScrollSnapshot {
+  const byId = new Map<string, { top: number; left: number }>();
+  const byKey = new Map<string, { top: number; left: number }>();
+  const byIndex = new Map<number, { top: number; left: number }>();
+  const nodes = root.querySelectorAll<HTMLElement>(SCROLLABLE_SELECTOR);
+  nodes.forEach((el, idx) => {
+    const top = el.scrollTop;
+    const left = el.scrollLeft;
+    if (top <= 0 && left <= 0) return;
+    if (el.id) byId.set(el.id, { top, left });
+    if (el.dataset.scrollKey) byKey.set(el.dataset.scrollKey, { top, left });
+    if (!el.id && !el.dataset.scrollKey) byIndex.set(idx, { top, left });
+  });
+  return {
+    rootTop: root.scrollTop,
+    rootLeft: root.scrollLeft,
+    byId,
+    byKey,
+    byIndex,
+  };
+}
+
+export function restoreScrollPositions(root: HTMLElement, snap: ScrollSnapshot): void {
+  if (snap.rootTop > 0) root.scrollTop = snap.rootTop;
+  if (snap.rootLeft > 0) root.scrollLeft = snap.rootLeft;
+  if (snap.byId.size === 0 && snap.byKey.size === 0 && snap.byIndex.size === 0) return;
+  const nodes = root.querySelectorAll<HTMLElement>(SCROLLABLE_SELECTOR);
+  nodes.forEach((el, idx) => {
+    const saved =
+      el.id || el.dataset.scrollKey
+        ? (el.id ? snap.byId.get(el.id) : undefined) ??
+          (el.dataset.scrollKey ? snap.byKey.get(el.dataset.scrollKey) : undefined)
+        : snap.byIndex.get(idx);
+    if (!saved) return;
+    if (saved.top > 0) el.scrollTop = saved.top;
+    if (saved.left > 0) el.scrollLeft = saved.left;
+  });
 }
 
 export function normalizeUiScale(raw: number | undefined): number {

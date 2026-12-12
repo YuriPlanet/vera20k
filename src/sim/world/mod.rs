@@ -24,6 +24,7 @@
 //! - `sim_frame_upkeep.rs` — vision and fog, building-down visits, wakes, hash cadence
 
 pub(crate) mod authored_load_host;
+mod replay_hooks;
 pub mod bounce_terrain;
 pub mod bridge_orchestrator;
 mod building_after_destruction;
@@ -43,13 +44,14 @@ pub use disk_laser::DiskLaserObservation;
 mod disk_laser_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
 pub mod entry_test_fixture;
-mod frame_channel;
+use vera20k_sim_world::sim::world::frame_channel;
 mod frame_effects;
+mod keep_target_on_move;
 pub(crate) mod gated;
 #[cfg(feature = "unit-ai-split")]
 pub mod hash_profile;
 #[cfg(feature = "unit-ai-split")]
-pub mod per_cell_profile;
+pub use vera20k_sim_world::sim::world::per_cell_profile;
 #[cfg(feature = "unit-ai-split")]
 pub mod unit_ai_profile;
 pub use gated::DebugTools;
@@ -59,6 +61,8 @@ pub(crate) use idle_sleep::infantry_sleep_at_slot;
 pub(crate) use object_turn::ground_building_in_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod idle_sleep_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod keep_target_on_move_tests;
 mod network_commands;
 mod object_entry;
 mod parallel_ai;
@@ -91,9 +95,12 @@ pub use frame_effects::{
 };
 pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
-    NetworkQueuePass,
+    NetworkQueuePass, NetworkQueues,
 };
 pub use type_tech_levels::TypeTechLevels;
+// The sound target the audio reads, kept in `vera20k-sim-world` so the audio
+// does not depend on this crate.
+pub use vera20k_sim_world::sim::world::TriggerSoundTarget;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -265,8 +272,6 @@ mod gsi_04_18_tests;
 mod house_ai_activation_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod lifecycle_tests;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod mastermind_overload_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_degenerates_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
@@ -282,7 +287,12 @@ mod overlay_explodes_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod team_entries_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod test_hooks;
+pub mod test_hooks;
+#[cfg(any(test, feature = "test-support"))]
+pub use test_hooks::{
+    SimTestParts, SimTestPartsMut, SimTestPartsOwnersMut, SubstrateTestParts,
+    SubstrateTestPartsMut, WorldMapTestParts, WorldMapTestPartsMut,
+};
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_trigger)))]
 pub(in crate::sim) mod voxel_meteor_tests;
 pub(crate) use crash::CrashLatch;
@@ -304,7 +314,8 @@ pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
 pub use world_map::WorldMap;
 pub(in crate::sim) use world_spawn::TypeProjectionWrite;
-pub(crate) use world_spawn::{CrushableFacts, MoverFacts, TypeFacts};
+pub(crate) use world_spawn::{CrushableFacts, MoverFacts};
+pub use world_spawn::TypeFacts;
 pub use world_spawn::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -694,7 +705,7 @@ pub(crate) use move_cell_input::object_coords_cell;
 pub use object_entry::foot_can_enter;
 pub(crate) use object_entry::foot_can_enter_with_facts;
 pub use object_entry::foot_entry_receiver;
-pub(crate) use object_entry::infantry_can_enter;
+pub use object_entry::infantry_can_enter;
 pub(crate) use object_entry::infantry_mission_tests_targets;
 pub use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
@@ -763,10 +774,9 @@ pub use sim_events::AresUnitLostLine;
 pub use sim_events::FireOriginSnapshot;
 pub use sim_events::SimFireEvent;
 pub use sim_events::SimSoundEvent;
-pub use sim_events::TriggerSoundTarget;
 pub(crate) use sim_frame_upkeep::announce_super_weapon_building_complete;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use sim_frame_upkeep::install_fixture_path_grid;
+pub use sim_frame_upkeep::install_fixture_path_grid;
 pub(crate) use sim_house_ownership::begin_house_removed_from_game;
 pub(crate) use sim_house_ownership::finish_house_removed_from_game;
 pub(crate) use sim_house_ownership::grant_house_self_heal;
@@ -798,10 +808,10 @@ pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation_full;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use sim_navigation_rebuild::rebuild_zone_grid;
+pub use sim_navigation_rebuild::rebuild_zone_grid;
 pub(crate) use sim_object_admission::emit_debris_voxel;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use sim_object_admission::set_logic_order_for_test;
+pub use sim_object_admission::set_logic_order_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::assess_power_for_test;
 pub use sim_state_access::bind_shared_cell_dummy;
@@ -848,7 +858,7 @@ pub(crate) use sim_state_access::rng_views;
 #[cfg(test)]
 pub(crate) use sim_state_access::set_campaign_map_stage;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use sim_state_access::set_next_stable_object_id_for_test;
+pub use sim_state_access::set_next_stable_object_id_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub use sim_state_access::set_trigger_variable_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -1970,21 +1980,6 @@ mod rng_routing_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod raw_record_convergence_tests;
 
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "slice6_retask_tests.rs"]
-mod slice6_retask_tests;
-
-#[cfg(all(
-    test,
-    any(tests_sim_world_c_o, tests_sim_world_a_b, tests_sim_world_p_s)
-))]
-#[path = "global_parity_harness_tests.rs"]
-mod global_parity_harness_tests;
-
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "production_shadow_tests.rs"]
-mod production_shadow_tests;
-
 #[cfg(any(test, feature = "test-support"))]
 pub mod factory_infantry_output_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -1993,10 +1988,6 @@ mod factory_jumpjet_output_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "radar_dirty_ack_tests.rs"]
 mod radar_dirty_ack_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_parity_harness_tests.rs"]
-mod bridge_parity_harness_tests;
 
 /// Draw flags the drive locomotor passes to the wake `AnimClass` constructor
 /// (0x004B0823 region: `PUSH 0x600`).
@@ -2084,9 +2075,6 @@ mod tibtre_oracle_tests;
 mod drop_as_bomb_integration_tests;
 
 mod airstrike_aircraft;
-
-#[cfg(all(test, tests_sim_world_p_s))]
-mod radiation_overlap_tests;
 
 #[cfg(all(test, tests_sim_world_a_b))]
 mod building_occupant_storage_tests;

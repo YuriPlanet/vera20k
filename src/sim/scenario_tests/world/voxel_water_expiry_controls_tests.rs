@@ -20,18 +20,18 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
     let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
     let rules = &resources.rules;
     let kind = rules.voxel_anim_type_id_by_name("TIRE").unwrap();
-    emit_debris_voxel(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
+    { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); emit_debris_voxel(
+        __tp.substrate,
+        &*__tp.interner,
+        __tp.terrain_objects,
+        __tp.scenario_rng,
+        __tp.native_unique_ids,
+        __tp.lifecycle_test_events,
+        __tp.projectiles,
+        __tp.waves,
+        &*__tp_map.resolved_terrain,
+        __tp_map.smudge_grid.as_ref(),
+        __tp.alpha_shapes,
         kind,
         rules.voxel_anim_type(kind),
         None,
@@ -39,12 +39,12 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
         true,
         &mut Vec::new(),
         rules,
-    )
+    ) }
     .unwrap();
     let ids = sim.voxel_anims().ids();
     assert_eq!(ids.len(), 1);
     let id = ids[0];
-    let piece = sim.substrate.voxel_anims.get_mut(id).unwrap();
+    let piece = sim.test_parts_mut().substrate.voxel_anims.get_mut(id).unwrap();
     let body = piece.bounce();
     let mut position = body.position();
     position[2] = NativeF32Bits::from_bits((z as f32).to_bits());
@@ -88,7 +88,7 @@ fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
         let mut runtime = super::shoreline_runtime(&loaded);
         let id = piece_with_prior(&mut runtime, floor + height, 1);
         let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
-        let rng_before = sim.scenario_rng.native_state_hex();
+        let rng_before = sim.test_parts().scenario_rng.native_state_hex();
         sim.visit_voxel_anim(id, &resources.rules, &mut super::FrameEffects::default())
             .unwrap();
         let piece = sim
@@ -103,14 +103,14 @@ fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
             &resources.rules,
             &mut super::FrameEffects::default(),
             1,
-            sim.session.started(),
+            sim.test_parts().session.started(),
         );
         assert!(sim.voxel_anims().get(id).is_none(), "height{height}");
         let children: Vec<_> = sim
             .anims()
             .map(|(_, anim)| {
                 (
-                    sim.interner.resolve(anim.type_id()).to_owned(),
+                    sim.test_parts().interner.resolve(anim.type_id()).to_owned(),
                     anim.world_coord(),
                 )
             })
@@ -129,7 +129,7 @@ fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
         }
         // Physical WAKE/H2O have no nontrivial constructor Scenario draw.
         // Sound-device/Main behavior is outside this direct visitor control.
-        assert_eq!(sim.scenario_rng.native_state_hex(), rng_before);
+        assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng_before);
     }
 }
 
@@ -141,7 +141,7 @@ fn tire_out_of_domain_update_deletes_without_water_expiry_effects() {
     let mut runtime = super::shoreline_runtime(&loaded);
     let id = piece_with_prior(&mut runtime, 0, 150);
     let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
-    let piece = sim.substrate.voxel_anims.get_mut(id).unwrap();
+    let piece = sim.test_parts_mut().substrate.voxel_anims.get_mut(id).unwrap();
     let body = piece.bounce();
     let mut velocity = body.velocity();
     velocity[0] = NativeF32Bits::from_bits(f32::NAN.to_bits());
@@ -154,8 +154,8 @@ fn tire_out_of_domain_update_deletes_without_water_expiry_effects() {
         body.orientation(),
         body.rotation(),
     ));
-    let rng_before = sim.scenario_rng.native_state_hex();
-    let native_id_before = native_identity_cursor(sim.native_unique_ids.as_ref());
+    let rng_before = sim.test_parts().scenario_rng.native_state_hex();
+    let native_id_before = native_identity_cursor(sim.test_parts().native_unique_ids.as_ref());
     let stable_id_before = sim.next_stable_object_id();
     sim.visit_voxel_anim(id, &resources.rules, &mut super::FrameEffects::default())
         .unwrap();
@@ -172,15 +172,15 @@ fn tire_out_of_domain_update_deletes_without_water_expiry_effects() {
         &resources.rules,
         &mut super::FrameEffects::default(),
         1,
-        sim.session.started(),
+        sim.test_parts().session.started(),
     );
     assert!(sim.voxel_anims().get(id).is_none());
     assert!(sim.anims().next().is_none());
     assert_eq!(
-        native_identity_cursor(sim.native_unique_ids.as_ref()),
+        native_identity_cursor(sim.test_parts().native_unique_ids.as_ref()),
         native_id_before
     );
     assert_eq!(sim.next_stable_object_id(), stable_id_before);
-    assert_eq!(sim.scenario_rng.native_state_hex(), rng_before);
+    assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng_before);
     // This exercises VERA's finite-domain safety policy, not native NaN parity.
 }

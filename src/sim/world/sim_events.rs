@@ -11,6 +11,7 @@ use crate::sim::components::Position;
 use crate::sim::intern::InternedId;
 use crate::sim::radar::RadarEventRequest;
 use crate::util::fixed_math::SimFixed;
+use vera20k_sim_world::sim::world::TriggerSoundTarget;
 
 /// The alliance voices MakeAlly and MakeEnemy queue for the local House.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,21 +64,6 @@ pub struct AresUnitLostLine {
     pub eva: InternedId,
     /// A Foot creates the radar event; a building creates none.
     pub radar_event: bool,
-}
-
-/// The native playback destination for a map-authored sound reference.
-#[derive(Debug, Clone)]
-pub enum TriggerSoundTarget {
-    Centered,
-    Eva,
-    Coordinate {
-        coordinate: DriveCoord,
-        flags: u32,
-    },
-    Object {
-        owner: u64,
-        world: crate::sim::anim_class::AnimWorldCoord,
-    },
 }
 
 /// A sound event produced during simulation (combat, death, production).

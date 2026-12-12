@@ -246,6 +246,7 @@ impl DamageConsequences {
         let bridge_state_changed = effects.bridge_state_changed;
         #[cfg(any(test, feature = "test-support"))]
         debug_assert!(effects.tiberium_reduction_requests.is_empty());
+        let mut light_deltas = Vec::new();
         for detonation in effects.rad_detonations.drain(..) {
             world.radiation.apply_detonation(
                 detonation,
@@ -253,9 +254,10 @@ impl DamageConsequences {
                 &world.session.theater(),
                 rules,
                 world.map.resolved_terrain.as_ref(),
-                &mut world.lighting_sources,
+                &mut light_deltas,
             );
         }
+        world.lighting_sources.apply_radiation_deltas(light_deltas);
 
         finish_terrain_navigation_changes(
             world.playfield_bounds(),

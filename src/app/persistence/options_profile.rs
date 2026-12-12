@@ -14,8 +14,8 @@ use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, LeftSupportPowerLayout,
-    LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
+    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId,
+    LeftSupportPowerLayout, LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
 };
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
@@ -514,6 +514,9 @@ pub struct RetailOptionsProfile {
     /// multi-silo slots in the experimental left support powers sidebar.
     /// Default off.
     left_support_power_numbers: bool,
+    /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
+    /// building. Client presentation only.
+    build_perimeter: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -639,6 +642,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
+            build_perimeter: true,
         }
     }
 }
@@ -655,7 +659,7 @@ pub struct FormattedProfileSections {
     pub audio: [(&'static str, String); 7],
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub vera: [(&'static str, String); 72],
+    pub vera: [(&'static str, String); 73],
 }
 
 impl RetailOptionsLoad {
@@ -713,7 +717,7 @@ impl RetailOptionsLoad {
         Self::from_ini_snapshot(startup, Some(&ini))
     }
 
-    fn from_ini_snapshot(startup: &RetailStartupOptions, ini: Option<&IniFile>) -> Self {
+    pub fn from_ini_snapshot(startup: &RetailStartupOptions, ini: Option<&IniFile>) -> Self {
         let mut retained_profile = RetailOptionsProfile::from_startup(startup);
 
         // Retail provenance: WinMain's pre-window Video-only read and paired
@@ -998,6 +1002,9 @@ impl RetailOptionsProfile {
             ));
             self.left_support_power_numbers =
                 vera.read_bool("LeftSupportPowerNumbers", self.left_support_power_numbers);
+            // The retired Always value and unknown values read as off.
+            self.build_perimeter =
+                vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1299,6 +1306,10 @@ impl RetailOptionsProfile {
                 (
                     "LeftSupportPowerNumbers",
                     format_bool(self.left_support_power_numbers).to_string(),
+                ),
+                (
+                    "BuildPerimeter",
+                    i32::from(self.build_perimeter).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1648,6 +1659,23 @@ impl RetailOptionsProfile {
     pub fn minimap_beacons(&self) -> bool {
         self.minimap_beacons
     }
+
+    /// The player's own rules for startup and an offline skirmish probe.
+    pub fn personal_rules(&self) -> crate::rules::personal_rules::PersonalRules {
+        let mut rules = crate::rules::personal_rules::PersonalRules::default();
+        rules.set_terrain_deformation(self.terrain_deformation());
+        rules.set_superweapon_limit(i32::from(self.superweapon_limit()));
+        for (name, limit) in self.superweapon_limits() {
+            rules.set_superweapon_limit_for(name, i32::from(*limit));
+        }
+        rules.set_fix_original_bugs(self.fix_original_bugs());
+        rules.set_building_production_queue(self.building_production_queue());
+        rules.set_original_ai(self.original_ai());
+        rules.set_per_factory_queues(self.effective_per_factory_queues());
+        rules.set_wasm_budget(self.wasm_budget());
+        rules
+    }
+
     pub fn terrain_deformation(&self) -> bool {
         self.terrain_deformation
     }
@@ -1807,6 +1835,16 @@ impl RetailOptionsProfile {
         self.left_support_power_numbers
     }
 
+    pub fn build_perimeter(&self) -> bool {
+        self.build_perimeter
+    }
+
+    /// Whether the experimental build area perimeter draws while its master
+    /// switch and its own tick are both on.
+    pub fn effective_build_perimeter(&self) -> bool {
+        self.experimental_master && self.build_perimeter
+    }
+
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
     pub fn box_ticked(&self, id: LauncherCheckboxId) -> bool {
@@ -1917,6 +1955,7 @@ macro_rules! stored_box {
             C::PerFactoryQueues => $($borrow)+ $profile.per_factory_queues,
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
             C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
+            C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -3580,5 +3619,36 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             reloaded.left_support_power_scale(),
             LeftSupportPowerScale::Full100
         );
+    }
+
+    #[test]
+    fn build_perimeter_requires_experimental_master() {
+        let mut profile = RetailOptionsProfile::default();
+        assert!(profile.build_perimeter());
+        assert!(!profile.effective_build_perimeter());
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_build_perimeter());
+        profile.tick_box(LauncherCheckboxId::BuildPerimeter, false);
+        assert!(!profile.effective_build_perimeter());
+    }
+
+    #[test]
+    fn build_perimeter_tick_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(read(b"").build_perimeter());
+        for on in [false, true] {
+            let mut profile = read(b"");
+            profile.tick_box(LauncherCheckboxId::BuildPerimeter, on);
+            let reloaded = read(&profile.transform_settings(b""));
+            assert_eq!(reloaded.build_perimeter(), on);
+        }
+        // The retired Always value and unknown values read as off.
+        for (value, on) in [(0, false), (1, true), (2, false), (99, false)] {
+            assert_eq!(
+                read(format!("[VERA]\nBuildPerimeter={value}\n").as_bytes()).build_perimeter(),
+                on
+            );
+        }
     }
 }

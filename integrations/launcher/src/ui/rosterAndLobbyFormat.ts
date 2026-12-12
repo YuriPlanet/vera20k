@@ -598,6 +598,7 @@ export function clearLiveRoomState(): void {
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
   state.activeRoom.joined = false;
+  state.activeRoom.optionsTab = 'options';
   state.activeRoom.closedSeats = 0;
   state.activeRoom.queue = [];
   state.activeRoom.spectatorQueue = [];

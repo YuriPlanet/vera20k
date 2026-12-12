@@ -57,26 +57,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::owner_is_human;
 
-/// The two flags every Scatter call passes after its coordinate, under
-/// Westwood's names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScatterFlags {
-    /// Second argument: overrides the current mission's MissionControl
-    /// `Scatter=` (Unit `0x00743AD8..0x00743AEA`). Infantry drops it while
-    /// its locomotor is moving (`0x0051D172`).
-    pub(super) forced: bool,
-    /// Third argument: a Unit with a NavCom scatters only with it
-    /// (`0x00743B1D..0x00743B2D`). Infantry reads it in its deploy arm and
-    /// its human-owner gate. `Scatter_Objects` passes its dispatch-all byte
-    /// here.
-    pub(super) no_kidding: bool,
-}
-
-impl ScatterFlags {
-    pub const fn new(forced: bool, no_kidding: bool) -> Self {
-        Self { forced, no_kidding }
-    }
-}
+pub use vera20k_sim_world::sim::movement::state::ScatterFlags;
 
 /// The current mission's MissionControl `Scatter=` (`0x005B3A00`, `+9`). No
 /// mission (-1) reads it set.

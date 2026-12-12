@@ -620,7 +620,7 @@ impl OwnerVisibility {
 
     /// Fold every per-cell grid and the Dummy's state into `hasher`, for the
     /// simulation state hash.
-    pub(crate) fn hash_cells(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn hash_cells(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.cells.hash(hasher);
         crate::util::state_hasher::hash_record_iter(

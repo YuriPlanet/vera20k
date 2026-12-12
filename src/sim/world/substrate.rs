@@ -640,8 +640,8 @@ impl ObjectSubstrate {
         &self,
         highest_id: u64,
         identities: &std::collections::BTreeMap<u64, &'static str>,
-    ) -> Result<std::collections::BTreeSet<u64>, crate::sim::snapshot::SnapshotRestoreError> {
-        use crate::sim::snapshot::SnapshotRestoreError;
+    ) -> Result<std::collections::BTreeSet<u64>, crate::sim::snapshot_restore::SnapshotRestoreError> {
+        use crate::sim::snapshot_restore::SnapshotRestoreError;
         if self.next_stable_object_id.peek() <= highest_id {
             return Err(SnapshotRestoreError::ObjectIdCounterBehind {
                 next_id: self.next_stable_object_id.peek(),
@@ -713,27 +713,6 @@ impl ObjectSubstrate {
             rx.hash(hasher);
             ry.hash(hasher);
             owner.hash(hasher);
-        }
-    }
-
-    /// `CellClass @ 0x00487E00`: does the Cell hide what stands on it? Its
-    /// hidden-occupation count (`+0x100`) is nonzero, except a Cell whose
-    /// ground object list (`+0xE4`) holds a Building and whose count is
-    /// exactly 1, the building's own contribution. The building walk is
-    /// gated on GameActive (`0x00A8E9A0`), which holds during the AI. Only a
-    /// count of exactly 1 needs the walk (VERA-only order; both only read).
-    pub(crate) fn cell_hides_objects(&self, rx: u16, ry: u16) -> bool {
-        match self.hidden_occupation.count(rx, ry) {
-            0 => false,
-            1 => self
-                .occupancy
-                .first_building_on_layer(
-                    rx,
-                    ry,
-                    crate::sim::movement::locomotor::MovementLayer::Ground,
-                )
-                .is_none(),
-            _ => true,
         }
     }
 

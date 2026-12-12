@@ -2580,19 +2580,8 @@ impl App {
                     }
                 }
                 if let Some(session) = self.shell_capture.as_mut() {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    );
                     session.prepare_state(
-                        &mut state.frontend,
-                        &mut state.shell_layout,
-                        &mut state.maps,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
-                        &mut state.strings,
-                        &mut state.settings,
+                        &mut crate::app::shell_capture_driver::EntryShellCaptureHost(&mut state),
                     );
                 }
                 if let Some(session) = self.hidden_run.as_mut()
@@ -4175,10 +4164,11 @@ impl ApplicationHandler for App {
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.
-            // The cursor lock holds only during a match (`OsPointer::in_match`).
-            state
-                .platform
-                .follow_match_screen(*state.frontend.chrome.screen() == GameScreen::InGame);
+            // The cursor lock holds only during play: in a match with the
+            // in-game menu closed (`OsPointer::in_match`).
+            let in_play = *state.frontend.chrome.screen() == GameScreen::InGame
+                && !state.match_state.menus.is_open();
+            state.platform.follow_match_screen(in_play);
             state.platform.reassert_cursor_confinement();
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a

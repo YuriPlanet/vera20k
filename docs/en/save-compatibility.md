@@ -232,7 +232,7 @@ play that key as before, and `=no` already had its own.
 Run the menu and compatibility tests with this command.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k-sim --no-default-features --features test-support --lib sim::snapshot::release_save_tests::
+python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot --no-default-features --features test-support --lib sim::snapshot::release_save_tests::
 python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::save_write_tests::
 python -m tools.cargo_run -- test --locked -p vera20k-ui -p vera20k-i18n --lib -- ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```

@@ -574,6 +574,8 @@ impl<'a> FireSubject<'a> {
             jumpjet: obj.jumpjet,
             organic: obj.organic,
             jumpjet_turn: obj.jumpjet_turn,
+            no_turret_track_target: self.rules.no_turret_track_target_for(obj),
+            fixed_vehicle: self.rules.fixed_vehicle_for(obj),
             can_be_occupied: obj.can_be_occupied,
             // `+0x157C`, or RA2 Mode's answer: original RA2 has no
             // CanOccupyFire, and a manned CanBeOccupied building fires its

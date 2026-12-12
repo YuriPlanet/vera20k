@@ -59,7 +59,7 @@ fn trigger_key_for_tag_name(map: &crate::map::map_file::MapFile, label: &str) ->
 }
 
 fn trigger_type_index(sim: &Simulation, id: &str) -> usize {
-    sim.trigger_runtime
+    sim.test_parts().trigger_runtime
         .trigger_types_for_test()
         .iter()
         .position(|trigger| trigger.id_for_test().eq_ignore_ascii_case(id))
@@ -68,12 +68,12 @@ fn trigger_type_index(sim: &Simulation, id: &str) -> usize {
 
 fn live_trigger_index(sim: &Simulation, id: &str) -> usize {
     let type_index = trigger_type_index(sim, id);
-    sim.trigger_runtime
+    sim.test_parts().trigger_runtime
         .trigger_order_for_test()
         .iter()
         .copied()
         .find(|&index| {
-            sim.trigger_runtime
+            sim.test_parts().trigger_runtime
                 .trigger(index)
                 .is_some_and(|trigger| trigger.type_index_for_test() == type_index)
         })
@@ -81,14 +81,14 @@ fn live_trigger_index(sim: &Simulation, id: &str) -> usize {
 }
 
 fn trigger_enabled(sim: &Simulation, id: &str) -> bool {
-    sim.trigger_runtime
+    sim.test_parts().trigger_runtime
         .trigger(live_trigger_index(sim, id))
         .unwrap()
         .enabled_for_test()
 }
 
 fn trigger_timer(sim: &Simulation, id: &str) -> crate::sim::timer::CdTimer {
-    sim.trigger_runtime
+    sim.test_parts().trigger_runtime
         .trigger(live_trigger_index(sim, id))
         .unwrap()
         .timer_for_test()
@@ -96,7 +96,7 @@ fn trigger_timer(sim: &Simulation, id: &str) -> crate::sim::timer::CdTimer {
 
 fn event_value(sim: &Simulation, id: &str, event_kind: i32) -> i32 {
     let type_index = trigger_type_index(sim, id);
-    sim.trigger_runtime.trigger_types_for_test()[type_index]
+    sim.test_parts().trigger_runtime.trigger_types_for_test()[type_index]
         .events_for_test()
         .iter()
         .find(|event| event.condition_for_test().kind == event_kind)
@@ -107,13 +107,13 @@ fn event_value(sim: &Simulation, id: &str, event_kind: i32) -> i32 {
 
 fn action_trigger_targets(sim: &Simulation, id: &str, action_kind: i32) -> Vec<String> {
     let type_index = trigger_type_index(sim, id);
-    sim.trigger_runtime.trigger_types_for_test()[type_index]
+    sim.test_parts().trigger_runtime.trigger_types_for_test()[type_index]
         .actions_for_test()
         .iter()
         .filter(|action| action.entry_for_test().kind == action_kind)
         .filter_map(|action| match action.reference_for_test() {
             Some(DefinitionReference::Trigger(target)) => Some(
-                sim.trigger_runtime.trigger_types_for_test()[target]
+                sim.test_parts().trigger_runtime.trigger_types_for_test()[target]
                     .id_for_test()
                     .to_owned(),
             ),
@@ -124,7 +124,7 @@ fn action_trigger_targets(sim: &Simulation, id: &str, action_kind: i32) -> Vec<S
 
 fn action_waypoints(sim: &Simulation, id: &str, action_kind: i32) -> Vec<u32> {
     let type_index = trigger_type_index(sim, id);
-    sim.trigger_runtime.trigger_types_for_test()[type_index]
+    sim.test_parts().trigger_runtime.trigger_types_for_test()[type_index]
         .actions_for_test()
         .iter()
         .filter(|action| action.entry_for_test().kind == action_kind)
@@ -134,7 +134,7 @@ fn action_waypoints(sim: &Simulation, id: &str, action_kind: i32) -> Vec<u32> {
 
 fn action_kinds(sim: &Simulation, id: &str) -> Vec<i32> {
     let type_index = trigger_type_index(sim, id);
-    sim.trigger_runtime.trigger_types_for_test()[type_index]
+    sim.test_parts().trigger_runtime.trigger_types_for_test()[type_index]
         .actions_for_test()
         .iter()
         .map(|action| action.entry_for_test().kind)
@@ -146,7 +146,7 @@ fn event_due(timer: crate::sim::timer::CdTimer) -> i32 {
 }
 
 fn advance_queued_frame(runtime: &mut SimRuntime) -> crate::sim::world::SimFrameOutput {
-    clear_tag_dispatch_trace_for_test(&mut runtime.simulation.trigger_runtime);
+    clear_tag_dispatch_trace_for_test(&mut runtime.simulation.test_parts_mut().trigger_runtime);
     let due = runtime.simulation.take_due_commands();
     runtime
         .advance_frame(
@@ -195,12 +195,12 @@ fn advance_until_trigger_expires(
 /// Snapshot the active map/program state, then restore it through the same
 /// derived-cache and map-authority owners used by a loaded headless match.
 fn save_restore(runtime: &mut SimRuntime) {
-    clear_tag_dispatch_trace_for_test(&mut runtime.simulation.trigger_runtime);
+    clear_tag_dispatch_trace_for_test(&mut runtime.simulation.test_parts_mut().trigger_runtime);
     let rules = &runtime.resources.rules;
     let sim = &runtime.simulation;
     let terrain = sim.resolved_terrain().unwrap().clone();
     let terrain_speed_config = sim.terrain_speed_config().clone();
-    let trigger_runtime = sim.trigger_runtime.clone();
+    let trigger_runtime = sim.test_parts().trigger_runtime.clone();
     let binary_frame = sim.session().binary_frame();
     let bytes = GameSnapshot::save_validated(
         sim,
@@ -222,10 +222,10 @@ fn save_restore(runtime: &mut SimRuntime) {
     restored.resolve_type_handles(rules);
     // Native in-scenario load resets only Scenario RNG to Seed0; the shared
     // trigger owner, active timers, map authority and clock continue from save.
-    assert_eq!(restored.trigger_runtime, trigger_runtime);
+    assert_eq!(*restored.test_parts().trigger_runtime, trigger_runtime);
     assert_eq!(restored.session().binary_frame(), binary_frame);
     assert_eq!(
-        restored.scenario_rng.logical_state(),
+        restored.test_parts().scenario_rng.logical_state(),
         crate::sim::rng::SimRng::new(0).logical_state()
     );
     runtime.replace_simulation(restored);
@@ -271,7 +271,7 @@ fn advance_weather_transition(
         .simulation
         .lightning_storm()
         .globals_for_test();
-    let mut expected_rng = scenario.runtime.simulation.scenario_rng.clone();
+    let mut expected_rng = scenario.runtime.simulation.test_parts().scenario_rng.clone();
     let source_duration = event51_duration(&mut expected_rng, source_delay);
     let target_duration = event51_duration(&mut expected_rng, target_delay);
     let frame_output = poll_expired_trigger(&mut scenario.runtime, source);
@@ -403,14 +403,14 @@ fn xbbermuda_weather_cycle_polls_real_event51_tags_through_the_skirmish_runtime(
     );
     for _ in 0..300 {
         if crate::sim::superweapon::lightning_storm::raging(
-            &scenario.runtime.simulation.lightning_storm,
+            &scenario.runtime.simulation.test_parts().lightning_storm,
         ) {
             break;
         }
         let _ = advance_queued_frame(&mut scenario.runtime);
     }
     assert!(crate::sim::superweapon::lightning_storm::raging(
-        &scenario.runtime.simulation.lightning_storm
+        &scenario.runtime.simulation.test_parts().lightning_storm
     ));
     advance_weather_transition(&mut scenario, storm2, storm1, 300, 100, None);
     advance_weather_transition(&mut scenario, storm1, storm3, 100, 150, Some(78));
@@ -466,7 +466,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
         );
         assert!(trigger_enabled(sim, target), "countdown enabled {target}");
     }
-    let eva_index = sim.trigger_runtime.trigger_types_for_test()
+    let eva_index = sim.test_parts().trigger_runtime.trigger_types_for_test()
         [trigger_type_index(sim, &countdown)]
     .actions_for_test()
     .iter()
@@ -524,9 +524,9 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
             })
             .map(|entity| entity.stable_id())
             .expect("the headless scenario attached the map's CALAB");
-        assert!(object_has_trigger_tag(&sim.trigger_runtime, lab_id));
+        assert!(object_has_trigger_tag(&sim.test_parts_mut().trigger_runtime, lab_id));
         let current_house = sim.session().current_house().unwrap();
-        let engineer_name = sim.interner.resolve(current_house).to_owned();
+        let engineer_name = sim.test_parts_mut().interner.resolve(current_house).to_owned();
         let engineer = sim
             .spawn_object_with_overlay_registry(
                 "ENGINEER",
@@ -539,19 +539,19 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
             )
             .expect("an Engineer can be staged near Lab A");
         let tag_index = sim
-            .trigger_runtime
+            .test_parts().trigger_runtime
             .tag_order_for_test()
             .iter()
             .copied()
             .find(|&index| {
-                sim.trigger_runtime.tag(index).is_some_and(|tag| {
-                    sim.trigger_runtime.tag_types_for_test()[tag.type_index_for_test()]
+                sim.test_parts().trigger_runtime.tag(index).is_some_and(|tag| {
+                    sim.test_parts().trigger_runtime.tag_types_for_test()[tag.type_index_for_test()]
                         .id_for_test()
                         .eq_ignore_ascii_case(&lab_tag_id)
                 })
             })
             .unwrap();
-        clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
+        clear_tag_dispatch_trace_for_test(&mut sim.test_parts_mut().trigger_runtime);
         sim.queue_command(crate::sim::command::CommandEnvelope::new(
             current_house,
             sim.session().tick(),
@@ -565,7 +565,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
     let mut entered_lab = false;
     for _ in 0..300 {
         let _ = advance_queued_frame(&mut scenario.runtime);
-        entered_lab = tag_dispatch_trace_for_test(&scenario.runtime.simulation.trigger_runtime)
+        entered_lab = tag_dispatch_trace_for_test(&scenario.runtime.simulation.test_parts().trigger_runtime)
             .iter()
             .any(|&(tag, event)| tag == lab_tag_index && event == 1);
         if entered_lab {
@@ -633,7 +633,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
         [130, 130, 130, 130, 130, 130, 54]
     );
     let restore_index = trigger_type_index(sim, &restore_all);
-    let restore_selectors: Vec<_> = sim.trigger_runtime.trigger_types_for_test()[restore_index]
+    let restore_selectors: Vec<_> = sim.test_parts().trigger_runtime.trigger_types_for_test()[restore_index]
         .actions_for_test()
         .iter()
         .filter(|action| action.entry_for_test().kind == 130)
@@ -690,7 +690,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
     let projectile_ids_before: Vec<_> = scenario
         .runtime
         .simulation
-        .projectiles
+        .test_parts().projectiles
         .iter()
         .map(|(id, _)| *id)
         .collect();
@@ -707,7 +707,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
         600 * RA2_LOGIC_FRAMES_PER_SECOND as i32
     );
     let projectiles: Vec<_> = sim
-        .projectiles
+        .test_parts().projectiles
         .iter()
         .filter(|(id, _)| !projectile_ids_before.contains(*id))
         .collect();
@@ -737,7 +737,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
         let payload = projectile.payload();
         payload.base_damage == 350
             && payload.installed_weapon().is_some_and(|weapon| {
-                sim.interner
+                sim.test_parts().interner
                     .resolve(weapon)
                     .eq_ignore_ascii_case("NukePayload")
             })

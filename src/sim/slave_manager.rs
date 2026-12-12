@@ -882,6 +882,7 @@ impl Simulation {
                     &self.interner,
                     &mut self.terrain_objects,
                     &self.session,
+                    &self.debug_tools,
                     &mut self.native_unique_ids,
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
@@ -991,6 +992,7 @@ fn slave_returning_step(
     interner: &StringInterner,
     terrain_objects: &mut TerrainObjectStore,
     session: &ScenarioSession,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
@@ -1039,6 +1041,7 @@ fn slave_returning_step(
             interner,
             &mut *terrain_objects,
             session,
+            debug_tools,
             &mut *native_unique_ids_slot,
             &mut *lifecycle_test_events,
             &mut *projectiles,
@@ -2859,6 +2862,7 @@ pub(crate) fn slave_deposit(
     interner: &StringInterner,
     terrain_objects: &mut TerrainObjectStore,
     session: &ScenarioSession,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
@@ -2879,11 +2883,12 @@ pub(crate) fn slave_deposit(
         return;
     };
     let mut paid = false;
-    while let Some((slot, bales)) = crate::sim::miner::drain_first_slot(&mut cargo) {
+    while let Some((slot, bales)) = crate::sim::miner::drain_first_slot(&mut cargo, 0) {
         crate::sim::miner::pay_refinery_owner(
             &substrate.entities,
             interner,
             session,
+            debug_tools,
             &mut *houses,
             rules,
             master,

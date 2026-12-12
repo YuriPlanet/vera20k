@@ -54,7 +54,7 @@ pub const MEGAMISSION_STAGE_CAPACITY: usize = 0x100;
 /// (`0x0064CBF4..0x0064CC3D`). `DoList::dispatch` stages native and semantic
 /// entries alike through this owner. Local OutList admission is a separate
 /// boundary. Source: original gamemd.exe instructions.
-pub(crate) fn stage_megamission<T: Clone>(
+pub fn stage_megamission<T: Clone>(
     stage: &mut Vec<T>,
     command: &T,
     capacity: usize,
@@ -275,9 +275,9 @@ pub const MEGAMISSION_AUXILIARY_KIND_OFFSET: usize = 21;
 pub const MEGAMISSION_PLANNING_OFFSET: usize = 22;
 pub const MEGAMISSION_OWNED_PAYLOAD_LEN: usize = 23;
 
-pub(crate) const ABSTRACT_OBJECT_TARGET_KIND: u8 = 0x34;
-pub(crate) const CELL_TARGET_KIND: u8 = 0x0b;
-pub(crate) const NULL_TARGET_KIND: u8 = 0;
+pub const ABSTRACT_OBJECT_TARGET_KIND: u8 = 0x34;
+pub const CELL_TARGET_KIND: u8 = 0x0b;
+pub const NULL_TARGET_KIND: u8 = 0;
 const MOVE_ACTION: u8 = 2;
 const AREA_GUARD_ACTION: u8 = 11;
 const CELL_TOKEN_ROW_STRIDE: i32 = 1000;
@@ -1419,7 +1419,7 @@ pub enum MegaMissionTarget {
 }
 
 impl MegaMissionTarget {
-    pub(crate) fn token(self) -> Result<(i32, u8), MegaMissionCellTokenError> {
+    pub fn token(self) -> Result<(i32, u8), MegaMissionCellTokenError> {
         match self {
             Self::Null => Ok((0, NULL_TARGET_KIND)),
             Self::Cell { x, y } => Ok((encode_megamission_cell_token(x, y)?, CELL_TARGET_KIND)),
@@ -1427,7 +1427,7 @@ impl MegaMissionTarget {
         }
     }
 
-    pub(crate) fn from_token(value: i32, kind: u8) -> Option<Self> {
+    pub fn from_token(value: i32, kind: u8) -> Option<Self> {
         match kind {
             NULL_TARGET_KIND if value == 0 => Some(Self::Null),
             CELL_TARGET_KIND => {
@@ -1529,7 +1529,7 @@ impl MegaMissionRecord {
     }
 
     /// A MEGAMISSION record's planning flag.
-    pub(crate) fn planning_flag(record: &CommandRecord) -> Option<u8> {
+    pub fn planning_flag(record: &CommandRecord) -> Option<u8> {
         (record.opcode() == MEGAMISSION_OPCODE)
             .then(|| record.payload()[MEGAMISSION_PLANNING_OFFSET])
     }
@@ -1700,7 +1700,7 @@ pub enum CommandRefusal {
 
 impl CommandRefusal {
     /// `Ok` when the receiver applied the command, else this refusal.
-    pub(crate) fn unless(self, applied: bool) -> Result<(), Self> {
+    pub fn unless(self, applied: bool) -> Result<(), Self> {
         if applied { Ok(()) } else { Err(self) }
     }
 }
@@ -1998,7 +1998,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub(crate) fn uses_frame_ingress(&self) -> bool {
+    pub fn uses_frame_ingress(&self) -> bool {
         matches!(
             self,
             Self::Select { .. } | Self::SetGameSpeed { .. } | Self::AssignControlGroup { .. }
@@ -2009,7 +2009,7 @@ impl Command {
     /// (`ReplayPlayback::advance`) checks them against the interner before
     /// playback, since `StringInterner::resolve` panics on an unknown id.
     /// No `_` arm: a new variant that carries an id must be listed here.
-    pub(crate) fn interned_ids(&self) -> impl Iterator<Item = InternedId> {
+    pub fn interned_ids(&self) -> impl Iterator<Item = InternedId> {
         let ids = match self {
             Self::QueueProduction { type_id }
             | Self::QueueProductionAtFactory { type_id, .. }
@@ -2072,7 +2072,7 @@ impl Command {
     /// semantic paid source/destination commands consume a slot. The normal
     /// UI serializes all three paid actions, including cancellation, before
     /// this boundary; each serialized carrier consumes an event slot.
-    pub(crate) fn consumes_native_outlist_slot(&self) -> bool {
+    pub fn consumes_native_outlist_slot(&self) -> bool {
         match self {
             Self::Select { .. }
             | Self::AssignControlGroup { .. }
@@ -2148,7 +2148,7 @@ impl Command {
     /// Actor of an ordinary MegaMission DTO. Scheduling and PlanningMode
     /// cancellation share this classification; internal mission changes do not
     /// pass through it. Event4C72xx clears planning tokens before retasking.
-    pub(crate) fn megamission_actor(&self) -> Option<u64> {
+    pub fn megamission_actor(&self) -> Option<u64> {
         match self {
             Self::Move { entity_id, .. }
             | Self::MoveToObject { entity_id, .. }
@@ -2205,11 +2205,11 @@ impl CommandEnvelope {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "command_battle_opening_tests.rs"]
 mod battle_opening_tests;
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::{
         ArchiveRecord, COMMAND_RECORD_LEN, COMMAND_RECORD_PAYLOAD_LEN, CommandRecord,

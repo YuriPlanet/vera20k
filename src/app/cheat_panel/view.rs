@@ -16,8 +16,9 @@ use crate::render::retained_hud::{Rest, RetainedHud};
 use crate::render::text_engine::Fit;
 
 use super::{
-    CheatPanelData, CheatPanelState, CheatPanelTheme, CheatTab, CheatToggle, HitTarget,
-    PanelButton, PanelLayout, PanelRect, SPAWN_VISIBLE_ROWS, SUPER_VISIBLE_ROWS, TextFieldId,
+    AI_DIFFICULTY_ORDER, CheatPanelData, CheatPanelState, CheatPanelTheme, CheatTab, CheatToggle,
+    HitTarget, PanelButton, PanelLayout, PanelRect, SPAWN_VISIBLE_ROWS, SUPER_VISIBLE_ROWS,
+    TextFieldId, ai_difficulty_label,
 };
 
 pub const SOLID_POOL_KEY: &str = "cheat_panel_solid";
@@ -647,6 +648,7 @@ fn build_view(
         CheatTab::Combat => draw_combat_tab(view, state, layout, font, &pal),
         CheatTab::Superweapons => draw_superweapons_tab(view, state, layout, font, &pal),
         CheatTab::Spawn => draw_spawn_tab(view, state, layout, font, &pal),
+        CheatTab::Ai => draw_ai_tab(view, state, layout, font, &pal),
     }
 
     // Active map-spawn banner (visible across all tabs while armed).
@@ -1425,6 +1427,99 @@ fn draw_spawn_tab(
         pal,
         ButtonTone::Normal,
     );
+}
+
+fn draw_ai_tab(
+    view: &mut CheatPanelView,
+    state: &CheatPanelData,
+    layout: &PanelLayout,
+    font: &BitFont,
+    pal: &ConsolePalette,
+) {
+    let s = layout.scale;
+    let total = state.snapshot.ai_computers.len();
+    // The header carries the total: a list cut at AI_VISIBLE_ROWS still tells
+    // the player how many computers the match has.
+    let header = format!("COMPUTER PLAYERS ({total})");
+    view.group_box(font, layout.ai_group, layout.ai_group_header, &header, pal);
+
+    if total == 0 {
+        view.text_at(
+            font,
+            layout.ai_rows[0],
+            "No computer players in this match",
+            TEXT_MUTED,
+            false,
+        );
+        return;
+    }
+
+    for (slot, &name_rect) in layout.ai_rows.iter().enumerate() {
+        let Some(entry) = state.snapshot.ai_computers.get(slot) else {
+            break;
+        };
+        view.sunken_crt(name_rect, None, pal);
+
+        let swatch_size = 12.0 * s;
+        let swatch = PanelRect::new(
+            name_rect.x + 6.0 * s,
+            name_rect.y + (name_rect.h - swatch_size) * 0.5,
+            swatch_size,
+            swatch_size,
+        );
+        view.fill(
+            swatch,
+            Rgba(
+                entry.color_rgb[0],
+                entry.color_rgb[1],
+                entry.color_rgb[2],
+                255,
+            ),
+        );
+        view.outline(swatch, BLACK_SEAM, 1.0);
+
+        // Spell the current difficulty out on the right of the name bar; with the
+        // highlighted button it stays readable without comparing three button tones.
+        let tag_w = 52.0 * s;
+        let tag = PanelRect::new(
+            name_rect.right() - tag_w - 5.0 * s,
+            name_rect.y,
+            tag_w,
+            name_rect.h,
+        );
+        let label_rect = PanelRect::new(
+            swatch.right() + 7.0 * s,
+            name_rect.y,
+            (tag.x - swatch.right() - 12.0 * s).max(1.0),
+            name_rect.h,
+        );
+        view.text_at(font, label_rect, &entry.display_name, TEXT_BRIGHT, false);
+        view.text_at(
+            font,
+            tag,
+            ai_difficulty_label(entry.difficulty),
+            RA2_GOLD,
+            true,
+        );
+
+        for (index, &btn_rect) in layout.ai_difficulty_btns[slot].iter().enumerate() {
+            let difficulty = AI_DIFFICULTY_ORDER[index];
+            draw_button(
+                view,
+                font,
+                btn_rect,
+                ai_difficulty_label(difficulty),
+                HitTarget::Button(PanelButton::AiDifficulty(slot, difficulty)),
+                state,
+                pal,
+                if entry.difficulty == difficulty {
+                    ButtonTone::Primary
+                } else {
+                    ButtonTone::Normal
+                },
+            );
+        }
+    }
 }
 
 fn draw_owner_pill(

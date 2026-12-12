@@ -32,15 +32,15 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
         launch,
     )
     .unwrap();
-    batch_path_searches(&mut scene.runtime.simulation.path_batch);
-    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
+    batch_path_searches(&mut scene.runtime.simulation.test_parts_mut().path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.test_parts_mut().scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
     scene.runtime.simulation.hash_state_every(std::num::NonZeroU64::MAX);
-    let owner = scene.sim().session.current_house().unwrap();
+    let owner = scene.sim().test_parts().session.current_house().unwrap();
     let owner_name = scene.sim().resolve(owner).to_owned();
-    let wall_type = scene.sim().interner.get("GAWALL").unwrap();
+    let wall_type = scene.sim().test_parts().interner.get("GAWALL").unwrap();
     let orders: Vec<_> = profile["commands"]
         .as_array()
         .unwrap()
@@ -81,9 +81,9 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     let registry = scene.runtime.resources.rules.overlay_registry();
     let sim = &mut scene.runtime.simulation;
     let overlay = registry.id_for_name("GAWALL").unwrap();
-    assert!(sim.houses[&owner].is_human());
+    assert!(sim.test_parts().houses[&owner].is_human());
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -93,7 +93,7 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     );
     for y in endpoint.1 + 1..=origin.1 {
         assert_eq!(
-            sim.map
+            sim.test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -107,8 +107,8 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
             .expect("normal charging must finish the second paid wall");
     let held = sim.entities().get(product).unwrap();
     assert!(held.lifecycle.object_alive() && held.lifecycle.in_limbo());
-    let credits = sim.houses[&owner].economy().credits();
-    assert!(sim.substrate.pending_delete.is_empty());
+    let credits = sim.test_parts_mut().houses[&owner].economy().credits();
+    assert!(sim.test_parts().substrate.pending_delete.is_empty());
     assert!(
         crate::sim::production::place_production_with_overlays(
             sim,
@@ -145,7 +145,7 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
         3,
         "paid origin and two constructed fillers"
     );
-    let pending: Vec<_> = sim.substrate.pending_delete.object_tickets().collect();
+    let pending: Vec<_> = sim.test_parts().substrate.pending_delete.object_tickets().collect();
     assert_eq!(pending.len(), buildings.len());
     assert_eq!(pending[0], product);
     for &id in &buildings {
@@ -158,13 +158,13 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
         );
     }
     for y in endpoint.1..=origin.1 {
-        let cell = sim.map.overlay_grid.as_ref().unwrap().cell(origin.0, y);
+        let cell = sim.test_parts_mut().map.overlay_grid.as_ref().unwrap().cell(origin.0, y);
         assert_eq!(
             (cell.overlay_id, cell.wall_owner),
             (Some(overlay), Some(owner))
         );
     }
-    assert_eq!(sim.houses[&owner].economy().credits(), credits);
+    assert_eq!(sim.test_parts_mut().houses[&owner].economy().credits(), credits);
     assert!(
         crate::sim::production::ready_building_entity_for_owner(sim, rules, owner, wall_type)
             .is_none()
@@ -173,7 +173,7 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     for id in buildings {
         assert!(sim.entities().get(id).is_none());
     }
-    assert!(sim.substrate.pending_delete.is_empty());
+    assert!(sim.test_parts().substrate.pending_delete.is_empty());
 }
 
 #[test]
@@ -196,17 +196,17 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
         launch,
     )
     .unwrap();
-    batch_path_searches(&mut scene.runtime.simulation.path_batch);
-    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
+    batch_path_searches(&mut scene.runtime.simulation.test_parts_mut().path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.test_parts_mut().scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
     scene.runtime.simulation.hash_state_every(std::num::NonZeroU64::MAX);
-    let owner = scene.sim().session.current_house().unwrap();
+    let owner = scene.sim().test_parts().session.current_house().unwrap();
     let owner_name = scene.sim().resolve(owner).to_owned();
     assert_eq!(owner_name, "VERA-OBSERVER");
-    assert!(scene.sim().houses[&owner].is_human());
-    let wall_type = scene.sim().interner.get("GAWALL").unwrap();
+    assert!(scene.sim().test_parts().houses[&owner].is_human());
+    let wall_type = scene.sim().test_parts().interner.get("GAWALL").unwrap();
     let rules = &scene.runtime.resources.rules;
     let object = rules.object("GAWALL").unwrap();
     assert!(object.wall && !object.unsellable);
@@ -291,13 +291,13 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
         if step == 2210 {
             due.push(CommandEnvelope::new(
                 owner,
-                scene.sim().session.tick(),
+                scene.sim().test_parts().session.tick(),
                 Command::QueueProduction { type_id: wall_type },
             ));
         }
         let sim = scene.sim();
         let cell = *sim
-            .map
+            .test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -334,8 +334,8 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             assert!(held.lifecycle.object_alive() && held.lifecycle.in_limbo());
             replacement = Some((
                 product,
-                sim.houses[&owner].economy().credits(),
-                sim.houses[&owner].economy().spent_credits(),
+                sim.test_parts().houses[&owner].economy().credits(),
+                sim.test_parts().houses[&owner].economy().spent_credits(),
             ));
             eprintln!(
                 "ordinary owned replacement step{step} data{:x} target{target:?} paidproduct{product}",
@@ -343,7 +343,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             );
             due.push(CommandEnvelope::new(
                 owner,
-                sim.session.tick(),
+                sim.test_parts().session.tick(),
                 Command::PlaceReadyBuilding {
                     type_id: wall_type,
                     rx: source.0,
@@ -358,7 +358,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
         if let Some((product, credits, spent)) = replacement {
             let sim = scene.sim();
             let cell = sim
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -371,8 +371,8 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                 "ordinary PLACE must replace damage"
             );
             assert!(sim.entities().get(product).is_none());
-            assert_eq!(sim.houses[&owner].economy().credits(), credits, "no refund");
-            assert_eq!(sim.houses[&owner].economy().spent_credits(), spent);
+            assert_eq!(sim.test_parts().houses[&owner].economy().credits(), credits, "no refund");
+            assert_eq!(sim.test_parts().houses[&owner].economy().spent_credits(), spent);
             assert!(
                 !output.sound_events.iter().any(|event| matches!(
                     event,
@@ -410,7 +410,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             }
             let wall_after_wait = scene
                 .sim()
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -420,7 +420,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             assert_eq!(wall_after_wait.overlay_data >> 4, 0);
             let attack = CommandEnvelope::new(
                 owner,
-                scene.sim().session.tick(),
+                scene.sim().test_parts().session.tick(),
                 Command::ForceAttackCell {
                     attacker_id: attacker,
                     target_rx: source.0,
@@ -456,10 +456,10 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                 fired_again,
                 "new wall must remain targetable by a new ordinary attack"
             );
-            let before_sell = scene.sim().houses[&owner].economy().credits();
+            let before_sell = scene.sim().test_parts().houses[&owner].economy().credits();
             let sell = CommandEnvelope::new(
                 owner,
-                scene.sim().session.tick(),
+                scene.sim().test_parts().session.tick(),
                 Command::SellWallAtCell {
                     x: source.0 as i16,
                     y: source.1 as i16,
@@ -477,7 +477,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             assert!(
                 scene
                     .sim()
-                    .map
+                    .test_parts().map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -486,7 +486,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                     .is_none()
             );
             assert_eq!(
-                scene.sim().houses[&owner].economy().credits(),
+                scene.sim().test_parts().houses[&owner].economy().credits(),
                 before_sell,
                 "ordinary SELL also refunds no wall money"
             );

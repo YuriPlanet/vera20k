@@ -37,42 +37,7 @@ pub struct ExplosionEffect {
     pub death: Option<destruction_effects::DeathAnimSpawn>,
 }
 
-/// Inputs from the two existing Spotlight5FF250 producer families. These
-/// are ordered presentation facts, never simulation objects or attachments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CombatLightRequest {
-    /// Damage helper48A620: IC/ForceShield, Bright bullets and other impacts.
-    Impact {
-        target_id: Option<u64>,
-        damage: i32,
-        warhead_ref: InternedId,
-        coord: ProjectileCoord,
-        force_create: bool,
-        flags: u32,
-    },
-    /// SparkAI62EC53 directly constructs a persistent flags0 Spotlight. The
-    /// app applies the client Options Detail gate; simulation never reads it.
-    Spark {
-        coord: ProjectileCoord,
-        base_size: i32,
-    },
-    /// Phobos `MapClass::FlashbangWarheadAt` from a shield `HitFlash`: the
-    /// type's fixed size or doubled absorbed damage, with its channel masks
-    /// (`NoColor` = 1, `NoRed` = 2, `NoGreen` = 4, `NoBlue` = 8).
-    ShieldHitFlash {
-        coord: ProjectileCoord,
-        base_size: i32,
-        flags: u32,
-    },
-}
-
-/// One Bullet detonation's screen-shake writes, in native X-then-Y order.
-/// `None` leaves that axis' prior process-owned value untouched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenShakeUpdate {
-    pub x: Option<i32>,
-    pub y: Option<i32>,
-}
+pub use vera20k_sim_world::sim::combat::{CombatLightRequest, ScreenShakeUpdate};
 
 /// One smudge producer payload. Production commits it synchronously through
 /// the world receiver; phase-level combat fixtures retain it in their result as

@@ -99,26 +99,9 @@ pub(super) fn relative_damage_kind(
     })
 }
 
-/// Sentinel attacker id for sourceless damage (the radiation field). Stable
-/// entity ids start at 1, so 0 is never a live attacker; the receiver asks no
-/// retaliation for it.
-pub const RAD_NO_ATTACKER: u64 = 0;
-
-/// The two receiver booleans carried by one native concrete `ReceiveDamage`
-/// call. Their semantic names are intentionally limited to the verified ABI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReceiverCallFlags {
-    pub ignore_defenses: bool,
-    pub arg6: bool,
-}
-
-/// A native caller can pass a live field as `int *damage`. The receiver writes
-/// this owner before synchronous callbacks, so later pieces read the mutation.
-/// VoxelAnimAI74A8F8 passes VoxelAnimType+Damage (original gamemd.exe).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DamageWriteback {
-    VoxelType(crate::rules::voxel_anim_type::VoxelAnimTypeId),
-}
+pub use vera20k_sim_world::sim::combat::damage_event::{
+    DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TerrainDamageEvent,
+};
 
 /// The single `int *damage` of a dispatched receiver. A local belongs to this
 /// call; a VoxelAnimType field can also be written by a nested callback.
@@ -159,117 +142,7 @@ impl ReceiverDamage {
     }
 }
 
-/// One ordered damage call. Area and direct-receiver records retain the raw
-/// signed damage, native lepton distance, and concrete receiver flags until
-/// dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EntityDamageEvent {
-    pub(crate) target_id: u64,
-    pub(crate) damage: i32,
-    pub(crate) attacker_id: u64,
-    /// ReceiveDamage's sourceHouse ABI argument captured when the detonation
-    /// enters Apply_area_damage. This remains valid if the source object is
-    /// uninitialized by an earlier ordered receiver record.
-    pub(crate) source_house: Option<InternedId>,
-    pub(crate) warhead_ref: InternedId,
-    pub(crate) distance_leptons: i32,
-    pub(crate) receiver_flags: ReceiverCallFlags,
-    /// This record belongs to an Apply_area_damage transaction whose captured
-    /// CellSpread is at most 0.5. The receiver commit uses this transient fact
-    /// to reproduce the native near-center Iron Curtain isolation scan; it is
-    /// deliberately false for direct-receiver calls.
-    pub(crate) near_center_ic_isolation_eligible: bool,
-    /// The native ground collector was visiting a spread cell after index0.
-    /// Such records are filtered by an armed transaction but cannot arm it.
-    /// Airborne and primary-cell records leave this false.
-    pub(crate) adjacent_ground_cell_record: bool,
-    /// NPATCH (#2947): this packet is a `Suicide=` weapon firing's self
-    /// destruct. The death arm treats the fired slot as the current numbered
-    /// weapon, so a non-primary suicide weapon still runs the type's
-    /// `DeathWeapon`. False keeps native `CurrentWeaponNumber`.
-    pub(crate) suicide_self: bool,
-    pub(crate) damage_writeback: Option<DamageWriteback>,
-}
 
-impl EntityDamageEvent {
-    pub(crate) fn with_damage_writeback(mut self, writeback: Option<DamageWriteback>) -> Self {
-        self.damage_writeback = writeback;
-        self
-    }
-
-    pub(crate) fn with_suicide_self(mut self, suicide_self: bool) -> Self {
-        self.suicide_self = suicide_self;
-        self
-    }
-
-    pub fn area(
-        target_id: u64,
-        raw_damage: i32,
-        distance_leptons: i32,
-        attacker_id: u64,
-        source_house: Option<InternedId>,
-        warhead_ref: InternedId,
-    ) -> Self {
-        Self {
-            target_id,
-            damage: raw_damage,
-            attacker_id,
-            source_house,
-            warhead_ref,
-            distance_leptons,
-            receiver_flags: ReceiverCallFlags {
-                ignore_defenses: false,
-                arg6: false,
-            },
-            near_center_ic_isolation_eligible: false,
-            adjacent_ground_cell_record: false,
-            suicide_self: false,
-            damage_writeback: None,
-        }
-    }
-
-    pub fn direct_receiver(
-        target_id: u64,
-        raw_damage: i32,
-        distance_leptons: i32,
-        attacker_id: u64,
-        source_house: Option<InternedId>,
-        warhead_ref: InternedId,
-        receiver_flags: ReceiverCallFlags,
-    ) -> Self {
-        Self {
-            target_id,
-            damage: raw_damage,
-            attacker_id,
-            source_house,
-            warhead_ref,
-            distance_leptons,
-            receiver_flags,
-            near_center_ic_isolation_eligible: false,
-            adjacent_ground_cell_record: false,
-            suicide_self: false,
-            damage_writeback: None,
-        }
-    }
-}
-
-/// One captured TerrainClass receiver in a fixed Apply_area_damage transaction.
-///
-/// Transient only: stable identity, cell, distance, and isolation scope are
-/// captured during collection so dispatch never rescans a later world state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TerrainDamageEvent {
-    pub stable_id: u64,
-    pub rx: u16,
-    pub ry: u16,
-    pub damage: i32,
-    pub distance_leptons: i32,
-    pub warhead_ref: InternedId,
-    /// True when the parent AoE used native binary32 CellSpread <= 0.5.
-    /// Terrain cannot arm IC isolation, but an armed transaction skips it.
-    pub near_center_ic_isolation_eligible: bool,
-    pub damage_writeback: Option<DamageWriteback>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseDefenseResponseCallSite {
@@ -953,13 +826,5 @@ mod postmortem_delay_tests {
     fn postmortem_arms_the_native_duration_for_finite_and_overflowing_multipliers() {
         assert_eq!(armed_duration("7"), 20);
         assert_eq!(armed_duration("1e39"), 0);
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl EntityDamageEvent {
-    /// Sets the receiver call's `ignore_defenses` argument.
-    pub fn set_ignore_defenses_for_test(&mut self, ignore_defenses: bool) {
-        self.receiver_flags.ignore_defenses = ignore_defenses;
     }
 }

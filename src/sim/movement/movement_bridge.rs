@@ -31,16 +31,16 @@ use crate::sim::pathfinding::PathGrid;
 /// coarse level adds the deck for it ([`stored_level`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub(crate) struct OnBridge(bool);
+pub struct OnBridge(bool);
 
 impl OnBridge {
     /// Whether the object stands on a bridge deck.
-    pub(crate) const fn get(self) -> bool {
+    pub const fn get(self) -> bool {
         self.0
     }
 
     /// Store OnBridge, as the native writer the caller ports does.
-    pub(crate) fn store(&mut self, on_bridge: bool) {
+    pub fn store(&mut self, on_bridge: bool) {
         self.0 = on_bridge;
     }
 }
@@ -53,7 +53,7 @@ impl OnBridge {
 /// Both conditions are mutually exclusive on retail data but evaluated
 /// independently to match the original behavior exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BridgeTransition {
+pub enum BridgeTransition {
     /// Unit just entered the bridge body deck. Sets on_bridge=true. Z is
     /// recomputed from the terrain level plus the post-transition flag, per
     /// `ObjectClass::SetHeight` 0x005F5FA0.
@@ -67,7 +67,7 @@ pub(super) enum BridgeTransition {
 /// Bridge state update produced by `resolve_cell_transition_bridge_state`.
 /// Drives `on_bridge` independently from `loco.layer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BridgeStateUpdate {
+pub enum BridgeStateUpdate {
     /// on_bridge = true
     Set,
     /// on_bridge = false
@@ -85,18 +85,18 @@ pub(crate) enum BridgeStateUpdate {
 /// ([`Self::latch`]), and nothing clears it. It is intentionally independent
 /// from A* bridge-layer selection and from the `on_bridge` occupancy byte.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RuntimeBridgeTransitionState {
+pub struct RuntimeBridgeTransitionState {
     pending_mismatch: bool,
 }
 
 impl RuntimeBridgeTransitionState {
     /// `Foot+0x68B`: a bridge mismatch was seen.
-    pub(crate) const fn pending_mismatch(self) -> bool {
+    pub const fn pending_mismatch(self) -> bool {
         self.pending_mismatch
     }
 
     /// The mismatch store, `Foot+0x68B = 1`.
-    pub(super) fn latch(&mut self) {
+    pub fn latch(&mut self) {
         self.pending_mismatch = true;
     }
 }
@@ -116,7 +116,7 @@ pub struct BridgeRuntimeOracleTick {
     pub visible_z_after: u8,
 }
 
-pub(super) fn projected_on_bridge(current: bool, update: BridgeStateUpdate) -> bool {
+pub fn projected_on_bridge(current: bool, update: BridgeStateUpdate) -> bool {
     match update {
         BridgeStateUpdate::Set => true,
         BridgeStateUpdate::Clear => false,
@@ -162,7 +162,7 @@ pub(super) fn projected_on_bridge(current: bool, update: BridgeStateUpdate) -> b
 /// back inside the i8 range and can match a destination level of 124..=127
 /// that the native's -132..=-129 never equals. Retail maps use levels 0-15,
 /// so no map reaches it; recorded rather than papered over.
-pub(super) fn compute_bridge_transition(
+pub fn compute_bridge_transition(
     src: &crate::sim::pathfinding::PathCell,
     dst: &crate::sim::pathfinding::PathCell,
 ) -> BridgeTransition {
@@ -183,7 +183,7 @@ pub(super) fn compute_bridge_transition(
 
 /// The flag update shared by actual cell crossings and a fresh track's grade
 /// comparison, before the admitted step writes its new OnBridge state.
-pub(super) fn cell_transition_bridge_update(
+pub fn cell_transition_bridge_update(
     src: &crate::sim::pathfinding::PathCell,
     dst: &crate::sim::pathfinding::PathCell,
     corrected_deck: Option<i16>,
@@ -217,7 +217,7 @@ pub(super) fn cell_transition_bridge_update(
 /// Fallback: returns `Unchanged` (no position.z modification) when `path_grid` is
 /// `None` or either cell lookup is out-of-bounds. Out-of-bounds at the boundary
 /// crossing indicates a path-data bug elsewhere; the resolver is not the recovery point.
-pub(super) fn resolve_cell_transition_bridge_state(
+pub fn resolve_cell_transition_bridge_state(
     position: &mut Position,
     path_grid: Option<&PathGrid>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -261,7 +261,7 @@ pub(super) fn resolve_cell_transition_bridge_state(
 /// the bridge deck when OnBridge — `ObjectClass::SetHeight @ 0x005F5FA0`'s
 /// Z at height 0, in whole levels. Every mover that changes cell keeps it,
 /// since sight, radar, selection depth and crew placement read it.
-pub(crate) fn stored_level(level: u8, on_bridge: bool) -> u8 {
+pub fn stored_level(level: u8, on_bridge: bool) -> u8 {
     level.wrapping_add(if on_bridge {
         crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS as u8
     } else {
@@ -273,7 +273,7 @@ pub(crate) fn stored_level(level: u8, on_bridge: bool) -> u8 {
 /// bridge update as `resolve_cell_transition_bridge_state` and returns an
 /// oracle row; callers opt in explicitly from tests/tools.
 #[cfg(any(test, feature = "test-support"))]
-pub(super) fn resolve_cell_transition_bridge_state_oracle(
+pub fn resolve_cell_transition_bridge_state_oracle(
     position: &mut Position,
     path_grid: Option<&PathGrid>,
     src: (u16, u16),
@@ -314,7 +314,7 @@ pub(super) fn resolve_cell_transition_bridge_state_oracle(
 /// `0x0075C179`/`0x0075C193`, and the Drive track's paid point
 /// (`0x004B1830`/`0x004B184A`) and residual step (`0x004B2586`/`0x004B25A0`),
 /// with Ship's at `0x006A0EBC`/`0x006A0ED6` and `0x006A1BD7`/`0x006A1BF1`.
-pub(super) fn apply_bridge_layer_state(
+pub fn apply_bridge_layer_state(
     locomotor: &mut Option<LocomotorState>,
     on_bridge: &mut OnBridge,
     bridge_update: BridgeStateUpdate,
@@ -329,7 +329,7 @@ pub(super) fn apply_bridge_layer_state(
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

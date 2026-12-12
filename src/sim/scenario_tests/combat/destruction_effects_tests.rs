@@ -8,6 +8,8 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::FacingClass;
+use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::rng::SimRng;
 use crate::sim::world::cell_objects;
 use crate::sim::world::map_size_diamond;
@@ -31,6 +33,7 @@ RefundPercent=50%
 5=SHIP
 6=SKIFF
 7=SUB
+8=EQUALSHIP
 [AircraftTypes]
 0=JET
 [BuildingTypes]
@@ -80,6 +83,15 @@ SpeedType=Float
 MovementZone=Water
 Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}
 Weight=4
+Explosion=EXPA,EXPB,EXPC
+[EQUALSHIP]
+Strength=100
+Naval=yes
+Speed=6
+SpeedType=Float
+MovementZone=Water
+Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}
+Weight=3
 Explosion=EXPA,EXPB,EXPC
 [SKIFF]
 Strength=100
@@ -154,6 +166,8 @@ End=10
 End=10
 [DESTA]
 End=10
+CreateUnit=PLAIN
+CreateUnit.InheritTurretFacings=yes
 ";
 
 fn rules() -> RuleSet {
@@ -180,8 +194,8 @@ fn rules_with_art(text: &str, art_text: &str) -> RuleSet {
 
 fn sim(seed: u64) -> Simulation {
     let mut sim = Simulation::with_seed(seed);
-    let owner = sim.interner.intern("Americans");
-    sim.houses
+    let owner = sim.test_parts_mut().interner.intern("Americans");
+    sim.test_parts_mut().houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
     sim
 }
@@ -193,12 +207,12 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, rx: u16, ry: u16) ->
 
 /// Every anim in creation order: (type, coordinate, delay, flags, zAdjust).
 fn anims(sim: &Simulation) -> Vec<(String, AnimWorldCoord, i32, u32, i32)> {
-    sim.substrate
+    sim.test_parts().substrate
         .anims
         .iter()
         .map(|(_, anim)| {
             (
-                sim.interner.resolve(anim.type_id()).to_string(),
+                sim.test_parts().interner.resolve(anim.type_id()).to_string(),
                 anim.world_coord(),
                 anim.runtime().delay_remaining,
                 anim.draw_flags(),
@@ -218,39 +232,39 @@ fn a_dying_aircraft_plays_one_explosion_and_no_destroy_anim() {
     let rules = rules();
     let mut sim = sim(3);
     let jet = spawn(&mut sim, &rules, "JET", 12, 12);
-    let mut replay = sim.scenario_rng.clone();
+    let mut replay = sim.test_parts().scenario_rng.clone();
     let mut recorded = Vec::new();
-    aircraft_death_explosion(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &sim.receiver_fixture,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.houses,
-        &sim.effect_anims,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
+    { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); aircraft_death_explosion(
+        __h_0_object_placement_scope_depth,
+        __tp.substrate,
+        __tp.interner,
+        __tp.terrain_objects,
+        &*__tp.ore_growth_config,
+        __tp.ore_growth_state,
+        &*__tp.session,
+        __tp.scenario_rng,
+        __tp.native_unique_ids,
+        __tp.lifecycle_test_events,
+        &*__tp.receiver_fixture,
+        __tp.sound_events,
+        __tp.projectiles,
+        __tp.waves,
+        __tp.houses,
+        &*__tp.effect_anims,
+        __tp_map.resolved_terrain,
+        &*__tp_map.shared_cell_dummy,
+        __tp_map.overlay_grid,
+        __tp_map.smudge_grid,
+        __tp.dirty_cells,
+        __tp.alpha_shapes,
         &rules,
         jet,
         &mut recorded,
-    );
+    ) };
     let explosion = pick(&mut replay, &["EXPA", "EXPB"]);
     let played: Vec<_> = anims(&sim).into_iter().map(|anim| anim.0).collect();
     assert_eq!(played, vec![explosion]);
-    assert_eq!(sim.scenario_rng.state(), replay.state());
+    assert_eq!(sim.test_parts().scenario_rng.state(), replay.state());
 }
 
 fn kill(sim: &mut Simulation, rules: &RuleSet, id: u64) {
@@ -265,7 +279,7 @@ fn kill_with(
     attacker: u64,
     house: Option<InternedId>,
 ) {
-    let warhead = sim.interner.intern(warhead);
+    let warhead = sim.test_parts_mut().interner.intern(warhead);
     let hit = EntityDamageEvent::direct_receiver(
         id,
         100_000,
@@ -337,7 +351,7 @@ fn water_cell_sim(rules: &RuleSet, water: bool) -> Simulation {
 /// Puts `id` `height` leptons above cell (12, 12)'s two ground levels and,
 /// for a bomb, lands it from a DropAsBomb fall (the +8F byte persists).
 fn drop_at_height(sim: &mut Simulation, id: u64, bomb: bool, height: i32) {
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
     // Two ground levels exercise a raw world Z rather than a floor-Z
     // substitute. Native GetHeight still sees the given height.
     entity.position.set_exact_z_leptons_for_test(Some(
@@ -383,8 +397,8 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
         let mut sim = water_cell_sim(&rules, water);
         let id = spawn(&mut sim, &rules, kind, 12, 12);
         drop_at_height(&mut sim, id, bomb, height);
-        let raw = position_world_coord(&sim.substrate.entities.get(id).unwrap().position);
-        let before = sim.scenario_rng.state();
+        let raw = position_world_coord(&sim.test_parts_mut().substrate.entities.get(id).unwrap().position);
+        let before = sim.test_parts().scenario_rng.state();
         kill(&mut sim, &rules, id);
         let played = anims(&sim);
         if let Some((name, lift)) = splash {
@@ -420,10 +434,10 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
             // before this concrete death arm. Plain foot/vehicle controls
             // isolate the splash selections' absence of RNG draws.
             if kind != "ROCKET" {
-                assert_eq!(sim.scenario_rng.state(), before, "no selection draw");
+                assert_eq!(sim.test_parts().scenario_rng.state(), before, "no selection draw");
             }
             if kind == "ROCKET" && height > 0 {
-                let entity = sim.substrate.entities.get(id).unwrap();
+                let entity = sim.test_parts().substrate.entities.get(id).unwrap();
                 assert!(
                     entity.crash.is_crashing(),
                     "common Crashable tail follows splash"
@@ -431,21 +445,21 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
                 assert!(entity.lifecycle.object_alive());
                 assert_eq!(entity.health.current(), 0);
                 assert!(!entity.death.is_dying());
-                assert!(!sim.substrate.pending_delete.contains_object(&id));
+                assert!(!sim.test_parts().substrate.pending_delete.contains_object(&id));
                 continue;
             }
             assert!(
-                !sim.substrate
+                !sim.test_parts().substrate
                     .entities
                     .get(id)
                     .unwrap()
                     .lifecycle
                     .object_alive()
             );
-            assert!(sim.substrate.pending_delete.contains_object(&id));
+            assert!(sim.test_parts().substrate.pending_delete.contains_object(&id));
         } else if kind == "SHIP" {
             assert!(played.is_empty(), "ship sinking precedes water splash");
-            let ship = sim.substrate.entities.get(id).unwrap();
+            let ship = sim.test_parts().substrate.entities.get(id).unwrap();
             assert!(ship.sinking.is_active());
             assert_eq!(ship.health.current(), 1);
         } else {
@@ -454,7 +468,7 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
                 "debris plus ordinary explosion: {played:?}"
             );
             assert!(played.iter().all(|anim| anim.0 == "DESTA"));
-            assert_ne!(sim.scenario_rng.state(), before, "debris/explosion draw");
+            assert_ne!(sim.test_parts().scenario_rng.state(), before, "debris/explosion draw");
         }
     }
 }
@@ -476,19 +490,19 @@ fn infantry_death_anims_are_built_inline_and_the_virus_takes_the_killers_house()
 [VIRUSWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nInfDeath=8\n";
     let rules = rules_from(&text);
     let owners = |sim: &Simulation| -> Vec<Option<String>> {
-        sim.substrate
+        sim.test_parts().substrate
             .anims
             .iter()
             .map(|(_, anim)| {
                 anim.owner_house()
-                    .map(|house| sim.interner.resolve(house).to_string())
+                    .map(|house| sim.test_parts().interner.resolve(house).to_string())
             })
             .collect()
     };
     let world = || {
         let mut sim = sim(5);
-        let russians = sim.interner.intern("Russians");
-        sim.houses
+        let russians = sim.test_parts_mut().interner.intern("Russians");
+        sim.test_parts_mut().houses
             .register(HouseState::new(russians, 1, None, false, 0, 10));
         (sim, russians)
     };
@@ -496,7 +510,7 @@ fn infantry_death_anims_are_built_inline_and_the_virus_takes_the_killers_house()
     let (mut sim, _) = world();
     let victim = spawn(&mut sim, &rules, "E1", 12, 12);
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(
-        &sim.substrate.entities.get(victim).unwrap().position,
+        &sim.test_parts_mut().substrate.entities.get(victim).unwrap().position,
     );
     kill_with(&mut sim, &rules, victim, "BLASTWH", RAD_NO_ATTACKER, None);
     let location = AnimWorldCoord { x, y, z: 0 };
@@ -547,19 +561,19 @@ fn a_custom_palette_building_gives_its_destroy_anim_the_palette_scheme() {
         let mut sim = sim(5);
         let building = spawn(&mut sim, &rules, kind, 10, 20);
         kill(&mut sim, &rules, building);
-        let owner = sim.interner.intern("Americans");
+        let owner = sim.test_parts_mut().interner.intern("Americans");
         let remaps: Vec<_> = sim
-            .substrate
+            .test_parts().substrate
             .anims
             .iter()
             .map(|(_, anim)| {
                 (
-                    sim.interner.resolve(anim.type_id()).to_string(),
+                    sim.test_parts().interner.resolve(anim.type_id()).to_string(),
                     anim.remap(),
                 )
             })
             .collect();
-        (remaps, owner, sim.interner.get("lib"))
+        (remaps, owner, sim.test_parts().interner.get("lib"))
     };
     let (statue, owner, palette) = remaps("STATUE");
     assert_eq!(
@@ -639,14 +653,14 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
         if !water {
             // Only the gate's `+0xEC` read changes; the ship stays placed.
             let cell = sim
-                .map
+                .test_parts_mut().map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(12, 12);
             cell.unwrap().land_type = LandType::Clear.as_index();
         }
-        let mut replay = sim.scenario_rng.clone();
+        let mut replay = sim.test_parts().scenario_rng.clone();
         kill(&mut sim, &rules, ship);
         let played: Vec<_> = anims(&sim).into_iter().map(|anim| anim.0).collect();
         if sinks {
@@ -654,7 +668,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             // Original Unit ReceiveDamage737E33..737E5E restores the ship
             // after the fatal receiver and retains it for Unit AI's sinking
             // suffix.
-            let retained = sim.substrate.entities.get(ship).expect("retained hull");
+            let retained = sim.test_parts().substrate.entities.get(ship).expect("retained hull");
             assert_eq!(
                 retained.health.current(),
                 1,
@@ -663,40 +677,40 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             assert!(retained.lifecycle.object_alive());
             assert!(!retained.lifecycle.in_limbo());
             assert!(retained.seldom.in_logic_vector.is_member());
-            assert!(!sim.substrate.pending_delete.contains_object(&ship));
+            assert!(!sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
                 !retained.lifecycle.cell_marked(),
                 "native737F7A still unmarks the hull"
             );
             let owner = retained.owner();
-            assert_eq!(sim.houses[&owner].stats().units_lost(), 1);
+            assert_eq!(sim.test_parts().houses[&owner].stats().units_lost(), 1);
             // An area dispatch rejects the now-unmarked hull (489A80).
             // The native repeated-hit packet is a direct Unit737C90 call.
-            let before_area = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+            let before_area = rng_state(&sim.test_parts().scenario_rng, &sim.test_parts().main_rng, &sim.test_parts().mapgen_rng);
             kill(&mut sim, &rules, ship);
-            assert_eq!(sim.houses[&owner].stats().units_lost(), 1);
+            assert_eq!(sim.test_parts().houses[&owner].stats().units_lost(), 1);
             assert_eq!(
-                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng_state(&sim.test_parts().scenario_rng, &sim.test_parts().main_rng, &sim.test_parts().mapgen_rng),
                 before_area
             );
-            assert_eq!(sim.scenario_rng.state(), replay.state());
+            assert_eq!(sim.test_parts().scenario_rng.state(), replay.state());
 
             // Match the native control's complete ambient streams after
             // setup. The physical Super section above is parsed by the same
             // production reader; ignoreDefenses bypasses armor calculation.
-            sim.main_rng = SimRng::new(1);
-            sim.scenario_rng = SimRng::new(1);
-            sim.mapgen_rng = SimRng::new(1);
-            replay = sim.scenario_rng.clone();
+            *sim.test_parts_mut().main_rng = SimRng::new(1);
+            *sim.test_parts_mut().scenario_rng = SimRng::new(1);
+            *sim.test_parts_mut().mapgen_rng = SimRng::new(1);
+            replay = sim.test_parts().scenario_rng.clone();
             for (stream, rng) in [
-                ("main", sim.main_rng.native_state_hex()),
-                ("scenario", sim.scenario_rng.native_state_hex()),
-                ("mapgen", sim.mapgen_rng.native_state_hex()),
+                ("main", sim.test_parts().main_rng.native_state_hex()),
+                ("scenario", sim.test_parts().scenario_rng.native_state_hex()),
+                ("mapgen", sim.test_parts().mapgen_rng.native_state_hex()),
             ] {
                 assert_eq!(rng, repeat["rng_before"][stream].as_str().unwrap());
             }
             let input = &repeat["input"];
-            let retained = sim.substrate.entities.get(ship).unwrap();
+            let retained = sim.test_parts().substrate.entities.get(ship).unwrap();
             assert_eq!(
                 i64::from(retained.health.current()),
                 input["initial_health"]
@@ -708,7 +722,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             assert!(input["attacker"].is_null());
             assert!(input["house"].is_null());
             let warhead = sim
-                .interner
+                .test_parts_mut().interner
                 .intern(repeat["calls"][0]["warhead"].as_str().unwrap());
             let direct_hit = EntityDamageEvent::direct_receiver(
                 ship,
@@ -728,7 +742,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 direct_hit,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let retained = sim.substrate.entities.get(ship).unwrap();
+            let retained = sim.test_parts().substrate.entities.get(ship).unwrap();
             assert_eq!(i64::from(retained.health.current()), repeat["health"]);
             assert_eq!(
                 u64::from(retained.lifecycle.object_alive()),
@@ -736,21 +750,21 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             );
             assert_eq!(u64::from(retained.sinking.is_active()), repeat["sinking"]);
             assert_eq!(
-                u64::from(sim.houses[&owner].stats().units_lost()),
+                u64::from(sim.test_parts().houses[&owner].stats().units_lost()),
                 repeat["losses"]
             );
             assert!(!retained.lifecycle.cell_marked());
             assert!(retained.seldom.in_logic_vector.is_member());
             for (stream, rng) in [
-                ("main", sim.main_rng.native_state_hex()),
-                ("scenario", sim.scenario_rng.native_state_hex()),
-                ("mapgen", sim.mapgen_rng.native_state_hex()),
+                ("main", sim.test_parts().main_rng.native_state_hex()),
+                ("scenario", sim.test_parts().scenario_rng.native_state_hex()),
+                ("mapgen", sim.test_parts().mapgen_rng.native_state_hex()),
             ] {
                 assert_eq!(rng, repeat["rng_after"][stream].as_str().unwrap());
             }
             // Terminal UnitAI records a null-source loss before shared
             // UnInit. Its later once-only recorder must not count it twice.
-            sim.substrate
+            sim.test_parts_mut().substrate
                 .entities
                 .get_mut(ship)
                 .unwrap()
@@ -762,10 +776,10 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 None,
                 &mut crate::sim::world::FrameEffects::default()
             ));
-            assert_eq!(sim.houses[&owner].stats().units_lost(), 3);
-            assert!(sim.substrate.pending_delete.contains_object(&ship));
+            assert_eq!(sim.test_parts().houses[&owner].stats().units_lost(), 3);
+            assert!(sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
-                !sim.substrate
+                !sim.test_parts().substrate
                     .entities
                     .get(ship)
                     .unwrap()
@@ -781,7 +795,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             );
         }
         assert_eq!(
-            sim.scenario_rng.state(),
+            sim.test_parts().scenario_rng.state(),
             replay.state(),
             "{kind} water {water}"
         );
@@ -850,8 +864,8 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
             resources,
         } = &mut scenario.runtime;
         let rules = &resources.rules;
-        let owner = sim.interner.intern("Americans");
-        sim.houses
+        let owner = sim.test_parts_mut().interner.intern("Americans");
+        sim.test_parts_mut().houses
             .get_or_register_for_test(owner, || HouseState::new(owner, 0, None, false, 10_000, 10));
         let location_input = ints(&input["location"]);
         let (cell_x, cell_y) = (
@@ -869,8 +883,8 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
         for (x, y) in (cell_y..cell_y + 2).flat_map(|y| (cell_x..cell_x + 2).map(move |x| (x, y))) {
             assert!(
                 cell_objects(
-                    &sim.substrate.occupancy,
-                    &sim.terrain_objects,
+                    &sim.test_parts().substrate.occupancy,
+                    &sim.test_parts().terrain_objects,
                     (x, y),
                     crate::sim::movement::locomotor::MovementLayer::Ground
                 )
@@ -904,7 +918,7 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
                     .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
                     .find_map(|(x, y)| {
                         let grid = sim.path_grid()?;
-                        let terrain = sim.map.resolved_terrain.as_ref()?;
+                        let terrain = sim.test_parts().map.resolved_terrain.as_ref()?;
                         let level = terrain.cell(x.checked_sub(3)?, y)?.level;
                         let (x0, y0) = (x.checked_sub(4)?, y.checked_sub(1)?);
                         let open = (x0..=x + 1).all(|cx| {
@@ -972,7 +986,7 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
                 })
                 .collect::<Vec<_>>()
         );
-        let entity = sim.substrate.entities.get(plant).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(plant).unwrap();
         let (rx, ry) = (entity.position.rx(), entity.position.ry());
         let location = position_world_coord(&entity.position);
         assert_eq!(
@@ -987,9 +1001,9 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
                 .map(|(w, h)| vec![i64::from(w), i64::from(h)]),
             Some(ints(&map_spec["size"]))
         );
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
-        let overlay = sim.map.overlay_grid.as_ref().unwrap();
-        let smudges = sim.map.smudge_grid.as_ref().unwrap();
+        let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
+        let overlay = sim.test_parts().map.overlay_grid.as_ref().unwrap();
+        let smudges = sim.test_parts().map.smudge_grid.as_ref().unwrap();
         for (x, y) in (ry..ry + 2).flat_map(|y| (rx..rx + 2).map(move |x| (x, y))) {
             let spec = map_cell(x, y).expect("the native table holds every footprint cell");
             let field = |key: &str| spec[key].as_i64();
@@ -1012,15 +1026,15 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
             assert!(smudges.cell(x, y).type_id.is_none() && field("smudge").is_none());
         }
         let marks_before = smudges.clone();
-        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        *sim.test_parts_mut().scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         assert_eq!(
-            sim.scenario_rng.native_state_hex(),
+            sim.test_parts().scenario_rng.native_state_hex(),
             row["rng_before"].as_str().unwrap()
         );
 
-        let warhead = sim.interner.intern("Super");
+        let warhead = sim.test_parts_mut().interner.intern("Super");
         let kill = |sim: &mut Simulation, id: u64| {
-            let before: Vec<_> = sim.substrate.anims.iter().map(|(id, _)| *id).collect();
+            let before: Vec<_> = sim.test_parts().substrate.anims.iter().map(|(id, _)| *id).collect();
             let hit = EntityDamageEvent::direct_receiver(
                 id,
                 100_000,
@@ -1041,13 +1055,13 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
             );
             // (type, coordinate, delay, flags, zAdjust, launch bits), in
             // construction order.
-            sim.substrate
+            sim.test_parts().substrate
                 .anims
                 .iter()
                 .filter(|(id, _)| !before.contains(id))
                 .map(|(_, anim)| {
                     (
-                        sim.interner.resolve(anim.type_id()).to_string(),
+                        sim.test_parts().interner.resolve(anim.type_id()).to_string(),
                         [
                             anim.world_coord().x,
                             anim.world_coord().y,
@@ -1119,7 +1133,7 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
             })
             .collect();
         let mut marks: Vec<_> = sim
-            .map
+            .test_parts().map
             .smudge_grid
             .as_ref()
             .unwrap()
@@ -1217,12 +1231,12 @@ fn palette_binding_missing_file_keeps_destroy_anim_unremapped() {
     let building = spawn(&mut sim, &rules, "STATUE", 10, 20);
     kill(&mut sim, &rules, building);
     let remaps: Vec<_> = sim
-        .substrate
+        .test_parts().substrate
         .anims
         .iter()
-        .map(|(_, anim)| (sim.interner.resolve(anim.type_id()), anim.remap()))
+        .map(|(_, anim)| (sim.test_parts().interner.resolve(anim.type_id()), anim.remap()))
         .collect();
-    let owner = sim.interner.get("Americans").unwrap();
+    let owner = sim.test_parts().interner.get("Americans").unwrap();
     assert_eq!(
         remaps,
         [(
@@ -1285,14 +1299,14 @@ fn palette_binding_failed_request_does_not_shadow_or_inherit_loaded_group() {
             loaded
         );
         let mut sim = sim(5);
-        let owner = sim.interner.intern("Americans");
+        let owner = sim.test_parts_mut().interner.intern("Americans");
         let building = spawn(&mut sim, &rules, kind, 10, 20);
         kill(&mut sim, &rules, building);
         let remaps: Vec<_> = sim
-            .substrate
+            .test_parts().substrate
             .anims
             .iter()
-            .map(|(_, anim)| (sim.interner.resolve(anim.type_id()), anim.remap()))
+            .map(|(_, anim)| (sim.test_parts().interner.resolve(anim.type_id()), anim.remap()))
             .collect();
         assert_eq!(
             remaps,
@@ -1301,7 +1315,7 @@ fn palette_binding_failed_request_does_not_shadow_or_inherit_loaded_group() {
                 if loaded {
                     Some(AnimRemap::ExtraBuildingScheme {
                         house: owner,
-                        palette: sim.interner.get("lib").unwrap(),
+                        palette: sim.test_parts().interner.get("lib").unwrap(),
                     })
                 } else {
                     rules.ares().then_some(AnimRemap::House(owner))
@@ -1349,11 +1363,11 @@ fn destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save() {
     assert!(rules.art().get("FIRST").unwrap().terrain_palette);
 
     let mut sim = sim(5);
-    let owner = sim.interner.get("Americans").unwrap();
+    let owner = sim.test_parts().interner.get("Americans").unwrap();
     // The shared interner preserves first spelling; palette lookup is still
     // case-insensitive after this identity is frozen and later rendered.
-    let first = sim.interner.intern("FIRST");
-    let lib = sim.interner.intern("lib");
+    let first = sim.test_parts_mut().interner.intern("FIRST");
+    let lib = sim.test_parts_mut().interner.intern("lib");
     let fallback = rules.ares().then_some(AnimRemap::House(owner));
     let expected = [
         Some(AnimRemap::ExtraBuildingScheme {
@@ -1391,11 +1405,11 @@ fn destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save() {
             .collect::<Vec<_>>(),
         expected
     );
-    assert_eq!(restored.interner.resolve(first), "FIRST");
-    assert_eq!(restored.interner.resolve(lib), "lib");
+    assert_eq!(restored.test_parts().interner.resolve(first), "FIRST");
+    assert_eq!(restored.test_parts().interner.resolve(lib), "lib");
     let id = *sim.anims().next().unwrap().0;
     let before = sim.state_hash();
-    sim.substrate.anims.set_anim_remap(
+    sim.test_parts_mut().substrate.anims.set_anim_remap(
         id,
         AnimRemap::ExtraBuildingScheme {
             house: owner,
@@ -1406,5 +1420,561 @@ fn destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save() {
         sim.state_hash(),
         before,
         "the frozen palette enters simulation hashing"
+    );
+}
+
+
+const PICK_TYPES: &str = "\
+[ONE]
+Strength=100
+DestroyAnim=DESTA
+DestroyAnim.Random=no
+[ODD]
+Strength=100
+DestroyAnim=D0,D1,D2,D3,D4,D5,D6,D7,D8
+DestroyAnim.Random=no
+[EVEN]
+Strength=100
+DestroyAnim=E0,E1,E2,E3,E4,E5,E6,E7
+DestroyAnim.Random=no
+[RANDOM]
+Strength=100
+DestroyAnim=R0,R1,R2,R3,R4,R5,R6,R7
+DestroyAnim.Random=yes
+[TURRET]
+Strength=100
+Turret=yes
+DestroyAnim=DESTA
+DestroyAnim.Random=no
+[GLOBAL]
+Strength=100
+DestroyAnim=E0,E1,E2,E3,E4,E5,E6,E7
+[MAKEINF]
+Strength=100
+DestroyAnim=M0
+";
+
+const PICK_ART: &str = "\
+[D0]
+End=10
+[D1]
+End=10
+[D2]
+End=10
+[D3]
+End=10
+[D4]
+End=10
+[D5]
+End=10
+[D6]
+End=10
+[D7]
+End=10
+[D8]
+End=10
+[E0]
+End=10
+[E1]
+End=10
+[E2]
+End=10
+[E3]
+End=10
+CreateUnit=PLAIN
+CreateUnit.InheritFacings=yes
+[E4]
+End=10
+[E5]
+End=10
+[E6]
+End=10
+[E7]
+End=10
+[R0]
+End=10
+[R1]
+End=10
+[R2]
+End=10
+[R3]
+End=10
+[R4]
+End=10
+[R5]
+End=10
+[R6]
+End=10
+[R7]
+End=10
+[M0]
+End=10
+MakeInfantry=0
+MakeInfantryOwner=Random
+";
+
+/// `RULES` plus the pick fixtures, so the stock `DestroyAnim` path can be
+/// compared with the Phobos one on the same retail-shaped `PLAIN` section.
+fn pick_text(global_random: Option<bool>, types: &str) -> String {
+    let mut text = RULES.replace(
+        "7=SUB\n",
+        "7=SUB\n8=ONE\n9=ODD\n10=EVEN\n11=RANDOM\n12=TURRET\n13=GLOBAL\n14=MAKEINF\n",
+    );
+    if let Some(random) = global_random {
+        text = text.replace(
+            "[General]\n",
+            &format!(
+                "[General]\nDestroyAnim.Random={}\n",
+                if random { "yes" } else { "no" }
+            ),
+        );
+    }
+    text + types + "\n[STOCKONE]\nStrength=100\nDestroyAnim=DESTA\n"
+}
+
+fn pick_rules(text: &str) -> RuleSet {
+    let art_text = format!("{ART}\n{PICK_ART}\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(text),
+        &IniFile::from_str(&art_text),
+    )
+    .expect("destroy-anim pick rules");
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(&art_text));
+    for name in [
+        "DESTA", "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "E0", "E1", "E2", "E3",
+        "E4", "E5", "E6", "E7", "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "M0",
+    ] {
+        art.bind_anim_frame_count_for_test(name, 10);
+    }
+    rules.install_art_fixture(art);
+    rules
+}
+
+fn kill_destroy_anim(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+    let warhead = sim.test_parts_mut().interner.intern("KILLWH");
+    let hit = EntityDamageEvent::direct_receiver(
+        id,
+        100_000,
+        0,
+        RAD_NO_ATTACKER,
+        None,
+        warhead,
+        ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    sim.commit_noncombat_aoe_hits(
+        rules,
+        None,
+        &[hit],
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+}
+
+/// Runs the production damage receiver through Unit death and answers the one
+/// DestroyAnim it created, the Scenario RNG clone taken before the pick, and
+/// the state after.
+fn play_destroy(
+    rules: &RuleSet,
+    kind: &str,
+    raw_facing: u16,
+) -> (u64, InternedId, String, SimRng, String) {
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, rules, kind, 12, 12);
+    let owner = sim.test_parts().houses.order()[0];
+    {
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        entity.body_facing = FacingClass::new(raw_facing, 0);
+        entity.barrel_facing = Some(FacingClass::new(raw_facing, 0));
+    }
+    let before_rng = sim.test_parts().scenario_rng.clone();
+    kill_destroy_anim(&mut sim, rules, id);
+    let played = anims(&sim);
+    assert_eq!(played.len(), 1, "{kind} plays one DestroyAnim");
+    (
+        id,
+        owner,
+        played[0].0.clone(),
+        before_rng,
+        sim.test_parts().scenario_rng.native_state_hex(),
+    )
+}
+
+/// Phobos `ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:15-43`) and the
+/// `UnitClass_Destroy_DestroyAnim` hook (`0x738807`): random off selects by
+/// the unit's body DirType; a short list stays at index 0; random on takes
+/// `RandomRanged(0, count - 1)`, and a one-entry list takes no draw.
+#[test]
+fn phobos_destroy_anim_pick_uses_facing_and_consumes_only_the_documented_draws() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    assert!(rules.phobos(), "a Phobos key turns the extension on");
+    let even = rules.object("EVEN").expect("EVEN type");
+    assert_eq!(even.phobos_destroy_anim_random, Some(false));
+    assert_eq!(
+        rules.object("GLOBAL").unwrap().phobos_destroy_anim_random,
+        None,
+        "an absent per-type key follows [General]"
+    );
+    assert!(!rules.phobos_globals.destroy_anim_random);
+
+    for (kind, raw, expected) in [
+        ("ODD", 0x0000, "D8"),
+        ("ODD", 0xffff, "D8"),
+        ("EVEN", 0x0000, "E0"),
+        ("EVEN", 0x2480, "E0"),
+        ("EVEN", 0x8000, "E3"),
+        ("EVEN", 0xff80, "E6"),
+        ("ONE", 0xffff, "DESTA"),
+        ("TURRET", 0x1234, "DESTA"),
+        ("GLOBAL", 0x8000, "E3"),
+    ] {
+        let (_, _, played, before, after) = play_destroy(&rules, kind, raw);
+        assert_eq!(played, expected, "{kind} at {raw:#06x}");
+        assert_eq!(
+            before.native_state_hex(),
+            after,
+            "{kind} non-random pick takes no draw"
+        );
+    }
+
+    let rules = pick_rules(&pick_text(Some(true), PICK_TYPES));
+    assert!(rules.phobos());
+    assert!(rules.phobos_globals.destroy_anim_random);
+    assert_eq!(
+        rules.object("ONE").unwrap().phobos_destroy_anim_random,
+        Some(false)
+    );
+    let (_, _, one, before, after) = play_destroy(&rules, "ONE", 0xffff);
+    assert_eq!(one, "DESTA");
+    assert_eq!(
+        before.native_state_hex(),
+        after,
+        "the per-type no override suppresses the draw"
+    );
+
+    let (_, _, picked, mut expected_rng, after) = play_destroy(&rules, "RANDOM", 0x0000);
+    let index = expected_rng.next_range_i32_inclusive(0, 7);
+    assert_eq!(picked, format!("R{index}"), "one RandomRanged draw");
+    assert_eq!(after, expected_rng.native_state_hex());
+
+    let (_, _, picked, mut expected_rng, after) = play_destroy(&rules, "GLOBAL", 0x0000);
+    let index = expected_rng.next_range_i32_inclusive(0, 7);
+    assert_eq!(
+        picked,
+        format!("E{index}"),
+        "a type without the key follows [General]"
+    );
+    assert_eq!(after, expected_rng.native_state_hex());
+}
+
+/// Phobos `ProcessDestroyAnims` stores the victim owner, the dead unit as
+/// invoker, `FromDeathUnit` and the inherited body/turret facings
+/// (`Ext/AnimType/Body.cpp:52-70`); the stock producer stores none of them.
+#[test]
+fn phobos_destroy_anim_stores_owner_invoker_and_death_facings() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, &rules, "EVEN", 12, 12);
+    let owner = sim.test_parts().houses.order()[0];
+    {
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        entity.body_facing = FacingClass::new(0x8000, 0);
+        entity.barrel_facing = Some(FacingClass::new(0x8000, 0));
+    }
+    kill_destroy_anim(&mut sim, &rules, id);
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(anim.owner_house(), Some(owner));
+    assert_eq!(anim.invoker(), Some(id));
+    assert_eq!(anim.invoker_house(), Some(owner));
+    assert!(anim.from_death_unit());
+    assert_eq!(anim.death_unit_facing(), Some(0x80));
+    assert!(!anim.death_unit_has_turret());
+    assert_eq!(anim.death_unit_turret_facing(), None);
+}
+
+/// `SetAnimOwnerHouseKind` (`Ext/Anim/Body.cpp:112-126`) also honors a
+/// `MakeInfantry=` type's `MakeInfantryOwner` and marks the anim remappable;
+/// a `CreateUnit.Owner` would override it.
+#[test]
+fn phobos_destroy_anim_make_infantry_owner_uses_its_selector() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    let mut sim = sim(7);
+    let m0 = sim.test_parts_mut().interner.intern("M0");
+    let anim_type = sim
+        .test_parts()
+        .interner
+        .anim_type_config(m0, &rules)
+        .expect("M0 anim runtime config");
+    assert_eq!(anim_type.make_infantry, 0);
+    assert_eq!(
+        anim_type.phobos_make_infantry_owner,
+        crate::rules::ares_warhead::HouseSelector::Random
+    );
+    let id = spawn(&mut sim, &rules, "MAKEINF", 12, 12);
+    kill_destroy_anim(&mut sim, &rules, id);
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(
+        sim.test_parts().interner.resolve(anim.type_id()),
+        "M0",
+        "the MAKEINF type plays M0"
+    );
+    assert!(anim.from_death_unit());
+    let owner = anim.owner_house();
+    assert!(owner.is_some());
+    assert!(matches!(
+        anim.remap(),
+        Some(crate::sim::anim_class::AnimRemap::House(remap_owner)) if Some(remap_owner) == owner
+    ), "MakeInfantryOwner marks the anim remappable");
+}
+
+/// `Turret=yes` makes `ProcessDestroyAnims` store
+/// `DeathUnitHasTurret` and the secondary facing.
+#[test]
+fn phobos_destroy_anim_stores_the_turret_facing_only_with_a_turret() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, &rules, "TURRET", 12, 12);
+    let owner = sim.test_parts().houses.order()[0];
+    {
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        entity.body_facing = FacingClass::new(0x1234, 0);
+        entity.barrel_facing = Some(FacingClass::new(0x1234, 0));
+    }
+    kill_destroy_anim(&mut sim, &rules, id);
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(anim.owner_house(), Some(owner));
+    assert!(anim.death_unit_has_turret());
+    assert_eq!(
+        anim.death_unit_turret_facing(),
+        Some(0x1234),
+        "the 16-bit secondary facing is stored without quantization"
+    );
+}
+
+/// Without a Phobos key the stock `Random__Next() % count` pick runs, draws
+/// even for one entry, and stores no owner/invoker/death facts.
+#[test]
+fn stock_destroy_anim_pick_keeps_its_one_draw_and_no_death_facts() {
+    let text = RULES.replace("7=SUB\n", "7=SUB\n8=STOCKONE\n")
+        + "\n[STOCKONE]\nStrength=100\nDestroyAnim=DESTA\n";
+    let rules = rules_from(&text);
+    assert!(!rules.phobos());
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, &rules, "STOCKONE", 12, 12);
+    let before = sim.test_parts().scenario_rng.native_state_hex();
+    kill_destroy_anim(&mut sim, &rules, id);
+    assert_eq!(anims(&sim)[0].0, "DESTA");
+    assert_ne!(
+        sim.test_parts().scenario_rng.native_state_hex(),
+        before,
+        "the stock pick always draws"
+    );
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(anim.owner_house(), None);
+    assert_eq!(anim.invoker(), None);
+    assert!(!anim.from_death_unit());
+    assert_eq!(anim.death_unit_facing(), None);
+}
+
+/// Phobos `UnitTypeExt::Sinkable` overrides the stock type gate at
+/// `0x737DE2`: `yes` lets a non-Naval, under-weight vehicle sink on Water,
+/// while `no` makes a stock deep-draught ship use `Death_Explosion`.
+#[test]
+fn phobos_sinkable_overrides_the_stock_type_gate() {
+    let text = RULES
+        .replace(
+            "[PLAIN]\nStrength=100\n",
+            "[PLAIN]\nStrength=100\nSpeedType=Float\nMovementZone=Water\nSinkable=yes\n",
+        )
+        .replace(
+            "[SHIP]\nStrength=100\n",
+            "[SHIP]\nStrength=100\nSinkable=no\n",
+        );
+    let rules = rules_from(&text);
+    assert!(rules.phobos(), "a Sinkable key turns Phobos on");
+
+    let mut sim = water_cell_sim(&rules, true);
+    let plain = spawn(&mut sim, &rules, "PLAIN", 12, 12);
+    kill(&mut sim, &rules, plain);
+    assert!(
+        anims(&sim).is_empty(),
+        "Sinkable=yes bypasses Naval/Weight and plays no explosion"
+    );
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(plain)
+            .unwrap()
+            .sinking
+            .is_active()
+    );
+
+    let mut sim = water_cell_sim(&rules, true);
+    let ship = spawn(&mut sim, &rules, "SHIP", 12, 12);
+    kill(&mut sim, &rules, ship);
+    assert!(
+        !anims(&sim).is_empty(),
+        "Sinkable=no suppresses a stock ship's sinking path"
+    );
+    assert!(
+        !sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .sinking
+            .is_active()
+    );
+}
+
+/// With Phobos on and no `Sinkable=` key, Phobos's strict `Weight >` default
+/// applies; the stock gate keeps `>=` when Phobos is off.
+#[test]
+fn phobos_sinkable_default_uses_the_phobos_strict_weight_gate() {
+    let stock = rules_from(RULES);
+    assert!(!stock.phobos());
+    let phobos = rules_from(&RULES.replace(
+        "[General]\n",
+        "[General]\nPhobos=yes\n",
+    ));
+    assert!(phobos.phobos(), "the explicit switch turns Phobos on");
+
+    let mut sim = water_cell_sim(&stock, true);
+    let stock_ship = spawn(&mut sim, &stock, "EQUALSHIP", 12, 12);
+    kill(&mut sim, &stock, stock_ship);
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(stock_ship)
+            .unwrap()
+            .sinking
+            .is_active(),
+        "the stock `>=` gate sinks a hull at the exact threshold"
+    );
+    assert!(anims(&sim).is_empty());
+
+    let mut sim = water_cell_sim(&phobos, true);
+    let phobos_ship = spawn(&mut sim, &phobos, "EQUALSHIP", 12, 12);
+    kill(&mut sim, &phobos, phobos_ship);
+    assert!(
+        !sim.test_parts()
+            .substrate
+            .entities
+            .get(phobos_ship)
+            .unwrap()
+            .sinking
+            .is_active(),
+        "Phobos's strict `Weight >` default explodes a hull at the exact threshold"
+    );
+    assert!(
+        !anims(&sim).is_empty(),
+        "the no-sink path plays the ordinary death explosion"
+    );
+}
+
+/// `[General] Sinkable=` supplies the default, and a per-type key wins.
+#[test]
+fn phobos_global_sinkable_default_yields_to_the_type() {
+    let text = RULES
+        .replace("[General]\n", "[General]\nSinkable=yes\n")
+        .replace(
+            "[PLAIN]\nStrength=100\n",
+            "[PLAIN]\nStrength=100\nSpeedType=Float\nMovementZone=Water\n",
+        )
+        .replace(
+            "[SKIFF]\nStrength=100\n",
+            "[SKIFF]\nStrength=100\nSinkable=no\n",
+        );
+    let rules = rules_from(&text);
+    assert!(rules.phobos());
+
+    let mut sim = water_cell_sim(&rules, true);
+    let global = spawn(&mut sim, &rules, "PLAIN", 12, 12);
+    kill(&mut sim, &rules, global);
+    assert!(
+        anims(&sim).is_empty(),
+        "the global default lets a non-Naval vehicle sink"
+    );
+
+    let mut sim = water_cell_sim(&rules, true);
+    let local = spawn(&mut sim, &rules, "SKIFF", 12, 12);
+    kill(&mut sim, &rules, local);
+    assert!(
+        !anims(&sim).is_empty(),
+        "the per-type Sinkable=no wins over the global yes"
+    );
+}
+
+/// Phobos `0x7364DC` replaces the native five-lepton step with the type's
+/// `SinkSpeed=`, defaulting to `[General] SinkSpeed=` (5).
+#[test]
+fn phobos_sink_speed_changes_the_per_frame_descent() {
+    let text = RULES.replace(
+        "[SHIP]\nStrength=100\n",
+        "[SHIP]\nStrength=100\nSinkSpeed=11\n",
+    );
+    let rules = rules_from(&text);
+    let mut sim = water_cell_sim(&rules, true);
+    let ship = spawn(&mut sim, &rules, "SHIP", 12, 12);
+    kill(&mut sim, &rules, ship);
+    let before = position_world_coord(
+        &sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .position,
+    )
+    .z;
+    sim.tick_ship_sinking(
+        ship,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let after = position_world_coord(
+        &sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .position,
+    )
+    .z;
+    assert_eq!(
+        after,
+        before - 11,
+        "SinkSpeed=11 replaces the stock five-lepton descent"
     );
 }

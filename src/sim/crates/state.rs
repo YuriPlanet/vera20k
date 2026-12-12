@@ -9,7 +9,7 @@ use crate::sim::timer::CdTimer;
 use crate::util::native_random::minutes_timer_frames;
 use crate::util::native_x87::NativeF64Bits;
 
-pub(crate) const CRATE_SLOT_CAPACITY: usize = 256;
+pub const CRATE_SLOT_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CrateSlot {
@@ -59,7 +59,7 @@ impl Default for CrateAuthority {
 }
 
 impl CrateAuthority {
-    pub(super) fn first_empty_index(&self) -> Option<usize> {
+    pub fn first_empty_index(&self) -> Option<usize> {
         self.slots.iter().position(|slot| slot.is_empty())
     }
 
@@ -75,7 +75,7 @@ impl CrateAuthority {
     /// Accepted coordinates in native ascending slot order. Negative packed
     /// values are malformed snapshot state and cannot name a Rust grid cell.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn occupied_cells(&self) -> impl Iterator<Item = (u16, u16)> + '_ {
+    pub fn occupied_cells(&self) -> impl Iterator<Item = (u16, u16)> + '_ {
         self.slots.iter().filter_map(|slot| {
             if slot.is_empty() {
                 return None;
@@ -89,13 +89,13 @@ impl CrateAuthority {
 }
 
 /// The live slot table and Scenario RNG borrowed together for crate placement or removal.
-pub(crate) struct CrateSlotUpdates<'a> {
+pub struct CrateSlotUpdates<'a> {
     authority: &'a mut CrateAuthority,
     scenario_rng: &'a mut SimRng,
 }
 
 impl<'a> CrateSlotUpdates<'a> {
-    pub(crate) fn new(authority: &'a mut CrateAuthority, scenario_rng: &'a mut SimRng) -> Self {
+    pub fn new(authority: &'a mut CrateAuthority, scenario_rng: &'a mut SimRng) -> Self {
         Self {
             authority,
             scenario_rng,
@@ -104,7 +104,7 @@ impl<'a> CrateSlotUpdates<'a> {
 
     /// `CrateSlot__PlaceOverlayAndInitTimer @ 0x004A17C0`: an accepted visible
     /// or ghost crate stores its coordinate before drawing and installing its timer.
-    pub(super) fn accept_placement(
+    pub fn accept_placement(
         self,
         index: usize,
         cell: (u16, u16),
@@ -120,7 +120,7 @@ impl<'a> CrateSlotUpdates<'a> {
 
     /// `CrateSlot__ClearAndPreserveTimer @ 0x004A1750` frees the coordinate
     /// after overlay removal and pauses a running timer at its remaining time.
-    pub(super) fn clear_and_preserve_timer(self, index: usize, current_frame: i32) {
+    pub fn clear_and_preserve_timer(self, index: usize, current_frame: i32) {
         let slot = &mut self.authority.slots[index];
         slot.cell_x = 0;
         slot.cell_y = 0;
@@ -136,7 +136,7 @@ impl<'a> CrateSlotUpdates<'a> {
 /// [`minutes_timer_frames`] draws from `CrateRegen=`, then
 /// `0x004A18BA..0x004A18C5` store the start frame, the high dword of the
 /// stored upper bound and that duration.
-pub(super) fn crate_timer_words(
+pub fn crate_timer_words(
     regen: NativeF64Bits,
     draw: u32,
     current_frame: i32,
@@ -200,7 +200,7 @@ mod crate_slot_array_serde {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 
@@ -284,89 +284,5 @@ mod tests {
         let error = serde_json::from_value::<CrateAuthority>(value)
             .expect_err("255 slots must not deserialize");
         assert!(error.to_string().contains("256 crate slots"));
-    }
-
-    #[test]
-    fn crate_authority_every_raw_word_changes_the_hash() {
-        use crate::sim::world::Simulation;
-
-        let baseline_current = Simulation::new().state_hash();
-        for slot in [
-            CrateSlot {
-                start_frame: 8,
-                ..CrateSlot::default()
-            },
-            CrateSlot {
-                aux: 9,
-                ..CrateSlot::default()
-            },
-            CrateSlot {
-                duration: -10,
-                ..CrateSlot::default()
-            },
-            CrateSlot {
-                cell_x: -11,
-                ..CrateSlot::default()
-            },
-            CrateSlot {
-                cell_y: 12,
-                ..CrateSlot::default()
-            },
-        ] {
-            let mut changed = Simulation::new();
-            *changed.crate_authority_mut_for_test().slot_mut_for_test(73) = slot;
-            assert_ne!(baseline_current, changed.state_hash());
-        }
-    }
-
-    #[test]
-    fn crate_authority_is_excluded_from_retail_multiplayer_checksum() {
-        use crate::sim::world::Simulation;
-
-        let mut baseline = Simulation::with_seed(0x1414);
-        let mut changed = Simulation::with_seed(0x1414);
-        *changed.crate_authority_mut_for_test().slot_mut_for_test(4) = CrateSlot {
-            start_frame: i32::MAX,
-            aux: u32::MAX,
-            duration: i32::MIN,
-            cell_x: -7,
-            cell_y: 31,
-        };
-        assert_eq!(
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &baseline.substrate.logic,
-                &baseline.substrate.display,
-                &baseline.substrate.entities,
-                &baseline.substrate.anims,
-                &baseline.substrate.voxel_anims,
-                &baseline.substrate.spotlights,
-                &baseline.substrate.particle_systems,
-                &baseline.terrain_objects,
-                &mut baseline.scenario_rng,
-                &baseline.projectiles,
-                &baseline.waves,
-                &baseline.houses,
-                baseline.map.smudge_grid.as_ref(),
-                baseline.session.binary_frame()
-            )
-            .expect("baseline checksum"),
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &changed.substrate.logic,
-                &changed.substrate.display,
-                &changed.substrate.entities,
-                &changed.substrate.anims,
-                &changed.substrate.voxel_anims,
-                &changed.substrate.spotlights,
-                &changed.substrate.particle_systems,
-                &changed.terrain_objects,
-                &mut changed.scenario_rng,
-                &changed.projectiles,
-                &changed.waves,
-                &changed.houses,
-                changed.map.smudge_grid.as_ref(),
-                changed.session.binary_frame()
-            )
-            .expect("changed checksum")
-        );
     }
 }

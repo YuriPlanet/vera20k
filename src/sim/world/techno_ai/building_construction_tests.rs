@@ -120,7 +120,7 @@ fn construction_completes_within_its_native_object_visit() {
             let entity = sim.substrate.entities.get(id).unwrap();
             let stage_value = sim.substrate.entities.construction_stage_value(id).unwrap();
             let context = format!("{} frame{now}", input["name"]);
-            if crate::sim::building_construction::native_route::assert_frame(
+            if crate::sim::building_construction_tests::native_route::assert_frame(
                 entity,
                 stage_value,
                 frame,

@@ -1074,6 +1074,14 @@ fn inherited_foot_idle_latch_roundtrips_and_hashes_for_every_foot_category() {
 fn drive_crush_fixture(
     input: &serde_json::Value,
 ) -> (Simulation, TrackInvocation, RuleSet, OverlayTypeRegistry) {
+    drive_crush_fixture_with(input, "", "")
+}
+
+fn drive_crush_fixture_with(
+    input: &serde_json::Value,
+    general_extra: &str,
+    type_extra: &str,
+) -> (Simulation, TrackInvocation, RuleSet, OverlayTypeRegistry) {
     use crate::rules::ini_parser::IniFile;
     use crate::sim::overlay_grid::OverlayGrid;
     use crate::util::fixed_math::SIM_ONE;
@@ -1094,8 +1102,10 @@ fn drive_crush_fixture(
         zone => panic!("unexpected native zone {zone}"),
     };
     let ini = IniFile::from_str(&format!(
-        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n\
+        "[General]\n{general_extra}\
+         [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n\
          Crusher={}\nMovementZone={zone}\nAccelerates={}\nTiltsWhenCrushes={}\n\
+         {type_extra}\
          [OverlayTypes]\n0=FENCE\n[FENCE]\nWall={}\nCrushable={}\nStrength=100\n",
         yes("crusher"),
         yes("accelerates"),
@@ -1417,4 +1427,87 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
         sim.map.path_grid.as_deref(),
     );
     assert_eq!(actor.foot_speed.applied_fraction(), SIM_ONE);
+}
+
+#[test]
+fn phobos_overlay_key_false_suppresses_the_whole_wall_tilt() {
+    let rows =
+        crate::test_fixture::json("tools/spatial_oracle/unit_per_cell_overlay.drive_crush.json");
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["name"] == "empty_ground")
+        .unwrap();
+    let (mut sim, invocation, rules, registry) = drive_crush_fixture_with(
+        &row["input"],
+        "Phobos=yes\n",
+        "TiltsWhenCrushes.Overlays=no\n",
+    );
+    assert!(rules.phobos());
+    assert_eq!(
+        rules
+            .object("MTNK")
+            .unwrap()
+            .phobos_tilts_when_crushes_overlays,
+        Some(false)
+    );
+    let moved = sim.run_track_points_observed(
+        invocation,
+        8,
+        Some(&rules),
+        Some(&registry),
+        &mut |sim, id, event| {
+            if event == TrackWorldEvent::MarkPut {
+                let actor = sim.substrate.entities.get(id).unwrap();
+                let at = (actor.position.rx(), actor.position.ry());
+                sim.substrate.occupancy.remove(at.0, at.1, id);
+            }
+        },
+    );
+    assert_eq!(moved, 1);
+    let actor = sim.substrate.entities.get(1).unwrap();
+    assert_eq!(
+        actor.rocking.as_deref().unwrap().native_bits()[3],
+        0x3d23_d70a,
+        "the overlay key false keeps the pre-crush rate"
+    );
+}
+
+#[test]
+fn phobos_vehicle_key_false_suppresses_the_unit_crush_tilt() {
+    let rows =
+        crate::test_fixture::json("tools/spatial_oracle/unit_per_cell_overlay.drive_crush.json");
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["name"] == "nonwall_overlay")
+        .unwrap();
+    let (mut sim, invocation, rules, registry) = drive_crush_fixture_with(
+        &row["input"],
+        "Phobos=yes\n",
+        "TiltsWhenCrushes.Vehicles=no\n",
+    );
+    assert_eq!(
+        rules
+            .object("MTNK")
+            .unwrap()
+            .phobos_tilts_when_crushes_vehicles,
+        Some(false)
+    );
+    let moved = sim.run_track_points_observed(
+        invocation,
+        8,
+        Some(&rules),
+        Some(&registry),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(moved, 1);
+    let actor = sim.substrate.entities.get(1).unwrap();
+    assert_eq!(
+        actor.rocking.as_deref().unwrap().native_bits()[3],
+        0x3d23_d70a,
+        "the vehicle key false keeps the pre-crush rate"
+    );
 }

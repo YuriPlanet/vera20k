@@ -263,12 +263,15 @@ jobs:
             program: vera20k
             lto: fat
           # Intel Macs, built and started on GitHub's last Intel image, which
-          # it supports until about August 2027.
+          # it supports until about August 2027. Use thin LTO (with
+          # codegen-units = 1 and full PGO, matching linux-arm64) so the three
+          # PGO links parallelize instead of pushing the build to ~3 hours on
+          # the slower Intel hosted runner.
           - os: macos-15-intel
             target: macos-x64
             rust-target: x86_64-apple-darwin
             program: vera20k
-            lto: fat
+            lto: thin
     steps:
       # The container holds little more than apt, so it gets what the build
       # used from the 22.04 runner: Git, without which the checkout fetches

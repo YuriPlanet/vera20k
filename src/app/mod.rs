@@ -144,7 +144,7 @@ pub(crate) use vera20k_app_leaf::app::session_types;
 pub(crate) use vera20k_app_leaf::app::process_assets;
 #[cfg(all(test, tests_app_leaf_host))]
 mod process_assets_session_tests;
-use vera20k_app_leaf::app::process_exit;
+pub(crate) use vera20k_app_leaf::app::process_exit;
 use vera20k_app_leaf::app::process_random;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) use vera20k_app_leaf::app::process_stats;
@@ -164,6 +164,7 @@ use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
 pub(crate) use vera20k_app_services::app::services_protocol;
 pub(crate) use vera20k_app_frontend::app::shell_campaign;
+pub(crate) mod shell_capture_driver;
 pub(crate) mod shell_cursor_context;
 pub(crate) mod shell_driver;
 pub(crate) use vera20k_app_online::app::shell_lan;

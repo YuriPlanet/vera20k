@@ -308,5 +308,13 @@ fn scenario_services_replay_between_production_frames() {
             fixture.simulation.state_hash(),
             live.simulation.state_hash()
         );
+
+        // The player must also check the recorded hashes when replaying
+        // the same commands and pause services.
+        let mut corrupt = replay;
+        let first = &mut corrupt.ticks[0];
+        first.state_hash = Some(first.state_hash.expect("every frame is hashed") ^ 1);
+        let error = ReplayRunner::run_runtime(&mut runtime(), &corrupt, 67).unwrap_err();
+        assert!(error.to_string().contains("replay state hash mismatch"));
     }
 }

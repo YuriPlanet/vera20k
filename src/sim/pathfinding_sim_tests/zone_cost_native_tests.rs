@@ -264,17 +264,17 @@ fn simulation() -> (Simulation, RuleSet, u64) {
     let grid = PathGrid::from_resolved_terrain(&terrain);
     let zones = ZoneGrid::build_with_terrain(&grid, &terrain, &[], WIDTH, WIDTH);
     let mut sim = Simulation::new();
-    sim.session.set_map_width_for_test(WIDTH);
-    sim.session.set_map_height_for_test(WIDTH);
-    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.test_parts_mut().session.set_map_width_for_test(WIDTH);
+    sim.test_parts_mut().session.set_map_height_for_test(WIDTH);
+    intern_rule_type_ids(&mut sim.test_parts_mut().interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.map.zone_grid = Some(zones.into());
+    *sim.test_parts_mut().map.zone_grid = Some(zones.into());
     sim.install_resolved_terrain_for_new_map(terrain);
-    let id = sim.substrate.allocate_stable_id();
+    let id = sim.substrate_mut_for_test().allocate_stable_id();
     let mut actor =
         crate::sim::game_entity::GameEntity::test_default(id, "FV", "Americans", 87, 48);
-    actor.set_type_ref_for_test(sim.interner.intern("FV"));
-    sim.substrate.entities.insert(actor);
+    actor.set_type_ref_for_test(sim.test_parts_mut().interner.intern("FV"));
+    sim.test_parts_mut().substrate.entities.insert(actor);
     (sim, rules, id)
 }
 
@@ -364,15 +364,15 @@ fn native_controls_cover_heap_ties_head_admission_and_binary32_costs() {
                 row["name"]
             );
         }
-        sim.map.zone_grid.as_mut().unwrap().set_hierarchy(graph);
+        sim.test_parts_mut().map.zone_grid.as_mut().unwrap().set_hierarchy(graph);
         let result = estimate_zone_cost(
             sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            sim.map.resolved_terrain.as_ref(),
+            &sim.test_parts().substrate.entities,
+            &sim.test_parts().interner,
+            &*sim.test_parts().team_script_vm,
+            &sim.test_parts().houses,
+            sim.test_parts().map.zone_grid.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
             id,
             start,
             goal,
@@ -442,15 +442,15 @@ fn physical_fv_candidate_and_fallback_costs_match_four_native_bridge_states() {
                 row["name"]
             );
         }
-        sim.map.zone_grid.as_mut().unwrap().set_hierarchy(graph);
+        sim.test_parts_mut().map.zone_grid.as_mut().unwrap().set_hierarchy(graph);
         let actual = estimate_zone_cost(
             sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            sim.map.resolved_terrain.as_ref(),
+            &sim.test_parts().substrate.entities,
+            &sim.test_parts().interner,
+            &*sim.test_parts().team_script_vm,
+            &sim.test_parts().houses,
+            sim.test_parts().map.zone_grid.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
             id,
             start,
             goal,

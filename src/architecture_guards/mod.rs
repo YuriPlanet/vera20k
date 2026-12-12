@@ -2943,6 +2943,12 @@ fn composition_root_slots_are_owner_types() {
             "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
              separate files: `pub(super)` reaches only that module",
         ),
+        (
+            "GameEntity",
+            "keep_target_on_move",
+            "a per-entity latch written by the Move hook and the Unit AI range check; it asks \
+             only the type's KeepTargetOnMove rule, and a save without it reads false",
+        ),
     ];
     let src_root = src_root();
     let files = source_files(&src_root);
@@ -3606,17 +3612,17 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "Ares writes the +0x691 seek latch with its scan's answer (0x10046A8B/0x10046ACC)",
         ),
         (
-            "sim/combat/base_defense_response.rs",
+            "sim/combat/state.rs",
             "set_team_recruitable",
             "TeamClass::Add_Member stores AreTeamMembersRecruitable into +0x422 (0x006EA500)",
         ),
         (
-            "sim/combat/base_defense_response.rs",
+            "sim/combat/state.rs",
             "set_archive_target",
             "TechnoClass::Set_ArchiveTarget (0x0070C610)",
         ),
         (
-            "sim/combat/object_health.rs",
+            "sim/combat/health_state.rs",
             "set",
             "the native +0x6C stores outside ReceiveDamage listed on Health::set, \
              such as a crash's kill (0x004DEC72) and a parasite's death (0x0062A46A)",
@@ -3706,28 +3712,28 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "Horizontal_Step's height target (0x004CF3F6, 0x004CF4B6, 0x004CF4CF)",
         ),
         (
-            "sim/movement/hover.rs",
+            "sim/movement/hover_state.rs",
             "set_head",
             "Hover's path head, stored by ProcessMovement when it accepts a tunnel exit (0x005150EE)",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_pending_state",
             "Techno+280, published by the reinforcement (0x0065F29F)",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_state",
             "teleport +0x38, stored by the Process's warp states and TimerCheck \
              (0x007197CC..0x00719BF0)",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_destination",
             "Techno+0x288, moved by the Process's blocked-landing search",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_warping_in",
             "Techno+0x271, cleared by TimerCheck's expiry and state 7",
         ),

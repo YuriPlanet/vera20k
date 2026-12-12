@@ -31,7 +31,7 @@ fn retail_miner_beside_a_bridge_searches_through_record_zero_edge() {
     let rules = runtime.resources.rules.clone();
 
     let sim = &mut runtime.simulation;
-    let zones = sim.map.zone_grid.as_ref().unwrap();
+    let zones = sim.test_parts().map.zone_grid.as_ref().unwrap();
     let start_zone = zones.hierarchy_zone_at_native(2, MINER_CELL).unwrap();
     let level2 = zones
         .hierarchy_for(MovementZone::Normal)
@@ -44,12 +44,12 @@ fn retail_miner_beside_a_bridge_searches_through_record_zero_edge() {
             .iter()
             .any(|edge| edge.neighbor == 0)
     );
-    let house = sim.session.current_house().unwrap();
+    let house = sim.test_parts().session.current_house().unwrap();
     let owner = sim.resolve(house).to_string();
     let miner = sim
         .spawn_object("HARV", &owner, MINER_CELL.0, MINER_CELL.1, 0, &rules)
         .unwrap();
-    let tick = sim.session.tick();
+    let tick = sim.test_parts_mut().session.tick();
     sim.queue_commands(vec![CommandEnvelope::new(
         house,
         tick,

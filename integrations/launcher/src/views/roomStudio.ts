@@ -3,6 +3,7 @@ import {
   sendLobbyCommand,
   type LobbyEventsPayload,
 } from '../backend/tauriBridge';
+import { openColorPickerMenu } from '../features/colorPicker';
 import { renderFlagSvg, resolveCountryFlagCode } from '../features/flags';
 import { buildDiscordRoomInviteText, copyTextToClipboard } from '../features/invites';
 import {
@@ -62,9 +63,6 @@ export interface RoomStudioViewContext {
   openMapPickerModal: () => void;
   openPlayerCard: (name: string) => void;
   leaveActiveRoom: () => void;
-  balanceTeamsByOs: () => void;
-  applyTeamStarts: () => void;
-  applyTeamColors: () => void;
   applyRoomTeamTool: (tool: TeamToolId) => void;
   applyRoomSeatAction: (action: SeatActionId) => void;
   promoteRoomQueue: () => boolean;
@@ -364,16 +362,29 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const roomSharesBases =
     r.teamsCount >= 2 && roomMode.shared_start_positions && r.seats.length > roomMapCap && startsNeeded <= roomMapCap;
   const roomOverStartCap = r.seats.length > roomMapCap && startsNeeded > roomMapCap;
-  const activeRulesCount =
-    (r.options.bans.yuri ? 1 : 0) +
-    (r.options.bans.france ? 1 : 0) +
-    (r.options.bans.spy ? 1 : 0) +
-    (r.options.bans.stolenTech ? 1 : 0) +
-    (r.options.superweaponLimit >= 2 ? 1 : 0) +
-    (r.options.upgradeCrateLimit >= 2 ? 1 : 0) +
-    (r.options.terrainDeformation ? 1 : 0) +
-    (r.options.buildingQueue ? 1 : 0) +
-    (!r.allowSpectators ? 1 : 0);
+  const activeExtraRoomTags: string[] = [];
+  if (roomMode.id !== 1) activeExtraRoomTags.push(tr().gameModes[roomMode.id] || roomOnlineMode.label);
+  if (r.options.bans.yuri) activeExtraRoomTags.push(t.banNoYuri);
+  if (r.options.bans.france) activeExtraRoomTags.push(t.banNoFrance);
+  if (r.options.bans.spy) activeExtraRoomTags.push(t.banNoSpy);
+  if (r.options.bans.stolenTech) activeExtraRoomTags.push(t.banNoStolenTech);
+  if (r.options.superweaponLimit >= 2) activeExtraRoomTags.push(`${t.superweaponLimit} ${r.options.superweaponLimit}`);
+  if (r.options.upgradeCrateLimit >= 2) activeExtraRoomTags.push(`${t.upgradeCrateLimit} ${r.options.upgradeCrateLimit}`);
+  if (r.watching !== 'live') {
+    activeExtraRoomTags.push(`${t.watchingLabel}: ${r.watching === 'delayed' ? t.watchDelayed : t.watchOff}`);
+  }
+  if (r.options.terrainDeformation) activeExtraRoomTags.push(t.optTerrainDeform);
+  if (r.options.buildingQueue) activeExtraRoomTags.push(t.optBuildingQueue);
+  if (roomMode.observers_allowed && !r.allowSpectators) activeExtraRoomTags.push(L('No Spectators', '禁观战', 'Keine Zuschauer', 'ห้ามผู้ชม', 'Cấm khán giả'));
+  if (r.options.techLevel !== 10) activeExtraRoomTags.push(`TL ${r.options.techLevel}`);
+  if (!roomMode.requires_bases && !r.options.bases) activeExtraRoomTags.push(L('No Bases', '无基地', 'Keine Basen', 'ไม่มีฐาน', 'Không căn cứ'));
+  if (!r.options.bridgesDestroyable) activeExtraRoomTags.push(L('Solid Bridges', '桥梁不可毁', 'Feste Brücken', 'สะพานไม่พัง', 'Cầu bất tử'));
+  if (r.options.fogOfWar) activeExtraRoomTags.push(tr().engineUi.optFogOfWar);
+  if (r.options.multiEngineer) activeExtraRoomTags.push(tr().engineUi.optMultiEngineer);
+  if (r.options.harvesterTruce) activeExtraRoomTags.push(tr().engineUi.optHarvesterTruce);
+  if (r.options.noHarvesterAutoAttack) activeExtraRoomTags.push(t.optNoHarv);
+  if (roomOnlineMode.allies_allowed && !r.options.allyChangeAllowed) activeExtraRoomTags.push(L('No Allies', '禁结盟', 'Keine Bündnisse', 'ห้ามพันธมิตร', 'Cấm liên minh'));
+  if (r.options.extraUpgradeCrates) activeExtraRoomTags.push(t.optExtraUpgradeCrates);
 
   const groups =
     r.teamsCount === 0
@@ -413,6 +424,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           <span data-room-odds-label class="text-[#7ec6ff] font-semibold">${esc(odds.label)}</span>
           <span class="text-[#5a80ac]">·</span>
           <span data-room-odds-reason class="${odds.ranked ? 'text-[#fbbf24]' : 'text-[#a2c4e8]'}">${esc(odds.reason)}</span>
+          <span class="text-[#5a80ac]">·</span>
+          <span data-room-verified-count class="font-mono text-[11px] text-[#5ef0a2]" title="${esc(t.allVerified(verifiedCount))}">✓ ${verifiedCount}</span>
         </p>
       </div>
       <div class="flex items-center gap-2 shrink-0">
@@ -461,26 +474,21 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             ${roomSharesBases ? `<span class="ml-1 text-[11px] font-mono text-[#5ef0a2] whitespace-nowrap shrink-0">${esc(t.sharedBases)}</span>` : ''}
             ${roomOverStartCap ? `<span class="ml-1 text-[11px] font-mono text-[#fbbf24] whitespace-nowrap shrink-0">${esc(t.tooManyStarts(startsNeeded, roomMapCap))}</span>` : ''}
           </div>
-          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
-            <button id="room-balance-btn" ${!isHost || roomMode.class === 'Cooperative' ? 'disabled' : ''} title="${esc(t.balanceOs)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${!isHost || roomMode.class === 'Cooperative' ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
-            <button id="room-starts-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
-            <button id="room-colors-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
-            ${
-              isHost
-                ? `<div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
-                  ${renderNameSizedSelectHtml(
-                    'room-team-menu',
-                    tr().teamTools.quickTeamSetup,
-                    renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false)
-                  )}
-                  ${renderNameSizedSelectHtml('room-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(roomSeatCounts))}
-                </div>`
-                : ''
-            }
-          </div>
+          ${
+            isHost
+              ? `<div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
+                ${renderNameSizedSelectHtml(
+                  'room-team-menu',
+                  tr().teamTools.quickTeamSetup,
+                  renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, true)
+                )}
+                ${renderNameSizedSelectHtml('room-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(roomSeatCounts))}
+              </div>`
+              : ''
+          }
         </div>
 
-        <div class="flex-1 min-h-0 overflow-y-auto px-4 py-2.5 flex flex-col gap-2.5">
+        <div data-scroll-key="room-roster-scroll" class="flex-1 min-h-0 overflow-y-auto px-4 py-2.5 flex flex-col gap-2.5">
           ${groups
             .map((g) => {
               const avg = g.seats.length
@@ -563,7 +571,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                               }).join('')}
                             </select>
                           </span>
-                          <button type="button" data-seat-color="${safeSeatId}" ${!canEditSeat ? 'disabled' : ''} class="color-dot shrink-0 ${seat.colorRandom ? 'is-random' : ''} ${canEditSeat ? 'cursor-pointer' : 'opacity-60 cursor-default'}" style="background:${seat.colorRandom ? 'rgba(15,32,60,0.85)' : col.hex};" title="${esc(colorTitle)}">${seat.colorRandom ? '?' : ''}</button>
+                          <button type="button" data-seat-color="${safeSeatId}" ${!canEditSeat ? 'disabled' : ''} class="color-picker-btn shrink-0 ${canEditSeat ? 'cursor-pointer' : 'opacity-60 cursor-default'}" title="${esc(colorTitle)}" aria-label="${esc(colorTitle)}" aria-haspopup="listbox" aria-expanded="false">
+                            <span class="color-list-swatch shrink-0 ${seat.colorRandom ? 'is-random' : ''}" style="background:${seat.colorRandom ? 'rgba(15,32,60,0.85)' : col.hex};">${seat.colorRandom ? '?' : ''}</span>
+                            <svg class="w-2 h-1.5 opacity-80 shrink-0" viewBox="0 0 8 5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg>
+                          </button>
                           ${
                             r.teamsCount > 0
                               ? `<select data-seat-team="${safeSeatId}" ${!canEditSeat ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono w-10 cursor-pointer text-[#8ab4de] ${!canEditSeat ? 'opacity-55' : ''}" title="${esc(t.teamTitle(seat.team + 1))}">
@@ -655,14 +666,16 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       </div>
 
       <div class="lg:col-span-5 floating-glass rounded-[5px] flex flex-col min-h-0 overflow-hidden">
-        <div class="flex-1 min-h-0 overflow-y-auto p-3.5 flex flex-col gap-3">
+        ${
+          r.optionsTab !== 'rules'
+            ? `
+        <div data-scroll-key="room-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 flex flex-col gap-3">
           <div class="space-y-1.5 shrink-0">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0 flex items-baseline gap-2">
                 <div class="text-sm font-bold text-white truncate" title="${esc(mText.name)}">${esc(mText.name)}</div>
                 <span class="text-[11px] font-mono text-[#7ca4cc] shrink-0">${roomMapCap}P · ${esc(tr().theaters[roomMapTheater] || roomMapTheater)}</span>
               </div>
-              <button id="room-change-map" ${!isHost ? 'disabled' : ''} class="ghost-action h-7 px-2 text-xs font-semibold text-[#8bc6ff] hover:text-white whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(t.changeMap)}</button>
             </div>
 
             <div class="map-art-frame group/map relative aspect-[16/10] max-h-[clamp(150px,26vh,310px)] w-full flex items-center justify-center [container-type:size]">
@@ -709,21 +722,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         </div>
 
         <div class="recessed-panel rounded-[4px] p-3 space-y-2.5">
-          <div class="flex items-center justify-between gap-2 text-xs border-b border-[#52a0f2]/25 pb-1.5">
-            <div class="flex items-center gap-1">
-              <button id="room-tab-options" type="button" class="px-2 py-0.5 rounded-[2px] text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${r.optionsTab === 'options' ? 'bg-[#173966]/85 text-white' : 'text-[#7ea4cc] hover:text-white'}">${esc(t.tabOptions)}</button>
-              <button id="room-tab-rules" type="button" class="px-2 py-0.5 rounded-[2px] text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors inline-flex items-center gap-1 ${r.optionsTab === 'rules' ? 'bg-[#173966]/85 text-white' : 'text-[#7ea4cc] hover:text-white'}">
-                <span>${esc(t.tabRules)}</span>
-                ${activeRulesCount > 0 ? `<span class="font-mono text-[10px] text-[#7cc8ff]">${activeRulesCount}</span>` : ''}
-              </button>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <select id="room-mode-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-semibold text-[#8bc6ff] cursor-pointer ${!isHost ? 'opacity-50' : ''}" title="${esc(tr().engineUi.gameModeLabel)}">
-                ${roomModeOptions.map((m) => `<option value="${m.id}" ${roomMode.id === m.id ? 'selected' : ''}>${esc(tr().gameModes[m.id] || m.label)}</option>`).join('')}
-              </select>
-              <span data-room-verified-count class="font-mono text-[11px] text-[#5ef0a2]" title="${esc(t.allVerified(verifiedCount))}">✓ ${verifiedCount}</span>
-            </div>
-          </div>
           ${
             missingRoomMap
               ? `<div class="p-2.5 rounded-[3px] bg-[#2a1d06]/85 border border-[#f59e0b]/55 flex items-center justify-between gap-2 text-xs text-[#fde68a]">
@@ -732,23 +730,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                 </div>`
               : ''
           }
-          ${
-            r.optionsTab === 'options'
-              ? `
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pb-2 border-b border-[#52a0f2]/15 text-xs">
-            <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-              <span class="truncate">${esc(t.gameSpeed)}</span>
-              <select id="room-speed-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                ${['90 FPS (VERA)', '60 FPS (Fast)', '45 FPS', '30 FPS', '20 FPS', '15 FPS']
-                  .map(
-                    (v) =>
-                      `<option value="${v}" ${r.options.speed === v ? 'selected' : ''}>${esc(
-                        v === '60 FPS (Fast)' ? L('60 FPS (Fast)', '60 FPS（快速）', '60 FPS (Schnell)', '60 FPS (เร็ว)', '60 FPS (Nhanh)') : v
-                      )}</option>`
-                  )
-                  .join('')}
-              </select>
-            </label>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pb-2 border-b border-[#52a0f2]/15 text-xs">
             <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
               <span class="truncate">${esc(t.credits)}</span>
               <select id="room-credits-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
@@ -761,99 +743,169 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                 ${[0, 5, 10, 15, 25].map((v) => `<option value="${v}" ${r.options.unitCount === v ? 'selected' : ''}>${v}</option>`).join('')}
               </select>
             </label>
-            <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-              <span class="truncate">${esc(tr().engineUi.techLabel)}</span>
-              <select id="room-tech-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                ${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((v) => `<option value="${v}" ${r.options.techLevel === v ? 'selected' : ''}>TL ${v}</option>`).join('')}
+            <label class="sm:col-span-2 flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
+              <span class="truncate">${esc(t.gameSpeed)}</span>
+              <select id="room-speed-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                ${['90 FPS (VERA)', '60 FPS (Fast)', '45 FPS', '30 FPS', '20 FPS', '15 FPS']
+                  .map(
+                    (v) =>
+                      `<option value="${v}" ${r.options.speed === v ? 'selected' : ''}>${esc(
+                        v === '60 FPS (Fast)' ? L('60 FPS (Fast)', '60 FPS（快速）', '60 FPS (Schnell)', '60 FPS (เร็ว)', '60 FPS (Nhanh)') : v
+                      )}</option>`
+                  )
+                  .join('')}
               </select>
             </label>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-0.5 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-0.5 text-xs">
             ${renderRoomSwitch('data-opt-toggle="shortGame"', t.optShortGame, r.options.shortGame, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="superweapons"', t.optSuperweapons, r.options.superweapons, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="mcvRepacks"', t.optMcvRepacks, r.options.mcvRepacks, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="bases"', tr().engineUi.optBases, roomMode.requires_bases ? true : r.options.bases, !isHost || roomMode.requires_bases)}
             ${renderRoomSwitch('data-opt-toggle="crates"', tr().engineUi.optCrates, r.options.crates, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="extraUpgradeCrates"', t.optExtraUpgradeCrates, r.options.extraUpgradeCrates, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="fogOfWar"', tr().engineUi.optFogOfWar, r.options.fogOfWar, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="buildOffAlly"', tr().engineUi.optBuildOffAlly, roomOnlineMode.allies_allowed && r.options.buildOffAlly, !isHost || !roomOnlineMode.allies_allowed)}
-            ${renderRoomSwitch('data-opt-toggle="multiEngineer"', tr().engineUi.optMultiEngineer, r.options.multiEngineer, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="harvesterTruce"', tr().engineUi.optHarvesterTruce, r.options.harvesterTruce, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="noHarvesterAutoAttack"', t.optNoHarv, r.options.noHarvesterAutoAttack, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="bridgesDestroyable"', tr().engineUi.optBridgeDestroy, r.options.bridgesDestroyable, !isHost)}
-            ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomOnlineMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomOnlineMode.allies_allowed)}
           </div>
-              `
-              : `
-          <div class="space-y-2 text-xs">
-            <div class="space-y-1">
-              <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7ca4cc]">${esc(t.bansHeading)}</div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
-                ${renderRoomSwitch('data-ban-toggle="yuri"', t.banNoYuri, r.options.bans.yuri, !isHost)}
-                ${renderRoomSwitch('data-ban-toggle="france"', t.banNoFrance, r.options.bans.france, !isHost)}
-                ${renderRoomSwitch('data-ban-toggle="spy"', t.banNoSpy, r.options.bans.spy, !isHost)}
-                ${renderRoomSwitch('data-ban-toggle="stolenTech"', t.banNoStolenTech, r.options.bans.stolenTech, !isHost)}
-              </div>
+          <div class="pt-2 border-t border-[#52a0f2]/15 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1 min-w-0">
+              ${activeExtraRoomTags
+                .slice(0, 4)
+                .map(
+                  (tag) =>
+                    `<button type="button" data-room-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-medium bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white hover:border-[#82c8ff]/65 cursor-pointer transition-colors">${esc(tag)}</button>`
+                )
+                .join('')}
+              ${
+                activeExtraRoomTags.length > 4
+                  ? `<button type="button" data-room-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white cursor-pointer">+${activeExtraRoomTags.length - 4}</button>`
+                  : ''
+              }
             </div>
-            <div class="space-y-1 pt-1.5 border-t border-[#52a0f2]/15">
-              <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7ca4cc]">${esc(t.hostRulesHeading)}</div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
-                <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-                  <span class="truncate">${esc(t.superweaponLimit)}</span>
-                  <select id="room-sw-limit-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                    <option value="0" ${r.options.superweaponLimit === 0 ? 'selected' : ''}>${esc(t.swLimitOff)}</option>
-                    ${Array.from({ length: 19 }, (_, i) => i + 2)
-                      .map((n) => `<option value="${n}" ${r.options.superweaponLimit === n ? 'selected' : ''}>${n}</option>`)
-                      .join('')}
-                  </select>
-                </label>
-                <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-                  <span class="truncate">${esc(t.upgradeCrateLimit)}</span>
-                  <select id="room-crate-limit-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                    <option value="0" ${r.options.upgradeCrateLimit === 0 ? 'selected' : ''}>${esc(t.upgradeCrateLimitOff)}</option>
-                    ${(r.options.upgradeCrateLimit >= 2 &&
-                    !(UPGRADE_CRATE_LIMIT_VALUES as readonly number[]).includes(r.options.upgradeCrateLimit)
-                      ? [...UPGRADE_CRATE_LIMIT_VALUES, r.options.upgradeCrateLimit].sort((a, b) => a - b)
-                      : UPGRADE_CRATE_LIMIT_VALUES
-                    )
-                      .map((n) => `<option value="${n}" ${r.options.upgradeCrateLimit === n ? 'selected' : ''}>${n}</option>`)
-                      .join('')}
-                  </select>
-                </label>
-                <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-                  <span class="truncate">${esc(t.watchingLabel)}</span>
-                  <select id="room-watching-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                    <option value="live" ${r.watching === 'live' ? 'selected' : ''}>${esc(t.watchLive)}</option>
-                    <option value="delayed" ${r.watching === 'delayed' ? 'selected' : ''}>${esc(t.watchDelayed)}</option>
-                    <option value="off" ${r.watching === 'off' ? 'selected' : ''}>${esc(t.watchOff)}</option>
-                  </select>
-                </label>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 pt-0.5">
-                ${renderRoomSwitch('data-opt-toggle="terrainDeformation"', t.optTerrainDeform, r.options.terrainDeformation, !isHost)}
-                ${renderRoomSwitch('data-opt-toggle="buildingQueue"', t.optBuildingQueue, r.options.buildingQueue, !isHost)}
-                ${renderRoomSwitch('data-room-allow-spec="1"', t.allowSpectators, canSpectate, !isHost || !roomMode.observers_allowed)}
-              </div>
-            </div>
+            <button id="room-more-options-btn" type="button" class="ghost-action h-6 px-2 text-[11px] font-medium text-[#8ab6e2] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0 ml-auto">
+              <span>${esc(L('More Options', '更多选项', 'Weitere Optionen', 'ตัวเลือกเพิ่มเติม', 'Tùy chọn thêm'))}</span>
+              <span aria-hidden="true">›</span>
+            </button>
           </div>
-              `
-          }
         </div>
         </div>
-
-        <div class="shrink-0 px-3.5 py-3 border-t border-[#52a0f2]/20 bg-[#040b18]/55 flex items-center gap-2.5">
+            `
+            : `
+        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2">
+          <button id="room-more-options-back" type="button" class="ghost-action h-7 px-2 -ml-1 text-xs font-semibold text-[#8bc6ff] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0">
+            <span aria-hidden="true">‹</span>
+            <span>${esc(L('Back', '返回', 'Zurück', 'กลับ', 'Quay lại'))}</span>
+          </button>
+          <span class="text-xs font-bold uppercase tracking-[0.1em] text-white truncate">${esc(L('More Options', '更多选项', 'Weitere Optionen', 'ตัวเลือกเพิ่มเติม', 'Tùy chọn thêm'))}</span>
+          <span class="w-12 shrink-0"></span>
+        </div>
+        <div data-scroll-key="room-more-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-xs">
           ${
-            isHost
-              ? `<button id="room-start-btn" ${rm.startPending ? 'disabled' : ''} class="btn-amber flex-1 h-10 px-5 rounded-[4px] text-sm font-bold uppercase tracking-wider cursor-pointer ${rm.startPending ? 'opacity-65' : ''}">${esc(
-                  rm.startPending ? L('STARTING MATCH…', '正在启动中继对局…', 'MATCH WIRD GESTARTET…', 'กำลังเริ่มแมตช์…', 'ĐANG BẮT ĐẦU TRẬN…') : t.startMatch
-                )}</button>`
-              : roomProbeError
-                ? `<button id="room-probe-retry-btn" title="${esc(roomProbeError)}" class="btn-amber flex-1 h-10 px-3 rounded-[4px] text-[11px] font-bold uppercase tracking-wider cursor-pointer truncate">${esc(L("YOUR GAME CAN'T PLAY THIS ROOM · RETRY", '游戏无法进行此房间 · 重试', 'RAUM NICHT SPIELBAR · ERNEUT', 'เกมของคุณไม่สามารถเล่นห้องนี้ได้ · ลองใหม่', 'GAME KHÔNG THỂ CHƠI PHÒNG NÀY · THỬ LẠI'))}</button>`
-                : `<span class="flex-1 h-10 px-3 rounded-[4px] recessed-panel border border-[#36e388]/35 text-[11px] font-mono text-[#5ef0a2] flex items-center justify-center truncate">${esc(L('SYNCED · WAITING FOR HOST', '已同步 · 等待房主开始比赛', 'SYNCHRONISIERT · WARTE AUF HOST', 'ซิงค์แล้ว · รอโฮสต์เริ่มเกม', 'ĐÃ ĐỒNG BỘ · CHỜ CHỦ PHÒNG'))}</span>`
+            missingRoomMap
+              ? `<div class="p-2.5 rounded-[3px] bg-[#2a1d06]/85 border border-[#f59e0b]/55 flex items-center justify-between gap-2 text-xs text-[#fde68a]">
+                  <span>${esc(L('Missing room map locally — download to sync readiness', '本地缺少该房间地图，需下载后才能准备就绪', 'Raumkarte fehlt lokal — zum Bereitmachen herunterladen', 'ยังไม่มีแผนที่ของห้องนี้ในเครื่อง — กรุณาดาวน์โหลดเพื่อซิงค์ความพร้อม', 'Chưa có bản đồ phòng trên máy — hãy tải về để đồng bộ sẵn sàng'))}</span>
+                  <button id="room-dl-map-btn" class="btn-amber h-7 px-3 rounded-[3px] font-bold uppercase cursor-pointer shrink-0">${esc(tr().library.download)}</button>
+                </div>`
+              : ''
           }
-          <button id="room-leave-btn" class="btn-steel h-10 px-4 rounded-[4px] text-xs font-semibold uppercase tracking-wider cursor-pointer shrink-0">${esc(t.leaveLobby)}</button>
+          <div class="recessed-panel rounded-[3px] p-3 space-y-2">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+              <label class="flex items-center justify-between gap-2 min-w-0 text-[#98bce4]">
+                <span class="truncate font-medium">${esc(tr().engineUi.gameModeLabel)}</span>
+                <select id="room-mode-sel" ${!isHost ? 'disabled' : ''} class="game-select h-7 pl-2 rounded-[3px] text-xs font-semibold text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                  ${roomModeOptions.map((m) => `<option value="${m.id}" ${roomMode.id === m.id ? 'selected' : ''}>${esc(tr().gameModes[m.id] || m.label)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="flex items-center justify-between gap-2 min-w-0 text-[#98bce4]">
+                <span class="truncate font-medium">${esc(tr().engineUi.techLabel)}</span>
+                <select id="room-tech-sel" ${!isHost ? 'disabled' : ''} class="game-select h-7 pl-2 rounded-[3px] text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                  ${Array.from({ length: 10 }, (_, i) => i + 1)
+                    .map((v) => `<option value="${v}" ${r.options.techLevel === v ? 'selected' : ''}>TL ${v}</option>`)
+                    .join('')}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="recessed-panel rounded-[3px] p-3 space-y-1.5">
+            <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7ca4cc]">${esc(t.bansHeading)}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+              ${renderRoomSwitch('data-ban-toggle="yuri"', t.banNoYuri, r.options.bans.yuri, !isHost)}
+              ${renderRoomSwitch('data-ban-toggle="france"', t.banNoFrance, r.options.bans.france, !isHost)}
+              ${renderRoomSwitch('data-ban-toggle="spy"', t.banNoSpy, r.options.bans.spy, !isHost)}
+              ${renderRoomSwitch('data-ban-toggle="stolenTech"', t.banNoStolenTech, r.options.bans.stolenTech, !isHost)}
+            </div>
+          </div>
+
+          <div class="recessed-panel rounded-[3px] p-3 space-y-2">
+            <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7ca4cc]">${esc(t.hostRulesHeading)}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+              <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
+                <span class="truncate">${esc(t.superweaponLimit)}</span>
+                <select id="room-sw-limit-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                  <option value="0" ${r.options.superweaponLimit === 0 ? 'selected' : ''}>${esc(t.swLimitOff)}</option>
+                  ${Array.from({ length: 19 }, (_, i) => i + 2)
+                    .map((n) => `<option value="${n}" ${r.options.superweaponLimit === n ? 'selected' : ''}>${n}</option>`)
+                    .join('')}
+                </select>
+              </label>
+              <label class="flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
+                <span class="truncate">${esc(t.upgradeCrateLimit)}</span>
+                <select id="room-crate-limit-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                  <option value="0" ${r.options.upgradeCrateLimit === 0 ? 'selected' : ''}>${esc(t.upgradeCrateLimitOff)}</option>
+                  ${(r.options.upgradeCrateLimit >= 2 &&
+                  !(UPGRADE_CRATE_LIMIT_VALUES as readonly number[]).includes(r.options.upgradeCrateLimit)
+                    ? [...UPGRADE_CRATE_LIMIT_VALUES, r.options.upgradeCrateLimit].sort((a, b) => a - b)
+                    : UPGRADE_CRATE_LIMIT_VALUES
+                  )
+                    .map((n) => `<option value="${n}" ${r.options.upgradeCrateLimit === n ? 'selected' : ''}>${n}</option>`)
+                    .join('')}
+                </select>
+              </label>
+              <label class="sm:col-span-2 flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
+                <span class="truncate">${esc(t.watchingLabel)}</span>
+                <select id="room-watching-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
+                  <option value="live" ${r.watching === 'live' ? 'selected' : ''}>${esc(t.watchLive)}</option>
+                  <option value="delayed" ${r.watching === 'delayed' ? 'selected' : ''}>${esc(t.watchDelayed)}</option>
+                  <option value="off" ${r.watching === 'off' ? 'selected' : ''}>${esc(t.watchOff)}</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
+              ${renderRoomSwitch('data-opt-toggle="terrainDeformation"', t.optTerrainDeform, r.options.terrainDeformation, !isHost)}
+              ${renderRoomSwitch('data-opt-toggle="buildingQueue"', t.optBuildingQueue, r.options.buildingQueue, !isHost)}
+              ${renderRoomSwitch('data-room-allow-spec="1"', t.allowSpectators, canSpectate, !isHost || !roomMode.observers_allowed)}
+            </div>
+          </div>
+
+          <div class="recessed-panel rounded-[3px] p-3 space-y-1.5">
+            <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7ca4cc]">${esc(L('Additional Rules', '附加规则', 'Zusätzliche Regeln', 'กฎเพิ่มเติม', 'Quy tắc bổ sung'))}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+              ${renderRoomSwitch('data-opt-toggle="bases"', tr().engineUi.optBases, roomMode.requires_bases ? true : r.options.bases, !isHost || roomMode.requires_bases)}
+              ${renderRoomSwitch('data-opt-toggle="bridgesDestroyable"', tr().engineUi.optBridgeDestroy, r.options.bridgesDestroyable, !isHost)}
+              ${renderRoomSwitch('data-opt-toggle="fogOfWar"', tr().engineUi.optFogOfWar, r.options.fogOfWar, !isHost)}
+              ${renderRoomSwitch('data-opt-toggle="multiEngineer"', tr().engineUi.optMultiEngineer, r.options.multiEngineer, !isHost)}
+              ${renderRoomSwitch('data-opt-toggle="harvesterTruce"', tr().engineUi.optHarvesterTruce, r.options.harvesterTruce, !isHost)}
+              ${renderRoomSwitch('data-opt-toggle="noHarvesterAutoAttack"', t.optNoHarv, r.options.noHarvesterAutoAttack, !isHost)}
+              ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomOnlineMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomOnlineMode.allies_allowed)}
+              ${renderRoomSwitch('data-opt-toggle="extraUpgradeCrates"', t.optExtraUpgradeCrates, r.options.extraUpgradeCrates, !isHost)}
+            </div>
+          </div>
         </div>
+            `
+        }
       </div>
+    </div>
+
+    <div id="room-footer-actions" class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
+      ${
+        isHost
+          ? `<button id="room-start-btn" ${rm.startPending ? 'disabled' : ''} class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer ${rm.startPending ? 'opacity-65' : ''}">${esc(
+              rm.startPending ? L('STARTING MATCH…', '正在启动中继对局…', 'MATCH WIRD GESTARTET…', 'กำลังเริ่มแมตช์…', 'ĐANG BẮT ĐẦU TRẬN…') : t.startMatch
+            )}</button>
+             <button id="room-change-map" type="button" class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.changeMap)}</button>`
+          : roomProbeError
+            ? `<button id="room-probe-retry-btn" title="${esc(roomProbeError)}" class="btn-amber h-11 px-6 rounded-[3px] text-xs font-bold uppercase tracking-wider cursor-pointer truncate">${esc(L("YOUR GAME CAN'T PLAY THIS ROOM · RETRY", '游戏无法进行此房间 · 重试', 'RAUM NICHT SPIELBAR · ERNEUT', 'เกมของคุณไม่สามารถเล่นห้องนี้ได้ · ลองใหม่', 'GAME KHÔNG THỂ CHƠI PHÒNG NÀY · THỬ LẠI'))}</button>`
+            : `<span class="h-11 px-6 rounded-[3px] recessed-panel border border-[#36e388]/40 text-xs font-mono text-[#5ef0a2] inline-flex items-center truncate">${esc(L('SYNCED · WAITING FOR HOST', '已同步 · 等待房主开始比赛', 'SYNCHRONISIERT · WARTE AUF HOST', 'ซิงค์แล้ว · รอโฮสต์เริ่มเกม', 'ĐÃ ĐỒNG BỘ · CHỜ CHỦ PHÒNG'))}</span>`
+      }
+      <button id="room-leave-btn" class="btn-steel h-11 px-6 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer shrink-0">${esc(t.leaveLobby)}</button>
     </div>
   `
   );
@@ -901,6 +953,14 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-mode-sel') {
         if (liveRoom && !isHost) return;
         setActiveRoomGameMode(Number(sel.value));
+        ctx.renderAll();
+        syncAfterRoomEdit(false);
+        return;
+      }
+      if (sel.id === 'room-tech-sel') {
+        if (liveRoom && !isHost) return;
+        state.activeRoom.options.techLevel = Number(sel.value);
+        state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
         return;
@@ -1000,14 +1060,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-units-sel') {
         if (liveRoom && !isHost) return;
         state.activeRoom.options.unitCount = Number(sel.value);
-        state.activeRoom.revision++;
-        ctx.renderAll();
-        syncAfterRoomEdit(false);
-        return;
-      }
-      if (sel.id === 'room-tech-sel') {
-        if (liveRoom && !isHost) return;
-        state.activeRoom.options.techLevel = Number(sel.value);
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1113,16 +1165,16 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         if (rm.hostOptions) void ctx.syncGuestMapAndReady(rm.revision, rm.hostOptions, true);
         return;
       }
-      if (target.closest('#room-tab-options')) {
-        if (state.activeRoom.optionsTab !== 'options') {
-          state.activeRoom.optionsTab = 'options';
+      if (target.closest('#room-more-options-btn') || target.closest('[data-room-open-more]')) {
+        if (state.activeRoom.optionsTab !== 'rules') {
+          state.activeRoom.optionsTab = 'rules';
           ctx.renderAll();
         }
         return;
       }
-      if (target.closest('#room-tab-rules')) {
-        if (state.activeRoom.optionsTab !== 'rules') {
-          state.activeRoom.optionsTab = 'rules';
+      if (target.closest('#room-more-options-back')) {
+        if (state.activeRoom.optionsTab !== 'options') {
+          state.activeRoom.optionsTab = 'options';
           ctx.renderAll();
         }
         return;
@@ -1163,21 +1215,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             ok ? 'success' : 'warning'
           );
         });
-        return;
-      }
-      const balBtn = target.closest<HTMLButtonElement>('#room-balance-btn');
-      if (balBtn && !balBtn.disabled) {
-        ctx.balanceTeamsByOs();
-        return;
-      }
-      const startsBtn = target.closest<HTMLButtonElement>('#room-starts-btn');
-      if (startsBtn && !startsBtn.disabled) {
-        ctx.applyTeamStarts();
-        return;
-      }
-      const colorsBtn = target.closest<HTMLButtonElement>('#room-colors-btn');
-      if (colorsBtn && !colorsBtn.disabled) {
-        ctx.applyTeamColors();
         return;
       }
       const specToggle = target.closest<HTMLButtonElement>('#room-spec-toggle');
@@ -1245,25 +1282,60 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         const s = state.activeRoom.seats.find((x) => x.id === seatColorBtn.dataset.seatColor);
         if (s && (isHost || s.isMe)) {
           const palette = getRoomColorPalette();
-          const curPos = Math.max(0, palette.findIndex((c) => c.index === s.colorIdx));
           const usedByOthers = new Set(
-            state.activeRoom.seats.filter((x) => x.id !== s.id).map((x) => x.colorIdx)
+            state.activeRoom.seats.filter((x) => x.id !== s.id && !x.colorRandom).map((x) => x.colorIdx)
           );
-          let nextColor = palette[(curPos + 1) % palette.length]?.index ?? 0;
-          if (state.activeRoom.seats.length <= 8) {
-            for (let step = 1; step <= palette.length; step++) {
-              const candidate = palette[(curPos + step) % palette.length]?.index ?? 0;
-              if (!usedByOthers.has(candidate)) {
-                nextColor = candidate;
-                break;
+          openColorPickerMenu({
+            anchor: seatColorBtn,
+            colors: palette.map((c) => ({
+              index: c.index,
+              label: getColorLabel(c),
+              hex: c.hex,
+              usedByOther: usedByOthers.has(c.index),
+            })),
+            selectedIndex: s.colorIdx,
+            isRandom: Boolean(s.colorRandom),
+            allowRandom: true,
+            randomLabel: tr().countries.Random || 'Random',
+            extendedHeading: L('More Colors', '更多颜色', 'Weitere Farben', 'สีเพิ่มเติม', 'Thêm màu'),
+            inUseLabel: L('In use', '已使用', 'Belegt', 'ถูกใช้แล้ว', 'Đang dùng'),
+            onSelectColor: (pickedIndex) => {
+              if (!s.colorRandom && s.colorIdx === pickedIndex) return;
+              const wasRandom = Boolean(s.colorRandom);
+              const prevColor = s.colorIdx;
+              if (isHost && state.activeRoom.seats.length <= palette.length) {
+                const otherAi = state.activeRoom.seats.find(
+                  (x) => x.id !== s.id && x.isAi && !x.colorRandom && x.colorIdx === pickedIndex
+                );
+                if (otherAi) {
+                  const usedAfterPick = new Set<number>([pickedIndex]);
+                  for (const seat of state.activeRoom.seats) {
+                    if (seat.id !== s.id && seat.id !== otherAi.id && !seat.colorRandom) {
+                      usedAfterPick.add(seat.colorIdx);
+                    }
+                  }
+                  if (!wasRandom && prevColor !== pickedIndex && !usedAfterPick.has(prevColor)) {
+                    otherAi.colorIdx = prevColor;
+                  } else {
+                    const free = palette.find((c) => !usedAfterPick.has(c.index));
+                    if (free) otherAi.colorIdx = free.index;
+                  }
+                }
               }
-            }
-          }
-          s.colorIdx = nextColor;
-          s.colorRandom = false;
-          state.activeRoom.revision++;
-          ctx.renderAll();
-          syncAfterRoomEdit(false);
+              s.colorIdx = pickedIndex;
+              s.colorRandom = false;
+              state.activeRoom.revision++;
+              ctx.renderAll();
+              syncAfterRoomEdit(false);
+            },
+            onSelectRandom: () => {
+              if (s.colorRandom) return;
+              s.colorRandom = true;
+              state.activeRoom.revision++;
+              ctx.renderAll();
+              syncAfterRoomEdit(false);
+            },
+          });
         }
         return;
       }
@@ -1314,6 +1386,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (optToggleEl?.dataset.optToggle) {
         if (liveRoom && !isHost) return;
         const k = optToggleEl.dataset.optToggle as keyof typeof state.activeRoom.options;
+        if (k === 'bases' && roomMode.requires_bases) return;
+        if ((k === 'buildOffAlly' || k === 'allyChangeAllowed') && !roomOnlineMode.allies_allowed) return;
         const cur = state.activeRoom.options[k];
         if (typeof cur === 'boolean') {
           (state.activeRoom.options[k] as boolean) = !cur;
@@ -1344,14 +1418,5 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         syncAfterRoomEdit(false);
       }
     },
-  });
-
-  const modeSelEl = stage.querySelector<HTMLSelectElement>('#room-mode-sel');
-  modeSelEl?.addEventListener('change', () => {
-    if (stage.contains(modeSelEl) || state.subTab !== 'room') return;
-    if (liveRoom && !isHost) return;
-    setActiveRoomGameMode(Number(modeSelEl.value));
-    ctx.renderAll();
-    syncAfterRoomEdit(false);
   });
 }

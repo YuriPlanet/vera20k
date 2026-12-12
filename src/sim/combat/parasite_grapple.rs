@@ -38,60 +38,7 @@ use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Value};
 use crate::util::retail_trig::TrigTable;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(super) struct GrappleState {
-    /// +44, cleared synchronously by the dedicated Anim expiry callback.
-    /// Only [`FootParasite::begin_grapple`] stores an Anim here.
-    anim: Option<u64>,
-    /// +48: entry0, initial animation1, roll2/3, impact4.
-    phase: i32,
-    stage: i32,
-    delay: i32,
-    /// +54: the held animation expired; not an independent liveness query.
-    invalidated: bool,
-}
 
-impl GrappleState {
-    /// +44, the held Anim.
-    pub(super) fn anim(&self) -> Option<u64> {
-        self.anim
-    }
-}
-
-impl FootParasite {
-    /// UpdateSquidGrapple6297F0's entry phase publishes its Anim at +44
-    /// (none when the type is absent) and starts phase 1, through
-    /// [`EntityStore::begin_parasite_grapple`](crate::sim::entity_store::EntityStore::begin_parasite_grapple).
-    pub(in crate::sim) fn begin_grapple(
-        &mut self,
-        anim: Option<u64>,
-        _: crate::sim::entity_store::AnimHolderAuthority,
-    ) -> Option<()> {
-        let grapple = &mut self.class_mut()?.grapple;
-        grapple.anim = anim;
-        grapple.phase = 1;
-        grapple.stage = 0;
-        grapple.delay = 0;
-        Some(())
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl ParasiteState {
-    pub(crate) fn grapple_timers_for_test(&self) -> (CdTimer, CdTimer) {
-        (self.suppression, self.damage)
-    }
-
-    pub(crate) fn grapple_progress_for_test(&self) -> (i32, i32, i32, bool) {
-        let progress = &self.grapple;
-        (
-            progress.phase,
-            progress.stage,
-            progress.delay,
-            progress.invalidated,
-        )
-    }
-}
 
 /// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
 /// the held pointer and invalidation latch clear (62A7E0..62A84B).
@@ -126,12 +73,7 @@ pub(crate) fn reset_parasite_grapple(
         .entities
         .get_mut(owner)
         .and_then(|entity| entity.parasite.class_mut())
-        .and_then(|state| {
-            state.grapple.phase = 0;
-            state.grapple.stage = 0;
-            state.grapple.delay = 0;
-            state.grapple.anim
-        });
+        .and_then(|state| state.grapple_mut().reset_progress());
     if let Some(anim) = anim {
         destroy_anim_with_context(
             object_placement_scope_depth,
@@ -166,7 +108,7 @@ pub(crate) fn reset_parasite_grapple(
         .get_mut(owner)
         .and_then(|entity| entity.parasite.class_mut())
     {
-        state.grapple = Default::default();
+        state.grapple_mut().clear_all();
     }
 }
 
@@ -190,22 +132,19 @@ impl Simulation {
         else {
             return false;
         };
-        let (base, cadence) = match state.grapple.phase {
+        let (base, cadence) = match state.grapple().phase() {
             0 | 1 => (0, 3),
             2 => (80, 4),
             _ => (160, 4),
         };
-        state.grapple.delay = state.grapple.delay.wrapping_add(1);
-        if state.grapple.delay < cadence {
+        let Some((stage, anim)) = state.grapple_mut().step_cadence(cadence) else {
             return false;
-        }
-        state.grapple.delay = 0;
-        state.grapple.stage = state.grapple.stage.wrapping_add(1);
-        if state.grapple.stage >= 10 {
+        };
+        if stage >= 10 {
             return true;
         }
-        let frame = base + i32::from(dir_from_facing16(facing)) * 10 + state.grapple.stage;
-        if let Some(anim) = state.grapple.anim {
+        let frame = base + i32::from(dir_from_facing16(facing)) * 10 + stage;
+        if let Some(anim) = anim {
             Self::set_anim_manual_frame(session, substrate, anim, frame, 128);
         }
         false
@@ -243,9 +182,7 @@ fn start_grapple_roll(
         .get_mut(owner)
         .and_then(|entity| entity.parasite.class_mut())
     {
-        state.grapple.phase = if choice == 0 { 3 } else { 2 };
-        state.grapple.stage = 0;
-        state.grapple.delay = 0;
+        state.grapple_mut().enter_phase(if choice == 0 { 3 } else { 2 });
     }
     crate::sim::world::Simulation::advance_grapple_stage(session, &mut *substrate, owner, victim);
     grapple_wakes(
@@ -328,7 +265,7 @@ impl Simulation {
             .get_mut(victim)
             .unwrap()
             .parasite
-            .paralysis = CdTimer::started(self.session.binary_frame() as i32, warhead.paralyzes);
+            .arm_paralysis(self.session.binary_frame(), warhead.paralyzes);
         let phase = self
             .substrate
             .entities
@@ -337,8 +274,8 @@ impl Simulation {
             .parasite
             .class()
             .unwrap()
-            .grapple
-            .phase;
+            .grapple()
+            .phase();
         match phase {
             0 => {
                 self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
@@ -424,12 +361,10 @@ impl Simulation {
                         .parasite
                         .class_mut()
                         .unwrap();
-                    state.grapple.phase = 4;
-                    state.grapple.stage = 0;
-                    state.grapple.delay = 0;
+                    state.grapple_mut().enter_phase(4);
                     Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim);
                 }
-                let state = &self
+                let stage = self
                     .substrate
                     .entities
                     .get(owner)
@@ -437,9 +372,10 @@ impl Simulation {
                     .parasite
                     .class()
                     .unwrap()
-                    .grapple;
+                    .grapple()
+                    .stage();
                 self.substrate
-                    .write_grapple_roll(victim, grapple_roll(state.stage, phase == 2));
+                    .write_grapple_roll(victim, grapple_roll(stage, phase == 2));
             }
             4 => {
                 self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
@@ -499,7 +435,7 @@ impl Simulation {
                     .entities
                     .get(owner)
                     .and_then(|entity| entity.parasite.class())
-                    .and_then(|state| state.victim)
+                    .and_then(|state| state.victim())
                     == Some(victim)
                 {
                     start_grapple_roll(
@@ -565,7 +501,7 @@ impl Simulation {
             .entities
             .get(owner)
             .and_then(|entity| entity.parasite.class())
-            .and_then(|state| state.grapple.anim)
+            .and_then(|state| state.grapple().anim())
         else {
             return;
         };
@@ -881,17 +817,21 @@ impl Simulation {
         let Some(target_type) = self.object_type(target.type_ref(), rules) else {
             return;
         };
+        let source_house = source.owner();
+        let target_house = target.owner();
+        let target_is_unit = target.category() == crate::map::entities::EntityCategory::Unit;
+        let target_strength = target_type.strength;
         let source_cost = cost_of(
             &self.interner,
             &self.houses,
-            source.owner(),
+            source_house,
             source_type,
             rules,
         );
         let target_cost = cost_of(
             &self.interner,
             &self.houses,
-            target.owner(),
+            target_house,
             target_type,
             rules,
         );
@@ -901,7 +841,7 @@ impl Simulation {
         let gains = !rules.ares()
             || !self
                 .house_alliances
-                .is_allied(&self.interner, target.owner(), source.owner());
+                .is_allied(&self.interner, target_house, source_house);
         if gains && source_type.trainable {
             self.substrate
                 .entities
@@ -916,19 +856,56 @@ impl Simulation {
                     rules.general.veteran_cap,
                 );
         }
+        let sink_directly = if target_is_unit && rules.phobos() {
+            target_type
+                .sinkable_squid_grab()
+                .unwrap_or(rules.general.sinkable_squid_grab)
+        } else {
+            // Phobos `Sinkable_SquidGrab` belongs to UnitTypeExt; a non-Unit
+            // victim, or a game with Phobos off, keeps the stock
+            // `IsSinking=1` / Destroyed / Stun block.
+            true
+        };
+        let c4_warhead = rules.bridge_warheads.c4_name.clone();
         self.parasite_exit_unit(owner, rules, effects);
-        begin_living_ship_sinking(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
-            victim,
-            crate::sim::world::LivingSinkTrigger::ParasiteCull,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, effects);
+        if sink_directly {
+            begin_living_ship_sinking(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &mut self.interner,
+                &self.session,
+                &mut self.sound_events,
+                &self.houses,
+                victim,
+                crate::sim::world::LivingSinkTrigger::ParasiteCull,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+        } else {
+            // Phobos `0x629C67`: `ReceiveDamage(&Strength, 0,
+            // C4Warhead, pOwner, true, false, pOwner->Owner)`. The ordinary
+            // death receiver then applies `UnitTypeExt::Sinkable` and the
+            // Water/warp checks instead of forcing the living sink here.
+            let warhead = self.interner.intern(&c4_warhead);
+            let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                victim,
+                target_strength,
+                0,
+                owner,
+                Some(source_house),
+                warhead,
+                crate::sim::combat::ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: false,
+                },
+            );
+            self.commit_direct_damage_receiver(
+                rules,
+                Some(rules.overlay_registry()),
+                event,
+                effects,
+            );
+        }
         reset_parasite_grapple(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -969,10 +946,8 @@ impl crate::sim::world::ObjectSubstrate {
             .entities
             .get_mut(owner)
             .and_then(|entity| entity.parasite.class_mut())
-            && state.grapple.anim == Some(expired)
         {
-            state.grapple.anim = None;
-            state.grapple.invalidated = true;
+            state.grapple_mut().expire_anim(expired);
         }
     }
     fn write_grapple_roll(&mut self, victim: u64, angle: SimFixed) {

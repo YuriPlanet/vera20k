@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(all(test, tests_sim_p_s))]
 mod civilian_tests;
-pub mod contacts;
+pub use vera20k_sim_world::sim::radio::contacts;
 pub mod receive;
-mod tether;
+pub(crate) use vera20k_sim_world::sim::radio::tether;
 pub use contacts::Contacts;
 pub(crate) use receive::receive_radio;
 pub use tether::Tether;
@@ -783,6 +783,7 @@ impl RadioPayload {
     }
 }
 
+#[cfg(tests_sim_p_s)]
 #[test]
 fn message_codes_match_wire_opcodes() {
     assert_eq!(RadioMessage::Hello.code(), 0x02);
@@ -793,6 +794,7 @@ fn message_codes_match_wire_opcodes() {
     assert_eq!(RadioMessage::IsOccupied.code(), 0x23);
 }
 
+#[cfg(tests_sim_p_s)]
 #[test]
 fn response_codes_match_wire_opcodes() {
     assert_eq!(RadioResponse::None.code(), 0);

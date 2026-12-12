@@ -21,38 +21,38 @@ impl<T> Default for FrameChannel<T> {
 
 impl<T> FrameChannel<T> {
     /// Append one fact in production order.
-    pub(crate) fn emit(&mut self, fact: T) {
+    pub fn emit(&mut self, fact: T) {
         self.facts.push(fact);
     }
 
     /// Append an ordered batch of facts.
-    pub(crate) fn emit_all(&mut self, facts: impl IntoIterator<Item = T>) {
+    pub fn emit_all(&mut self, facts: impl IntoIterator<Item = T>) {
         self.facts.extend(facts);
     }
 
     /// Append one fact and hand it back to its producer to finish before
     /// anything else reads the channel.
-    pub(crate) fn emit_and_finish(&mut self, fact: T) -> &mut T {
+    pub fn emit_and_finish(&mut self, fact: T) -> &mut T {
         self.facts.push(fact);
         self.facts.last_mut().expect("a fact was just emitted")
     }
 
-    pub(crate) fn as_slice(&self) -> &[T] {
+    pub fn as_slice(&self) -> &[T] {
         &self.facts
     }
 
     /// The frame tail's handoff of this frame's facts, in order.
-    pub(super) fn take(&mut self) -> Vec<T> {
+    pub fn take(&mut self) -> Vec<T> {
         std::mem::take(&mut self.facts)
     }
 
     /// Drop the facts of a frame that never reached collection.
-    pub(super) fn discard(&mut self) {
+    pub fn discard(&mut self) {
         self.facts.clear();
     }
 
     /// Drop the facts `consumed` takes over, keeping the rest in order.
-    pub(super) fn consume(&mut self, mut consumed: impl FnMut(&T) -> bool) {
+    pub fn consume(&mut self, mut consumed: impl FnMut(&T) -> bool) {
         self.facts.retain(|fact| !consumed(fact));
     }
 

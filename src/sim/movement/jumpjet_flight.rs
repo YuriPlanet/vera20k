@@ -74,7 +74,7 @@ use crate::util::retail_trig::TrigTable;
 const ARRIVAL_RADIUS: i32 = 20;
 /// Extra reference height for a non-building techno in a cell (`ADD EBP,0x55`
 /// at `0x004850EF`).
-pub(crate) const CELL_OBJECT_LIFT: i32 = 0x55;
+pub const CELL_OBJECT_LIFT: i32 = 0x55;
 /// `0x007E3CC0`: 2pi.
 const TWO_PI: u64 = 0x4019_21FB_5444_2D18;
 /// `0x007ECE60`: 15.0.
@@ -87,16 +87,16 @@ const THREE_QUARTERS: u64 = 0x3FE8_0000_0000_0000;
 const ONE: u64 = 0x3FF0_0000_0000_0000;
 
 /// Native state byte `+0x50`.
-pub(crate) const STATE_GROUND: i32 = 0;
-pub(crate) const STATE_ASCEND: i32 = 1;
+pub const STATE_GROUND: i32 = 0;
+pub const STATE_ASCEND: i32 = 1;
 pub const STATE_HOLD: i32 = 2;
-pub(crate) const STATE_TRANSLATE: i32 = 3;
+pub const STATE_TRANSLATE: i32 = 3;
 pub const STATE_DESCEND: i32 = 4;
 /// State 5, the crash fall (`0x0054CA90`).
-pub(crate) const STATE_CRASH: i32 = 5;
+pub const STATE_CRASH: i32 = 5;
 /// State 6, set by the crash's impact; the jump table at `0x0054B19C` runs no
 /// body for it.
-pub(crate) const STATE_CRASHED: i32 = 6;
+pub const STATE_CRASHED: i32 = 6;
 /// The target height the crash latch sets (`MOV [ESI+0x7C],-5` at
 /// `0x0054B006`), which Update's descent chases below the ground.
 const CRASH_TARGET_HEIGHT: i32 = -5;
@@ -161,7 +161,7 @@ pub struct JumpjetFlightParams {
 impl JumpjetFlightParams {
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn turn_rate(&self) -> i32 {
+    pub const fn turn_rate(&self) -> i32 {
         self.turn_rate
     }
 
@@ -173,54 +173,54 @@ impl JumpjetFlightParams {
 
     /// A fixture's value.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_speed_for_test(&mut self, speed: i32) {
+    pub fn set_speed_for_test(&mut self, speed: i32) {
         self.speed = speed;
     }
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn climb_bits(&self) -> u32 {
+    pub const fn climb_bits(&self) -> u32 {
         self.climb_bits
     }
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn crash_bits(&self) -> u32 {
+    pub const fn crash_bits(&self) -> u32 {
         self.crash_bits
     }
 
     /// See the field.
-    pub(crate) const fn height(&self) -> i32 {
+    pub const fn height(&self) -> i32 {
         self.height
     }
 
     /// A fixture's value.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_height_for_test(&mut self, height: i32) {
+    pub fn set_height_for_test(&mut self, height: i32) {
         self.height = height;
     }
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn accel_bits(&self) -> u32 {
+    pub const fn accel_bits(&self) -> u32 {
         self.accel_bits
     }
 
     /// See the field.
     #[cfg(all(feature = "phobos", any(test, feature = "test-support")))]
-    pub(crate) const fn wobbles_bits(&self) -> u32 {
+    pub const fn wobbles_bits(&self) -> u32 {
         self.wobbles_bits
     }
 
     /// See the field.
     #[cfg(all(feature = "phobos", any(test, feature = "test-support")))]
-    pub(crate) const fn deviation(&self) -> i32 {
+    pub const fn deviation(&self) -> i32 {
         self.deviation
     }
 
     /// See the field.
     #[cfg(all(feature = "phobos", any(test, feature = "test-support")))]
-    pub(crate) const fn no_wobbles(&self) -> bool {
+    pub const fn no_wobbles(&self) -> bool {
         self.no_wobbles
     }
 }
@@ -279,7 +279,7 @@ impl JumpjetFlightParams {
     }
 
     /// Set the Phobos type flags after [`Self::link`].
-    pub(crate) fn set_type_flags(
+    pub fn set_type_flags(
         &mut self,
         climb_ignore_building: bool,
         rotate_on_crash: bool,
@@ -292,11 +292,11 @@ impl JumpjetFlightParams {
         self.crash_rot = crash_rot;
     }
 
-    pub(crate) const fn climb_ignore_building(&self) -> bool {
+    pub const fn climb_ignore_building(&self) -> bool {
         self.climb_ignore_building
     }
 
-    pub(crate) const fn allow_layer_deviation(&self) -> bool {
+    pub const fn allow_layer_deviation(&self) -> bool {
         self.allow_layer_deviation
     }
 
@@ -327,7 +327,7 @@ pub struct JumpjetFlight {
 impl JumpjetFlight {
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn facing(&self) -> &FacingClass {
+    pub fn facing(&self) -> &FacingClass {
         &self.facing
     }
 
@@ -338,37 +338,37 @@ impl JumpjetFlight {
     }
 
     /// Phobos firing hook: aim the locomotor facing at a target.
-    pub(crate) fn set_facing_destination(&mut self, facing: u16, frame: u32) {
+    pub fn set_facing_destination(&mut self, facing: u16, frame: u32) {
         self.facing.set(facing, frame);
     }
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn current_speed_bits(&self) -> u64 {
+    pub const fn current_speed_bits(&self) -> u64 {
         self.current_speed_bits
     }
 
     /// A fixture's value.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_current_speed_bits_for_test(&mut self, current_speed_bits: u64) {
+    pub fn set_current_speed_bits_for_test(&mut self, current_speed_bits: u64) {
         self.current_speed_bits = current_speed_bits;
     }
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn target_speed_bits(&self) -> u64 {
+    pub const fn target_speed_bits(&self) -> u64 {
         self.target_speed_bits
     }
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn target_height(&self) -> i32 {
+    pub const fn target_height(&self) -> i32 {
         self.target_height
     }
 
     /// Move_To lifts a descent back into the climb at `JumpjetHeight=`
     /// (`0x0054B455..0x0054B467`).
-    pub(crate) fn lift_to(&mut self, height: i32) {
+    pub fn lift_to(&mut self, height: i32) {
         self.target_height = height;
     }
 
@@ -380,7 +380,7 @@ impl JumpjetFlight {
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn bob_phase_bits(&self) -> u64 {
+    pub const fn bob_phase_bits(&self) -> u64 {
         self.bob_phase_bits
     }
 }
@@ -410,7 +410,7 @@ impl Default for JumpjetFlight {
 
 /// RTTI of the owner as the kernel distinguishes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FlightOwnerKind {
+pub enum FlightOwnerKind {
     Unit,
     Infantry,
     Aircraft,
@@ -418,7 +418,7 @@ pub(crate) enum FlightOwnerKind {
 }
 
 impl FlightOwnerKind {
-    pub(crate) fn of(category: crate::map::entities::EntityCategory) -> Self {
+    pub fn of(category: crate::map::entities::EntityCategory) -> Self {
         use crate::map::entities::EntityCategory;
         match category {
             EntityCategory::Unit => Self::Unit,
@@ -431,7 +431,7 @@ impl FlightOwnerKind {
 
 /// A structural high bridge with either a fixed deck Z or stock geometry.
 #[derive(Clone, Copy)]
-pub(crate) enum JumpjetBridgeDeck {
+pub enum JumpjetBridgeDeck {
     Fixed(i32),
     Legacy,
 }
@@ -447,7 +447,7 @@ impl JumpjetBridgeDeck {
 
 /// Everything the flight kernel reads from or writes to the owner and the map.
 /// Coordinates are world leptons.
-pub(crate) trait JumpjetFlightHost {
+pub trait JumpjetFlightHost {
     /// VERA `[JumpjetControls] SmoothFacing=`; off is the original.
     fn smooth_facing(&self) -> bool {
         false
@@ -821,7 +821,7 @@ fn predicted_reference_height(
     let check_length = if flight.facing.is_rotating(frame) || !destination_present {
         256
     } else {
-        crate::sim::cell_kernel::native_xy_distance(
+        crate::sim::cell_kernel_math::native_xy_distance(
             destination[0].wrapping_sub(location[0]),
             destination[1].wrapping_sub(location[1]),
         )
@@ -951,7 +951,7 @@ fn predictor_side_height(
 /// `Update_Coordinates_And_Altitude @ 0x0054D0F0`. `destination_present` is
 /// native `pFoot->Destination != null`; it is not inferred from the zero
 /// coordinate, so a real move to cell `(0,0)` still uses its distance.
-pub(crate) fn update_coordinates_and_altitude(
+pub fn update_coordinates_and_altitude(
     phase: i32,
     destination: [i32; 3],
     destination_present: bool,
@@ -1162,7 +1162,7 @@ pub(crate) fn update_coordinates_and_altitude(
 }
 
 /// `State3_Translate @ 0x0054BFF0`. Returns the new state.
-pub(crate) fn state3_translate(
+pub fn state3_translate(
     runtime: &mut JumpjetRuntime,
     host: &mut impl JumpjetFlightHost,
 ) -> i32 {
@@ -1199,7 +1199,7 @@ pub(crate) fn state3_translate(
         .wrapping_sub(runtime.flight.facing.current(frame));
     let turn_error = i32::from(round_facing16_to_8(difference));
 
-    let distance = crate::sim::cell_kernel::native_xy_distance(
+    let distance = crate::sim::cell_kernel_math::native_xy_distance(
         location[0].wrapping_sub(destination[0]),
         location[1].wrapping_sub(destination[1]),
     );
@@ -1321,7 +1321,7 @@ pub(crate) fn state3_translate(
 /// idle in the hold never latches and hangs where it is, natively too.
 ///
 /// Not modelled: `0x0053A130`'s constant-false arm.
-pub(crate) fn process(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
+pub fn process(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let state = runtime.phase;
     if !runtime.moving
         && !(crate::sim::movement::locomotor_ready::LocomotorReadyState::Jumpjet { state })
@@ -1547,7 +1547,7 @@ fn replan_landing_on_approach(
 fn sub_cell_of(coord: [i32; 3]) -> i32 {
     let x = coord[0] & 0xFF;
     let y = coord[1] & 0xFF;
-    if crate::sim::cell_kernel::native_xy_distance(x - 0x80, y - 0x80) < 0x3C {
+    if crate::sim::cell_kernel_math::native_xy_distance(x - 0x80, y - 0x80) < 0x3C {
         return 0;
     }
     let quadrant = i32::from(x > 0x80) | (i32::from(y > 0x80) << 1);
@@ -1558,7 +1558,7 @@ fn sub_cell_of(coord: [i32; 3]) -> i32 {
 ///
 /// An untracked owner's retained Foot+560 NativeNull gates Add4134A0 at
 ///54B9F8..54BA20. Touchdown removes it independently of the slot+564 cache.
-pub(crate) fn state0_ground(
+pub fn state0_ground(
     moving: bool,
     params: &JumpjetFlightParams,
     flight: &mut JumpjetFlight,
@@ -1589,7 +1589,7 @@ pub(crate) fn state0_ground(
 }
 
 /// `State1_Ascend @ 0x0054BA30`.
-pub(crate) fn state1_ascend(
+pub fn state1_ascend(
     runtime: &mut JumpjetRuntime,
     host: &mut impl JumpjetFlightHost,
 ) -> i32 {
@@ -1657,7 +1657,7 @@ pub(crate) fn state1_ascend(
 }
 
 /// `State2_HoldStation @ 0x0054BD30`.
-pub(crate) fn state2_hold(
+pub fn state2_hold(
     moving: bool,
     destination: [i32; 3],
     params: &JumpjetFlightParams,
@@ -1725,7 +1725,7 @@ pub(crate) fn state2_hold(
 }
 
 /// `State4_Descend @ 0x0054C550`.
-pub(crate) fn state4_descend(
+pub fn state4_descend(
     runtime: &mut JumpjetRuntime,
     host: &mut impl JumpjetFlightHost,
 ) -> i32 {
@@ -1887,7 +1887,7 @@ fn height_over_landing_surface(host: &impl JumpjetFlightHost, location: [i32; 3]
 /// Dead and not ported: the landing's crash for a Foot speed fraction
 /// (`+0x578`) of 5.0 or 7.0 (`0x0054CF3C..0x0054CF75`); its only writer,
 /// `SetSpeedFraction @ 0x004D3710`, clamps it to [0, 1].
-pub(crate) fn state5_crash(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
+pub fn state5_crash(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let frame = host.binary_frame();
     let [x, y, old_z] = host.location();
     let new_z = X87Chop53::ftol_i32_low_masked(X87Chop53::sub(
@@ -1993,7 +1993,7 @@ pub(crate) fn state5_crash(runtime: &mut JumpjetRuntime, host: &mut impl Jumpjet
 /// building's `BuildingTypeClass::Dimension2` height (vtable `+0x7C`,
 /// `0x00464AF0`) or, with no building, 85 leptons when
 /// `Find_Nearest_Object @ 0x0047C3D0` finds any techno in the ground list.
-pub(crate) fn cell_top_height(
+pub fn cell_top_height(
     centre_ground: i32,
     first_building_height: Option<i32>,
     any_techno: bool,
@@ -2005,11 +2005,11 @@ pub(crate) fn cell_top_height(
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::sim::components::DriveCoord;
-    use crate::sim::movement::jumpjet_movement::{JumpjetOrderHost, JumpjetRuntime};
+    use crate::sim::movement::jumpjet_state::{JumpjetOrderHost, JumpjetRuntime};
 
     #[test]
     fn saved_params_without_phobos_flags_keep_stock_defaults() {

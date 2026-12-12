@@ -29,7 +29,27 @@ impl GameEntity {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_building_up(&mut self, stage: &mut StageClass, entry: BuildingUp, now: i32) {
-        entry.install(self, stage, now);
+        use crate::sim::building_construction::ConstructionEntry;
+        use crate::sim::mission::MissionId;
+        let (control, mode) = entry.into_parts();
+        self.bind_building_construction_control(control);
+        self.begin_building_body(stage, BuildingBodyMode::Construction, now);
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            self,
+            MissionId::from_known(MissionType::Construction),
+        );
+        match mode {
+            ConstructionEntry::Queued => {}
+            ConstructionEntry::Commenced => {
+                crate::sim::mission::authority::commence_entity_mission(self, now as u32);
+            }
+            ConstructionEntry::DeployReady => self.mission_leaf.set_building_ready_latch(1),
+            ConstructionEntry::WatchingReady => {
+                crate::sim::mission::authority::commence_entity_mission(self, now as u32);
+                self.mission.set_handler_state(1);
+                self.mission_leaf.set_building_ready_latch(1);
+            }
+        }
     }
     /// Construction is the effective native mission, including a queued entry.
     /// `MissionClass::Get_Mission @ 0x005B3040`: `+0xAC`, else queued `+0xB4`.

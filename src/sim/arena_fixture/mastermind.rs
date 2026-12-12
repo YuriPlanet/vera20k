@@ -329,7 +329,7 @@ impl MindScene {
         &self.sim
     }
 
-    pub(crate) fn simulation_mut(&mut self) -> &mut Simulation {
+    pub fn simulation_mut_for_test(&mut self) -> &mut Simulation {
         &mut self.sim
     }
 
@@ -353,11 +353,7 @@ impl MindScene {
     /// external resources through their existing owners, without claiming
     /// native/app SaveGame persistence.
     pub fn internal_snapshot_continuation(&self) -> Self {
-        let saved =
-            crate::sim::snapshot::GameSnapshot::save(&self.sim, 0, 0, "mastermind-overload", 0);
-        let mut loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
-            .unwrap()
-            .sim;
+        let mut loaded = self.sim.roundtrip_simulation_for_test();
         loaded.main_rng = self.sim.main_rng.clone();
         loaded.scenario_rng = self.sim.scenario_rng.clone();
         loaded.mapgen_rng = self.sim.mapgen_rng.clone();

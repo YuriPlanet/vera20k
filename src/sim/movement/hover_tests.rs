@@ -55,13 +55,12 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
         entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
         let mut loco =
             LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Hover);
+        let mut hover_init = HoverRuntime::default();
+        hover_init.assign_destination(slot(&input["destination"]));
+        hover_init.set_head(slot(&input["head"]));
         loco.set_runtime_payload_for_test(
             super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(Box::new(
-                HoverRuntime {
-                    destination: slot(&input["destination"]),
-                    head: slot(&input["head"]),
-                    ..HoverRuntime::default()
-                },
+                hover_init,
             )),
         );
         entity.locomotor = Some(loco);
@@ -129,7 +128,7 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             .collect();
         let location = super::super::foot_coordinate::current_coordinate(entity);
         let actual = serde_json::json!({
-            "head": unslot(hover.head), "destination": unslot(hover.destination),
+            "head": unslot(hover.head()), "destination": unslot(hover.destination()),
             "location": [location.x, location.y, location.z],
             "occupation_enabled": sim.substrate.entities.foot_occupation_enabled(1),
             "path_head": entity.navigation.path_replay().remaining_directions().first().map_or(-1, |&word| i32::from(word)),
@@ -219,16 +218,12 @@ fn zero_hover_time_keys_reach_the_target_at_once() {
     let mut rules = oracle_rules(row["input"]["rules"].as_str().unwrap());
     rules.general.hover_acceleration = NativeF64Bits::from_bits(0);
     rules.general.hover_brake = NativeF64Bits::from_bits(0);
-    let mut hover = HoverRuntime {
-        speed_request: NativeF64Bits::ONE,
-        speed_mult: NativeF64Bits::ONE,
-        ..HoverRuntime::default()
-    };
+    let mut hover = HoverRuntime::moving_for_test(None, NativeF64Bits::ONE);
     hover.ramp_speed(true, &rules);
-    assert_eq!(hover.speed_current, NativeF64Bits::ONE);
-    hover.speed_request = NativeF64Bits::from_bits(0);
+    assert_eq!(hover.speed_current(), NativeF64Bits::ONE);
+    hover.set_speed_request_for_test(NativeF64Bits::from_bits(0));
     hover.ramp_speed(true, &rules);
-    assert_eq!(hover.speed_current, NativeF64Bits::from_bits(0));
+    assert_eq!(hover.speed_current(), NativeF64Bits::from_bits(0));
 }
 
 /// `HoverBoost=1e999` reads as infinity, which the masked FPU carries: a zero
@@ -242,12 +237,12 @@ fn infinite_hover_boost_ramps_toward_full_speed() {
     let mut boosted = HoverRuntime::moving_for_test(None, NativeF64Bits::ONE);
     let mut plain = boosted.clone();
     boosted.ramp_speed(true, &infinite);
-    boosted.speed_request = NativeF64Bits::POSITIVE_ZERO;
+    boosted.set_speed_request_for_test(NativeF64Bits::POSITIVE_ZERO);
     boosted.ramp_speed(true, &infinite);
     plain.ramp_speed(false, &ordinary);
     plain.ramp_speed(false, &ordinary);
-    assert_eq!(boosted.speed_mult, infinite.general.hover_boost);
-    assert_eq!(boosted.speed_current, plain.speed_current);
+    assert_eq!(boosted.speed_mult(), infinite.general.hover_boost);
+    assert_eq!(boosted.speed_current(), plain.speed_current());
 }
 
 /// `HoverDampen=1e999` reads as infinity: the spring offset becomes
@@ -260,7 +255,7 @@ fn infinite_hover_dampen_drives_the_spring_to_negative_infinity() {
     let height = rules.general.hover_height;
     hover.altitude_step(height, false, 1, 0, true, &rules);
     hover.altitude_step(height, false, 1, 1, true, &rules);
-    assert_eq!(hover.bob_offset.bits(), f64::NEG_INFINITY.to_bits());
+    assert_eq!(hover.bob_offset().bits(), f64::NEG_INFINITY.to_bits());
 }
 
 /// `HoverBob=1e999` reads as infinity, so the bob period's ftol gives the
@@ -300,15 +295,13 @@ fn power_off_matches_original_execution() {
             crate::rules::locomotor_type::LocomotorKind::Hover,
         );
         locomotor.set_powered_for_test(row["powered"].as_bool().unwrap());
+        let mut hover_init = HoverRuntime::default();
+        hover_init.assign_destination(slot(&row["destination"]));
+        hover_init.set_head(slot(&row["head"]));
+        hover_init.set_shove_for_test(row["shove"][0].as_bool().unwrap(), int(&row["shove"][1]));
         locomotor.set_runtime_payload_for_test(
             super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(Box::new(
-                HoverRuntime {
-                    destination: slot(&row["destination"]),
-                    head: slot(&row["head"]),
-                    shove_turning: row["shove"][0].as_bool().unwrap(),
-                    shove_steps: int(&row["shove"][1]),
-                    ..HoverRuntime::default()
-                },
+                hover_init,
             )),
         );
         entity.locomotor = Some(locomotor);
@@ -348,10 +341,10 @@ fn power_off_matches_original_execution() {
             serde_json::json!([coord.x, coord.y, coord.z])
         };
         let actual = serde_json::json!({
-            "shove": [hover.shove_turning, hover.shove_steps],
+            "shove": [hover.is_shove_turning(), hover.shove_steps()],
             "powered": locomotor.is_powered(),
-            "destination": unslot(hover.destination),
-            "head": unslot(hover.head),
+            "destination": unslot(hover.destination()),
+            "head": unslot(hover.head()),
             "path_head": entity
                 .navigation
                 .path_replay()

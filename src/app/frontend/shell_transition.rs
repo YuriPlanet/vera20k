@@ -177,7 +177,7 @@ pub fn begin_shell_exit<R, T>(
     if current_shell_slide_target(
         shell_art,
         ctx,
-        movie_player,
+        movie_player.is_playing(),
         movies,
         shell_layout,
         session,
@@ -232,7 +232,7 @@ pub fn advance_shell_exit<R, T>(
     if current_shell_slide_target(
         shell_art,
         ctx,
-        movie_player,
+        movie_player.is_playing(),
         movies,
         shell_layout,
         session,
@@ -265,6 +265,13 @@ pub fn shell_exit_dialog_wave<T>(
     shell_exit
         .as_ref()
         .map(|exit| (exit.kind.dialog_id(), &exit.wave))
+}
+
+/// The active teardown slide's kind and wave, if any dialog is sliding out.
+pub fn shell_exit_kind_wave<T>(
+    shell_exit: &Option<ShellExit<T>>,
+) -> Option<(ShellSlideKind, &ShellFrameWave)> {
+    shell_exit.as_ref().map(|exit| (exit.kind, &exit.wave))
 }
 
 /// The teardown slide of `kind` while it runs.
@@ -344,7 +351,7 @@ pub fn drive_shell_entry<R>(
         current_shell_slide_target(
             shell_art,
             &ctx,
-            movie_player,
+            movie_player.is_playing(),
             movies,
             shell_layout,
             session,
@@ -572,10 +579,10 @@ pub fn external_menu_wait(
 /// Utility-card / skirmish-setup paths are not native shell dialogs and do not
 /// slide. Returns the score dialog on the result screen and `None` off the
 /// shell screens.
-pub fn current_shell_slide_target<R>(
+pub fn current_shell_slide_target(
     shell_art: &ShellArt,
     ctx: &ShellSlideContext<'_>,
-    movie_player: &MoviePlayer<R>,
+    movie_playing: bool,
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
     session: &MatchSession,
@@ -602,7 +609,7 @@ pub fn current_shell_slide_target<R>(
     if *ctx.chrome.screen() != GameScreen::MainMenu {
         return None;
     }
-    if movie_player.is_playing() || movies.credits_rolling() {
+    if movie_playing || movies.credits_rolling() {
         return None;
     }
     if let Some(dialog) = ctx.main_menu.keyboard_dialog() {

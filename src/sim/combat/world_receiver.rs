@@ -661,7 +661,7 @@ fn collect_area_at<'r>(
     }
     // Observe the shared entry, including Bullet and nested receiver calls;
     // an external-only wrapper misses those paths and must not double-count.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     super::receiver_fixture::observe_area_visit(
         world,
         impact,

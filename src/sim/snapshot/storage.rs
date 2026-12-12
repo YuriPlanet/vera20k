@@ -103,7 +103,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_snapshot))]
 mod tests {
     use super::{StorageMode, decode, encode};
     use crate::sim::snapshot::GameSnapshot;

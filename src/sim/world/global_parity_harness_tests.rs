@@ -8,7 +8,6 @@
 //! removed on 2026-11-11: its pins were VERA's own values on this synthetic
 //! map, and they had drifted unnoticed since 2026-10-24.
 
-use super::*;
 use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -17,11 +16,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
-use crate::sim::world::planning::reset_planning_after_player_load;
-use crate::sim::world::sim_frame_upkeep::hash_state_every;
-use crate::sim::world::sim_map_services::install_playfield_from_map_header;
-use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
-use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::{Simulation, TickResult};
 use std::io::Write;
 
 /// Optional observations of bounded replay fixtures, never golden input.
@@ -42,14 +37,15 @@ pub(super) fn record_replay_diagnostic(
     draws: &[serde_json::Value],
 ) {
     let Some(writer) = writer else { return };
-    let actors: Vec<_> = sim
+    let parts = sim.test_parts();
+    let actors: Vec<_> = parts
         .substrate
         .entities
         .keys_sorted()
         .into_iter()
-        .map(|id| sim.substrate.entities.get(id).unwrap())
+        .map(|id| parts.substrate.entities.get(id).unwrap())
         .collect();
-    let fires: Vec<_> = sim
+    let fires: Vec<_> = parts
         .fire_events
         .iter()
         .map(|fire| {
@@ -61,24 +57,24 @@ pub(super) fn record_replay_diagnostic(
         })
         .collect();
     let retained_path_inputs = serde_json::json!({
-        "navigation_present":sim.map.zone_grid.is_some(),
-        "houses":sim.houses.iter().map(|(owner,house)| serde_json::json!({
+        "navigation_present":parts.map.zone_grid.is_some(),
+        "houses":parts.houses.iter().map(|(owner,house)| serde_json::json!({
             "owner":sim.resolve(*owner),
             "spatial_grid_all_zero":house.spatial_threat_values().iter().all(|&value|value==0),
         })).collect::<Vec<_>>(),
         "actors":actors.iter().map(|actor| serde_json::json!({
             "id":actor.stable_id(),
             "coefficient_bits":actor.navigation.path_threat_coefficient().bits(),
-            "cached_contribution":sim.substrate.entities.cached_spatial_threat(actor.stable_id()),
-            "team_override":sim.team_script_vm.member_avoids_threats(actor.stable_id()),
+            "cached_contribution":parts.substrate.entities.cached_spatial_threat(actor.stable_id()),
+            "team_override":parts.team_script_vm.member_avoids_threats(actor.stable_id()),
         })).collect::<Vec<_>>(),
-        "team_count":sim.team_script_vm.teams_in_order().count(),
+        "team_count":parts.team_script_vm.teams_in_order().count(),
         // House/Factory receipts observe shared consumers through their existing
         // owners, including private power state; they never mutate the replay.
         "engineer_house_attribution":{
-            "house_order":sim.houses.order().iter().map(|owner|sim.resolve(*owner)).collect::<Vec<_>>(),
-            "current_house":sim.session.current_house().map(|owner|sim.resolve(owner)),
-            "houses":sim.houses.iter().map(|(owner,house)|serde_json::json!({
+            "house_order":parts.houses.order().iter().map(|owner|sim.resolve(*owner)).collect::<Vec<_>>(),
+            "current_house":parts.session.current_house().map(|owner|sim.resolve(owner)),
+            "houses":parts.houses.iter().map(|(owner,house)|serde_json::json!({
                 "owner":sim.resolve(*owner),"stats":house.stats(),"economy":house.economy(),
                 "capture_notified":house.building_capture_notified(),
                 "discovered_by_current_house":house.discovered_by_current_house(),
@@ -87,20 +83,20 @@ pub(super) fn record_replay_diagnostic(
                 "repair_delay_bits":house.repair_delay().to_bits(),
                 "repair_start_latch":house.repair_start_latch(),"repair_latch_timer":house.repair_latch_timer(),
             })).collect::<Vec<_>>(),
-            "power_states":sim.power_states.iter().map(|(owner,state)|serde_json::json!({
+            "power_states":parts.power_states.iter().map(|(owner,state)|serde_json::json!({
                 "owner":sim.resolve(*owner),"state":state,
             })).collect::<Vec<_>>(),
-            "factory_count":sim.production.factories().len(),
-            "factories":sim.production.factories().holders_insertion_ordered()
+            "factory_count":parts.production.factories().holders_insertion_ordered().count(),
+            "factories":parts.production.factories().holders_insertion_ordered()
                 .map(|(holder,factory)|serde_json::json!({"holder":holder,"factory":factory})).collect::<Vec<_>>(),
         },
         // Only the global fixture kills a Unit. Preserve the shared cleanup
         // owners around that death without inventing or draining any state.
         "lifecycle_hash_attribution":{
-            "raw_occupation":format!("{:?}",sim.substrate.raw_cell_occupation),
-            "shared_dummy":format!("{:?}",effective_shared_cell_dummy(sim.map.resolved_terrain.as_ref(), &sim.map.shared_cell_dummy).snapshot()),
-            "shared_dummy_raw_occupation":sim.substrate.raw_cell_occupation.dummy_for_hash(),
-            "houses":sim.houses.iter().map(|(owner,house)|serde_json::json!({
+            "raw_occupation":format!("{:?}",parts.substrate.raw_cell_occupation),
+            "shared_dummy":format!("{:?}",sim.effective_shared_cell_dummy().snapshot()),
+            "shared_dummy_raw_occupation":parts.substrate.raw_cell_occupation.dummy_for_hash(),
+            "houses":parts.houses.iter().map(|(owner,house)|serde_json::json!({
                 "owner":sim.resolve(*owner),"retained":house,
             })).collect::<Vec<_>>(),
         },
@@ -108,31 +104,31 @@ pub(super) fn record_replay_diagnostic(
     serde_json::to_writer(
         &mut *writer,
         &serde_json::json!({
-            "next_frame":sim.session.binary_frame(),
+            "next_frame":parts.session.binary_frame(),
             "tick_result":result.map(|r| serde_json::json!({"tick":r.tick,
                 "committed":r.frame_committed,"executed_commands":r.executed_commands,
                 "state_hash":r.state_hash,"terminal_score_finalized":r.terminal_score_finalized})),
             "commands":commands,"entities":actors,"logic_order":sim.logic_order(),
-            "planning":sim.planning,
+            "planning":sim.planning_json_for_test(),
             "fire_events_accumulated":fires,
-            "lifecycle_outputs_accumulated":format!("{:?}",sim.lifecycle_outputs),
-            "rng":{"scenario":sim.scenario_rng.native_state_hex(),
-                "main":sim.main_rng.native_state_hex(),"mapgen":sim.mapgen_rng.native_state_hex()},
+            "lifecycle_outputs_accumulated":sim.lifecycle_outputs_debug_for_test(),
+            "rng":{"scenario":parts.scenario_rng.native_state_hex(),
+                "main":parts.main_rng.native_state_hex(),"mapgen":parts.mapgen_rng.native_state_hex()},
             "draws":draws,"retained_path_inputs":retained_path_inputs,
-            "source_admissions":sim.fog.sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
+            "source_admissions":parts.fog.sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
                 serde_json::json!({"id":id,"viewer":sim.resolve(viewer),"source":source})
             ).collect::<Vec<_>>(),
-            "alternate_sight_admissions":sim.fog.alternate_sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
+            "alternate_sight_admissions":parts.fog.alternate_sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
                 serde_json::json!({"id":id,"viewer":sim.resolve(viewer),"source":source})
             ).collect::<Vec<_>>(),
-            "fog_owners":sim.fog.by_owner().iter().map(|(owner,view)| {
+            "fog_owners":parts.fog.by_owner().iter().map(|(owner,view)| {
                 let mut hash = crate::util::state_hasher::StateHasher::new();
                 view.hash_cells(&mut hash);
                 serde_json::json!({"owner":sim.resolve(*owner),"digest":std::hash::Hasher::finish(&hash)})
             }).collect::<Vec<_>>(),
             "default_fog_owner_digest":({
                 let mut hash = crate::util::state_hasher::StateHasher::new();
-                crate::sim::vision::OwnerVisibility::new(sim.fog.width(),sim.fog.height()).hash_cells(&mut hash);
+                crate::sim::vision::OwnerVisibility::new(parts.fog.width(),parts.fog.height()).hash_cells(&mut hash);
                 std::hash::Hasher::finish(&hash)
             }),
         }),
@@ -146,14 +142,15 @@ pub(super) fn print_replay_summary(name: &str, sim: &Simulation) {
     if std::env::var_os("VERA20K_REPLAY_DIAGNOSTICS").is_none() {
         return;
     }
-    let actors: Vec<_> = sim
+    let parts = sim.test_parts();
+    let actors: Vec<_> = parts
         .substrate
         .entities
         .keys_sorted()
         .into_iter()
         .map(|id| {
-            let e = sim.substrate.entities.get(id).unwrap();
-            let scan = sim.substrate.entities.passive_scan(id).unwrap();
+            let e = parts.substrate.entities.get(id).unwrap();
+            let scan = parts.substrate.entities.passive_scan(id).unwrap();
             serde_json::json!({"id":id,"type":sim.resolve(e.type_ref()),
             "health":e.health.current(),"position":e.position,"mission":e.mission,
             "target":e.attack_target,"nav":e.navigation.nav_com(),
@@ -164,14 +161,14 @@ pub(super) fn print_replay_summary(name: &str, sim: &Simulation) {
     println!(
         "[replay observation {name}] {}",
         serde_json::json!({
-            "next_frame":sim.session.binary_frame(),"hash":sim.state_hash(),
-            "streams":[sim.scenario_rng.state(),sim.main_rng.state(),sim.mapgen_rng.state()],
-            "actors":actors,"fire_count":sim.fire_events.len(),
+            "next_frame":parts.session.binary_frame(),"hash":sim.state_hash(),
+            "streams":[parts.scenario_rng.state(),parts.main_rng.state(),parts.mapgen_rng.state()],
+            "actors":actors,"fire_count":parts.fire_events.len(),
             "hash_owners":sim.hash_owner_diagnostics_for_test(),
-            "source_admissions":sim.fog.sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
+            "source_admissions":parts.fog.sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
                 serde_json::json!({"id":id,"viewer":sim.resolve(viewer),"source":source})
             ).collect::<Vec<_>>(),
-            "alternate_sight_admissions":sim.fog.alternate_sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
+            "alternate_sight_admissions":parts.fog.alternate_sight_admissions_for_test().iter().map(|(&(id,viewer),source)|
                 serde_json::json!({"id":id,"viewer":sim.resolve(viewer),"source":source})
             ).collect::<Vec<_>>(),
         })
@@ -262,33 +259,32 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     // placing objects: Unlimbo's Unit `Can_Enter_Cell` reads both, and the
     // harvester's ore scan (`FootClass::Is_Cell_Harvestable @ 0x004DCE80`)
     // admits only playfield cells of LandType 5.
-    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(
-        HARNESS_CELL_SIDE,
-    ));
-    install_playfield_from_map_header(
-        &mut sim.playfield_bounds,
-        &mut sim.playfield_size_height,
-        &mut sim.playfield_revision,
-        &crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".into(),
-            fill: "Clear".into(),
-            level: 0,
-            width: u32::from(HARNESS_MAP_SIZE),
-            height: u32::from(HARNESS_MAP_SIZE),
-            local_left: 2,
-            local_top: 2,
-            local_width: 60,
-            local_height: 56,
-        },
-    );
-    sim.map.bridge_state = Some(
-        crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
-            sim.map.resolved_terrain.as_ref().unwrap(),
-            true,
-            rules.bridge_rules.strength,
-            (i32::from(HARNESS_MAP_SIZE), i32::from(HARNESS_MAP_SIZE)),
-        ),
-    );
+    *sim.test_parts_mut().map.resolved_terrain =
+        Some(crate::map::resolved_terrain::test_flat_ground_grid(
+            HARNESS_CELL_SIDE,
+        ));
+    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
+        theater: "TEMPERATE".into(),
+        fill: "Clear".into(),
+        level: 0,
+        width: u32::from(HARNESS_MAP_SIZE),
+        height: u32::from(HARNESS_MAP_SIZE),
+        local_left: 2,
+        local_top: 2,
+        local_width: 60,
+        local_height: 56,
+    });
+    {
+        let parts = sim.test_parts_mut();
+        *parts.map.bridge_state = Some(
+            crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
+                parts.map.resolved_terrain.as_ref().unwrap(),
+                true,
+                rules.bridge_rules.strength,
+                (i32::from(HARNESS_MAP_SIZE), i32::from(HARNESS_MAP_SIZE)),
+            ),
+        );
+    }
     // The owners' houses exist before a map load places objects, so each
     // object's constructor `Add_Tracking` counts it: the harvester's Dock
     // checks read the house's tracked BuildingType counts (`+0x5500`). They
@@ -300,8 +296,9 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     // forms no team. A separate eligible sender below supplies the scripted
     // events without changing these actors' AI-control semantics.
     for (owner, side) in [("Americans", 0), ("Soviet", 1)] {
-        let id = sim.interner.intern(owner);
-        sim.houses.get_or_register_for_test(id, || {
+        let parts = sim.test_parts_mut();
+        let id = parts.interner.intern(owner);
+        parts.houses.get_or_register_for_test(id, || {
             crate::sim::house_state::HouseState::new(id, side, None, false, 0, 10)
         });
     }
@@ -319,13 +316,9 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     for entity in &mut authored {
         entity.cell_x += HARNESS_COORD_SHIFT;
         entity.cell_y += HARNESS_COORD_SHIFT;
-        assert!(map_cell_in_bounds(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            (entity.cell_x as i16, entity.cell_y as i16)
-        ));
+        assert!(sim.map_cell_in_bounds((entity.cell_x as i16, entity.cell_y as i16)));
         assert!(
-            sim.playfield_bounds
+            sim.playfield_bounds()
                 .unwrap()
                 .contains_geometry_packed(i32::from(entity.cell_x), i32::from(entity.cell_y),)
         );
@@ -334,7 +327,10 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     // Seed the native CellClass overlay authority near the harvester.
     let tib01 = overlays.id_for_name("TIB01").expect("harness TIB01");
     let mut overlay_grid = OverlayGrid::new(HARNESS_CELL_SIDE, HARNESS_CELL_SIDE);
-    let terrain = sim.map.resolved_terrain.as_mut().expect("installed above");
+    let playfield_bounds = sim.playfield_bounds();
+    let map_size_diamond = sim.map_size_diamond();
+    let parts = sim.test_parts_mut();
+    let terrain = parts.map.resolved_terrain.as_mut().expect("installed above");
     for (rx, ry) in [(12, 13), (13, 13), (12, 14), (13, 14)] {
         let (rx, ry) = (rx + HARNESS_COORD_SHIFT, ry + HARNESS_COORD_SHIFT);
         overlay_grid.place_overlay(rx, ry, tib01, 11);
@@ -342,19 +338,19 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
         overlay_grid.recalculate_runtime_cell(terrain, overlays, (rx, ry));
     }
     overlay_grid.take_dirty_cells();
-    sim.map.overlay_grid = Some(overlay_grid);
+    *parts.map.overlay_grid = Some(overlay_grid);
     // Live Foot reachability consumes the same map authorities as a map load.
     // The old ore-query copy silently skipped zones in this direct-spawn scene.
     // This harness passes its PathGrid into each frame; retain that owner
     // rather than installing a second grid while completing the zone fixture.
     let path = PathGrid::new(HARNESS_CELL_SIDE, HARNESS_CELL_SIDE);
-    sim.map.zone_grid = Some(
+    *parts.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &path,
-            sim.map.resolved_terrain.as_ref().unwrap(),
+            parts.map.resolved_terrain.as_ref().unwrap(),
             &[],
-            map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()),
-            sim.playfield_bounds,
+            map_size_diamond,
+            playfield_bounds,
         )
         .into(),
     );
@@ -362,8 +358,9 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     // comparing its House to the Event header. Keep the fixture's two AI actor
     // Houses unchanged; this human House has no actors and only issues orders.
     // Add it after object seeding to preserve prior actor/type identities.
-    let issuer = sim.interner.intern("ScriptIssuer");
-    sim.houses
+    let issuer = parts.interner.intern("ScriptIssuer");
+    parts
+        .houses
         .register(crate::sim::house_state::HouseState::new(
             issuer, 2, None, true, 0, 10,
         ));
@@ -375,10 +372,10 @@ fn cross_house_move_and_stop_execute_and_replay_without_changing_actor_owner() {
     let overlays = harness_overlays();
     let grid = PathGrid::new(HARNESS_CELL_SIDE, HARNESS_CELL_SIDE);
     let mut recorded = Simulation::with_seed(HARNESS_SEED);
-    hash_state_every(&mut recorded.state_hash_interval, std::num::NonZeroU64::MIN);
+    recorded.hash_state_every(std::num::NonZeroU64::MIN);
     seed_scenario(&mut recorded, &rules, &overlays);
-    let actor_owner = recorded.substrate.entities.get(6).unwrap().owner();
-    let issuer = recorded.interner.get("ScriptIssuer").unwrap();
+    let actor_owner = recorded.test_parts().substrate.entities.get(6).unwrap().owner();
+    let issuer = recorded.test_parts().interner.get("ScriptIssuer").unwrap();
     assert_ne!(actor_owner, issuer);
     let destination = (28 + HARNESS_COORD_SHIFT, 10 + HARNESS_COORD_SHIFT);
     let command = CommandEnvelope::new(
@@ -392,7 +389,7 @@ fn cross_house_move_and_stop_execute_and_replay_without_changing_actor_owner() {
     );
     let mut replay = ReplayLog::new(ReplayHeader {
         version: 1,
-        pixel_conversion_bounds: recorded.session.pixel_conversion_bounds(),
+        pixel_conversion_bounds: recorded.test_parts().session.pixel_conversion_bounds(),
         tick_hz: 15,
         seed: HARNESS_SEED,
         map_name: "cross_house_move".into(),
@@ -407,6 +404,7 @@ fn cross_house_move_and_stop_execute_and_replay_without_changing_actor_owner() {
     );
     assert_eq!(
         recorded
+            .test_parts()
             .substrate
             .entities
             .get(6)
@@ -431,6 +429,7 @@ fn cross_house_move_and_stop_execute_and_replay_without_changing_actor_owner() {
     );
     assert!(
         recorded
+            .test_parts()
             .substrate
             .entities
             .get(6)
@@ -453,7 +452,7 @@ fn cross_house_move_and_stop_execute_and_replay_without_changing_actor_owner() {
     );
     assert_eq!(hashes, vec![result.state_hash, stopped.state_hash]);
     assert_eq!(restored.state_hash(), recorded.state_hash());
-    let actor = restored.substrate.entities.get(6).unwrap();
+    let actor = restored.test_parts().substrate.entities.get(6).unwrap();
     assert_eq!(actor.owner(), actor_owner);
     assert!(actor.navigation.nav_com().is_none());
 }
@@ -475,24 +474,13 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
         let mut sim = Simulation::with_seed(DENSE_SEED);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         // Source and loaded graphs both use the retained map/bounds inputs.
-        assert!(rebuild_dynamic_navigation(
-            sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &mut sim.map.structure_navigation_cells,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.bridge_state.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &rules
-        ));
-        let grid = (*path_grid_snapshot(&sim.map.path_grid).unwrap()).clone();
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        let grid = (*sim.path_grid_snapshot().unwrap()).clone();
         sim.spawn_from_map(
             &[unit("Americans", "MTNK", 40, 5, EntityCategory::Unit)],
             Some(&rules),
         );
-        let owner = sim.interner.get("Americans").unwrap();
+        let owner = sim.test_parts().interner.get("Americans").unwrap();
         let native = rows
             .iter()
             .find(|row| {
@@ -517,58 +505,54 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
             };
             sim.advance_tick(&due, Some(&rules), Some(&grid), None, HARNESS_TICK_MS);
         }
-        let entity = sim.substrate.entities.get(1).unwrap();
-        let call = &native["calls"][0];
-        assert_eq!(
-            u64::from(entity.body_facing_byte(sim.session.binary_frame() - 1)),
-            call["sampled_after"].as_u64().unwrap() >> 8,
-            "ROT={rot}: same-frame native sample"
-        );
-        let drive = entity
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.selected_drive_runtime())
-            .and_then(|r| r.retained())
-            .unwrap();
-        assert_eq!(
-            drive.track().turn_index(),
-            -1,
-            "turn must return before admission"
-        );
-        assert!(drive.head_to().is_none());
-        if rot > 0 {
+        {
+            let parts = sim.test_parts();
+            let entity = parts.substrate.entities.get(1).unwrap();
+            let call = &native["calls"][0];
             assert_eq!(
-                u64::from(entity.body_facing.current(sim.session.binary_frame() - 1)),
-                call["sampled_after"].as_u64().unwrap(),
-                "full16-bit native sample, before the next binary frame"
+                u64::from(entity.body_facing_byte(parts.session.binary_frame() - 1)),
+                call["sampled_after"].as_u64().unwrap() >> 8,
+                "ROT={rot}: same-frame native sample"
             );
+            let drive = entity
+                .locomotor
+                .as_ref()
+                .and_then(|l| l.selected_drive_runtime())
+                .and_then(|r| r.retained())
+                .unwrap();
             assert_eq!(
-                entity.body_facing.timer_start_frame(),
-                Some(call["timer_start"].as_u64().unwrap() as u32)
+                drive.track().turn_index(),
+                -1,
+                "turn must return before admission"
             );
+            assert!(drive.head_to().is_none());
+            if rot > 0 {
+                assert_eq!(
+                    u64::from(entity.body_facing.current(parts.session.binary_frame() - 1)),
+                    call["sampled_after"].as_u64().unwrap(),
+                    "full16-bit native sample, before the next binary frame"
+                );
+                assert_eq!(
+                    entity.body_facing.timer_start_frame(),
+                    Some(call["timer_start"].as_u64().unwrap() as u32)
+                );
+            }
         }
         // Native load resets Scenario to Seed0 and clears planning tokens
         // (ClearScene6370B0, TechnoLoad70BF79), retaining process streams.
         // Equalize those load effects before comparing the movement state
         // and its continued full-world hashes.
-        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-        reset_planning_after_player_load(&mut sim.planning);
+        *sim.test_parts_mut().scenario_rng = crate::sim::rng::SimRng::new(0);
+        sim.reset_planning_after_player_load_for_test();
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 1, 0, "Fresh turn", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
-        retain_process_state_for_load(
-            &mut restored.substrate.raw_cell_occupation,
-            &mut restored.session,
-            &mut restored.main_rng,
-            &mut restored.mapgen_rng,
-            &mut restored.map.resolved_terrain,
-            &mut restored.map.shared_cell_dummy,
-            crate::sim::world::SnapshotProcessState::Live(&sim),
-        );
+        restored.retain_process_state_for_load_for_test(&sim);
         restored.restore_after_snapshot_load().unwrap();
         assert!(
             restored
+                .test_parts()
                 .map
                 .zone_grid
                 .as_ref()
@@ -577,32 +561,15 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
         );
         // Bind scenario terrain before original LoadContent's full hierarchy
         // publication. A decoded saved base is not an active hierarchy.
-        rebuild_caches_after_load(
-            &mut restored.interner,
-            &restored.terrain_objects,
-            &mut restored.map.resolved_terrain,
-            &restored.map.shared_cell_dummy,
-            &mut restored.bridge_explosions,
-            &mut restored.metallic_debris,
-            &mut restored.terrain_speed_config,
-            sim.map.resolved_terrain.as_ref().unwrap().clone(),
-            sim.terrain_speed_config.clone(),
+        restored.rebuild_caches_after_load(
+            sim.test_parts().map.resolved_terrain.as_ref().unwrap().clone(),
+            sim.terrain_speed_config().clone(),
             &rules,
         );
-        assert!(rebuild_dynamic_navigation(
-            restored.playfield_bounds(),
-            &restored.substrate.entities,
-            &restored.interner,
-            &mut restored.map.zone_grid,
-            &mut restored.map.path_grid,
-            &mut restored.map.structure_navigation_cells,
-            restored.map.resolved_terrain.as_ref(),
-            restored.map.bridge_state.as_ref(),
-            restored.map.overlay_grid.as_ref(),
-            &rules
-        ));
+        assert!(restored.rebuild_dynamic_navigation(&rules));
         assert!(
             !restored
+                .test_parts()
                 .map
                 .zone_grid
                 .as_ref()
@@ -619,7 +586,7 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
                 "ROT={rot}, tick={tick}"
             );
             if tick == 4 {
-                let entity = sim.substrate.entities.get(1).unwrap();
+                let entity = sim.test_parts().substrate.entities.get(1).unwrap();
                 assert_eq!(
                     entity
                         .locomotor

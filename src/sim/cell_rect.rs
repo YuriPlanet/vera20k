@@ -32,13 +32,27 @@ pub(crate) use crate::map::cell_index::{canonical_cell_coord, packed_cell_coord}
 pub use crate::map::playfield::PlayfieldBounds;
 
 pub use crate::sim::sim_geo::{
-    CellRef, canonical_cell_ref, cell_is_in_playfield_height_aware,
+    CellRef, NativeStartBounds, canonical_cell_ref, cell_is_in_playfield_height_aware,
     cell_is_in_playfield_height_aware_in_query, cell_is_in_playfield_leptons,
     clamp_cell_to_playfield, get_cellclass_fallback, get_cellclass_fallback_leptons,
     get_cellclass_in_query, native_cell_ref, retained_cell_is_in_playfield,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::sim_geo::cell_is_in_playfield_geometry_only;
+
+/// Construct [`NativeStartBounds`] from the live [`crate::sim::scenario_session::ScenarioSession`]
+/// extents, falling back to `terrain` dimensions in mapless fixtures.
+pub fn native_start_bounds_from_session(
+    session: &crate::sim::scenario_session::ScenarioSession,
+    terrain: &ResolvedTerrainGrid,
+) -> NativeStartBounds {
+    let (extent_x, extent_y) = if session.map_width() != 0 && session.map_height() != 0 {
+        (session.map_width(), session.map_height())
+    } else {
+        (terrain.width(), terrain.height())
+    };
+    NativeStartBounds::from_extents(extent_x, extent_y)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellRect {

@@ -572,6 +572,7 @@ fn harvest_ore_tick_matches_the_original_tick() {
             &s.rules,
             Some(registry()),
             s.miner,
+            &crate::sim::world::gated::DebugTools::default(),
         );
         assert_eq!(
             u64::from(ok),
@@ -580,6 +581,113 @@ fn harvest_ore_tick_matches_the_original_tick() {
         );
         compare_state(&s, row, &context);
     }
+}
+
+/// Infinite Ore fills the hold from a live cell without lowering its density,
+/// and a density-0 cell still yields nothing because the ordinary path clears
+/// it without a bale.
+#[test]
+fn infinite_ore_fills_the_hold_without_lowering_the_cell() {
+    use crate::sim::cheats::CheatFlags;
+    let corpus = corpus();
+    let mut tools = crate::sim::world::gated::DebugTools::default();
+    tools.set_cheat_flags_for_test(CheatFlags {
+        infinite_ore: true,
+        ..Default::default()
+    });
+    let mut harvested = None;
+    for (row, context) in rows(&corpus, "ore_tick") {
+        let mut s = row_scene(&row["input"]);
+        let id = s.miner;
+        let Some(entity) = s.sim.substrate.entities.get(id) else {
+            continue;
+        };
+        let cell = (entity.position.rx(), entity.position.ry());
+        let density = {
+            let Some(grid) = s.sim.map.overlay_grid.as_ref() else {
+                continue;
+            };
+            match crate::sim::tiberium::tiberium_cell_view(
+                grid,
+                registry(),
+                &s.rules.tiberium_types,
+                cell,
+            ) {
+                Ok(Some(view)) if view.overlay_data > 0 => view.overlay_data,
+                _ => continue,
+            }
+        };
+        let before = s.sim.miner(id).unwrap().cargo().len();
+        let ok = crate::sim::miner::miner_system::harvest_ore_tick_for_test(
+            &mut s.sim.substrate,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.ore_growth_config,
+            &mut s.sim.ore_growth_state,
+            &s.sim.session,
+            &mut s.sim.scenario_rng,
+            &mut s.sim.map.resolved_terrain,
+            &mut s.sim.map.overlay_grid,
+            &mut s.sim.dirty_cells,
+            &s.rules,
+            Some(registry()),
+            id,
+            &tools,
+        );
+        if !ok {
+            continue;
+        }
+        assert_eq!(
+            s.sim.miner(id).unwrap().cargo().len(),
+            before + 1,
+            "{context}: one bale"
+        );
+        let after = {
+            let grid = s.sim.map.overlay_grid.as_ref().unwrap();
+            crate::sim::tiberium::tiberium_cell_view(
+                grid,
+                registry(),
+                &s.rules.tiberium_types,
+                cell,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(after.overlay_data, density, "{context}: density unchanged");
+
+        let mut zero = row_scene(&row["input"]);
+        zero.sim
+            .map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .set_overlay_data(cell.0, cell.1, 0);
+        let before = zero.sim.miner(id).unwrap().cargo().len();
+        let ok = crate::sim::miner::miner_system::harvest_ore_tick_for_test(
+            &mut zero.sim.substrate,
+            &zero.sim.interner,
+            &zero.sim.terrain_objects,
+            &zero.sim.ore_growth_config,
+            &mut zero.sim.ore_growth_state,
+            &zero.sim.session,
+            &mut zero.sim.scenario_rng,
+            &mut zero.sim.map.resolved_terrain,
+            &mut zero.sim.map.overlay_grid,
+            &mut zero.sim.dirty_cells,
+            &zero.rules,
+            Some(registry()),
+            id,
+            &tools,
+        );
+        assert!(!ok, "{context}: an empty cell yields no bale");
+        assert_eq!(zero.sim.miner(id).unwrap().cargo().len(), before);
+        harvested = Some(context);
+        break;
+    }
+    assert!(
+        harvested.is_some(),
+        "no ore_tick row harvested under infinite ore"
+    );
 }
 
 #[test]

@@ -107,13 +107,13 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
     for attack in [false, true] {
         let mut scene = stock_scene(&root);
         let sim = scene.sim();
-        let local = sim.interner.get("VERA-OBSERVER").unwrap();
-        let owner = sim.interner.get("Computer1").unwrap();
+        let local = sim.test_parts().interner.get("VERA-OBSERVER").unwrap();
+        let owner = sim.test_parts().interner.get("Computer1").unwrap();
         let tanks: Vec<_> = sim
             .entities()
             .iter_sorted()
             .filter(|(_, entity)| {
-                entity.owner() == local && sim.interner.resolve(entity.type_ref()) == "HTNK"
+                entity.owner() == local && sim.test_parts().interner.resolve(entity.type_ref()) == "HTNK"
             })
             .map(|(id, _)| id)
             .collect();
@@ -136,7 +136,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
             let rules = &scene.runtime.resources.rules;
             let live = gatherers(sim, rules, owner);
             assert_eq!(
-                sim.houses[&owner].tracking().resource_gatherers(),
+                sim.test_parts().houses[&owner].tracking().resource_gatherers(),
                 live.len() as i32,
                 "committed-frame tracking consistency at {step}"
             );
@@ -151,7 +151,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     |(&entity_id, (target_rx, target_ry))| {
                         CommandEnvelope::new(
                             local,
-                            sim.session.tick(),
+                            sim.test_parts().session.tick(),
                             Command::Move {
                                 entity_id,
                                 target_rx,
@@ -166,21 +166,21 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
             // Both histories issue the same preparation commands until this
             // production state is reached through ordinary play.
             if prepared_at.is_none()
-                && sim.houses[&owner].tracking().war_factories() > 0
-                && balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
+                && sim.test_parts().houses[&owner].tracking().war_factories() > 0
+                && balance_owed(&sim.test_parts().interner, &sim.test_parts().production, rules, owner, |object| {
                     object.category == ObjectCategory::Vehicle && object.resource_gatherer
                 })
-                .is_some_and(|owed| available_money(&sim.houses, owner) < owed)
+                .is_some_and(|owed| available_money(&sim.test_parts().houses, owner) < owed)
                 && original
                     .and_then(|id| sim.entities().get(id))
                     .is_some_and(|miner| {
-                        sim.fog
+                        sim.test_parts().fog
                             .is_cell_visible(local, miner.position.rx(), miner.position.ry())
                     })
             {
                 let original = original.expect("the AI generated a free miner");
                 assert_eq!(live, [original], "one on-map gatherer before the attack");
-                let house = &sim.houses[&owner];
+                let house = &sim.test_parts().houses[&owner];
                 assert!(house.tracking().resource_destinations() > 0);
                 assert!(house.tracking().war_factories() > 0);
                 assert!(!house.build_const_order().is_empty());
@@ -191,23 +191,23 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     "processed stock Easy input through the complete rules reader"
                 );
                 assert!(can_make_money(
-                    &sim.interner,
-                    &sim.session,
-                    &sim.houses,
+                    &sim.test_parts().interner,
+                    &sim.test_parts().session,
+                    &sim.test_parts().houses,
                     rules,
                     owner
                 ));
                 let miner = sim.entities().get(original).unwrap();
                 assert!(
-                    sim.fog
+                    sim.test_parts().fog
                         .is_cell_visible(local, miner.position.rx(), miner.position.ry())
                 );
-                let owed = balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
+                let owed = balance_owed(&sim.test_parts().interner, &sim.test_parts().production, rules, owner, |object| {
                     object.category == ObjectCategory::Vehicle && object.resource_gatherer
                 })
                 .expect("the earlier retained choice reached an actual Factory");
                 assert!(
-                    available_money(&sim.houses, owner) < owed,
+                    available_money(&sim.test_parts().houses, owner) < owed,
                     "genuine poor held-production prior"
                 );
                 let held_candidates: Vec<_> = sim
@@ -241,7 +241,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     commands.extend(tanks.iter().map(|&attacker_id| {
                         CommandEnvelope::new(
                             local,
-                            sim.session.tick(),
+                            sim.test_parts().session.tick(),
                             Command::Attack {
                                 attacker_id,
                                 target_id: original,
@@ -256,7 +256,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                         |(&entity_id, (target_rx, target_ry))| {
                             CommandEnvelope::new(
                                 local,
-                                sim.session.tick(),
+                                sim.test_parts().session.tick(),
                                 Command::Move {
                                     entity_id,
                                     target_rx,
@@ -272,19 +272,19 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
             let admission = lost
                 && !first_recovery
                 && check_build_need(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.production,
-                    &sim.session,
-                    &sim.houses,
+                    &sim.test_parts().substrate.entities,
+                    &sim.test_parts().interner,
+                    &sim.test_parts().production,
+                    &sim.test_parts().session,
+                    &sim.test_parts().houses,
                     rules,
                     owner,
                 );
-            let due = sim.houses[&owner]
+            let due = sim.test_parts().houses[&owner]
                 .strategy_timer()
-                .expired(sim.session.binary_frame() as i32);
-            let before_income = i64::from(sim.houses[&owner].economy().credits())
-                + i64::from(sim.houses[&owner].economy().spent_credits());
+                .expired(sim.test_parts().session.binary_frame() as i32);
+            let before_income = i64::from(sim.test_parts().houses[&owner].economy().credits())
+                + i64::from(sim.test_parts().houses[&owner].economy().spent_credits());
             let carrying_before = recovered
                 .and_then(|id| sim.entities().get(id))
                 .and_then(|entity| sim.miner_of(entity))
@@ -331,8 +331,8 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     factory.mission.current(),
                     MissionId::from_known(MissionType::Selling)
                 );
-                let house = &sim.houses[&owner];
-                let harvester = EconomyTypes::of(&sim.interner, &sim.session, rules, house)
+                let house = &sim.test_parts().houses[&owner];
+                let harvester = EconomyTypes::of(&sim.test_parts().interner, &sim.test_parts().session, rules, house)
                     .harvester
                     .unwrap();
                 assert_eq!(house.ai_production().mode(), 2);
@@ -350,8 +350,8 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 {
                     recovered_harvested |= miner.harvesting() && !miner.cargo().is_empty();
                     recovered_unloaded |= miner.unload_active();
-                    let after_income = i64::from(sim.houses[&owner].economy().credits())
-                        + i64::from(sim.houses[&owner].economy().spent_credits());
+                    let after_income = i64::from(sim.test_parts().houses[&owner].economy().credits())
+                        + i64::from(sim.test_parts().houses[&owner].economy().spent_credits());
                     recovered_income |= recovered_unloaded
                         && carrying_before
                         && miner.cargo().is_empty()

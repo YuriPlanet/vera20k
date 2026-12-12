@@ -170,14 +170,11 @@ pub fn cliff_face_direction(
     }
 }
 
-pub use crate::sim::sim_geo::{CellCoordinate, WorldCoordinate, cell_center};
+pub use vera20k_sim_world::sim::cell_kernel_math::{
+    CellCoordinate, CellQueryPoint, WorldCoordinate, cell_center, infantry_preferred_spot,
+    native_xy_distance, native_xyz_distance,
+};
 use crate::sim::sim_geo::cell_own_coords;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CellQueryPoint {
-    pub x: i32,
-    pub y: i32,
-}
 
 impl crate::sim::world::Simulation {
     /// `MapClass::operator[](CoordStruct)` (`0x00565730`) for a world XY,
@@ -328,19 +325,6 @@ pub fn selects_infantry_bridge_layer(has_high_bridge: bool, level: u8, input_z: 
     has_high_bridge && input_z >= deck_z
 }
 
-/// Original 0x47C46B..0x47C48C (inside 0x0047C3D0): FILD both signed deltas,
-/// square and sum them in x87, then Sqrt_Approx 0x4CAC40 and the truncating
-/// Math_ftol 0x7C5F00. Low-byte extraction and list admission belong to callers.
-pub fn native_xy_distance(dx: i32, dy: i32) -> i32 {
-    crate::util::native_x87::sqrt_approx_length([dx, dy])
-}
-
-/// `FootClass::Find_Path` head 0x4D39F3..0x4D3A2B: the actor's `+0x48`
-/// coordinate minus the target cell centre (x, y and z), each `FILD`ed, then
-/// `(dz*dz + dy*dy) + dx*dx`, `Sqrt_Approx` and the truncating `Math_ftol`.
-pub(crate) fn native_xyz_distance(dx: i32, dy: i32, dz: i32) -> i32 {
-    crate::util::native_x87::sqrt_approx_length([dz, dy, dx])
-}
 
 /// Cell47C3D0 scoring after the caller supplies linked-list order, Techno
 /// identity (+14 bit0) and excluded-object gates. The native identity byte
@@ -368,23 +352,7 @@ pub fn nearest_eligible_in_order<T>(
     winner.map(|(_, candidate)| candidate)
 }
 
-/// `CellClass::PlaceInfantryInCell` @ `0x00481180` preference. Low bytes are
-/// intentional. (There is no `CellClass::FindInfantrySubposition`.) The
-/// centre test is `dx² + dy²` through `Sqrt_Approx` and `Math::ftol`
-/// (`0x004811C6..0x004811EC`).
-pub fn infantry_preferred_spot(point: CellQueryPoint) -> u8 {
-    let x = point.x & 0xff;
-    let y = point.y & 0xff;
-    if crate::util::native_x87::sqrt_approx_length([
-        x - CELL_CENTER_LEPTONS,
-        y - CELL_CENTER_LEPTONS,
-    ]) < 60
-    {
-        return 0;
-    }
-    let bits = u8::from(x > CELL_CENTER_LEPTONS) | (u8::from(y > CELL_CENTER_LEPTONS) << 1);
-    if bits == 0 { 0 } else { bits + 1 }
-}
+
 
 /// `PlaceInfantryInCell` @ `0x00481180` rejects vehicle occupation on either list and normal
 /// object occupation unless the caller proves the normal-list building traversable.

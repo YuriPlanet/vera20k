@@ -18,11 +18,28 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::cheats::{
     CheatFlags, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction, trainer_superweapon_launchable,
 };
+use crate::sim::house_state::HouseDifficulty;
 use crate::sim::skirmish_cheats::MAX_SPAWN_COUNT;
 use crate::util::time::{Duration, Instant};
 
 pub const SPAWN_VISIBLE_ROWS: usize = 7;
 pub const SUPER_VISIBLE_ROWS: usize = 6;
+/// The panel's fixed logical height fits this many computer rows; the rest are not drawn and the list does not scroll.
+pub const AI_VISIBLE_ROWS: usize = 8;
+/// The three difficulty buttons left to right. Layout, hit testing and drawing all index this array, so they cannot disagree about which button is which.
+pub const AI_DIFFICULTY_ORDER: [HouseDifficulty; 3] = [
+    HouseDifficulty::Easy,
+    HouseDifficulty::Normal,
+    HouseDifficulty::Hard,
+];
+
+pub const fn ai_difficulty_label(difficulty: HouseDifficulty) -> &'static str {
+    match difficulty {
+        HouseDifficulty::Easy => "Easy",
+        HouseDifficulty::Normal => "Normal",
+        HouseDifficulty::Hard => "Hard",
+    }
+}
 
 const PANEL_LOGICAL_W: f32 = 444.0;
 const PANEL_LOGICAL_H: f32 = 426.0;
@@ -91,14 +108,16 @@ pub enum CheatTab {
     Combat,
     Superweapons,
     Spawn,
+    Ai,
 }
 
 impl CheatTab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
         Self::Combat,
         Self::Superweapons,
         Self::Spawn,
+        Self::Ai,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -107,6 +126,7 @@ impl CheatTab {
             Self::Combat => "Combat",
             Self::Superweapons => "Superweapons",
             Self::Spawn => "Unit Spawner",
+            Self::Ai => "AI",
         }
     }
 }
@@ -272,6 +292,7 @@ pub enum PanelButton {
     SpawnClickMap,
     SpawnAtBase,
     CancelSpawn,
+    AiDifficulty(usize, HouseDifficulty),
     ResetAll,
 }
 
@@ -305,6 +326,17 @@ pub struct SpawnHouseEntry {
     pub is_local: bool,
 }
 
+/// One computer house on the AI tab.
+///
+/// `house_key` is the canonical key the trainer resolves; `display_name` is for the panel only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiComputerEntry {
+    pub house_key: String,
+    pub display_name: String,
+    pub color_rgb: [u8; 3],
+    pub difficulty: HouseDifficulty,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuperweaponCatalogEntry {
     pub id: String,
@@ -331,6 +363,8 @@ pub struct CheatPanelSnapshot {
     pub active_spawn_prompt: Option<String>,
     pub houses: Vec<SpawnHouseEntry>,
     pub superweapons: Vec<SuperweaponStatusEntry>,
+    /// Living, non-observer computer houses the AI tab can retune.
+    pub ai_computers: Vec<AiComputerEntry>,
     /// Tactical battlefield area in window pixels (used to anchor the collapsed
     /// `[CHEATS]` chip next to the sidebar and default panel placement).
     pub viewport: PanelRect,
@@ -353,6 +387,7 @@ impl Default for CheatPanelSnapshot {
             active_spawn_prompt: None,
             houses: Vec::new(),
             superweapons: Vec::new(),
+            ai_computers: Vec::new(),
             viewport: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             frame_bounds: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             window_size: [800.0, 600.0],
@@ -396,6 +431,10 @@ pub enum CheatPanelAction {
         target_label: Option<String>,
     },
     CancelMapSpawn,
+    SetAiDifficulty {
+        house_key: String,
+        difficulty: HouseDifficulty,
+    },
     ResetAll,
 }
 
@@ -410,7 +449,7 @@ pub struct PanelLayout {
     pub title_bar: PanelRect,
     pub credits_meter: PanelRect,
     pub close_btn: PanelRect,
-    pub tabs: [(CheatTab, PanelRect); 4],
+    pub tabs: [(CheatTab, PanelRect); 5],
     // General tab
     pub money_group: PanelRect,
     pub money_group_header: PanelRect,
@@ -474,6 +513,13 @@ pub struct PanelLayout {
     pub spawn_count_presets: [(u16, PanelRect); 6],
     pub spawn_click_map_btn: PanelRect,
     pub spawn_at_base_btn: PanelRect,
+    // AI tab
+    pub ai_group: PanelRect,
+    pub ai_group_header: PanelRect,
+    /// Name bar of each visible computer row, top to bottom.
+    pub ai_rows: [PanelRect; AI_VISIBLE_ROWS],
+    /// Difficulty buttons: `[row][index into AI_DIFFICULTY_ORDER]`.
+    pub ai_difficulty_btns: [[PanelRect; 3]; AI_VISIBLE_ROWS],
     // Shared overlays/footer
     pub spawn_banner: PanelRect,
     pub cancel_spawn_btn: PanelRect,
@@ -1012,6 +1058,8 @@ impl CheatPanelData {
             + usize::from(f.tech_boost)
             + usize::from(f.build_anywhere)
             + usize::from(f.instant_superweapons)
+            + usize::from(f.infinite_ore)
+            + usize::from(f.ai_income_pct.is_some())
     }
 
     pub(super) fn active_spawn_owner(&self) -> Option<&SpawnHouseEntry> {
@@ -1403,7 +1451,7 @@ impl CheatPanelData {
         let tabs_y = title_bar.bottom() + 4.0 * s;
         let tab_h = 26.0 * s;
         let tab_gap = 5.0 * s;
-        let tab_w = (inner_w - 3.0 * tab_gap) / 4.0;
+        let tab_w = (inner_w - 4.0 * tab_gap) / 5.0;
         let tabs = std::array::from_fn(|i| {
             (
                 CheatTab::ALL[i],
@@ -1685,6 +1733,46 @@ impl CheatPanelData {
         let spawn_at_base_btn =
             PanelRect::new(spawn_click_map_btn.right() + 8.0 * s, spawn_btn_y, at_base_w, spawn_btn_h);
 
+        // AI tab: one row per computer, a name bar on the left and the three
+        // difficulty buttons on the right. The pitch and button height follow
+        // the Combat tab's action grid so both read as the same controls. Eight
+        // rows plus the group header still clear the spawn banner when it opens.
+        let ai_row_pitch = 26.0 * s;
+        let ai_row_h = 24.0 * s;
+        let ai_btn_w = 52.0 * s;
+        let ai_btn_gap = 4.0 * s;
+        let ai_btn_h = 22.0 * s;
+        let ai_row_y = body_y + 27.0 * s;
+        let ai_buttons_w = 3.0 * ai_btn_w + 2.0 * ai_btn_gap;
+        let ai_name_w = (g_inner_w - ai_buttons_w - ai_btn_gap).max(80.0 * s);
+        let ai_group = PanelRect::new(
+            inner_x,
+            body_y,
+            inner_w,
+            27.0 * s + ai_row_pitch * (AI_VISIBLE_ROWS - 1) as f32 + ai_row_h + 5.0 * s,
+        );
+        let ai_group_header = PanelRect::new(g_inner_x, ai_group.y + 5.0 * s, g_inner_w, 16.0 * s);
+        let ai_rows: [PanelRect; AI_VISIBLE_ROWS] = std::array::from_fn(|i| {
+            PanelRect::new(
+                g_inner_x,
+                ai_row_y + i as f32 * ai_row_pitch,
+                ai_name_w,
+                ai_row_h,
+            )
+        });
+        let ai_difficulty_btns: [[PanelRect; 3]; AI_VISIBLE_ROWS] = std::array::from_fn(|i| {
+            let row_y = ai_row_y + i as f32 * ai_row_pitch;
+            let btn_y = row_y + (ai_row_h - ai_btn_h) * 0.5;
+            std::array::from_fn(|d| {
+                PanelRect::new(
+                    g_inner_x + ai_name_w + ai_btn_gap + d as f32 * (ai_btn_w + ai_btn_gap),
+                    btn_y,
+                    ai_btn_w,
+                    ai_btn_h,
+                )
+            })
+        });
+
         PanelLayout {
             scale: s,
             collapsed_chip,
@@ -1753,6 +1841,10 @@ impl CheatPanelData {
             spawn_count_presets,
             spawn_click_map_btn,
             spawn_at_base_btn,
+            ai_group,
+            ai_group_header,
+            ai_rows,
+            ai_difficulty_btns,
             spawn_banner,
             cancel_spawn_btn,
             footer,
@@ -1997,6 +2089,22 @@ impl CheatPanelData {
                 }
                 if layout.spawn_at_base_btn.contains(px, py) {
                     return Some(HitTarget::Button(PanelButton::SpawnAtBase));
+                }
+            }
+            CheatTab::Ai => {
+                for (slot, buttons) in layout.ai_difficulty_btns.iter().enumerate() {
+                    // A row past the filled list cannot be clicked; an empty row falls through as panel drag background.
+                    if slot >= self.snapshot.ai_computers.len() {
+                        break;
+                    }
+                    for (index, &rect) in buttons.iter().enumerate() {
+                        if rect.contains(px, py) {
+                            return Some(HitTarget::Button(PanelButton::AiDifficulty(
+                                slot,
+                                AI_DIFFICULTY_ORDER[index],
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -2607,6 +2715,13 @@ impl CheatPanelData {
                     })
                 }
                 PanelButton::CancelSpawn => Some(CheatPanelAction::CancelMapSpawn),
+                PanelButton::AiDifficulty(slot, difficulty) => {
+                    let entry = self.snapshot.ai_computers.get(slot)?;
+                    Some(CheatPanelAction::SetAiDifficulty {
+                        house_key: entry.house_key.clone(),
+                        difficulty,
+                    })
+                }
                 PanelButton::ResetAll => {
                     self.damage_input = "1".to_owned();
                     Some(CheatPanelAction::ResetAll)
@@ -2625,6 +2740,8 @@ fn next_field(tab: CheatTab, current: TextFieldId) -> TextFieldId {
             TextFieldId::SpawnSearch => TextFieldId::SpawnCount,
             _ => TextFieldId::SpawnSearch,
         },
+        // The AI tab has no text field, so Tab keeps the current focus.
+        CheatTab::Ai => current,
     }
 }
 
@@ -3046,6 +3163,56 @@ RechargeTime=1
     }
 
     #[test]
+    fn ai_tab_click_emits_set_ai_difficulty_for_the_row_house() {
+        let mut state = open_state();
+        let mut snap = state.snapshot().clone();
+        snap.ai_computers = vec![
+            AiComputerEntry {
+                house_key: "Soviet".to_owned(),
+                display_name: "AI #1 (Russia)".to_owned(),
+                color_rgb: [232, 48, 48],
+                difficulty: HouseDifficulty::Normal,
+            },
+            AiComputerEntry {
+                house_key: "Yuri".to_owned(),
+                display_name: "AI #2 (Yuri)".to_owned(),
+                color_rgb: [160, 32, 160],
+                difficulty: HouseDifficulty::Easy,
+            },
+        ];
+        state.sync_snapshot(snap);
+
+        // The AI tab is the last tab, index 4.
+        let ai_tab = state.layout().tabs[4].1;
+        state.pointer_button(ai_tab.x + 4.0, ai_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(ai_tab.x + 4.0, ai_tab.y + 4.0, MouseButton::Left, false);
+        assert_eq!(state.active_tab(), CheatTab::Ai);
+
+        // Row 1 is Yuri; index 2 of AI_DIFFICULTY_ORDER is Hard.
+        let hard = state.layout().ai_difficulty_btns[1][2];
+        state.pointer_button(hard.x + 4.0, hard.y + 4.0, MouseButton::Left, true);
+        let (consumed, action) =
+            state.pointer_button(hard.x + 4.0, hard.y + 4.0, MouseButton::Left, false);
+        assert!(consumed);
+        assert_eq!(
+            action,
+            Some(CheatPanelAction::SetAiDifficulty {
+                house_key: "Yuri".to_owned(),
+                difficulty: HouseDifficulty::Hard,
+            })
+        );
+
+        // Render the AI tab once to cover the drawing branch.
+        let font = crate::render::bit_font::tests::make_vector_test_font();
+        assert!(view::rebuild_for_test(&mut state, &font));
+
+        // A row without a computer must not hit a button; that would emit an
+        // action for a row that does not exist.
+        let empty = state.layout().ai_difficulty_btns[2][0];
+        assert!(state.data.hit_test(empty.x + 4.0, empty.y + 4.0).is_none());
+    }
+
+    #[test]
     fn escape_unfocuses_text_field_before_closing_panel() {
         let mut state = open_state();
         state.data.focused_field = Some(TextFieldId::MoneyAmount);
@@ -3188,7 +3355,7 @@ RechargeTime=1
                     );
                     assert!(l.super_clear_btn.right() <= l.super_controls_group.right() + 0.01);
                     assert!(l.super_revoke_btn.right() <= l.panel.right() + 0.01);
-                    assert!(l.tabs[3].1.right() <= l.panel.right() + 0.01);
+                    assert!(l.tabs[4].1.right() <= l.panel.right() + 0.01);
                     assert!(
                         l.spawn_click_map_btn.bottom() <= bottom_limit + 0.01,
                         "spawn buttons {:?} overlap bottom limit {}",
@@ -3200,6 +3367,20 @@ RechargeTime=1
                     assert!(l.spawn_owner_me_btn.right() <= l.panel.right() + 0.01);
                     assert!(l.spawn_count_presets[5].1.right() <= l.panel.right() + 0.01);
                     assert!(l.spawn_at_base_btn.right() <= l.panel.right() + 0.01);
+                    assert!(
+                        l.ai_group.bottom() <= bottom_limit + 0.01,
+                        "AI group {:?} overlaps bottom limit {}",
+                        l.ai_group,
+                        bottom_limit
+                    );
+                    assert!(
+                        l.ai_rows[AI_VISIBLE_ROWS - 1].bottom() <= l.ai_group.bottom() + 0.01,
+                        "AI rows overflow group"
+                    );
+                    assert!(
+                        l.ai_difficulty_btns[AI_VISIBLE_ROWS - 1][2].right()
+                            <= l.panel.right() + 0.01
+                    );
                 }
             }
         }

@@ -159,17 +159,23 @@ class ExportRetirementTests(unittest.TestCase):
         self.assertEqual(self.run_plan()['state'], 'blocked')
 
     def test_engine_crate_replacement_is_a_libtest_build(self):
-        self.manifest.write_text(self.manifest.read_text().replace('"vera20k"', '"vera20k-sim"'))
-        self.plan['files'][0]['replacement']['manifest_sha256'] = self.sha(self.manifest)
-        self.assertEqual(self.run_plan(True)['state'], 'planned')
-        # A crate split from the client records library tests too.
-        self.manifest.write_text(self.manifest.read_text().replace('"vera20k-sim"', '"vera20k-ui"'))
-        self.plan['files'][0]['replacement']['manifest_sha256'] = self.sha(self.manifest)
-        self.assertEqual(self.run_plan(True)['state'], 'planned')
-        # A workspace crate without test groups is no engine library test build.
-        self.manifest.write_text(self.manifest.read_text().replace('"vera20k-ui"', '"vera20k-gui"'))
-        self.plan['files'][0]['replacement']['manifest_sha256'] = self.sha(self.manifest)
-        self.assertEqual(self.run_plan(True)['state'], 'blocked')
+        manifest = json.loads(self.manifest.read_text())
+        command = manifest['command']
+        # The client-facing simulation crate forwards the API. Its runtime
+        # and snapshot crates own the library tests.
+        cases = (
+            ('vera20k-sim-runtime', 'planned'),
+            ('vera20k-sim-snapshot', 'planned'),
+            ('vera20k-ui', 'planned'),
+            ('vera20k-sim', 'blocked'),
+            ('vera20k-gui', 'blocked'),
+        )
+        for package, state in cases:
+            with self.subTest(package=package):
+                command[command.index('-p') + 1] = package
+                self.manifest.write_text(json.dumps(manifest))
+                self.plan['files'][0]['replacement']['manifest_sha256'] = self.sha(self.manifest)
+                self.assertEqual(self.run_plan(True)['state'], state)
 
     def test_busy_files_block_all_selected(self):
         self._idle.side_effect = ValueError('open consumer')

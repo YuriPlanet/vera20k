@@ -40,7 +40,6 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::has_world_follow_ups;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::initialize_scenario_sight;
-use crate::sim::world::install_bridge_runtime;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::opening_view_on_player_technos;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -677,38 +676,7 @@ fn ally_special_house_with_every_house(
     object_placement_scope.close(bracket);
 }
 
-/// Rebuild the derived bridge record vector after a crate `OverlayClass::Mark`
-/// batch. Native Mark mutates live CellClass state synchronously; Rust builds
-/// `BridgeRuntimeState` earlier in the load funnel, so both the startup batch
-/// and the per-tick regeneration rung refresh it from the now-final CellClass
-/// state.
-pub(crate) fn refresh_bridge_runtime_after_crate_mark(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    bridge_state_slot: &mut Option<crate::sim::bridge_state::BridgeRuntimeState>,
-) -> bool {
-    let Some((destroyable, bridge_strength)) = bridge_state_slot
-        .as_ref()
-        .map(|state| (state.is_destroyable(), state.bridge_strength()))
-    else {
-        return false;
-    };
-    let Some(terrain) = resolved_terrain else {
-        return false;
-    };
-    let (Some(bounds), Some(size_height)) = (playfield_bounds, playfield_size_height) else {
-        return false;
-    };
-    let bridges = crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
-        terrain,
-        destroyable,
-        bridge_strength,
-        (bounds.base, size_height),
-    );
-    install_bridge_runtime(bridge_state_slot, bridges);
-    true
-}
+pub use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {

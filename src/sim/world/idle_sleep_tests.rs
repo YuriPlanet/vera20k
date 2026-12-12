@@ -290,6 +290,7 @@ fn radiation_in_a_sleeping_gis_cell_wakes_it() {
             assert!(wake_at > pulse, "the GI wakes at {wake_at}, before {pulse}");
         }
         let theater = sim.session.theater();
+        let mut light_deltas = Vec::new();
         sim.radiation.apply_detonation(
             crate::sim::radiation::RadDetonation {
                 rx: 16,
@@ -304,7 +305,8 @@ fn radiation_in_a_sleeping_gis_cell_wakes_it() {
             &theater,
             rules,
             sim.map.resolved_terrain.as_ref(),
-            &mut sim.lighting_sources,
+            &mut light_deltas,
         );
+        sim.lighting_sources.apply_radiation_deltas(light_deltas);
     });
 }

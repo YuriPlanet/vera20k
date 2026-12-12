@@ -15,7 +15,6 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
-use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
 impl super::SuperWeaponInstance {
@@ -28,12 +27,7 @@ impl super::SuperWeaponInstance {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct PaidSuperWeaponSelection {
-    pub source: InternedId,
-    pub destination: InternedId,
-    pub sequence: u64,
-}
+pub use vera20k_sim_world::sim::superweapon::PaidSuperWeaponSelection;
 
 pub(super) fn destination_for_source(
     interner: &StringInterner,

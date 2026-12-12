@@ -445,7 +445,7 @@ mod tests {
         let mut sim = natural_terminal_sim(0x51C0_9ABC);
         // At normal play's cadence the ending frame hashes off the interval.
         // It does not commit, so its tick stays the last committed one.
-        sim.hash_state_every(crate::sim::replay::PLAY_HASH_INTERVAL);
+        sim.hash_state_every(vera20k_sim_world::sim::replay::PLAY_HASH_INTERVAL);
         sim.session.set_tick_for_test(7);
 
         let first = sim.advance_tick(&[], None, None, None, 67);

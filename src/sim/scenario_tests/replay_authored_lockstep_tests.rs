@@ -192,7 +192,7 @@ AllowsManualAlliances=Yes
         let economy = previous
             .runtime
             .simulation
-            .houses
+            .test_parts_mut().houses
             .get_mut(&id)
             .unwrap()
             .economy_mut();
@@ -236,19 +236,19 @@ AllowsManualAlliances=Yes
         [(0, primary), (1, primary)]
     );
     assert_eq!(
-        control_scope_for_source(&sim.session, &sim.houses, 0, soviet),
+        control_scope_for_source(&sim.test_parts().session, &sim.test_parts().houses, 0, soviet),
         ControlScope::FullControl
     );
     assert_eq!(
-        control_scope_for_source(&sim.session, &sim.houses, 1, soviet),
+        control_scope_for_source(&sim.test_parts().session, &sim.test_parts().houses, 1, soviet),
         ControlScope::UnitsOnly
     );
     assert_eq!(
-        control_scope_for_source(&sim.session, &sim.houses, 0, yuri),
+        control_scope_for_source(&sim.test_parts().session, &sim.test_parts().houses, 0, yuri),
         ControlScope::UnitsOnly
     );
     assert_eq!(
-        control_scope_for_source(&sim.session, &sim.houses, 1, yuri),
+        control_scope_for_source(&sim.test_parts().session, &sim.test_parts().houses, 1, yuri),
         ControlScope::None
     );
     for (id, credits) in balances {
@@ -364,21 +364,21 @@ impl AuthoredReplay {
         mut options: ReplayStartOptions,
     ) -> Self {
         let sim = &mut scene.runtime.simulation;
-        batch_path_searches(&mut sim.path_batch);
-        batch_target_scans(&mut sim.scan_batch);
-        present_effect_anims(&mut sim.effect_anims);
+        batch_path_searches(&mut sim.test_parts_mut().path_batch);
+        batch_target_scans(&mut sim.test_parts_mut().scan_batch);
+        present_effect_anims(&mut sim.test_parts_mut().effect_anims);
         sim.separate_turn_streams(true);
         sim.sleep_idle_objects_in_match();
         if let Some(record) = &options.campaign_carry_over {
-            restore_campaign_carry_over(
-                &sim.interner,
-                &mut sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.houses,
-                &mut sim.trigger_runtime,
+            { let __tp = sim.test_parts_mut(); restore_campaign_carry_over(
+                &*__tp.interner,
+                __tp.session,
+                __tp.scenario_rng,
+                __tp.houses,
+                __tp.trigger_runtime,
                 record,
                 &scene.runtime.resources.rules,
-            );
+            ) };
         }
         sim.hash_state_every(NonZeroU64::MIN);
         let lockstep = sim.session().execution_topology().is_lockstep();
@@ -391,7 +391,7 @@ impl AuthoredReplay {
                     sim.houses()[&owner].is_human().then_some(source)
                 })
                 .collect();
-            install_network_timing(&mut sim.session, 10);
+            install_network_timing(&mut sim.test_parts_mut().session, 10);
             sim.network_command_queues()
                 .install_timing(0, NonZeroU8::MIN, sources);
         }
@@ -685,14 +685,14 @@ fn authored_stock_cooperative_restores_stage_and_keeps_the_native_no_score_outco
         .unwrap()
         .with_quick_coop_starts();
     let mut previous = Simulation::new();
-    set_trigger_variable_for_test(
-        &previous.session,
-        &mut previous.scenario_rng,
-        &mut previous.trigger_runtime,
+    { let __tp = previous.test_parts_mut(); set_trigger_variable_for_test(
+        &*__tp.session,
+        __tp.scenario_rng,
+        __tp.trigger_runtime,
         true,
         3,
         true,
-    );
+    ) };
     let mut recording = AuthoredReplay::begin(
         &root,
         map_path,
@@ -701,15 +701,15 @@ fn authored_stock_cooperative_restores_stage_and_keeps_the_native_no_score_outco
         ReplayStartOptions {
             quick_coop_starts: true,
             campaign_carry_over: Some(save_campaign_carry_over(
-                &previous.session,
-                &previous.houses,
-                &previous.trigger_runtime,
+                &previous.test_parts().session,
+                &previous.test_parts().houses,
+                &previous.test_parts().trigger_runtime,
             )),
             ..Default::default()
         },
     );
     let sim = recording.scene.sim();
-    assert!(global_variables(&sim.trigger_runtime)[3]);
+    assert!(global_variables(&sim.test_parts().trigger_runtime)[3]);
     assert!(sim.session().has_stock_rule_policy());
     assert!(sim.session().rule_policy().skips_network_score_dialog());
     assert_eq!(

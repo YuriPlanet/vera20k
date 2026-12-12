@@ -64,17 +64,7 @@ use crate::sim::touch_log::{TouchLogs, Touched};
 /// The warhead ID the AI's impact compares against (`0x0081AF98`).
 const NUKE_WARHEAD: &str = "NUKE";
 
-/// Lepton-space position for an in-flight projectile.
-///
-/// Cells contain 256 leptons. Keeping the flight state in signed integer
-/// leptons avoids float math and makes the serialized state independent of
-/// render coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ProjectileCoord {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-}
+pub use vera20k_sim_world::sim::projectile::ProjectileCoord;
 
 /// Native Bullet +E8/+F0/+F8 binary64 velocity, in leptons per frame.
 ///
@@ -192,23 +182,6 @@ impl ProjectileVisualState {
         if self.runtime_frame > self.anim_high {
             self.runtime_frame = self.anim_low;
         }
-    }
-}
-
-impl ProjectileCoord {
-    pub const fn new(x: i32, y: i32, z: i32) -> Self {
-        Self { x, y, z }
-    }
-
-    /// YRpp's `CoordStruct::DistanceFromSquared`, the distance Phobos
-    /// compares: each component's int difference as a double, then the sum of
-    /// their squares. Phobos is built for SSE2, so Rust's f64 gives the same
-    /// result on every platform.
-    pub(crate) fn distance_from_squared(self, other: Self) -> f64 {
-        let dx = f64::from(self.x.wrapping_sub(other.x));
-        let dy = f64::from(self.y.wrapping_sub(other.y));
-        let dz = f64::from(self.z.wrapping_sub(other.z));
-        dx * dx + dy * dy + dz * dz
     }
 }
 
@@ -3104,17 +3077,19 @@ pub(crate) fn projectile_final_snap_admitted(
 }
 
 /// Live Rules +16B8 or the Phobos `[Projectile] Gravity=` bits, with the Type
-/// +295 Floater override (4671B9/48ACF0). A non-finite authored value falls
-/// back to Rules gravity: Phobos accepts the binary32-cast infinity, while
-/// VERA's x87 subset has no infinities.
+/// +295 Floater override (4671B9/48ACF0). A non-finite authored value is
+/// clamped to [`crate::rules::projectile_type::PHOBOS_GRAVITY_CLAMP`], the
+/// finite stand-in for the infinity Phobos accepts but VERA's x87 subset
+/// cannot carry.
 pub fn projectile_gravity(
     rules_gravity: i32,
     type_gravity: Option<crate::util::native_x87::NativeF64Bits>,
     floater: bool,
 ) -> crate::util::native_x87::NativeF64Bits {
     use crate::util::native_x87::{NativeF64Bits, X87Chop53};
-    let gravity = match type_gravity.filter(|bits| bits.is_finite()) {
-        Some(bits) => X87Chop53::load_f64(bits).expect("a filtered finite Phobos Gravity= loads"),
+    let gravity = match type_gravity {
+        Some(bits) => X87Chop53::load_f64(crate::rules::projectile_type::runtime_gravity(bits))
+            .expect("the runtime Gravity= value is finite"),
         None => X87Chop53::load_i32(rules_gravity),
     };
     let gravity = if floater {
@@ -3159,6 +3134,7 @@ fn ordinary_motion_candidate(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(tests_sim_p_s)]
 #[test]
 fn original_ordinary_repeated_live_gravity_preserves_both_coordinate_versions() {
     use crate::util::native_x87::NativeF64Bits;
@@ -3260,6 +3236,7 @@ fn vertical_velocity_ramp(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(tests_sim_p_s)]
 #[test]
 fn original_vertical_repeated_motion_preserves_binary64_and_integer_add_order() {
     use crate::util::native_x87::NativeF64Bits;
@@ -3528,21 +3505,21 @@ mod tests {
         assert_eq!(fall(true), -3.0);
     }
 
-    /// A `Gravity=` the binary32 reader casts to infinity has no finite x87
-    /// representation in VERA, so every consumer keeps `[AudioVisual] Gravity=`
-    /// (and still halves it for a Floater), as `weapon_speed_tests` does for
-    /// the rules-time speed.
+    /// A `Gravity=` the binary32 reader casts to infinity is clamped to the
+    /// finite runtime stand-in, and still halves it for a Floater.
     #[test]
-    fn non_finite_type_gravity_keeps_the_rules_value() {
+    fn non_finite_type_gravity_clamps_to_the_runtime_value() {
+        use crate::rules::projectile_type::PHOBOS_GRAVITY_CLAMP;
         use crate::util::native_x87::NativeF64Bits;
         let infinity = Some(NativeF64Bits::from_bits(f64::INFINITY.to_bits()));
+        let clamp = f64::from_bits(PHOBOS_GRAVITY_CLAMP.bits());
         assert_eq!(
             f64::from_bits(projectile_gravity(6, infinity, false).bits()),
-            6.0
+            clamp
         );
         assert_eq!(
             f64::from_bits(projectile_gravity(6, infinity, true).bits()),
-            3.0
+            clamp / 2.0
         );
     }
 

@@ -198,6 +198,26 @@ where
     }
     Some((|| {
         let (mod_switch, mut args) = crate::app::mods::take_switch(args)?;
+        // Older engines reject unknown probe switches without launching the GUI.
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if args.first().is_some_and(|flag| flag == "--options") {
+            args.remove(0);
+            let stdin = args.first().is_some_and(|flag| flag == "--stdin");
+            if stdin {
+                args.remove(0);
+            }
+            let options = parse_probe_args(args.into_iter())?;
+            ensure!(
+                options.room.is_none() && options.map.is_none(),
+                "options cannot target a room or map"
+            );
+            return super::desktop_options::run(
+                options.ra2_dir.as_deref(),
+                mod_switch.as_ref(),
+                options.lang.as_deref(),
+                stdin,
+            );
+        }
         let ares = match args.iter().position(|arg| arg == OsStr::new("--ares")) {
             Some(at) => {
                 let setting = args
@@ -543,7 +563,7 @@ where
             ShellAppLaunchMode::Interactive => {
                 Ok(AppLaunchMode::Interactive(RetailStartupOptions::default()))
             }
-            ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(request)),
+            ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(*request)),
         };
     }
     // This is the only process-argument owner for retail startup decisions.
@@ -567,7 +587,7 @@ where
     }
     match shell_capture::parse_launch_args(args)? {
         ShellAppLaunchMode::Interactive => Ok(AppLaunchMode::Interactive(retail_options)),
-        ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(request)),
+        ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(*request)),
     }
 }
 

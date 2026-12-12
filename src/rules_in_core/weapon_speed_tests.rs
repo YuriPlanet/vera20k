@@ -195,16 +195,16 @@ fn per_projectile_gravity_drives_weapon_speed_only_while_phobos_plays() {
         off.weapon("GUN").unwrap().speed
     );
 
-    // Phobos' binary32 cast makes 1e39 infinite; the finite speed pass refuses
-    // it and keeps `[AudioVisual] Gravity=`. The projectile reader keeps the
-    // authored bits for configuration identity (its own unit test asserts
-    // that).
+    // Phobos' binary32 cast makes 1e39 infinite; the finite speed pass clamps
+    // it to the runtime stand-in instead of falling back to
+    // `[AudioVisual] Gravity=`. The projectile reader keeps the authored
+    // infinity for configuration identity (its own unit test asserts that).
     let infinite = rules("yes", "1e39");
     assert_eq!(
         infinite.weapon("GUN").unwrap().speed,
         ballistic_launch_speed(
             infinite.weapon("GUN").unwrap().range_leptons,
-            BallisticGravity::Rules(3),
+            BallisticGravity::Value(crate::rules::projectile_type::PHOBOS_GRAVITY_CLAMP),
             false
         )
     );

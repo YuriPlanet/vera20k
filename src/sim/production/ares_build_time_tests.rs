@@ -3,6 +3,7 @@
 //! kernels and Cost_Of.
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::object_type::ObjectType;
 
 fn rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(

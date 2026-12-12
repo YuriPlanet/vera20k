@@ -2617,7 +2617,7 @@ impl App {
             || shell_transition::current_shell_slide_target(
                 shell_art,
                 &frontend.slide_context(),
-                movie_player,
+                movie_player.is_playing(),
                 movies,
                 shell_layout,
                 &match_state.session,
@@ -2846,7 +2846,7 @@ impl App {
             0 => match shell_transition::current_shell_slide_target(
                 &state.shell_art,
                 &state.frontend.slide_context(),
-                &state.movie_player,
+                state.movie_player.is_playing(),
                 &state.movies,
                 &state.shell_layout,
                 &state.match_state.session,

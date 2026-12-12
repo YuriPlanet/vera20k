@@ -92,6 +92,14 @@ impl AresWarheadRules {
     pub(crate) fn combat_mut(&mut self) -> &mut WarheadCombatRules {
         &mut self.combat
     }
+    /// Phobos `[CombatDamage] Warhead.PreventScatter=` is the global default
+    /// behind the nullable per-type key: the constructor seed, then the
+    /// warhead's own Ares read (`AresPreventScatter_Override`,
+    /// `src/Misc/Hooks.Ares.cpp:417`). The Ares reader keeps the seed when the
+    /// section is absent, blank or unreadable.
+    pub(crate) fn seed_prevent_scatter(&mut self, section: &IniSection, global: bool) {
+        self.combat.prevent_scatter = section.read_ares_bool("PreventScatter", global);
+    }
     pub fn read_pass(
         &mut self,
         section: &IniSection,

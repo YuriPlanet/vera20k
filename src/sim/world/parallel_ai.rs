@@ -222,9 +222,9 @@ pub(super) fn compute_pre_move_batch_with_slots(
     let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
     let target_check = super::steady_ai::planned_target_check();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let observe_fire_visit = crate::sim::combat::receiver_fixture::is_observing_fire_visit();
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let observe_fire_visit = false;
     #[cfg(test)]
     let approach_oracle_active = crate::sim::movement::approach_oracle_seam::has_approach_returns();
@@ -1515,24 +1515,28 @@ mod tests {
             ry: 12,
             ..det1.clone()
         };
+        let mut light_deltas = Vec::new();
         sim.radiation.apply_detonation(
             det1,
             sim.session.binary_frame(),
             "TEMPERATE",
             &rules,
             sim.map.resolved_terrain.as_ref(),
-            &mut sim.lighting_sources,
+            &mut light_deltas,
         );
+        sim.lighting_sources.apply_radiation_deltas(light_deltas);
         let gen_after_first = sim.radiation.generation();
         assert!(!sim.radiation.is_empty());
+        let mut light_deltas = Vec::new();
         sim.radiation.apply_detonation(
             det2,
             sim.session.binary_frame(),
             "TEMPERATE",
             &rules,
             sim.map.resolved_terrain.as_ref(),
-            &mut sim.lighting_sources,
+            &mut light_deltas,
         );
+        sim.lighting_sources.apply_radiation_deltas(light_deltas);
         assert_ne!(
             sim.radiation.generation(),
             gen_after_first,
