@@ -192,6 +192,18 @@ pub fn publish_profile(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl PathsConfig {
+    /// Bytes an options editor will see after a pending upgrade, without
+    /// writing the profile during inspection or an abandoned edit.
+    pub fn preview_migration(&self, previous: Option<Vec<u8>>) -> std::io::Result<Option<Vec<u8>>> {
+        match &self.migration {
+            Some(migration) => migration
+                .merge(previous)
+                .map(Some)
+                .map_err(std::io::Error::other),
+            None => Ok(previous),
+        }
+    }
+
     /// Probes and asset readers see migrated values without changing any files.
     /// Only a writable game launch or an explicit installation commits them.
     pub fn commit_migration(&self) -> std::io::Result<()> {

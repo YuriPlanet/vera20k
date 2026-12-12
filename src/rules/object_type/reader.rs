@@ -443,9 +443,8 @@ impl ObjectType {
             is_dropship: section.read_bool("IsDropship", false),
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
-            #[cfg(feature = "phobos")]
             prone_speed: if category == ObjectCategory::Infantry {
-                section.read_phobos_nullable_double("ProneSpeed", None)
+                phobos_read(|| section.read_phobos_nullable_double("ProneSpeed", None))
             } else {
                 None
             },
@@ -984,6 +983,7 @@ impl ObjectType {
             // (`0x00523788`); the per-pass ART read projects over it
             // ([`InfantryArt`]). Other types have no such field.
             crawls: category == ObjectCategory::Infantry,
+            secondary_fire_sequence_land_only: None,
             fire_up_frame: 0,
             fire_prone_frame: 0,
             secondary_fire_frame: 0,

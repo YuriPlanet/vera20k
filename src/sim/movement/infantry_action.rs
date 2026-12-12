@@ -87,6 +87,14 @@ pub const DO_IDLE1: i32 = 9;
 pub const DO_IDLE2: i32 = 0x0A;
 pub(crate) const DO_TREAD: i32 = 0x10;
 pub(crate) const DO_SWIM: i32 = 0x11;
+/// `WetAttack`, action id 22: the sequence a swimming infantryman plays when
+/// he fires.
+pub(crate) const DO_WET_ATTACK: i32 = 0x16;
+/// YR's secondary weapon sequences, action ids 40 and 41. They are land
+/// sequences; a swimmer plays them only while
+/// `SecondaryFireSequenceLandOnly` resolves false.
+pub const DO_SECONDARY_FIRE: i32 = 0x28;
+pub const DO_SECONDARY_PRONE: i32 = 0x29;
 /// `InfantryClass::Do_Action @ 0x0051D6F0`: `DO_WALK` remaps to `DO_PANIC`
 /// once fear reaches this threshold.
 pub(crate) const PANIC_FEAR_THRESHOLD: u16 = 200;
@@ -106,6 +114,40 @@ pub(crate) const DO_PANIC: i32 = 0x25;
 pub(crate) const DO_CARRY: i32 = 0x27;
 /// Firestorm 2.0's Struggle (its DoType 20), VERA's action record 42.
 pub(crate) const DO_STRUGGLE: i32 = crate::rules::infantry_sequence::DO_STRUGGLE;
+
+/// `InfantryClass::Do_Action`'s water remap (`0x0051D7DE..0x0051D83D`), the
+/// block Phobos hooks at `0x51D7E0`: only the records listed here change, and
+/// native does not recheck the mapped record's count before admission.
+///
+/// Phobos' `InfantryClass_DoAction_Water` adds `SecondaryFire` /
+/// `SecondaryProne` to the `WetAttack` target while
+/// `SecondaryFireSequenceLandOnly` resolves true (its default), so a swimming
+/// man fires his secondary weapon with the water sequence; `false` keeps
+/// Yuri's Revenge's own behaviour of playing the land sequence above water.
+/// The same hook's `OnlyUseLandSequences` early-out is a separate residual.
+pub(crate) fn remap_water_action(
+    requested: i32,
+    npatch_fixes: bool,
+    secondary_fire_sequence_land_only: bool,
+) -> i32 {
+    match requested {
+        0 | 2 => DO_TREAD,
+        // NPatch (NPExt item 69, #2983): the native table leaves Down out of
+        // the water remap, so a hero on water lies down. NPatch remaps it to
+        // Tread like Walk/Stop.
+        DO_DOWN if npatch_fixes => DO_TREAD,
+        3 | 6 => DO_SWIM,
+        9 => 18,
+        10 => 19,
+        11 => 20,
+        12 => 21,
+        4 | 8 => DO_WET_ATTACK,
+        DO_SECONDARY_FIRE | DO_SECONDARY_PRONE if secondary_fire_sequence_land_only => {
+            DO_WET_ATTACK
+        }
+        other => other,
+    }
+}
 
 /// `InfantryClass::IsInDeathSequence @ 0x00522CB0`: Die1..5, WetDie1/2 and the
 /// three AirDeath actions. Assign_Target refuses such an infantryman as a
@@ -842,22 +884,9 @@ pub(super) fn apply_infantry_do_action(
         };
         let on_land = !matches!(land, 2 | 6) || on_bridge;
         if !on_land {
-            //51D7DE..51D83D: only these requested records remap. Native
-            // does not recheck the mapped record's count before admission.
-            requested = match requested {
-                0 | 2 => DO_TREAD,
-                // NPatch (NPExt item 69, #2983): the native table leaves
-                // Down out of the water remap, so a hero on water lies
-                // down. NPatch remaps it to Tread like Walk/Stop.
-                5 if rules.npatch_fixes() => DO_TREAD,
-                3 | 6 => DO_SWIM,
-                9 => 18,
-                10 => 19,
-                11 => 20,
-                12 => 21,
-                4 | 8 => 22,
-                other => other,
-            };
+            let land_only =
+                rules.secondary_fire_sequence_land_only_for(rules.object_by_handle(facts.handle));
+            requested = remap_water_action(requested, rules.npatch_fixes(), land_only);
         }
         let old_water_state = actor.mission_leaf.as_infantry().unwrap().water_state();
         let object = rules.object_by_handle(facts.handle);

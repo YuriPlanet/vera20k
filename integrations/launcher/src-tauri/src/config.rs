@@ -704,10 +704,23 @@ fn installation(directory: &Path) -> (PathBuf, Option<PathBuf>) {
     }
 }
 
+/// Keep portable profiles beside the executable, except in an app bundle.
+pub fn vera_config_root(vera_bin: Option<&str>) -> PathBuf {
+    if let Some(exe) = vera_bin.map(Path::new).filter(|p| p.is_absolute() && !is_macos_app_bundle_exe(p)) {
+        if let Some(bin) = exe.parent() {
+            if ["VERA.INI", "vera.ini", "config.toml", "config.toml.launcher-bak"]
+                .iter().any(|name| bin.join(name).is_file()) {
+                return bin.to_path_buf();
+            }
+        }
+    }
+    vera_data_dir(vera_bin)
+}
+
 /// A custom profile moves Mods, Maps and previews. Staged launch files,
 /// logs and replays still belong to the normal working directory.
 pub fn vera_profile_dir(vera_bin: Option<&str>) -> PathBuf {
-    installation(&vera_data_dir(vera_bin)).0
+    installation(&vera_config_root(vera_bin)).0
 }
 
 fn find_in_path(exe_name: &str) -> Option<PathBuf> {
@@ -922,7 +935,7 @@ pub fn detect_install(
         let mut ra2_candidates: Vec<PathBuf> = Vec::new();
 
         // Check existing VERA20k VERA.INI first
-        if let Some(p) = installation(&data_dir).1 {
+        if let Some(p) = installation(&vera_config_root(vera_bin.as_deref())).1 {
             ra2_candidates.push(p);
         }
 

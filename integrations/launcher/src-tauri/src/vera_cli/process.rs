@@ -301,7 +301,7 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn new_headless_command(exe: &str) -> Command {
+pub(super) fn new_headless_command(exe: &str) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(exe);
     #[cfg(windows)]
@@ -412,9 +412,8 @@ fn run_probe_with_options(
 
     let clean_lang = validate_probe_lang(lang)?;
     let run_once = |with_lang: Option<&str>| -> Result<(bool, String, String), String> {
-        let mut cmd = new_headless_command(vera_bin);
+        let mut cmd = super::options::probe_command(vera_bin);
         cmd.arg("--probe");
-        cmd.env("VERA20K_SETTINGS_DIR", vera_data_dir(Some(vera_bin)));
         if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--ra2-dir", dir]);
         }

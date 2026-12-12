@@ -713,7 +713,7 @@ impl RetailOptionsLoad {
         Self::from_ini_snapshot(startup, Some(&ini))
     }
 
-    fn from_ini_snapshot(startup: &RetailStartupOptions, ini: Option<&IniFile>) -> Self {
+    pub fn from_ini_snapshot(startup: &RetailStartupOptions, ini: Option<&IniFile>) -> Self {
         let mut retained_profile = RetailOptionsProfile::from_startup(startup);
 
         // Retail provenance: WinMain's pre-window Video-only read and paired

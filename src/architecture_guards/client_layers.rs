@@ -150,6 +150,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/frontend/", Layer::Pages),
     ("app/frontend/cncnet_spawn.rs", Layer::Services),
     ("app/frontend/credits_roll.rs", Layer::Leaf),
+    ("app/frontend/desktop_options", Layer::Entry),
     ("app/frontend/fullscreen_movie.rs", Layer::Leaf),
     ("app/frontend/launch.rs", Layer::Entry),
     ("app/frontend/movies_page.rs", Layer::Leaf),

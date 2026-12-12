@@ -1,10 +1,10 @@
 //! Scope launcher choices to the child. The game owns VERA.INI, including
 //! edits made in Options while a match is running.
-use crate::config::{EngineSettings, clamp_input_delay_ticks, vera_data_dir};
+use crate::config::{EngineSettings, clamp_input_delay_ticks, vera_config_root};
 use std::process::Command;
 
 pub(crate) fn game_directory(cmd: &mut Command, exe: &str, game: &str) {
-    cmd.env("VERA20K_SETTINGS_DIR", vera_data_dir(Some(exe)));
+    cmd.env("VERA20K_SETTINGS_DIR", vera_config_root(Some(exe)));
     cmd.env("VERA20K_GAME_DIR", game);
 }
 

@@ -139,11 +139,9 @@ pub struct GeneralRules {
     /// Phobos `[General] ProneSpeed.Crawls=` (default 0.67): the multiplier
     /// `InfantryClass::GetMovementSpeed @ 0x00521D80` applies to a prone
     /// infantryman whose type has `Crawls=`.
-    #[cfg(feature = "phobos")]
     pub prone_speed_crawls: f64,
     /// Phobos `[General] ProneSpeed.NoCrawls=` (default 1.5): the same
     /// multiplier for a prone type with `Crawls=no`.
-    #[cfg(feature = "phobos")]
     pub prone_speed_no_crawls: f64,
     /// `[General] VeteranROF=` — `RulesClass+0x690`, read at `0x0066EF61`.
     /// `TechnoClass::GetROF @ 0x006FCFA0` multiplies the jittered reload by it
@@ -1955,6 +1953,11 @@ pub struct GeneralRules {
     /// default for the TechnoType key that re-enables the undeployed
     /// `Approach_Target` arm at `0x00522434`. Read through the Phobos switch.
     pub infantry_auto_deploy: bool,
+    /// Phobos `[General] SecondaryFireSequenceLandOnly` (`RulesExt`, default
+    /// true): the fallback for the ART key of the same name. While it resolves
+    /// true, an infantryman in water plays `WetAttack` for his secondary
+    /// weapon instead of the land `SecondaryFire`/`SecondaryProne` sequences.
+    pub secondary_fire_sequence_land_only: bool,
     /// Phobos `[General] AllowDamageOnSelf` (`RulesExt`, default false): the
     /// fallback for a warhead's `Nullable<bool>` when the warhead section
     /// leaves it unset. The key is read in every build through the Phobos
@@ -2730,9 +2733,7 @@ impl Default for GeneralRules {
             repair_percent: 0.25,
             fix_repair_step_cost: false,
             ready_to_next_mission_moving_check: false,
-            #[cfg(feature = "phobos")]
             prone_speed_crawls: 0.67,
-            #[cfg(feature = "phobos")]
             prone_speed_no_crawls: 1.5,
             // RulesClass constructor 0x0066738F.
             reload_rate: 0.05,
@@ -2749,6 +2750,7 @@ impl Default for GeneralRules {
             power_surplus_scale_to_drain_amount: 0,
             ai_auto_deploy_frame_delay: Vec::new(),
             infantry_auto_deploy: false,
+            secondary_fire_sequence_land_only: true,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
             building_start_facing: 0,
@@ -4166,12 +4168,12 @@ impl GeneralRules {
                     defaults.ready_to_next_mission_moving_check,
                 )
             }),
-            #[cfg(feature = "phobos")]
-            prone_speed_crawls: general
-                .read_phobos_double("ProneSpeed.Crawls", defaults.prone_speed_crawls),
-            #[cfg(feature = "phobos")]
-            prone_speed_no_crawls: general
-                .read_phobos_double("ProneSpeed.NoCrawls", defaults.prone_speed_no_crawls),
+            prone_speed_crawls: phobos_read(|| {
+                general.read_phobos_double("ProneSpeed.Crawls", defaults.prone_speed_crawls)
+            }),
+            prone_speed_no_crawls: phobos_read(|| {
+                general.read_phobos_double("ProneSpeed.NoCrawls", defaults.prone_speed_no_crawls)
+            }),
             repair_step: general.read_int("RepairStep", defaults.repair_step),
             unit_repair_rate: defaults.unit_repair_rate,
             charge_to_drain_ratio: defaults.charge_to_drain_ratio,
@@ -4204,6 +4206,9 @@ impl GeneralRules {
                 .read_int_list("AIAutoDeployFrameDelay")
                 .unwrap_or_default(),
             infantry_auto_deploy: phobos_read(|| general.read_bool("InfantryAutoDeploy", false)),
+            secondary_fire_sequence_land_only: phobos_read(|| {
+                general.read_bool("SecondaryFireSequenceLandOnly", true)
+            }),
             allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("AllowDamageOnSelf", false)
             }),

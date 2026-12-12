@@ -11,6 +11,7 @@ config.toml
 config.toml.launcher-bak
 /VERA.INI
 /Account.json
+/.game-options.lock
 /Maps/
 /Mods/
 /Bots/

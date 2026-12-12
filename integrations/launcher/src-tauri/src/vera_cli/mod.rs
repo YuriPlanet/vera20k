@@ -1,5 +1,6 @@
 mod settings;
 mod ipc_types;
+pub(crate) mod options;
 mod process;
 mod spawn_ini;
 #[cfg(test)]

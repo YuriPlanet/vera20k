@@ -349,6 +349,17 @@ const TIMER_BLINK_COLOR_FIELD: (&str, &[&str]) = (
 );
 /// The Phobos constructor value for `TimerBlinkColorScheme`: scheme 5.
 const TIMER_BLINK_COLOR_FIVE: &[u8] = &[5, 0, 0, 0];
+/// The prone-speed writer stores Phobos' `ProneSpeed.Crawls`/`NoCrawls`,
+/// `[InfantryType] ProneSpeed` and the ART image key
+/// `SecondaryFireSequenceLandOnly` in every build. The rules keys are read
+/// from the saved INI text, but earlier writers compiled the ART answer out,
+/// so their infantry convert with none and take `[General]`, as those matches
+/// played.
+const PHOBOS_PRONE_SPEED_AND_LAND_ONLY: u32 = 0xEF9A_0D92;
+const INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY: (&str, &[&str]) = (
+    "InfantryArt",
+    &["secondary_fire_sequence_land_only"],
+);
 const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
 const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
     "TerrainObjectStore",
@@ -369,7 +380,8 @@ macro_rules! with_projectile_and_missing_cameo {
     ($($field:expr),* $(,)?) => {
         &[$($field,)* PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER, MISSING_CAMEO_FIELD,
           TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
-          TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD]
+          TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD,
+          INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY]
     };
 }
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
@@ -437,7 +449,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_TIMER_BLINK_COLOR
+        && snapshot_layout() == PHOBOS_PRONE_SPEED_AND_LAND_ONLY
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2451,7 +2463,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_MISSING_CAMEO
         | PHOBOS_VEINHOLE_WEEDS
         | PHOBOS_TEAM_CONSIDERED_AS
-        | PHOBOS_TIMER_BLINK_COLOR => &[],
+        | PHOBOS_TIMER_BLINK_COLOR
+        | PHOBOS_PRONE_SPEED_AND_LAND_ONLY => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2461,7 +2474,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
     let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_TEAM_CONSIDERED_AS {
-        &[TIMER_BLINK_COLOR_FIELD]
+        &[
+            TIMER_BLINK_COLOR_FIELD,
+            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+        ]
     } else if source == PHOBOS_MISSING_CAMEO {
         &[
             TERRAIN_VEINHOLE,
@@ -2470,6 +2486,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TERRAIN_VEIN_ATTACHED,
             TEAM_CONSIDERED_AS,
             TIMER_BLINK_COLOR_FIELD,
+            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
         ]
     } else if source == PROJECTILE_PHOBOS_FIELDS {
         &[
@@ -2480,6 +2497,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TERRAIN_VEIN_ATTACHED,
             TEAM_CONSIDERED_AS,
             TIMER_BLINK_COLOR_FIELD,
+            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
         ]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
         with_projectile_and_missing_cameo![]
@@ -2546,7 +2564,13 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             CRATE_RULES_FIELDS
         ]
     } else if source == PHOBOS_VEINHOLE_WEEDS {
-        &[TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD]
+        &[
+            TEAM_CONSIDERED_AS,
+            TIMER_BLINK_COLOR_FIELD,
+            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+        ]
+    } else if source == PHOBOS_TIMER_BLINK_COLOR {
+        &[INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -2631,7 +2655,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PROJECTILE_PHOBOS_FIELDS
             | PHOBOS_MISSING_CAMEO
             | PHOBOS_VEINHOLE_WEEDS
-            | PHOBOS_TEAM_CONSIDERED_AS => &[],
+            | PHOBOS_TEAM_CONSIDERED_AS
+            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2682,7 +2707,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PROJECTILE_PHOBOS_FIELDS
             | PHOBOS_MISSING_CAMEO
             | PHOBOS_VEINHOLE_WEEDS
-            | PHOBOS_TEAM_CONSIDERED_AS => &[],
+            | PHOBOS_TEAM_CONSIDERED_AS
+            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2707,7 +2733,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_TIMER_BLINK_COLOR
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != PHOBOS_PRONE_SPEED_AND_LAND_ONLY
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -2857,7 +2884,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TIMER_BLINK_COLOR
+            || snapshot_layout() != PHOBOS_PRONE_SPEED_AND_LAND_ONLY
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2962,7 +2989,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_TIMER_BLINK_COLOR);
+        assert_eq!(snapshot_layout(), PHOBOS_PRONE_SPEED_AND_LAND_ONLY);
     }
 
     #[test]
@@ -2971,7 +2998,11 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD]
+            &[
+                TEAM_CONSIDERED_AS,
+                TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            ]
         );
         assert!(previous.removed_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
@@ -2983,7 +3014,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_TIMER_BLINK_COLOR
+                PHOBOS_PRONE_SPEED_AND_LAND_ONLY
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -2998,7 +3029,13 @@ mod tests {
         let previous =
             previous_layout(PHOBOS_TEAM_CONSIDERED_AS).expect("the considered-as writer");
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[TIMER_BLINK_COLOR_FIELD]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            ]
+        );
         let processed = RulesLayerStack::new(IniFile::from_str(
             "[AudioVisual]\nTimerBlinkColorScheme=7\n\
              [VehicleTypes]\n0=T\n[T]\nImage=A\n",
@@ -3010,9 +3047,63 @@ mod tests {
         let (decoded, rest): (ProcessedRulesLayers, _) =
             save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
         assert!(rest.is_empty());
-        assert_eq!(missing.len(), 1, "only the timer field is absent");
-        assert_eq!(missing[0].1, TIMER_BLINK_COLOR_FIVE);
+        assert!(
+            missing.iter().any(|&(_, bytes)| bytes == TIMER_BLINK_COLOR_FIVE),
+            "the timer field is absent"
+        );
         assert_eq!(decoded.timer_blink_color_scheme(), 5);
+    }
+
+    /// The timer-blink writer lacks the ART image answer for the land-only
+    /// secondary sequences. Its infantry convert with none, so the `[General]`
+    /// answer those matches played keeps deciding, while the saved rules text
+    /// keeps the prone multiplier.
+    #[test]
+    fn the_timer_writer_lacks_the_land_only_image_answer() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let previous = previous_layout(PHOBOS_TIMER_BLINK_COLOR).expect("the timer writer");
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY]
+        );
+        let processed = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nProneSpeed.Crawls=0.5\n\
+             [InfantryTypes]\n0=E1\n[E1]\nImage=A\nProneSpeed=0.75\n",
+        ))
+        .process_with_fixed_art(&IniFile::from_str(
+            "[A]\nCrawls=no\nSecondaryFireSequenceLandOnly=no\n",
+        ))
+        .unwrap();
+        let before = RuleSet::from_processed_rules(&processed).unwrap();
+        let ty = before.object("E1").unwrap();
+        assert_eq!(before.prone_speed_for(ty), Some(f64::from(0.75_f32)));
+        assert!(!before.secondary_fire_sequence_land_only_for(ty));
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert!(!missing.is_empty(), "each infantry image gains the answer absent");
+        assert!(
+            missing.iter().all(|&(_, bytes)| bytes == NONE_OPTION),
+            "the image answer converts as no value"
+        );
+        let rules = RuleSet::from_processed_rules(&decoded).unwrap();
+        let ty = rules.object("E1").unwrap();
+        assert_eq!(ty.secondary_fire_sequence_land_only(), None);
+        assert_eq!(
+            rules.prone_speed_for(ty),
+            Some(f64::from(0.75_f32)),
+            "the saved rules text keeps the prone multiplier"
+        );
+        assert!(
+            rules.secondary_fire_sequence_land_only_for(ty),
+            "the converted image defers to the General answer, which defaults true"
+        );
     }
 
     #[test]
@@ -3067,6 +3158,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
         assert_eq!(
@@ -3173,6 +3265,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3220,6 +3313,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3257,6 +3351,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
     }
@@ -3285,6 +3380,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
     }
@@ -3314,6 +3410,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3352,6 +3449,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3391,6 +3489,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3447,6 +3546,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3503,6 +3603,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3548,6 +3649,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
 
@@ -3589,6 +3691,7 @@ mod tests {
                 TERRAIN_VEIN_ATTACHED,
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             ]
         );
     }
@@ -4133,7 +4236,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_TIMER_BLINK_COLOR);
+            assert_eq!(migrated.layout, PHOBOS_PRONE_SPEED_AND_LAND_ONLY);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4225,7 +4328,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TIMER_BLINK_COLOR
+            || snapshot_layout() != PHOBOS_PRONE_SPEED_AND_LAND_ONLY
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

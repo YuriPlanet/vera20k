@@ -1299,6 +1299,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     applyRoomTeamTool,
     refreshLocalCatalogs,
     ensureQuickMatchProbeReady,
+    ensureSkirmishRulesReady,
     refreshEngineProbe,
     resetLastVersionProbedBin,
     buildAchievementEvalContext,

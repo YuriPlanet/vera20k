@@ -162,6 +162,48 @@ pub fn set_ini_byte_values(content: &[u8], section: &str, values: &[(&str, &[u8]
     out
 }
 
+/// Seed a profile from the original game. Copy missing sections verbatim,
+/// including native player names. If setup already supplied a section, add
+/// only the missing keys to it so the two readers see the same first value.
+pub fn fill_missing_settings(primary: &[u8], defaults: &[u8]) -> Vec<u8> {
+    let mut existing =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    let mut section = None;
+    for (line, _) in split_lines(primary) {
+        if let Some(name) = section_header_name(line) {
+            section = Some(existing.entry(name.to_ascii_lowercase()).or_default());
+        } else if let Some(keys) = &mut section
+            && let Some(key) = key_name_bytes(line)
+        {
+            keys.insert(key.to_ascii_lowercase());
+        }
+    }
+    let mut output = primary.to_vec();
+    if !output.is_empty() && !output.ends_with(b"\n") {
+        output.extend_from_slice(CRLF);
+    }
+    let mut merge = None;
+    for (line, ending) in split_lines(defaults) {
+        if let Some(name) = section_header_name(line) {
+            merge = existing
+                .get_mut(&name.to_ascii_lowercase())
+                .map(|keys| (name, keys));
+        }
+        if let Some((name, keys)) = &mut merge {
+            if let Some(key) = key_name_bytes(line)
+                && keys.insert(key.to_ascii_lowercase())
+                && let Some(eq) = line.iter().position(|byte| *byte == b'=')
+            {
+                output = set_ini_byte_values(&output, name, &[(key, &line[eq + 1..])]);
+            }
+        } else {
+            output.extend_from_slice(line);
+            output.extend_from_slice(ending);
+        }
+    }
+    output
+}
+
 /// Remove matching key lines from every occurrence of a named section.
 ///
 /// Section and key matching is case-insensitive, like [`set_ini_values`]. The

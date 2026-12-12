@@ -1075,9 +1075,15 @@ impl ObjectType {
     }
 
     /// Phobos `InfantryTypeExt::ProneSpeed`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn prone_speed(&self) -> Option<f64> {
         self.prone_speed
+    }
+
+    /// Phobos `InfantryTypeExt::SecondaryFireSequenceLandOnly`, the ART key of
+    /// the Image section; unset when neither that section nor an earlier pass
+    /// set it.
+    pub const fn secondary_fire_sequence_land_only(&self) -> Option<bool> {
+        self.secondary_fire_sequence_land_only
     }
 
     /// Phobos `UnitTypeExt::DamagedSpeed`, unset when the key is absent.
@@ -1336,6 +1342,7 @@ impl ObjectType {
 
     pub(crate) fn project_infantry_art(&mut self, art: InfantryArt) {
         self.crawls = art.crawls;
+        self.secondary_fire_sequence_land_only = art.secondary_fire_sequence_land_only;
         [
             self.fire_up_frame,
             self.fire_prone_frame,

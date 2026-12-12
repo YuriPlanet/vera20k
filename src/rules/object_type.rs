@@ -264,6 +264,12 @@ impl InfantryPips {
 pub(crate) struct InfantryArt {
     crawls: bool,
     discharge_frames: [i32; 4],
+    /// Phobos `InfantryTypeExt::SecondaryFireSequenceLandOnly`: the ART key
+    /// `InfantryTypeClass::ReadINI` reads from the same Image section, kept as
+    /// the nullable it is so an absent key defers to `[General]` and a later
+    /// pass without it keeps what an earlier pass read.
+    #[serde(default)]
+    secondary_fire_sequence_land_only: Option<bool>,
 }
 
 impl Default for InfantryArt {
@@ -271,6 +277,7 @@ impl Default for InfantryArt {
         Self {
             crawls: true,
             discharge_frames: [0; 4],
+            secondary_fire_sequence_land_only: None,
         }
     }
 }
@@ -280,6 +287,12 @@ impl InfantryArt {
     pub fn read_pass(&mut self, section: &IniSection) {
         self.crawls = section.read_bool("Crawls", self.crawls);
         crate::rules::art_data::read_infantry_discharge_frames(section, &mut self.discharge_frames);
+        self.secondary_fire_sequence_land_only = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_phobos_nullable_bool(
+                "SecondaryFireSequenceLandOnly",
+                self.secondary_fire_sequence_land_only,
+            )
+        });
     }
 }
 
@@ -1785,9 +1798,12 @@ pub struct ObjectType {
     /// `Crawls=` from ARTMD (InfantryTypeClass `+0xEBD`), the last reached
     /// pass's read ([`InfantryArt`]). Gates Down and the prone speed.
     pub crawls: bool,
+    /// Phobos `InfantryTypeExt::SecondaryFireSequenceLandOnly`: the ART key of
+    /// the Image section ([`InfantryArt`]). Unset defers to the `[General]`
+    /// value, which defaults true.
+    pub(crate) secondary_fire_sequence_land_only: Option<bool>,
     /// Phobos `InfantryTypeExt::ProneSpeed`: the prone movement multiplier for
     /// this type. Unset defers to the `[General]` value `Crawls=` selects.
-    #[cfg(feature = "phobos")]
     pub(crate) prone_speed: Option<f64>,
     /// InfantryType+E40 signed primary standing frame, art.ini `FireUp=`.
     /// ART ReadInt5246D6 retains this field independently; constructor0.
