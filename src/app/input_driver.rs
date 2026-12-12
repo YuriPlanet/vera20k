@@ -16,7 +16,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::in_game_dispatch::{chrome_mouse_button, minimap_mouse, tactical_mouse};
-use crate::app::input::chat::{self, ChatEffects, SkirmishCommand, parse_skirmish_command};
+use crate::app::input::chat::{self, AiLevel, ChatEffects, SkirmishCommand, parse_skirmish_command};
 use crate::app::input::dispatch::{clamp_tactical_drag_endpoint, is_shift_held};
 use crate::app::input::hotkeys;
 use crate::app::input::precedence::{ModalPage, modal_page};
@@ -608,6 +608,15 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::Apply(command) => {
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
+        SkirmishCommand::Ai { level, house } => skirmish_ai_difficulty(state, level, house),
+        SkirmishCommand::AiIncome(pct) => skirmish_set_ai_income(state, pct),
+        SkirmishCommand::ToggleOre => skirmish_toggle_ore(state),
+        SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
+        SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
+        SkirmishCommand::BuildAnywhere(requested) => skirmish_set_build_anywhere(state, requested),
+        SkirmishCommand::ToggleReveal => skirmish_toggle_reveal(state),
+        SkirmishCommand::TogglePower => skirmish_toggle_infinite_power(state),
+        SkirmishCommand::Elite => skirmish_promote_selected(state),
         SkirmishCommand::Place(order) => {
             let rt = state
                 .match_state
@@ -630,6 +639,316 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
             Ok(prompt)
         }
     }
+}
+
+/// `/ai` lists the computer houses or moves one (or all) to another
+/// difficulty. The change is a trainer write, so it needs the offline trainer
+/// gate and closes replay recording instead of entering the command stream.
+fn skirmish_ai_difficulty(
+    state: &mut AppState,
+    level: Option<AiLevel>,
+    house: Option<String>,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+    use crate::sim::house_state::HouseDifficulty;
+
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    // Read-only snapshot first: a bad target must not close replay recording.
+    let computers: Vec<(String, HouseDifficulty)> = {
+        let Some(home) = state.match_state.sim_runtime.home_runtime() else {
+            return Err("VERA:CheatUnavailable");
+        };
+        let sim = &home.simulation;
+        let policy = sim.session().rule_policy();
+        let mut computers = Vec::new();
+        for house in sim.houses().in_order() {
+            let id = house.name();
+            let name = sim.interner().resolve(id).to_owned();
+            if house.is_controlled_by_human(policy)
+                || house.is_defeated()
+                || house.multiplay_passive()
+                || sim.session().is_observer_house(id)
+                || matches!(
+                    name.as_str(),
+                    "Neutral" | "Civilian" | "Passive" | "Special"
+                )
+            {
+                continue;
+            }
+            computers.push((name, house.difficulty()));
+        }
+        computers
+    };
+    let Some(level) = level else {
+        if computers.is_empty() {
+            return Ok("AI: no computer players".to_owned());
+        }
+        let listing = computers
+            .iter()
+            .map(|(name, difficulty)| format!("{name}={}", difficulty_label(*difficulty)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Ok(format!("AI: {listing}"));
+    };
+    let difficulty = match level {
+        AiLevel::Easy => HouseDifficulty::Easy,
+        AiLevel::Normal => HouseDifficulty::Normal,
+        AiLevel::Hard => HouseDifficulty::Hard,
+    };
+    let matching: Vec<(String, HouseDifficulty)> = computers
+        .into_iter()
+        .filter(|(name, _)| {
+            house
+                .as_deref()
+                .is_none_or(|target| name.eq_ignore_ascii_case(target))
+        })
+        .collect();
+    if matching.is_empty() {
+        return Err("VERA:CheatUsage");
+    }
+    // A selection that changes nothing must not close the replay segment.
+    let targets: Vec<String> = matching
+        .into_iter()
+        .filter(|(_, current)| *current != difficulty)
+        .map(|(name, _)| name)
+        .collect();
+    if targets.is_empty() {
+        return Ok(format!(
+            "AI difficulty: {} already",
+            difficulty_label(difficulty)
+        ));
+    }
+    let trainer_ready = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_available());
+    if !trainer_ready {
+        return Err("VERA:CheatUnavailable");
+    }
+    let modified = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_modified());
+    if !modified {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_diagnostics,
+            state.match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    for target in &targets {
+        if let Err(error) =
+            rt.simulation
+                .trainer_set_ai_difficulty(target, difficulty, &rt.resources.rules)
+        {
+            log::warn!("AI difficulty change for {target} refused: {error}");
+            return Err("VERA:CheatUnavailable");
+        }
+    }
+    Ok(format!(
+        "AI difficulty: {} for {}",
+        difficulty_label(difficulty),
+        targets.join(", ")
+    ))
+}
+
+fn difficulty_label(difficulty: crate::sim::house_state::HouseDifficulty) -> &'static str {
+    use crate::sim::house_state::HouseDifficulty;
+    match difficulty {
+        HouseDifficulty::Easy => "easy",
+        HouseDifficulty::Normal => "normal",
+        HouseDifficulty::Hard => "hard",
+    }
+}
+
+/// Applies one trainer-flag edit from chat. The offline gate and the
+/// authority check run before any replay cut, so a refused edit leaves the
+/// recording intact.
+fn skirmish_edit_trainer_flags(
+    state: &mut AppState,
+    mutate: impl FnOnce(&mut crate::sim::cheats::CheatFlags) -> String,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    let mut flags = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .ok_or("VERA:CheatUnavailable")?
+        .simulation
+        .cheat_flags();
+    let message = mutate(&mut flags);
+    let trainer_ready = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_available());
+    if !trainer_ready {
+        return Err("VERA:CheatUnavailable");
+    }
+    let modified = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_modified());
+    if !modified {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_diagnostics,
+            state.match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    rt.simulation
+        .set_cheat_flags(flags)
+        .map_err(|_| "VERA:CheatUnavailable")?;
+    rt.simulation.apply_debug_tools(&rt.resources.rules);
+    Ok(message)
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value { "on" } else { "off" }
+}
+
+/// `/ore` toggles infinite ore: a harvester cut still fills the hold, but the
+/// cell keeps its density so the field never runs dry.
+fn skirmish_toggle_ore(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.infinite_ore = !flags.infinite_ore;
+        format!("Infinite ore: {}", on_off(flags.infinite_ore))
+    })
+}
+
+/// `/build` toggles instant build for the local player.
+fn skirmish_toggle_instant_build(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.instant_build = !flags.instant_build;
+        format!("Instant build: {}", on_off(flags.instant_build))
+    })
+}
+
+/// `/reveal` toggles persistent full-map visibility: the renderer, radar and
+/// selection treat every cell as seen and every unit as visible while the
+/// trainer admits the match. `/spysat` stays the one-shot reveal.
+fn skirmish_toggle_reveal(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.reveal_map = !flags.reveal_map;
+        format!("Full map: {}", on_off(flags.reveal_map))
+    })
+}
+
+/// `/build anywhere open|close` sets the trainer's build-anywhere switch; the
+/// bare form toggles it. Placement still keeps occupancy and map bounds.
+fn skirmish_set_build_anywhere(
+    state: &mut AppState,
+    requested: Option<bool>,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.build_anywhere = requested.unwrap_or(!flags.build_anywhere);
+        format!("Build anywhere: {}", on_off(flags.build_anywhere))
+    })
+}
+
+/// `/power` keeps the local house's assessed power above its drain, the same
+/// switch the panel's Infinite Power card flips.
+fn skirmish_toggle_infinite_power(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.infinite_power = !flags.infinite_power;
+        format!("Infinite power: {}", on_off(flags.infinite_power))
+    })
+}
+
+/// `/money` without an amount toggles the infinite-money top-up; a target of
+/// the maximum keeps the balance from ever running short.
+fn skirmish_toggle_infinite_money(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.infinite_money = !flags.infinite_money;
+        if flags.infinite_money && flags.money_target <= 0 {
+            flags.money_target = crate::sim::cheats::MAX_MONEY_TARGET;
+        }
+        format!("Infinite money: {}", on_off(flags.infinite_money))
+    })
+}
+
+/// `/ai income <pct>` scales what a computer house is paid for a refinery
+/// deposit; 0 (or 100) restores the retail payment. The scale is read at each
+/// deposit, so it applies at once and needs no per-house write.
+fn skirmish_set_ai_income(state: &mut AppState, pct: u16) -> Result<String, &'static str> {
+    use crate::sim::cheats::{AI_INCOME_PCT_MAX, AI_INCOME_PCT_MIN};
+    skirmish_edit_trainer_flags(state, |flags| {
+        // 0 restores retail; the retained percent is clamped here so the reply
+        // reports the value the flags will actually hold.
+        let percent = if pct == 0 {
+            100
+        } else {
+            pct.clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX)
+        };
+        flags.ai_income_pct = (percent != 100).then_some(percent);
+        format!("AI income: {percent}%")
+    })
+}
+
+/// `/elite` promotes the selected units of the local player to Elite (three
+/// stars), the same trainer action the cheat panel's button requests.
+fn skirmish_promote_selected(state: &mut AppState) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+    use crate::sim::cheats::TrainerAction;
+
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    let trainer_ready = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_available());
+    if !trainer_ready {
+        return Err("VERA:CheatUnavailable");
+    }
+    let modified = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_modified());
+    if !modified {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_diagnostics,
+            state.match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    rt.simulation
+        .request_trainer_action(TrainerAction::PromoteSelected)
+        .map_err(|_| "VERA:CheatUnavailable")?;
+    rt.simulation.apply_debug_tools(&rt.resources.rules);
+    Ok("Promoted the selected units to Elite".to_owned())
 }
 
 fn cancel_skirmish_spawn(

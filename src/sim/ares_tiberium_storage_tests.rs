@@ -40,6 +40,7 @@ fn deposit(sim: &mut Simulation, rules: &RuleSet, refinery: u64, bales: i32) {
         &sim.substrate.entities,
         &sim.interner,
         &sim.session,
+        &sim.debug_tools,
         &mut sim.houses,
         rules,
         refinery,
@@ -66,6 +67,38 @@ fn house_stored(sim: &Simulation, owner: InternedId) -> i32 {
 /// buildings in order (refinery first, then the silo), scores 5 a unit and
 /// pays nothing; Available_Money counts its value. Past the capacity the
 /// rest is lost. A refinery without the key pays cash and no score.
+/// The trainer's AI income percent reaches the real payment owner: a computer
+/// refinery pays twice the bales, the human refinery beside it keeps retail.
+#[test]
+fn trainer_ai_income_scales_a_computer_refinery_payment() {
+    use crate::sim::cheats::{CheatFlags, DebugSessionContext};
+    let rules = rules();
+    let mut sim = Simulation::new();
+    let player = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(player, 0, Some(player), true, 0, 10));
+    sim.session.set_current_house_for_test(Some(player));
+    let computer = sim.interner.intern("Soviets");
+    sim.houses
+        .register(HouseState::new(computer, 1, Some(computer), false, 0, 10));
+    let computer_refinery = sim
+        .spawn_object("CASHREFN", "Soviets", 6, 6, 0, &rules)
+        .unwrap();
+    let player_refinery = sim
+        .spawn_object("CASHREFN", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    sim.set_debug_session_context(DebugSessionContext::Offline);
+    sim.set_cheat_flags(CheatFlags {
+        ai_income_pct: Some(200),
+        ..Default::default()
+    })
+    .unwrap();
+    deposit(&mut sim, &rules, computer_refinery, 10);
+    deposit(&mut sim, &rules, player_refinery, 10);
+    assert_eq!(sim.houses[&computer].economy().credits(), 500);
+    assert_eq!(sim.houses[&player].economy().credits(), 250);
+}
+
 #[test]
 fn use_storage_refinery_fills_its_house_storage_in_order() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
