@@ -15,6 +15,28 @@ use crate::sim::world::path_grid_snapshot;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
 impl Simulation {
+    /// Exercise the batch's correction decisions and the real destination
+    /// setter without running an unrelated movement tick.
+    fn apply_formation_requests(&mut self, rules: &RuleSet) {
+        let moves = self.path_batch.as_mut().unwrap().formation_moves(
+            &self.substrate.entities,
+            &self.substrate.occupancy,
+            self.map.path_grid.as_deref(),
+            &*self.team_script_vm,
+            self.session.binary_frame(),
+            rules,
+        );
+        for (id, target) in moves {
+            assert!(self.set_unit_destination(
+                id,
+                target,
+                rules,
+                false,
+                &mut FrameEffects::default()
+            ));
+        }
+    }
+
     /// A pass's searches alone, within `bounds`.
     fn answer_searches_within(&mut self, rules: &RuleSet, bounds: RepathBounds) {
         let nothing = (0, |_: &Simulation, _: usize| None::<()>);
@@ -32,9 +54,13 @@ const CODE2: WaitingRequest = WaitingRequest::Code2Ladder { urgency: 1 };
 /// A tank, a tank that cannot move, an armed tank, a tank with two turrets,
 /// an infantryman, an engineer and a one-cell building.
 fn rules() -> RuleSet {
+    rules_with_general("")
+}
+
+fn rules_with_general(general: &str) -> RuleSet {
     // This synthetic scene needs native buildable Clear ground and the
     // explicitly intended one-cell HUT foundation in the fixed ART reader.
-    let ini = crate::sim::arena_fixture::clear_ground_ini(
+    let mut ini = crate::sim::arena_fixture::clear_ground_ini(
         "[VehicleTypes]\n0=TANK\n1=STUCK\n2=GUNTANK\n3=IFV\n\
          [InfantryTypes]\n0=E1\n1=ENGR\n\
          [BuildingTypes]\n0=HUT\n\
@@ -55,6 +81,9 @@ fn rules() -> RuleSet {
          Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
          [HUT]\nStrength=100\n",
     );
+    if !general.is_empty() {
+        ini.merge(&IniFile::from_str(general));
+    }
     RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str("[HUT]\nFoundation=1x1\n"))
         .expect("batch rules")
 }
@@ -414,7 +443,15 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
 /// takes items beside the workers.
 #[test]
 fn whole_frames_do_not_depend_on_the_thread_count() {
-    let rules = rules();
+    check_crossing_frames(rules());
+}
+
+#[test]
+fn corridor_crossing_frames_do_not_depend_on_the_thread_count() {
+    check_crossing_frames(rules_with_general("[General]\nAStarCorridor=yes\n"));
+}
+
+fn check_crossing_frames(rules: RuleSet) {
     let frames = || {
         let (mut sim, grid) = arena(&rules);
         for i in 0..12u16 {
@@ -447,6 +484,601 @@ fn whole_frames_do_not_depend_on_the_thread_count() {
     );
     assert_eq!(run(4), (one.clone(), used));
     assert_eq!(frames(), (one, used), "off the pool");
+}
+
+#[test]
+fn opposing_vehicle_groups_take_separate_gaps_in_one_batch() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 1..31 {
+        if !matches!(y, 11 | 12 | 19 | 20) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut group = Vec::new();
+    for (x, goal) in [(6, 24), (26, 8)] {
+        for y in 14..18 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (goal, y));
+            group.push((id, x, y));
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    let ids = group.iter().map(|&(id, _, _)| id).collect::<Vec<_>>();
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    for (id, x, y) in group {
+        let steps = sim.path_batch.as_ref().unwrap().ready[&id]
+            .answer
+            .as_ref()
+            .unwrap()
+            .found
+            .as_ref()
+            .unwrap();
+        let mut cell = (i32::from(x), i32::from(y));
+        for &step in steps {
+            let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[step as usize];
+            cell = (cell.0 + dx, cell.1 + dy);
+            if cell.0 == 16 {
+                break;
+            }
+        }
+        let gap = if x < 16 { 11..=12 } else { 19..=20 };
+        assert!(
+            cell.0 == 16 && gap.contains(&cell.1),
+            "from ({x},{y}) via {cell:?}"
+        );
+    }
+}
+
+#[test]
+fn the_outer_row_sees_the_far_gap_and_a_closure_releases_only_the_affected_files() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !matches!(y, 8 | 9 | 18..=20) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 5..=6 {
+        for y in 5..=10 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 20, y));
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .mission
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.files.len(), ids.len());
+    let far: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            batch.ready[id]
+                .answer
+                .as_ref()
+                .unwrap()
+                .files
+                .unwrap()
+                .crossing
+                .1
+                >= 18
+        })
+        .collect();
+    assert!(!far.is_empty() && far.len() < ids.len());
+    for &id in &ids {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .navigation
+            .path_replay_mut()
+            .set_directions_for_test(vec![2; 12]);
+    }
+    for y in [8, 9] {
+        spawn(&mut sim, &rules, "HUT", (16, y));
+    }
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let survivors: Vec<_> = sim
+        .path_batch
+        .as_ref()
+        .unwrap()
+        .files
+        .keys()
+        .copied()
+        .collect();
+    assert_eq!(survivors, far);
+    for id in ids {
+        let actor = sim.substrate.entities.get(id).unwrap();
+        let remaining = actor.navigation.path_replay().remaining_directions();
+        if far.contains(&id) {
+            assert_eq!(remaining, &[2; 12]);
+        } else {
+            assert!(remaining.len() <= 1);
+        }
+        assert!(actor.navigation.nav_com().is_some());
+    }
+}
+
+#[test]
+fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !(12..=13).contains(&y) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 5..=6 {
+        for y in 11..=14 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 18, y));
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .mission
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let check = |sim: &Simulation| {
+        let batch = sim.path_batch.as_ref().unwrap();
+        assert_eq!(batch.files.len(), ids.len());
+        assert_eq!(batch.arrivals.len(), ids.len());
+        let mut order: Vec<_> = (0..ids.len()).collect();
+        batch.order_files(&mut order, |i| ids[i]);
+        assert_eq!(order, [5, 6, 1, 2, 4, 7, 0, 3]);
+        let mut serial = batch.file_turns();
+        let mut served = Vec::new();
+        for &id in &ids {
+            if id != ids[3] {
+                served.push(serial.take_slot(batch, id).unwrap());
+            }
+        }
+        assert_eq!(
+            served,
+            order[..7].iter().map(|&i| ids[i]).collect::<Vec<_>>()
+        );
+        assert_eq!(serial.remaining(), Some(ids[3]));
+        assert!(serial.remaining().is_none());
+        let frame = sim.session.binary_frame();
+        let actor = sim.substrate.entities.get(ids[0]).unwrap();
+        assert!(batch.file_waiting(actor, frame));
+        assert!(!batch.file_waiting(actor, frame.wrapping_add(100)));
+        assert!(!batch.file_waiting(sim.substrate.entities.get(ids[1]).unwrap(), frame));
+    };
+    check(&sim);
+    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "files", 0);
+    let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
+        .unwrap()
+        .sim;
+    check(&restored);
+    spawn(&mut sim, &rules, "HUT", (16, 12));
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    assert!(sim.path_batch.as_ref().unwrap().files.is_empty());
+}
+
+#[test]
+fn an_idle_vehicle_can_use_the_first_search_pass_after_a_move() {
+    use crate::sim::command::Command;
+    for corridor in [false, true] {
+        let rules = if corridor {
+            rules_with_general("[General]\nAStarCorridor=yes\n")
+        } else {
+            rules()
+        };
+        let (mut sim, _) = arena(&rules);
+        let id = spawn(&mut sim, &rules, "TANK", (4, 8));
+        batch_path_searches(&mut sim.path_batch);
+        let order = Command::Move {
+            entity_id: id,
+            target_rx: 22,
+            target_ry: 8,
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        let actor = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(22, 8)));
+        assert_eq!(
+            sim.pending_path_search_actor_ids().any(|k| k == id),
+            corridor,
+            "mission {:?} next {:?} goal {:?}",
+            actor.mission.current(),
+            actor.mission.queued(),
+            no_queue_destination(actor)
+        );
+        sim.answer_searches_within(&rules, RepathBounds::PASS);
+        if corridor {
+            assert!(has_answer(&sim, id));
+        }
+        assert_eq!(
+            (
+                sim.substrate.entities.get(id).unwrap().position.rx(),
+                sim.substrate.entities.get(id).unwrap().position.ry()
+            ),
+            (4, 8)
+        );
+    }
+}
+
+#[test]
+fn returning_to_a_slot_waits_for_a_clear_line_and_survives_a_crossing() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let frame = sim.session.binary_frame();
+    let mut add = |y, goal| {
+        let id = spawn(&mut sim, &rules, "TANK", (9, y));
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        actor
+            .mission
+            .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let arrival = formation_arrival::Arrival::new(actor.owner(), goal, frame, 1000);
+        sim.path_batch
+            .as_mut()
+            .unwrap()
+            .arrivals
+            .insert(id, arrival);
+        id
+    };
+    let east = add(9, (12, 9));
+    let diagonal = add(13, (11, 15));
+    let clear = add(17, (11, 17));
+    let crossing = add(20, (11, 20));
+    spawn(&mut sim, &rules, "TANK", (10, 9));
+    spawn(&mut sim, &rules, "TANK", (10, 14));
+    send(&mut sim, &rules, crossing, (11, 20));
+    sim.substrate
+        .entities
+        .get_mut(crossing)
+        .unwrap()
+        .set_on_bridge(true);
+    sim.apply_formation_requests(&rules);
+    let nav = |id| sim.substrate.entities.get(id).unwrap().navigation.nav_com();
+    assert_eq!(nav(east), None);
+    assert_eq!(nav(diagonal), None);
+    assert_eq!(nav(clear), Some(NavTargetRef::cell(11, 17)));
+    assert_eq!(nav(crossing), Some(NavTargetRef::cell(11, 20)));
+    let slots = &sim.path_batch.as_ref().unwrap().arrivals;
+    assert!(
+        [east, diagonal, crossing]
+            .iter()
+            .all(|id| slots.contains_key(id))
+    );
+}
+
+#[test]
+fn an_open_slot_gets_a_normal_move_but_a_new_order_cancels_the_return() {
+    use crate::sim::command::Command;
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let frame = sim.session.binary_frame();
+    let mut add = |y, expiry| {
+        let id = spawn(&mut sim, &rules, "TANK", (9, y));
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        actor
+            .mission
+            .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let arrival = formation_arrival::Arrival::new(
+            actor.owner(),
+            (10, y),
+            frame.wrapping_sub(expiry),
+            100,
+        );
+        sim.path_batch
+            .as_mut()
+            .unwrap()
+            .arrivals
+            .insert(id, arrival);
+        id
+    };
+    let idle = add(10, 0);
+    let blocked = add(11, 0);
+    let stopped = add(12, 0);
+    let redirected = add(13, 0);
+    let expired = add(14, 101);
+    spawn(&mut sim, &rules, "TANK", (10, 11));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: stopped },
+        Some(&rules)
+    ));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: redirected,
+            target_rx: 12,
+            target_ry: 13
+        },
+        Some(&rules)
+    ));
+    let before = sim
+        .substrate
+        .entities
+        .get(redirected)
+        .unwrap()
+        .navigation
+        .nav_com();
+    sim.apply_formation_requests(&rules);
+    let nav = |id| sim.substrate.entities.get(id).unwrap().navigation.nav_com();
+    assert_eq!(nav(idle), Some(NavTargetRef::cell(10, 10)));
+    assert_eq!(nav(blocked), None);
+    assert_eq!(nav(stopped), None);
+    assert_eq!(nav(expired), None);
+    assert_eq!(nav(redirected), before);
+    let arrivals = &sim.path_batch.as_ref().unwrap().arrivals;
+    assert!(arrivals.contains_key(&blocked));
+    assert!(!arrivals.contains_key(&stopped));
+    assert!(!arrivals.contains_key(&redirected));
+    assert!(!arrivals.contains_key(&expired));
+}
+
+#[test]
+fn a_distant_driver_resumes_a_lost_order_but_respects_stop() {
+    use crate::sim::command::Command;
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let frame = sim.session.binary_frame();
+    let id = spawn(&mut sim, &rules, "TANK", (9, 10));
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    actor
+        .mission
+        .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+    let slot = formation_arrival::Arrival::new(actor.owner(), (21, 10), frame, 100);
+    sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
+    sim.apply_formation_requests(&rules);
+    let actor = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(21, 10)));
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(batch.pending_slot(actor, frame));
+    assert!(!batch.pending_slot(actor, frame.wrapping_add(101)));
+    assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
+    sim.apply_formation_requests(&rules);
+    assert!(!sim.path_batch.as_ref().unwrap().arrivals.contains_key(&id));
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().navigation.nav_com(),
+        None
+    );
+}
+
+#[test]
+fn an_isolated_driver_can_close_up_without_displacing_a_parked_row() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let frame = sim.session.binary_frame();
+    let mut ids = Vec::new();
+    for y in [10, 14] {
+        let id = spawn(&mut sim, &rules, "TANK", (9, y));
+        spawn(&mut sim, &rules, "TANK", (12, y));
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        actor
+            .mission
+            .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let slot = formation_arrival::Arrival::new(actor.owner(), (12, y), frame, 100);
+        sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
+        ids.push(id);
+    }
+    spawn(&mut sim, &rules, "TANK", (10, 14));
+    sim.apply_formation_requests(&rules);
+    let nav = |i: usize| {
+        sim.substrate
+            .entities
+            .get(ids[i])
+            .unwrap()
+            .navigation
+            .nav_com()
+    };
+    assert_eq!(nav(0), Some(NavTargetRef::cell(10, 10)));
+    assert_eq!(nav(1), None);
+    assert!(
+        ids.iter()
+            .all(|id| sim.path_batch.as_ref().unwrap().arrivals.contains_key(id))
+    );
+}
+
+#[test]
+fn an_open_slot_behind_a_parked_diagonal_can_be_approached_from_the_side() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let frame = sim.session.binary_frame();
+    let mut ids = Vec::new();
+    for x in [5, 14, 23] {
+        let id = spawn(&mut sim, &rules, "TANK", (x, 5));
+        spawn(&mut sim, &rules, "TANK", (x + 1, 6));
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        actor
+            .mission
+            .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let slot = formation_arrival::Arrival::new(actor.owner(), (x + 4, 9), frame, 100);
+        sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
+        ids.push(id);
+    }
+    spawn(&mut sim, &rules, "TANK", (15, 5));
+    spawn(&mut sim, &rules, "TANK", (27, 9));
+    sim.apply_formation_requests(&rules);
+    let nav = |i: usize| {
+        sim.substrate
+            .entities
+            .get(ids[i])
+            .unwrap()
+            .navigation
+            .nav_com()
+    };
+    assert_eq!(nav(0), Some(NavTargetRef::cell(6, 5)));
+    assert_eq!(nav(1), Some(NavTargetRef::cell(14, 6)));
+    assert_eq!(nav(2), None);
+    assert!(
+        ids.iter()
+            .all(|id| sim.path_batch.as_ref().unwrap().arrivals.contains_key(id))
+    );
+}
+
+#[test]
+fn a_redirect_keeps_its_slot_while_the_previous_track_finishes() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 77, 80);
+    let id = spawn(&mut sim, &rules, "TANK", (9, 12));
+    let frame = sim.session.binary_frame();
+    send(&mut sim, &rules, id, (70, 12));
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    actor
+        .mission
+        .assign_transition(MissionId::from_known(MissionType::Move), frame);
+    actor
+        .navigation
+        .path_replay_mut()
+        .set_directions_for_test(vec![WEST_STEP]);
+    let mut batch = PathBatch::default();
+    batch.prepare_move(
+        actor,
+        sim.map.resolved_terrain.as_ref(),
+        frame,
+        &sim.interner,
+        &rules,
+    );
+    assert!(batch.pending_slot(actor, frame));
+    assert!(batch.pending.is_empty());
+    assert_eq!(
+        actor.navigation.path_replay().first_direction(),
+        Some(WEST_STEP)
+    );
+    batch.cancel_arrival(id);
+    assert!(!batch.pending_slot(actor, frame));
+}
+
+#[test]
+fn a_reversing_parking_route_needs_a_closed_ring_and_a_driver_at_the_row() {
+    use formation_arrival::parking_detour;
+    let mut grid = crate::sim::pathfinding::PathGrid::new(24, 24);
+    let goal = (12, 12);
+    let here = (7, 12);
+    let ring = |(x, y): (u16, u16)| (x, y) == (8, 12) || x.abs_diff(12).max(y.abs_diff(12)) == 2;
+    let detour = [7, 1, 2, 2, 2, 3, 3];
+    assert!(parking_detour(&grid, here, goal, &detour, ring));
+    assert!(!parking_detour(&grid, (6, 12), goal, &detour, ring));
+    assert!(!parking_detour(&grid, (9, 12), goal, &detour, ring));
+    assert!(!parking_detour(&grid, here, goal, &[2; 5], ring));
+    assert!(!parking_detour(&grid, here, goal, &detour, |p| ring(p) && p != (14, 14)));
+    grid.set_cell_for_test(13, 12, 0, true, true);
+    assert!(!parking_detour(&grid, here, goal, &detour, ring));
+}
+
+#[test]
+fn the_first_unpaid_direction_stops_at_the_live_terminator() {
+    let mut queue = crate::sim::components::FootPathQueue::default();
+    assert_eq!(queue.first_direction(), None);
+    queue.set_directions_for_test(vec![2, 8, 7, 3]);
+    queue.consume(1);
+    assert_eq!(queue.first_direction(), Some(8));
+    queue.clear_live_head();
+    assert_eq!(queue.first_direction(), None);
+    queue.consume(1);
+    assert_eq!(queue.first_direction(), Some(7));
+    queue.exhaust();
+    assert_eq!(queue.first_direction(), None);
+}
+
+#[test]
+fn outer_files_do_not_all_start_on_the_same_tick() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !(15..=16).contains(&y) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 3..7 {
+        for y in 11..21 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 20, y));
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .mission
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let batch = sim.path_batch.as_ref().unwrap();
+    let release = |i: usize| {
+        let actor = sim.substrate.entities.get(ids[i]).unwrap();
+        (0..=4 * rules.general.blockage_path_delay_ticks as u32)
+            .find(|dt| !batch.file_waiting(actor, sim.session.binary_frame() + dt))
+            .expect("bounded wait")
+    };
+    let waves = [4, 3, 2, 1, 0].map(release);
+    assert_eq!(waves, [5, 6, 7, 8, 9].map(release));
+    assert_eq!(waves[0], 0);
+    assert!(waves.windows(2).all(|pair| pair[0] < pair[1]), "{waves:?}");
+}
+
+#[test]
+fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
+    let mut enabled = rules_with_general("[General]\nAStarCorridor=yes\n");
+    assert!(enabled.general.astar_corridor);
+    assert!(!rules().general.astar_corridor);
+    assert!(
+        !rules_with_general("[General]\nAStarCorridor=invalid\n")
+            .general
+            .astar_corridor
+    );
+    let hash = enabled.simulation_config_hash();
+    let answer_length = |rules: &RuleSet, follower: bool| {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 77, 80);
+        sim.map.overlay_grid = Some(OverlayGrid::new(80, 80));
+        let tank = spawn(&mut sim, rules, "TANK", (6, 12));
+        send(&mut sim, rules, tank, (70, 12));
+        if follower {
+            let other = spawn(&mut sim, rules, "TANK", (5, 12));
+            sim.substrate
+                .entities
+                .get_mut(tank)
+                .unwrap()
+                .set_unit_follower(Some(other));
+        }
+        batch_path_searches(&mut sim.path_batch);
+        register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
+        sim.answer_searches_within(rules, RepathBounds::PASS);
+        sim.path_batch.as_ref().unwrap().ready[&tank]
+            .answer
+            .as_ref()
+            .expect("a batched route")
+            .found
+            .as_ref()
+            .expect("a clear row")
+            .len()
+    };
+    assert_eq!(
+        answer_length(&enabled, false),
+        crate::sim::components::FIND_PATH_WINDOW_WORDS
+    );
+    assert_eq!(answer_length(&enabled, true), 64);
+    // Keep source text identical to exercise the processed compatibility key.
+    enabled.general.astar_corridor = false;
+    assert_ne!(enabled.simulation_config_hash(), hash);
+    assert_eq!(answer_length(&enabled, false), 64);
 }
 
 /// A saved game keeps the batching and the Foots waiting for the next

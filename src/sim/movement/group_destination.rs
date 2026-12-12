@@ -70,11 +70,23 @@ pub struct GroupDestinationAssignment {
 pub fn distribute_group_destinations<F>(
     clicked_target: (i16, i16),
     members: &[GroupDestinationMember],
-    mut candidate_facts: F,
+    candidate_facts: F,
 ) -> Vec<GroupDestinationAssignment>
 where
     F: FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
 {
+    distribute_with_overflow(clicked_target, members, |_| false, candidate_facts)
+}
+
+/// Run the usual spread first. A ground vehicle sharing its last choice
+/// with an earlier driver may then take a free place in the translated
+/// formation. Existing assignments always have first claim.
+pub fn distribute_with_overflow(
+    clicked_target: (i16, i16),
+    members: &[GroupDestinationMember],
+    can_spread: impl Fn(&GroupDestinationMember) -> bool,
+    mut candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
+) -> Vec<GroupDestinationAssignment> {
     if members.is_empty() {
         return Vec::new();
     }
@@ -113,6 +125,7 @@ where
     let mut destinations = vec![clicked_target; members.len()];
     let mut assigned = vec![false; members.len()];
     let mut reserved_cells = BTreeSet::new();
+    let mut overflow = Vec::new();
 
     // The first member keeps the clicked cell unprobed and reserves it
     // (`0x0064D229` falls through for n == 0), then jumps (`0x0064D251`) into
@@ -190,13 +203,72 @@ where
 
         destinations[member_index] = chosen;
         assigned[member_index] = true;
-        reserved_cells.insert(chosen);
+        if !reserved_cells.insert(chosen)
+            && source_members[&member.source_cell].len() == 1
+            && can_spread(member)
+        {
+            overflow.push(member_index);
+        }
         assign_cell_mates(
             &source_members[&member.source_cell],
             chosen,
             &mut destinations,
             &mut assigned,
         );
+    }
+
+    // Keep an outlying vehicle from moving the destination far away
+    // from the click. For a compact group this covers its full footprint.
+    // Probe each driver's translated cell first. Only the remaining
+    // conflicts need to try neighbouring cells.
+    if !overflow.is_empty() {
+        let reach = source_members.len().isqrt().max(MAX_CANDIDATE_PROBES) as i32;
+        let mut try_place = |index: usize, dx: i32, dy: i32| {
+            let member = &members[index];
+            let axis = |clicked: i16, from: i16, anchor: i16, step: i32| {
+                let offset = (i32::from(from) - i32::from(anchor)).clamp(-reach, reach);
+                i16::try_from(i32::from(clicked) + offset + step).ok()
+            };
+            let Some(x) = axis(
+                clicked_target.0,
+                member.source_cell.0,
+                anchor_source_cell.0,
+                dx,
+            ) else {
+                return false;
+            };
+            let Some(y) = axis(
+                clicked_target.1,
+                member.source_cell.1,
+                anchor_source_cell.1,
+                dy,
+            ) else {
+                return false;
+            };
+            let pos = (x, y);
+            if reserved_cells.contains(&pos) {
+                return false;
+            }
+            let facts = candidate_facts(member, pos);
+            if !facts.in_playfield
+                || !facts.same_zone
+                || !facts.height_band_ok
+                || facts.can_enter_code != 0
+            {
+                return false;
+            }
+            destinations[index] = pos;
+            reserved_cells.insert(pos);
+            true
+        };
+        overflow.retain(|&i| !try_place(i, 0, 0));
+        for index in overflow {
+            for &(dx, dy) in &crate::util::direction::DIRECTION_DELTAS {
+                if try_place(index, dx, dy) {
+                    break;
+                }
+            }
+        }
     }
 
     members
@@ -314,6 +386,64 @@ mod tests {
         height_band_ok: true,
         can_enter_code: 0,
     };
+
+    #[test]
+    fn vehicles_keep_the_first_assignments_and_fill_the_rest_of_a_large_formation() {
+        let group: Vec<_> = (0..1024)
+            .map(|i| member(i, i as u64, (20 + (i / 32) as i16, 20 + (i % 32) as i16)))
+            .collect();
+        let original = distribute_group_destinations((100, 100), &group, |_, _| CLEAR);
+        let occupied = |rows: &[GroupDestinationAssignment]| {
+            rows.iter().map(|m| m.destination).collect::<BTreeSet<_>>()
+        };
+        let reserved = occupied(&original);
+        assert!(reserved.len() < original.len());
+        let next = distribute_with_overflow((100, 100), &group, |_| true, |_, _| CLEAR);
+        assert!(reserved.is_subset(&occupied(&next)));
+        assert_eq!(occupied(&next).len(), group.len());
+        let disabled = distribute_with_overflow((100, 100), &group, |_| false, |_, _| CLEAR);
+        assert_eq!(disabled, original);
+    }
+
+    #[test]
+    fn overflow_cannot_use_an_illegal_cell_or_separate_members_of_one_cell() {
+        let mut group: Vec<_> = (0..16)
+            .map(|i| member(i, i as u64, (10 + i as i16, 10)))
+            .collect();
+        group.push(member(16, 16, (25, 10)));
+        let original = distribute_group_destinations((70, 70), &group, |_, _| CLEAR);
+        for refusal in [
+            CandidateFacts::outside_playfield(),
+            CandidateFacts {
+                same_zone: false,
+                ..CLEAR
+            },
+            CandidateFacts {
+                height_band_ok: false,
+                ..CLEAR
+            },
+            CandidateFacts {
+                can_enter_code: 6,
+                ..CLEAR
+            },
+        ] {
+            let next = distribute_with_overflow(
+                (70, 70),
+                &group,
+                |_| true,
+                |_, (x, y)| {
+                    if y == 70 && x.abs_diff(70) <= 6 {
+                        CLEAR
+                    } else {
+                        refusal
+                    }
+                },
+            );
+            assert_eq!(original, next);
+        }
+        let next = distribute_with_overflow((70, 70), &group, |_| true, |_, _| CLEAR);
+        assert_eq!(next[15].destination, next[16].destination);
+    }
 
     #[test]
     fn large_group_keeps_centroid_and_distance_priority_past_the_native_stage() {

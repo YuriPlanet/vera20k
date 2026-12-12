@@ -490,6 +490,16 @@ impl FootPathQueue {
             .collect()
     }
 
+    /// The next unpaid word. A head read need not scan for the
+    /// terminator at the end of the remaining queue.
+    #[inline]
+    pub fn first_direction(&self) -> Option<u8> {
+        self.directions
+            .get(usize::from(self.cursor))
+            .copied()
+            .filter(|&word| word != u8::MAX)
+    }
+
     /// Native queue emptiness tests the unconsumed head, not retained history.
     pub fn remaining_directions(&self) -> &[u8] {
         let suffix = &self.directions[usize::from(self.cursor).min(self.directions.len())..];

@@ -85,6 +85,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-destroy-anim.sav` | `8f313e2d82` (main after PR #6171; Phobos `DestroyAnim.Random` from PR #6167) | `skirmish` |
 | `phobos-prone-speed-and-keep-target.sav` | `433b2604b0` (merged prone speed, `DestroyAnim.Random` and `KeepTargetOnMove`) | `skirmish` |
 | `phobos-deploy-direction.sav` | `6a94808c22` (Phobos vehicle deploy direction and animations, PR #6162) | `skirmish` |
+| `astar-corridor.sav` | `07d5f2ed83` (vehicle approach and arrival orders) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -279,7 +280,11 @@ deployment keys on each processed type to that merged layout, layout
 `0x834E7BFD`. Every earlier world converts with the constructor values: no
 directional animation list, the base animation visible and coloured by the
 unit, reverse-on-undeploy and the unit drawer on, no deploy direction, no
-pathfinding check and no land restriction. It is the current writer.
+pathfinding check and no land restriction.
+
+The current `astar-corridor` writer stores pending formation arrivals and
+approach orders in `PathBatch`, layout `0xCC11C32D`. Older saves resume with
+both maps empty and keep their queued searches and turn order.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
