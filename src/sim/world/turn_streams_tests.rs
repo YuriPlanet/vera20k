@@ -729,14 +729,10 @@ fn gis_behind_a_deploying_yard_stay_awake_with_the_same_frames() {
     assert_eq!(sleeping_after, 0, "no GI sleeps behind the yard");
 }
 
-/// A building on a Cell that hides it holds the Behind indicator
-/// (`TechnoClass::AI_Update @ 0x006FA24A`) and sleeps on, but stays awake
-/// where constructing it fails (`world::idle_sleep`): each visit tries again
-/// and takes a native unique ID. A Spy Satellite Uplink sleeps north-west of
-/// where an MCV deploys; the yard (4x4, OccupyHeight 3) comes up in the MCV's
-/// movement turn and hides the uplink's Cell. With `[General] Behind=`'s art
-/// bound, and without it as the fixture loads, every frame's state hash and
-/// multiplayer checksum match with sleep on and off.
+/// A deploying yard hides an uplink. The uplink can sleep once it holds
+/// its Behind indicator. Missing art makes it retry on every visit, using
+/// an object ID each time. Compare every frame's state hash and multiplayer
+/// checksum against an always-awake run in both cases.
 #[test]
 fn a_building_behind_a_deploying_yard_sleeps_only_holding_its_indicator() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -757,8 +753,8 @@ fn a_building_behind_a_deploying_yard_sleeps_only_holding_its_indicator() {
         let mcv = sim
             .spawn_object("AMCV", "Americans", 12, 16, 0, rules)
             .expect("an MCV spawns");
-        // The yard's foundation covers (11..=14, 15..=18); the uplink's
-        // GetCoords Cell, (10, 16), is in the diagonal row behind it.
+        // The yard covers (11..=14, 15..=18). The uplink's reference cell
+        // (10, 16) lies in the diagonal row behind the yard.
         let uplink = sim
             .spawn_object("GASPYSAT", "Americans", 9, 15, 0, rules)
             .expect("an uplink spawns");

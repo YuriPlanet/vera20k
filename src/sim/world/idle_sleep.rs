@@ -821,10 +821,8 @@ fn building_sleep(
                     || entity.ammo().is_none_or(|a| a.current() >= object.ammo))))
         && building_operational_state(entities, interner, power_states, session.binary_frame(), id, rules)
             == Some(entity.building.building_last_operational.is_operational())
-        // The Behind indicator (`0x006FA24A`): the turn left its next visit
-        // nothing to do, unless the indicator's construction failed on a
-        // Cell that hides it, which each visit tries again, or the Cell's
-        // answer can change with no wake.
+        // Keep retrying a failed Behind indicator. A custom foundation can
+        // also change whether this cell hides the building without waking it.
         && !super::techno_ai::behind_indicator_may_act(
             hidden_occupation,
             occupancy,

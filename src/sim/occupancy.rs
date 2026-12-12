@@ -686,12 +686,9 @@ impl HiddenOccupationGrid {
         self.cells.get(&(rx, ry)).copied().unwrap_or(0)
     }
 
-    /// `CellClass @ 0x00487E00`: does the Cell hide what stands on it? Its
-    /// hidden-occupation count (`+0x100`) is nonzero, except a Cell whose
-    /// ground object list (`+0xE4`, `occupancy`) holds a Building and whose
-    /// count is exactly 1, the building's own contribution. The building walk
-    /// is gated on GameActive (`0x00A8E9A0`), which holds during the AI. Only
-    /// a count of exactly 1 needs the walk (VERA-only order; both only read).
+    /// A positive hidden count hides objects unless a ground building stands
+    /// on the cell and accounts for its only contribution. Only a count of
+    /// one needs the ground occupancy lookup.
     pub(crate) fn cell_hides_objects(&self, occupancy: &OccupancyGrid, rx: u16, ry: u16) -> bool {
         match self.count(rx, ry) {
             0 => false,

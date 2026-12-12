@@ -2173,8 +2173,7 @@ pub(in crate::sim::world) fn behind_indicator_cell(
         .zip(u16::try_from(coord.y / 256).ok())
 }
 
-/// [`behind_indicator_coord`] when the Cell there hides the object
-/// (`CellClass @ 0x00487E00`), else `None`.
+/// Return the indicator position only when its cell hides the object.
 #[allow(clippy::too_many_arguments)]
 fn hiding_coord(
     hidden_occupation: &HiddenOccupationGrid,
@@ -2201,10 +2200,8 @@ fn hiding_coord(
     })
 }
 
-/// The `[General] Behind=` type [`behind_indicator_step`] constructs for
-/// `entity` on a Cell that hides it (UpdateBehindIndicator `0x0070F1D0`):
-/// none while GetVisualState(0, NULL) answers nonzero or `+0x12C` holds one,
-/// or with no `Behind=`.
+/// A hidden object needs the configured `[General] Behind=` animation
+/// only when it has normal visibility and no indicator of its own.
 fn behind_indicator_type<'r>(
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -2221,17 +2218,12 @@ fn behind_indicator_type<'r>(
     rules.general.behind.as_deref()
 }
 
-/// Whether [`behind_indicator_step`] may act at building `entity`'s next
-/// visit with nothing handed it in between (`world::idle_sleep`). On a Cell
-/// that hides it the step constructs the indicator, off one it lets a
-/// retained one go, so a turn leaves the next nothing to do unless the
-/// construction failed (a `Behind=` with no AnimType, or whose art never
-/// bound), whose every try takes a native unique ID. A hidden count changes
-/// only as a building comes or goes, which wakes every object, but a count of
-/// exactly 1 also asks whether a Building stands on the Cell
-/// (`CellClass @ 0x00487E00`). A building stands on its own GetCoords Cell
-/// unless an Ares custom foundation leaves that Cell out; then another
-/// building's arrival or departure there changes the answer and wakes nothing.
+/// Whether the next indicator update can change state without a wake.
+/// Each failed attempt to create the animation consumes an object ID.
+/// A change in the hidden count wakes the building. At a count of one,
+/// ground occupancy also matters. An Ares custom foundation can leave the
+/// building's reference cell empty, allowing another building to enter or
+/// leave that cell without waking this one.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::sim::world) fn behind_indicator_may_act(
     hidden_occupation: &HiddenOccupationGrid,
