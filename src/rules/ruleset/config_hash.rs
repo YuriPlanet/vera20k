@@ -670,6 +670,21 @@ impl RuleSet {
             b"phobos-disable-overoptimization-in-targeting-v1".hash(&mut hasher);
             true.hash(&mut hasher);
         }
+        // The fixed precision changes what every repair tick charges, so a game
+        // that switches it on is a different match. With the key off the hook's
+        // own integer fallback plays, which the Phobos part already covers.
+        if self.phobos && self.general.fix_repair_step_cost {
+            b"phobos-fix-repair-step-cost-v1".hash(&mut hasher);
+            true.hash(&mut hasher);
+        }
+        // With Phobos playing the moving check defaults off, so both values
+        // change who takes a mission in motion; tag the domain either way.
+        if self.phobos {
+            b"phobos-ready-to-next-mission-moving-check-v1".hash(&mut hasher);
+            self.general
+                .ready_to_next_mission_moving_check
+                .hash(&mut hasher);
+        }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
         // the digest: only hash a non-default global or a building that

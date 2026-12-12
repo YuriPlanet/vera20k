@@ -1003,3 +1003,84 @@ fn phobos_targeting_overoptimization_switch_enters_the_config_hash() {
         "with Phobos off the switch changes nothing"
     );
 }
+
+/// Phobos `[General] FixRepairStepCost` (`Ext/Rules/Body.cpp`, `RulesExt`):
+/// a plain `ReadBool` defaulting to false; the key alone is a Phobos input.
+#[test]
+fn phobos_fix_repair_step_cost_defaults_off_and_opens_the_switch() {
+    assert!(!GeneralRules::from_ini(&IniFile::from_str("[General]\n")).fix_repair_step_cost);
+
+    let authored = IniFile::from_str("[General]\nFixRepairStepCost=yes\n");
+    assert!(GeneralRules::from_ini(&authored).fix_repair_step_cost);
+    let rules = RuleSet::from_ini(&authored).expect("rules");
+    assert!(rules.phobos(), "the key alone turns the Phobos paths on");
+    assert!(rules.fix_repair_step_cost());
+}
+
+/// `[General] ReadyToNextMission.MovingCheck` defaults to false, so with
+/// Phobos playing a moving Unit/Infantry commences its next mission; leaving
+/// the key unset in a stock or Phobos-off game keeps the retail defer.
+#[test]
+fn phobos_moving_check_defaults_off_and_opens_the_switch() {
+    assert!(
+        !GeneralRules::from_ini(&IniFile::from_str("[General]\n"))
+            .ready_to_next_mission_moving_check
+    );
+    let stock = RuleSet::from_ini(&IniFile::from_str("[General]\n")).expect("stock rules");
+    assert!(
+        stock.ready_to_next_mission_moving_check(),
+        "without Phobos the retail moving defer stays"
+    );
+
+    let phobos_on =
+        RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("phobos rules");
+    assert!(!phobos_on.ready_to_next_mission_moving_check());
+
+    let authored = IniFile::from_str("[General]\nReadyToNextMission.MovingCheck=yes\n");
+    let keyed = RuleSet::from_ini(&authored).expect("keyed rules");
+    assert!(keyed.phobos(), "the key alone turns the Phobos paths on");
+    assert!(keyed.ready_to_next_mission_moving_check());
+
+    let off = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=no\nReadyToNextMission.MovingCheck=yes\n",
+    ))
+    .expect("switch-off rules");
+    assert!(
+        off.ready_to_next_mission_moving_check(),
+        "Phobos=no keeps retail"
+    );
+}
+
+/// Both switches decide what a match plays, so their values enter the digest
+/// while Phobos plays; the repair switch only when it is on.
+#[test]
+fn phobos_repair_and_moving_switches_enter_the_config_hash() {
+    let make = || RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("rules");
+
+    let stock = make();
+    let mut repaired = make();
+    repaired.general.fix_repair_step_cost = true;
+    assert_ne!(
+        stock.simulation_config_hash(),
+        repaired.simulation_config_hash(),
+        "the repair precision changes what a repair charges"
+    );
+    let mut moved = make();
+    moved.general.ready_to_next_mission_moving_check = true;
+    assert_ne!(
+        stock.simulation_config_hash(),
+        moved.simulation_config_hash(),
+        "the moving check changes who takes a mission in motion"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let mut off_repaired = make();
+    off_repaired.set_phobos_for_test(false);
+    off_repaired.general.fix_repair_step_cost = true;
+    assert_eq!(
+        off.simulation_config_hash(),
+        off_repaired.simulation_config_hash(),
+        "with Phobos off the repair switch changes nothing"
+    );
+}

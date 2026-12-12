@@ -51,7 +51,9 @@
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
 //! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), the optional
+//! switch (`[General] DisableOveroptimizationInTargeting`), the repair step
+//! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
+//! moving check (`[General] ReadyToNextMission.MovingCheck`), the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), the timer blink colour (`[AudioVisual]
 //! TimerBlinkColorScheme`), and custom insignia (`[InsigniaTypes]`,

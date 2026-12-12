@@ -1860,6 +1860,26 @@ pub struct GeneralRules {
     /// 0x3FC3333333333333). The repair step cost multiplies the per-step
     /// share of the cost by it (`0x00712101`).
     pub repair_percent: f64,
+    /// Phobos `[General] FixRepairStepCost` (`RulesExt`, default false):
+    /// `TechnoTypeClass::GetRepairStepCost @ 0x007120D0` divides `Strength`
+    /// by `RepairStep` with IDIV before sharing the type's cost, so a type
+    /// whose `Strength` is not a multiple of `RepairStep` pays for whole
+    /// steps it does not repair. Phobos's `0x007120DD` hook divides in
+    /// floating point (`max(Strength / (double)RepairStep, 1.0)`) instead.
+    /// Read in every build; with Phobos on but this false,
+    /// `sim::production::repair_step_cost` still takes the hook's integer
+    /// fallback, whose `RepairPercent=` multiply is binary64.
+    pub fix_repair_step_cost: bool,
+    /// Phobos `[General] ReadyToNextMission.MovingCheck` (`RulesExt`,
+    /// default false): gamemd's `UnitClass::Is_Ready_To_Commence @
+    /// 0x00744270` and `InfantryClass::Is_Ready_To_Commence @ 0x00521B60`
+    /// refuse while `Is_Moving_Now`, which keeps a unit from taking its next
+    /// mission halfway through a cell. Phobos's hooks at `0x007442D6` and
+    /// `0x00521BA7` skip that read unless this switch is set (it also
+    /// forces it for a queued Unload and a current Enter/Capture/Eaten/
+    /// Sabotage mission). Read in every build and only applied while the
+    /// Phobos switch is on (`sim::mission::readiness`).
+    pub ready_to_next_mission_moving_check: bool,
 
     // -- Aircraft ammo reload --
     /// `[General] ReloadRate=` — `RulesClass+0x1508`, ReadDouble (call
@@ -2677,6 +2697,8 @@ impl Default for GeneralRules {
             infantry_repair_rate: 0.016,
             repair_step: 5,
             repair_percent: 0.25,
+            fix_repair_step_cost: false,
+            ready_to_next_mission_moving_check: false,
             #[cfg(feature = "phobos")]
             prone_speed_crawls: 0.67,
             #[cfg(feature = "phobos")]
@@ -4100,6 +4122,15 @@ impl GeneralRules {
             // Repair service scalars below are projected from the ordered
             // native reader; do not reread them from this flattened INI.
             repair_percent: general.read_double("RepairPercent", defaults.repair_percent),
+            fix_repair_step_cost: phobos_read(|| {
+                general.read_bool("FixRepairStepCost", defaults.fix_repair_step_cost)
+            }),
+            ready_to_next_mission_moving_check: phobos_read(|| {
+                general.read_bool(
+                    "ReadyToNextMission.MovingCheck",
+                    defaults.ready_to_next_mission_moving_check,
+                )
+            }),
             #[cfg(feature = "phobos")]
             prone_speed_crawls: general
                 .read_phobos_double("ProneSpeed.Crawls", defaults.prone_speed_crawls),

@@ -324,6 +324,7 @@ fn evaluate_ready(
         )
         .or(Some(DEGRADED_NOT_MOVING));
         let attack_target_present = entity.attack_target.target().is_some();
+        let moving_check = rules.ready_to_next_mission_moving_check();
 
         match entity.category() {
             EntityCategory::Unit => {
@@ -341,6 +342,7 @@ fn evaluate_ready(
                     mission,
                     leaf,
                     unload_active,
+                    moving_check,
                     locomotor,
                     attack_target_present,
                     position,
@@ -360,6 +362,7 @@ fn evaluate_ready(
                     mission,
                     leaf,
                     object_is_falling_down: u8::from(entity.is_falling_down()),
+                    moving_check,
                     locomotor,
                     attack_target_present,
                 })

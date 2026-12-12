@@ -659,6 +659,24 @@ impl RuleSet {
         )
     }
 
+    /// Phobos `[General] FixRepairStepCost`: share the type's cost over the
+    /// fractional `Strength / RepairStep` step count instead of the truncated
+    /// integer one retail `0x007120D0` uses. Only while Phobos plays and the
+    /// key is on; with Phobos on and the key off,
+    /// `sim::production::repair_step_cost` still takes the hook's integer
+    /// fallback rather than retail's x87 path.
+    pub fn fix_repair_step_cost(&self) -> bool {
+        self.phobos() && self.general.fix_repair_step_cost
+    }
+
+    /// Phobos `[General] ReadyToNextMission.MovingCheck`: whether a moving
+    /// Unit or Infantry still defers its next mission. Retail always does;
+    /// with Phobos playing, the key's default `false` lets it commence in
+    /// motion and `true` restores the retail defer.
+    pub fn ready_to_next_mission_moving_check(&self) -> bool {
+        !self.phobos() || self.general.ready_to_next_mission_moving_check
+    }
+
     /// Phobos `DamagedSpeed`, resolved the way the Drive `0x004B3DF0` / Ship
     /// `0x006A343F` hook resolves it: the type's own value, then
     /// `[General] DamagedSpeed`, then the stock `0.75`. Phobos off keeps the

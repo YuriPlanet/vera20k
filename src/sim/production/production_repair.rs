@@ -396,14 +396,38 @@ pub fn buildings_wanting_repair(
 /// `Strength / RepairStep` steps (both IDIV), times `RepairPercent=` under the
 /// ambient PC53/chop x87 word, through `ftol`, and at least 1. Retail 15% is
 /// just below .15, so per-step shares of 20, 40 and 100 cost 2, 5 and 14.
+///
+/// Phobos `[General] FixRepairStepCost` replaces that step division with the
+/// floating-point one its `0x007120DD` hook writes: the cost is shared over
+/// `max(Strength / (double)RepairStep, 1.0)` steps, so a type whose Strength
+/// is not a multiple of RepairStep stops paying for whole steps it never
+/// repairs. The hook takes the body over even with the key off, and its
+/// integer branch still multiplies `RepairPercent=` in Phobos's binary64
+/// build, so a Phobos game without the key can differ from retail's x87 word
+/// by one credit on a share that lands on a rounding boundary.
 pub fn repair_step_cost(rules: &RuleSet, object: &ObjectType) -> i32 {
     let step = rules.general.repair_step;
     // gamemd traps at 0x007120EC on `RepairStep=0`; VERA carries on with the
     // floor of 1 below: no step count exists to share the cost over.
+    if step == 0 {
+        return 1;
+    }
+    let cost = rules.type_cost(object);
+    if rules.fix_repair_step_cost() {
+        let steps = (f64::from(object.strength) / f64::from(step)).max(1.0);
+        let share = f64::from(cost) / steps;
+        return ((share * rules.general.repair_percent) as i32).max(1);
+    }
+    if rules.phobos() {
+        // The hook's off branch: the integer share, then the binary64 build's
+        // `RepairPercent=` multiply, not retail's x87 word.
+        let steps = object.strength.checked_div(step).unwrap_or(0).max(1);
+        let share = cost.checked_div(steps).unwrap_or(cost);
+        return ((f64::from(share) * rules.general.repair_percent) as i32).max(1);
+    }
     let Some(steps) = object.strength.checked_div(step) else {
         return 1;
     };
-    let cost = rules.type_cost(object);
     // gamemd traps at 0x007120F7 when Strength is below RepairStep (no whole
     // step); VERA carries on: the one step that repairs it bears the cost.
     let share = cost.checked_div(steps).unwrap_or(cost);
@@ -874,6 +898,76 @@ mod invalid_rule_tests {
     fn repair_step_cost_survives_zero_divisors() {
         assert_eq!(cost("RepairStep=0\n"), 1);
         assert_eq!(cost("RepairStep=8\n"), 14);
+    }
+
+    fn cost_for(general: &str, strength: i32, cost: i32) -> i32 {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nRepairPercent=15%\n{general}[BuildingTypes]\n0=B\n[B]\nStrength={strength}\nCost={cost}\n"
+        )))
+        .unwrap();
+        repair_step_cost(&rules, rules.object("B").unwrap())
+    }
+
+    /// Phobos 0x007120DD divides Strength by RepairStep in floating point, so
+    /// 29 health over 10-health steps bears 2.9 steps of the cost, not 2:
+    /// retail 100/2 = 50 -> 7, fixed 100/2.9 -> 5. The key alone turns Phobos
+    /// on; `[General] Phobos=no` keeps the retail IDIV.
+    #[test]
+    fn fix_repair_step_cost_shares_the_cost_over_the_fractional_step_count() {
+        let base = "RepairStep=10\n";
+        assert_eq!(cost_for(base, 29, 100), 7);
+        assert_eq!(
+            cost_for(&format!("FixRepairStepCost=yes\n{base}"), 29, 100),
+            5
+        );
+        assert_eq!(
+            cost_for(
+                &format!("Phobos=yes\nFixRepairStepCost=yes\n{base}"),
+                29,
+                100
+            ),
+            5
+        );
+        assert_eq!(
+            cost_for(
+                &format!("Phobos=no\nFixRepairStepCost=yes\n{base}"),
+                29,
+                100
+            ),
+            7
+        );
+    }
+
+    /// The hook's `max(..., 1.0)` keeps the one-step floor when Strength is
+    /// below RepairStep, and `RepairStep=0` still charges the floor of 1.
+    /// The fixed branch's binary64 multiply rounds 100 x 15% to 15.0 (the
+    /// retail x87 word chops the same share to 14), so this sub-step case
+    /// charges the exact 15% share Phobos computes.
+    #[test]
+    fn fix_repair_step_cost_keeps_the_one_step_floor() {
+        assert_eq!(
+            cost_for("Phobos=yes\nFixRepairStepCost=yes\nRepairStep=8\n", 5, 100),
+            15
+        );
+        assert_eq!(
+            cost_for("Phobos=yes\nFixRepairStepCost=yes\nRepairStep=0\n", 5, 100),
+            1
+        );
+    }
+
+    /// The hook replaces the body even with the key off, and its SSE2 build
+    /// multiplies `RepairPercent=` in binary64: 20 x 15% is 3 there but 2 in
+    /// retail's x87 word. `Phobos=no` keeps retail.
+    #[test]
+    fn phobos_without_the_fix_uses_the_hooks_integer_share() {
+        let base = "RepairStep=8\n";
+        assert_eq!(cost_for(base, 40, 100), 2);
+        assert_eq!(cost_for(&format!("Phobos=yes\n{base}"), 40, 100), 3);
+        assert_eq!(
+            cost_for(&format!("Phobos=no\n{base}"), 40, 100),
+            2,
+            "Phobos=no keeps retail"
+        );
     }
 
     /// `RepairRate` below 1/900 minute is a zero period: gamemd traps at
