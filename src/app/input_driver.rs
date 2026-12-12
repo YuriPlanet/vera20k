@@ -788,28 +788,23 @@ fn skirmish_edit_trainer_flags(
     if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
         return Err("VERA:CheatUnavailable");
     }
-    let mut flags = state
+    let sim = &state
         .match_state
         .sim_runtime
         .home_runtime()
         .ok_or("VERA:CheatUnavailable")?
-        .simulation
-        .cheat_flags();
-    let message = mutate(&mut flags);
-    let trainer_ready = state
-        .match_state
-        .sim_runtime
-        .home_runtime()
-        .is_some_and(|home| home.simulation.trainer_available());
-    if !trainer_ready {
+        .simulation;
+    if !sim.trainer_available() {
         return Err("VERA:CheatUnavailable");
     }
-    let modified = state
-        .match_state
-        .sim_runtime
-        .home_runtime()
-        .is_some_and(|home| home.simulation.trainer_modified());
-    if !modified {
+    let current = sim.cheat_flags();
+    let mut flags = current;
+    let message = mutate(&mut flags);
+    // Repeating a setting, such as /ai income 100 at default, keeps recording.
+    if flags == current {
+        return Ok(message);
+    }
+    if !sim.trainer_modified() {
         sim_tick::close_home_replay_segment_for_new_timeline(
             &state.match_state.sim_runtime,
             &mut state.match_state.match_diagnostics,
