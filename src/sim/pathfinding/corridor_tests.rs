@@ -528,6 +528,48 @@ fn an_urgent_retry_only_counts_on_a_distant_driver_clearing_a_different_slot() {
 }
 
 #[test]
+fn a_moving_bridge_queue_can_beat_a_long_retreat_on_an_urgent_retry() {
+    struct Ramp {
+        slot: (u16, u16),
+        class: u8,
+    }
+    const MOUTH: (u16, u16) = (4, 18);
+    impl SearchFootEntry for Ramp {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            (pos == MOUTH && layer == MovementLayer::Ground).then_some(self.slot)
+        }
+
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord(MOUTH) => self.class,
+                SearchEntryCandidate::CopiedCoord((4, 1..=35)) => 7,
+                _ => 0,
+            })
+        }
+    }
+
+    let mut grid = PathGrid::new(32, 37);
+    let goal = (25, 18);
+    let through = |grid: &PathGrid, slot, class| {
+        let path = search(grid, (3, 18), goal, &Ramp { slot, class }).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == MOUTH)
+    };
+    let next = (25, 19);
+    assert!(!through(&grid, next, 2));
+    grid.set_cell_for_test(9, 18, 0, true, true);
+    assert!(through(&grid, next, 2));
+    assert!(!through(&grid, goal, 2));
+    assert!(!through(&grid, MOUTH, 2));
+    assert!(!through(&grid, (1, 18), 2));
+    assert!(!through(&grid, next, 7));
+}
+
+#[test]
 fn widening_keeps_the_budget_and_does_not_restart_a_cancelled_search() {
     struct Cancellable;
     impl SearchFootEntry for Cancellable {

@@ -7,7 +7,7 @@ use super::{PathGrid, corridor};
 mod landing;
 
 type Point = (u16, u16);
-const RADIUS: i32 = 16;
+pub(super) const RADIUS: i32 = 16;
 const MAX_GAP: i32 = 5;
 const RUN_UP: i32 = 3;
 

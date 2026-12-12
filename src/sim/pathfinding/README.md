@@ -187,8 +187,11 @@ destinations across a barrier, the search considers the openings together.
 A vehicle on the outside of a dense group also looks from the middle
 of the group for other openings that its own scan might have missed.
 It widens the zone corridor immediately and treats moving traffic ahead as
-a short wait. An immediate blockage at maximum urgency still carries the
-full cost of routing around it.
+a short wait. An immediate blockage at maximum urgency usually carries
+the full cost of routing around it. On a bridge approach the files can
+break up as they merge. A moving ally heading for a nearby, distinct
+slot then costs at most a marked traffic jam. A clear side lane can still
+win, while a short queue alone seldom justifies a trip to another bridge.
 
 Compact groups approach a barrier in [files](../movement/vehicle_files.rs).
 At a single lane the aligned file starts first, followed by alternating
@@ -268,7 +271,8 @@ cells toward the destination. If the first queue would leave the unit no
 closer, the search continues to the destination. The unit keeps its order
 and plans again as the queue runs out. A moving blocker outside the
 positioning radius costs a short wait on a partial route retry. The driver
-still pays the full avoidance cost at a nearby urgent blockage. Once a
+still pays the full avoidance cost at a nearby urgent blockage outside
+the bridge queue described above. Once a
 sparse column is close to an entrance on a long route, local search
 finishes the approach. Vehicles leaving the column no longer change
 the tail's choice of entrance just by dropping out of the scan.
