@@ -361,6 +361,8 @@ class CargoRunTests(unittest.TestCase):
         selected = cargo_run.focused_groups(self.root, args)
         self.assertEqual(selected, ('one', ['motion']))
         self.assertEqual(cargo_run.test_filters(cargo_run.cargo_args(args, None, selected)), [args[-1]])
+        with patch.dict(os.environ, {'CARGO_TARGET_MY_HOST_RUNNER': 'custom'}):
+            self.assertIsNone(cargo_run.focused_groups(self.root, args))
         for options in (args[:-1] + ['keeps_orders'], [*args, '--', 'sim::unrelated::test'],
                         [*args, '--', '--exact'], [*args, '--no-run'], [*args, '--', '--list'],
                         [*args, '--features=custom'], [*args, '--tests'], [*args, '--workspace']):
@@ -390,6 +392,26 @@ class CargoRunTests(unittest.TestCase):
         self.assertEqual(cargo_run.focused_groups(self.root, args), ('one', ['motion']))
         (directory / 'other.rs').write_text(declaration)
         self.assertIsNone(cargo_run.focused_groups(self.root, args))
+
+    def test_unguarded_nested_path_cannot_infer_a_group_from_its_filename(self):
+        (self.root / 'Cargo.toml').write_text(
+            '[package]\nname = "one"\n[package.metadata.test-groups]\n'
+            'other = ["sim"]\nmotion = ["sim::movement"]\n')
+        directory = self.root / 'src/sim'
+        directory.mkdir(parents=True)
+        (directory / 'mod.rs').write_text(
+            '#[cfg(all(test, tests_other))]\n#[path = "suite.rs"]\nmod suite;\n')
+        (directory / 'suite.rs').write_text('#[path = "movement.rs"]\nmod nested;\n')
+        (directory / 'movement.rs').write_text('#[test]\nfn retains_its_orders() {}\n')
+        self.assertIsNone(cargo_run.focused_groups(
+            self.root, ['test', '-p', 'one', '--lib', 'retains_its_orders']))
+
+    def test_inference_needs_an_observable_libtest_result(self):
+        record = self.root / 'missing.jsonl'
+        self.assertEqual(cargo_run.run_recorded_tests(record), 0)
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(cargo_run.run_recorded_tests(record, inferred=True), 101)
+        self.assertIn('--all-tests', errors.getvalue())
 
     def test_empty_inferred_run_retries_with_the_original_filter_only_once(self):
         args = ['test', '-p', 'one', '--lib', 'keeps_its_orders']

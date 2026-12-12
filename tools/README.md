@@ -197,7 +197,11 @@ A single short name on a default-feature `--lib` run can also select a group.
 The runner checks for a unique literal occurrence in Rust source, including
 untracked files, and requires a direct test declaration. It checks again
 after waiting for a compile slot. A module named via `#[path]` can carry
-its own group declaration. Libtest gets the original filter. If the inferred
+its own group declaration. An unresolved path alias, explicit output format
+or target runner in the environment disables short-name inference. If a
+custom runner bypasses the recorder and the result of an inferred run is
+unknown, the command fails with a diagnostic instead of repeating a test
+that may have run. Libtest gets the original filter. If the inferred
 group has no match, the runner retries with the full crate compiled. For
 `--exact`, use the complete test path.
 

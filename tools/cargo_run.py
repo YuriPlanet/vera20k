@@ -349,6 +349,8 @@ def focused_groups(root: Path, args: list[str], *, infer: bool = True) -> tuple[
     if (infer and found == [[]] and '--lib' in options and not feature_options
             and not {'--no-run', '--tests', '--bins', '--all-targets', '--examples', '--benches',
                      '--list', '--exact'} & set(args)
+            and not any(arg.partition('=')[0] in {'--format', '--color'} for arg in args)
+            and not any(k.startswith('CARGO_TARGET_') and k.endswith('_RUNNER') for k in os.environ)
             and not any(arg.partition('=')[0] in {'--test', '--bin', '--example', '--bench'} for arg in options)):
         if group := unique_test_group(crate, filters[0]):
             found = [[group]]
@@ -722,6 +724,12 @@ def run_recorded_tests(record: Path, *, inferred: bool = False) -> int | object:
                 print(f'error: test failed: {executable} exited with status {status}', file=sys.stderr, flush=True)
                 failed = 101
     counts = [tuple(map(int, summary.groups())) for summary in counts if summary]
+    # A configured runner can bypass our recorder. Without a summary we
+    # cannot prove a match or safely repeat a test that might have run.
+    if inferred and not counts and not failed:
+        print('error: cannot verify the inferred group without a libtest summary. '
+              'Use --all-tests before -- to disable inference.', file=sys.stderr, flush=True)
+        return 101
     if counts and not any(map(sum, counts)):
         if inferred and not failed:
             return FOCUS_MISSED

@@ -384,8 +384,11 @@ def unique_test_group(crate: Crate, name: str) -> str | None:
             if declarations:
                 guard = re.search(r'#\[cfg\(all\(\s*test,\s*(?:any\(\s*)?(tests_\w+)[^\]]*\)\]\s*#\[\s*$',
                                   declarations[0])
-                if guard:
-                    return next((g for g in crate.groups if cfg_name(g) == guard[1]), None)
+                # An unguarded #[path] may be nested inside a differently
+                # gated parent. The physical filename cannot prove its group.
+                if not guard:
+                    return None
+                return next((g for g in crate.groups if cfg_name(g) == guard[1]), None)
 
         # Conventional module paths, or shared helpers with individually
         # gated tests. An inferred run with no match retries the full crate.
