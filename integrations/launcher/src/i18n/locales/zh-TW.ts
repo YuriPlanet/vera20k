@@ -80,7 +80,6 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       balanceOs: '⚖ 依 OS 平衡隊伍',
       teamStarts: '按隊伍出生',
       teamColors: '按隊伍配色',
-      avgOs: '平均 OS',
       joinTeam: (title) => `加入${title}`,
       openSlot: '空位',
       takeSeat: '入座',

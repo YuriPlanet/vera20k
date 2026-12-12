@@ -186,7 +186,6 @@ export interface Translations {
     balanceOs: string;
     teamStarts: string;
     teamColors: string;
-    avgOs: string;
     joinTeam: (title: string) => string;
     openSlot: string;
     takeSeat: string;

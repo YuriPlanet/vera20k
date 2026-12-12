@@ -80,7 +80,6 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       balanceOs: '⚖ OS 균형 맞추기',
       teamStarts: '팀 시작 위치',
       teamColors: '팀 색상',
-      avgOs: '평균 OS',
       joinTeam: (title) => `${title} 참가`,
       openSlot: '빈 자리',
       takeSeat: '자리 앉기',

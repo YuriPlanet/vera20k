@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, vi } from 'vitest';
+import { resetRoomReports } from '../../features/roomReadiness';
 import type {
   LocalMapEntry,
   MapCardPreview,
@@ -139,7 +140,7 @@ export const mocks = {
   joinPairedQuickMatch: vi.fn(async () => ({ events: [] })),
   probeRoomMap: vi.fn(async () => null as unknown),
   uploadRoomMap: vi.fn(async () => null as unknown),
-  downloadRoomMap: vi.fn(async () => null as unknown),
+  downloadRoomMap: vi.fn(async (_bin: string | null, _sha: string, _name: string, _onTransfer: () => void) => null as unknown),
   launchOnlineMatch: vi.fn(async () => null as unknown),
   resumeOnlineMatch: vi.fn(async () => ({
     pid: 8888,
@@ -241,6 +242,8 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.leaderboard = null;
   app.state.online.features = [];
   app.state.online.room.inRoom = false;
+  resetRoomReports(app.state.online.room);
+  app.state.online.room.roomProbe = null;
   app.state.online.room.localMapPath = null;
   app.state.online.room.localMapProbe = null;
   app.state.online.room.visitingLobby = false;

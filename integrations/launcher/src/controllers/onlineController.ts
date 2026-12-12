@@ -30,9 +30,7 @@ import {
 } from '../backend/tauriBridge';
 import type { EvaluatedAchievement } from '../features/achievementBadges';
 import {
-  areAllRoomHumansReady,
   isWhisperOrMention,
-  shouldTriggerAllReadyCue,
   type AudioCueKind,
 } from '../features/audioCues';
 import { selectQuickMatchLocalMaps } from '../features/liveHudAndQm';
@@ -71,7 +69,9 @@ import {
   type HostMapDraft,
   type RoomSeat,
 } from '../state/catalog';
-import { computeRoomReadySignature, persistConfig, recordRecentMap } from '../state/persistence';
+import { persistConfig, recordRecentMap } from '../state/persistence';
+import { allParticipantsReady, participantReadiness, resetRoomReports } from '../features/roomReadiness';
+import { createRoomNotices } from '../features/roomNotices';
 import {
   L,
   getActiveRoomMode,
@@ -497,7 +497,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   async function probeRoomAgreement(
     mapPath: string,
     room: ProbeRoom,
-    retry = false
+    retry = false,
+    current: () => boolean = () => true
   ): Promise<RoomMapProbeResult | null> {
     const rm = state.online.room;
     const modFolder = onlineRoomModFolder();
@@ -524,6 +525,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         room
       );
     } catch (err) {
+      if (!current()) return null;
       error = String(err);
       showToast(
         L(
@@ -536,8 +538,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'warning'
       );
     }
+    if (!current()) return null;
     rm.roomProbe = { key, result, error };
-    renderAll();
     return result;
   }
 
@@ -617,13 +619,38 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             team: !observer && r.teamsCount > 0 && me && me.team >= 0 ? { Team: me.team } : 'None',
           };
     try {
+      const reports = state.online.room.readyMap;
+      const name = state.online.nickname || state.user.name;
       const res = await sendLobbyCommand('choices', { row, slot, observer });
+      // Only other players receive the choices event. The sender must
+      // wait for the host's next publication before counting as ready.
+      if (reports === state.online.room.readyMap) {
+        reports[name] = false;
+        if (me) me.ready = false;
+        notices.observe();
+        applyLiveTickDomPatches({ roomLiveDirty: true });
+      }
       applyLobbyEvents(res);
     } catch (err) {
       showToast(String(err), 'warning');
     }
   }
 
+  const notices = createRoomNotices(() => applyLiveTickDomPatches({ chatDirty: true }), () => {
+    triggerLobbyCue(
+      'allReady',
+      L('All Players Ready', '全员已准备就绪', 'Alle Spieler bereit', 'ผู้เล่นพร้อมครบทุกคน', 'Tất cả người chơi đã sẵn sàng'),
+      L(
+        `Everyone in "${state.online.room.channelName}" is ready`,
+        `房间「${state.online.room.channelName}」全员已准备`,
+        `Alle in „${state.online.room.channelName}“ sind bereit`,
+        `ทุกคนในห้อง "${state.online.room.channelName}" พร้อมแล้ว`,
+        `Mọi người trong "${state.online.room.channelName}" đã sẵn sàng`
+      )
+    );
+  });
+  let latestSync = 0;
+  let availableDuringSync = -1;
   async function syncGuestMapAndReady(
     revision: number,
     hostOptions: Record<string, unknown>,
@@ -631,6 +658,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   ): Promise<void> {
     if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom) return;
     const rm = state.online.room;
+    // Options, host transfers and leaving the room replace the report set.
+    // A retry can also supersede a slow map fetch within the same revision.
+    const reports = rm.mapStatusMap;
+    const attempt = ++latestSync;
+    const current = () => attempt === latestSync && reports === rm.mapStatusMap && rm.inRoom && state.online.connected;
+    const localName = state.online.nickname || state.user.name;
+    const progress = (phase: typeof rm.localSync) => {
+      rm.localSync = phase;
+      notices.observe();
+      applyLiveTickDomPatches({ roomLiveDirty: true });
+    };
+    progress('syncing');
     const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
     const targetSha = String(meta.source_sha256 || '').toLowerCase();
     const launch = (hostOptions.launch || {}) as Record<string, unknown>;
@@ -655,6 +694,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
     let probeRes: RoomMapProbeResult | null = null;
     let agreement: RoomMapProbeResult | null = null;
+    let mapCheckFailed = false;
+    let archiveProbeFailed = false;
     const cacheTargetMatches = isOfficialMap
       ? Boolean(rm.localMapPath || (safeOfficialMapName && rm.officialMapFileName === safeOfficialMapName))
       : Boolean(rm.localMapPath);
@@ -669,7 +710,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (safeOfficialMapName) {
         try {
           const directProbe = room
-            ? await probeRoomAgreement(safeOfficialMapName, room, retry)
+            ? await probeRoomAgreement(safeOfficialMapName, room, retry, current)
             : await probeRoomMap(
                 state.engine.veraBin,
                 state.engine.ra2Dir,
@@ -677,6 +718,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
                 safeOfficialMapName,
                 modeId
               );
+          if (!current()) return;
+          archiveProbeFailed = !directProbe;
           if (directProbe && directProbe.sourceSha256 === targetSha) {
             rm.localMapPath = null;
             rm.officialMapFileName = safeOfficialMapName;
@@ -686,14 +729,28 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             if (room) agreement = directProbe;
           }
         } catch {
-          // Fall through to loose-file/lobby download lookup below.
+          archiveProbeFailed = true; // Still try the library or a loose copy.
         }
       }
       if (!probeRes) {
-        rm.mapDownloading = true;
-        applyLiveTickDomPatches({ roomLiveDirty: true });
+        if (!current()) return;
+        // The native lookup checks installed files first. Only announce a
+        // transfer when the request actually goes out to the map service.
+        let transfer: Promise<void> | undefined;
+        let fetching = true;
+        const onTransfer = () => {
+          if (!fetching || transfer || !current()) return;
+          progress('downloading');
+          if (version) transfer = sendLobbyCommand('map_status', {
+            status: 2, revision, version, rules_digest: rulesDigest,
+            map_digest: '', effective_map_digest: '0'.repeat(64), staging_digest: '',
+          }).then(applyLobbyEvents).catch(() => {});
+        };
         try {
-          const dl = await downloadRoomMap(state.engine.veraBin, targetSha, downloadFileName);
+          const dl = await downloadRoomMap(state.engine.veraBin, targetSha, downloadFileName, onTransfer);
+          fetching = false;
+          if (!current()) return;
+          progress('syncing');
           rm.localMapPath = dl.path;
           rm.officialMapFileName = null;
           probeRes = await probeRoomMap(
@@ -703,32 +760,44 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             dl.path,
             modeId
           );
+          if (!current()) return;
           rm.localMapProbe = probeRes;
           rm.localMapProbeModeId = modeId;
         } catch {
+          // A verified file that the engine cannot read is not a missing map.
+          mapCheckFailed = !fetching || archiveProbeFailed;
+          fetching = false;
           probeRes = null;
-        } finally {
-          rm.mapDownloading = false;
-          renderAll();
         }
+        // Order the final status after the transfer report even on failure.
+        await transfer;
+        if (!current()) return;
+        if (probeRes) renderAll(); // Refresh artwork for a newly resolved local path.
       }
     }
 
     const randomMapObj = (hostOptions.random_map || null) as Record<string, unknown> | null;
     const stagingDigest = await computeStagingDigestHex(randomMapObj?.start_staging);
+    if (!current()) return;
     rm.stagingDigest = stagingDigest;
 
     const hasMap = Boolean(probeRes && (targetSha.length !== 64 || probeRes.sourceSha256 === targetSha));
     const probeMapTarget =
       rm.localMapPath || (safeOfficialMapName ? rm.officialMapFileName || safeOfficialMapName : null);
     if (!agreement && room && hasMap && probeMapTarget) {
-      agreement = await probeRoomAgreement(probeMapTarget, room, retry);
+      agreement = await probeRoomAgreement(probeMapTarget, room, retry, current);
+      if (!current()) return;
     }
     const mapDigest = hasMap && probeRes ? probeRes.sourceSha256 : '';
     const effDigest = hasMap && probeRes ? probeRes.effectiveDigest : '0'.repeat(64);
     const verToSend = agreement?.version || probeRes?.version || version;
     const rulesToSend = agreement?.rulesDigest || probeRes?.rulesDigest || rulesDigest;
     const officialRules = officialRulesFields(agreement);
+    let issue: typeof rm.localSync = null;
+    if (mapCheckFailed || (room && hasMap && !agreement)) issue = 'checkFailed';
+    else if (!hasMap) issue = 'mapNeeded';
+    else if (typeof meta.effective_digest === 'string' && meta.effective_digest.length === 64 &&
+      meta.effective_digest.toLowerCase() !== effDigest.toLowerCase()) issue = 'mapMismatch';
 
     try {
       const ms = await sendLobbyCommand('map_status', {
@@ -742,7 +811,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         staging_digest: stagingDigest,
       });
       applyLobbyEvents(ms);
-      if (hasMap && (!room || agreement)) {
+      if (!current()) return;
+      // The service broadcasts map and ready events to the other members only.
+      reports[localName] = hasMap ? 1 : 0;
+      if (!issue) {
         const rd = await sendLobbyCommand('ready', {
           ready: true,
           revision,
@@ -754,9 +826,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           staging_digest: stagingDigest,
         });
         applyLobbyEvents(rd);
+        if (!current()) return;
+        rm.readyMap[localName] = true;
       }
+      progress(issue);
+      if (!issue) maybeAutoStartQuickMatch();
     } catch {
-      // Non-fatal if revision already advanced
+      if (current()) progress(issue ?? 'syncFailed');
+    }
+    // A library map can become available during the first lookup. Retry a
+    // miss once, after the original request has released the download file.
+    if (current() && !hasMap && availableDuringSync === attempt) {
+      await syncGuestMapAndReady(revision, hostOptions, true);
     }
   }
 
@@ -1128,6 +1209,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     rm.visitLobbyPending = false;
     const matchId = String(payload.match_id || '');
     rm.activeMatchId = matchId;
+    rm.compatibility.clear();
     triggerLobbyCue(
       'matchStarting',
       L('VERA20k — Match Starting!', 'VERA20k — 对局启动！', 'VERA20k — Match startet!', 'VERA20k — เริ่มแมตช์แล้ว!', 'VERA20k — Trận đấu bắt đầu!'),
@@ -1393,16 +1475,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
   function maybeAutoStartQuickMatch(): void {
     const rm = state.online.room;
-    if (!rm.inRoom || !rm.isHost || !rm.isQuickMatch || rm.qmAutoStarted || rm.startPending) return;
-    const humans = state.activeRoom.seats.filter((s) => !s.isAi);
-    if (humans.length !== 2) return;
-    const allReady = humans.every(
-      (s) => rm.readyMap[s.name] === true && rm.mapStatusMap[s.name] === 1
-    );
-    if (allReady) {
-      rm.qmAutoStarted = true;
-      void startOnlineRoomMatch();
-    }
+    if (!rm.inRoom || !rm.isHost || !rm.isQuickMatch || rm.qmAutoStarted || rm.startPending || rm.activeMatchId) return;
+    const humans = state.activeRoom.seats.filter(s => !s.isAi);
+    if (humans.length !== 2 || !humans.every(s => rm.readyMap[s.name])) return;
+    if (!allParticipantsReady(rm, participantReadiness(rm, state.activeRoom, true))) return;
+    rm.qmAutoStarted = true;
+    void startOnlineRoomMatch();
   }
 
   async function handleQuickMatchPairing(qmData: {
@@ -1477,6 +1555,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (!payload || !Array.isArray(payload.events) || payload.events.length === 0) return;
     let structuralDirty = false;
     let roomLiveDirty = false;
+    let checkQuickMatch = false;
     let qmLiveDirty = false;
     let ladderRatingsDirty = false;
     let chatDirty = false;
@@ -1546,9 +1625,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           rm.members = parsedMembers;
           rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
           rm.isHost = rm.hostName.toLowerCase() === myNick;
-          rm.readyMap = {};
-          rm.allReadyNotifiedKey = null;
-          rm.mapStatusMap = {};
+          notices.reset();
+          if (ev.kind === 'joined') notices.joined(state.online.nickname || state.user.name);
+          resetRoomReports(rm);
           rm.activeMatchId = null;
           rm.startPending = false;
           rm.visitingLobby = false;
@@ -1581,20 +1660,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               rm.officialRuleset = null;
               rm.roomProbe = null;
             }
-            rm.roomChatLines = [
-              {
-                time: formatTimeFromEpoch(),
-                from: 'System',
-                system: true,
-                text: L(
-                  `Entered live room: ${chName} (Host: ${rm.hostName})`,
-                  `已加入在线房间：${chName}（房主：${rm.hostName}）`,
-                  `Live-Raum betreten: ${chName} (Host: ${rm.hostName})`,
-                  `เข้าร่วมห้องออนไลน์แล้ว: ${chName} (โฮสต์: ${rm.hostName})`,
-                  `Đã vào phòng trực tuyến: ${chName} (Chủ phòng: ${rm.hostName})`
-                ),
-              },
-            ];
+            rm.roomChatLines = [];
           }
 
           const r = state.activeRoom;
@@ -1689,6 +1755,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             if (idx >= 0) rm.members[idx] = entry;
             else rm.members.push(entry);
             if (!wasAlreadyInRoom) {
+              notices.joined(entry.name);
               rm.allReadyNotifiedKey = null;
             }
             const myNickLower = (state.online.nickname || state.user.name).toLowerCase();
@@ -1796,6 +1863,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             delete rm.readyMap[name];
             rm.allReadyNotifiedKey = null;
             delete rm.mapStatusMap[name];
+            rm.compatibility.delete(name);
+            notices.forget(name);
             const wasSeated = state.activeRoom.seats.some((s) => s.name === name);
             state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== name);
             state.activeRoom.spectators = state.activeRoom.spectators.filter((s) => s.name !== name);
@@ -1817,7 +1886,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const wasHost = rm.isHost;
           rm.hostName = newHost;
           rm.isHost = newHost.toLowerCase() === (state.online.nickname || '').toLowerCase();
-          rm.readyMap = {};
+          notices.reset();
+          resetRoomReports(rm);
           rm.startPending = false;
           rm.allReadyNotifiedKey = null;
           if (ch && typeof ch.name === 'string' && ch.name.trim()) {
@@ -1875,6 +1945,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           continue;
         }
         const wasInRoom = state.online.room.inRoom;
+        notices.reset();
         clearLiveRoomState();
         if (ev.kind === 'kicked') {
           const by = String(((p.by as Record<string, unknown> | undefined)?.name) || 'Host');
@@ -1909,12 +1980,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           p.official_ruleset && typeof p.official_ruleset === 'object'
             ? (p.official_ruleset as Record<string, unknown>)
             : null;
-        state.online.room.readyMap = {};
-        state.online.room.mapStatusMap = {};
+        resetRoomReports(state.online.room, true);
         hydrateActiveRoomFromHostOptions(rev, optsObj);
+        notices.settings(state.activeRoom.options.speed);
         void syncGuestMapAndReady(rev, optsObj);
         structuralDirty = true;
       } else if (ev.kind === 'choices') {
+        if (typeof p.from === 'string') {
+          state.online.room.readyMap[p.from] = false;
+          roomLiveDirty = true;
+        }
         if (state.online.room.isHost) {
           const from = String(p.from || '');
           const isObs = Boolean(p.observer);
@@ -2030,7 +2105,6 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         const evRev = typeof p.revision === 'number' ? p.revision : null;
         if (from && (evRev === null || evRev === state.online.room.revision)) {
           const isReady = Boolean(p.ready);
-          const wasAllReady = areAllRoomHumansReady(state.activeRoom.seats);
           state.online.room.readyMap[from] = isReady;
           const seat = state.activeRoom.seats.find(
             (s) => s.name === from || s.name.toLowerCase() === from.toLowerCase()
@@ -2039,38 +2113,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           if (!isReady) {
             state.online.room.allReadyNotifiedKey = null;
           }
-          const myNickLower = (state.online.nickname || state.user.name).toLowerCase();
-          if (
-            state.online.room.inRoom &&
-            isReady &&
-            from.toLowerCase() !== myNickLower &&
-            shouldTriggerAllReadyCue(wasAllReady, state.activeRoom.seats)
-          ) {
-            const sig = computeRoomReadySignature();
-            if (sig !== state.online.room.allReadyNotifiedKey) {
-              state.online.room.allReadyNotifiedKey = sig;
-              triggerLobbyCue(
-                'allReady',
-                L('All Players Ready', '全员已准备就绪', 'Alle Spieler bereit', 'ผู้เล่นพร้อมครบทุกคน', 'Tất cả người chơi đã sẵn sàng'),
-                L(
-                  `Everyone in "${state.online.room.channelName}" is ready`,
-                  `房间「${state.online.room.channelName}」全员已准备`,
-                  `Alle in „${state.online.room.channelName}“ sind bereit`,
-                  `ทุกคนในห้อง "${state.online.room.channelName}" พร้อมแล้ว`,
-                  `Mọi người trong "${state.online.room.channelName}" đã sẵn sàng`
-                )
-              );
-            }
-          }
-          maybeAutoStartQuickMatch();
+          checkQuickMatch = true;
           roomLiveDirty = true;
         }
       } else if (ev.kind === 'map_status') {
         const from = String(p.from || '');
         const evRev = typeof p.revision === 'number' ? p.revision : null;
         if (from && (evRev === null || evRev === state.online.room.revision)) {
-          state.online.room.mapStatusMap[from] = Number(p.status ?? 0);
-          maybeAutoStartQuickMatch();
+          if (p.status !== 0 && p.status !== 1 && p.status !== 2) continue;
+          state.online.room.mapStatusMap[from] = p.status;
+          checkQuickMatch = true;
           roomLiveDirty = true;
         }
       } else if (ev.kind === 'timing_confirmed') {
@@ -2150,8 +2202,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
       } else if (ev.kind === 'map_available') {
         const rm = state.online.room;
-        if (rm.inRoom && rm.hostOptions) {
-          void syncGuestMapAndReady(rm.revision, rm.hostOptions);
+        const meta = rm.hostOptions?.map_metadata as { source_sha256?: string } | undefined;
+        if (!rm.inRoom || !rm.hostOptions || (p.resource && p.resource !== 'map') || (p.digest && p.digest !== meta?.source_sha256)) continue;
+        if (rm.localSync === 'syncing' || rm.localSync === 'downloading') {
+          availableDuringSync = latestSync;
+        } else if (rm.mapStatusMap[state.online.nickname || state.user.name] !== 1) {
+          void syncGuestMapAndReady(rm.revision, rm.hostOptions, true);
         }
       } else if (ev.kind === 'balance') {
         if (state.online.room.isHost && Array.isArray(p.teams)) {
@@ -2188,15 +2244,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           'เชื่อมต่อรีเลย์แมตช์ออนไลน์อีกครั้งแล้ว ✓',
           'Đã khôi phục kết nối relay trận trực tuyến ✓'
         );
-        state.online.room.roomChatLines.push({
-          time: formatTimeFromEpoch(),
-          from: 'System',
-          system: true,
-          text: msgText,
-        });
         showToast(msgText, 'success');
         roomLiveDirty = true;
-        chatDirty = true;
       } else if (ev.kind === 'start_rejected') {
         state.online.room.startPending = false;
         state.online.room.qmAutoStarted = false;
@@ -2313,6 +2362,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } else if (ev.kind === 'chat') {
         const fromObj = (p.from || {}) as Record<string, unknown>;
         const fromName = String(fromObj.name || 'System');
+        if (notices.receive(p)) {
+          roomLiveDirty = true;
+          chatDirty = true;
+          continue;
+        }
         const rawText = String(p.text || '');
         if (!rawText) continue;
 
@@ -2414,6 +2468,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }
     }
 
+    if (roomLiveDirty || structuralDirty) notices.observe();
+    if (checkQuickMatch) maybeAutoStartQuickMatch();
     if (namesToFetch.length) requestLadderForNames(namesToFetch);
     if (structuralDirty) {
       renderAll();

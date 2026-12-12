@@ -80,7 +80,6 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       balanceOs: '⚖ OS ile Dengele',
       teamStarts: 'Takım Başlangıçları',
       teamColors: 'Takım Renkleri',
-      avgOs: 'Ort. OS',
       joinTeam: (title) => `Katıl: ${title}`,
       openSlot: 'Boş Yer',
       takeSeat: 'Yere otur',
