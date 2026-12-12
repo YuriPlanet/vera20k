@@ -311,8 +311,42 @@ html.atmo-violet-active .brand-logo-aurora {
   backdrop-filter: blur(18px);
 }
 #modal-root > .glass-modal {
-  max-width: calc(100vw - 1.5rem);
+  min-width: 0;
   max-height: calc(100vh - 2rem);
+}
+
+/* These dialogs use a fixed design width. The three fluid panels below
+   already size their individual controls, so never scale them twice. */
+#modal-root > .glass-modal:not(.settings-dialog, .create-room-dialog, .map-picker),
+dialog.rule-presets {
+  zoom: var(--viewport-scale, 1);
+  max-height: calc(88vh / var(--viewport-scale, 1));
+}
+#modal-root > .glass-modal.w-full { overflow-y:auto; }
+#modal-root > .glass-modal:has(#cmd-inp) { max-height: calc(75vh / var(--viewport-scale, 1)); }
+
+/* Grow controls from the 1200 × 750 layout. On ultrawide windows the
+   shorter axis limits row height, while panels can use the extra width.
+   The player's Interface size multiplies the result at every resolution. */
+#modal-root, .vera-select-menu {
+  --dialog-unit: calc(max(1px, .4px + min(.05vw, .08vh)) * var(--ui-scale, 1));
+  --dialog-caption: calc(13 * var(--dialog-unit));
+  --dialog-text: calc(14 * var(--dialog-unit));
+  --dialog-label: calc(15 * var(--dialog-unit));
+  --dialog-title: calc(17 * var(--dialog-unit));
+}
+#modal-root:has(> :is(.settings-dialog, .create-room-dialog, .map-picker)) {
+  padding: 3vmin;
+}
+#modal-root :is(.settings-dialog, .create-room-dialog, .map-picker) select.sc-input {
+  background-size: .65em .36em;
+  background-position: right .8em center;
+  padding-right: 2.3em;
+}
+/* Dropdowns are attached to the body, outside their parent dialog. */
+#modal-root:has(> :is(.settings-dialog, .create-room-dialog, .map-picker)) ~ .vera-select-menu .vera-select-item {
+  font-size: var(--dialog-caption);
+  padding: .45em .7em;
 }
 
 .vera-online-cover-scrim {
@@ -1272,8 +1306,8 @@ button:not(.vera-select-item):hover:not(:disabled):not(.is-disabled) .vera-flag,
 }
 
 @keyframes mapCrossfade {
-  from { opacity: 0.35; transform: scale(1.02); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0.35; }
+  to { opacity: 1; }
 }
 .map-fade {
   animation: mapCrossfade 220ms ease-out;
@@ -1543,43 +1577,13 @@ body.planet-view #main-stage {
   color: #ffffff;
 }
 
-/* Floating Active Room / Queue Live HUD Pill */
-@keyframes hudReadyGlow {
-  0%, 100% {
-    box-shadow:
-      0 8px 22px rgba(0, 0, 0, 0.58),
-      0 0 12px rgba(54, 227, 136, 0.24),
-      inset 0 1px 0 rgba(180, 255, 214, 0.24);
-  }
-  50% {
-    box-shadow:
-      0 8px 24px rgba(0, 0, 0, 0.62),
-      0 0 20px rgba(54, 227, 136, 0.46),
-      inset 0 1px 0 rgba(210, 255, 228, 0.36);
-  }
-}
-
+/* Quick Match queue controls */
 .live-hud-pill {
-  background: linear-gradient(180deg, rgba(8, 20, 40, 0.84) 0%, rgba(4, 11, 24, 0.9) 100%);
-  border: 1px solid rgba(92, 178, 255, 0.44);
-  box-shadow:
-    0 8px 22px rgba(0, 0, 0, 0.55),
-    0 0 14px rgba(46, 138, 244, 0.16),
-    inset 0 1px 0 rgba(174, 224, 255, 0.2);
+  border: 1px solid rgba(110, 196, 255, 0.58);
   backdrop-filter: blur(16px) saturate(1.18);
   -webkit-backdrop-filter: blur(16px) saturate(1.18);
   transition: opacity 220ms ease, border-color 160ms ease, box-shadow 160ms ease;
-}
-
-.live-hud-pill[data-hud-tone="ready"] {
-  background: linear-gradient(180deg, rgba(8, 36, 26, 0.88) 0%, rgba(4, 19, 15, 0.92) 100%);
-  border-color: rgba(62, 230, 142, 0.72);
-  animation: hudReadyGlow 2.2s ease-in-out infinite;
-}
-
-.live-hud-pill[data-hud-tone="qm"] {
   background: linear-gradient(180deg, rgba(16, 30, 56, 0.88) 0%, rgba(7, 15, 30, 0.92) 100%);
-  border-color: rgba(110, 196, 255, 0.58);
   box-shadow:
     0 8px 22px rgba(0, 0, 0, 0.58),
     0 0 16px rgba(64, 172, 255, 0.24),
@@ -1664,9 +1668,7 @@ body.planet-view #live-activity-hud {
 body.backdrop-paused .qm-radar-sweep,
 body.backdrop-static .qm-radar-sweep,
 body.backdrop-paused .qm-radar-blip,
-body.backdrop-static .qm-radar-blip,
-body.backdrop-paused .live-hud-pill[data-hud-tone="ready"],
-body.backdrop-static .live-hud-pill[data-hud-tone="ready"] {
+body.backdrop-static .qm-radar-blip {
   animation-play-state: paused;
 }
 
@@ -1958,10 +1960,10 @@ html[lang="vi"] .top-nav-tab.top-nav-tab {
    Orbit View Subtle Credits Pill
    ========================================================================= */
 #orbit-view-actions {
-  position: fixed;
-  bottom: 3.75rem;
-  left: 50%;
-  transform: translateX(-50%) translateY(10px);
+  grid-area: stage;
+  place-self: end center;
+  margin-bottom: 1rem;
+  transform: translateY(10px);
   z-index: 25;
   opacity: 0;
   visibility: hidden;
@@ -1971,7 +1973,7 @@ html[lang="vi"] .top-nav-tab.top-nav-tab {
 body.planet-view:not(.credits-roll-active) #orbit-view-actions {
   opacity: 0.92;
   visibility: visible;
-  transform: translateX(-50%) translateY(0);
+  transform: translateY(0);
   pointer-events: auto;
   transition: opacity 280ms ease, transform 280ms ease, visibility 0s linear 0s;
 }

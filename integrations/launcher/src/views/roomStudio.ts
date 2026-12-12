@@ -1,3 +1,9 @@
+import { roomPreferences } from '../state/playPreferences';
+import { freshRoomOptions } from '../state/store';
+import { persistConfig } from '../state/persistence';
+import { renderRuleSummary } from '../features/ruleSummary';
+import { playText } from '../features/playText';
+import { speedCodes } from '../ui/matchChoices';
 import {
   resumeLobbyMatch,
   sendLobbyCommand,
@@ -46,6 +52,7 @@ import {
   renderTeamMenuOptionsHtml,
   resolvePlayerBadgeForDisplay,
   setActiveRoomGameMode,
+  speedCodeToLabel,
 } from '../ui/rosterAndLobbyFormat';
 
 export interface RoomStudioViewContext {
@@ -442,7 +449,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
+    <div class="match-columns grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
         <!-- Quiet, uncluttered header bar: it wraps onto a second row rather than hide tools in a narrow window -->
         <div id="room-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
@@ -685,7 +692,9 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                 previewRuntime.lastRoomMapImgSrc = roomPreview.src;
                 return `<img src="${esc(roomPreview.src)}" alt="${esc(mText.name)}" decoding="sync" class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${animateFade ? 'map-fade' : ''} ${roomPreview.isLoading ? 'opacity-65' : ''}" />`;
               })()}
+              ${roomPreview.spawns.length > 16 ? `<button id="room-show-starts" class="large-map-toggle" aria-pressed="${state.showLargeMapStarts}">${esc(state.showLargeMapStarts ? tr().openLobbies.spawnsOn : tr().openLobbies.spawnsOff)}</button>` : ''}
               ${roomPreview.spawns
+                .filter(sp => roomPreview.spawns.length <= 16 || state.showLargeMapStarts || startOccupants[sp.n]?.length)
                 .map((sp) => {
                   const occs = startOccupants[sp.n] || [];
                   const primary = occs[0];
@@ -745,8 +754,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             </label>
             <label class="sm:col-span-2 flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
               <span class="truncate">${esc(t.gameSpeed)}</span>
-              <select id="room-speed-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                ${['90 FPS (VERA)', '60 FPS (Fast)', '45 FPS', '30 FPS', '20 FPS', '15 FPS']
+              <select id="room-speed-sel" ${!isHost || rm.isQuickMatch ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 disabled:opacity-60">
+                ${speedCodes.map(speedCodeToLabel)
                   .map(
                     (v) =>
                       `<option value="${v}" ${r.options.speed === v ? 'selected' : ''}>${esc(
@@ -764,28 +773,9 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             ${renderRoomSwitch('data-opt-toggle="crates"', tr().engineUi.optCrates, r.options.crates, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="buildOffAlly"', tr().engineUi.optBuildOffAlly, roomOnlineMode.allies_allowed && r.options.buildOffAlly, !isHost || !roomOnlineMode.allies_allowed)}
           </div>
-          <div class="pt-2 border-t border-[#52a0f2]/15 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1 min-w-0">
-              ${activeExtraRoomTags
-                .slice(0, 4)
-                .map(
-                  (tag) =>
-                    `<button type="button" data-room-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-medium bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white hover:border-[#82c8ff]/65 cursor-pointer transition-colors">${esc(tag)}</button>`
-                )
-                .join('')}
-              ${
-                activeExtraRoomTags.length > 4
-                  ? `<button type="button" data-room-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white cursor-pointer">+${activeExtraRoomTags.length - 4}</button>`
-                  : ''
-              }
-            </div>
-            <button id="room-more-options-btn" type="button" class="ghost-action h-6 px-2 text-[11px] font-medium text-[#8ab6e2] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0 ml-auto">
-              <span>${esc(L('More Options', '更多选项', 'Weitere Optionen', 'ตัวเลือกเพิ่มเติม', 'Tùy chọn thêm'))}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-          </div>
         </div>
         </div>
+          ${renderRuleSummary('room', activeExtraRoomTags)}
             `
             : `
         <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2">
@@ -794,9 +784,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             <span>${esc(L('Back', '返回', 'Zurück', 'กลับ', 'Quay lại'))}</span>
           </button>
           <span class="text-xs font-bold uppercase tracking-[0.1em] text-white truncate">${esc(L('More Options', '更多选项', 'Weitere Optionen', 'ตัวเลือกเพิ่มเติม', 'Tùy chọn thêm'))}</span>
-          <span class="w-12 shrink-0"></span>
+          ${isHost && !rm.isQuickMatch ? `<button id="room-reset-rules" class="mode-link" title="${esc(playText('restore'))}">↺ ${esc(playText('reset'))}</button>` : ''}
         </div>
         <div data-scroll-key="room-more-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-xs">
+          ${rm.isQuickMatch ? '' : `<p class="text-[#a8caec] text-[13px]">${esc(isHost ? playText('modeDefaults') : playText('guestRules'))}</p>`}
           ${
             missingRoomMap
               ? `<div class="p-2.5 rounded-[3px] bg-[#2a1d06]/85 border border-[#f59e0b]/55 flex items-center justify-between gap-2 text-xs text-[#fde68a]">
@@ -805,20 +796,12 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                 </div>`
               : ''
           }
-          <div class="recessed-panel rounded-[3px] p-3 space-y-2">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+          <div class="recessed-panel rounded-[3px] p-3">
+            <div class="grid grid-cols-1">
               <label class="flex items-center justify-between gap-2 min-w-0 text-[#98bce4]">
                 <span class="truncate font-medium">${esc(tr().engineUi.gameModeLabel)}</span>
                 <select id="room-mode-sel" ${!isHost ? 'disabled' : ''} class="game-select h-7 pl-2 rounded-[3px] text-xs font-semibold text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
                   ${roomModeOptions.map((m) => `<option value="${m.id}" ${roomMode.id === m.id ? 'selected' : ''}>${esc(tr().gameModes[m.id] || m.label)}</option>`).join('')}
-                </select>
-              </label>
-              <label class="flex items-center justify-between gap-2 min-w-0 text-[#98bce4]">
-                <span class="truncate font-medium">${esc(tr().engineUi.techLabel)}</span>
-                <select id="room-tech-sel" ${!isHost ? 'disabled' : ''} class="game-select h-7 pl-2 rounded-[3px] text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                  ${Array.from({ length: 10 }, (_, i) => i + 1)
-                    .map((v) => `<option value="${v}" ${r.options.techLevel === v ? 'selected' : ''}>TL ${v}</option>`)
-                    .join('')}
                 </select>
               </label>
             </div>
@@ -894,7 +877,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       </div>
     </div>
 
-    <div id="room-footer-actions" class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
+    <div id="room-footer-actions" class="match-actions">
       ${
         isHost
           ? `<button id="room-start-btn" ${rm.startPending ? 'disabled' : ''} class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer ${rm.startPending ? 'opacity-65' : ''}">${esc(
@@ -917,6 +900,12 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const roomCrateLimitSel = document.getElementById('room-crate-limit-sel') as HTMLSelectElement | null;
   if (roomCrateLimitSel) roomCrateLimitSel.value = String(state.activeRoom.options.upgradeCrateLimit);
 
+  const rememberRules = (edits: Partial<typeof r.options>) => {
+    if (!isHost || rm.isQuickMatch) return;
+    // After a handover, unedited rules still belong to the previous host.
+    state.hostRules = roomPreferences({ ...state.hostRules, ...edits });
+    void persistConfig();
+  };
   const syncAfterRoomEdit = (uploadMap = false) => {
     if (!liveRoom) return;
     if (rm.isHost) void ctx.publishHostOptions(uploadMap);
@@ -953,14 +942,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-mode-sel') {
         if (liveRoom && !isHost) return;
         setActiveRoomGameMode(Number(sel.value));
-        ctx.renderAll();
-        syncAfterRoomEdit(false);
-        return;
-      }
-      if (sel.id === 'room-tech-sel') {
-        if (liveRoom && !isHost) return;
-        state.activeRoom.options.techLevel = Number(sel.value);
-        state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
         return;
@@ -1042,8 +1023,9 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         return;
       }
       if (sel.id === 'room-speed-sel') {
-        if (liveRoom && !isHost) return;
+        if (!isHost || rm.isQuickMatch) return;
         state.activeRoom.options.speed = sel.value;
+        rememberRules({ speed: r.options.speed });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1052,6 +1034,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-credits-sel') {
         if (liveRoom && !isHost) return;
         state.activeRoom.options.credits = Number(sel.value);
+        rememberRules({ credits: r.options.credits });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1060,6 +1043,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-units-sel') {
         if (liveRoom && !isHost) return;
         state.activeRoom.options.unitCount = Number(sel.value);
+        rememberRules({ unitCount: r.options.unitCount });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1069,6 +1053,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         if (liveRoom && !isHost) return;
         const v = Number(sel.value);
         state.activeRoom.options.superweaponLimit = v >= 2 && v <= 20 ? v : 0;
+        rememberRules({ superweaponLimit: r.options.superweaponLimit });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1077,6 +1062,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-crate-limit-sel') {
         if (liveRoom && !isHost) return;
         state.activeRoom.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(sel.value);
+        rememberRules({ upgradeCrateLimit: r.options.upgradeCrateLimit });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1157,6 +1143,19 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       }
     },
     onClick: (_e, target) => {
+      if (target.closest('#room-show-starts')) {
+        state.showLargeMapStarts = !state.showLargeMapStarts;
+        ctx.renderAll();
+        return;
+      }
+      if (target.closest('#room-reset-rules') && isHost && !rm.isQuickMatch) {
+        r.options = freshRoomOptions();
+        rememberRules(r.options);
+        r.revision++;
+        ctx.renderAll();
+        syncAfterRoomEdit(false);
+        return;
+      }
       if (target.closest('#room-dl-map-btn')) {
         if (rm.hostOptions) void ctx.syncGuestMapAndReady(rm.revision, rm.hostOptions);
         return;
@@ -1165,7 +1164,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         if (rm.hostOptions) void ctx.syncGuestMapAndReady(rm.revision, rm.hostOptions, true);
         return;
       }
-      if (target.closest('#room-more-options-btn') || target.closest('[data-room-open-more]')) {
+      if (target.closest('#room-more-options-btn')) {
         if (state.activeRoom.optionsTab !== 'rules') {
           state.activeRoom.optionsTab = 'rules';
           ctx.renderAll();
@@ -1391,6 +1390,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         const cur = state.activeRoom.options[k];
         if (typeof cur === 'boolean') {
           (state.activeRoom.options[k] as boolean) = !cur;
+          rememberRules({ [k]: !cur });
           state.activeRoom.revision++;
           ctx.renderAll();
           syncAfterRoomEdit(false);
@@ -1403,6 +1403,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         const k = banToggleEl.dataset.banToggle as keyof typeof state.activeRoom.options.bans;
         if (k in state.activeRoom.options.bans) {
           state.activeRoom.options.bans[k] = !state.activeRoom.options.bans[k];
+          rememberRules({ bans: { ...state.hostRules.bans, [k]: r.options.bans[k] } });
           enforceRoomBansOnSeats();
           state.activeRoom.revision++;
           ctx.renderAll();

@@ -442,9 +442,13 @@ describe('Online Room Studio & protocol parity', () => {
 
     const moreOptsBtn = document.getElementById('room-more-options-btn')!;
     expect(moreOptsBtn.closest('#room-footer-actions')).toBeNull();
-    expect(moreOptsBtn.closest('.recessed-panel')).not.toBeNull();
+    expect(moreOptsBtn.closest('.rule-strip')?.closest('.floating-glass')).not.toBeNull();
+    expect(moreOptsBtn.closest('[data-scroll-key="room-options-scroll"]')).toBeNull();
+    // Other clients may supply a custom tech level. Keep it through unrelated edits.
+    app.state.activeRoom.options.techLevel = 7;
     moreOptsBtn.click();
     assertNoDuplicateIds('room-more-options-inline');
+    expect(document.getElementById('room-tech-sel')).toBeNull();
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('.map-art-frame')).toBeNull();
     expect(app.state.activeRoom.seats.some((s) => s.country === 'France')).toBe(true);
@@ -464,7 +468,7 @@ describe('Online Room Studio & protocol parity', () => {
     restoreModeSel.value = '1';
     restoreModeSel.dispatchEvent(new Event('change'));
 
-    // Set Superweapon Limit = 4, No Spy, Watching = off, Tech Level = 7, Fog of War = true inside full-panel More Options
+    // Set Superweapon Limit = 4, No Spy, Watching = off, Fog of War = true inside full-panel More Options
     document.querySelector<HTMLElement>('.recessed-panel [data-ban-toggle="spy"]')!.click();
     const swSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-sw-limit-sel')!;
     swSel.value = '4';
@@ -472,15 +476,19 @@ describe('Online Room Studio & protocol parity', () => {
     const watchSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-watching-sel')!;
     watchSel.value = 'off';
     watchSel.dispatchEvent(new Event('change'));
-    const techSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-tech-sel')!;
-    techSel.value = '7';
-    techSel.dispatchEvent(new Event('change'));
     document.querySelector<HTMLElement>('.recessed-panel [data-opt-toggle="fogOfWar"]')!.click();
     document.getElementById('room-more-options-back')!.click();
-    expect(document.getElementById('room-tech-sel')).toBeNull();
+    expect(document.getElementById('room-mode-sel')).toBeNull();
     expect(document.querySelector('.map-art-frame')).not.toBeNull();
-    // Active rules/bans surface as compact summary pills in the options box
-    expect(document.querySelectorAll('[data-room-open-more]').length).toBeGreaterThan(0);
+    // The compact summary is a single keyboard stop, with every rule available by name.
+    const summary = document.getElementById('room-more-options-btn')!;
+    expect(document.querySelectorAll('.rule-strip button')).toHaveLength(1);
+    expect(summary.title).toContain('TL 7');
+    expect(summary.getAttribute('aria-label')).toContain(summary.title);
+    expect(summary.querySelector('.rule-count')).not.toBeNull();
+    summary.querySelector<HTMLElement>('[data-room-open-more]')!.click();
+    expect(document.getElementById('room-mode-sel')).not.toBeNull();
+    document.getElementById('room-more-options-back')!.click();
 
     // Picking an AI's color from a human seat that was Random (with stale matching colorIdx) reassigns the AI to a distinct free color
     if (!app.state.activeRoom.seats.some((s) => s.isAi)) {

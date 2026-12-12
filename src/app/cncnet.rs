@@ -560,7 +560,8 @@ impl App {
             }
         }
         state.external_launch.begin(progress);
-        state.settings.choose_game_speed(request.game_speed);
+        state.settings.use_launch_speed(request.game_speed);
+        state.settings.use_launch_cheats(request.offline_cheats);
         super::shell_movies_credits::destroy_current_shell_dialog(
             &mut state.frontend.chrome,
             &mut state.frontend.main_menu,
@@ -591,7 +592,7 @@ impl App {
                 let side = campaign.side;
                 let campaign_id = campaign.campaign_id;
                 let startup = campaign.prepare_startup(catalog, request.game_speed, &mut clock)?;
-                state.settings.choose_difficulty(startup.difficulty());
+                state.settings.use_launch_difficulty(startup.difficulty());
                 state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
                 log::info!(
                     "CnCNet campaign: scenario={}, side={}, difficulty={}, client_campaign_id={}",

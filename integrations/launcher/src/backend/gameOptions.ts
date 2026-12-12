@@ -35,11 +35,20 @@ export interface GameBinding {
   defaultName: string;
 }
 
+export interface MatchDefaults {
+  originalAi?: boolean;
+  offlineCheats?: boolean;
+  /** Stored launch code, not the position on the offline slider. */
+  gameSpeed: number;
+  difficulty: number;
+}
+
 export interface GameOptions {
   version: 1;
   revision: string;
   installed: boolean;
   rulesChanged: boolean;
+  matchDefaults?: MatchDefaults;
   rows: GameRow[];
   keyboard: GameBinding[] | null;
   screens: {
@@ -59,6 +68,7 @@ export interface OptionsTarget {
 }
 
 export interface OptionsRequest {
+  defaultsOnly?: boolean;
   keyboard?: boolean;
   revision?: string;
   changes?: Record<string, GameValue>;

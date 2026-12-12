@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineExitEvent, ProbeResult } from '../backend/tauriBridge';
+import { launcherViewportScale, syncLauncherViewport } from '../ui/dom';
 import { buildDiscordRoomInviteText, buildDiscordSeedInviteText, buildDiscordWatchInviteText, computeDiscordPresence, parseDeepLinkUrl } from '../features/invites';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
@@ -30,6 +31,40 @@ afterEach(() => {
 });
 
 describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => {
+  it('scales smoothly from a maximized window into fullscreen and through 4K', () => {
+    expect(launcherViewportScale(1024, 680)).toBe(1);
+    expect(launcherViewportScale(3440, 720)).toBe(1);
+    expect(launcherViewportScale(1680, 2160)).toBe(1);
+    const maximized = launcherViewportScale(3355, 1378);
+    const fullscreen = launcherViewportScale(3440, 1440);
+    expect(maximized).toBeGreaterThan(launcherViewportScale(1920, 1080));
+    expect(fullscreen).toBeGreaterThan(maximized);
+    expect(launcherViewportScale(3440, 1441)).toBeCloseTo(fullscreen + 0.001, 5);
+    expect(launcherViewportScale(3840, 2160)).toBeGreaterThan(fullscreen);
+  });
+
+  it('returns to compact size without overwriting the player’s interface size', () => {
+    const root = document.documentElement.style;
+    const preference = app.state.engine.uiScale;
+    const savedFont = root.fontSize;
+    const previous = root.getPropertyValue('--viewport-scale');
+    try {
+      vi.stubGlobal('innerWidth', 3440);
+      vi.stubGlobal('innerHeight', 1440);
+      syncLauncherViewport();
+      expect(Number(root.getPropertyValue('--viewport-scale'))).toBeGreaterThan(1);
+      vi.stubGlobal('innerWidth', 1024);
+      vi.stubGlobal('innerHeight', 680);
+      syncLauncherViewport();
+      expect(root.getPropertyValue('--viewport-scale')).toBe('1');
+      expect(root.fontSize).toBe(savedFont);
+      expect(app.state.engine.uiScale).toBe(preference);
+    } finally {
+      vi.unstubAllGlobals();
+      root.setProperty('--viewport-scale', previous);
+    }
+  });
+
   it('handles cancelled engine exits cleanly without popping crash diagnostics, while failed exits open diagnostics', () => {
     const baseExit: EngineExitEvent = {
       pid: 1234,
@@ -113,6 +148,45 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     ).toBe(true);
   });
 
+  it('uses the paths that passed discovery when an old installation has moved', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.loadConfig.mockResolvedValueOnce({
+      veraBin: '/old/vera20k', ra2Dir: '/old/ra2', playerName: 'Player', uiLang: 'en',
+      translateLang: 'EN', activeMod: null, customMapsDir: null, hideOnLaunch: false,
+    });
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/new/vera20k', ra2Dir: '/new/ra2', ra2Valid: true, platform: 'macos',
+      isAppBundle: false, veraDataDir: '/new',
+    });
+    await app.boot();
+    expect(app.state.engine).toMatchObject({ veraBin: '/new/vera20k', ra2Dir: '/new/ra2', ra2Valid: true });
+  });
+
+  it('rechecks the typed game folder and keeps valid paths when detecting remaining files', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    Object.assign(app.state.engine, { veraBin: '/custom/vera20k', ra2Dir: null, ra2Valid: false });
+    const install = {
+      veraBin: '/custom/vera20k', ra2Dir: '/game', ra2Valid: true, platform: 'macos',
+      isAppBundle: false, veraDataDir: '/custom',
+    };
+    mocks.detectInstall.mockResolvedValue(install);
+    app.openAccountModal('install');
+    const field = () => document.querySelector<HTMLInputElement>('#acc-ra2-dir')!;
+    field().value = '/wrong';
+    document.getElementById('acc-reprobe')!.click();
+    await flushAsync();
+    expect(app.state.engine.ra2Valid).toBe(false);
+    expect(field().value).toBe('/wrong');
+    field().value = '/game';
+    document.getElementById('acc-reprobe')!.click();
+    await flushAsync();
+    expect(app.state.engine.ra2Valid).toBe(true);
+    expect(document.getElementById('modal-root')!.textContent).toContain('Ready to play');
+    document.getElementById('acc-autodetect')!.click();
+    await flushAsync();
+    expect(mocks.detectInstall).toHaveBeenLastCalledWith('/custom/vera20k', '/game');
+  });
+
   it('awaits saveConfig() before calling launchVeraDirect() from Settings direct launch', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
@@ -180,11 +254,13 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     document.querySelector<HTMLButtonElement>('[data-ui-scale="110"]')!.click();
     expect(app.state.engine.uiScale).toBe(110);
     expect(document.documentElement.style.fontSize).toBe('22.88px');
+    expect(document.documentElement.style.getPropertyValue('--ui-scale')).toBe('1.1');
 
     // Restore 100% scale so other tests stay clean; 100% is 1.3 × the 16px browser default
     document.querySelector<HTMLButtonElement>('[data-ui-scale="100"]')!.click();
     expect(app.state.engine.uiScale).toBe(100);
     expect(document.documentElement.style.fontSize).toBe('20.8px');
+    expect(document.documentElement.style.getPropertyValue('--ui-scale')).toBe('1');
   });
 
   it('omits top-bar engine version pill clutter and tracks preflight status cleanly via stage banners and running bar', () => {
@@ -197,7 +273,7 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     // Missing engine & RA2 shows in-stage preflight setup banner in Skirmish
     app.setTopSection('skirmish', 'skirmish');
     expect(document.getElementById('preflight-setup-banner')).not.toBeNull();
-    expect(document.getElementById('preflight-setup-banner')!.textContent).toContain('Missing vera20k');
+    expect(document.getElementById('preflight-setup-banner')!.textContent).toContain('VERA20k application');
 
     // Ready clears the setup banner
     app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
@@ -825,11 +901,11 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
       app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
       app.state.engine.probing = true;
       app.renderAll();
-      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('PROBING…');
+      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('Checking…');
 
       app.state.engine.probing = false;
       app.renderAll();
-      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('NOT PROBED');
+      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('Not checked');
 
       app.state.engine.liveProbeJson = sampleProbe();
       app.renderAll();
