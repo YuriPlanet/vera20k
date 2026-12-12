@@ -1454,11 +1454,9 @@ fn entity_provides_build_area(
     let Some(existing) = entity_object_type(interner, entity, rules) else {
         return false;
     };
-    // Ares 3.0 MapClass_CanBuildingTypeBePlacedHere_Ignore 10014890
-    // (hook 0x004A8FF5): an own `Deliver.BaseNormal=no` delivery skips
-    // only the own-base flag; the BuildOffAlly test after it (0x004A8FFA)
-    // still reads it, and IsAlliedWith answers true for the house itself
-    // (`0x004F9A10`).
+    // Ares skips the own-base flag on a delivery with `Deliver.BaseNormal=no`.
+    // The following BuildOffAlly check still considers the provider, since
+    // a house counts itself as an ally.
     if ares {
         let own = provider_owner.eq_ignore_ascii_case(owner);
         if own && entity.unit_delivery_provides_base_space() {
@@ -1469,14 +1467,13 @@ fn entity_provides_build_area(
                 && (own || is_allied_with(alliances.as_map(), provider_owner, owner))
         }
     } else if provider_owner.eq_ignore_ascii_case(owner) {
-        // RESIDUAL (dormant, the retail EligibileForAllyBuilding= types keep
-        // BaseNormal=yes): native sends an own BaseNormal=no building on to the
-        // BuildOffAlly test (`0x004A8FE4` -> `0x004A8FFA`), where it can still count.
+        // Retail also checks BuildOffAlly for own buildings with BaseNormal=no.
+        // Stock types eligible for allied building already have BaseNormal=yes.
         existing.base_normal
     } else {
         session.game_options().build_off_ally
             && existing.eligibile_for_ally_building
-            // The provider's house asks about the placer's (`0x004A900E`).
+            // The provider checks its alliance with the placing house.
             && is_allied_with(alliances.as_map(), provider_owner, owner)
     }
 }

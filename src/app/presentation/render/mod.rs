@@ -924,7 +924,7 @@ pub fn render_game<S>(
         || !line_trails.is_empty()
         || !radiation_beams.is_empty()
         || !ui.tactical_line_calls.is_empty()
-        || !ui.target_line.is_empty()
+        || ui.target_line_animated
         || !radials.draws.is_empty();
     // Empty unless the sim emitted Ares bounty text, so this runs in every game.
     let animated = animated || !flying_credits.is_empty();
