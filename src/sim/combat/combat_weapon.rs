@@ -1257,6 +1257,16 @@ pub fn attacker_facts(
     mission: crate::sim::mission::MissionCom,
     obj: &ObjectType,
 ) -> AttackerFacts {
+    attacker_facts_with_effective_mission(entity, mission.effective(), obj)
+}
+
+/// Build [`AttackerFacts`] when the caller already carries the attacker's
+/// effective mission selector without a full [`MissionCom`] copy.
+pub(crate) fn attacker_facts_with_effective_mission(
+    entity: &GameEntity,
+    effective_mission: crate::sim::mission::MissionId,
+    obj: &ObjectType,
+) -> AttackerFacts {
     let kind = TechnoKind::from_category(entity.category());
     let deploy_fire_active = match kind {
         // Infantry5218F3..52190B reads Doing27..30, as predicate522510. The
@@ -1279,7 +1289,7 @@ pub fn attacker_facts(
         // `TechnoClass+0x1CC DrainTarget`, the live drain link (GSI-09.01).
         drain_target_active: entity.drain.target().is_some(),
         // `MissionClass::GetCurrentMission @ 0x005B3040`: current, else queued.
-        mission_is_unload: mission.effective().known() == Some(MissionType::Unload),
+        mission_is_unload: effective_mission.known() == Some(MissionType::Unload),
         is_overpowered_building: entity.building.tesla_charge.is_overpowered(),
         aircraft_spawn_collision: false,
         ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),

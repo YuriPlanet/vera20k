@@ -598,3 +598,52 @@ fn npatch_a_submerged_unit_refuses_a_shore_tree() {
 fn fix_original_bugs_a_submerged_unit_refuses_a_shore_tree() {
     npatch_a_submerged_unit_refuses_a_shore_tree_with(false, true);
 }
+
+#[test]
+fn firer_part_ignores_mission_ai_counter_but_tracks_effective_mission() {
+    let rules = rules();
+    let mut sim = bridge_scene("TANK");
+    let firer_part = |sim: &crate::sim::world::Simulation| {
+        crate::sim::combat::fire_error_world::FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules: &rules,
+            fog: None,
+            firer: sim.substrate.entities.get(1).unwrap(),
+            obj: rules.object("TANK").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(2)),
+            weapon_index: 0,
+        }
+        .firer_part()
+    };
+
+    let before = firer_part(&sim);
+    sim.substrate.entities.count_mission_ai_visit(1);
+    assert_eq!(
+        firer_part(&sim),
+        before,
+        "stepping the mission AI visit counter must not invalidate cached firer facts"
+    );
+
+    let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+    hot.mission_mut().set_current_for_test(
+        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Unload),
+        0,
+    );
+    assert_ne!(
+        firer_part(&sim),
+        before,
+        "changing the effective mission must invalidate cached firer facts"
+    );
+}

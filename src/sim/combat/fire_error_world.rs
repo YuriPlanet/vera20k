@@ -87,7 +87,6 @@ pub(crate) struct FirerPart {
     firer: FirerFacts,
     firer_type: FirerTypeFacts,
     firer_status: crate::sim::entity_store::HotStatus,
-    firer_mission: crate::sim::mission::MissionCom,
     /// The transport the firer rides, when it resolves.
     transport: Option<u64>,
     drain_target: Option<u64>,
@@ -190,7 +189,9 @@ impl<'a> FireSubject<'a> {
         let mut query = WorldQuery::new_with_hints(
             self,
             Some(firer.firer_status),
-            Some(firer.firer_mission),
+            Some(crate::sim::mission::MissionId::from_raw(
+                firer.firer.effective_mission,
+            )),
             resolved,
             preselected,
         );
@@ -240,7 +241,9 @@ impl<'a> FireSubject<'a> {
         let mut query = WorldQuery::new_with_hints(
             self,
             Some(firer.firer_status),
-            Some(firer.firer_mission),
+            Some(crate::sim::mission::MissionId::from_raw(
+                firer.firer.effective_mission,
+            )),
             Some(resolved),
             preselected,
         );
@@ -260,7 +263,9 @@ impl<'a> FireSubject<'a> {
         let mut query = WorldQuery::new_with_hints(
             self,
             Some(firer.firer_status),
-            Some(firer.firer_mission),
+            Some(crate::sim::mission::MissionId::from_raw(
+                firer.firer.effective_mission,
+            )),
             None,
             None,
         );
@@ -286,7 +291,9 @@ impl<'a> FireSubject<'a> {
         let mut query = WorldQuery::new_with_hints(
             self,
             Some(firer.firer_status),
-            Some(firer.firer_mission),
+            Some(crate::sim::mission::MissionId::from_raw(
+                firer.firer.effective_mission,
+            )),
             None,
             None,
         );
@@ -666,7 +673,6 @@ impl<'a> FireSubject<'a> {
             firer: firer_facts,
             firer_type,
             firer_status,
-            firer_mission,
             transport: transport.map(GameEntity::stable_id),
             drain_target: firer.drain.target(),
             locomotor_target: firer.lift.target(),
@@ -806,7 +812,7 @@ type WeaponSlot<'a> = (i32, Option<&'a WeaponType>, Option<WeaponFacts>);
 struct WorldQuery<'s, 'a> {
     subject: &'s FireSubject<'a>,
     firer_status: crate::sim::entity_store::HotStatus,
-    firer_mission: crate::sim::mission::MissionCom,
+    firer_effective_mission: crate::sim::mission::MissionId,
     cells: Option<NativeCellQuery<'s>>,
     /// EDI at 0x006FC19C, retained until the sensor call at 0x006FC26F. A later
     /// lookup may stamp this same Dummy; never resolve the target again.
@@ -834,7 +840,7 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
     fn new_with_hints(
         subject: &'s FireSubject<'a>,
         firer_status: Option<crate::sim::entity_store::HotStatus>,
-        firer_mission: Option<crate::sim::mission::MissionCom>,
+        firer_effective_mission: Option<crate::sim::mission::MissionId>,
         resolved_target: Option<ResolvedTarget<'a>>,
         preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
     ) -> Self {
@@ -849,7 +855,8 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
                 "preselected weapon disagrees with FireSubject::weapon_at({index})"
             );
         }
-        let (firer_status, firer_mission) = match (firer_status, firer_mission) {
+        let (firer_status, firer_effective_mission) = match (firer_status, firer_effective_mission)
+        {
             (Some(status), Some(mission)) => (status, mission),
             (status, mission) => {
                 let slot = subject.entities.slot_of(subject.firer.stable_id());
@@ -858,7 +865,9 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
                         slot.map_or_else(Default::default, |s| subject.entities.status_at(s))
                     }),
                     mission.unwrap_or_else(|| {
-                        slot.map_or_else(Default::default, |s| subject.entities.mission_at(s))
+                        slot.map_or(crate::sim::mission::MissionId::NONE, |s| {
+                            subject.entities.mission_at(s).effective()
+                        })
                     }),
                 )
             }
@@ -866,7 +875,7 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
         Self {
             subject,
             firer_status,
-            firer_mission,
+            firer_effective_mission,
             cells: subject.terrain().map(NativeCellQuery::canonical),
             target_center_cell: None,
             target,
@@ -1515,7 +1524,11 @@ impl FireQuery for WorldQuery<'_, '_> {
             let slot = combat_weapon::what_weapon_should_i_use(
                 subject.rules,
                 obj,
-                &combat_weapon::attacker_facts(firer, self.firer_mission, obj),
+                &combat_weapon::attacker_facts_with_effective_mission(
+                    firer,
+                    self.firer_effective_mission,
+                    obj,
+                ),
                 None,
                 |slot| {
                     combat_weapon::get_weapon(firer, obj, slot, entities, subject.rules, interner)

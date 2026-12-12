@@ -180,6 +180,7 @@ pub(crate) struct FacingUpdate {
 ///
 /// Recoil's separate presentation state (+3D8/+3F8) is owned by
 /// `game_entity::voxel_recoil`; it does not change aim or consume RNG.
+#[cfg(test)]
 pub(crate) fn facing_update(
     entity: &GameEntity,
     entity_store: &EntityStore,
