@@ -853,3 +853,12 @@ outside the build lock. Snapshot and publication require nonblocking checkout,
 shared build and admission locks. An exclusive benchmark prevents new batches.
 This does not change the compiler flags, require USB for building, or discard
 an incremental graph. Worker counters show allocation savings since startup.
+
+For a one-time migration of older, dormant worktrees, preview a linked
+checkout with `python -m tools.share_idle_sources /path/to/checkout` from
+a trusted checkout. Add `--apply` to share matching tracked source and
+documentation files. This command checks the Git blob and keeps each
+file's content, mode and modification time. Its inode and change time
+will change. It skips recently written files and refuses recent, dirty,
+open, locked or built checkouts. Run only on a known inactive worktree.
+The automatic hooks never run this command.
