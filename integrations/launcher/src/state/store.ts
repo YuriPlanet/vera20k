@@ -146,7 +146,8 @@ export interface LauncherOnlineRoomState {
   officialRuleset: Record<string, unknown> | null;
   roomEdition: 'yr' | 'ra2';
   roomProbe: { key: string; result: RoomMapProbeResult | null; error: string } | null;
-  mapDownloading: boolean;
+  localSync: 'syncing' | 'downloading' | 'mapNeeded' | 'checkFailed' | 'syncFailed' | 'mapMismatch' | null;
+  compatibility: Map<string, 'versionMismatch' | 'rulesMismatch'>;
   mapUploading: boolean;
   activeMatchId: string | null;
   startPending: boolean;
@@ -635,7 +636,8 @@ export function createInitialLauncherState(): LauncherState {
         officialRuleset: null,
         roomEdition: 'yr',
         roomProbe: null,
-        mapDownloading: false,
+        localSync: null,
+        compatibility: new Map(),
         mapUploading: false,
         activeMatchId: null,
         startPending: false,

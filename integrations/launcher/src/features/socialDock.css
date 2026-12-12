@@ -290,6 +290,25 @@
 /* Use a consistent layout for every player, including the host, whose
    final slot has no moderation menu. Keep the same columns across teams. */
 [data-scroll-key=room-roster-scroll] { container:roster / inline-size; }
+.room-player-name {
+  flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:center;
+  justify-content:space-between; gap:1px 9px; container:player-name / inline-size;
+}
+.room-player-title { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; }
+@container player-name (width < 18em) {
+  .room-player-title { flex-basis:100%; }
+}
+[data-room-verified-count] { color:#b5cce6; font-size:clamp(12px,.68rem,16px); }
+[data-room-verified-count][data-complete=true], [data-room-guest-status][data-readiness=ready] { color:#5ef0a2; }
+[data-room-status-for] {
+  font-size:clamp(12px,.66rem,15px); line-height:1.2; font-weight:500;
+  white-space:normal; overflow-wrap:anywhere; text-align:start;
+}
+[data-room-status-for]:empty { display:none; }
+[data-readiness] { color:#ffaba6; }
+[data-readiness=syncing], [data-readiness=mapNeeded] { color:#ffd483; }
+[data-readiness=downloading] { color:#86d3ff; }
+[data-room-seat-ready][data-readiness]:not([data-readiness=ready]) { background-color:currentColor; }
 #main-stage [data-room-seat-row] > :last-child > :last-child { width:26px; flex:none; }
 @container roster (width < 605px) {
   #main-stage [data-room-seat-row] > :first-child { flex-basis:100%; min-width:0; }

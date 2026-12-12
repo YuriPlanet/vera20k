@@ -6,6 +6,7 @@ import type {
   ProbeCampaign,
 } from "../backend/tauriBridge";
 import { normalizeProbeCampaigns } from "../features/campaignMeta";
+import { resetRoomReports } from "../features/roomReadiness";
 import { resolveCountryFlagCode } from "../features/flags";
 import {
   LOBBY_COLORS,
@@ -581,9 +582,7 @@ export function clearLiveRoomState(): void {
   rm.channelId = '';
   rm.isHost = false;
   rm.members = [];
-  rm.readyMap = {};
-  rm.allReadyNotifiedKey = null;
-  rm.mapStatusMap = {};
+  resetRoomReports(rm);
   rm.hostOptions = null;
   rm.officialMapFileName = null;
   rm.officialRuleset = null;

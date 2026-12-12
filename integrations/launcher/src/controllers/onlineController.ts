@@ -72,6 +72,7 @@ import {
   type RoomSeat,
 } from '../state/catalog';
 import { computeRoomReadySignature, persistConfig, recordRecentMap } from '../state/persistence';
+import { noteCompatibility, resetRoomReports } from '../features/roomReadiness';
 import {
   L,
   getActiveRoomMode,
@@ -497,7 +498,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   async function probeRoomAgreement(
     mapPath: string,
     room: ProbeRoom,
-    retry = false
+    retry = false,
+    current: () => boolean = () => true
   ): Promise<RoomMapProbeResult | null> {
     const rm = state.online.room;
     const modFolder = onlineRoomModFolder();
@@ -524,6 +526,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         room
       );
     } catch (err) {
+      if (!current()) return null;
       error = String(err);
       showToast(
         L(
@@ -536,8 +539,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'warning'
       );
     }
+    if (!current()) return null;
     rm.roomProbe = { key, result, error };
-    renderAll();
     return result;
   }
 
@@ -624,6 +627,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  let latestSync = 0;
   async function syncGuestMapAndReady(
     revision: number,
     hostOptions: Record<string, unknown>,
@@ -631,6 +635,17 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   ): Promise<void> {
     if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom) return;
     const rm = state.online.room;
+    // Options, host transfers and leaving the room replace the report set.
+    // A retry can also supersede a slow map fetch within the same revision.
+    const reports = rm.mapStatusMap;
+    const attempt = ++latestSync;
+    const current = () => attempt === latestSync && reports === rm.mapStatusMap && rm.inRoom && state.online.connected;
+    const localName = state.online.nickname || state.user.name;
+    const progress = (phase: typeof rm.localSync) => {
+      rm.localSync = phase;
+      applyLiveTickDomPatches({ roomLiveDirty: true });
+    };
+    progress('syncing');
     const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
     const targetSha = String(meta.source_sha256 || '').toLowerCase();
     const launch = (hostOptions.launch || {}) as Record<string, unknown>;
@@ -655,6 +670,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
     let probeRes: RoomMapProbeResult | null = null;
     let agreement: RoomMapProbeResult | null = null;
+    let mapCheckFailed = false;
     const cacheTargetMatches = isOfficialMap
       ? Boolean(rm.localMapPath || (safeOfficialMapName && rm.officialMapFileName === safeOfficialMapName))
       : Boolean(rm.localMapPath);
@@ -669,7 +685,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (safeOfficialMapName) {
         try {
           const directProbe = room
-            ? await probeRoomAgreement(safeOfficialMapName, room, retry)
+            ? await probeRoomAgreement(safeOfficialMapName, room, retry, current)
             : await probeRoomMap(
                 state.engine.veraBin,
                 state.engine.ra2Dir,
@@ -677,6 +693,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
                 safeOfficialMapName,
                 modeId
               );
+          if (!current()) return;
           if (directProbe && directProbe.sourceSha256 === targetSha) {
             rm.localMapPath = null;
             rm.officialMapFileName = safeOfficialMapName;
@@ -690,10 +707,24 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
       }
       if (!probeRes) {
-        rm.mapDownloading = true;
-        applyLiveTickDomPatches({ roomLiveDirty: true });
+        if (!current()) return;
+        // The native lookup checks installed files first. Only announce a
+        // transfer when the request actually goes out to the map service.
+        let transfer: Promise<void> | undefined;
+        let fetching = true;
+        const onTransfer = () => {
+          if (!fetching || transfer || !current()) return;
+          progress('downloading');
+          if (version) transfer = sendLobbyCommand('map_status', {
+            status: 2, revision, version, rules_digest: rulesDigest,
+            map_digest: '', effective_map_digest: '0'.repeat(64), staging_digest: '',
+          }).then(applyLobbyEvents).catch(() => {});
+        };
         try {
-          const dl = await downloadRoomMap(state.engine.veraBin, targetSha, downloadFileName);
+          const dl = await downloadRoomMap(state.engine.veraBin, targetSha, downloadFileName, onTransfer);
+          fetching = false;
+          if (!current()) return;
+          progress('syncing');
           rm.localMapPath = dl.path;
           rm.officialMapFileName = null;
           probeRes = await probeRoomMap(
@@ -703,32 +734,44 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             dl.path,
             modeId
           );
+          if (!current()) return;
           rm.localMapProbe = probeRes;
           rm.localMapProbeModeId = modeId;
         } catch {
+          // A verified file that the engine cannot read is not a missing map.
+          mapCheckFailed = !fetching;
+          fetching = false;
           probeRes = null;
-        } finally {
-          rm.mapDownloading = false;
-          renderAll();
         }
+        // Order the final status after the transfer report even on failure.
+        await transfer;
+        if (!current()) return;
+        if (probeRes) renderAll(); // Refresh artwork for a newly resolved local path.
       }
     }
 
     const randomMapObj = (hostOptions.random_map || null) as Record<string, unknown> | null;
     const stagingDigest = await computeStagingDigestHex(randomMapObj?.start_staging);
+    if (!current()) return;
     rm.stagingDigest = stagingDigest;
 
     const hasMap = Boolean(probeRes && (targetSha.length !== 64 || probeRes.sourceSha256 === targetSha));
     const probeMapTarget =
       rm.localMapPath || (safeOfficialMapName ? rm.officialMapFileName || safeOfficialMapName : null);
     if (!agreement && room && hasMap && probeMapTarget) {
-      agreement = await probeRoomAgreement(probeMapTarget, room, retry);
+      agreement = await probeRoomAgreement(probeMapTarget, room, retry, current);
+      if (!current()) return;
     }
     const mapDigest = hasMap && probeRes ? probeRes.sourceSha256 : '';
     const effDigest = hasMap && probeRes ? probeRes.effectiveDigest : '0'.repeat(64);
     const verToSend = agreement?.version || probeRes?.version || version;
     const rulesToSend = agreement?.rulesDigest || probeRes?.rulesDigest || rulesDigest;
     const officialRules = officialRulesFields(agreement);
+    let issue: typeof rm.localSync = null;
+    if (mapCheckFailed || (room && hasMap && !agreement)) issue = 'checkFailed';
+    else if (!hasMap) issue = 'mapNeeded';
+    else if (typeof meta.effective_digest === 'string' && meta.effective_digest.length === 64 &&
+      meta.effective_digest.toLowerCase() !== effDigest.toLowerCase()) issue = 'mapMismatch';
 
     try {
       const ms = await sendLobbyCommand('map_status', {
@@ -742,7 +785,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         staging_digest: stagingDigest,
       });
       applyLobbyEvents(ms);
-      if (hasMap && (!room || agreement)) {
+      if (!current()) return;
+      // The service broadcasts map and ready events to the other members only.
+      reports[localName] = hasMap ? 1 : 0;
+      if (!issue) {
         const rd = await sendLobbyCommand('ready', {
           ready: true,
           revision,
@@ -754,9 +800,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           staging_digest: stagingDigest,
         });
         applyLobbyEvents(rd);
+        if (!current()) return;
+        rm.readyMap[localName] = true;
       }
+      progress(issue);
     } catch {
-      // Non-fatal if revision already advanced
+      if (current()) progress(issue ?? 'syncFailed');
     }
   }
 
@@ -1546,9 +1595,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           rm.members = parsedMembers;
           rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
           rm.isHost = rm.hostName.toLowerCase() === myNick;
-          rm.readyMap = {};
-          rm.allReadyNotifiedKey = null;
-          rm.mapStatusMap = {};
+          resetRoomReports(rm);
           rm.activeMatchId = null;
           rm.startPending = false;
           rm.visitingLobby = false;
@@ -1796,6 +1843,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             delete rm.readyMap[name];
             rm.allReadyNotifiedKey = null;
             delete rm.mapStatusMap[name];
+            rm.compatibility.delete(name);
             const wasSeated = state.activeRoom.seats.some((s) => s.name === name);
             state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== name);
             state.activeRoom.spectators = state.activeRoom.spectators.filter((s) => s.name !== name);
@@ -1817,7 +1865,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const wasHost = rm.isHost;
           rm.hostName = newHost;
           rm.isHost = newHost.toLowerCase() === (state.online.nickname || '').toLowerCase();
-          rm.readyMap = {};
+          resetRoomReports(rm);
           rm.startPending = false;
           rm.allReadyNotifiedKey = null;
           if (ch && typeof ch.name === 'string' && ch.name.trim()) {
@@ -1909,12 +1957,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           p.official_ruleset && typeof p.official_ruleset === 'object'
             ? (p.official_ruleset as Record<string, unknown>)
             : null;
-        state.online.room.readyMap = {};
-        state.online.room.mapStatusMap = {};
+        resetRoomReports(state.online.room, true);
         hydrateActiveRoomFromHostOptions(rev, optsObj);
         void syncGuestMapAndReady(rev, optsObj);
         structuralDirty = true;
       } else if (ev.kind === 'choices') {
+        if (typeof p.from === 'string') {
+          state.online.room.readyMap[p.from] = false;
+          roomLiveDirty = true;
+        }
         if (state.online.room.isHost) {
           const from = String(p.from || '');
           const isObs = Boolean(p.observer);
@@ -2043,6 +2094,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           if (
             state.online.room.inRoom &&
             isReady &&
+            !state.online.room.compatibility.size &&
             from.toLowerCase() !== myNickLower &&
             shouldTriggerAllReadyCue(wasAllReady, state.activeRoom.seats)
           ) {
@@ -2069,7 +2121,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         const from = String(p.from || '');
         const evRev = typeof p.revision === 'number' ? p.revision : null;
         if (from && (evRev === null || evRev === state.online.room.revision)) {
-          state.online.room.mapStatusMap[from] = Number(p.status ?? 0);
+          if (p.status !== 0 && p.status !== 1 && p.status !== 2) continue;
+          state.online.room.mapStatusMap[from] = p.status;
           maybeAutoStartQuickMatch();
           roomLiveDirty = true;
         }
@@ -2313,6 +2366,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } else if (ev.kind === 'chat') {
         const fromObj = (p.from || {}) as Record<string, unknown>;
         const fromName = String(fromObj.name || 'System');
+        if (noteCompatibility(state.online.room, p)) roomLiveDirty = true;
         const rawText = String(p.text || '');
         if (!rawText) continue;
 

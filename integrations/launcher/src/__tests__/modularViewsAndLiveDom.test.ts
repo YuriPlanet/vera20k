@@ -232,6 +232,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     app.state.online.room.revision = 3;
     app.state.online.room.readyMap = { Halvor: true, Tanya: false };
     app.state.online.room.mapStatusMap = { Halvor: 1, Tanya: 0 };
+    app.state.activeRoom.spectators = [];
     app.state.activeRoom.joined = true;
     app.state.activeRoom.id = 'room-arctic';
     app.state.activeRoom.name = 'Arctic Studio';
@@ -276,7 +277,18 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     expect(countrySelectBefore).not.toBeNull();
     expect(startBtnBefore.disabled).toBe(false);
     expect(tanyaRowBefore.querySelector('[data-room-seat-ready]')?.classList.contains('bg-[#f59e0b]')).toBe(true);
-    expect(stage.querySelector('[data-room-verified-count]')?.textContent?.trim()).toBe('✓ 1');
+    expect(stage.querySelector('[data-room-verified-count]')?.textContent).toBe('1/2 Ready');
+    const status = tanyaRowBefore.querySelector<HTMLElement>('[data-room-status-for]')!;
+    expect(status.textContent).toBe('Needs map');
+    const report = (revision: number, status: number) => app.applyLobbyEvents({
+      cursor: 0, events: [{ kind: 'map_status', payload: { from: 'Tanya', status, revision } }],
+    });
+    report(3, 2);
+    expect(status.textContent).toBe('Downloading map');
+    report(2, 1);
+    expect(status.textContent).toBe('Downloading map');
+    report(3, 1);
+    expect(status.textContent).toBe('Syncing');
 
     // 1. Live `ready` + `map_status` ticks update dots and verified count WITHOUT replacing DOM nodes
     app.applyLobbyEvents({
@@ -290,7 +302,8 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     expect(stage.querySelector('[data-room-seat-row="human-Tanya"]')).toBe(tanyaRowBefore);
     expect(stage.querySelector('[data-seat-country="human-Halvor"]')).toBe(countrySelectBefore);
     expect(document.getElementById('room-start-btn')).toBe(startBtnBefore);
-    expect(stage.querySelector('[data-room-verified-count]')?.textContent?.trim()).toBe('✓ 2');
+    expect(stage.querySelector('[data-room-verified-count]')?.textContent).toBe('2/2 Ready');
+    expect(status.textContent).toBe('');
     expect(tanyaRowBefore.querySelector('[data-room-seat-ready]')?.classList.contains('bg-[#36e388]')).toBe(true);
 
     // 2. Live `ladder` response updates Tanya's OS rating, rank chevron SVG, team avg OS, and room odds in-place

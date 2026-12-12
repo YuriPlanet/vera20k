@@ -3,6 +3,16 @@ import { state } from '../state/store';
 
 const languages = ['en', 'zh-CN', 'zh-TW', 'de', 'es', 'pt-BR', 'ru', 'ko', 'ar', 'th', 'vi', 'tr', 'sv'] as const satisfies readonly UiLang[];
 const labels = {
+  playerReady: ['Ready', '已就绪', '已就緒', 'Bereit', 'Listo', 'Pronto', 'Готов', '준비 완료', 'جاهز', 'พร้อม', 'Sẵn sàng', 'Hazır', 'Redo'],
+  retrySync: ['Retry sync', '重新同步', '重新同步', 'Erneut abgleichen', 'Reintentar sincronización', 'Sincronizar de novo', 'Повторить синхронизацию', '동기화 재시도', 'إعادة المزامنة', 'ลองซิงค์อีกครั้ง', 'Đồng bộ lại', 'Yeniden eşitle', 'Synka igen'],
+  syncing: ['Syncing', '同步中', '同步中', 'Abgleich läuft', 'Sincronizando', 'Sincronizando', 'Синхронизация', '동기화 중', 'جارٍ التزامن', 'กำลังซิงค์', 'Đang đồng bộ', 'Eşitleniyor', 'Synkar'],
+  downloading: ['Downloading map', '下载地图中', '下載地圖中', 'Karte wird geladen', 'Descargando mapa', 'Baixando mapa', 'Загрузка карты', '지도 다운로드 중', 'جارٍ تنزيل الخريطة', 'กำลังดาวน์โหลดแผนที่', 'Đang tải bản đồ', 'Harita indiriliyor', 'Hämtar karta'],
+  mapNeeded: ['Needs map', '尚无地图', '尚無地圖', 'Karte fehlt', 'Falta el mapa', 'Falta o mapa', 'Нет карты', '지도 필요', 'الخريطة مطلوبة', 'ต้องการแผนที่', 'Thiếu bản đồ', 'Harita eksik', 'Karta saknas'],
+  mapMismatch: ['Map differs', '地图不一致', '地圖不一致', 'Andere Karte', 'Mapa distinto', 'Mapa diferente', 'Карты различаются', '지도 불일치', 'الخريطة مختلفة', 'แผนที่ไม่ตรงกัน', 'Bản đồ khác', 'Harita farklı', 'Olika kartor'],
+  versionMismatch: ['Game version differs', '游戏版本不一致', '遊戲版本不一致', 'Andere Spielversion', 'Versión distinta', 'Versão diferente', 'Другая версия игры', '게임 버전 불일치', 'إصدار اللعبة مختلف', 'เวอร์ชันเกมไม่ตรงกัน', 'Khác phiên bản', 'Oyun sürümü farklı', 'Annan spelversion'],
+  rulesMismatch: ['Rules differ', '规则不一致', '規則不一致', 'Andere Regeln', 'Reglas distintas', 'Regras diferentes', 'Другие правила', '규칙 불일치', 'القواعد مختلفة', 'กฎไม่ตรงกัน', 'Khác luật chơi', 'Kurallar farklı', 'Olika regler'],
+  checkFailed: ['Game check failed', '游戏校验失败', '遊戲驗證失敗', 'Spielprüfung fehlgeschlagen', 'Error al verificar el juego', 'Falha ao verificar o jogo', 'Ошибка проверки игры', '게임 확인 실패', 'فشل فحص اللعبة', 'ตรวจสอบเกมไม่สำเร็จ', 'Lỗi kiểm tra trò chơi', 'Oyun kontrolü başarısız', 'Spelkontroll misslyckades'],
+  syncFailed: ['Sync failed', '同步失败', '同步失敗', 'Abgleich fehlgeschlagen', 'Error de sincronización', 'Falha ao sincronizar', 'Сбой синхронизации', '동기화 실패', 'فشلت المزامنة', 'ซิงค์ไม่สำเร็จ', 'Lỗi đồng bộ', 'Eşitleme başarısız', 'Synkning misslyckades'],
   presets: ['Presets', '预设', '預設', 'Vorlagen', 'Ajustes', 'Predefinições', 'Наборы', '프리셋', 'إعدادات مسبقة', 'ชุดตั้งค่า', 'Bộ thiết lập', 'Hazır ayarlar', 'Förval'],
   name: ['Preset name', '预设名称', '預設名稱', 'Name der Vorlage', 'Nombre del ajuste', 'Nome da predefinição', 'Название набора', '프리셋 이름', 'اسم الإعداد', 'ชื่อชุดตั้งค่า', 'Tên bộ thiết lập', 'Ayar adı', 'Namn på förval'],
   save: ['Save', '保存', '儲存', 'Speichern', 'Guardar', 'Salvar', 'Сохранить', '저장', 'حفظ', 'บันทึก', 'Lưu', 'Kaydet', 'Spara'],

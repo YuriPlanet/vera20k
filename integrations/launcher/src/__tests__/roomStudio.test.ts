@@ -30,6 +30,147 @@ afterEach(() => {
   app.stopTelemetryPoll();
 });
 
+describe('Room readiness', () => {
+  const sha = 'a'.repeat(64);
+  const probe = { version: '0.5.0', sourceSha256: sha, effectiveDigest: 'b'.repeat(64), rulesDigest: 'd'.repeat(64) };
+  const options = {
+    launch: { selected_map_file: 'test.map', mode: { id: 1 }, humans: [], opponents: [], options: {} },
+    map_metadata: { source_sha256: sha, effective_digest: probe.effectiveDigest },
+  };
+  const event = (kind: string, payload: Record<string, unknown>) =>
+    app.applyLobbyEvents({ cursor: 0, events: [{ kind, payload }] });
+  const label = (name: string) => document.querySelector<HTMLElement>(`[data-room-status-for="${name}"]`)!.textContent;
+  const notice = (key: string, name: string) => ({
+    from: { name: 'VERA20k', player_id: '00000000-0000-0000-0000-000000000000' },
+    text: 'Localized by the lobby', phrases: [{ key, values: { name } }],
+  });
+
+  beforeEach(() => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Kironix';
+    const r = app.state.activeRoom;
+    r.seats = r.seats.slice(0, 3);
+    for (const seat of r.seats) seat.isMe = seat.name === 'Kironix';
+    const members = [...r.seats, ...r.spectators].map(({ name }) => ({ name, flags: 0, player_id: name }));
+    Object.assign(app.state.online.room, {
+      inRoom: true, isHost: false, hostName: 'Halvor', revision: 3, members, hostOptions: options,
+      localMapProbe: null, officialRuleset: null,
+    });
+    Object.assign(app.state.engine, { veraBin: '/bin/vera20k', ra2Dir: '/game', liveProbeJson: sampleProbe() });
+    app.openActiveRoom();
+  });
+
+  it('shows server-reported differences even for ready players, including spectators, and clears stale notices', () => {
+    const rm = app.state.online.room;
+    for (const { name } of rm.members) event('ready', { from: name, ready: true, revision: 3 });
+    expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('4/4 Ready');
+    const rules = notice('RulesDifferFromHost', 'Kironix');
+    event('chat', { ...rules, from: { name: 'VERA20k', player_id: 'player' } });
+    event('chat', { ...rules, visit: true });
+    event('chat', { ...rules, private: true });
+    expect(label('Kironix')).toBe('');
+    event('chat', rules);
+    expect(label('Kironix')).toBe('Rules differ');
+    expect(document.querySelector('[data-room-guest-status]')!.textContent).toBe('Rules differ');
+    event('chat', notice('HostRulesMismatch', 'Halvor'));
+    expect(label('Halvor')).toBe('Rules differ');
+    expect(label('Kironix')).toBe('');
+    event('chat', notice('BuildMismatch', 'Observer_Kai'));
+    expect(label('Observer_Kai')).toBe('Game version differs');
+    expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('2/4 Ready');
+    app.renderAll();
+    expect(label('Halvor')).toBe('Rules differ');
+    event('member_left', { name: 'Observer_Kai' });
+    expect(rm.compatibility.has('Observer_Kai')).toBe(false);
+    event('host_changed', { member: { name: 'NordicTank' } });
+    expect(rm.compatibility.size).toBe(0);
+    expect(label('Halvor')).toBe('Syncing');
+  });
+
+  it('announces an actual download, then checks the map and records local readiness without a server echo', async () => {
+    let finish!: () => void;
+    let transfer!: () => void;
+    mocks.downloadRoomMap.mockImplementationOnce(async (_bin, _sha, _file, onTransfer) => {
+      transfer = onTransfer;
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { path: '/maps/test.map' };
+    });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    const sync = app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Syncing');
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('map_status', expect.anything());
+    transfer();
+    expect(label('Kironix')).toBe('Downloading map');
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('map_status', expect.objectContaining({ status: 2, revision: 3 }));
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+    finish();
+    await sync;
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('map_status', expect.objectContaining({ status: 1, revision: 3 }));
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.objectContaining({ ready: true, revision: 3 }));
+    transfer();
+    expect(label('Kironix')).toBe('');
+    expect(document.querySelector('[data-room-guest-status]')?.textContent).toContain('WAITING FOR HOST');
+  });
+
+  it('does not report a local cache hit as a download or let old downloads overwrite a new revision', async () => {
+    let finish!: () => void;
+    mocks.downloadRoomMap.mockImplementationOnce(async (_bin, _sha, _file, onTransfer) => {
+      onTransfer();
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { path: '/maps/old.map' };
+    });
+    const old = app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Downloading map');
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/new.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    event('options', { revision: 4, options });
+    await flushAsync();
+    finish();
+    await old;
+    expect(app.state.online.room.localMapPath).toBe('/maps/new.map');
+    expect(label('Kironix')).toBe('');
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('map_status', expect.objectContaining({ status: 2, revision: 4 }));
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.objectContaining({ revision: 3 }));
+  });
+
+  it('distinguishes an unreadable local map from a missing file and retries the failed check', async () => {
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' }).mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockRejectedValueOnce(new Error('Probe failed')).mockResolvedValueOnce(probe);
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Game check failed');
+    expect(document.getElementById('room-dl-map-btn')).toBeNull();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+    document.getElementById('room-probe-retry-btn')!.click();
+    await vi.waitFor(() => expect(label('Kironix')).toBe(''));
+    expect(document.getElementById('room-probe-retry-btn')).toBeNull();
+  });
+
+  it('never shows the local player as ready when map contents differ or the acknowledgement fails', async () => {
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    await app.syncGuestMapAndReady(3, { ...options, map_metadata: { source_sha256: sha, effective_digest: 'c'.repeat(64) } });
+    expect(label('Kironix')).toBe('Map differs');
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+    mocks.sendLobbyCommand.mockRejectedValueOnce('Disconnected');
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Sync failed');
+    expect(document.getElementById('room-probe-retry-btn')).not.toBeNull();
+  });
+
+  it('falls back to the final acknowledgement on a lobby that rejects transfer reports', async () => {
+    mocks.downloadRoomMap.mockImplementationOnce(async (_bin, _sha, _file, onTransfer) => {
+      onTransfer();
+      return { path: '/maps/test.map' };
+    });
+    mocks.sendLobbyCommand.mockRejectedValueOnce('Unsupported transfer status');
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('');
+    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('ready', expect.objectContaining({ ready: true }));
+  });
+});
+
 describe('Online Room Studio & protocol parity', () => {
   it('supports Online Room Bulk Seat Actions (Fill AI, Close/Open seats, Remove AI) and Quick Team Presets', () => {
     app.openActiveRoom();
@@ -1925,7 +2066,7 @@ describe('Online Room Studio & protocol parity', () => {
       expect(app.state.online.room.officialMapFileName).toBeNull();
       await app.syncGuestMapAndReady(1, evilOpts);
       expect(mocks.probeRoomMap).not.toHaveBeenCalled();
-      expect(mocks.downloadRoomMap).toHaveBeenCalledWith('/bin/vera20k', sha, 'custom.map');
+      expect(mocks.downloadRoomMap).toHaveBeenCalledWith('/bin/vera20k', sha, 'custom.map', expect.any(Function));
       mocks.downloadRoomMap.mockClear();
 
       // 2. Synchronous hydration sets officialMapFileName before async syncGuestMapAndReady finishes (handover-safe)
