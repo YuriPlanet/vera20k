@@ -372,7 +372,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
       <div class="lg:col-span-7 floating-glass rounded-[4px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
         <div class="shrink-0 p-2.5 flex items-center gap-2 border-b border-[#52a0f2]/28 bg-[#050d1c]/55">
           <div class="relative flex-1 min-w-0">
-            <input type="search" id="lobby-filter-input" value="${esc(state.lobbyFilter.search)}" placeholder="${esc(t.filterPlaceholder)}" class="sc-input w-full h-8 pl-3 pr-8 rounded-[2px] text-xs" />
+            <input type="search" id="lobby-filter-input" value="${esc(state.lobbyFilter.search)}" placeholder="${esc(playText('filterGames'))}" title="${esc(t.filterPlaceholder)}" aria-label="${esc(t.filterPlaceholder)}" class="sc-input w-full h-8 pl-3 pr-8 rounded-[2px] text-xs" />
             <svg class="w-3.5 h-3.5 text-[#72a4dc] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
           </div>
           <select id="lobby-cat-select" class="sc-input h-8 px-2.5 rounded-[2px] text-xs w-auto min-w-[9rem] cursor-pointer">
@@ -382,7 +382,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
             <option value="watch" ${state.lobbyFilter.category === 'watch' ? 'selected' : ''}>${esc(t.watchLive)}</option>
             <option value="running" ${state.lobbyFilter.category === 'running' ? 'selected' : ''}>${esc(t.runningQueue)}</option>
           </select>
-          <button id="refresh-lobbies-btn" class="btn-steel h-8 w-8 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0">
+          <button id="refresh-lobbies-btn" aria-label="${esc(tr().engineUi.refreshBtn)}" class="btn-steel h-8 w-8 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0">
             <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
           </button>
         </div>
@@ -422,7 +422,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                         <div class="min-w-0">
                           <div class="flex items-center gap-1 min-w-0">
                             ${r.locked ? `<svg class="w-3 h-3 text-[#f59e0b] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>` : ''}
-                            <span class="${isSel ? 'text-white font-semibold' : 'text-[#e0efff] font-medium'} truncate">${esc(mt.name)}</span>
+                            <span title="${esc(mt.name)}" class="${isSel ? 'text-white font-semibold' : 'text-[#e0efff] font-medium'} truncate">${esc(mt.name)}</span>
                           </div>
                           <div class="flex items-center gap-1.5 text-xs leading-tight">
                             <span class="font-mono text-[#84c4ff]">${esc(r.format)}</span>
@@ -434,7 +434,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                           </div>
                         </div>
                       </div>
-                      <div class="col-span-4 min-w-0 truncate ${isSel ? 'text-white' : 'text-[#9ac6f2]'}">${esc(rName)}</div>
+                      <div title="${esc(rName)}" class="col-span-4 min-w-0 truncate ${isSel ? 'text-white' : 'text-[#9ac6f2]'}">${esc(rName)}</div>
                       <div class="col-span-1 text-center font-mono tabular-nums ${isSel ? 'text-white font-semibold' : 'text-[#c8e0fa]'}">
                         ${r.status === 'watch' ? `${r.watchers}/${r.maxWatchers}` : `${r.users}/${r.maxUsers}`}
                       </div>
@@ -519,20 +519,20 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                   ? `<div class="absolute top-2 left-2 pointer-events-none"><span class="px-2 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#061224]/88 border border-[#5cb0ff]/45 text-[#9ad0ff]">${esc(tr().engineUi.renderingHdPreview)}</span></div>`
                   : ''
               }
-              <div class="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-1">
-                ${
-                  selCanExpand
-                    ? `<button id="expand-map-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer" title="${esc(tr().engineUi.expandHdBtn)}">⤢</button>`
-                    : `<span></span>`
-                }
-                ${
-                  selShowSpawnsBtn
-                    ? `<button id="toggle-spawns-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer">
-                        ${esc(showStarts ? t.spawnsOn : t.spawnsOff)}
-                      </button>`
-                    : ''
-                }
-              </div>
+            </div>
+            <div class="lobby-map-tools">
+              ${
+                selCanExpand
+                  ? `<button id="expand-map-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer" title="${esc(tr().engineUi.expandHdBtn)}">⤢</button>`
+                  : `<span></span>`
+              }
+              ${
+                selShowSpawnsBtn
+                  ? `<button id="toggle-spawns-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer">
+                      ${esc(showStarts ? t.spawnsOn : t.spawnsOff)}
+                    </button>`
+                  : ''
+              }
             </div>
           </div>
         </div>
@@ -576,7 +576,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
       </div>
     </div>
 
-    <div class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
+    <div class="match-actions">
       <button id="cta-primary-lobby" ${primaryCtaDisabled ? 'disabled' : ''} class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase ${primaryCtaDisabled ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(primaryCtaLabel)}</button>
       <button id="cta-create-lobby" ${state.online.botTakeoverPending ? 'disabled' : ''} class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase ${state.online.botTakeoverPending ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(t.createLobby)}</button>
       ${sel.status === 'open' && !sel.isBotTakeover ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}

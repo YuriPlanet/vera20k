@@ -480,8 +480,15 @@ describe('Online Room Studio & protocol parity', () => {
     document.getElementById('room-more-options-back')!.click();
     expect(document.getElementById('room-tech-sel')).toBeNull();
     expect(document.querySelector('.map-art-frame')).not.toBeNull();
-    // Active rules/bans surface as compact summary pills in the options box
-    expect(document.querySelectorAll('[data-room-open-more]').length).toBeGreaterThan(0);
+    // The compact summary is a single keyboard stop, with every rule available by name.
+    const summary = document.getElementById('room-more-options-btn')!;
+    expect(document.querySelectorAll('.rule-strip button')).toHaveLength(1);
+    expect(summary.title).toContain('TL 7');
+    expect(summary.getAttribute('aria-label')).toContain(summary.title);
+    expect(summary.querySelector('.rule-count')).not.toBeNull();
+    summary.querySelector<HTMLElement>('[data-room-open-more]')!.click();
+    expect(document.getElementById('room-tech-sel')).not.toBeNull();
+    document.getElementById('room-more-options-back')!.click();
 
     // Picking an AI's color from a human seat that was Random (with stale matching colorIdx) reassigns the AI to a distinct free color
     if (!app.state.activeRoom.seats.some((s) => s.isAi)) {

@@ -253,6 +253,56 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(app.state.engine.liveProbeJson?.mod).toBe('mo336');
   });
 
+  it('keeps the featured eight-player preview separate from a 120-player variant until explicitly chosen', () => {
+    const variant: LocalMapEntry = {
+      name: '[120] Heck Freezes Over 4x5', filename: '120_Heck_Freezes_Over_4x5.map',
+      path: '/maps/variant.map', theater: 'Snow', maxPlayers: 120, source: 'custom',
+      sizeBytes: 120, modifiedEpochMs: 1,
+    };
+    app.state.localMaps = [variant];
+    app.state.hdPreviews[variant.path] = {
+      sha256: 'c'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true,
+      markers: Array.from({ length: 120 }, (_, i) => ({ n: i + 1, x: (i % 12) * 8 + 4, y: Math.floor(i / 12) * 10 + 5 })),
+    };
+    app.state.activeRoom.mapId = 'heck';
+    app.openActiveRoom();
+    expect(document.querySelectorAll('[data-pick-start]')).toHaveLength(8);
+    expect(document.querySelector('#room-show-starts')).toBeNull();
+    app.state.online.room.localMapPath = variant.path;
+    app.renderAll();
+    expect(document.querySelector('[data-scroll-key=room-options-scroll]')!.textContent).toContain(variant.name);
+    document.getElementById('room-show-starts')!.click();
+    expect(document.querySelectorAll('[data-pick-start]')).toHaveLength(120);
+    document.getElementById('room-show-starts')!.click();
+  });
+
+  it('resizes map artwork in layout pixels and releases the observer when the panel closes', () => {
+    const stage = document.getElementById('main-stage')!;
+    const disconnect = vi.fn();
+    const observe = vi.fn();
+    let resize!: (entries: { contentRect: { width: number; height: number } }[]) => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: typeof resize) { resize = callback; }
+      observe = observe;
+      disconnect = disconnect;
+    });
+    try {
+      app.setHtmlPreservingImages(stage, '<div class="map-art-frame"><img alt=""></div>');
+      const frame = stage.querySelector<HTMLElement>('.map-art-frame')!;
+      expect(observe).toHaveBeenCalledWith(frame);
+      for (const [width, height] of [[250, 156], [410, 256.25]]) {
+        resize([{ contentRect: { width, height } }]);
+        expect(frame.style.getPropertyValue('--map-width')).toBe(width + 'px');
+        expect(frame.style.getPropertyValue('--map-height')).toBe(height + 'px');
+      }
+      frame.remove();
+      resize([{ contentRect: { width: 0, height: 0 } }]);
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps start-spot marker pins inside shrink-to-fit image wrappers across all 5 map preview surfaces', () => {
     // 1. Open Lobbies inspector
     app.setTopSection('custom', 'lobbies');
@@ -618,11 +668,14 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     document.getElementById('sk-more-options-back')!.click();
     expect(document.getElementById('sk-tech')).toBeNull();
     expect(document.querySelector('.map-art-frame')).not.toBeNull();
-    // Active non-default rules render as compact summary pills in the options box
+    // The first active rule remains visible alongside the count of other changes.
     const pillTexts = Array.from(document.querySelectorAll<HTMLElement>('[data-sk-open-more]')).map((el) =>
       el.textContent?.trim()
     );
     expect(pillTexts).toContain('TL 8');
+    const summary = document.getElementById('sk-more-options-btn')!;
+    expect(summary.querySelector('.rule-count')?.textContent).toBe('+1');
+    expect(summary.title).toContain('Fog of War');
 
     mocks.isTauriRuntime.mockReturnValue(true);
     mocks.launchSkirmish.mockResolvedValueOnce({
@@ -867,8 +920,14 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     const sliders = document.querySelectorAll<HTMLInputElement>('[data-rm-adv]');
     expect(sliders.length).toBe(12);
     const techSlider = document.querySelector<HTMLInputElement>('[data-rm-adv="techBuildings"]')!;
+    const generatorBody = techSlider.closest('.overflow-y-auto')!;
+    expect(generatorBody).not.toBeNull();
+    expect(generatorBody.contains(document.getElementById('rm-run'))).toBe(false);
+    expect(generatorBody.contains(document.getElementById('rm-cancel'))).toBe(false);
+    expect(techSlider.style.getPropertyValue('--pos')).toBe('0%');
     techSlider.value = '65';
     techSlider.dispatchEvent(new Event('input'));
+    expect(techSlider.style.getPropertyValue('--pos')).toBe('65%');
     expect(document.querySelector('[data-rm-adv-val="techBuildings"]')?.textContent).toBe('65%');
 
     // Click Generate for room target -> sends all 12 advanced fields + time/resources, records History, applies to room

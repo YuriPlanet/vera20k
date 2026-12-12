@@ -1,3 +1,4 @@
+import { syncRangeFill } from '../ui/range';
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { AudioCueEvents, DiscordRpcStatus, EngineRunningState, EngineSettings, RetailArchiveStatus } from '../backend/tauriBridge';
 import { I18N, UI_LANG_OPTIONS, pickLang, type UiLang } from '../i18n/translations';
@@ -841,6 +842,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       select(launcherPage);
     }
 
+    root.querySelectorAll<HTMLInputElement>('input[type=range]').forEach((slider) => {
+      syncRangeFill(slider);
+      slider.addEventListener('input', () => syncRangeFill(slider));
+    });
     const gameHost = root.querySelector<HTMLElement>('[data-game-options]');
     const openInstall = () => { activeTab = 'install'; render(); };
     const game = gameHost && ctx.isTauri && ctx.engine.veraBin && ctx.engine.ra2Dir
@@ -858,7 +863,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       : null;
     if (gameHost && !game) {
       const setup = document.createElement('button');
-      setup.className = 'btn-cobalt p-3 m-5 cursor-pointer';
+      setup.className = 'btn-cobalt go-setup';
       setup.textContent = L('Choose a game installation', '选择游戏安装路径', 'Spielinstallation wählen');
       setup.onclick = openInstall;
       gameHost.append(setup);
@@ -1093,7 +1098,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       const volLbl = root.querySelector('#ln-music-vol-val');
       if (cb) cb.checked = active;
       if (enLbl) enLbl.textContent = active ? L('On', '已开启', 'Ein', 'เปิด', 'Bật') : L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt');
-      if (slider) slider.value = String(vol);
+      if (slider) {
+        slider.value = String(vol);
+        syncRangeFill(slider);
+      }
       if (volLbl) volLbl.textContent = `${vol}%`;
     };
     root.querySelector('#ln-music-next')?.addEventListener('click', () => {
@@ -1129,7 +1137,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       if (checked && clampMenuMusicVolume(ctx.engine.menuMusicVolume) <= 0) {
         ctx.engine.menuMusicVolume = DEFAULT_MENU_MUSIC_VOLUME;
         const slider = root.querySelector('#ln-music-vol') as HTMLInputElement | null;
-        if (slider) slider.value = String(DEFAULT_MENU_MUSIC_VOLUME);
+        if (slider) {
+          slider.value = String(DEFAULT_MENU_MUSIC_VOLUME);
+          syncRangeFill(slider);
+        }
         const volLbl = root.querySelector('#ln-music-vol-val');
         if (volLbl) volLbl.textContent = `${DEFAULT_MENU_MUSIC_VOLUME}%`;
       }

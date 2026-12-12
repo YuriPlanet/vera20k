@@ -692,6 +692,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     app.setTopSection('campaign', 'campaign');
     const campStage = document.getElementById('main-stage')!;
     expect(campStage.textContent).toContain('1 / 7 Cleared');
+    expect(campStage.querySelector('[data-campaign-faction-banner]')!.textContent).toContain('1 / 7 Cleared');
     expect(campStage.textContent).toContain('Brutal');
     expect(campStage.textContent).toContain('San Francisco');
     expect(campStage.textContent).not.toContain('ALL01UMD.MAP');
@@ -1051,6 +1052,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     const showcase = document.getElementById('qm-pool-showcase')!;
     expect(showcase).not.toBeNull();
     assertNoDuplicateIds('quickmatch-showcase-idle');
+    const mapSurface = document.querySelector('#qm-pool-preview-btn img')!.parentElement!;
+    expect(mapSurface.querySelectorAll('.spawn-pin')).toHaveLength(2);
+    expect(mapSurface.querySelector('#qm-pool-active-name')).toBeNull();
     expect(document.getElementById('qm-pool-active-name')!.textContent).toBe('Official Tournament Map B');
 
     // Next / Prev / Chip navigation updates showcase in place
@@ -1058,6 +1062,10 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     expect(document.getElementById('qm-pool-active-name')!.textContent).toBe('Tour of Egypt');
     document.querySelector<HTMLButtonElement>('[data-qm-pool-idx="2"]')!.click();
     expect(document.getElementById('qm-pool-active-name')!.textContent).toBe('Country Swing');
+
+    const currentMaps = showcase.querySelectorAll<HTMLElement>('[data-qm-pool-idx][aria-pressed=true]');
+    expect(currentMaps).toHaveLength(1);
+    expect(currentMaps[0].textContent?.trim()).toBe('Country Swing');
 
     // Inspect button opens full map lightbox without leaving Quick Match
     document.getElementById('qm-pool-inspect')!.click();

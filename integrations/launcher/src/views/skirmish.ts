@@ -5,6 +5,7 @@ import {
 } from "../backend/tauriBridge";
 import { openColorPickerMenu } from "../features/colorPicker";
 import { currentDefaults, offlineCheats } from "../state/matchDefaults";
+import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from "../features/playText";
 import { openRulePresets, alignSkirmishTeams } from "../features/rulePresets";
 import { offlineSpeedChoices } from "../ui/matchChoices";
@@ -333,7 +334,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
           <div class="space-y-1.5 shrink-0">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0 flex items-baseline gap-2">
-                <div class="text-sm font-bold text-white truncate" title="${esc(mapTitle)}">${esc(mapTitle)}</div>
+                <div class="option-map-name text-sm font-bold text-white" title="${esc(mapTitle)}">${esc(mapTitle)}</div>
                 <span class="text-[11px] font-mono text-[#7ca4cc] shrink-0">${selectedMap ? `${selectedMap.maxPlayers}P · ${esc(tr().theaters[selectedMap.theater] || selectedMap.theater)}` : ''}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
@@ -425,26 +426,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
           </div>
         </div>
         </div>
-          <div class="rule-strip">
-            <div class="rule-tags">
-              ${activeExtraTags
-                .slice(0, 4)
-                .map(
-                  (tag) =>
-                    `<button type="button" data-sk-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-medium bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white hover:border-[#82c8ff]/65 cursor-pointer transition-colors">${esc(tag)}</button>`
-                )
-                .join('')}
-              ${
-                activeExtraTags.length > 4
-                  ? `<button type="button" data-sk-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white cursor-pointer">+${activeExtraTags.length - 4}</button>`
-                  : ''
-              }
-            </div>
-            <button id="sk-more-options-btn" type="button" class="ghost-action h-6 px-2 text-[11px] font-medium text-[#8ab6e2] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0 ml-auto">
-              <span>${esc(L('More Options', '更多选项', 'Weitere Optionen', 'ตัวเลือกเพิ่มเติม', 'Tùy chọn thêm'))}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-          </div>
+          ${renderRuleSummary('sk', activeExtraTags)}
             `
             : `
         <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2">
@@ -542,12 +524,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   document.getElementById('sk-more-options-btn')?.addEventListener('click', () => {
     sk.moreOptionsOpen = true;
     renderAll();
-  });
-  stage.querySelectorAll<HTMLButtonElement>('[data-sk-open-more]').forEach((b) => {
-    b.onclick = () => {
-      sk.moreOptionsOpen = true;
-      renderAll();
-    };
   });
   document.getElementById('sk-more-options-back')?.addEventListener('click', () => {
     sk.moreOptionsOpen = false;

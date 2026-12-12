@@ -3,6 +3,8 @@
 #play-workspace { container:workspace / size; }
 #play-workspace:has(#main-stage:is([data-view=lobbies], [data-view=room])) { container-name:multiplayer; }
 #play-layout {
+  --match-height:clamp(42px, 5cqh + 10px, 50px);
+  --match-gap:clamp(10px, 1.5cqh, 15px);
   display:grid;
   grid-template-areas:"stage" "bar";
   grid-template-columns:minmax(0, 1fr);
@@ -159,11 +161,6 @@
 @container game-panels (width < 1300px) {
   #main-stage [data-room-seat-row] [data-seat-team] { padding-inline:6px 19px; }
   #main-stage [data-scroll-key=lobbies-inspector-scroll] .inspector-tab { font-size:13px; letter-spacing:.02em; }
-  #main-stage [data-lobby-row] > :first-child .leading-tight {
-    font-size:12px; column-gap:4px; flex-wrap:wrap;
-  }
-  #main-stage[data-view=watch] .floating-glass .text-base { font-size:18px; line-height:1.25; }
-  #main-stage[data-view=watch] .floating-glass .bottom-3 { flex-wrap:wrap; }
 }
 @container game-panels (height < 650px) {
   #main-stage[data-view=badges] > .flex-1 { overflow-y:auto; }
@@ -178,11 +175,6 @@
   #main-stage[data-view=leaderboard] .floating-glass > .grid { padding-block:6px; font-size:14px; }
   #main-stage[data-view=room] > :has(.title-glow) { margin-bottom:8px; }
   #main-stage[data-view=room] > :has(.title-glow) p { margin-top:3px; font-size:14px; }
-  #main-stage[data-view=room] #room-footer-actions { margin-top:9px; gap:10px; }
-  #main-stage[data-view=room] #room-footer-actions button,
-  #main-stage :is(#cta-primary-lobby, #cta-create-lobby, #cta-spectate-lobby) {
-    padding-inline:18px; height:40px; font-size:clamp(14px, .7rem, 16px);
-  }
   #room-copy-invite-btn { height:36px; font-size:14px; }
   #room-team-bar { gap:3px; padding:4px 7px; }
   #room-team-bar > div { gap:4px; }
@@ -195,9 +187,9 @@
   }
   #room-spec-toggle { height:29px; font-size:14px; }
   #main-stage .floating-glass:has(> #room-team-bar) { overflow-y:auto; }
-  #main-stage [data-campaign-faction-banner] { height:96px; }
-  #main-stage [data-campaign-faction-banner] > .absolute:last-child { padding:6px 12px; }
-  #main-stage [data-campaign-faction-banner] .title-glow { font-size:16px; }
+  #main-stage[data-view=campaign] > .grid { --banner-height:115px; }
+  #main-stage .campaign-art-content { padding:8px 12px; }
+  #main-stage .campaign-art-content .title-glow { font-size:18px; }
   #main-stage :has(> #lobby-cat-select) { padding:7px 10px; }
   #main-stage :is(#lobby-filter-input, #lobby-cat-select, #refresh-lobbies-btn) { height:34px; }
   #main-stage :has(> #lobby-cat-select) + .grid { padding-block:6px; font-size:14px; }
@@ -210,7 +202,25 @@
 
 /* The lobby browser and active room keep their two panels beside chat.
    Respond to the width left after resizing the conversation. */
-@container game-panels (width < 1080px) {
+.match-columns { container:game-panels / size; }
+.lobby-map-tools:has(button) {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; margin-block-start:6px;
+}
+.lobby-map-tools button { min-height:28px; line-height:1.2; font-size:13px; }
+#lobby-filter-input { text-overflow:ellipsis; }
+
+.match-columns > :has(> .lobby-headings) { container:rooms / inline-size; }
+#main-stage :is(.lobby-headings, [data-lobby-row]) {
+  grid-template-columns:minmax(0, 1.1fr) minmax(0, 1fr) 4.25em minmax(0, .65fr) 4em;
+  gap:2px 8px; align-items:center; padding-inline:clamp(9px, 2cqw, 16px);
+  font-size:clamp(13px, .75rem, 16px);
+}
+#main-stage :is(.lobby-headings, [data-lobby-row]) > div { grid-column:auto; min-width:0; }
+.lobby-headings > div { overflow-wrap:anywhere; }
+[data-lobby-row] > :first-child .leading-tight {
+  font-size:clamp(12px, .65rem, 15px); column-gap:4px; flex-wrap:wrap; overflow-wrap:anywhere;
+}
+@container rooms (width < 670px) {
   #main-stage .match-columns :is(#lobby-filter-input, #lobby-cat-select) {
     font-size:14px; min-width:0; max-width:none; width:100%;
   }
@@ -219,15 +229,17 @@
   #main-stage #refresh-lobbies-btn { width:36px; }
   #main-stage .match-columns :is(#lobby-filter-input, #lobby-cat-select, #refresh-lobbies-btn) { height:36px; }
   #main-stage :is(.lobby-headings, [data-lobby-row]) {
-    grid-template-columns:minmax(0, 1.12fr) minmax(0, 1fr) 4em;
-    gap:2px 8px; padding-inline:9px; font-size:clamp(13px, .65rem, 15px);
+    grid-template-columns:minmax(0, 1.12fr) minmax(0, 1fr) 4.25em;
+    font-size:clamp(13px, .65rem, 15px);
   }
-  #main-stage :is(.lobby-headings, [data-lobby-row]) > div { grid-column:auto; }
   .lobby-headings > :nth-child(n+4) { display:none; }
   [data-lobby-row] > :first-child { grid-row:1 / 3; gap:7px; }
   [data-lobby-row] > :first-child img { width:42px; height:32px; }
+  [data-lobby-row] > :first-child .leading-tight { font-size:12px; }
   [data-lobby-row] > :nth-child(4), [data-lobby-row] > [data-lobby-ping] { font-size:12px; }
   [data-lobby-row] > [data-lobby-ping] { text-align:center; }
+}
+@container game-panels (width < 1080px) {
   #main-stage [data-scroll-key=lobbies-inspector-scroll] { padding:10px; gap:9px; }
   #main-stage [data-scroll-key=lobbies-inspector-scroll] > .grid:first-child {
     grid-template-columns:minmax(0, 1fr); gap:8px; flex:none;
@@ -247,13 +259,15 @@
   #main-stage[data-view=room] .recessed-panel :is(label, select, [data-opt-toggle]) {
     font-size:clamp(13px, .68rem, 15px); min-height:27px;
   }
-  #main-stage[data-view=room] .recessed-panel .truncate { white-space:normal; overflow-wrap:anywhere; }
-  #main-stage[data-view=room] .recessed-panel select { min-width:0; max-width:65%; }
   #main-stage [data-scroll-key=room-more-options-scroll] { padding:10px; font-size:14px; }
   #main-stage [data-scroll-key=room-more-options-scroll] .recessed-panel { padding:10px; }
   #main-stage :has(> #room-more-options-back) { gap:5px; padding:6px 9px; }
   #main-stage :has(> #room-more-options-back) > * { font-size:13px; white-space:normal; }
-  #main-stage :has(> #room-more-options-back) > span { text-align:center; letter-spacing:.03em; }
+  #main-stage :has(> #room-more-options-back) > span {
+    text-align:center; letter-spacing:.03em; overflow-wrap:anywhere; text-overflow:clip;
+  }
+  #main-stage :has(> #room-more-options-back) button { padding-inline:3px; margin:0; }
+  #main-stage [data-scroll-key=room-options-scroll] .recessed-panel label { gap:5px; }
   #main-stage #room-reset-rules { padding:3px; white-space:nowrap; }
   #main-stage #room-team-bar { padding:5px 8px; gap:3px; }
   #room-team-bar .inline-select, #room-team-bar .name-sized-select-name { font-size:13px; }
@@ -268,9 +282,41 @@
   }
   #room-spec-toggle { height:29px; font-size:13px; }
   #main-stage [data-scroll-key=room-options-scroll] { padding:10px; gap:8px; }
-  #main-stage[data-view=room] .rule-strip { padding-inline:8px; }
+  #main-stage[data-view=room] .rule-summary { padding-inline:9px; font-size:13px; }
   #main-stage [data-scroll-key=room-options-scroll] .text-sm { font-size:16px; }
   #main-stage [data-scroll-key=room-options-scroll] .text-sm[title] { white-space:normal; overflow-wrap:anywhere; }
+}
+
+/* Use a consistent layout for every player, including the host, whose
+   final slot has no moderation menu. Keep the same columns across teams. */
+[data-scroll-key=room-roster-scroll] { container:roster / inline-size; }
+#main-stage [data-room-seat-row] > :last-child > :last-child { width:26px; flex:none; }
+@container roster (width < 605px) {
+  #main-stage [data-room-seat-row] > :first-child { flex-basis:100%; min-width:0; }
+  #main-stage [data-room-seat-row] > :last-child { justify-content:flex-end; }
+  #main-stage [data-room-seat-row] :is([data-seat-country],[data-room-ai-diff]) { width:92px; }
+  #main-stage [data-room-seat-row] [data-seat-team] { width:44px; }
+  #main-stage [data-room-seat-row] [data-seat-start] { width:65px; }
+}
+
+/* Match the seven tracks under the roster. If three labels will not
+   fit there, use the whole row under both panels. */
+.match-actions {
+  flex:none; display:flex; align-items:stretch; gap:var(--action-gap);
+  margin-block-start:var(--match-gap);
+  width:calc((100% + var(--panel-gap)) * 7 / 12 - var(--panel-gap));
+}
+#main-stage .match-actions > :is(button,span) {
+  flex:auto; min-width:0; padding:5px 12px; height:auto; min-height:var(--match-height);
+  font-size:clamp(14px, .78rem, 18px); line-height:1.18; letter-spacing:.035em;
+  white-space:normal; overflow-wrap:anywhere; justify-content:center;
+}
+#main-stage .match-actions > button:only-child { flex:none; padding-inline:1.5em; }
+@container multiplayer (width < 1350px) {
+  #play-layout:has(> .chat-drawer-panel:not(.hidden)) .match-actions { width:100%; }
+}
+@container multiplayer (width < 1100px) {
+  #main-stage .match-actions > :is(button,span) { font-size:clamp(13px, .69rem, 15px); padding-inline:8px; }
 }
 
 /* Both grids use the same three rows. The title sets the top of the
@@ -289,16 +335,18 @@
       padding-block:0;
     }
     & .match-columns {
-      container:game-panels / size;
       min-width:0; max-height:none;
-      column-gap:clamp(12px, 1.2cqw, 20px);
     }
     & .chat-drawer-panel { margin:0; }
-    & .match-columns + div { margin-block-start:10px; }
     & #social-bar { display:contents; }
     & #social-bar > :first-child { grid-area:bar; align-self:center; }
     & #social-bar > :first-child:has(> :not(.hidden)) { margin-top:10px; }
-    & #chat-controls { grid-area:input; align-self:center; margin-top:10px; }
+    & #chat-controls {
+      grid-area:input; align-self:stretch; align-items:stretch;
+      margin-top:var(--match-gap);
+    }
+    & #chat-controls > * { height:auto; }
+    & #chat-controls > button { width:var(--match-height); }
   }
 }
 
@@ -309,12 +357,10 @@
       gap:14px; padding:5px 9px; color:#d5e8ff; background:#020b1ebd; border-radius:3px; font-size:14px;
     }
     & [data-room-studio-root] { align-items:center; gap:8px; margin-bottom:10px; }
+    & [data-room-studio-root] > :first-child { flex:1 1 50%; min-width:0; }
+    & [data-room-studio-root] > :first-child > :first-child { flex-wrap:wrap; }
     & [data-room-studio-root] .title-glow { font-size:clamp(18px, 1.9cqw, 25px); overflow-wrap:anywhere; }
     & [data-room-studio-root] p { font-size:14px; margin-top:4px; flex-wrap:wrap; }
     & #room-copy-invite-btn { height:34px; font-size:13px; }
-    & .match-columns + div { gap:10px; }
-    & .match-columns + div > button {
-      height:clamp(40px, 2rem, 48px); padding-inline:16px; font-size:clamp(13px, .7rem, 16px);
-    }
   }
 }

@@ -146,7 +146,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
                     return `
                     <div data-player-card="${esc(p.name)}" class="lobby-row grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs cursor-pointer">
                       <div class="col-span-1 font-mono text-[#96bce6]">#${p.rank}</div>
-                      <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(badge, 20)}<span class="font-semibold text-white text-sm">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(badge, state.lang))}</span></div>
+                      <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(badge, 20)}<span class="player-name font-semibold text-white text-sm truncate" title="${esc(p.name)}">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(badge, state.lang))}</span></div>
                       <div class="col-span-2 text-right font-mono font-bold text-[#80c8ff]">${p.os.toFixed(2)}</div>
                       <div class="col-span-2 text-right font-mono text-[#a6c6ec]">${p.wins}–${p.losses}</div>
                       <div class="col-span-2 text-right font-mono ${wr >= 60 ? 'text-[#5ef0a2]' : 'text-[#d8ecff]'}">${wr}%</div>
@@ -204,7 +204,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
               return `
               <div data-player-card="${esc(p.name)}" class="lobby-row grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs cursor-pointer">
                 <div class="col-span-1 font-mono text-[#96bce6]">#${p.rank}</div>
-                <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(p.badge, 20)}<span class="font-semibold text-white text-sm">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(p.badge, state.lang))}</span></div>
+                <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(p.badge, 20)}<span class="player-name font-semibold text-white text-sm truncate" title="${esc(p.name)}">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(p.badge, state.lang))}</span></div>
                 <div class="col-span-2 text-right font-mono font-bold text-[#80c8ff]">${p.os.toFixed(2)}</div>
                 <div class="col-span-2 text-right font-mono text-[#a6c6ec]">${p.wins}–${p.losses}</div>
                 <div class="col-span-2 text-right font-mono ${wr >= 60 ? 'text-[#5ef0a2]' : 'text-[#d8ecff]'}">${wr}%</div>

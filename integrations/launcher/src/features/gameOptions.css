@@ -71,13 +71,14 @@
 .go-title small, .go-muted, .go-note { display:block; color:var(--go-muted); font-size:.85em; margin-top:2px; font-weight:400; }
 .go-note { margin:.9em 0; font-size:var(--dialog-caption); overflow-wrap:anywhere; }
 .go-field { display:flex; align-items:center; justify-content:flex-end; gap:.85em; flex:0 0 49%; min-width:0; }
-.go-contents select, .go-key, .go-secondary, .go-footer button:not(.go-apply) {
+.go-contents select, .go-key, .go-secondary, .go-footer :where(button:not(.go-apply)) {
   color:var(--go-text); background-color:#152b43; border:1px solid #416180;
   border-radius:5px; min-height:2.45em; font-size:var(--dialog-caption); padding:.45em .9em;
 }
 .go-contents select { min-width:0; width:100%; height:2.65em; padding-inline-end:2em; text-overflow:ellipsis; }
 .go-contents .go-key { min-width:7.5em; max-width:50%; overflow-wrap:anywhere; }
-.go-contents .go-secondary { margin-inline-end:.6em; flex-shrink:0; }
+.go-contents .go-secondary { flex-shrink:0; }
+.go-contents > .go-secondary { margin-inline-end:.6em; }
 .go-key-tools { display:flex; align-items:center; gap:.55em; }
 .go-field input[type=checkbox] {
   appearance:none; -webkit-appearance:none; width:2.65em; height:1.5em; margin:0; padding:.2em; background:#405775;
@@ -87,12 +88,13 @@
 .go-field input[type=checkbox]:checked { background: #7dccff; }
 .go-field input[type=checkbox]:checked::before { transform:translateX(1.15em); background:#07233f; }
 [dir=rtl] .go-field input[type=checkbox]:checked::before { transform:translateX(-1.15em); }
-.go-field input[type=range] {
-  appearance:none; -webkit-appearance:none; direction:ltr; flex:1; min-width:3em; width:100%; height:1.85em; margin:0;
-  background:linear-gradient(to right,#73c2ff 0 var(--pos),#3b5674 var(--pos) 100%) center / 100% .36em no-repeat;
+.go-field input[type=range] { flex:1; }
+.glass-modal input[type=range] {
+  appearance:none; -webkit-appearance:none; cursor:pointer; direction:ltr; min-width:3em; width:100%; height:1.85em; margin:0;
+  background:linear-gradient(to right,#73c2ff 0 var(--pos, 0%),#3b5674 var(--pos, 0%) 100%) center / 100% .36em no-repeat;
   border:0; box-shadow:none;
 }
-.go-field input[type=range]::-webkit-slider-thumb {
+.glass-modal input[type=range]::-webkit-slider-thumb {
   -webkit-appearance:none; appearance:none; background:#85d0ff; width:1.1em; height:1.1em;
   border:2px solid #0e1e32; border-radius:50%; box-shadow:0 0 0 1px #85d0ff;
 }
@@ -104,7 +106,8 @@
   border-top:1px solid var(--go-line); background:#071428ef; display:flex;
   align-items:center; flex-shrink:0; gap:.7em; padding:.85em 1.4em;
 }
-.go-footer button { padding:.6em 1.5em; font-weight:600; min-width:6.6em; border-radius:5px; font-size:var(--dialog-caption); }
+.go-footer button { min-height:2.85em; padding:.55em 1.5em; font-weight:600; min-width:6.6em; border-radius:5px; font-size:var(--dialog-caption); }
+.go-setup { margin:auto; padding:.85em 1.4em; border-radius:3px; cursor:pointer; }
 .go-footer button.go-apply:disabled { opacity: .56; }
 .go-status { color:var(--go-muted); font-size:.85em; flex:1; overflow-wrap:anywhere; }
 .go-warning { color:var(--go-gold); }
@@ -122,7 +125,9 @@
 .settings-body:not([data-settings-body=launcher]) > :not(:first-child) { margin-top:1.2em; }
 .settings-body :is(.sc-input, .btn-steel, .btn-cobalt, .btn-amber) { font-size:var(--dialog-text); min-width:0; }
 .settings-body :is(input.sc-input, .btn-steel, .btn-cobalt, .btn-amber) { height:calc(36 * var(--dialog-unit)); }
-.settings-body input[type=checkbox] { width:calc(15 * var(--dialog-unit)); height:calc(15 * var(--dialog-unit)); flex:none; }
+.settings-body input[type=checkbox], .generator-dialog input[type=checkbox] {
+  width:1.1em; height:1.1em; accent-color:#359cff; flex:none;
+}
 .settings-extra { border-top:1px solid #294664; }
 .settings-extra summary { color:#91c9ff; cursor:pointer; padding-top:.9em; font-weight:600; }
 .settings-extra[open] summary { margin-bottom:.85em; }
@@ -164,7 +169,7 @@
   .go-contents h4 { margin:8px 0 2px; }
   .go-row { padding:6px 0; min-height:37px; }
   .go-sidebar .go-nav button { min-height:28px; padding-block:5px; }
-  .go-footer { padding-block:8px; }
+  .go-footer, .settings-foot { padding-block:9px; }
   .settings-head .control-center-tabs [data-settings-tab] { padding-block:7px; min-height:43px; font-size:max(12px, .85em); }
   .settings-body { padding:16px 20px; }
   .launcher-pages { padding:17px 20px; }

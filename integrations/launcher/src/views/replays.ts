@@ -177,9 +177,9 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
                         <img src="${esc(rpPrev.src)}" alt="${esc(rp.mapName)}" ${rpPrev.isWeb ? 'referrerpolicy="no-referrer"' : ''} data-preview-fallback-src="${esc(rpPrev.fallbackSrc)}" ${rpPrev.isWeb && rpPrev.onlineSha ? `data-preview-online-sha="${esc(rpPrev.onlineSha)}"` : ''} class="w-full h-full object-cover" loading="lazy" />
                       </div>
                       <div class="min-w-0 space-y-1">
-                        <div class="flex items-center gap-2 flex-wrap">
+                        <div class="replay-name flex items-center gap-2">
                           <button data-fav-replay="${esc(rp.filename)}" class="text-sm leading-none cursor-pointer ${isFav ? 'text-[#fbbf24]' : 'text-[#5b7da6] hover:text-[#fbbf24]'}" title="${esc(L('Favorite replay', '收藏录像', 'Replay als Favorit markieren', 'ติดดาวรีเพลย์โปรด', 'Đánh dấu replay yêu thích'))}">${isFav ? '★' : '☆'}</button>
-                          <span class="font-bold text-sm text-white truncate">${esc(rp.mapName)}</span>
+                          <span class="font-bold text-sm text-white truncate" title="${esc(rp.mapName)}">${esc(rp.mapName)}</span>
                           <span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono uppercase ${rp.playable && !mismatch ? 'bg-[#0d3220] border border-[#36e388]/30 text-[#5ef0a2]' : 'bg-[#1a2234] border border-[#64748b]/30 text-[#8ba6c7]'}">${esc(mismatch ? playText('incompatible') : rp.playable ? eu.playableBadge : eu.diagnosticBadge)}</span>
                         </div>
                         ${mismatch ? `<p class="text-[13px] text-[#ffcf94]">${esc(replayFormatMessage(rp.version, replayVersion))}</p>` : ''}

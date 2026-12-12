@@ -283,12 +283,12 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
     !state.online.myProfileLoading && recentGames.length === 0 && topMasteredMaps.length > 0;
 
   stage.innerHTML = `
-    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3 w-full max-w-[1040px] mx-auto">
+    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3 profile-content w-full mx-auto">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(L('COMMANDER PROFILE', '指挥官档案', 'KOMMANDANTENPROFIL', 'โปรไฟล์ผู้บัญชาการ', 'HỒ SƠ CHỈ HUY'))}</h1>
       ${headerActionsHtml}
     </div>
 
-    <div class="min-h-0 overflow-y-auto flex flex-col gap-3 w-full max-w-[1040px] mx-auto pr-0.5">
+    <div class="min-h-0 overflow-y-auto flex flex-col gap-3 profile-content w-full mx-auto pr-0.5">
       <!-- Commander Hero -->
       <section class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
         <div class="flex flex-wrap items-center justify-between gap-4">
@@ -400,7 +400,7 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
                         : ''
                   }
                   ${renderAchievementBadgeSvg(item.def, item.unlocked, 32, { lang: state.lang })}
-                  <span class="text-xs font-medium leading-tight truncate w-full ${
+                  <span class="badge-name text-xs font-medium leading-tight w-full ${
                     item.unlocked ? 'text-[#eef6ff]' : 'text-[#b4ceea]'
                   }">${esc(name)}</span>
                   <span class="text-[10px] font-mono leading-tight truncate w-full ${

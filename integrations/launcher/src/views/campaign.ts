@@ -122,18 +122,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   stage.innerHTML = `
     ${renderPreflightBannerHtml(state.lang, ctx.getPreflightSnapshot(), isTauriRuntime(), state.engine.preflightBannerDismissed)}
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-2.5">
-      <div class="flex items-center gap-3 shrink-0">
-        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-        <span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#08172e]/85 border border-[#52a0f2]/35 text-[#9ad4ff]">${esc(
-          L(
-            `${clearedCount} / ${missions.length} Cleared`,
-            `已完成 ${clearedCount} / ${missions.length}`,
-            `${clearedCount} / ${missions.length} abgeschlossen`,
-            `ผ่านแล้ว ${clearedCount} / ${missions.length}`,
-            `Hoàn thành ${clearedCount} / ${missions.length}`
-          )
-        )}</span>
-      </div>
+      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
       <div class="flex flex-wrap items-center gap-1.5 min-w-0">
         ${groups
           .map((g) => {
@@ -156,15 +145,20 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       <div class="lg:col-span-5 floating-glass rounded-[4px] flex flex-col min-h-[260px] lg:min-h-0 lg:h-full overflow-hidden">
         <!-- Campaign Faction Banner -->
         <div data-campaign-faction-banner="${esc(faction)}" class="relative shrink-0 h-28 sm:h-32 overflow-hidden border-b" style="border-color:${fStyle.borderRgba};">
-          <img src="${esc(fStyle.bannerArt)}" alt="" class="w-full h-full object-cover object-[50%_38%] opacity-95 scale-[1.01]" />
+          <img src="${esc(fStyle.bannerArt)}" alt="" class="w-full h-full object-cover object-[50%_38%] opacity-95" />
           <div class="absolute inset-0" style="background:${fStyle.gradientCss};"></div>
-          <div class="absolute inset-0 px-4 py-3 flex flex-col justify-between">
+          <div class="campaign-art-content">
             <div class="flex items-center justify-between gap-2">
-              <div class="inline-flex items-center gap-2 px-2 py-0.5 rounded-[3px] bg-[#040c1a]/70 backdrop-blur-sm border" style="border-color:${fStyle.borderRgba};">
-                ${fStyle.crestSvg}
-                <span class="text-[11px] font-bold uppercase tracking-widest" style="color:${fStyle.accentHex};">${esc(L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</span>
-              </div>
-              <span class="px-2 py-0.5 rounded-[2px] text-[10px] font-mono font-semibold bg-[#040c1a]/75 border border-white/15 text-[#dceeff]">${clearedCount} / ${missions.length}</span>
+              ${fStyle.crestSvg}
+              <span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#08172e]/85 border border-[#52a0f2]/35 text-[#9ad4ff]">${esc(
+                L(
+                  `${clearedCount} / ${missions.length} Cleared`,
+                  `已完成 ${clearedCount} / ${missions.length}`,
+                  `${clearedCount} / ${missions.length} abgeschlossen`,
+                  `ผ่านแล้ว ${clearedCount} / ${missions.length}`,
+                  `Hoàn thành ${clearedCount} / ${missions.length}`
+                )
+              )}</span>
             </div>
             <div class="space-y-1.5">
               <div class="text-sm font-bold text-white title-glow truncate">${esc(activeGroup?.label || L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</div>
@@ -230,14 +224,10 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
         <div class="flex-1 min-h-0 overflow-y-auto">
           <!-- Theater & Mission Hero Backdrop -->
           <div data-campaign-theater-hero="${esc(activeFlavor.theater || faction)}" class="relative h-48 sm:h-56 overflow-hidden border-b" style="border-color:${fStyle.borderRgba};">
-            <img src="${esc(activeFlavor.art)}" alt="" class="w-full h-full object-cover object-[50%_28%] opacity-95 scale-[1.01]" />
+            <img src="${esc(activeFlavor.art)}" alt="" class="w-full h-full object-cover object-[50%_28%] opacity-95" />
             <div class="absolute inset-0" style="background:${activeFlavor.theater ? CAMPAIGN_THEATER_SCRIM_CSS : fStyle.gradientCss};"></div>
-            <div class="absolute inset-0 p-5 flex flex-col justify-between">
-              <div class="flex items-center justify-between gap-2">
-                <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-[3px] bg-[#040c1a]/75 backdrop-blur-sm border" style="border-color:${fStyle.borderRgba};">
-                  ${fStyle.crestSvg}
-                  <span class="text-[11px] font-bold uppercase tracking-widest" style="color:${fStyle.accentHex};">${esc(L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</span>
-                </div>
+            <div class="campaign-art-content">
+              <div class="flex items-center justify-end gap-2">
                 <div class="flex items-center gap-2">
                   ${renderCampaignMedalBadgeHtml(activeMedal, state.lang)}
                   ${
@@ -249,7 +239,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
                   }
                 </div>
               </div>
-              <div class="max-w-[85%]">
+              <div class="min-w-0">
                 ${heroEyebrow ? `<div class="text-xs font-mono uppercase tracking-wider text-[#cfe7ff] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">${esc(heroEyebrow)}</div>` : ''}
                 <h2 class="text-xl sm:text-2xl font-bold text-white title-glow mt-0.5 leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">${esc(activeMissionTitle)}</h2>
               </div>
@@ -257,8 +247,8 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
           </div>
 
           <!-- Briefing Body -->
-          <div class="p-5 space-y-3">
-            <div class="recessed-panel rounded-[3px] p-4 space-y-2">
+          <div class="mission-briefing">
+            <div class="space-y-2">
               <div class="text-[11px] font-mono uppercase tracking-wider text-[#7ebef8]">${esc(eu.missionBriefing)}</div>
               <p class="text-[13px] text-[#d0e6fc] leading-relaxed whitespace-pre-line">${esc(briefingText)}</p>
             </div>

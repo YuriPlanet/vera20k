@@ -543,6 +543,8 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     // Volume slider change persists AND immediately updates top-bar button tooltip
     const volSlider = document.querySelector<HTMLInputElement>('#modal-root #ln-audio-vol')!;
     volSlider.value = '85';
+    volSlider.dispatchEvent(new Event('input'));
+    expect(volSlider.style.getPropertyValue('--pos')).toBe('85%');
     volSlider.dispatchEvent(new Event('change'));
     expect(app.state.engine.audioCuesVolume).toBe(85);
     expect(audioBtn.title).toContain('85%');
@@ -1820,6 +1822,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     expect(app.state.engine.menuMusicVolume).toBe(35);
     expect(volSlider.value).toBe('35');
     expect(document.getElementById('ln-music-vol-val')!.textContent).toBe('35%');
+    expect(volSlider.style.getPropertyValue('--pos')).toBe('35%');
     expect(musicCb.checked).toBe(true);
     expect(mocks.saveConfig).toHaveBeenLastCalledWith(
       expect.objectContaining({ menuMusicEnabled: true, menuMusicVolume: 35, menuMusicExtraTracks: true })

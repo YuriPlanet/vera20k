@@ -1,3 +1,4 @@
+import { syncRangeFill } from '../ui/range';
 import './gameOptions.css';
 import {
   gameOptions, type GameBinding, type GameOptions, type GameRow,
@@ -331,7 +332,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
           const n = Number(input.value);
           out.textContent = row.names?.[n] ?? input.value + (row.unit ?? '');
           input.setAttribute('aria-valuetext', out.textContent);
-          input.style.setProperty('--pos', 100 * (n - Number(input.min)) / (Number(input.max)-Number(input.min)) + '%');
+          syncRangeFill(input);
         };
         input.oninput = () => { refresh(); change(Number(input.value)); };
         refresh();

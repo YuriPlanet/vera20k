@@ -1,6 +1,7 @@
 import { roomPreferences } from '../state/playPreferences';
 import { freshRoomOptions } from '../state/store';
 import { persistConfig } from '../state/persistence';
+import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from '../features/playText';
 import { speedCodes } from '../ui/matchChoices';
 import {
@@ -774,26 +775,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           </div>
         </div>
         </div>
-          <div class="rule-strip">
-            <div class="rule-tags">
-              ${activeExtraRoomTags
-                .slice(0, 4)
-                .map(
-                  (tag) =>
-                    `<button type="button" data-room-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-medium bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white hover:border-[#82c8ff]/65 cursor-pointer transition-colors">${esc(tag)}</button>`
-                )
-                .join('')}
-              ${
-                activeExtraRoomTags.length > 4
-                  ? `<button type="button" data-room-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white cursor-pointer">+${activeExtraRoomTags.length - 4}</button>`
-                  : ''
-              }
-            </div>
-            <button id="room-more-options-btn" type="button" class="ghost-action h-6 px-2 text-[11px] font-medium text-[#8ab6e2] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0 ml-auto">
-              <span>${esc(L('More Options', '更多选项', 'Weitere Optionen', 'ตัวเลือกเพิ่มเติม', 'Tùy chọn thêm'))}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-          </div>
+          ${renderRuleSummary('room', activeExtraRoomTags)}
             `
             : `
         <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2">
@@ -903,7 +885,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       </div>
     </div>
 
-    <div id="room-footer-actions" class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
+    <div id="room-footer-actions" class="match-actions">
       ${
         isHost
           ? `<button id="room-start-btn" ${rm.startPending ? 'disabled' : ''} class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer ${rm.startPending ? 'opacity-65' : ''}">${esc(
@@ -1198,7 +1180,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         if (rm.hostOptions) void ctx.syncGuestMapAndReady(rm.revision, rm.hostOptions, true);
         return;
       }
-      if (target.closest('#room-more-options-btn') || target.closest('[data-room-open-more]')) {
+      if (target.closest('#room-more-options-btn')) {
         if (state.activeRoom.optionsTab !== 'rules') {
           state.activeRoom.optionsTab = 'rules';
           ctx.renderAll();

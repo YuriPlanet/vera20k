@@ -468,21 +468,20 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
     return `<span class="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#0b2a24] text-[#5ee89c]">${esc(eu.sourceVeraMaps)}</span>`;
   };
 
+  const seedsExpanded = stage.querySelector<HTMLDetailsElement>('.saved-map-seeds')?.open;
   const seedsHtml =
     state.savedMapSeeds.length > 0
-      ? `<div class="mb-3 recessed-panel rounded-[3px] p-2.5 space-y-2 text-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-[#fbbf24]">★ ${esc(
-              L(
-                `Saved VR1 Map Seeds (${state.savedMapSeeds.length})`,
-                `已收藏的 VR1 随机种子 (${state.savedMapSeeds.length})`,
-                `Gespeicherte VR1-Karten-Seeds (${state.savedMapSeeds.length})`
-              ,
-                `ซี้ดแผนที่ VR1 ที่บันทึกไว้ (${state.savedMapSeeds.length})`,
-                `Mã seed bản đồ VR1 đã lưu (${state.savedMapSeeds.length})`
-              )
-            )}</span>
-          </div>
+      ? `<details class="saved-map-seeds recessed-panel rounded-[3px]" ${seedsExpanded ? 'open' : ''}>
+          <summary>★ ${esc(
+            L(
+              `Saved VR1 Map Seeds (${state.savedMapSeeds.length})`,
+              `已收藏的 VR1 随机种子 (${state.savedMapSeeds.length})`,
+              `Gespeicherte VR1-Karten-Seeds (${state.savedMapSeeds.length})`
+            ,
+              `ซี้ดแผนที่ VR1 ที่บันทึกไว้ (${state.savedMapSeeds.length})`,
+              `Mã seed bản đồ VR1 đã lưu (${state.savedMapSeeds.length})`
+            )
+          )}</summary>
           <div class="flex flex-wrap gap-1.5">
             ${state.savedMapSeeds
               .slice(0, 12)
@@ -497,7 +496,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
               )
               .join('')}
           </div>
-        </div>`
+        </details>`
       : '';
 
   setHtmlPreservingImages(
@@ -506,7 +505,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
     ${renderPreflightBannerHtml(state.lang, getPreflightSnapshot(), isTauriRuntime(), state.engine.preflightBannerDismissed)}
     <div class="shrink-0 mb-2.5 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(view === 'local' ? eu.localMapsTab : t.mapsTitle)}</h1>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="map-library-tools flex flex-wrap items-center gap-2">
         <div class="flex rounded-[2px] overflow-hidden border border-[#52a0f2]/35">
           <button id="ml-tab-local" class="h-8 px-3 text-xs font-semibold uppercase cursor-pointer ${view === 'local' ? 'btn-cobalt' : 'btn-steel'}">${esc(eu.localMapsTab)} (${state.localMaps.length})</button>
           ${

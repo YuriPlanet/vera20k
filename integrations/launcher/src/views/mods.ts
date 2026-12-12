@@ -140,16 +140,11 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
           </div>
         </section>
         <details class="settings-extra mod-files" ${state.engine.showRawProbe || !probe ? 'open' : ''}>
-          <summary>${esc(text('fileDetails'))} · ${esc(probeTagText)}</summary>
+          <summary>${esc(text('fileDetails'))} <span id="mods-probe-tag" class="font-mono ${probeTagClass}">${esc(probeTagText)}</span></summary>
             ${probe?.rules_digest ? `<div class="text-xs font-mono text-[#769ec8]">digest ${esc(probe.rules_digest.slice(0, 16))} · ${esc(shortVersionLabel())}</div>` : ''}
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-bold uppercase tracking-wider text-[#98ceff]">${esc(eu.rulesBreakdownTitle)}</span>
-            <span id="mods-probe-tag" class="px-1.5 py-0.5 rounded-[2px] text-xs font-mono ${probeTagClass}">
-              ${esc(probeTagText)}
-            </span>
-          </div>
-          ${probePayload ? `<button id="toggle-raw-probe" class="btn-steel h-7 px-2.5 rounded-[2px] text-xs cursor-pointer">${esc(eu.rawProbeToggle)}</button>` : ''}
+        <div class="mods-controls">
+          <span class="font-semibold text-[#98ceff]">${esc(eu.rulesBreakdownTitle)}</span>
+          ${probePayload ? `<button id="toggle-raw-probe" class="btn-steel mode-presets">${esc(eu.rawProbeToggle)}</button>` : ''}
         </div>
 
         ${

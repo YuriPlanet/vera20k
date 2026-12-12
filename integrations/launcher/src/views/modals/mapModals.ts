@@ -1,3 +1,4 @@
+import { syncRangeFill } from '../../ui/range';
 import { playText } from '../../features/playText';
 import {
   createLobbyRoom,
@@ -205,7 +206,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         `<button id="${id}" type="button" class="relative px-3 py-1.5 rounded-[2px] text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${modeTab === tab ? 'bg-[#173966]/90 text-white' : 'text-[#82aad4] hover:text-white'}">${esc(label)}${activeDot ? `<span data-rm-adv-dot class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#62c2ff] pointer-events-none"></span>` : ''}</button>`;
 
       const root = openModal(`
-        <div class="glass-modal rounded-[4px] w-[min(94vw,640px)] max-h-[88vh] flex flex-col overflow-hidden">
+        <div class="glass-modal generator-dialog rounded-[4px] flex flex-col overflow-hidden">
           <div class="shrink-0 px-5 py-3 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <h2 class="font-bold text-sm uppercase tracking-wider text-white truncate">${esc(eu.randomMapTitle)}</h2>
@@ -380,17 +381,17 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               </label>
             `
             }
-            <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-[#52a0f2]/25">
-              <label class="flex items-center gap-1.5 text-[#b4d6f8] cursor-pointer">
-                <input id="rm-bookmark" type="checkbox" ${bookmarkOnGenerate ? 'checked' : ''} class="accent-[#3698ff]" />
-                <span>${esc(L('Bookmark VR1 seed', '收藏 VR1 种子到地图库', 'VR1-Seed merken', 'บันทึกซี้ด VR1', 'Lưu mã seed VR1'))}</span>
-              </label>
-              <div class="flex gap-2">
-                <button id="rm-cancel" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(tr().modals.cancel)}</button>
-                <button id="rm-run" ${generating ? 'disabled' : ''} class="btn-amber h-8 px-5 rounded-[2px] font-bold uppercase cursor-pointer ${generating ? 'opacity-60' : ''}">
-                  ${esc(generating ? eu.generatingBtn : eu.generateActionBtn)}
-                </button>
-              </div>
+          </div>
+          <div class="generator-actions">
+            <label class="flex items-center gap-1.5 text-[#b4d6f8] cursor-pointer">
+              <input id="rm-bookmark" type="checkbox" ${bookmarkOnGenerate ? 'checked' : ''} class="accent-[#3698ff]" />
+              <span>${esc(L('Bookmark VR1 seed', '收藏 VR1 种子到地图库', 'VR1-Seed merken', 'บันทึกซี้ด VR1', 'Lưu mã seed VR1'))}</span>
+            </label>
+            <div class="flex gap-2">
+              <button id="rm-cancel" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(tr().modals.cancel)}</button>
+              <button id="rm-run" ${generating ? 'disabled' : ''} class="btn-amber h-8 px-5 rounded-[2px] font-bold uppercase cursor-pointer ${generating ? 'opacity-60' : ''}">
+                ${esc(generating ? eu.generatingBtn : eu.generateActionBtn)}
+              </button>
             </div>
           </div>
         </div>
@@ -526,7 +527,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         renderModal();
       });
       root.querySelectorAll<HTMLInputElement>('[data-rm-adv]').forEach((inp) => {
+        syncRangeFill(inp);
         inp.oninput = () => {
+          syncRangeFill(inp);
           const key = inp.dataset.rmAdv as keyof RmgAdvancedValues;
           const val = Number(inp.value);
           advanced[key] = val;
