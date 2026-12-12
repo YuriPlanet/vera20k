@@ -186,6 +186,44 @@ fn east(sim: &Simulation, height: i32) -> InfantryEntryArgs {
     }
 }
 
+#[test]
+fn fresh_steps_infer_the_backstep_only_on_safe_interior_ground() {
+    let (mut sim, rules) = fixture();
+    let fresh = InfantryEntryArgs {
+        previous_cell: None,
+        ..east(&sim, 0)
+    };
+    for direction in 0..8 {
+        for id in [ENGINEER, TRUCK] {
+            let args = InfantryEntryArgs { direction, ..fresh };
+            let (fast, full) = step(&sim, &rules, id, args);
+            assert_eq!(
+                fast.map(Ok),
+                Some(full),
+                "mover {id}, direction {direction}"
+            );
+        }
+    }
+    let mut blocker = GameEntity::test_default(92, "TRUCK", "Russians", 16, 15);
+    blocker.set_owner_for_test(sim.intern("Russians"));
+    blocker.set_type_ref_for_test(sim.intern("TRUCK"));
+    blocker.set_category_for_test(EntityCategory::Unit);
+    sim.substrate.entities.insert(blocker);
+    sim.substrate.occupancy.add(
+        16,
+        15,
+        92,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::from_category(EntityCategory::Unit),
+    );
+    let (fast, full) = step(&sim, &rules, TRUCK, fresh);
+    assert_eq!(fast.map(Ok), Some(full));
+    terrain_cell(&mut sim, SOURCE).bridge_facts.raw_flags = 0x100;
+    assert_eq!(step(&sim, &rules, TRUCK, fresh).0, None);
+    assert_eq!(step_to(&sim, &rules, TRUCK, (0, 15), fresh).0, None);
+}
+
 /// Open ground, a plain overlay, a zero land row (which a tethered Infantry
 /// does not read) and a level change the path height already made are
 /// answered, each as the full body answers.

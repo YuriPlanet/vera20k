@@ -472,6 +472,25 @@ const _: () = {
 };
 
 impl HotCore {
+    #[cfg(all(test, tests_sim_world_c_o))]
+    pub(crate) fn for_entry_test(
+        mover_facts: MoverFacts,
+        body_facing: FacingClass,
+        status: HotStatus,
+        occupied: bool,
+    ) -> Self {
+        let mut core = Self {
+            mover_facts,
+            body_facing,
+            status,
+            ..Self::default()
+        };
+        if !occupied {
+            core.foot_occupation_enabled.suspend();
+        }
+        core
+    }
+
     #[inline]
     pub const fn status(self) -> HotStatus {
         self.status

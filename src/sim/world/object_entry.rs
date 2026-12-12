@@ -183,16 +183,8 @@ impl<'a> EntryReadContext<'a> {
             }
             None => {
                 let entity = self.entities.get_slot(slot)?;
-                let core = self.entities.core_at(slot);
-                Blocker::Live(
-                    entity,
-                    core.mover_facts(),
-                    core.body_facing(),
-                    core.status(),
-                    self.entities.mission_at(slot),
-                    core.foot_occupation_enabled().get(),
-                    frame,
-                )
+                let (core, mission) = self.entities.entry_columns_at(slot);
+                Blocker::Live(entity, core, mission, frame)
             }
         };
         Some((slot, blocker))
@@ -782,7 +774,7 @@ pub(crate) fn foot_can_enter_with_facts(
     rules: &RuleSet,
     facts: Option<&EntryFacts>,
 ) -> Result<u8, String> {
-    let Some(e) = entities.get(id).filter(|e| {
+    let Some((slot, e)) = entities.get_in_hot_slot(id).filter(|(_, e)| {
         matches!(
             e.category(),
             EntityCategory::Infantry | EntityCategory::Unit
@@ -828,7 +820,7 @@ pub(crate) fn foot_can_enter_with_facts(
     let obj = interner
         .object_type_in_category(e.type_ref(), e.category().into(), rules)
         .ok_or("repair admission missing ObjectType")?;
-    let mover = EntryMover::new(&live, id, e, obj);
+    let mover = EntryMover::new(&live, slot, e, obj);
     classify_foot_entry_step(&live, &mover, cell, args, false)
 }
 
@@ -1211,9 +1203,9 @@ fn classify_entry(
     let CellObjectMember::Entity(id) = object else {
         return terrain_impassable(live, object, cell).map(|hard| if hard { 7 } else { 0 });
     };
-    let e = live
+    let (slot, e) = live
         .entities
-        .get(id)
+        .get_in_hot_slot(id)
         .ok_or("repair admission retired entity")?;
     let obj = live
         .interner
@@ -1225,7 +1217,7 @@ fn classify_entry(
     if e.category() == EntityCategory::Aircraft {
         return aircraft_entry(live, e, cell);
     }
-    classify_foot_entry(live, &EntryMover::new(live, id, e, obj), cell, args)
+    classify_foot_entry(live, &EntryMover::new(live, slot, e, obj), cell, args)
 }
 
 /// The receiver's own facts one Foot +1AC call reads: its type, weapon slot 0,
@@ -1250,7 +1242,7 @@ struct EntryMover<'a> {
     owner: InternedId,
     asker_allies: crate::sim::house_diplomacy::AskerAllies<'a>,
     mission: Option<MissionType>,
-    mission_com: crate::sim::mission::MissionCom,
+    mission_com: &'a crate::sim::mission::MissionCom,
     nav_com: Option<NavTargetRef>,
     nav_com_cell: Option<Cell>,
     slave_owner: Option<u64>,
@@ -1270,17 +1262,20 @@ struct EntryMover<'a> {
 impl<'a> EntryMover<'a> {
     /// `UnitClass::Can_Enter_Cell @ 0x0073F0A0`'s rank reads: GetWeapon(0) (vt+0x3F8,
     /// `0x0073F49B`), and `Crusher=` (`+0xD28`) or `HasWeaponAbility(0x11)` (`0x0073FC6C`).
-    fn new(live: &EntryReadContext<'a>, id: u64, e: &'a GameEntity, obj: &'a ObjectType) -> Self {
+    fn new(
+        live: &EntryReadContext<'a>,
+        slot: EntitySlot,
+        e: &'a GameEntity,
+        obj: &'a ObjectType,
+    ) -> Self {
+        let id = e.stable_id();
         let weapon0 = combat_weapon::weapon_for_index(obj, e.veterancy.rank(), 0)
             .and_then(|record| record.weapon(live.rules));
         let crusher = crate::sim::combat::veterancy::is_crusher(e.veterancy.rank_kind(), obj);
         let infantry = e.category() == EntityCategory::Infantry;
-        let mover_slot = live.entities.slot_of(id);
-        let mover_mission = mover_slot
-            .map(|slot| live.entities.mission_at(slot))
-            .unwrap_or_default();
+        let (mover_core, mover_mission) = live.entities.entry_columns_at(slot);
         let infantry_tests_targets =
-            infantry && infantry_mission_tests_targets(e, mover_mission, obj, live.rules.ares());
+            infantry && infantry_mission_tests_targets(e, *mover_mission, obj, live.rules.ares());
         let nav_com = e.navigation.nav_com();
         let nav_com_cell = if infantry_tests_targets {
             match (nav_com, live.terrain) {
@@ -1309,9 +1304,6 @@ impl<'a> EntryMover<'a> {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
         };
-        let mover_core = mover_slot
-            .map(|slot| live.entities.core_at(slot))
-            .unwrap_or_default();
         let attack_target_entity = match mover_core.attack_target().target() {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
@@ -1507,9 +1499,9 @@ pub fn foot_entry_receiver<'a>(
         rules,
         facts,
     };
-    let e = entities
-        .get(id)
-        .filter(|e| {
+    let (slot, e) = entities
+        .get_in_hot_slot(id)
+        .filter(|(_, e)| {
             matches!(
                 e.category(),
                 EntityCategory::Infantry | EntityCategory::Unit
@@ -1519,7 +1511,7 @@ pub fn foot_entry_receiver<'a>(
     let obj = interner
         .object_type_in_category(e.type_ref(), e.category().into(), rules)
         .ok_or("repair admission missing ObjectType")?;
-    let mover = EntryMover::new(&live, id, e, obj);
+    let mover = EntryMover::new(&live, slot, e, obj);
     Ok(FootEntryReceiver { live, mover })
 }
 
@@ -1575,12 +1567,28 @@ fn plain_entry(
     backstep_verified: bool,
 ) -> Option<u8> {
     let facts = live.facts?;
-    let (Cell::Real(target), Some(Cell::Real(source))) = (cell, args.previous_cell) else {
+    let Cell::Real(target) = cell else {
         return None;
     };
     if !(0..8).contains(&args.direction) || args.height == -1 || !mover.unrestricted_plain {
         return None;
     }
+    // A fresh movement step omits the previous cell. The full check then
+    // uses the opposite neighbour. Only an interior target guarantees that
+    // this lookup is real and cannot change the off-map cell.
+    let (source, backstep_verified) = match args.previous_cell {
+        Some(Cell::Real(source)) => (source, backstep_verified),
+        Some(Cell::Dummy) => return None,
+        None => {
+            let back =
+                crate::util::direction::DIRECTION_DELTAS[((args.direction + 4) & 7) as usize];
+            let source = live
+                .terrain()
+                .interior_cells()?
+                .neighbour_index(target, back)?;
+            (source, true)
+        }
+    };
     let to = live.plain_cell(facts, target, mover.has_tubes);
     if args.height != i32::from(to.level()) {
         return None;
@@ -2081,7 +2089,7 @@ fn full_foot_entry<'a>(
                 let selected = combat_weapon::what_weapon_should_i_use(
                     live.rules,
                     obj,
-                    &combat_weapon::attacker_facts(e, mover.mission_com, obj),
+                    &combat_weapon::attacker_facts(e, *mover.mission_com, obj),
                     Some(&combat_weapon::TargetFacts::Terrain),
                     |index| {
                         combat_weapon::get_weapon(
@@ -3054,7 +3062,7 @@ mod tests {
             };
             let mover = EntryMover::new(
                 &live,
-                infantry,
+                sim.substrate.entities.slot_of(infantry).unwrap(),
                 sim.substrate.entities.get(infantry).unwrap(),
                 rules.object("ENGINEER").unwrap(),
             );

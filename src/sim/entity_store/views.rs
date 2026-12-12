@@ -439,6 +439,18 @@ impl EntityStore {
         self.cols.hot.core(slot.index())
     }
 
+    /// Borrow the two columns used in a cell entry check. Many occupants
+    /// only need their owner and category, so defer loading either column.
+    #[inline]
+    pub(crate) fn entry_columns_at(&self, slot: EntitySlot) -> (&HotCore, &MissionCom) {
+        self.check_attached();
+        let index = assert_live_slot(&self.cols.generations, slot);
+        (
+            &self.cols.hot.core_slice()[index],
+            &self.cols.hot.missions_slice()[index],
+        )
+    }
+
     /// Secondary hot cohort at a live [`EntitySlot`] in one cache line.
     #[inline]
     pub(crate) fn aux_at(&self, slot: EntitySlot) -> HotAux {
