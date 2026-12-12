@@ -83,6 +83,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{
     AresParaDropOwner, AresParaDropPlane, SuperWeaponType, TechnoTypeReference,
 };
+use crate::sim::aircraft::reinforcement_spawn::phobos_reinforcement_spawn;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
@@ -749,11 +750,14 @@ pub(crate) fn send_planes(
         rules.ares_form(),
         rules.keeps_interrupted_burst(),
     );
-    let spawn = sim.phobos_reinforcement_spawn(
+    let spawn = phobos_reinforcement_spawn(
         rules,
         plane_type,
         cell,
         Some(TargetKind::Cell(target.0, target.1)),
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.map,
     );
     let stock_facing = if payload.is_ares() {
         ((((edge as i32) - 2) & 3) << 6) as u8

@@ -12,6 +12,7 @@ use super::{FrameEffects, PlacementEvidence, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::reinforcement_spawn::phobos_reinforcement_spawn;
 use crate::sim::combat::TargetKind;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
@@ -139,7 +140,15 @@ impl Simulation {
             );
             self.assign_target_represented(plane, Some(target), rules, effects)
                 .expect("constructed aircraft target setter");
-            let spawn = self.phobos_reinforcement_spawn(rules, type_id, cell, Some(target));
+            let spawn = phobos_reinforcement_spawn(
+                rules,
+                type_id,
+                cell,
+                Some(target),
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &self.map,
+            );
             let facing = spawn.facing.unwrap_or(0);
             let bracket = self.object_placement_scope.open();
             let placed = if let Some(coord) = spawn.coord {
@@ -353,15 +362,17 @@ mod tests {
                 .object_mut_for_test("BPLN")
                 .expect("BPLN type")
                 .spawn_distance_from_target = Some(distance);
-            let spawn = sim
-                .phobos_reinforcement_spawn(
-                    &rules,
-                    "BPLN",
-                    (32, 32),
-                    Some(TargetKind::Cell(40, 40)),
-                )
-                .coord
-                .expect("distance coordinate");
+            let spawn = phobos_reinforcement_spawn(
+                &rules,
+                "BPLN",
+                (32, 32),
+                Some(TargetKind::Cell(40, 40)),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                &sim.map,
+            )
+            .coord
+            .expect("distance coordinate");
             assert_eq!(
                 (spawn.x - target[0]).signum(),
                 expected_sign,
