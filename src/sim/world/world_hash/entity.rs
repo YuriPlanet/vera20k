@@ -1137,6 +1137,12 @@ pub(super) fn hash_entity_owed(
         0x004D_9920_u32.hash(hasher);
         true.hash(hasher);
     }
+    // The Move event's retained-target latch gates the next UnitClass::AI
+    // range check, so a target-only hash cannot stand in for it.
+    if entity.keep_target_on_move {
+        b"keep-target-on-move-v1".hash(hasher);
+        true.hash(hasher);
+    }
     match entity.seldom.suspended_attack_target.target() {
         Some(target) => {
             1u8.hash(hasher);

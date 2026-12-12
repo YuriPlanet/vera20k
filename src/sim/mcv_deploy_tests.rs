@@ -449,6 +449,9 @@ fn deploy_admission_matches_the_original_rows() {
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
+                Some(&sim.substrate.raw_cell_occupation),
+                sim.map.zone_grid.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 &rules

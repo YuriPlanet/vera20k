@@ -157,7 +157,8 @@ pub fn match_object_types<'a>(
 /// Upper-case names of the AnimTypes `object` itself names: its weapons'
 /// `Anim=`, `OccupantAnim=` and `AssaultAnim=`, their warheads' `AnimList=`
 /// and projectiles' `Trailer=`, its `Explosion=`, `DestroyAnim=`,
-/// `DebrisAnims=`, `DeployingAnim=`, `DeadBodies=` and aircraft trailer, and
+/// `DebrisAnims=`, `DeployingAnim=`, `DeployingAnims=`, `DeadBodies=` and
+/// aircraft trailer, and
 /// its art's building animations (every slot, damaged and garrisoned
 /// variants, and the rules turret row).
 pub fn object_anim_names(rules: &RuleSet, object: &ObjectType) -> Vec<String> {
@@ -169,6 +170,7 @@ pub fn object_anim_names(rules: &RuleSet, object: &ObjectType) -> Vec<String> {
             .chain(&object.destroy_anims)
             .chain(&object.debris_anims)
             .chain(&object.deploying_anim)
+            .chain(&object.deploying_anims)
             .chain(&object.dead_bodies)
             .map(String::as_str),
     );

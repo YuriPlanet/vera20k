@@ -281,7 +281,13 @@ pub(crate) fn dispatch_foot_mission(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|entity| entity.is_deployed()) =>
+                .is_some_and(|entity| entity.is_deployed())
+                || sim
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| sim.object_type(entity.type_ref(), rules))
+                    .is_some_and(|object| rules.fixed_vehicle_for(object)) =>
         {
             MissionHandlerEvaluation {
                 delay: 1,
@@ -1219,6 +1225,21 @@ pub(crate) fn dispatch_foot_mission(
         }
         (EntityCategory::Infantry, Some(MissionType::AreaGuard)) => {
             evaluate_foot_area_guard(sim, id, rules, ctx)
+        }
+        // Phobos `UnitClass_Mission_Hunt_DisallowMoving @ 0x0073EFC4`:
+        // a stationary Vehicle queues Guard and takes the Guard body.
+        (EntityCategory::Unit, Some(MissionType::Hunt))
+            if sim
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|entity| sim.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| rules.fixed_vehicle_for(object)) =>
+        {
+            MissionHandlerEvaluation {
+                delay: 1,
+                queue: Some(MissionType::Guard),
+            }
         }
         // `UnitClass::Mission_Hunt @ 0x0073EFC0`'s deploy arm; every other
         // Unit tail-calls the Foot body (`0x0073F08C`).
