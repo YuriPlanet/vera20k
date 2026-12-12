@@ -240,6 +240,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: the fog and entity digests and the retained-Dummy \
          scans, which resolve cells with `native_fixed_cell_index`",
     ),
+    (
+        "util/logging.rs",
+        1,
+        "never looks a cell up: the log-writer thread writes formatted lines and \
+         rolls the log file over",
+    ),
 ];
 
 #[test]

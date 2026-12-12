@@ -16,11 +16,13 @@
 
 use crate::util::time::{SystemTime, UNIX_EPOCH};
 use std::backtrace::Backtrace;
+use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, mpsc};
+use std::time::Duration;
 
 use log::{LevelFilter, Log, Metadata, Record};
 
@@ -194,7 +196,7 @@ impl RollingFile {
         // Close first: Windows refuses to rename a file still held open.
         self.file = None;
         if let Err(error) = archive_live_log(&self.path, &self.name, (self.clock)()) {
-            eprintln!("Could not slice the live log: {error}");
+            let _ = writeln!(io::stderr(), "Could not slice the live log: {error}");
         }
         // Reopen in append mode: a failed slice leaves the old bytes in place
         // and they must not be lost; a successful one leaves a fresh file.
@@ -227,12 +229,27 @@ fn install(default_filter: &str, destination: Destination) -> Result<(), log::Se
     let spec = std::env::var("RUST_LOG").unwrap_or_else(|_| default_filter.to_owned());
     let filter = Filter::parse(&spec);
     let max_level = filter.max_level();
-    log::set_logger(Box::leak(Box::new(Logger {
+    let logger = Box::leak(Box::new(Logger {
         filter,
         destination,
-    })))?;
+    }));
+    if let Err(error) = log::set_logger(logger) {
+        if let Destination::File(writer) = &logger.destination {
+            writer.stop();
+        }
+        return Err(error);
+    }
     log::set_max_level(max_level);
     Ok(())
+}
+
+/// How long the panic hook waits for queued log records to drain so a stalled
+/// disk or file scanner cannot hang crash reporting indefinitely.
+const PANIC_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+
+thread_local! {
+    /// True on the `log-writer` thread itself so `flush()` never waits on itself.
+    static IN_LOG_WRITER: Cell<bool> = const { Cell::new(false) };
 }
 
 enum Destination {
@@ -249,6 +266,8 @@ enum LineMsg {
     Line(String),
     /// Everything sent before this has been written and flushed.
     Flush(mpsc::SyncSender<()>),
+    /// Close the file and exit the writer thread.
+    Stop(mpsc::SyncSender<()>),
 }
 
 /// Writes the file log on its own thread, so `log!` never waits for the disk.
@@ -262,6 +281,7 @@ impl LineWriter {
         std::thread::Builder::new()
             .name("log-writer".to_owned())
             .spawn(move || {
+                IN_LOG_WRITER.set(true);
                 while let Ok(message) = rx.recv() {
                     match message {
                         LineMsg::Line(line) => {
@@ -270,6 +290,12 @@ impl LineWriter {
                         LineMsg::Flush(written) => {
                             let _ = file.flush();
                             let _ = written.send(());
+                        }
+                        LineMsg::Stop(stopped) => {
+                            drop(file);
+                            drop(rx);
+                            let _ = stopped.send(());
+                            return;
                         }
                     }
                 }
@@ -283,8 +309,25 @@ impl LineWriter {
     }
 
     fn flush(&self) {
+        if IN_LOG_WRITER.get() {
+            return;
+        }
         let (written, wait) = mpsc::sync_channel(1);
         if self.tx.send(LineMsg::Flush(written)).is_ok() {
+            if EXCEPTION_DUMP_ACTIVE.load(Ordering::Acquire) {
+                let _ = wait.recv_timeout(PANIC_FLUSH_TIMEOUT);
+            } else {
+                let _ = wait.recv();
+            }
+        }
+    }
+
+    fn stop(&self) {
+        if IN_LOG_WRITER.get() {
+            return;
+        }
+        let (stopped, wait) = mpsc::sync_channel(1);
+        if self.tx.send(LineMsg::Stop(stopped)).is_ok() {
             let _ = wait.recv();
         }
     }
@@ -838,5 +881,73 @@ mod tests {
             claim_exception_dump(&active).is_some(),
             "a later independent handler entry must replace except.txt"
         );
+    }
+
+    #[test]
+    fn line_writer_writes_rolls_over_and_stops_cleanly() {
+        use super::{IN_LOG_WRITER, LineWriter};
+        use std::io::Read;
+        use std::sync::atomic::Ordering;
+
+        static SAW_WRITER_FLAG: AtomicBool = AtomicBool::new(false);
+        fn writer_clock() -> SystemTime {
+            SAW_WRITER_FLAG.store(IN_LOG_WRITER.get(), Ordering::Relaxed);
+            pinned_time()
+        }
+
+        let dir = std::env::temp_dir().join(format!("vera20k-log-writer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("ra2.log");
+        let file =
+            RollingFile::open_with_clock(live.clone(), "ra2".to_owned(), 8, writer_clock).unwrap();
+        let writer = LineWriter::spawn(file).unwrap();
+
+        writer.send("12345678".to_owned());
+        writer.flush();
+        assert_eq!(std::fs::read(&live).unwrap(), b"12345678");
+
+        writer.send("9".to_owned());
+        writer.send("next".to_owned());
+        writer.flush();
+        assert!(SAW_WRITER_FLAG.load(Ordering::Relaxed));
+
+        let archive = dir.join("ra2-20261018T202436Z.log.gz");
+        assert!(archive.exists());
+        let mut decoder = flate2::read::GzDecoder::new(std::fs::File::open(&archive).unwrap());
+        let mut decoded = Vec::new();
+        decoder.read_to_end(&mut decoded).unwrap();
+        assert_eq!(decoded, b"123456789");
+        assert_eq!(std::fs::read(&live).unwrap(), b"next");
+
+        writer.stop();
+        writer.send("after-stop".to_owned());
+        writer.flush();
+        assert_eq!(std::fs::read(&live).unwrap(), b"next");
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn line_writer_flush_does_not_deadlock_on_the_writer_thread() {
+        use super::{IN_LOG_WRITER, LineWriter};
+        use std::sync::mpsc::{self, TryRecvError};
+
+        struct ResetWriterFlag;
+        impl Drop for ResetWriterFlag {
+            fn drop(&mut self) {
+                IN_LOG_WRITER.set(false);
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let writer = LineWriter { tx };
+        let _reset = ResetWriterFlag;
+        IN_LOG_WRITER.set(true);
+
+        // With `rx` still alive and never drained, a self-flush would block
+        // forever if it waited on the channel.
+        writer.flush();
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
     }
 }
