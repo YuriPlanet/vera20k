@@ -1,3 +1,4 @@
+import { playText } from '../../features/playText';
 import {
   deleteLobbyAccount,
   fetchLobbyPlayerProfile,
@@ -455,13 +456,13 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
         signInUserDraft !== null ? signInUserDraft : rem?.name || state.user.name;
       suppressPendingHostClear = true;
       const root = session.open(`
-        <div class="glass-modal rounded-[4px] w-[min(94vw,480px)] max-h-[88vh] flex flex-col overflow-hidden">
+        <div class="glass-modal account-dialog rounded-[4px] w-[min(94vw,590px)] max-h-[88vh] flex flex-col overflow-hidden">
           <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-2">
             <div class="min-w-0">
-              <h2 class="font-bold text-sm uppercase tracking-wider text-white truncate">${esc(ou.authTitle)}</h2>
+              <h2 class="font-bold text-sm uppercase tracking-wider text-white" title="${esc(ou.authTitle)}">VERA 20000 Online</h2>
               <div class="text-[11px] font-mono text-[#7cb8ff] truncate">${esc(lobbyHostLabel())} · ${esc(L('Protocol v4', '协议 v4', 'Protokoll v4', 'โปรโตคอล v4', 'Giao thức v4'))}</div>
             </div>
-            <button id="auth-close" class="text-[#82a8d4] hover:text-white cursor-pointer shrink-0">✕</button>
+            <button id="auth-close" aria-label="${esc(tr().modals.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer shrink-0">✕</button>
           </div>
           <div class="p-5 space-y-4 text-xs overflow-y-auto min-h-0">
             ${
@@ -483,10 +484,10 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
             }
 
             <div class="grid grid-cols-4 gap-1">
-              <button data-auth-tab="signin" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'signin' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.tabSignIn)}</button>
-              <button data-auth-tab="register" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'register' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.tabRegister)}</button>
-              <button data-auth-tab="forgot" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'forgot' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.tabForgot)}</button>
-              <button data-auth-tab="manage" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'manage' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Account', '账号管理', 'Konto', 'บัญชี', 'Tài khoản'))}</button>
+              <button data-auth-tab="signin" aria-current="${tab === 'signin' ? 'page' : 'false'}" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'signin' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.tabSignIn)}</button>
+              <button data-auth-tab="register" aria-current="${tab === 'register' ? 'page' : 'false'}" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'register' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.tabRegister)}</button>
+              <button data-auth-tab="forgot" aria-current="${tab === 'forgot' ? 'page' : 'false'}" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'forgot' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.tabForgot)}</button>
+              <button data-auth-tab="manage" aria-current="${tab === 'manage' ? 'page' : 'false'}" ${isBusy ? 'disabled' : ''} class="inspector-tab ${tab === 'manage' ? 'active' : ''} h-8 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(playText('account'))}</button>
             </div>
 
             ${
@@ -512,11 +513,11 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
                   }
                   <form id="auth-signin-form" class="space-y-3">
                     <div>
-                      <label class="block text-[#94bce6] mb-1">${esc(ou.usernameLabel)}</label>
+                      <label for="auth-user" class="block text-[#94bce6] mb-1">${esc(ou.usernameLabel)}</label>
                       <input id="auth-user" value="${esc(signInUserVal)}" required class="sc-input w-full h-8 px-2.5 rounded-[2px] text-xs" />
                     </div>
                     <div>
-                      <label class="block text-[#94bce6] mb-1">${esc(ou.passwordLabel)}</label>
+                      <label for="auth-pass" class="block text-[#94bce6] mb-1">${esc(ou.passwordLabel)}</label>
                       <input id="auth-pass" type="password" required class="sc-input w-full h-8 px-2.5 rounded-[2px] text-xs" />
                     </div>
                     <label class="flex items-center gap-2 text-[#cfe6ff] cursor-pointer">
@@ -527,7 +528,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
                   </form>
                   <div class="pt-3 border-t border-[#52a0f2]/25 space-y-2">
                     <div class="flex gap-2">
-                      <input id="auth-guest-name" value="${esc(state.user.name)}" placeholder="${esc(L('Guest nickname', '访客昵称', 'Gast-Spitzname', 'ชื่อผู้เยี่ยมชม', 'Tên khách'))}" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] text-xs" />
+                      <input id="auth-guest-name" aria-label="${esc(ou.playAsGuestBtn)}" value="${esc(state.user.name)}" placeholder="${esc(L('Guest nickname', '访客昵称', 'Gast-Spitzname', 'ชื่อผู้เยี่ยมชม', 'Tên khách'))}" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] text-xs" />
                       <button id="auth-guest-btn" ${state.online.signInBusy ? 'disabled' : ''} class="btn-cobalt h-8 px-4 rounded-[2px] font-bold uppercase cursor-pointer shrink-0">${esc(ou.playAsGuestBtn)}</button>
                     </div>
                   </div>
@@ -536,15 +537,15 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
                   ? `
                     <form id="auth-reg-form" class="space-y-2.5">
                       <div>
-                        <label class="block text-[#94bce6] mb-1">${esc(ou.usernameLabel)}</label>
+                        <label for="reg-user" class="block text-[#94bce6] mb-1">${esc(ou.usernameLabel)}</label>
                         <input id="reg-user" value="${esc(regUserDraft)}" required class="sc-input w-full h-8 px-2.5 rounded-[2px] text-xs" />
                       </div>
                       <div>
-                        <label class="block text-[#94bce6] mb-1">${esc(ou.emailLabel)}</label>
+                        <label for="reg-email" class="block text-[#94bce6] mb-1">${esc(ou.emailLabel)}</label>
                         <input id="reg-email" type="email" required class="sc-input w-full h-8 px-2.5 rounded-[2px] text-xs" />
                       </div>
                       <div>
-                        <label class="block text-[#94bce6] mb-1">${esc(ou.passwordLabel)}</label>
+                        <label for="reg-pass" class="block text-[#94bce6] mb-1">${esc(ou.passwordLabel)}</label>
                         <input id="reg-pass" type="password" required class="sc-input w-full h-8 px-2.5 rounded-[2px] text-xs" />
                       </div>
                       <button type="submit" class="btn-cobalt w-full h-8 rounded-[2px] font-bold uppercase cursor-pointer">${esc(ou.sendCodeBtn)}</button>
@@ -569,11 +570,11 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
                       </form>
                       <form id="auth-reset-form" class="pt-3 border-t border-[#52a0f2]/25 space-y-2.5">
                         <div>
-                          <label class="block text-[#94bce6] mb-1">${esc(ou.codeLabel)}</label>
+                          <label for="rs-code" class="block text-[#94bce6] mb-1">${esc(ou.codeLabel)}</label>
                           <input id="rs-code" value="${esc(resetCodeDraft)}" required class="sc-input w-full h-8 px-2.5 rounded-[2px] font-mono text-xs" />
                         </div>
                         <div>
-                          <label class="block text-[#94bce6] mb-1">${esc(ou.newPasswordLabel)}</label>
+                          <label for="rs-pass" class="block text-[#94bce6] mb-1">${esc(ou.newPasswordLabel)}</label>
                           <input id="rs-pass" type="password" value="${esc(resetPassDraft)}" required class="sc-input w-full h-8 px-2.5 rounded-[2px] text-xs" />
                         </div>
                         <button type="submit" ${isBusy ? 'disabled' : ''} class="btn-amber w-full h-8 rounded-[2px] font-bold uppercase cursor-pointer">${esc(busyAction === 'reset' ? L('Resetting…', '重置中…', 'Setzt zurück…', 'กำลังรีเซ็ต…', 'Đang đặt lại…') : ou.resetBtn)}</button>

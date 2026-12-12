@@ -159,18 +159,18 @@ fn format_local_system_time(system: &NativeSystemTime) -> Option<(String, String
 
 /// The user's LC_TIME locale (the C locale when it cannot load), created
 /// once for the process and never freed.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "horizon")))]
 struct TimeLocale(libc::locale_t);
 
 // SAFETY: the handle is never mutated after creation; strftime_l only reads
 // it, and POSIX allows a locale object to be used from any thread.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "horizon")))]
 unsafe impl Send for TimeLocale {}
 // SAFETY: as for `Send`: every user only reads the handle.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "horizon")))]
 unsafe impl Sync for TimeLocale {}
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "horizon")))]
 fn time_locale() -> Option<libc::locale_t> {
     static LOCALE: std::sync::OnceLock<Option<TimeLocale>> = std::sync::OnceLock::new();
     LOCALE
@@ -190,14 +190,40 @@ fn time_locale() -> Option<libc::locale_t> {
         .map(|locale| locale.0)
 }
 
-/// FILETIME ticks as local time in the user's locale short date and time.
+/// FILETIME ticks as local date and time.
 #[cfg(unix)]
 pub fn format_file_time_parts(ticks: u64) -> Option<(String, String)> {
     if is_sentinel(ticks) {
         return None;
     }
     let seconds = (ticks / TICKS_PER_SECOND).checked_sub(WINDOWS_EPOCH_SECONDS)?;
-    let local = local_tm(seconds)?;
+    format_local_tm(local_tm(seconds)?)
+}
+
+// The Switch newlib ABI exposes localtime_r without POSIX locale handles.
+#[cfg(target_os = "horizon")]
+fn format_local_tm(local: libc::tm) -> Option<(String, String)> {
+    Some(numeric_local_time(local))
+}
+
+#[cfg(any(target_os = "horizon", all(test, tests_util, unix)))]
+fn numeric_local_time(local: libc::tm) -> (String, String) {
+    (
+        format!(
+            "{:04}-{:02}-{:02}",
+            local.tm_year + 1900,
+            local.tm_mon + 1,
+            local.tm_mday
+        ),
+        format!(
+            "{:02}:{:02}:{:02}",
+            local.tm_hour, local.tm_min, local.tm_sec
+        ),
+    )
+}
+
+#[cfg(all(unix, not(target_os = "horizon")))]
+fn format_local_tm(local: libc::tm) -> Option<(String, String)> {
     let locale = time_locale()?;
     let format = |pattern: &std::ffi::CStr| {
         let mut out = [0u8; 128];
@@ -254,6 +280,20 @@ pub fn local_hour_minute(_unix_seconds: u64) -> Option<(u8, u8)> {
 #[cfg(all(test, tests_util, unix))]
 mod unix_tests {
     use super::{TICKS_PER_SECOND, WINDOWS_EPOCH_SECONDS, format_file_time_parts};
+
+    #[test]
+    fn horizon_formats_a_numeric_local_date_without_a_locale_handle() {
+        let mut local = super::local_tm(1_785_419_112).unwrap();
+        local.tm_year = 126;
+        local.tm_mon = 0;
+        local.tm_mday = 7;
+        local.tm_hour = 8;
+        local.tm_min = 3;
+        local.tm_sec = 45;
+        let (date, time) = super::numeric_local_time(local);
+        assert_eq!(date, "2026-01-07");
+        assert_eq!(time, "08:03:45");
+    }
 
     #[test]
     fn unix_formats_a_local_short_date_and_time() {

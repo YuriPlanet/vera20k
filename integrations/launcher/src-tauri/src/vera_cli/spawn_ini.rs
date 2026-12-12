@@ -47,6 +47,7 @@ pub struct SkirmishLaunchRequest {
     #[serde(default = "default_game_mode")]
     pub game_mode: i32,
     pub game_speed: u32,
+    pub offline_cheats: Option<bool>,
     pub credits: u32,
     pub unit_count: u32,
     pub tech_level: u32,
@@ -89,6 +90,7 @@ pub struct CampaignLaunchRequest {
     pub difficulty: u32,
     #[serde(default)]
     pub game_speed: Option<u32>,
+    pub offline_cheats: Option<bool>,
     pub mod_folder: Option<String>,
 }
 
@@ -250,6 +252,9 @@ pub fn build_skirmish_spawn_ini_with_seed(
     let mut ini = SpawnIniBuilder::new();
     ini.section("Settings");
     ini.kv("Scenario", "spawnmap.ini");
+    if let Some(enabled) = req.offline_cheats {
+        ini.kv_bool("OfflineCheats", enabled);
+    }
     ini.kv_bool("SpecialHouseIsAlly", false);
     ini.kv("Name", human_name);
     ini.kv("Side", human_side);
@@ -333,7 +338,7 @@ pub fn build_skirmish_spawn_ini_with_seed(
 
 /// Build a single-player Campaign `spawn.ini` per VERA20k's external launch contract.
 pub fn build_campaign_spawn_ini(req: &CampaignLaunchRequest) -> String {
-    write_campaign_spawn_ini(&req.scenario, req.difficulty, req.game_speed)
+    write_campaign_spawn_ini(&req.scenario, req.difficulty, req.game_speed, req.offline_cheats)
 }
 
 /// Builds a `[RandomMap]` `.SED` file body for `vera20k --generate-map --sed`.

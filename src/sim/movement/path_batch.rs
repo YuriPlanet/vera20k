@@ -463,6 +463,8 @@ impl PassWindow {
 
 #[path = "formation_arrival.rs"]
 pub(super) mod formation_arrival;
+#[path = "group_pace.rs"]
+pub(crate) mod group_pace;
 #[path = "vehicle_files.rs"]
 mod vehicle_files;
 
@@ -471,6 +473,9 @@ mod vehicle_files;
 pub struct PathBatch {
     #[serde(default)]
     arrivals: BTreeMap<u64, formation_arrival::Arrival>,
+    /// Persistent voluntary pacing, scoped to the current move order.
+    #[serde(default)]
+    paced: BTreeMap<u64, group_pace::PaceMember>,
     /// Ordering for groups approaching a barrier. Unlike a ready
     /// answer, the order must survive across ticks and save/load.
     #[serde(default)]
@@ -550,6 +555,10 @@ impl std::hash::Hash for PathBatch {
         if !self.files.is_empty() {
             b"vehicle-files".hash(hasher);
             self.files.hash(hasher);
+        }
+        if !self.paced.is_empty() {
+            b"move-together".hash(hasher);
+            self.paced.hash(hasher);
         }
         if !self.arrivals.is_empty() {
             b"formation-arrivals".hash(hasher);
@@ -1268,6 +1277,14 @@ impl Simulation {
         };
         let started = Instant::now();
         batch.ready.clear();
+        batch.pace_orders(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.map.path_grid.as_deref(),
+            frame,
+            rules,
+        );
         if !batch.files.is_empty() {
             let grid = self.map.path_grid.as_deref();
             batch.files.retain(|&id, entry| {
@@ -1670,6 +1687,7 @@ impl Simulation {
                         grid,
                         counts,
                         Some(facts),
+                        group_pace::departing(sim.path_batch.as_ref(), id),
                         threat_memos,
                         keep_searching,
                         &mut redirected_at,
@@ -1803,6 +1821,7 @@ fn batched_search(
     grid: &PathGrid,
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
+    coordinated_departure: bool,
     threat_memos: &super::ApproachThreatMemoCache,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
@@ -1911,6 +1930,7 @@ fn batched_search(
         grid,
         counts,
         MoverLift::Emulated,
+        coordinated_departure,
         facts,
         threat_memo,
         keep_searching,

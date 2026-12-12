@@ -148,6 +148,22 @@ fn game_options(
     Ok(response)
 }
 
+fn displays(window: &WebviewWindow) -> Vec<Value> {
+    let mut monitors = window.available_monitors().unwrap_or_default();
+    if let Ok(Some(primary)) = window.primary_monitor() {
+        monitors.sort_by_key(|m| m.position() != primary.position());
+    }
+    monitors
+        .iter()
+        .filter_map(|m| {
+            Some(json!({
+                "id":m.name()?, "width":m.size().width, "height":m.size().height,
+                "scale":m.scale_factor(),
+            }))
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub async fn vera_game_options(
     window: WebviewWindow,
@@ -158,21 +174,10 @@ pub async fn vera_game_options(
     lang: String,
     mut request: Value,
 ) -> Result<Value, String> {
-    let mut monitors = window.available_monitors().unwrap_or_default();
-    if let Ok(Some(primary)) = window.primary_monitor() {
-        monitors.sort_by_key(|m| m.position() != primary.position());
-    }
-    let displays: Vec<_> = monitors
-        .iter()
-        .filter_map(|m| {
-            Some(json!({
-                "id":m.name()?, "width":m.size().width, "height":m.size().height,
-                "scale":m.scale_factor(),
-            }))
-        })
-        .collect();
     let map = request.as_object_mut().ok_or("Invalid options request")?;
-    map.insert("displays".into(), json!(displays));
+    if map.get("defaultsOnly") != Some(&Value::Bool(true)) {
+        map.insert("displays".into(), Value::Array(displays(&window)));
+    }
     let running = running.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         game_options(

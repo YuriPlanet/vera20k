@@ -9,14 +9,6 @@ export interface LiveHudSnapshotInput {
   subTab: string;
   isLiveOnline: boolean;
   onlineConnected: boolean;
-  inOnlineRoom: boolean;
-  demoRoomJoined: boolean;
-  roomName: string;
-  mapName: string;
-  seatedCount: number;
-  maxUsers: number;
-  humanCount: number;
-  readyCount: number;
   qmSearching: boolean;
   onlineQmInQueue: boolean;
   qmElapsedSec: number;
@@ -26,19 +18,7 @@ export type LiveHudModel =
   | { visible: false }
   | {
       visible: true;
-      kind: 'room';
-      tone: 'room' | 'ready';
-      roomName: string;
-      mapName: string;
-      rosterText: string;
-      readyText: string;
-      allReady: boolean;
-      jumpTitle: string;
-    }
-  | {
-      visible: true;
       kind: 'qm';
-      tone: 'qm';
       label: string;
       timerText: string;
       phaseText: string;
@@ -81,48 +61,6 @@ export function computeLiveHudModel(input: LiveHudSnapshotInput): LiveHudModel {
     return { visible: false };
   }
 
-  const inActiveRoom = input.isLiveOnline
-    ? input.onlineConnected && input.inOnlineRoom
-    : input.demoRoomJoined;
-  const onRoomScreen = input.topSection === 'multiplayer' && input.subTab === 'room';
-
-  if (inActiveRoom && !onRoomScreen) {
-    const humans = Math.max(0, input.humanCount);
-    const ready = Math.max(0, Math.min(humans, input.readyCount));
-    const allReady = humans >= 2 && ready >= humans;
-    const rosterText = `${Math.max(0, input.seatedCount)}/${Math.max(2, input.maxUsers)}`;
-    const readyText = allReady
-      ? pickLang(input.lang, 'ALL READY', '全部就绪', 'ALLE BEREIT', 'พร้อมครบทุกคน', 'SẴN SÀNG ĐỦ')
-      : pickLang(
-          input.lang,
-          `${ready}/${humans} Ready`,
-          `${ready}/${humans} 已准备`,
-          `${ready}/${humans} Bereit`,
-          `${ready}/${humans} พร้อม`,
-          `${ready}/${humans} Sẵn sàng`
-        );
-    return {
-      visible: true,
-      kind: 'room',
-      tone: allReady ? 'ready' : 'room',
-      roomName:
-        input.roomName ||
-        pickLang(input.lang, 'Active Room', '当前房间', 'Aktiver Raum', 'ห้องปัจจุบัน', 'Phòng hiện tại'),
-      mapName: input.mapName,
-      rosterText,
-      readyText,
-      allReady,
-      jumpTitle: pickLang(
-        input.lang,
-        'Return to Active Room',
-        '点击返回当前房间',
-        'Zurück zum aktiven Raum',
-        'กลับไปยังห้องปัจจุบัน',
-        'Quay lại phòng hiện tại'
-      ),
-    };
-  }
-
   const inQm = input.qmSearching || (input.isLiveOnline && input.onlineConnected && input.onlineQmInQueue);
   const onQmScreen = input.topSection === 'multiplayer' && input.subTab === 'quickmatch';
 
@@ -130,7 +68,6 @@ export function computeLiveHudModel(input: LiveHudSnapshotInput): LiveHudModel {
     return {
       visible: true,
       kind: 'qm',
-      tone: 'qm',
       label: pickLang(input.lang, '1v1 Queue', '1v1 匹配中', '1v1-Suche', 'คิว 1v1', 'Hàng chờ 1v1'),
       timerText: formatElapsedMmSs(input.qmElapsedSec),
       phaseText:

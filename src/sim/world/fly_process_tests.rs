@@ -3,7 +3,8 @@
 //! `tools/spatial_oracle/fly_process.json`, `fly_map_edge.json` and
 //! `fly_stop.json`.
 
-use super::{FlyMapEdge, fly_map_edge};
+use super::fly_landing_trigger;
+use super::{FlyMapEdge, fly_map_edge, rear_approach_destination};
 use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::art_data::ArtRegistry;
@@ -14,7 +15,7 @@ use crate::sim::combat::{Health, TargetKind};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::state::MissionTestFixture;
-use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::fly_height::FlyRuntime;
 use crate::sim::movement::ground_pose;
@@ -1107,4 +1108,113 @@ fn a_fly_reactivated_while_heading_elsewhere_keeps_its_destination() {
             .unwrap()
             .is_powered()
     );
+}
+
+#[test]
+fn rear_approach_offsets_the_last_arc_along_the_pad_side() {
+    let destination = DriveCoord { x: 0, y: 0, z: 100 };
+    let owner = DriveCoord {
+        x: 0,
+        y: 1000,
+        z: 0,
+    };
+    // North landing direction, aircraft due south: the face turns to the
+    // far (south) side of the pad and the destination moves one cell south.
+    let rear = rear_approach_destination(destination, owner, 0, 256, 100, 0);
+    assert_eq!(
+        rear,
+        DriveCoord {
+            x: 0,
+            y: 256,
+            z: 100
+        }
+    );
+}
+
+#[test]
+fn rear_approach_offsets_the_opposite_approach_toward_the_side() {
+    let destination = DriveCoord { x: 0, y: 0, z: 100 };
+    let owner = DriveCoord {
+        x: 0,
+        y: -1000,
+        z: 0,
+    };
+    // South approach against a north landing direction: the extra side
+    // offset carries both the pad face and the side face.
+    let rear = rear_approach_destination(destination, owner, 0, 256, 100, 0);
+    assert_eq!(
+        rear,
+        DriveCoord {
+            x: -256,
+            y: 256,
+            z: 100
+        }
+    );
+}
+
+/// Phobos `0x4CE42A`: an extended mission aircraft suppresses the stock
+/// Begin_Landing trigger except during Mission_Enter.
+#[test]
+fn no_landing_suppresses_the_landing_trigger_for_extended_aircraft() {
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nExtendedAircraftMissions=yes\n\
+             [AircraftTypes]\n0=ORCA\n1=PLAIN\n\
+             [ORCA]\nStrength=150\nSpeed=8\nAmmo=1\nAirportBound=yes\n\
+             ExtendedAircraftMissions=yes\n\
+             [PLAIN]\nStrength=150\nSpeed=8\nAmmo=1\nAirportBound=yes\n\
+             ExtendedAircraftMissions=no\n",
+        ),
+        &IniFile::from_str(""),
+    )
+    .expect("aircraft rules");
+    rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str("")));
+    let mut sim = Simulation::new();
+    for (id, type_name, mission) in [
+        (1, "ORCA", MissionType::Guard),
+        (2, "ORCA", MissionType::Enter),
+        (3, "PLAIN", MissionType::Guard),
+    ] {
+        let type_ref = sim.interner.intern(type_name);
+        let mut entity = GameEntity::test_default_of_category(
+            id,
+            type_name,
+            "Americans",
+            1,
+            1,
+            EntityCategory::Aircraft,
+        );
+        entity.set_type_ref_for_test(type_ref);
+        entity.locomotor = Some(LocomotorState::for_test_kind(
+            crate::rules::locomotor_type::LocomotorKind::Fly,
+        ));
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 1, ry: 1 }));
+        let location = ground_pose::object_location(&entity, None);
+        entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .fly_runtime_mut_for_test()
+            .unwrap()
+            .set_destination_for_test(location, false);
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(mission), 1);
+        assert!(entity.locomotor.as_ref().unwrap().fly_runtime().is_some());
+        sim.substrate.entities.insert(entity);
+        let trigger = fly_landing_trigger(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            id,
+            &rules,
+        );
+        assert_eq!(
+            trigger,
+            !(type_name == "ORCA" && mission == MissionType::Guard),
+            "{type_name} {mission:?}"
+        );
+    }
 }

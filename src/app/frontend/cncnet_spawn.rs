@@ -36,6 +36,8 @@ use crate::skirmish_modes::{ModeStartEffect, SkirmishGameMode, mode_by_id};
 pub struct SpawnRequest {
     pub game: SpawnGame,
     pub game_speed: i32,
+    /// Optional per-launch choice, admitted only for offline games.
+    pub offline_cheats: Option<bool>,
     pub seed: Option<u32>,
     /// *(VERA)* Optional `[Settings] Expected*` values a launcher read from
     /// `vera20k --probe`; the launch is rejected at start when they differ.
@@ -683,6 +685,9 @@ impl SpawnRequest {
         Ok(Self {
             game,
             game_speed,
+            offline_cheats: (!multiplayer && settings.is_present("OfflineCheats"))
+                .then(|| boolean(settings, "OfflineCheats", false))
+                .transpose()?,
             seed,
             expected,
             ares_setting,

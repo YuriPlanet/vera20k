@@ -4,7 +4,7 @@
 //! calls. Local contexts retain call arguments, recursion guards and ordered
 //! publication receipts; they never own competing gameplay state.
 
-use super::world_fire::{object_get_coords, retaliation_reaches};
+use super::world_fire::object_get_coords;
 use super::*;
 use crate::rules::ruleset::SoundName;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
@@ -2123,17 +2123,15 @@ fn commit_entity(
             } else {
                 attacker_id
             };
+            let mut wasm_retaliate = None;
             let retaliates = attacker_id != RAD_NO_ATTACKER && {
                 #[cfg(any(test, feature = "test-support"))]
                 death
                     .receiver_stage_trace
                     .push(ReceiverStageTrace::ShouldRetaliate { target_id });
-                let native = combat_targeting::should_retaliate(
-                    &world.substrate.occupancy,
-                    &world.substrate.entities,
-                    &world.substrate.slave_managers,
+                let native = combat_targeting::should_retaliate_from_substrate(
+                    &world.substrate,
                     &world.bombs,
-                    &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
                     &world.session,
@@ -2142,15 +2140,14 @@ fn commit_entity(
                     &world.active_wave_links,
                     &*world.team_script_vm,
                     &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
+                    &world.map,
                     &world.power_states,
                     rules,
                     target_id,
                     attacker_id,
                 );
                 // Wasm module `Retaliate` (`ext_modules::control`).
-                crate::sim::ext_modules::retaliate_ask(
+                wasm_retaliate = crate::sim::ext_modules::retaliate_ask(
                     &world.trigger_runtime,
                     &world.interner,
                     rules,
@@ -2159,32 +2156,40 @@ fn commit_entity(
                     event.warhead_ref,
                     native,
                 )
-                .and_then(|ask| world.decide(rules, ask).answer)
-                .map_or(native, |answer| answer == 1)
+                .and_then(|ask| world.decide(rules, ask).answer);
+                wasm_retaliate.map_or(native, |answer| answer == 1)
             };
-            if retaliates
-                && retaliation_reaches(
-                    &world.substrate.occupancy,
-                    &world.substrate.entities,
-                    &world.bombs,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.fog,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    &world.power_states,
-                    rules,
-                    target_id,
-                    attacker_id,
-                )
-            {
-                world.override_mission_on_damage_response(target_id, attacker_id, rules);
-                world.apply_call_follow_ups(rules, run.effects());
+            match combat_targeting::resolve_retaliation_action(
+                &mut world.substrate,
+                &world.bombs,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.fog,
+                &world.house_alliances,
+                &world.active_wave_links,
+                &world.houses,
+                &world.map,
+                &world.power_states,
+                rules,
+                target_id,
+                attacker_id,
+                retaliates,
+                wasm_retaliate == Some(0),
+            ) {
+                combat_targeting::RetaliationAction::None => {}
+                combat_targeting::RetaliationAction::OverrideMission => {
+                    world.override_mission_on_damage_response(target_id, attacker_id, rules);
+                    world.apply_call_follow_ups(rules, run.effects());
+                }
+                combat_targeting::RetaliationAction::SlaveMinerTargetQueued => {
+                    world.apply_call_follow_ups(rules, run.effects());
+                    combat_targeting::mark_slave_miner_return_fire_acquired(
+                        &mut world.substrate.entities,
+                        target_id,
+                        attacker_id,
+                    );
+                }
             }
             let retaliation = if retaliates {
                 DamageRetaliation::Accepted

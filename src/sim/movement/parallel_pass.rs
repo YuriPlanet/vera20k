@@ -1088,6 +1088,7 @@ fn compute_walk(
     let step = super::walk_step::advance_pure(
         entity,
         adjusted_speed,
+        super::path_batch::group_pace::walk_limit(view.path_batch, id),
         prone_crawls,
         prone_multiplier,
         frame,
@@ -2394,7 +2395,7 @@ fn compute_track_fresh_accept(
         family,
         progress,
         accepted_head,
-        speed.budget,
+        super::path_batch::group_pace::limit(view.path_batch, id, speed.budget),
         first_dir_after,
         allow_cross_cell,
     ) else {
@@ -2501,7 +2502,7 @@ fn compute_active_track(
         family,
         progress,
         head,
-        speed.budget,
+        super::path_batch::group_pace::limit(view.path_batch, id, speed.budget),
         first_dir,
         allow_cross_cell,
     ) else {
