@@ -878,8 +878,10 @@ atomic replacement. A racing build wins. Compression and verification run
 outside the build lock. Snapshot and publication require nonblocking checkout,
 shared build and admission locks. An exclusive benchmark prevents new batches.
 This does not change the compiler flags, require USB for building, or discard
-an incremental graph. An ongoing compression pass can refill 2 GiB above the trigger while it
-keeps saving space. During long waits in the build queue, compaction
+an incremental graph. With at least two build tickets waiting, the worker can
+start compression ahead of the next burst. It seeks the same 6 GiB of extra
+space while making progress. Tickets never authorize eviction, and eviction
+still requires less than 30 GB free. During long waits in the build queue, compaction
 continues on unlocked checkouts using the same nonblocking locks. An
 exclusive job still takes precedence. Worker counters show allocation
 savings since startup.

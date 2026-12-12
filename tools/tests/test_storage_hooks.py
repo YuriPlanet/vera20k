@@ -118,5 +118,41 @@ class WorkerScheduling(unittest.TestCase):
                   ]) as compact):
                 storage_hooks._worker(path, path)
             self.assertEqual(compact.call_count, 2)
-            compact.assert_called_with(path, path, low + 2 * cache.GIB)
+            compact.assert_called_with(path, path, low + storage_hooks.storage_maintenance.POLICY.free_headroom_bytes)
             self.assertEqual(cache._json(path / 'status.json')['saved_allocated_bytes'], 400)
+
+    def test_build_backlog_can_start_compression_but_does_not_change_the_queue(self):
+        from types import SimpleNamespace
+        from tools import _cargo_cache as cache
+        low = storage_hooks.storage_maintenance.POLICY.min_free_bytes
+        goal = low + storage_hooks.storage_maintenance.POLICY.free_headroom_bytes
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp).resolve()
+            marker = path / 'enabled'
+            cache._write(marker, {'version': Path(storage_hooks.__file__).parents[1].name})
+            queue = path / '.git/owned-builds/cargo.waiters'
+            queue.mkdir(parents=True)
+            first, second = queue / '1-first.wait', queue / '2-next.wait'
+            first.touch()
+            (queue / 'register.lock').touch()
+            reports = []
+            def tick(seconds):
+                reports.append((cache._json(path / 'status.json')['state'], seconds, compact.call_count))
+                if len(reports) == 1:
+                    second.write_bytes(b'join')
+                if len(reports) == 3:
+                    marker.unlink()
+            readings = [dict(state='reserve_met', free_bytes=n) for n in (low + 1, goal, goal - 1)]
+            with (patch.object(storage_hooks, '_visit', side_effect=readings),
+                  patch.object(storage_hooks.os, 'nice'),
+                  patch.object(storage_hooks.time, 'sleep', side_effect=tick),
+                  patch.object(storage_hooks.shutil, 'disk_usage', side_effect=[
+                      SimpleNamespace(free=goal - 1), SimpleNamespace(free=low - 1)]),
+                  patch.object(storage_hooks._cargo_compress, 'compact', return_value={
+                      'files': 0, 'saved_allocated_bytes': 0}) as compact):
+                storage_hooks._worker(path, path)
+            compact.assert_called_once_with(path, path, goal)
+            self.assertEqual(reports, [('reserve_met', 60, 0), ('reserve_met', 60, 0),
+                                       ('below_reserve', 10, 1)])
+            self.assertEqual(first.read_bytes(), b'')
+            self.assertEqual(second.read_bytes(), b'join')

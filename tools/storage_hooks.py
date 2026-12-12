@@ -59,7 +59,14 @@ def _worker(root: Path, folder: Path):
     compressed = saved = 0
     recovering = False
     trigger = storage_maintenance.POLICY.min_free_bytes
-    goal = trigger + 2 * cache.GIB
+    goal = trigger + storage_maintenance.POLICY.free_headroom_bytes
+    queue = root / '.git/owned-builds/cargo.waiters'
+
+    def queued_builds():
+        # A burst of builds can consume several GB before the next visit.
+        # Tickets are a hint for compression only. Never acquire, remove or
+        # otherwise manage them here, even if a crashed job left one behind.
+        return sum(1 for _ in queue.glob('[0-9]*.wait')) >= 2
 
     def report(status):
         cache._write(folder / 'status.json', dict(status, pid=os.getpid(), checked_unix=time.time(),
@@ -91,8 +98,12 @@ def _worker(root: Path, folder: Path):
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 status = {'state': 'error', 'error': str(error)[:500]}
             if (status['state'] in ('busy', 'cooldown', 'no_idle_cache', 'trimmed', 'reserve_met')
-                    and (status['free_bytes'] < trigger or recovering)):
+                    and (status['free_bytes'] < trigger or recovering
+                         or (status['free_bytes'] < goal and queued_builds()))):
                 compress(status)
+                # The build may have used the reserve during the batch.
+                if status['state'] == 'reserve_met' and status['free_bytes'] < trigger:
+                    status['state'] = 'below_reserve'
             else:
                 recovering = False
             if status['state'] == 'busy' and status['free_bytes'] < storage_maintenance.QUEUE_BELOW:
@@ -100,7 +111,7 @@ def _worker(root: Path, folder: Path):
             else:
                 busy_since = None
             report(status)
-            interval = 10 if status['state'] == 'busy' else 60
+            interval = 10 if status['state'] in ('busy', 'below_reserve') else 60
             time.sleep(5 if recovering else interval)
 
 
