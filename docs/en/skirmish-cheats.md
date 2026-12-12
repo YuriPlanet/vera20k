@@ -18,6 +18,7 @@ already entered.
 | `/reveal` | Toggles persistent full-map visibility; `/spysat` is the one-shot reveal. |
 | `/ai easy` | Moves every computer player to that difficulty. |
 | `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |
+| `/ai income 150` | Scales what every computer house is paid per refinery deposit (25–400%; 0 or 100 restores retail). |
 | `/ore` | Toggles infinite ore: a cut fills the harvester but does not lower the cell. |
 | `/elite` | Promotes the selected units to Elite (three stars). |
 | `/spysat` | Reveals the map for your house once. A later shroud reset can hide terrain again. |
@@ -30,7 +31,8 @@ are trainer writes: they need **Allow cheat codes**, close replay recording for
 the match, and never enter a network match. `/money <amount>` stays a recorded
 cheat command that replays like `/spysat`.
 
-`/ai` takes effect on the house's next read: combat multipliers and every
+`/ai income <pct>` scales only computer deposits; the human house keeps the
+retail payment. `/ai` takes effect on the house's next read: combat multipliers and every
 difficulty-indexed AI table change at once, while the current team timer keeps
 its deadline, so the next team can still arrive on the old schedule. Leaving
 Hard drops the Brutal VERA commander, a Hard-only seat; returning to Hard does

@@ -45,13 +45,37 @@ pub struct CheatFlags {
     /// ore field never runs dry. Only the harvest path reads it; craters and
     /// other reduction sources still remove ore.
     pub infinite_ore: bool,
+    /// Percent of a refinery deposit a computer house is paid (100 = retail).
+    /// Zero keeps the field unset at its 100% default, so older payloads and
+    /// snapshots decode unchanged.
+    pub ai_income_pct: u16,
 }
+
+/// Trainer percent range for [`CheatFlags::ai_income_pct`]. The lower bound
+/// keeps a computer able to pay for anything, the upper one keeps deposits
+/// inside an i32 after scaling.
+pub const AI_INCOME_PCT_MIN: u16 = 25;
+pub const AI_INCOME_PCT_MAX: u16 = 400;
 
 impl CheatFlags {
     fn normalized(mut self) -> Self {
         self.money_target = self.money_target.clamp(0, MAX_MONEY_TARGET);
         self.damage_scale = self.damage_scale.min(MAX_DAMAGE_SCALE);
+        if self.ai_income_pct != 0 {
+            self.ai_income_pct = self
+                .ai_income_pct
+                .clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX);
+        }
         self
+    }
+
+    /// The effective computer-deposit percent: an unset field reads as retail.
+    pub const fn ai_income_percent(self) -> u16 {
+        if self.ai_income_pct == 0 {
+            100
+        } else {
+            self.ai_income_pct
+        }
     }
 
     fn active(self) -> bool {
@@ -66,6 +90,7 @@ impl CheatFlags {
             || self.build_anywhere
             || self.instant_superweapons
             || self.infinite_ore
+            || self.ai_income_percent() != 100
     }
 }
 
@@ -311,6 +336,29 @@ pub fn debug_reveal_map(
     houses: &Houses,
 ) -> bool {
     trainer_available(session, debug_tools, houses) && debug_tools.flags.reveal_map
+}
+
+/// Scale one refinery deposit by the trainer's computer-income percent. A
+/// human deposit, an unset percent and every non-offline context keep the
+/// exact bales the dock drained.
+pub fn scaled_ai_deposit_bales(
+    bales: i32,
+    owner: InternedId,
+    debug_tools: &DebugTools,
+    session: &ScenarioSession,
+    houses: &Houses,
+) -> i32 {
+    let percent = debug_tools.flags.ai_income_percent();
+    if bales <= 0
+        || percent == 100
+        || debug_tools.context != DebugSessionContext::Offline
+        || houses
+            .get(&owner)
+            .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
+    {
+        return bales;
+    }
+    i32::try_from(i64::from(bales) * i64::from(percent) / 100).unwrap_or(bales)
 }
 
 impl Simulation {
@@ -2133,5 +2181,30 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert!(!flags.active());
         flags.infinite_ore = true;
         assert!(flags.active());
+    }
+
+    #[test]
+    fn ai_income_scales_only_computer_deposits() {
+        let (mut sim, owner, computer) = with_computer();
+        sim.set_cheat_flags(CheatFlags {
+            ai_income_pct: 150,
+            ..Default::default()
+        })
+        .unwrap();
+        let scale = |sim: &Simulation, who| {
+            scaled_ai_deposit_bales(10, who, &sim.debug_tools, &sim.session, &sim.houses)
+        };
+        assert_eq!(scale(&sim, computer), 15);
+        assert_eq!(scale(&sim, owner), 10);
+        // The percent clamps into the trainer range before it scales.
+        sim.set_cheat_flags(CheatFlags {
+            ai_income_pct: 9_999,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(scale(&sim, computer), 40);
+        // An unset percent keeps the retail payment.
+        sim.set_cheat_flags(CheatFlags::default()).unwrap();
+        assert_eq!(scale(&sim, computer), 10);
     }
 }

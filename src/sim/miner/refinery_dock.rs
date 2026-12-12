@@ -272,6 +272,7 @@ pub(crate) fn mission_unload(
             &sim.ore_growth_config,
             &mut sim.ore_growth_state,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.fog,
@@ -337,6 +338,7 @@ fn unload_dumping(
     ore_growth_config: &OreGrowthConfig,
     ore_growth_state: &mut OreGrowthState,
     session: &ScenarioSession,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     fog: &mut FogState,
@@ -471,6 +473,16 @@ fn unload_dumping(
             .update_miner(id, |miner| drain_first_slot(&mut miner.cargo, dump_limit))
             .flatten();
         if let Some((slot, bales)) = drained {
+            let owner = substrate.entities.get(building).map(|entity| entity.owner());
+            let bales = owner.map_or(bales, |owner| {
+                crate::sim::cheats::scaled_ai_deposit_bales(
+                    bales,
+                    owner,
+                    debug_tools,
+                    session,
+                    &*houses,
+                )
+            });
             pay_refinery_owner(
                 &substrate.entities,
                 &*interner,

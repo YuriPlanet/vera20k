@@ -152,6 +152,8 @@ pub enum SkirmishCommand {
     ToggleBuild,
     /// `/reveal`: toggles persistent full-map visibility.
     ToggleReveal,
+    /// `/ai income <pct>`: scales a computer house's deposit income.
+    AiIncome(u16),
     /// `/ore`: toggles the trainer's infinite ore.
     ToggleOre,
     /// `/elite`: promotes the selected units to Elite.
@@ -194,18 +196,23 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         let count = words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?;
         SkirmishCommand::Place(SpawnOrder::new(type_id.to_owned(), count))
     } else if name.eq_ignore_ascii_case("ai") {
-        let level = words
-            .next()
-            .map(|word| match word.to_ascii_lowercase().as_str() {
-                "easy" | "简单" => Ok(AiLevel::Easy),
-                "normal" | "普通" => Ok(AiLevel::Normal),
-                "hard" | "困难" => Ok(AiLevel::Hard),
-                _ => Err(USAGE),
-            })
-            .transpose()?;
-        SkirmishCommand::Ai {
-            level,
-            house: words.next().map(str::to_owned),
+        let first = words.next();
+        if first.is_some_and(|word| word.eq_ignore_ascii_case("income")) {
+            let pct = words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?;
+            SkirmishCommand::AiIncome(pct)
+        } else {
+            let level = first
+                .map(|word| match word.to_ascii_lowercase().as_str() {
+                    "easy" | "简单" => Ok(AiLevel::Easy),
+                    "normal" | "普通" => Ok(AiLevel::Normal),
+                    "hard" | "困难" => Ok(AiLevel::Hard),
+                    _ => Err(USAGE),
+                })
+                .transpose()?;
+            SkirmishCommand::Ai {
+                level,
+                house: words.next().map(str::to_owned),
+            }
         }
     } else if name.eq_ignore_ascii_case("ore") {
         SkirmishCommand::ToggleOre
@@ -1534,6 +1541,18 @@ mod tests {
             Err("VERA:CheatUsage")
         );
         assert_eq!(parse_skirmish_command("/ai brutal"), Err("VERA:CheatUsage"));
+        assert_eq!(
+            parse_skirmish_command("/ai income 150"),
+            Ok(SkirmishCommand::AiIncome(150))
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai income"),
+            Err("VERA:CheatUsage")
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai income lots"),
+            Err("VERA:CheatUsage")
+        );
     }
 
     #[test]

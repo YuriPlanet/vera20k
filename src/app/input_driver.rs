@@ -609,6 +609,7 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
         SkirmishCommand::Ai { level, house } => skirmish_ai_difficulty(state, level, house),
+        SkirmishCommand::AiIncome(pct) => skirmish_set_ai_income(state, pct),
         SkirmishCommand::ToggleOre => skirmish_toggle_ore(state),
         SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
         SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
@@ -769,12 +770,12 @@ fn difficulty_label(difficulty: crate::sim::house_state::HouseDifficulty) -> &'s
     }
 }
 
-/// Toggles one trainer flag from chat. The read-only gate runs before any
-/// replay cut, so a refused toggle leaves the recording intact.
-fn skirmish_toggle_trainer_flag(
+/// Applies one trainer-flag edit from chat. The offline gate and the
+/// authority check run before any replay cut, so a refused edit leaves the
+/// recording intact.
+fn skirmish_edit_trainer_flags(
     state: &mut AppState,
-    flip: impl FnOnce(&mut crate::sim::cheats::CheatFlags) -> bool,
-    label: &str,
+    mutate: impl FnOnce(&mut crate::sim::cheats::CheatFlags) -> String,
 ) -> Result<String, &'static str> {
     use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
 
@@ -792,7 +793,7 @@ fn skirmish_toggle_trainer_flag(
         .ok_or("VERA:CheatUnavailable")?
         .simulation
         .cheat_flags();
-    let on = flip(&mut flags);
+    let message = mutate(&mut flags);
     let trainer_ready = state
         .match_state
         .sim_runtime
@@ -820,62 +821,60 @@ fn skirmish_toggle_trainer_flag(
         .set_cheat_flags(flags)
         .map_err(|_| "VERA:CheatUnavailable")?;
     rt.simulation.apply_debug_tools(&rt.resources.rules);
-    Ok(format!("{label}: {}", if on { "on" } else { "off" }))
+    Ok(message)
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value { "on" } else { "off" }
 }
 
 /// `/ore` toggles infinite ore: a harvester cut still fills the hold, but the
 /// cell keeps its density so the field never runs dry.
 fn skirmish_toggle_ore(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_toggle_trainer_flag(
-        state,
-        |flags| {
-            flags.infinite_ore = !flags.infinite_ore;
-            flags.infinite_ore
-        },
-        "Infinite ore",
-    )
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.infinite_ore = !flags.infinite_ore;
+        format!("Infinite ore: {}", on_off(flags.infinite_ore))
+    })
 }
 
 /// `/build` toggles instant build for the local player.
 fn skirmish_toggle_instant_build(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_toggle_trainer_flag(
-        state,
-        |flags| {
-            flags.instant_build = !flags.instant_build;
-            flags.instant_build
-        },
-        "Instant build",
-    )
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.instant_build = !flags.instant_build;
+        format!("Instant build: {}", on_off(flags.instant_build))
+    })
 }
 
 /// `/reveal` toggles persistent full-map visibility: the renderer, radar and
 /// selection treat every cell as seen and every unit as visible while the
 /// trainer admits the match. `/spysat` stays the one-shot reveal.
 fn skirmish_toggle_reveal(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_toggle_trainer_flag(
-        state,
-        |flags| {
-            flags.reveal_map = !flags.reveal_map;
-            flags.reveal_map
-        },
-        "Full map",
-    )
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.reveal_map = !flags.reveal_map;
+        format!("Full map: {}", on_off(flags.reveal_map))
+    })
 }
 
 /// `/money` without an amount toggles the infinite-money top-up; a target of
 /// the maximum keeps the balance from ever running short.
 fn skirmish_toggle_infinite_money(state: &mut AppState) -> Result<String, &'static str> {
-    skirmish_toggle_trainer_flag(
-        state,
-        |flags| {
-            flags.infinite_money = !flags.infinite_money;
-            if flags.infinite_money && flags.money_target <= 0 {
-                flags.money_target = crate::sim::cheats::MAX_MONEY_TARGET;
-            }
-            flags.infinite_money
-        },
-        "Infinite money",
-    )
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.infinite_money = !flags.infinite_money;
+        if flags.infinite_money && flags.money_target <= 0 {
+            flags.money_target = crate::sim::cheats::MAX_MONEY_TARGET;
+        }
+        format!("Infinite money: {}", on_off(flags.infinite_money))
+    })
+}
+
+/// `/ai income <pct>` scales what a computer house is paid for a refinery
+/// deposit; 0 (or 100) restores the retail payment. The scale is read at each
+/// deposit, so it applies at once and needs no per-house write.
+fn skirmish_set_ai_income(state: &mut AppState, pct: u16) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.ai_income_pct = pct;
+        format!("AI income: {}%", flags.ai_income_percent())
+    })
 }
 
 /// `/elite` promotes the selected units of the local player to Elite (three
