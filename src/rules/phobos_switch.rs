@@ -79,7 +79,8 @@
 //! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,
 //! `KeepTargetOnMove.Weapon`, `KeepTargetOnMove.NoMorePursuit` and
 //! `KeepTargetOnMove.ExtraDistance`), the simple-deploy ammo change (a
-//! VehicleType's `Ammo.AddOnDeploy`), the
+//! VehicleType's `Ammo.AddOnDeploy`), the weapon recoil suppression (a
+//! WeaponType's `TurretRecoil.Suppress`), the
 //! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
