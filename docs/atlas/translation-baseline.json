@@ -627,6 +627,16 @@
       "sourceHash": "774717c8afcb39bac8725aa68c33f8e500d593409d851c12c034fea5deb45865",
       "translationHash": "082c0f4489d227f2b1151e9ec0171052b12a247104519d707c09cf5d891cb6bf"
     },
+    "de/phobos-beacon-placement.md": {
+      "source": "en/phobos-beacon-placement.md",
+      "sourceHash": "57e2b1ee708840466553e8ea914d9e10260e3f887c2727ffa5ac4d0204fdf48c",
+      "translationHash": "b5489272586480d442c02adf8b3000e5bc234d67aeaf38229885b97f538d25cd"
+    },
+    "zh-CN/phobos-beacon-placement.md": {
+      "source": "en/phobos-beacon-placement.md",
+      "sourceHash": "57e2b1ee708840466553e8ea914d9e10260e3f887c2727ffa5ac4d0204fdf48c",
+      "translationHash": "50c598b6bc78b4f0f5d297eea093e81eb4019965df900181865a1784518bc9e1"
+    },
     "de/phobos-global-defaults.md": {
       "source": "en/phobos-global-defaults.md",
       "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",

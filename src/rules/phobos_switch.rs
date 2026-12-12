@@ -96,7 +96,8 @@
 //! `Conventional.IgnoreUnits`, `PlayAnimAboveSurface`, `PlayAnimUnderground`
 //! and `AnimZAdjust`, with the `[General]`
 //! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
-//! `WarheadAnimZAdjust` fallbacks).
+//! `WarheadAnimZAdjust` fallbacks), and the beacon placement options (`[General]
+//! AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

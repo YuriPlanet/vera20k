@@ -1307,6 +1307,7 @@ fn cancel_armed_pointer_mode(
             gadgets,
             sounds,
             crate::app::input::beacon::BeaconModeRequest::Off,
+            None,
         );
         return true;
     }

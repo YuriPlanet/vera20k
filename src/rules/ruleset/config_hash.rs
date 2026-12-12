@@ -1650,7 +1650,10 @@ impl RuleSet {
                 self.phobos_airburst.hash(&mut hasher);
             }
             if self.phobos_globals != Default::default() {
-                b"phobos-shrapnel-globals-v2".hash(&mut hasher);
+                // `PhobosGlobals` carries the shrapnel, invoker and laser
+                // defaults beside the beacon placement settings, so the tag
+                // names the whole struct rather than one feature.
+                b"phobos-globals-v3".hash(&mut hasher);
                 self.phobos_globals.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
