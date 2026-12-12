@@ -82,3 +82,55 @@ class DormantWorktrees(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Recently'):
             idle.share(self.other, apply=True)
         self.assertEqual(self.target.read_bytes(), b'keep my edit')
+
+    def test_launcher_dependencies_are_opt_in_and_must_match_local_install(self):
+        import json
+        old = time.time() - idle.IDLE - 60
+        data = b'abcd' * 8192
+        for root in (self.root, self.other):
+            modules = root / idle.MODULES
+            package = modules / '@org/example'
+            package.mkdir(parents=True)
+            index = modules / '.package-lock.json'
+            record = {'lockfileVersion': 3, 'packages': {
+                'node_modules/@org/example': {'integrity': 'sha512-example'},
+                'node_modules/../unsafe': {'integrity': 'sha512-example'},
+            }}
+            index.write_text(json.dumps(record))
+            for filename in ('module.js', 'different.js', '.generated.js', 'recent.js',
+                             'executable.js', 'node_modules/inner/another.js'):
+                path = package / filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                if filename != 'recent.js':
+                    os.utime(path, (old, old))
+            (package / 'executable.js').chmod(0o755)
+            (package / 'alias.js').symlink_to('module.js')
+            os.utime(index, (old, old))
+            os.utime(modules, (old, old))
+        # Ignore the installation in both linked test checkouts.
+        with (self.root / '.git/info/exclude').open('a') as handle:
+            handle.write('\n/integrations/launcher/node_modules/\n')
+        os.utime(self.other, (old, old))
+        different = package / 'different.js'
+        different.write_bytes(b'cdab' * 8192)
+        os.utime(different, (old, old))
+        path = package / 'module.js'
+        donor = self.root / path.relative_to(self.other)
+        before = path.stat()
+        self.assertEqual(idle.share(self.other), (1, len(self.data)))
+        self.assertEqual(idle.share(self.other, launcher_dependencies=True), (1, len(data)))
+        self.assertEqual(path.stat().st_ino, before.st_ino)
+        index.write_text(index.read_text().replace('sha512-example', 'sha512-other'))
+        os.utime(index, (old, old))
+        self.assertEqual(idle.share(self.other, apply=True, launcher_dependencies=True), (0, 0))
+        index.write_text(json.dumps(record))
+        self.assertEqual(idle.share(self.other, apply=True, launcher_dependencies=True), (0, 0))
+        os.utime(index, (old, old))
+        self.assertEqual(idle.share(self.other, apply=True, launcher_dependencies=True), (1, len(data)))
+        self.assertEqual(assets._metadata(path.stat()), assets._metadata(before))
+        self.assertEqual(assets._clone_id(path), assets._clone_id(donor))
+        self.assertEqual(self.target.read_bytes(), self.data)
+        self.assertEqual(different.read_bytes(), b'cdab' * 8192)
+        path.write_bytes(b'local')
+        self.assertEqual(donor.read_bytes(), data)

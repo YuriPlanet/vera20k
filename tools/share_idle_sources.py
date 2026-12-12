@@ -1,4 +1,4 @@
-"""One-off APFS sharing of identical tracked files in a dormant linked checkout.
+"""One-off APFS sharing of identical sources or launcher dependencies in a dormant linked checkout.
 
 This explicit operation stays separate from the worker and the new checkout
 hook. Replacing an inode invalidates file identity caches. Never do this to a
@@ -7,8 +7,10 @@ checkout with build output, open files, local changes or recent activity.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import time
@@ -35,6 +37,58 @@ def _sources(root: Path, head: str):
             yield path, oid.decode(), int(size)
 
 
+MODULES = Path('integrations/launcher/node_modules')
+MODULE_SUFFIXES = {'.js', '.mjs', '.cjs', '.ts', '.mts', '.css', '.map', '.node', '.wasm'}
+
+
+def _installed(root: Path, cutoff: float):
+    folder = root / MODULES
+    lock = folder / '.package-lock.json'
+    if (not lock.is_file() or lock.resolve() != lock or folder.stat().st_mtime > cutoff
+            or cache._regular(lock).st_mtime > cutoff):
+        return {}
+    data = cache._json(lock)
+    packages = data.get('packages')
+    if data.get('lockfileVersion') != 3 or not isinstance(packages, dict):
+        return {}
+    return {name: package['integrity'] for name, package in packages.items()
+            if isinstance(package, dict) and isinstance(package.get('integrity'), str)
+            and package['integrity'].startswith('sha512-') and not package.get('link')}
+
+
+def _dependencies(checkout: Path, primary: Path, cutoff: float):
+    # Limit traversal to plain, installed npm packages. Never traverse a
+    # package link or a nested node_modules, including npm's .bin and .vite.
+    if cargo_run.git(checkout, 'ls-files', '--', str(MODULES)):
+        raise ValueError('Refusing tracked launcher dependencies')
+    local, origin = _installed(checkout, cutoff), _installed(primary, cutoff)
+    for name in sorted(local.keys() & origin.keys()):
+        parts = Path(name).parts
+        if (local[name] != origin[name] or not name.startswith('node_modules/')
+                or len(parts) != (3 if name.startswith('node_modules/@') else 2)
+                or any(part.startswith('.') for part in parts)):
+            continue
+        folder = checkout / MODULES.parent / name
+        if not folder.is_dir() or folder.resolve() != folder:
+            continue
+        for directory, subdirs, files in os.walk(folder):
+            subdirs[:] = [d for d in subdirs if not d.startswith('.') and d != 'node_modules']
+            for filename in files:
+                path = Path(directory) / filename
+                if filename.startswith('.') or path.suffix not in MODULE_SUFFIXES:
+                    continue
+                info = path.lstat()
+                if (info.st_mode != stat.S_IFREG | 0o644 or info.st_nlink != 1
+                        or not 16384 <= info.st_size <= 64 * 1024**2
+                        or info.st_mtime > cutoff or path.resolve() != path):
+                    continue
+                # npm integrity identifies the package tarball, not individual
+                # files. Pin the local bytes too. share_file checks both copies.
+                data = path.read_bytes()
+                oid = hashlib.sha256(f'blob {len(data)}\0'.encode() + data).hexdigest()
+                yield path.relative_to(checkout), oid, info.st_size
+
+
 def _require_idle(checkout: Path, gitdir: Path, store: Path, target: Path, cutoff: float):
     if any(os.path.lexists(gitdir / name) for name in (
             'index.lock', 'locked', 'MERGE_HEAD', 'rebase-merge', 'rebase-apply',
@@ -56,7 +110,7 @@ def _require_idle(checkout: Path, gitdir: Path, store: Path, target: Path, cutof
         raise ValueError('Checkout or cache is open')
 
 
-def share(checkout: Path, *, apply=False) -> tuple[int, int]:
+def share(checkout: Path, *, apply=False, launcher_dependencies=False) -> tuple[int, int]:
     if sys.platform != 'darwin' or os.environ.get('CARGO_TARGET_DIR'):
         raise ValueError('Requires macOS with the standard target directory')
     checkout = checkout.resolve(strict=True)
@@ -82,7 +136,9 @@ def share(checkout: Path, *, apply=False) -> tuple[int, int]:
         _require_idle(checkout, gitdir, store, target, cutoff)
         head = clean_head()
         checked = time.monotonic()
-        for name, oid, size in _sources(checkout, head):
+        candidates = (_dependencies(checkout, primary, cutoff) if launcher_dependencies
+                      else _sources(checkout, head))
+        for name, oid, size in candidates:
             if time.monotonic() - checked > 2:
                 _require_idle(checkout, gitdir, store, target, cutoff)
                 if cargo_run.git(checkout, 'rev-parse', 'HEAD') != head:
@@ -103,9 +159,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkout', type=Path)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--launcher-dependencies', action='store_true',
+                        help='Select installed npm dependencies only')
     args = parser.parse_args()
     try:
-        count, size = share(args.checkout, apply=args.apply)
+        count, size = share(args.checkout, apply=args.apply, launcher_dependencies=args.launcher_dependencies)
         print(f'{count} files ({size / 1e6:.1f} MB) {"shared" if args.apply else "eligible"}')
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f'Worktree sharing stopped: {error}')

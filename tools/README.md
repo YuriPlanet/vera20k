@@ -895,6 +895,13 @@ will change. It skips recently written files and refuses recent, dirty,
 open, locked or built checkouts. Run only on a known inactive worktree.
 The automatic hooks never run this command.
 
+Use `--launcher-dependencies` on the same command for a separate, explicit
+pass over installed launcher packages. It requires the same dormant checkout
+checks, matching npm v3 lockfile integrity entries and equal file hashes.
+It skips links, executable modes, nested installations, local generated caches
+and files below 16 KiB. No npm command runs. The private APFS copies can
+be edited or replaced independently.
+
 ### Verify a completed experiment archive
 
 Keep a trusted index on the internal disk outside the checkout. The index
