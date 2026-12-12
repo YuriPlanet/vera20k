@@ -807,3 +807,155 @@ mod bridge {
         assert!(inspect(&grid).is_none());
     }
 }
+
+#[test]
+fn a_convex_corner_keeps_separate_approaches_and_releases_a_closed_lane() {
+    struct Column<'a>(&'a PathGrid, (u16, u16), bool);
+    impl SearchFootEntry for Column<'_> {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+        fn corridor_window(&self) -> Option<u16> {
+            Some(24)
+        }
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            let pos = if self.2 { (pos.1, pos.0) } else { pos };
+            (layer == MovementLayer::Ground && pos.0 == 4 && (14..=20).contains(&pos.1))
+                .then_some(self.1)
+        }
+        fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
+            WalkableEntry::new(self.0).classify(q)
+        }
+    }
+    for transpose in [false, true] {
+        let p = |x, y| if transpose { (y, x) } else { (x, y) };
+        let mut g = PathGrid::new(32, 32);
+        for x in 0..=17 {
+            for y in 0..=13 {
+                let (x, y) = p(x, y);
+                g.set_blocked(x, y, true);
+            }
+        }
+        let mut lanes = Vec::new();
+        for k in 1..=6 {
+            let goal = p(17 + k, 2);
+            let start = p(5, 13 + k);
+            let entry = Column(&g, goal, transpose);
+            let path = search(&g, start, goal, &entry).unwrap();
+            assert!(path.iter().all(|pt| g.is_walkable(pt.rx, pt.ry)));
+            let lane = path
+                .iter()
+                .map(|pt| p(pt.rx, pt.ry))
+                .find(|&(_, y)| y == 12)
+                .unwrap()
+                .0;
+            lanes.push(lane);
+        }
+        assert!(lanes.windows(2).all(|a| a[0] < a[1]), "{lanes:?}");
+        let (x, y) = p(20, 12);
+        g.set_blocked(x, y, true);
+        let goal = p(20, 2);
+        let route = search(&g, p(5, 16), goal, &Column(&g, goal, transpose)).unwrap();
+        assert!(route.iter().all(|pt| g.is_walkable(pt.rx, pt.ry)));
+    }
+}
+
+#[test]
+fn coordinated_rows_only_shift_across_a_clear_approach() {
+    struct Row<'a>(&'a PathGrid, bool);
+
+    impl SearchFootEntry for Row<'_> {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+        fn coordinated_departure(&self) -> bool {
+            true
+        }
+        fn corridor_window(&self) -> Option<u16> {
+            Some(24)
+        }
+        fn corridor_peer(&self, (x, y): (u16, u16), _: MovementLayer) -> Option<(u16, u16)> {
+            let (x, y) = if self.1 { (y, x) } else { (x, y) };
+            (x == 4 && (12..=14).contains(&y)).then_some(if self.1 {
+                (y + 1, x + 24)
+            } else {
+                (x + 24, y + 1)
+            })
+        }
+        fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
+            WalkableEntry::new(self.0).classify(q)
+        }
+    }
+
+    for transpose in [false, true] {
+        let p = |x, y| if transpose { (y, x) } else { (x, y) };
+        let mut grid = PathGrid::new(36, 36);
+        let shift = |grid: &PathGrid| {
+            corner::Shift::find(&Row(grid, transpose), grid, None, p(5, 13), p(29, 14))
+        };
+        let lane = shift(&grid).unwrap();
+        assert!(lane.cost(p(8, 13)) < lane.cost(p(8, 14)));
+        assert!(lane.cost(p(18, 13)) > lane.cost(p(18, 14)));
+        let (x, y) = p(18, 14);
+        grid.set_blocked(x, y, true);
+        assert!(shift(&grid).is_none());
+    }
+}
+
+#[test]
+fn an_alley_behind_a_solid_row_does_not_redirect_the_approach() {
+    struct Factories<'a> {
+        grid: &'a PathGrid,
+        scanned: std::cell::Cell<bool>,
+    }
+    impl SearchFootEntry for Factories<'_> {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+        fn corridor_window(&self) -> Option<u16> {
+            Some(24)
+        }
+        fn corridor_peer(&self, pos: (u16, u16), _: MovementLayer) -> Option<(u16, u16)> {
+            (pos == (6, 26)).then_some((30, 3))
+        }
+        fn passage(&self, _: &PathGrid, _: (u16, u16), _: (u16, u16)) -> Option<Passage> {
+            self.scanned.set(true);
+            None
+        }
+        fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
+            WalkableEntry::new(self.grid).classify(q)
+        }
+    }
+
+    let mut grid = PathGrid::new(40, 40);
+    for x in 3..=27 {
+        for y in (20..=22).chain(14..=16) {
+            grid.set_blocked(x, y, true);
+        }
+    }
+    let entry = Factories {
+        grid: &grid,
+        scanned: std::cell::Cell::new(false),
+    };
+    let path = search(&grid, (7, 26), (31, 3), &entry).unwrap();
+    assert!(!entry.scanned.get());
+    assert!(path.iter().all(|p| p.rx > 27 || p.ry >= 23));
+
+    // A second obstruction beyond the corner spoils the apparent exit.
+    grid.set_blocked(31, 8, true);
+    let entry = Factories {
+        grid: &grid,
+        scanned: std::cell::Cell::new(false),
+    };
+    assert!(corner::Bend::find(&grid, None, &entry, (7, 26), (31, 3)).is_none());
+    grid.set_blocked(31, 8, false);
+
+    grid.set_blocked(18, 26, true);
+    let entry = Factories {
+        grid: &grid,
+        scanned: std::cell::Cell::new(false),
+    };
+    let path = search(&grid, (7, 26), (31, 3), &entry).unwrap();
+    assert!(entry.scanned.get());
+    assert!(path.iter().all(|p| grid.is_walkable(p.rx, p.ry)));
+}

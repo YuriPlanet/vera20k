@@ -137,6 +137,7 @@ struct FootSearchEntry<'a> {
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
+    coordinated_departure: bool,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
     /// The path batch's test whether a re-path goes on
@@ -194,6 +195,10 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
 
     fn corridor_driver(&self) -> bool {
         self.corridor_vehicle.is_some() && self.corridor_window.is_some()
+    }
+
+    fn coordinated_departure(&self) -> bool {
+        self.coordinated_departure
     }
 
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -1240,6 +1245,7 @@ impl Simulation {
                         grid,
                         counts,
                         MoverLift::Marked,
+                        super::path_batch::group_pace::departing(self.path_batch.as_ref(), id),
                         entry_facts(&self.path_batch),
                         threat_memo,
                         None,
@@ -1558,6 +1564,7 @@ pub(super) fn foot_core_search(
     grid: &crate::sim::pathfinding::PathGrid,
     counts: &crate::sim::pathfinding::BlockerNeighborCounts,
     lift: MoverLift,
+    coordinated_departure: bool,
     facts: Option<&crate::sim::world::EntryFacts>,
     threat_memo: Option<&ThreatPrecheckMemo>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
@@ -1642,6 +1649,7 @@ pub(super) fn foot_core_search(
                 threat_coefficient,
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
+        coordinated_departure,
         corridor_vehicle: (rules.general.astar_corridor
             && actor.category() == EntityCategory::Unit
             && object
