@@ -17,7 +17,7 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -128,6 +128,7 @@ struct FootSearchEntry<'a> {
     previous: LastRealCell,
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
+    corridor_vehicle: Option<u64>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
     /// The path batch's test whether a re-path goes on
@@ -181,6 +182,43 @@ pub(super) enum MoverLift {
 impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     fn corridor_window(&self) -> Option<u16> {
         self.corridor_window
+    }
+
+    fn passage(
+        &self,
+        grid: &crate::sim::pathfinding::PathGrid,
+        start: (u16, u16),
+        goal: (u16, u16),
+    ) -> Option<crate::sim::pathfinding::Passage> {
+        use crate::sim::components::NavTargetRef;
+        let id = self.corridor_vehicle?;
+        let owner = self.entities.get(id)?.owner();
+        crate::sim::pathfinding::Passage::for_group(
+            grid,
+            start,
+            goal,
+            self.corridor_window?,
+            id,
+            |(x, y)| {
+                self.occupancy
+                    .get(x, y)
+                    .into_iter()
+                    .flat_map(|cell| cell.iter_layer(MovementLayer::Ground))
+                    .filter_map(move |member| {
+                        if member.is_building || member.entity_id == id {
+                            return None;
+                        }
+                        let peer = self.entities.get(member.entity_id)?;
+                        if peer.owner() != owner || peer.category() != EntityCategory::Unit {
+                            return None;
+                        }
+                        let NavTargetRef::Cell { rx, ry } = peer.navigation.nav_com()? else {
+                            return None;
+                        };
+                        Some((member.entity_id, (rx, ry)))
+                    })
+            },
+        )
     }
 
     fn train_pose(&self) -> Option<TrainSearchPose> {
@@ -1535,6 +1573,11 @@ pub(super) fn foot_core_search(
                 threat_coefficient,
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
+        corridor_vehicle: (rules.general.astar_corridor
+            && actor.category() == EntityCategory::Unit
+            && object
+                .is_some_and(|ty| matches!(ty.speed_type, SpeedType::Track | SpeedType::Wheel)))
+        .then_some(id),
         unlisted,
         own_cell: unlisted.map(|_| (own_cell.0 as i16, own_cell.1 as i16)),
         own_index: unlisted

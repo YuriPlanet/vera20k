@@ -38,6 +38,79 @@ fn route(
 ) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
     search(grid, start, goal, &WalkableEntry::new(grid))
 }
+
+#[test]
+fn a_group_splits_by_gap_width_and_rechecks_after_a_closure() {
+    let mut grid = PathGrid::new(31, 31);
+    for x in 0..31 {
+        grid.set_blocked(x, 15, !matches!(x, 11 | 17..=19));
+    }
+    // Southbound. The right of the formation is on the low-x side.
+    let lane = |grid: &PathGrid, x: u16| {
+        let hint = Passage::for_group(grid, (x, 5), (x, 25), 24, u64::from(x), |(i, j)| {
+            (j == 5 && (13..=16).contains(&i))
+                .then_some((u64::from(i), (i, 25)))
+                .into_iter()
+        })
+        .unwrap();
+        (0..31)
+            .find(|&col| hint.approach((col, 15)).0 == 0)
+            .unwrap()
+    };
+    assert_eq!([13, 14, 15, 16].map(|x| lane(&grid, x)), [11, 17, 18, 19]);
+    grid.set_blocked(11, 15, true);
+    assert_eq!(lane(&grid, 13), 17);
+}
+
+#[test]
+fn single_file_queues_keep_immediate_avoidance_and_ignore_unrelated_orders() {
+    let mut grid = PathGrid::new(26, 12);
+    for y in 0..12 {
+        grid.set_blocked(10, y, y != 2);
+    }
+    let plan = |start, goal, target| {
+        Passage::for_group(&grid, start, goal, 24, 1, |cell| {
+            (cell == (2, 2)).then_some((2, target)).into_iter()
+        })
+    };
+    let queue = plan((1, 1), (21, 1), (21, 2)).unwrap();
+    assert_eq!(queue.approach((10, 2)), (0, None));
+    assert!(passage::wait_for_traffic(1, true));
+    assert!(!passage::wait_for_traffic(2, true));
+    assert!(passage::wait_for_traffic(2, false));
+    assert!(plan((1, 1), (21, 1), (9, 2)).is_none());
+    assert!(plan((8, 1), (13, 1), (13, 2)).is_none());
+}
+
+#[test]
+fn a_ground_approach_to_a_deck_keeps_the_layered_route() {
+    let mut grid = PathGrid::new(32, 24);
+    for y in 0..24 {
+        grid.set_blocked(9, y, !(11..=13).contains(&y));
+    }
+    let plan = |grid: &PathGrid| {
+        Passage::for_group(grid, (2, 12), (28, 12), 24, 1, |cell| {
+            (cell == (2, 13)).then_some((2, (28, 13))).into_iter()
+        })
+    };
+    assert!(plan(&grid).is_some());
+    grid.set_cell_for_test(13, 12, 0, true, true);
+    assert!(plan(&grid).is_none());
+}
+
+#[test]
+fn open_routes_do_not_scan_traffic_or_wrap_at_map_edges() {
+    let grid = PathGrid::new(64, 64);
+    for (start, end) in [((0, 0), (50, 0)), ((4, 4), (60, 60)), ((1, 60), (1, 1))] {
+        assert!(
+            Passage::for_group(&grid, start, end, 24, 1, |_| -> std::iter::Empty<_> {
+                panic!("an open strip needs no vehicle lookup")
+            })
+            .is_none()
+        );
+    }
+}
+
 #[test]
 fn the_corridor_opens_in_both_directions_and_forgets_the_previous_route() {
     let mut grid = PathGrid::new(21, 17);

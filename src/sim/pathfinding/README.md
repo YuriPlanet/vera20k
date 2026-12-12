@@ -159,6 +159,20 @@ longer than eight cells, changing direction costs an extra 1/16 of a step
 to favor straighter approaches to a gap. These are preferences. A unit can
 still turn or wait, and two units can choose the same lane.
 
+Tracked and wheeled vehicles look for [passages](passage.rs) up to one
+movement queue ahead. When nearby vehicles of the same player have nearby
+destinations across a barrier, the search considers the openings together.
+It widens the zone corridor immediately and treats moving traffic ahead as
+a short wait. An immediate blockage at maximum urgency still carries the
+full cost of routing around it.
+
+With at least three usable cells across the openings, vehicles sort by
+destination from left to right. Wider gaps get a larger share. When a
+column approaches from the other side, each direction favors its own
+left. A three-cell approach encourages vehicles to cross straight and
+leave room at the exit. Every search samples the current map and traffic
+again. No lane is reserved and the destination stays the same.
+
 Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).
 The movement queue holds 24 directions. Beyond two queue lengths, the
 search can finish a segment on the marked route once it has gained 24
@@ -168,8 +182,8 @@ and plans again as the queue runs out.
 
 Trains, units leading followers, movers actively avoiding threats, trips
 starting or ending on a bridge deck and searches without a zone route
-keep the stock planner. Routes crossing bridges still use the separate
-ground and deck layers.
+keep the stock planner. An approach that intersects a bridge keeps the
+layered corridor search without flat-ground lane guidance.
 
 ## The mass order, and what a shared field would change
 

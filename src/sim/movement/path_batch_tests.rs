@@ -465,6 +465,51 @@ fn check_crossing_frames(rules: RuleSet) {
 }
 
 #[test]
+fn opposing_vehicle_groups_take_separate_gaps_in_one_batch() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 1..31 {
+        if !matches!(y, 11 | 12 | 19 | 20) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut group = Vec::new();
+    for (x, goal) in [(6, 24), (26, 8)] {
+        for y in 14..18 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (goal, y));
+            group.push((id, x, y));
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    let ids = group.iter().map(|&(id, _, _)| id).collect::<Vec<_>>();
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    for (id, x, y) in group {
+        let steps = sim.path_batch.as_ref().unwrap().ready[&id]
+            .answer
+            .as_ref()
+            .unwrap()
+            .found
+            .as_ref()
+            .unwrap();
+        let mut cell = (i32::from(x), i32::from(y));
+        for &step in steps {
+            let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[step as usize];
+            cell = (cell.0 + dx, cell.1 + dy);
+            if cell.0 == 16 {
+                break;
+            }
+        }
+        let gap = if x < 16 { 11..=12 } else { 19..=20 };
+        assert!(
+            cell.0 == 16 && gap.contains(&cell.1),
+            "from ({x},{y}) via {cell:?}"
+        );
+    }
+}
+
+#[test]
 fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
     let mut enabled = rules_with_general("[General]\nAStarCorridor=yes\n");
     assert!(enabled.general.astar_corridor);

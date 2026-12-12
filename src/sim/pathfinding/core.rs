@@ -31,6 +31,9 @@ use std::cell::{Cell, RefCell};
 
 #[path = "corridor.rs"]
 mod corridor;
+#[path = "passage.rs"]
+mod passage;
+pub use passage::Passage;
 
 /// Accepted native path descriptor (`gamemd.exe 42AA90` reads the parent descriptor's
 /// height into each outgoing-height slot). The selected cell/list is stamped
@@ -834,6 +837,11 @@ pub trait SearchFootEntry {
         None
     }
 
+    /// Vehicle groups may widen the corridor early at a shared opening.
+    fn passage(&self, _grid: &PathGrid, _start: (u16, u16), _goal: (u16, u16)) -> Option<Passage> {
+        None
+    }
+
     /// A train's body facing and its signed Location.Z in height levels.
     fn train_pose(&self) -> Option<TrainSearchPose> {
         None
@@ -912,6 +920,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_window(&self) -> Option<u16> {
         (**self).corridor_window()
+    }
+    #[inline]
+    fn passage(&self, grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option<Passage> {
+        (**self).passage(grid, start, goal)
     }
     #[inline]
     fn train_pose(&self) -> Option<TrainSearchPose> {
@@ -1183,7 +1195,14 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     let h = grid.height() as usize;
     let total_cells = w * h;
     let sqrt_table = sqrt_approx_table_ref();
-    let mut gate = hierarchy_gate;
+    // A group can use several gaps where the zone route picked only one.
+    // Open those alternatives together, retaining the route for refinement.
+    let passage = if WIDEN {
+        foot_entry.passage(grid, start, goal)
+    } else {
+        None
+    };
+    let mut gate = hierarchy_gate.filter(|_| passage.is_none());
     let favor_straight = WIDEN && corridor::distance(start, goal) > corridor::POSITIONING_RADIUS;
     let mut refine = if WIDEN {
         hierarchy_gate
@@ -1256,7 +1275,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
         // (created at `0x00429BE6`).
         let mut current = AStarNode {
             f_cost: if WIDEN {
-                corridor::priority(0.0, start, goal)
+                corridor::priority(0.0, start, goal, None)
             } else {
                 heuristic_in(start, requested_goal, sqrt_table)
             },
@@ -1532,6 +1551,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     )
                 };
 
+                let mut via = None;
                 let edge = if dir_index == 8 {
                     // 0x00429FA3..0x00429FE6: a tube costs the Chebyshev
                     // distance between its cells, with no compass modifiers.
@@ -1565,11 +1585,17 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // level byte `+0x11B` all feed the bridge/layer selection,
                     // never a cost. A ×4 on height change would have made every
                     // ramp step cost as much as four flat ones.
+                    let approach = passage.filter(|_| !neighbor_use_bridge);
+                    let queued = cost_class == 2
+                        && approach.is_some()
+                        && passage::wait_for_traffic(urgency, c_idx == start_idx);
                     let mut cost = CLASS_BASE[usize::from(cost_class)];
-
-                    // The class's code-2 multiplier; the receiver walks the chain
-                    // on the list the class was asked about.
-                    if cost_class == 2 {
+                    // A queued vehicle pays for one step of delay. Charging
+                    // the peer's predicted path as well can send the next
+                    // vehicle back out of the queue.
+                    if queued {
+                        cost += 1;
+                    } else if cost_class == 2 {
                         let list = if neighbor_use_bridge {
                             MovementLayer::Bridge
                         } else {
@@ -1581,20 +1607,26 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                         .map_err(PathSearchFailure::CellEntryUnavailable)?;
                     }
 
-                    cost = apply_search_marker_cost(cost, marker_overlay, (nx, ny));
-                    let edge = compass_edge_cost(cost, dir_index);
+                    if !queued {
+                        cost = apply_search_marker_cost(cost, marker_overlay, (nx, ny));
+                    }
+                    let mut edge = compass_edge_cost(cost, dir_index);
                     // Continuing straight has the same signed grid offset
                     // on both sides of this cell. A turn costs a small
                     // fraction of one step, so an open lane still wins.
                     if previous.is_some_and(|prev| prev + n_idx != 2 * c_idx) {
-                        chop_sum_f32(edge, corridor::TURN_COST)
-                    } else {
-                        edge
+                        edge = chop_sum_f32(edge, corridor::TURN_COST);
                     }
+                    if let Some(passage) = approach {
+                        let (lane_cost, estimate) = passage.approach((nx, ny));
+                        via = estimate;
+                        edge += lane_cost as f32;
+                    }
+                    edge
                 };
                 let (g_cost, f_cost) = if WIDEN {
                     let g = chop_sum_f32(edge, current.g_cost);
-                    (g, corridor::priority(g, (nx, ny), goal))
+                    (g, corridor::priority(g, (nx, ny), goal, via))
                 } else {
                     node_costs(current.g_cost, edge, (nx, ny), requested_goal, sqrt_table)
                 };

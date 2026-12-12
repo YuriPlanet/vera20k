@@ -65,9 +65,15 @@ impl<'a> Refinement<'a> {
 /// distance by 9/8 to favor progress on long stretches of equal-cost
 /// choices. Only the heap priority changes, never the paid cost.
 #[inline]
-pub(super) fn priority(g: f32, cell: (u16, u16), goal: (u16, u16)) -> f32 {
-    let remaining = distance(cell, goal);
-    chop_sum_f32(g, f32::from(remaining) * 1.125)
+pub(super) fn priority(g: f32, cell: (u16, u16), goal: (u16, u16), via: Option<u32>) -> f32 {
+    let direct = distance(cell, goal);
+    let priority = chop_sum_f32(g, f32::from(direct) * 1.125);
+    // Keep the normal tiebreaks and add the extra distance of the lane
+    // approach only to the heap priority.
+    match via {
+        Some(estimate) => priority + estimate.saturating_sub(u32::from(direct)) as f32 * 1.125,
+        None => priority,
+    }
 }
 
 /// Give the corridor two ordinary steps of leeway before looking outside
