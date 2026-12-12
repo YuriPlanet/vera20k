@@ -74,6 +74,11 @@ pub struct CombatDamageDefaults {
     /// `AresPreventScatter_Override` hook (`src/Misc/Hooks.Ares.cpp:417`),
     /// which replaces Ares' scatter call with `!PreventScatter`.
     pub phobos_warhead_prevent_scatter: bool,
+    /// Phobos `[CombatDamage] MissileSpawnAttackCell=`, default `yes`
+    /// (`Ext/Rules/Body.h:887`). A spawn missile aims at the target object's
+    /// centre cell instead of the object itself; building targets keep the
+    /// object so its multi-cell footprint still decides the hit.
+    pub phobos_missile_spawn_attack_cell: bool,
     /// `RailgunDamageRadius=`: the most a Techno may sit from a railgun line
     /// and still be hit. `RulesClass::Constructor` writes 0x80
     /// (`0x00665CDE`); `ReadCombatDamage` (`0x0066BC18..0x0066BC31`) reads a
@@ -248,6 +253,9 @@ impl CombatDamageDefaults {
             phobos_warhead_prevent_scatter: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("Warhead.PreventScatter", false)
             }),
+            phobos_missile_spawn_attack_cell: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("MissileSpawnAttackCell", true)
+            }),
             railgun_damage_radius: section.read_int("RailgunDamageRadius", 0x80),
             ballistic_scatter: section.read_range("BallisticScatter", 0x100),
             crush: section.read_range("Crush", 0x180),
@@ -305,6 +313,7 @@ impl Default for CombatDamageDefaults {
             auto_death_technos_dont_exist_allow_limboed: false,
             auto_death_on_owner_change_ignore_revert_on_exit: false,
             phobos_warhead_prevent_scatter: false,
+            phobos_missile_spawn_attack_cell: true,
             railgun_damage_radius: 0x80,
             ballistic_scatter: 0x100,
             crush: 0x180,

@@ -377,6 +377,10 @@ impl RuleSet {
             }
         }
         if self.phobos {
+            if !self.combat_damage.phobos_missile_spawn_attack_cell {
+                b"phobos-missile-spawn-attack-cell-off-v1".hash(&mut hasher);
+                false.hash(&mut hasher);
+            }
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.
@@ -797,6 +801,31 @@ impl RuleSet {
                 b"phobos-keep-target-on-move-v1".hash(&mut hasher);
                 keep_targets.hash(&mut hasher);
             }
+            // FiringForceScatter changes whether an aircraft's attack pushes
+            // the target cell's units to move. The stock and global-true
+            // answers add nothing; otherwise hash the global and the authored
+            // aircraft values that resolve against it.
+            let scatter_values: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                            && object.firing_force_scatter().is_some()
+                    })
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            object.firing_force_scatter(),
+                        )
+                    })
+                    .collect();
+            if !self.aircraft_firing_force_scatter
+                || scatter_values.values().any(|value| *value == Some(false))
+            {
+                b"phobos-firing-force-scatter-v1".hash(&mut hasher);
+                self.aircraft_firing_force_scatter.hash(&mut hasher);
+                scatter_values.hash(&mut hasher);
+            }
         }
         // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
         // deploy or undeploy; hash only authored non-zero values so a Phobos
@@ -847,6 +876,28 @@ impl RuleSet {
             b"phobos-no-turret-track-target-v1".hash(&mut hasher);
             self.general.no_turret_track_target.hash(&mut hasher);
             track_target.hash(&mut hasher);
+        }
+        // Phobos `AircraftTypeExt::SpawnDistanceFromTarget` and `SpawnHeight`
+        // move and raise reinforcement aircraft. Hash only authored values,
+        // and only while the extension switch is on, so a stock game or a
+        // Phobos game that authors neither key keeps its earlier digest.
+        let reinforcement_aircraft: BTreeMap<String, (Option<i32>, Option<i32>)> = self
+            .object_list
+            .iter()
+            .filter(|object| object.category == crate::rules::object_type::ObjectCategory::Aircraft)
+            .filter(|object| {
+                object.spawn_distance_from_target.is_some() || object.spawn_height.is_some()
+            })
+            .map(|object| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    (object.spawn_distance_from_target, object.spawn_height),
+                )
+            })
+            .collect();
+        if self.phobos && !reinforcement_aircraft.is_empty() {
+            b"phobos-reinforcement-aircraft-spawn-v1".hash(&mut hasher);
+            reinforcement_aircraft.hash(&mut hasher);
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
@@ -2932,6 +2983,10 @@ impl RuleSet {
             name.hash(hasher);
             object.powered.hash(hasher);
             object.powered_special.hash(hasher);
+            if self.phobos() && object.phobos_powered_kill_spawns {
+                b"phobos-powered-kill-spawns-v1".hash(hasher);
+                true.hash(hasher);
+            }
             let entry = self
                 .art_registry
                 .resolve_metadata_entry(&object.id, &object.image);
