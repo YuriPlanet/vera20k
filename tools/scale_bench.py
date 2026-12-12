@@ -92,9 +92,11 @@ def write_map() -> Path:
 
 @contextmanager
 def quiet_machine(wait_seconds: float) -> Iterator[None]:
-    """Hold the shared build lock, taken once no Cargo or rustc is running."""
+    """Drain compilations and the test executables released by their runners."""
     store, _ = cargo_run.build_store(ROOT)
+    deadline = time.monotonic() + wait_seconds
     with cargo_run.build_lock(store / 'cargo.lock', wait_seconds):
+        cargo_run.drain_recorded_tests(store, deadline)
         yield
 
 
