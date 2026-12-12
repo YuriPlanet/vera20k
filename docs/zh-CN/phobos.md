@@ -103,6 +103,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Warhead self-damage](phobos-allow-damage-on-self.md)（`AllowDamageOnSelf`每个弹头和全球，以及机载`DamageSelf`修复）
 - [Projectile gravity](phobos-projectile-gravity.md)（`[Projectiles]` 条目中的 `Gravity=`）
 - [自定义殉爆](phobos-explodes-customization.md)（`Explodes.KillPassengers` 与 `Explodes.DuringBuildup`，支持全局和每类型）
+- [寄生单位水中解除](phobos-parasite-water-exit.md)（`Parasite.AllowWaterExit`，支持全局和每类型）
 - [空爆、分裂与碎片](phobos-airburst-splits.md)（`Splits.*`、`Airburst.*`、`ClusterScatter.*`、`BallisticScatter.*` 与 `Shrapnel.*`）
 - [Warhead decloaking](phobos-decloak-damaged-targets.md)（`DecloakDamagedTargets` 每个弹头和全局）
 - [Airstrike flare](phobos-airstrike-flare.md)（每个 TechnoType `LaserTargetColor` 和 `AirstrikeLineColor`，以及线深度修复）

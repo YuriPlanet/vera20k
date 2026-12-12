@@ -3,6 +3,30 @@
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
   "generated": "2026-12-12",
   "files": {
+    "en/phobos-parasite-water-exit.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
+      "hash": "3de64e6de9f47495dd68cd416ba8d6d797dd5eeada8bf9bd24ff5e912f68c21f",
+      "updated": "2026-12-11T18:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-parasite-water-exit.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
+      "hash": "1413f99fe5756202e3a0fd811dfac775b78726130b71219d80f35ad4896f2136",
+      "updated": "2026-12-11T18:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-parasite-water-exit.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
+      "hash": "4f2b54e8c263a1519cd0d875b9cdbbea13fc53d9231e97ee0bbfb737d670b382",
+      "updated": "2026-12-11T18:10:00Z",
+      "ai": true,
+      "human": false
+    },
     "en/npatch.md": {
       "status": "ok",
       "note": "AI review after NPatch split and main merge",

@@ -70,8 +70,9 @@
 //! overrides), the per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
-//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), and
-//! the power plant enhancers (a
+//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
+//! parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
+//! TechnoType's same key), and the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,

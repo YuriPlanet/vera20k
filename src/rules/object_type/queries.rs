@@ -857,6 +857,20 @@ impl ObjectType {
                 .unwrap_or(rules.general.explodes_during_buildup)
     }
 
+    /// Phobos `Parasite.AllowWaterExit`: the type's value, else `[General]`'s.
+    /// `None` keeps the original release rule, the type's `Naval=` byte. Only
+    /// a game with Phobos switched on reads it.
+    pub fn parasite_allow_water_exit(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Option<bool> {
+        if !rules.phobos() {
+            return None;
+        }
+        self.phobos_parasite_allow_water_exit
+            .or(rules.general.parasite_allow_water_exit)
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {

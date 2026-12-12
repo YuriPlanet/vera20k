@@ -1030,6 +1030,10 @@ pub struct ObjectType {
     /// Phobos `BuildingTypeExt::Explodes_DuringBuildup` (`Nullable<bool>`);
     /// `None` inherits `[General] Explodes.DuringBuildup`, default true.
     pub phobos_explodes_during_buildup: Option<bool>,
+    /// Phobos `TechnoTypeExt::Parasite_AllowWaterExit` (`Nullable<bool>`);
+    /// `None` inherits `[General] Parasite.AllowWaterExit`, then the type's
+    /// `Naval=` answer.
+    pub phobos_parasite_allow_water_exit: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is

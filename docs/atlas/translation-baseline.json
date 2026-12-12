@@ -32,6 +32,11 @@
       "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
       "translationHash": "0b0dd478ae6dad3d929d508022871a3530c59eece89acef3350b69ce8d0d2dc3"
     },
+    "de/ai-mass-team-phase.md": {
+      "source": "en/ai-mass-team-phase.md",
+      "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
+      "translationHash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4"
+    },
     "de/ai-nearest-enemy.md": {
       "source": "en/ai-nearest-enemy.md",
       "sourceHash": "2d5a13e404796918db58e293cd2b04e87ec6c4e20b6807a42fd7dfbb13bb90c7",
@@ -337,6 +342,11 @@
       "sourceHash": "cd2b62ebdaf462c55abb1feb17a224a9fede2f44fea94c28d4ba8976b040feda",
       "translationHash": "4df52e63f356e26d7ed6486b0090a4e58c2b1c0b7815ab21a151867702d9f474"
     },
+    "de/extra-upgrade-crates.md": {
+      "source": "en/extra-upgrade-crates.md",
+      "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
+      "translationHash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370"
+    },
     "de/ferry.md": {
       "source": "en/ferry.md",
       "sourceHash": "ae2611d2be767f74e0e50cc598b45beb80102f34f3181e1042a669a9dcc661bd",
@@ -351,6 +361,11 @@
       "source": "en/ghidra-workflow.md",
       "sourceHash": "0913785e3e400eb76760eca89df9e9f6db43f331ebef465bd34f57b86a24b631",
       "translationHash": "0ee772eb02eb1ef0c901df588f546a947a03282d69beb928ca6d6ed2097e2ceb"
+    },
+    "de/guard-zone.md": {
+      "source": "en/guard-zone.md",
+      "sourceHash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
+      "translationHash": "2ccd9ed100d20e409860749a1472c14d4563f0e53fc5a424012736fa85c193d8"
     },
     "de/gui-library-api.md": {
       "source": "en/gui-library-api.md",
@@ -422,6 +437,11 @@
       "sourceHash": "b2efbbaa3201c2fc0cd0af035a883133c0ad0dad1fb25bc8a2ff8f4c790a5c97",
       "translationHash": "007b8bf92b165b25d1a1b6b8fe86deba6e6e816b65776126e8e826b84096ff00"
     },
+    "de/lightning-storm-concurrency.md": {
+      "source": "en/lightning-storm-concurrency.md",
+      "sourceHash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
+      "translationHash": "6dc6b855b9e68d4c51b16795d28be8c29a826e3f4b1a626e1d2ba937994b89b2"
+    },
     "de/lobby-protocol.md": {
       "source": "en/lobby-protocol.md",
       "sourceHash": "756cccbbc11795218de06a04e81125e6c60899346b9ff539b70d1a571997d398",
@@ -446,6 +466,11 @@
       "source": "en/modding.md",
       "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
       "translationHash": "b58da810228934d84bfb5b28600c22aada9c7dbe6e8eb922d98e12d812d697d4"
+    },
+    "de/no-harvester-auto-attack.md": {
+      "source": "en/no-harvester-auto-attack.md",
+      "sourceHash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
+      "translationHash": "9f854201d806311035ad10a68ab32e785f428c32a4f850063a2ecb4ed7aed1f9"
     },
     "de/npatch-features.md": {
       "source": "en/npatch-features.md",
@@ -487,15 +512,15 @@
       "sourceHash": "79e0378a8504dddc7b40dcaf2eeb7c30b2b3bffef2a012be951367cb72314862",
       "translationHash": "7467aaa826d5b75da4b0dd900c5e00572bd8d007308da3c93ad51d1e66c513cb"
     },
+    "de/phobos-ai-base-building.md": {
+      "source": "en/phobos-ai-base-building.md",
+      "sourceHash": "132b51560183fc58afe31758608d25061cfcb52673ce114491a75e94cf2f5b47",
+      "translationHash": "6d9f48fe9a6b60f377f66bdeefaf6a43a83537ad062d2f95f97952cda092eba0"
+    },
     "de/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
       "sourceHash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
       "translationHash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be"
-    },
-    "de/phobos-alternate-flh.md": {
-      "source": "en/phobos-alternate-flh.md",
-      "sourceHash": "6c750ac78afa1f26e19997d320ec33ec08257708c447223df5456ff6444f127b",
-      "translationHash": "88d3ab6c81ff82609c083030cc1d94806af1713fdecd725ac4b773a1320460a9"
     },
     "de/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",
@@ -512,15 +537,15 @@
       "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
       "translationHash": "eefbd10cf85fbabd8fb47f3a707332a15139d98786fe0d07846af40fa889cbbb"
     },
+    "de/phobos-alternate-flh.md": {
+      "source": "en/phobos-alternate-flh.md",
+      "sourceHash": "6c750ac78afa1f26e19997d320ec33ec08257708c447223df5456ff6444f127b",
+      "translationHash": "88d3ab6c81ff82609c083030cc1d94806af1713fdecd725ac4b773a1320460a9"
+    },
     "de/phobos-art-image-swap.md": {
       "source": "en/phobos-art-image-swap.md",
       "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
       "translationHash": "c50074ca1a911a4ec52cbfbe1081b76f5bcfaabd98ccbce5808197b5a6dc349c"
-    },
-    "de/phobos-damaged-speed.md": {
-      "source": "en/phobos-damaged-speed.md",
-      "sourceHash": "d819b938e508aa75c8e44f4b7dec865e1ff5f39f77db84526e9a1286a1ec60f6",
-      "translationHash": "4054f53b85ae8754af4095178f71aba0fc476ae0d290a5800b43231af3d83e3d"
     },
     "de/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
@@ -532,6 +557,11 @@
       "sourceHash": "52733a4cc3c883f5c0389a337d7782f9cfcd9b80e30435b051bde8714397c15a",
       "translationHash": "78c38a8f4ec675a39c6ba5da5928c725f9406da13c5357a1e8c647b809e4c2a9"
     },
+    "de/phobos-building-start-facing.md": {
+      "source": "en/phobos-building-start-facing.md",
+      "sourceHash": "977a828a935362b31afe2f930a246456002ff40497d9039fee7925f6eb868f7c",
+      "translationHash": "677b27e3b9c9efeab8f284bede8948803f30bc95038da821796730543d0c2c9f"
+    },
     "de/phobos-building-type-selectable.md": {
       "source": "en/phobos-building-type-selectable.md",
       "sourceHash": "5a0f2b47dd7f9f25ea2b061804a0be982321e1b7d388fb0ee3c7ae0fdc9a3733",
@@ -541,6 +571,11 @@
       "source": "en/phobos-center-pause-menu.md",
       "sourceHash": "d8db796783e400894ca08eca7e789e04d739de8c90412efd336b8f4e9fff2537",
       "translationHash": "9a78c2eed0453f7f6f6b4f5a7f2f43eb7460ebf4b647a109c50f7c37a7c5fce1"
+    },
+    "de/phobos-crate-improvements.md": {
+      "source": "en/phobos-crate-improvements.md",
+      "sourceHash": "038092eab8891a1d41e4c925085fa5bd045b5580273a9e44d543a60d7234b2b7",
+      "translationHash": "b961ba604bb83e4b2ee06e7cfe02deb394882e5bcfdc35a6f9bdb6471abd3313"
     },
     "de/phobos-critical-hit.md": {
       "source": "en/phobos-critical-hit.md",
@@ -557,10 +592,15 @@
       "sourceHash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
       "translationHash": "ef073825a8155fa230ae79f2181f6fc49a37cc1a556274fbd2fe50cc817bf540"
     },
-    "de/phobos-falling-damage.md": {
-      "source": "en/phobos-falling-damage.md",
-      "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
-      "translationHash": "627223bb2a6072951efd9ca014c6def2f2038b3882bc8539a4d0b70fd8562d50"
+    "de/phobos-custom-wake.md": {
+      "source": "en/phobos-custom-wake.md",
+      "sourceHash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
+      "translationHash": "5ff528ca3b2b20578fad9a53e1998becef5b9b34ccd91cf119fd78acb2569a76"
+    },
+    "de/phobos-damaged-speed.md": {
+      "source": "en/phobos-damaged-speed.md",
+      "sourceHash": "d819b938e508aa75c8e44f4b7dec865e1ff5f39f77db84526e9a1286a1ec60f6",
+      "translationHash": "4054f53b85ae8754af4095178f71aba0fc476ae0d290a5800b43231af3d83e3d"
     },
     "de/phobos-decloak-damaged-targets.md": {
       "source": "en/phobos-decloak-damaged-targets.md",
@@ -577,10 +617,20 @@
       "sourceHash": "15685e418b163d0fdeeedbdd16cb43b7ae94fa4bf0b90ae668b25c1fece4f66b",
       "translationHash": "ea8fd22f69e9dd04eddccd32d9b43e525ffb61c4a78974fca27212c252b43092"
     },
+    "de/phobos-falling-damage.md": {
+      "source": "en/phobos-falling-damage.md",
+      "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
+      "translationHash": "627223bb2a6072951efd9ca014c6def2f2038b3882bc8539a4d0b70fd8562d50"
+    },
     "de/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
       "sourceHash": "774717c8afcb39bac8725aa68c33f8e500d593409d851c12c034fea5deb45865",
       "translationHash": "082c0f4489d227f2b1151e9ec0171052b12a247104519d707c09cf5d891cb6bf"
+    },
+    "de/phobos-global-defaults.md": {
+      "source": "en/phobos-global-defaults.md",
+      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
+      "translationHash": "cfd30bf6d0199ef27b1dc03e53f862ac1978955c491c7f4bd404ae7a9ace0ad0"
     },
     "de/phobos-guard-range.md": {
       "source": "en/phobos-guard-range.md",
@@ -617,10 +667,25 @@
       "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
       "translationHash": "0f40e89dd23b90cdb81547f0629fa8071d97f3f4721156c32910d8360a03a554"
     },
+    "de/phobos-paradrop-missions.md": {
+      "source": "en/phobos-paradrop-missions.md",
+      "sourceHash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
+      "translationHash": "470c7fa948f01352bc3c1cedffb0116a45f464d7f2c77f0314945ceafada5359"
+    },
     "de/phobos-parallel-ai-queues.md": {
       "source": "en/phobos-parallel-ai-queues.md",
       "sourceHash": "549439023a6c2cdb13c22c5a7f3905b7f442372d996b1aa918f6acb7876ebaf3",
       "translationHash": "588effa49d36c9dc9be94af74374278614c9d653d9d70a65556e076ce2ad5dc9"
+    },
+    "de/phobos-parasite-water-exit.md": {
+      "source": "en/phobos-parasite-water-exit.md",
+      "sourceHash": "3de64e6de9f47495dd68cd416ba8d6d797dd5eeada8bf9bd24ff5e912f68c21f",
+      "translationHash": "1413f99fe5756202e3a0fd811dfac775b78726130b71219d80f35ad4896f2136"
+    },
+    "de/phobos-pip-scale.md": {
+      "source": "en/phobos-pip-scale.md",
+      "sourceHash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
+      "translationHash": "50cbb4b8a247134634d122727c5c3e00be89e2457b99924578c51aeabb980708"
     },
     "de/phobos-placement-preview.md": {
       "source": "en/phobos-placement-preview.md",
@@ -682,6 +747,11 @@
       "sourceHash": "1e29c5d442f0314bce3c595e2767568dc62afc3e887764baa6f4c25c2a8c87a3",
       "translationHash": "e94e7601ad937ac74e09b9c3cc7e76082cddb3b4c9b20b4eaa21c79ab05ca2ad"
     },
+    "de/phobos-team-member-considered-as.md": {
+      "source": "en/phobos-team-member-considered-as.md",
+      "sourceHash": "0330509c9c5977afb81630c92a61a8df1c0f9a6a91105d3683ca7f089561692a",
+      "translationHash": "6cd0f110758c217041b4f5759654c02c010a73958b2c8cfc7ca46283f68023bd"
+    },
     "de/phobos-timer-blink-color.md": {
       "source": "en/phobos-timer-blink-color.md",
       "sourceHash": "0a3812a9b1883d3041d4c1303ac0d058f24f82402cefabb00874b9e89daa7cb6",
@@ -694,8 +764,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "6780584de92abe0a1fe4e5bfbdc589a6a2d0a2c22db5da3dab6d39c6826a71e8",
-      "translationHash": "eeebd208df96b7db0176fd49b82476d5ad0630390f1822a77bc6a10225698d68"
+      "sourceHash": "235a8aca8163ea9b6071ab9303d540e41d68452ea359f188c617bb2c24ddc56c",
+      "translationHash": "717fcf615347563b22ee718a82afee2337975d57b599363dc7efbfbdea38ca57"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -716,6 +786,11 @@
       "source": "en/relation-colours.md",
       "sourceHash": "c681c2567340d8f082072489da0dcfd42223f5dd260d5db8530b02dc999798df",
       "translationHash": "37fc7025585a6bb898656eda22014abd3c98d4503d7ef6902d98fa2dff3f4714"
+    },
+    "de/replay-video.md": {
+      "source": "en/replay-video.md",
+      "sourceHash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
+      "translationHash": "09054867030b44a4d15f54e8fa97aaa24e4980217feca99a111ee44f90d0d9d8"
     },
     "de/rfcs/0001-wasm-extension-modules-api.md": {
       "source": "en/rfcs/0001-wasm-extension-modules-api.md",
@@ -817,6 +892,11 @@
       "sourceHash": "c690d964766d964c0b5e37e9c391999fc6cad4abd02ee0d5b559a5bea6e936d8",
       "translationHash": "ac20ec05866b9efae8be5a13915260b14d746133589f08701527295c54e1b964"
     },
+    "de/upgrade-crate-limit.md": {
+      "source": "en/upgrade-crate-limit.md",
+      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "translationHash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75"
+    },
     "de/vera-ai.md": {
       "source": "en/vera-ai.md",
       "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
@@ -836,6 +916,11 @@
       "source": "en/wasm.md",
       "sourceHash": "b9b830ffcc3e79e986f3d04fb8e03b69a98879edee8ac1498e92cd2d6847a785",
       "translationHash": "e9254ae7788936d1a24c6573c465bb1c14c5db64eaa5212ea3d6448df6507f17"
+    },
+    "de/webm-movies.md": {
+      "source": "en/webm-movies.md",
+      "sourceHash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "translationHash": "b38c3398fd41ee2c49a9e69e17f87ba3885e277ccd3cf54225cd3641b898846f"
     },
     "ru/aarch64-linux.md": {
       "source": "en/aarch64-linux.md",
@@ -926,6 +1011,11 @@
       "source": "en/aarch64-linux.md",
       "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
       "translationHash": "ccc9bce3eee0503fe22e4c16ab6eac3e480bd7e83c9f7ecbb05a8a776872f51d"
+    },
+    "zh-CN/ai-mass-team-phase.md": {
+      "source": "en/ai-mass-team-phase.md",
+      "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
+      "translationHash": "143932ffce738da3fbd4aa4c6328079a06b2f7eda719a115a7d76f648b5e86df"
     },
     "zh-CN/ai-nearest-enemy.md": {
       "source": "en/ai-nearest-enemy.md",
@@ -1242,6 +1332,11 @@
       "sourceHash": "cd2b62ebdaf462c55abb1feb17a224a9fede2f44fea94c28d4ba8976b040feda",
       "translationHash": "aadf82ba86e00fffb201e47b9e5f2a95f96ab9cded7971b27b1ca79932cfe928"
     },
+    "zh-CN/extra-upgrade-crates.md": {
+      "source": "en/extra-upgrade-crates.md",
+      "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
+      "translationHash": "67b0b09f7f9c4a8aab04d70691a83fb175def2dc963e7fadcd442521cee43cf9"
+    },
     "zh-CN/ferry.md": {
       "source": "en/ferry.md",
       "sourceHash": "ae2611d2be767f74e0e50cc598b45beb80102f34f3181e1042a669a9dcc661bd",
@@ -1256,6 +1351,11 @@
       "source": "en/ghidra-workflow.md",
       "sourceHash": "0913785e3e400eb76760eca89df9e9f6db43f331ebef465bd34f57b86a24b631",
       "translationHash": "ebc6463e5182f6de379a952afc38e70a1ea54de1f37755b76edef6e6494e4e5c"
+    },
+    "zh-CN/guard-zone.md": {
+      "source": "en/guard-zone.md",
+      "sourceHash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
+      "translationHash": "fbf3529ee2a3596b76f33944e89517a3e67a3d20689d1e4837141562db6e53fe"
     },
     "zh-CN/gui-library-api.md": {
       "source": "en/gui-library-api.md",
@@ -1327,6 +1427,11 @@
       "sourceHash": "b2efbbaa3201c2fc0cd0af035a883133c0ad0dad1fb25bc8a2ff8f4c790a5c97",
       "translationHash": "c170e0f8950b8e59fc82e89582184ad09c4ce7cd01cf658bc639bef57537be40"
     },
+    "zh-CN/lightning-storm-concurrency.md": {
+      "source": "en/lightning-storm-concurrency.md",
+      "sourceHash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
+      "translationHash": "7cf5c70a56d16e114dde842fd6535073643fd517bc7ab5ea7cff51555aabc143"
+    },
     "zh-CN/lobby-protocol.md": {
       "source": "en/lobby-protocol.md",
       "sourceHash": "756cccbbc11795218de06a04e81125e6c60899346b9ff539b70d1a571997d398",
@@ -1351,6 +1456,11 @@
       "source": "en/modding.md",
       "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
       "translationHash": "53efd090117efbc35a07b97bf13f63e19d6c905ccfb2ff1cdca42cd91938eb8d"
+    },
+    "zh-CN/no-harvester-auto-attack.md": {
+      "source": "en/no-harvester-auto-attack.md",
+      "sourceHash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
+      "translationHash": "c2f99d244621c582f9a33e490c5f530c16acfd3ac6a616989ca0876fb9683406"
     },
     "zh-CN/npatch-features.md": {
       "source": "en/npatch-features.md",
@@ -1392,15 +1502,15 @@
       "sourceHash": "79e0378a8504dddc7b40dcaf2eeb7c30b2b3bffef2a012be951367cb72314862",
       "translationHash": "4ccd537a8c49ff425f078bc6e8de33d8e1382666b236dd7571a7e2685abf79ed"
     },
+    "zh-CN/phobos-ai-base-building.md": {
+      "source": "en/phobos-ai-base-building.md",
+      "sourceHash": "132b51560183fc58afe31758608d25061cfcb52673ce114491a75e94cf2f5b47",
+      "translationHash": "f924f58d5fda20db8c3e43642b19bc4d23a5d5c4ec96b8c61710a558fbc7355e"
+    },
     "zh-CN/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
       "sourceHash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
       "translationHash": "9bbfee276a3d8dce3b0aaf42d93caccf6a8816fbf3bf6ff287a678d4a79d0e7b"
-    },
-    "zh-CN/phobos-alternate-flh.md": {
-      "source": "en/phobos-alternate-flh.md",
-      "sourceHash": "6c750ac78afa1f26e19997d320ec33ec08257708c447223df5456ff6444f127b",
-      "translationHash": "82c74c2a7b9698dd34268e319bb3496f597bdbab8ea2a6d255b6e217093e563a"
     },
     "zh-CN/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",
@@ -1412,20 +1522,20 @@
       "sourceHash": "7168e55c692d93fe542b79ba90b24700be930e90b059641ab5f84cc3623ae379",
       "translationHash": "599dd222aff64eff96fb1ea8a2bcce3017d183e54024ba0d99db91bf85dd9732"
     },
-    "zh-CN/phobos-art-image-swap.md": {
-      "source": "en/phobos-art-image-swap.md",
-      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
-      "translationHash": "d2c046cd6d0db22995965b1b6dc630f044761ed86684bf3ccb1454fdc26fb664"
-    },
-    "zh-CN/phobos-damaged-speed.md": {
-      "source": "en/phobos-damaged-speed.md",
-      "sourceHash": "d819b938e508aa75c8e44f4b7dec865e1ff5f39f77db84526e9a1286a1ec60f6",
-      "translationHash": "c60552d6e2169a587d6c0c81d89e22d52b60704c990c74a2a2d4ea3656f5794c"
-    },
     "zh-CN/phobos-allow-damage-on-self.md": {
       "source": "en/phobos-allow-damage-on-self.md",
       "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
       "translationHash": "906a2dc22e7c9e6ad633a88162608d1188152ce1805082d1ad0a20329001270f"
+    },
+    "zh-CN/phobos-alternate-flh.md": {
+      "source": "en/phobos-alternate-flh.md",
+      "sourceHash": "6c750ac78afa1f26e19997d320ec33ec08257708c447223df5456ff6444f127b",
+      "translationHash": "82c74c2a7b9698dd34268e319bb3496f597bdbab8ea2a6d255b6e217093e563a"
+    },
+    "zh-CN/phobos-art-image-swap.md": {
+      "source": "en/phobos-art-image-swap.md",
+      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
+      "translationHash": "d2c046cd6d0db22995965b1b6dc630f044761ed86684bf3ccb1454fdc26fb664"
     },
     "zh-CN/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
@@ -1437,6 +1547,11 @@
       "sourceHash": "52733a4cc3c883f5c0389a337d7782f9cfcd9b80e30435b051bde8714397c15a",
       "translationHash": "d269afb139d650bc3186963645a2667750c8e02046007fa9bbaaf47e7d351c26"
     },
+    "zh-CN/phobos-building-start-facing.md": {
+      "source": "en/phobos-building-start-facing.md",
+      "sourceHash": "977a828a935362b31afe2f930a246456002ff40497d9039fee7925f6eb868f7c",
+      "translationHash": "073ff36235f05d7f1561b0bbb12b3979d8a403030b8489b8c1767cbe52c31d44"
+    },
     "zh-CN/phobos-building-type-selectable.md": {
       "source": "en/phobos-building-type-selectable.md",
       "sourceHash": "5a0f2b47dd7f9f25ea2b061804a0be982321e1b7d388fb0ee3c7ae0fdc9a3733",
@@ -1446,6 +1561,11 @@
       "source": "en/phobos-center-pause-menu.md",
       "sourceHash": "d8db796783e400894ca08eca7e789e04d739de8c90412efd336b8f4e9fff2537",
       "translationHash": "9f77ddc3251ff28578af7de6382126de5621a24ad890196f36b18444ff4a6c43"
+    },
+    "zh-CN/phobos-crate-improvements.md": {
+      "source": "en/phobos-crate-improvements.md",
+      "sourceHash": "038092eab8891a1d41e4c925085fa5bd045b5580273a9e44d543a60d7234b2b7",
+      "translationHash": "47d33910e6ef5d3920c6d1d043c6c609971fbfd296e88051de4d7f5adab044ce"
     },
     "zh-CN/phobos-critical-hit.md": {
       "source": "en/phobos-critical-hit.md",
@@ -1462,10 +1582,15 @@
       "sourceHash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
       "translationHash": "ba7728da4c34c4c788dbe44833222aa66371b4db643b4bf4168cf8b6f7728539"
     },
-    "zh-CN/phobos-falling-damage.md": {
-      "source": "en/phobos-falling-damage.md",
-      "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
-      "translationHash": "2c798db1c255e37f820f75ef398b3dc70706ab22a7ba5385234fd5a4e3e0099b"
+    "zh-CN/phobos-custom-wake.md": {
+      "source": "en/phobos-custom-wake.md",
+      "sourceHash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
+      "translationHash": "9fa1347ad3cdbb6a6e63c09d97f0b0d6c8348ca65dd11fb454397e2dc7d3498a"
+    },
+    "zh-CN/phobos-damaged-speed.md": {
+      "source": "en/phobos-damaged-speed.md",
+      "sourceHash": "d819b938e508aa75c8e44f4b7dec865e1ff5f39f77db84526e9a1286a1ec60f6",
+      "translationHash": "c60552d6e2169a587d6c0c81d89e22d52b60704c990c74a2a2d4ea3656f5794c"
     },
     "zh-CN/phobos-decloak-damaged-targets.md": {
       "source": "en/phobos-decloak-damaged-targets.md",
@@ -1482,10 +1607,20 @@
       "sourceHash": "15685e418b163d0fdeeedbdd16cb43b7ae94fa4bf0b90ae668b25c1fece4f66b",
       "translationHash": "4b9cfe1d68602cd36483c7af7648b0dd7e7af4bd538c7b21e46beaabad86623c"
     },
+    "zh-CN/phobos-falling-damage.md": {
+      "source": "en/phobos-falling-damage.md",
+      "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
+      "translationHash": "2c798db1c255e37f820f75ef398b3dc70706ab22a7ba5385234fd5a4e3e0099b"
+    },
     "zh-CN/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
       "sourceHash": "774717c8afcb39bac8725aa68c33f8e500d593409d851c12c034fea5deb45865",
       "translationHash": "6d1f08ea1d82cd51bd9ada81d83d63acb3b2a1e418c9fc8cae44b0ebb66789be"
+    },
+    "zh-CN/phobos-global-defaults.md": {
+      "source": "en/phobos-global-defaults.md",
+      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
+      "translationHash": "85638ee7a7cec1eca93f11659ae2a0a066bff5f1413ee8ad1497106106b28c69"
     },
     "zh-CN/phobos-guard-range.md": {
       "source": "en/phobos-guard-range.md",
@@ -1522,10 +1657,25 @@
       "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
       "translationHash": "7a79a304c450b57bb8c36ed0dd18c53fcb3b74ac0a31a7408083b889f0f9b6b8"
     },
+    "zh-CN/phobos-paradrop-missions.md": {
+      "source": "en/phobos-paradrop-missions.md",
+      "sourceHash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
+      "translationHash": "df4291d0bba04d438f7cff312ccca956d3ae8fee78f02267a91d1186baad8838"
+    },
     "zh-CN/phobos-parallel-ai-queues.md": {
       "source": "en/phobos-parallel-ai-queues.md",
       "sourceHash": "549439023a6c2cdb13c22c5a7f3905b7f442372d996b1aa918f6acb7876ebaf3",
       "translationHash": "75734b18baa332fdb286caa11f955ccde750f3b3b41d91af0dae169d586261b1"
+    },
+    "zh-CN/phobos-parasite-water-exit.md": {
+      "source": "en/phobos-parasite-water-exit.md",
+      "sourceHash": "3de64e6de9f47495dd68cd416ba8d6d797dd5eeada8bf9bd24ff5e912f68c21f",
+      "translationHash": "4f2b54e8c263a1519cd0d875b9cdbbea13fc53d9231e97ee0bbfb737d670b382"
+    },
+    "zh-CN/phobos-pip-scale.md": {
+      "source": "en/phobos-pip-scale.md",
+      "sourceHash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
+      "translationHash": "d398e63307981897a244fc0832bbf0c1fd9722739975a76b656acdfd5b6d66a9"
     },
     "zh-CN/phobos-placement-preview.md": {
       "source": "en/phobos-placement-preview.md",
@@ -1587,6 +1737,11 @@
       "sourceHash": "1e29c5d442f0314bce3c595e2767568dc62afc3e887764baa6f4c25c2a8c87a3",
       "translationHash": "3f04a432d046f677a1b2e8d31520353312eeb6f419f2d27648e3863c9cb469d7"
     },
+    "zh-CN/phobos-team-member-considered-as.md": {
+      "source": "en/phobos-team-member-considered-as.md",
+      "sourceHash": "0330509c9c5977afb81630c92a61a8df1c0f9a6a91105d3683ca7f089561692a",
+      "translationHash": "0e505c8a3135f5d96f95078d94f165c9c6dfc6b70928d5c1d9798f46f50f206b"
+    },
     "zh-CN/phobos-timer-blink-color.md": {
       "source": "en/phobos-timer-blink-color.md",
       "sourceHash": "0a3812a9b1883d3041d4c1303ac0d058f24f82402cefabb00874b9e89daa7cb6",
@@ -1599,8 +1754,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "6780584de92abe0a1fe4e5bfbdc589a6a2d0a2c22db5da3dab6d39c6826a71e8",
-      "translationHash": "7e198d37135df28905415b102956c7e1021e4e5b154cde5a08e18af2c9f05b22"
+      "sourceHash": "235a8aca8163ea9b6071ab9303d540e41d68452ea359f188c617bb2c24ddc56c",
+      "translationHash": "82b4417147ae2ace5faa835324ac00e2f851a251eff813442ec3de11a94b1ca5"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -1626,6 +1781,11 @@
       "source": "en/relation-colours.md",
       "sourceHash": "c681c2567340d8f082072489da0dcfd42223f5dd260d5db8530b02dc999798df",
       "translationHash": "82b08447bd391348a3a138e4da540179362a1c89f93b775e9598646fd4df4e62"
+    },
+    "zh-CN/replay-video.md": {
+      "source": "en/replay-video.md",
+      "sourceHash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
+      "translationHash": "ed52055351fc42c3be003a6955183d1836314dd81f733511512b9c5ab5251db5"
     },
     "zh-CN/rfcs/0001-wasm-extension-modules-api.md": {
       "source": "en/rfcs/0001-wasm-extension-modules-api.md",
@@ -1702,6 +1862,11 @@
       "sourceHash": "71434aec07f69ee51812b02651a8021813fd94c097fec080dd459e3e050965a2",
       "translationHash": "ec5873ef0eed09205f6eea538da79b0716eb16a4135d86c69c8a3e60edc63aa8"
     },
+    "zh-CN/telemetry-dashboard.md": {
+      "source": "en/telemetry-dashboard.md",
+      "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
+      "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
+    },
     "zh-CN/terrain-deformation.md": {
       "source": "en/terrain-deformation.md",
       "sourceHash": "a270507a9f91ae453a64be5bbdf18fa925021309e3bdee7977b1df0fc1904f1d",
@@ -1731,6 +1896,11 @@
       "source": "en/ts-webs.md",
       "sourceHash": "c690d964766d964c0b5e37e9c391999fc6cad4abd02ee0d5b559a5bea6e936d8",
       "translationHash": "f8c5b7945e580c5679a0435063efbdf0bfa3a3214396612317b43a2df57aaee9"
+    },
+    "zh-CN/upgrade-crate-limit.md": {
+      "source": "en/upgrade-crate-limit.md",
+      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "translationHash": "5c501f10de5fc8aa7b9b4a0774446ee050262f2a910b59870a671281635ecec3"
     },
     "zh-CN/vera-ai.md": {
       "source": "en/vera-ai.md",
@@ -1802,170 +1972,10 @@
       "sourceHash": "b9b830ffcc3e79e986f3d04fb8e03b69a98879edee8ac1498e92cd2d6847a785",
       "translationHash": "4fb59558861a4b8db85d5aca9f1d8791bb87a47da8c1237461be4e12751f738e"
     },
-    "zh-CN/extra-upgrade-crates.md": {
-      "source": "en/extra-upgrade-crates.md",
-      "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
-      "translationHash": "67b0b09f7f9c4a8aab04d70691a83fb175def2dc963e7fadcd442521cee43cf9"
-    },
-    "de/extra-upgrade-crates.md": {
-      "source": "en/extra-upgrade-crates.md",
-      "sourceHash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
-      "translationHash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370"
-    },
-    "zh-CN/upgrade-crate-limit.md": {
-      "source": "en/upgrade-crate-limit.md",
-      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
-      "translationHash": "5c501f10de5fc8aa7b9b4a0774446ee050262f2a910b59870a671281635ecec3"
-    },
-    "de/upgrade-crate-limit.md": {
-      "source": "en/upgrade-crate-limit.md",
-      "sourceHash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
-      "translationHash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75"
-    },
     "zh-CN/webm-movies.md": {
       "source": "en/webm-movies.md",
       "sourceHash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
       "translationHash": "766d4b3d7ae041fde2c5774a8cbaec925b9a463f5c3884c070d356c695398856"
-    },
-    "de/webm-movies.md": {
-      "source": "en/webm-movies.md",
-      "sourceHash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
-      "translationHash": "b38c3398fd41ee2c49a9e69e17f87ba3885e277ccd3cf54225cd3641b898846f"
-    },
-    "zh-CN/guard-zone.md": {
-      "source": "en/guard-zone.md",
-      "sourceHash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
-      "translationHash": "fbf3529ee2a3596b76f33944e89517a3e67a3d20689d1e4837141562db6e53fe"
-    },
-    "de/guard-zone.md": {
-      "source": "en/guard-zone.md",
-      "sourceHash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
-      "translationHash": "2ccd9ed100d20e409860749a1472c14d4563f0e53fc5a424012736fa85c193d8"
-    },
-    "zh-CN/no-harvester-auto-attack.md": {
-      "source": "en/no-harvester-auto-attack.md",
-      "sourceHash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
-      "translationHash": "c2f99d244621c582f9a33e490c5f530c16acfd3ac6a616989ca0876fb9683406"
-    },
-    "de/no-harvester-auto-attack.md": {
-      "source": "en/no-harvester-auto-attack.md",
-      "sourceHash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
-      "translationHash": "9f854201d806311035ad10a68ab32e785f428c32a4f850063a2ecb4ed7aed1f9"
-    },
-    "zh-CN/lightning-storm-concurrency.md": {
-      "source": "en/lightning-storm-concurrency.md",
-      "sourceHash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
-      "translationHash": "7cf5c70a56d16e114dde842fd6535073643fd517bc7ab5ea7cff51555aabc143"
-    },
-    "de/lightning-storm-concurrency.md": {
-      "source": "en/lightning-storm-concurrency.md",
-      "sourceHash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
-      "translationHash": "6dc6b855b9e68d4c51b16795d28be8c29a826e3f4b1a626e1d2ba937994b89b2"
-    },
-    "zh-CN/replay-video.md": {
-      "source": "en/replay-video.md",
-      "sourceHash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
-      "translationHash": "ed52055351fc42c3be003a6955183d1836314dd81f733511512b9c5ab5251db5"
-    },
-    "de/replay-video.md": {
-      "source": "en/replay-video.md",
-      "sourceHash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
-      "translationHash": "09054867030b44a4d15f54e8fa97aaa24e4980217feca99a111ee44f90d0d9d8"
-    },
-    "zh-CN/ai-mass-team-phase.md": {
-      "source": "en/ai-mass-team-phase.md",
-      "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
-      "translationHash": "143932ffce738da3fbd4aa4c6328079a06b2f7eda719a115a7d76f648b5e86df"
-    },
-    "de/ai-mass-team-phase.md": {
-      "source": "en/ai-mass-team-phase.md",
-      "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
-      "translationHash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4"
-    },
-    "zh-CN/telemetry-dashboard.md": {
-      "source": "en/telemetry-dashboard.md",
-      "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
-      "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
-    },
-    "de/phobos-pip-scale.md": {
-      "source": "en/phobos-pip-scale.md",
-      "sourceHash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
-      "translationHash": "50cbb4b8a247134634d122727c5c3e00be89e2457b99924578c51aeabb980708"
-    },
-    "zh-CN/phobos-pip-scale.md": {
-      "source": "en/phobos-pip-scale.md",
-      "sourceHash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
-      "translationHash": "d398e63307981897a244fc0832bbf0c1fd9722739975a76b656acdfd5b6d66a9"
-    },
-    "de/phobos-building-start-facing.md": {
-      "source": "en/phobos-building-start-facing.md",
-      "sourceHash": "977a828a935362b31afe2f930a246456002ff40497d9039fee7925f6eb868f7c",
-      "translationHash": "677b27e3b9c9efeab8f284bede8948803f30bc95038da821796730543d0c2c9f"
-    },
-    "zh-CN/phobos-building-start-facing.md": {
-      "source": "en/phobos-building-start-facing.md",
-      "sourceHash": "977a828a935362b31afe2f930a246456002ff40497d9039fee7925f6eb868f7c",
-      "translationHash": "073ff36235f05d7f1561b0bbb12b3979d8a403030b8489b8c1767cbe52c31d44"
-    },
-    "de/phobos-crate-improvements.md": {
-      "source": "en/phobos-crate-improvements.md",
-      "sourceHash": "038092eab8891a1d41e4c925085fa5bd045b5580273a9e44d543a60d7234b2b7",
-      "translationHash": "b961ba604bb83e4b2ee06e7cfe02deb394882e5bcfdc35a6f9bdb6471abd3313"
-    },
-    "zh-CN/phobos-crate-improvements.md": {
-      "source": "en/phobos-crate-improvements.md",
-      "sourceHash": "038092eab8891a1d41e4c925085fa5bd045b5580273a9e44d543a60d7234b2b7",
-      "translationHash": "47d33910e6ef5d3920c6d1d043c6c609971fbfd296e88051de4d7f5adab044ce"
-    },
-    "de/phobos-custom-wake.md": {
-      "source": "en/phobos-custom-wake.md",
-      "sourceHash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
-      "translationHash": "5ff528ca3b2b20578fad9a53e1998becef5b9b34ccd91cf119fd78acb2569a76"
-    },
-    "zh-CN/phobos-custom-wake.md": {
-      "source": "en/phobos-custom-wake.md",
-      "sourceHash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
-      "translationHash": "9fa1347ad3cdbb6a6e63c09d97f0b0d6c8348ca65dd11fb454397e2dc7d3498a"
-    },
-    "de/phobos-team-member-considered-as.md": {
-      "source": "en/phobos-team-member-considered-as.md",
-      "sourceHash": "0330509c9c5977afb81630c92a61a8df1c0f9a6a91105d3683ca7f089561692a",
-      "translationHash": "6cd0f110758c217041b4f5759654c02c010a73958b2c8cfc7ca46283f68023bd"
-    },
-    "zh-CN/phobos-team-member-considered-as.md": {
-      "source": "en/phobos-team-member-considered-as.md",
-      "sourceHash": "0330509c9c5977afb81630c92a61a8df1c0f9a6a91105d3683ca7f089561692a",
-      "translationHash": "0e505c8a3135f5d96f95078d94f165c9c6dfc6b70928d5c1d9798f46f50f206b"
-    },
-    "zh-CN/phobos-paradrop-missions.md": {
-      "source": "en/phobos-paradrop-missions.md",
-      "sourceHash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
-      "translationHash": "df4291d0bba04d438f7cff312ccca956d3ae8fee78f02267a91d1186baad8838"
-    },
-    "de/phobos-paradrop-missions.md": {
-      "source": "en/phobos-paradrop-missions.md",
-      "sourceHash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
-      "translationHash": "470c7fa948f01352bc3c1cedffb0116a45f464d7f2c77f0314945ceafada5359"
-    },
-    "de/phobos-ai-base-building.md": {
-      "source": "en/phobos-ai-base-building.md",
-      "sourceHash": "132b51560183fc58afe31758608d25061cfcb52673ce114491a75e94cf2f5b47",
-      "translationHash": "6d9f48fe9a6b60f377f66bdeefaf6a43a83537ad062d2f95f97952cda092eba0"
-    },
-    "zh-CN/phobos-ai-base-building.md": {
-      "source": "en/phobos-ai-base-building.md",
-      "sourceHash": "132b51560183fc58afe31758608d25061cfcb52673ce114491a75e94cf2f5b47",
-      "translationHash": "f924f58d5fda20db8c3e43642b19bc4d23a5d5c4ec96b8c61710a558fbc7355e"
-    },
-    "de/phobos-global-defaults.md": {
-      "source": "en/phobos-global-defaults.md",
-      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
-      "translationHash": "cfd30bf6d0199ef27b1dc03e53f862ac1978955c491c7f4bd404ae7a9ace0ad0"
-    },
-    "zh-CN/phobos-global-defaults.md": {
-      "source": "en/phobos-global-defaults.md",
-      "sourceHash": "e918bef381860a60d3be5b595f56c7ac8ac06532a673f07f77fcab3b1344b8c9",
-      "translationHash": "85638ee7a7cec1eca93f11659ae2a0a066bff5f1413ee8ad1497106106b28c69"
     }
   }
 }
