@@ -816,6 +816,18 @@ impl ObjectType {
                     section.read_phobos_nullable_bool("AttackMove.StopWhenTargetAcquired", None);
                 section.read_phobos_nullable_bool("ApproachTarget.StopWhenInRange", legacy)
             }),
+            // TechnoTypeExt::KeepTargetOnMove (Body.cpp:1167-1170), same
+            // section and read order: flag, weapon slot, pursuit, distance.
+            keep_target_on_move: phobos_read(|| section.read_bool("KeepTargetOnMove", false)),
+            keep_target_on_move_weapon: phobos_read(|| {
+                section.read_int("KeepTargetOnMove.Weapon", -1)
+            }),
+            keep_target_on_move_no_more_pursuit: phobos_read(|| {
+                section.read_bool("KeepTargetOnMove.NoMorePursuit", true)
+            }),
+            keep_target_on_move_extra_distance: phobos_read(|| {
+                section.read_phobos_leptons("KeepTargetOnMove.ExtraDistance", 0)
+            }),
             can_recalc_approach_target: section.read_bool("CanRecalcApproachTarget", true),
             // Default yes. The INI spelling really is "Aquire" — do not correct it.
             can_passive_acquire: section.read_bool("CanPassiveAquire", true),
@@ -965,6 +977,14 @@ impl ObjectType {
             // Constructor nulls; only the ordered Process owner reads them.
             unloading_class: None,
             deploying_anim: None,
+            deploying_anims: Vec::new(),
+            deploying_anim_keep_unit_visible: false,
+            deploying_anim_reverse_for_undeploy: true,
+            deploying_anim_use_unit_drawer: true,
+            deploying_anim_allow_any_direction: false,
+            deploy_dir: None,
+            is_simple_deployer_consider_pathfinding: false,
+            is_simple_deployer_disallowed_land_types: None,
             ammo: section.read_int("Ammo", -1),
             initial_ammo: section.read_int("InitialAmmo", -1),
             // Phobos UnitTypeExt only, so other categories neither read the
@@ -1162,9 +1182,14 @@ impl ObjectType {
                     .read_phobos_nullable_int("CrashROT", None)
                     .unwrap_or(-1)
             }),
-            no_turret_track_target: phobos_read(|| {
-                section.read_phobos_nullable_bool("NoTurret.TrackTarget", None)
-            }),
+            // Phobos stores this in `UnitTypeExt`, so only a Vehicle type
+            // reads it; the same key on an Infantry or Aircraft type is not a
+            // Phobos input and does not turn the switch on.
+            no_turret_track_target: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_nullable_bool("NoTurret.TrackTarget", None))
+            } else {
+                None
+            },
 
             // Crush properties. `Crushable=` is the one key whose default is
             // category-dependent: the ObjectTypeClass constructor clears the

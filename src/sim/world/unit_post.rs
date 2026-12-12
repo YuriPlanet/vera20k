@@ -63,14 +63,13 @@ pub(crate) fn apply_unit_facing(
         let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
             continue;
         };
-        let rot = interner
-            .object_type(entity.type_ref(), rules)
-            .map(|obj| obj.turret_rot)
-            .unwrap_or(5);
+        let object = interner.object_type(entity.type_ref(), rules);
+        let fixed_vehicle = object.is_some_and(|obj| rules.fixed_vehicle_for(obj));
+        let rot = object.map(|obj| obj.turret_rot).unwrap_or(5);
         let initial_latch = entities.turret_rotation_latch_at(slot);
         let before = UnitFacing::of(entity, initial_latch);
         let mut after = before;
-        after.apply(update, rot, binary_frame, rules.ra2());
+        after.apply(update, rot, binary_frame, rules.ra2(), fixed_vehicle);
         // Most units hold their aim, so their `Set`s repeat the destination
         // and write nothing: hand a unit out only when a field changes.
         if after != before {
@@ -87,6 +86,7 @@ pub(crate) fn apply_unit_facing(
                     rot,
                     binary_frame,
                     rules.ra2(),
+                    fixed_vehicle,
                 )
             } else {
                 after.latch
@@ -146,6 +146,7 @@ pub(crate) fn compute_pure_unit_facing(
     rot: i32,
     binary_frame: u32,
     ra2: bool,
+    fixed_vehicle: bool,
 ) -> Option<PureFacingWrite> {
     let before = UnitFacing::of(entity, initial_latch);
     let mut after = before;
@@ -154,7 +155,7 @@ pub(crate) fn compute_pure_unit_facing(
     {
         barrel.set(desired, binary_frame);
     }
-    after.apply(update, rot, binary_frame, ra2);
+    after.apply(update, rot, binary_frame, ra2, fixed_vehicle);
     if after == before {
         return None;
     }
@@ -200,11 +201,12 @@ pub(crate) fn facing_rests(
         },
         rot,
         binary_frame,
-        // This predicate only covers an already-aligned, non-spinning turret
-        // with no target, where Set and Snap are both no-ops. The mode is
-        // still threaded through so a future change to `apply_steps` cannot
-        // silently make RA2 and YR disagree here.
         ra2,
+        false,
+        // This predicate only covers an already-aligned, non-spinning turret
+        // with no target, where Set and Snap are both no-ops. `ra2` is still
+        // threaded through so a future change to `apply_steps` cannot silently
+        // make RA2 and YR disagree here.
     );
     after == before
 }
@@ -275,6 +277,7 @@ impl UnitFacing {
         rot: i32,
         binary_frame: u32,
         ra2: bool,
+        fixed_vehicle: bool,
     ) {
         self.latch = apply_steps(
             &mut self.hull,
@@ -284,6 +287,7 @@ impl UnitFacing {
             rot,
             binary_frame,
             ra2,
+            fixed_vehicle,
         );
     }
 }
@@ -299,10 +303,13 @@ fn apply_steps(
     rot: i32,
     binary_frame: u32,
     ra2: bool,
+    fixed_vehicle: bool,
 ) -> bool {
     // 1. `Fire_At_Target` case 2's hull turn, which native completes before
     //    `Facing_Update` is entered at all (`0x007365E1`/`0x007365E8`).
-    if let Some(desired) = update.hull_destination {
+    //    Phobos `UnitClass_RotationAI_DisallowMoving @ 0x00736B60`: a fixed
+    //    Vehicle answers no hull turn; its turret still aims in step 2.
+    if !fixed_vehicle && let Some(desired) = update.hull_destination {
         hull.set(desired, binary_frame);
         let raw_destination = hull.destination();
         if let Some(barrel) = barrel.as_deref_mut() {

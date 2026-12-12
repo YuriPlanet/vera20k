@@ -1036,7 +1036,13 @@ fn emp_shot_report(
     report: EmpShotReport<'_>,
 ) -> i32 {
     if let Some(entity) = entities.get_mut(id) {
-        entity.fire_voxel_recoil(report.has_turret);
+        // This direct arm (`0x0044D48C..0x0044D4BB`) is not the FireAt tail
+        // Phobos hooks, so Phobos itself leaves it alone; VERA still applies
+        // `TurretRecoil.Suppress` here so a suppressing EMP weapon stays at
+        // rest, matching the key's documented per-weapon meaning.
+        if !report.weapon.turret_recoil_suppressed(rules.phobos()) {
+            entity.fire_voxel_recoil(report.has_turret);
+        }
     }
     // Native divides by a zero Report count; Ares hook 44D4CA (10014130)
     // skips the sound then.
