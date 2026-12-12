@@ -294,6 +294,34 @@ fn enough_on_foot(
         || (!danger && count >= 5 + view.army().filter(|u| u.kind == Kind::Vehicle).count())
 }
 
+/// Close fighters compete for space around each target. Their paper
+/// damage is more useful with ranged infantry supporting them. Preserve
+/// the first choice, then reduce the value of more close fighters as
+/// the formation fills up.
+fn close_support(close: i64, ranged: i64) -> i128 {
+    let support = i128::from(ranged) + 2;
+    100 * support / (support + 4 * i128::from(close))
+}
+
+fn infantry_support(view: &View, profiles: &Profiles) -> i128 {
+    let mut close = 0;
+    let mut ranged = 0;
+    for unit in view.army().filter(|u| u.kind == Kind::Infantry) {
+        let Some(p) = profiles.get(unit.type_id) else {
+            continue;
+        };
+        if !p.hits_ground() || p.c4 || p.spy {
+            continue;
+        }
+        if p.ground_range <= 2 {
+            close += 1;
+        } else {
+            ranged += 1;
+        }
+    }
+    close_support(close, ranged)
+}
+
 /// The mobile core can both break a base and survive the approach. A
 /// specialist may rate highly against one target but cannot do that job.
 fn line_vehicle(p: &Profile) -> bool {
@@ -541,6 +569,11 @@ pub(crate) fn plan(
             .sum::<i64>()
             * 2
             < situation.enemy_air.value;
+    let support = if tuning.next_gen && situation.approach != Approach::LastStand {
+        infantry_support(view, profiles)
+    } else {
+        100
+    };
     let needs_armor = tuning.next_gen
         && situation.land_reach
         && !needs_cover
@@ -790,6 +823,16 @@ pub(crate) fn plan(
             let mut with = army.clone();
             with.add(type_id, profile, profile.hp);
             let mut score = worth(&with, situation, base, profile.speed, cost, profiles);
+            // Score a passenger separately below. Its carrier determines
+            // how far it can fire from an open seat.
+            if support < 100
+                && kind == UnitChoiceKind::Infantry
+                && profile.ground_range <= 2
+                && !profile.c4
+                && score > 0
+            {
+                score = score.saturating_mul(support) / 100;
+            }
             if situation.siege_pressure && situation.enemy_static.value >= 3000 {
                 if is_siege_breaker(profile) && siege_share < 35 {
                     let boost = if situation.enemy_static.value >= 5000 && siege_share < 30 {
@@ -1032,4 +1075,14 @@ pub(crate) fn plan(
         };
     }
     (plan, notes)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn next_gen_balances_short_range_fighters_with_support() {
+    assert_eq!(close_support(0, 0), 100);
+    assert_eq!(close_support(0, 5), 100);
+    assert!(close_support(2, 5) < close_support(1, 5));
+    assert!(close_support(2, 8) > close_support(2, 5));
+    assert!(close_support(2, 5) < 50);
 }

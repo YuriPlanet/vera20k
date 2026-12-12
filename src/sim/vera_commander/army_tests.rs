@@ -5415,6 +5415,53 @@ fn next_gen_keeps_its_rally_near_home_after_capturing_a_remote_site() {
 }
 
 #[test]
+fn next_gen_only_uses_direct_regrouping_on_a_quiet_route_home() {
+    let post = (15, 20);
+    let mut view = huts_view(3000, Vec::new(), Vec::new());
+    let near = engineer_at(1, (28, 20));
+    let far = engineer_at(2, (70, 20));
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 3000, 3000);
+    collect_reserve(&view, &mut state, &mut orders, &[&near, &far], post, true);
+    assert_eq!(state.orders[&1].kind, MOVE);
+    assert_eq!(state.orders[&2].kind, ATTACK_MOVE);
+    view.frame = 3030;
+    let mut orders = Orders::new(view.owner, 3030, 3030);
+    collect_reserve(&view, &mut state, &mut orders, &[&near], post, true);
+    assert!(orders.groups.is_empty());
+    // An alarm overrides the brief hold on repeat movements.
+    collect_reserve(&view, &mut state, &mut orders, &[&near], post, false);
+    assert_eq!(state.orders[&1].kind, ATTACK_MOVE);
+    view.seen.push(Seen {
+        id: 33,
+        owner: InternedId::default(),
+        type_id: InternedId::default(),
+        kind: Kind::Vehicle,
+        cell: (34, 20),
+        hp: 300,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    let mut state = ArmyState::default();
+    collect_reserve(&view, &mut state, &mut orders, &[&near], post, true);
+    assert_eq!(state.orders[&1].kind, ATTACK_MOVE);
+}
+
+#[test]
+fn next_gen_reserves_more_strength_for_a_recent_or_larger_raid() {
+    let mut state = ArmyState::default();
+    assert_eq!(sweep_reserve(&state, 5000), 0);
+    state.raid_frame = 5000;
+    state.raid = 1000;
+    assert!(sweep_reserve(&state, 5030) > sweep_reserve(&state, 5900));
+    assert_eq!(sweep_reserve(&state, 6800), 0);
+    let minor = sweep_reserve(&state, 5030);
+    state.raid = 4000;
+    assert!(sweep_reserve(&state, 5030) > minor);
+}
+
+#[test]
 fn routine_rally_does_not_reverse_a_recent_interception() {
     let mut unit = engineer_at(7, (35, 20));
     unit.mission = Some(MissionType::Move);

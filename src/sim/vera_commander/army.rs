@@ -2906,6 +2906,58 @@ fn hold_elsewhere(
     orders.attack_move(state, &away, landing);
 }
 
+/// A sweep into unknown territory is optional. Give recent enemy
+/// activity at home time to subside and leave the guard in place even
+/// when only one possible enemy start remains.
+fn sweep_reserve(state: &ArmyState, frame: u32) -> i64 {
+    if state.raid_frame == 0 {
+        return 0;
+    }
+    let remaining = 1800u32.saturating_sub(frame.saturating_sub(state.raid_frame));
+    let raid = state.raid.clamp(0, 6000);
+    3000 * raid * i64::from(remaining) / ((raid + 1000) * 1800)
+}
+
+/// In a quiet base a direct movement order brings the reserve to its
+/// post without an attack-move patrol chasing passing scouts. Keep the
+/// fighting order for a real alarm, an exposed route or a distant group.
+fn collect_reserve(
+    view: &View,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    units: &[&Own],
+    post: (u16, u16),
+    quiet: bool,
+) {
+    if units.is_empty() {
+        return;
+    }
+    if !quiet
+        || view.seen.iter().any(|e| {
+            (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
+                && (distance_sq(e.cell, post) <= 24 * 24
+                    || (distance_sq(e.cell, post) <= 36 * 36
+                        && units.iter().any(|u| distance_sq(e.cell, u.cell) <= 12 * 12)))
+        })
+    {
+        orders.attack_move(state, units, post);
+        return;
+    }
+    let (local, far): (Vec<_>, Vec<_>) = units
+        .iter()
+        .copied()
+        .filter(|u| {
+            !state.orders.get(&u.id).is_some_and(|last| {
+                last.kind == MOVE
+                    && last.target == cell_key(post)
+                    && view.frame.saturating_sub(last.frame) < 150
+            })
+        })
+        .partition(|u| distance_sq(u.cell, post) <= 24 * 24);
+    orders.move_to(state, &local, post);
+    orders.attack_move(state, &far, post);
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -3002,10 +3054,18 @@ fn gather(
         cooperation::rendezvous(view.base_center, cell, unexplored).map(|site| (ally, site))
     });
     let lead = if tuning.next_gen && searching {
-        meeting.map(|(_, site)| site).or_else(|| {
-            (unexplored.len() > 1)
-                .then(|| scouting::likely_start(view.base_center, frame, &state.groups, unexplored))
-                .flatten()
+        meeting.map(|(_, site)| site).or_else(|| match unexplored {
+            [site]
+                if state.land_reach != Some(false)
+                    && state.raid_frame != 0
+                    && frame.saturating_sub(state.raid_frame) < GUARD_FRAMES =>
+            {
+                Some(*site)
+            }
+            [_, _, ..] => {
+                scouting::likely_start(view.base_center, frame, &state.groups, unexplored)
+            }
+            _ => None,
         })
     } else {
         None
@@ -3343,7 +3403,7 @@ fn gather(
         };
         let search = if let Some(site) = lead {
             (state.strategy.approach != Approach::Defend
-                && ready.value >= i64::from(tuning.min_attack_value)
+                && ready.value >= i64::from(tuning.min_attack_value) + sweep_reserve(state, frame)
                 && ready.value >= enemy_units.value
                 && searchers
                     .iter()
@@ -3376,7 +3436,7 @@ fn gather(
                     cell,
                     if meeting.is_some() {
                         " in support of an ally"
-                    } else if lead.is_some() {
+                    } else if lead.is_some() && unexplored.len() > 1 {
                         " after nearby sightings"
                     } else {
                         ""
@@ -3413,12 +3473,12 @@ fn gather(
         let marching: Vec<_> = main.iter().copied().filter(launched).collect();
         let reserve: Vec<_> = away.into_iter().filter(|u| !launched(u)).collect();
         let cut_off: Vec<_> = elsewhere.into_iter().filter(|u| !launched(u)).collect();
-        orders.attack_move(state, &reserve, post);
+        collect_reserve(view, state, orders, &reserve, post, !raided);
         hold_elsewhere(sim, profiles, state, orders, &cut_off, tuning);
         let step = state.step;
         orders.attack_move(state, &marching, step);
     } else {
-        orders.attack_move(state, &away, post);
+        collect_reserve(view, state, orders, &away, post, tuning.next_gen && !raided);
         hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     }
 }
@@ -4006,7 +4066,8 @@ fn advance(
         })
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, state.rally, frame))
         .collect();
-    orders.attack_move(state, &away, state.rally);
+    let rally = state.rally;
+    collect_reserve(view, state, orders, &away, rally, tuning.next_gen);
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     let center = column_center(&group, state.step, target_cell, on_route).unwrap_or(wave_center);
     if new_way
