@@ -1657,11 +1657,10 @@ pub(crate) fn think(
         .army()
         .filter(|unit| matches!(unit.kind, Kind::Infantry | Kind::Vehicle))
         .collect();
-    let fliers: Vec<&Own> = view
+    let mut fliers: Vec<&Own> = view
         .army()
         .filter(|unit| unit.kind == Kind::Air && !airport_bound(profiles, unit))
         .collect();
-    let land: Vec<&Own> = walkers.iter().chain(fliers.iter()).copied().collect();
     let naval: Vec<&Own> = view
         .army()
         .filter(|unit| unit.kind == Kind::Naval)
@@ -1718,6 +1717,21 @@ pub(crate) fn think(
                 .min_by_key(|&cell| distance_sq(cell, view.base_center))
         })
         .or_else(|| view.starts.get(1).copied());
+    if tuning.next_gen && tuning.search_map && !tuning.turtle {
+        scouting::check_perimeter(
+            sim,
+            view,
+            profiles,
+            state,
+            orders,
+            &fliers,
+            !enemy_buildings.is_empty(),
+        );
+    }
+    if tuning.next_gen {
+        fliers.retain(|unit| !orders.held(unit.id));
+    }
+    let land: Vec<&Own> = walkers.iter().chain(fliers.iter()).copied().collect();
     // No enemy building known and every start place seen: the enemy is
     // where its units have not looked. Its fliers search the map for it,
     // where the land army may not get, and leave the army meanwhile.
@@ -3876,7 +3890,15 @@ fn advance(
             .skip(1)
             .any(|&cell| cell == state.target_cell)
         && !memory.start_seen(state.target_cell);
-    if state.target.is_none() && !checking_start {
+    // Keep searching the chosen sector until it has actually been
+    // covered. Re-selecting from the moving centroid every think can
+    // oscillate between two distant unexplored areas.
+    let checking_area = tuning.next_gen
+        && buildings.is_empty()
+        && !memory.is_explored(state.target_cell)
+        && !view.sight.sees(state.target_cell)
+        && frame.saturating_sub(state.progress_frame) <= STALL_FRAMES;
+    if state.target.is_none() && !checking_start && !checking_area {
         // Nothing known: look for the enemy.
         match search_cell(
             sim,
@@ -3891,6 +3913,7 @@ fn advance(
                     log.push(format!("army searches towards {:?}", cell));
                     // Progress counts towards the new place, from here.
                     state.progress_distance = i32::MAX;
+                    new_way = tuning.next_gen;
                 }
                 state.target_cell = cell;
             }

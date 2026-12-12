@@ -247,6 +247,15 @@ pub struct ScoutProgress {
     pub stalled: Option<(u64, (u16, u16), u32)>,
 }
 
+/// A short search around a scouted production site. The bit mask
+/// records which of the 7 by 7 sample points have come into sight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PerimeterSearch {
+    pub center: (u16, u16),
+    pub checked: u64,
+    pub since: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Strategy {
     pub approach: Approach,
@@ -267,6 +276,8 @@ pub struct Strategy {
     pub last_alarm: u32,
     #[serde(default)]
     pub scouting: ScoutProgress,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perimeter: Option<PerimeterSearch>,
     /// A temporarily blocked factory deserves a chance to finish.
     pub idle_since: Option<u32>,
     pub output: u32,
@@ -287,6 +298,9 @@ impl std::hash::Hash for Strategy {
             self.loss_pressure.hash(state);
             self.last_alarm.hash(state);
             self.scouting.hash(state);
+            if let Some(search) = self.perimeter {
+                search.hash(state);
+            }
             self.idle_since.hash(state);
             self.output.hash(state);
         }

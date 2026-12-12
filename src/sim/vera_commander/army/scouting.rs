@@ -14,6 +14,126 @@ use crate::sim::vera_commander::route::{self, Dangers, Way};
 use crate::sim::vera_commander::view::{Memory, Own, View};
 use crate::sim::world::Simulation;
 
+/// After contact is lost, check the surroundings of the last known
+/// base, including its shore. Touching a corner of an exploration block
+/// does not mean every building in the block has actually been seen.
+pub(super) fn check_perimeter(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    fliers: &[&Own],
+    known_buildings: bool,
+) {
+    use crate::rules::object_type::FactoryType;
+    use crate::sim::commander_state::PerimeterSearch;
+
+    if known_buildings {
+        let site = view
+            .seen
+            .iter()
+            .filter_map(|s| {
+                let p = profiles.get(s.type_id)?;
+                let factory = p.factory?;
+                (s.kind.building() && !p.naval_factory).then_some((
+                    factory == FactoryType::BuildingType,
+                    std::cmp::Reverse(s.id),
+                    s.cell,
+                ))
+            })
+            .max();
+        if let Some((yard, _, center)) = site
+            && (yard || state.strategy.perimeter.is_none_or(|s| s.since.is_some()))
+        {
+            state.strategy.perimeter = Some(PerimeterSearch {
+                center,
+                ..Default::default()
+            });
+        }
+        return;
+    }
+    let Some(mut sweep) = state.strategy.perimeter else {
+        return;
+    };
+    if fliers.is_empty()
+        || state.mode == super::Mode::Retreat
+        || state.strategy.approach == super::Approach::Defend
+    {
+        return;
+    }
+    let start = *sweep.since.get_or_insert(view.frame);
+    if view.frame.saturating_sub(start) >= 4500 {
+        state.strategy.perimeter = None;
+        return;
+    }
+    let bounds = sim.playfield_bounds();
+    let mut pending = Vec::new();
+    for index in 0..49_i32 {
+        let mask = 1u64 << index;
+        if sweep.checked & mask != 0 {
+            continue;
+        }
+        let x = i32::from(sweep.center.0) + (index % 7 - 3) * 7;
+        let y = i32::from(sweep.center.1) + (index / 7 - 3) * 7;
+        if x < 0
+            || y < 0
+            || x > i32::from(u16::MAX)
+            || y > i32::from(u16::MAX)
+            || bounds.is_some_and(|b| !b.contains_geometry_packed(x, y))
+        {
+            continue;
+        }
+        let cell = (x as u16, y as u16);
+        if view.sight.sees(cell) {
+            sweep.checked |= mask;
+        } else {
+            pending.push(cell);
+        }
+    }
+    if pending.is_empty() {
+        state.strategy.perimeter = None;
+        return;
+    }
+    state.strategy.perimeter = Some(sweep);
+
+    // Keep existing assignments before selecting the nearest free points.
+    // Other fliers continue the wider search. These are movement orders
+    // only, and move through the normal visibility and engagement rules.
+    let mut free = Vec::new();
+    for &unit in fliers
+        .iter()
+        .filter(|u| !orders.held(u.id) && !u.deployed && !u.deploy_transitioning)
+        .take(4)
+    {
+        let prior = state
+            .orders
+            .get(&unit.id)
+            .filter(|last| last.kind == super::ATTACK_MOVE && last.frame >= start);
+        if let Some(slot) = pending
+            .iter()
+            .position(|&cell| prior.is_some_and(|last| last.target == super::cell_key(cell)))
+        {
+            free.push((unit, Some(pending.swap_remove(slot))));
+        } else {
+            free.push((unit, None));
+        }
+    }
+    for (unit, prior) in free {
+        let destination = prior.or_else(|| {
+            let (slot, _) = pending
+                .iter()
+                .enumerate()
+                .min_by_key(|&(_, &cell)| (distance_sq(unit.cell, cell), cell))?;
+            Some(pending.swap_remove(slot))
+        });
+        if let Some(cell) = destination {
+            orders.attack_move(state, &[unit], cell);
+            orders.hold(unit.id);
+        }
+    }
+}
+
 /// A recent interception near a public start can justify checking it
 /// before searching every other corner. This is a movement destination,
 /// never a sighting. Ignore isolated scouts, raids near our own base and
@@ -327,6 +447,14 @@ pub(super) fn scout(
     if !alive {
         if tuning.cheap_scout {
             state.scout = None;
+            // A replacement search should never take another defender
+            // away in the middle of a raid. Resume when the alarm clears.
+            if tuning.next_gen
+                && (state.strategy.approach == super::Approach::Defend
+                    || (state.raid >= 1000 && frame.saturating_sub(state.raid_frame) < 450))
+            {
+                return;
+            }
             let cooldown = if finding {
                 tuning.scout_frames as u32
             } else {
@@ -360,9 +488,8 @@ pub(super) fn scout(
                         .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
                 };
                 // Prefer a cheap fast scout (e.g. attack dog) first; during
-                // early opening search (< 4500 frames) before the enemy base is
-                // found, fall back to a fast reachable unit so large 6-player
-                // maps aren't searched at infantry walking speed.
+                // the opening search a fast vehicle can cover a large map
+                // when no inexpensive alternative is available.
                 let cheap_fast = land
                     .iter()
                     .filter(|unit| eligible(unit) && reaches_unexplored(unit))
@@ -394,7 +521,10 @@ pub(super) fn scout(
                     cheap_fast.or_else(aerial)
                 };
                 first.or_else(|| {
-                    if state.scout_frame == 0 || frame < 4500 {
+                    // An opening vehicle can establish contact quickly.
+                    // Losing it is a reason to try a cheap scout instead
+                    // of sending the rest of the starting tanks in turn.
+                    if state.scout_frame == 0 || (!tuning.next_gen && frame < 4500) {
                         land.iter()
                             .filter(|unit| eligible(unit) && reaches_unexplored(unit))
                             .filter(|unit| {

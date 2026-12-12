@@ -560,6 +560,149 @@ fn cheap_scout_refuses_tanks_for_watching_and_keeps_post_death_cooldown() {
 }
 
 #[test]
+fn next_gen_losing_a_scout_does_not_consume_the_starting_tanks() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TEST\n[InfantryTypes]\n0=FOOT\n\
+         [TEST]\nCost=700\nStrength=300\nSpeed=8\nPrimary=Gun\n\
+         [FOOT]\nCost=200\nStrength=100\nSpeed=4\nPrimary=Gun\n\
+         [Gun]\nDamage=40\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 37, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let tank = Own {
+        type_id: sim.interner().get("TEST").unwrap(),
+        kind: Kind::Vehicle,
+        hp: 300,
+        category: EntityCategory::Unit,
+        ..engineer_at(3, (20, 20))
+    };
+    let foot = Own {
+        type_id: sim.interner().get("FOOT").unwrap(),
+        kind: Kind::Infantry,
+        ..engineer_at(4, (20, 21))
+    };
+    let view = huts_view(2000, vec![tank.clone(), foot.clone()], vec![]);
+    let pick = |prior, raid, land: &[&Own]| {
+        let tuning = BrainTuning {
+            next_gen: true,
+            cheap_scout: true,
+            scout_frames: 540,
+            ..Default::default()
+        };
+        let mut state = ArmyState {
+            scout_frame: prior,
+            raid_frame: 1900,
+            raid,
+            ..Default::default()
+        };
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scout(
+            &sim,
+            &view,
+            &Memory::default(),
+            &profiles,
+            &tuning,
+            &mut state,
+            &mut orders,
+            land,
+            &[],
+            &[(40, 35)],
+            Some((40, 35)),
+            None,
+            &mut Vec::new(),
+        );
+        state.scout
+    };
+    assert_eq!(pick(0, 0, &[&tank, &foot]), Some(tank.id));
+    assert_eq!(pick(1000, 0, &[&tank, &foot]), Some(foot.id));
+    assert_eq!(pick(1000, 0, &[&tank]), None);
+    assert_eq!(pick(1000, 1500, &[&tank, &foot]), None);
+}
+
+#[test]
+fn next_gen_fliers_check_distinct_points_around_a_confirmed_base() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[BuildingTypes]\n0=YARD\n[YARD]\nStrength=1000\nCost=3000\nFactory=BuildingType\nConstructionYard=yes\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 37, 64);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut state = ArmyState::default();
+    let mut view = huts_view(9001, vec![], vec![]);
+    let a = Own {
+        kind: Kind::Air,
+        ..engineer_at(1, (10, 10))
+    };
+    let b = Own {
+        kind: Kind::Air,
+        ..engineer_at(2, (10, 10))
+    };
+    let inspect = |state: &mut ArmyState, view: &View| {
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scouting::check_perimeter(
+            &sim,
+            view,
+            &profiles,
+            state,
+            &mut orders,
+            &[&a, &b],
+            !view.seen.is_empty(),
+        );
+        orders
+    };
+    assert!(inspect(&mut state, &view).groups.is_empty());
+    view.seen.push(Seen {
+        id: 33,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: sim.interner().get("YARD").unwrap(),
+        kind: Kind::Building,
+        cell: (32, 32),
+        hp: 500,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    assert!(inspect(&mut state, &view).groups.is_empty());
+    assert_eq!(state.strategy.perimeter.unwrap().center, (32, 32));
+    view.seen.clear();
+    view.frame += 30;
+    let orders = inspect(&mut state, &view);
+    assert!(orders.held(1) && orders.held(2));
+    let first = state.orders[&1].target;
+    let second = state.orders[&2].target;
+    assert_ne!(first, second);
+    assert!(orders.groups.iter().flatten().all(|order| matches!(
+        order.payload,
+        Command::AttackMove {
+            target: None,
+            destination: Some(TargetKind::Cell(_, _)),
+            ..
+        }
+    )));
+    // Keep an assignment until it is in sight, then let that scout move on.
+    view.frame += 30;
+    inspect(&mut state, &view);
+    assert_eq!(state.orders[&1].target, first);
+    view.sight
+        .add_source(((first >> 16) as u16, first as u16), 2);
+    view.frame += 30;
+    inspect(&mut state, &view);
+    assert_ne!(state.orders[&1].target, first);
+    assert_eq!(state.orders[&2].target, second);
+    let saved = serde_json::to_string(&state).unwrap();
+    assert_eq!(serde_json::from_str::<ArmyState>(&saved).unwrap(), state);
+    view.frame += 4500;
+    assert!(inspect(&mut state, &view).groups.is_empty());
+    assert!(state.strategy.perimeter.is_none());
+}
+
+#[test]
 fn cheap_scout_holds_at_rally_when_finding_route_is_lethal() {
     use crate::map::entities::EntityCategory;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
