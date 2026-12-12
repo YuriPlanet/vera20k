@@ -24,6 +24,10 @@ sim-combat-d-z = ["sim::combat"]
 sim-h-o = [
     "sim::h", "sim::i", "sim::j", "sim::k", "sim::l", "sim::m", "sim::n", "sim::o",
 ]
+sim-motion = [
+    "sim::movement::motion_query", "sim::movement::drive_locomotion",
+    "sim::movement::jumpjet_movement", "sim::movement::locomotor_tests",
+]
 sim-movement = ["sim::movement"]
 sim-p-s = ["sim::p", "sim::q", "sim::r", "sim::s"]
 sim-production = ["sim::production"]
@@ -42,6 +46,7 @@ sim-world-techno = ["sim::world::techno"]
 
 [package.metadata.test-groups-follow]
 sim-combat-a-c = ["vera20k-sim-radiation"]
+sim-movement = ["vera20k-sim-runtime:sim-motion"]
 sim-production = ["vera20k-sim-production"]
 
 [features]
@@ -106,7 +111,8 @@ tests-sim-c-g = []
 tests-sim-combat-a-c = []
 tests-sim-combat-d-z = []
 tests-sim-h-o = []
-tests-sim-movement = []
+tests-sim-motion = []
+tests-sim-movement = ["tests-sim-motion"]
 tests-sim-p-s = []
 tests-sim-production = []
 tests-sim-superweapon = []

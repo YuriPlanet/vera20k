@@ -160,7 +160,7 @@ pub mod hover;
 pub mod jumpjet_movement;
 pub mod locomotion;
 pub use vera20k_sim_world::sim::movement::locomotor;
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_motion))]
 #[path = "locomotor_tests.rs"]
 mod locomotor_tests;
 pub mod parachute_descent;
