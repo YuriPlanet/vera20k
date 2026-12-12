@@ -162,36 +162,39 @@ impl Simulation {
                         taken(u, v)
                     })
             };
-            let destination = if distance <= RADIUS && (taken(x, y) || blocked()) {
-                // An isolated vehicle can close up behind a parked row.
-                // Keep one free cell in front and preserve the original
-                // assignment for when it opens. Never push through a peer.
-                if distance <= 2 || touching() {
+            let occupied = distance <= 2 * RADIUS && taken(x, y);
+            let destination = if distance <= RADIUS && (occupied || blocked()) {
+                // Keep one free cell in front while waiting behind a
+                // parked row. If the slot itself is free but a diagonal
+                // is blocked, either component step can open a way around.
+                if distance <= 2 || (occupied && touching()) {
                     return true;
                 }
                 let step = |from: u16, to: u16| {
                     from.wrapping_add_signed((i32::from(to) - i32::from(from)).signum() as i16)
                 };
                 let (u, v) = (step(a, x), step(b, y));
-                let same_ground = grid
-                    .cell(u, v)
-                    .zip(grid.cell(a, b))
-                    .is_some_and(|(to, from)| {
-                        to.ground_walkable
-                            && !to.has_structural_bridge()
-                            && from.ground_level == to.ground_level
-                    });
-                if !same_ground {
+                let candidates = [(u, v), (u, b), (a, v)];
+                let count = if !occupied && u != a && v != b { 3 } else { 1 };
+                let Some(&next) = candidates[..count].iter().find(|&&(i, j)| {
+                    !claimed.contains(&(i, j))
+                        && !taken(i, j)
+                        && grid
+                            .cell(i, j)
+                            .zip(grid.cell(a, b))
+                            .is_some_and(|(to, from)| {
+                                to.ground_walkable
+                                    && !to.has_structural_bridge()
+                                    && from.ground_level == to.ground_level
+                            })
+                }) else {
                     return true;
-                }
-                (u, v)
+                };
+                next
             } else {
                 // A distant order survives temporary congestion. Already
                 // in the group, let the vehicle in our slot move first.
-                if distance <= 2 * RADIUS && taken(x, y) && touching() {
-                    return true;
-                }
-                if !grid.is_walkable(x, y) {
+                if (occupied && touching()) || !grid.is_walkable(x, y) {
                     return true;
                 }
                 slot.goal

@@ -1636,16 +1636,19 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                         && !neighbor_use_bridge
                         && corridor::distance((nx, ny), goal) < corridor::distance((cx, cy), goal);
                     let in_step = advancing && local_traffic() == corridor::Traffic::Formation;
-                    // During an urgent retry, a driver still moving toward
-                    // a nearby slot warrants a delay, not a detour around
-                    // the entire queue.
+                    // On an urgent retry the next track can consume two
+                    // steps before another route choice. Only discount
+                    // traffic beyond it, and only for distinct slots. A
+                    // driver heading for our own cell may stop there.
                     let converging = advancing
                         && !in_step
                         && urgency == 2
+                        && corridor::distance(start, (nx, ny)) > 2
                         && foot_entry
                             .corridor_peer((nx, ny), MovementLayer::Ground)
                             .is_some_and(|p| {
                                 p != (nx, ny)
+                                    && p != goal
                                     && corridor::distance(p, goal) <= corridor::POSITIONING_RADIUS
                             });
                     let deck = (on_bridge || neighbor_use_bridge) && bridge_guide.is_some();

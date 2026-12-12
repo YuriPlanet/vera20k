@@ -176,8 +176,10 @@ neighbour cancels that signal. A [clearance check](corridor.rs) looks
 one queue ahead for level ground with room on both sides. Only then
 can a driver plan on moving traffic ahead clearing its path. This
 changes the predicted wait. Actual entry still requires the cell to
-be clear. During an urgent retry a moving neighbour heading for the
-same destination area can instead cost one additional step.
+be clear. On an urgent retry, the next track can take up to two
+steps. A moving neighbour beyond those steps can cost just one extra
+step if it has a nearby, distinct destination. Two drivers sharing the
+same destination both need that space and cannot assume it will clear.
 
 Tracked and wheeled vehicles look for [passages](passage.rs) up to one
 movement queue ahead. When nearby vehicles of the same player have nearby
@@ -237,10 +239,11 @@ survive the delay and use the normal path search again. A driver that
 went idle can resume that move while the assignment is still live.
 An active crossing retains the assignment. Corrections can only start
 back on the ground. When the slot opens, the idle driver can make a short
-ordinary move back. If the direct row, column or diagonal is occupied,
-a driver already in the group waits to avoid displacing the same
-neighbour repeatedly. An isolated driver can move a cell closer on
-clear ground while keeping the original assignment.
+ordinary move back. If a parked row blocks a diagonal
+approach to an open slot, the driver can take a clear step along either
+axis. When the slot itself is occupied, a driver already in the group
+waits. An isolated driver can move a cell closer on clear ground while
+keeping the original assignment.
 A new order cancels that return. The slot carries no exclusive cell claim.
 
 Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).

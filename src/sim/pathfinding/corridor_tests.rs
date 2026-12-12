@@ -438,6 +438,37 @@ fn a_costly_but_passable_barrier_also_releases_the_boundary() {
 }
 
 #[test]
+fn an_urgent_retry_only_counts_on_a_distant_driver_clearing_a_different_slot() {
+    struct Column {
+        at: u16,
+        slot: (u16, u16),
+    }
+    impl SearchFootEntry for Column {
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((x, 3)) if x == self.at => 2,
+                _ => 0,
+            })
+        }
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            (pos == (self.at, 3) && layer == MovementLayer::Ground).then_some(self.slot)
+        }
+    }
+
+    let grid = PathGrid::new(18, 7);
+    let goal = (16, 3);
+    let waits = |at, slot| {
+        let path = search(&grid, (1, 3), goal, &Column { at, slot }).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == (at, 3))
+    };
+    assert!(waits(7, (16, 4)));
+    assert!(!waits(7, goal));
+    assert!(!waits(7, (7, 3)));
+    assert!(!waits(3, (16, 4)));
+}
+
+#[test]
 fn widening_keeps_the_budget_and_does_not_restart_a_cancelled_search() {
     struct Cancellable;
     impl SearchFootEntry for Cancellable {

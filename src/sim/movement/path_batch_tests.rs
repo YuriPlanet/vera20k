@@ -871,6 +871,44 @@ fn an_isolated_driver_can_close_up_without_displacing_a_parked_row() {
 }
 
 #[test]
+fn an_open_slot_behind_a_parked_diagonal_can_be_approached_from_the_side() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let frame = sim.session.binary_frame();
+    let mut ids = Vec::new();
+    for x in [5, 14, 23] {
+        let id = spawn(&mut sim, &rules, "TANK", (x, 5));
+        spawn(&mut sim, &rules, "TANK", (x + 1, 6));
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        actor
+            .mission
+            .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let slot = formation_arrival::Arrival::new(actor.owner(), (x + 4, 9), frame, 100);
+        sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
+        ids.push(id);
+    }
+    spawn(&mut sim, &rules, "TANK", (15, 5));
+    spawn(&mut sim, &rules, "TANK", (27, 9));
+    sim.settle_formations(&rules, &mut FrameEffects::default());
+    let nav = |i: usize| {
+        sim.substrate
+            .entities
+            .get(ids[i])
+            .unwrap()
+            .navigation
+            .nav_com()
+    };
+    assert_eq!(nav(0), Some(NavTargetRef::cell(6, 5)));
+    assert_eq!(nav(1), Some(NavTargetRef::cell(14, 6)));
+    assert_eq!(nav(2), None);
+    assert!(
+        ids.iter()
+            .all(|id| sim.path_batch.as_ref().unwrap().arrivals.contains_key(id))
+    );
+}
+
+#[test]
 fn the_first_unpaid_direction_stops_at_the_live_terminator() {
     let mut queue = crate::sim::components::FootPathQueue::default();
     assert_eq!(queue.first_direction(), None);
