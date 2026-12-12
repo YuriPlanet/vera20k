@@ -2945,9 +2945,43 @@ pub fn foot_path_zone_precheck(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let (actor, hot) = entities
-        .get_with_hot(id)
+    let (actor, core, mission) = entities
+        .get_with_core_and_mission(id)
         .ok_or("missing Foot precheck actor")?;
+    precheck_for_actor(
+        playfield_bounds,
+        playfield_size_height,
+        interner,
+        session,
+        teams,
+        zone_grid,
+        terrain,
+        id,
+        actor,
+        core.status(),
+        *mission,
+        destination,
+        rules,
+    )
+}
+
+/// Track planning already has a resolved actor and its current status and
+/// mission. It needs no store access or copy of the other hot columns.
+pub(super) fn precheck_for_actor(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &dyn TeamRoster,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    actor: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
+    destination: DriveCoord,
+    rules: &RuleSet,
+) -> Result<bool, String> {
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("missing Foot precheck type")?;
@@ -2966,8 +3000,8 @@ pub fn foot_path_zone_precheck(
         terrain,
         id,
         actor,
-        hot.status(),
-        hot.mission(),
+        status,
+        mission,
         object,
         destination,
     )
@@ -2989,8 +3023,8 @@ pub(crate) fn foot_can_reach_navigation_cell(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let (actor, hot) = entities
-        .get_with_hot(id)
+    let (actor, core, mission) = entities
+        .get_with_core_and_mission(id)
         .ok_or("missing Foot navigation reachability actor")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
@@ -3004,8 +3038,8 @@ pub(crate) fn foot_can_reach_navigation_cell(
         resolved_terrain,
         id,
         actor,
-        hot.status(),
-        hot.mission(),
+        core.status(),
+        *mission,
         object,
         destination,
     )

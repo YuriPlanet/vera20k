@@ -44,7 +44,7 @@ use crate::sim::houses::Houses;
 use crate::sim::infantry;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::movement::facing_class::FacingClass;
-use crate::sim::movement::foot_path::{coord_cell, foot_path_zone_precheck};
+use crate::sim::movement::foot_path::{coord_cell, precheck_for_actor};
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::movement_bridge::BridgeStateUpdate;
@@ -1511,16 +1511,18 @@ fn compute_track(
     }
     if status.in_playfield() && mission != Some(MissionType::Enter) && moving {
         let dest = super::track_path::track_destination_or_null(entity);
-        if let Ok(false) = foot_path_zone_precheck(
+        if let Ok(false) = precheck_for_actor(
             view.playfield_bounds,
             view.playfield_size_height,
-            view.entities,
             view.interner,
             view.session,
             view.teams,
             view.zone_grid,
             view.resolved_terrain,
             id,
+            entity,
+            status,
+            entity_mission,
             dest,
             view.rules,
         ) {
