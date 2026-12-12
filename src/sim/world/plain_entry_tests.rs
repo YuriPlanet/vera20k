@@ -187,6 +187,54 @@ fn east(sim: &Simulation, height: i32) -> InfantryEntryArgs {
 }
 
 #[test]
+fn shared_traffic_matches_raw_claims_and_friendly_groups() {
+    let (mut sim, rules) = fixture();
+    let fresh = InfantryEntryArgs {
+        previous_cell: None,
+        ..east(&sim, 0)
+    };
+    let check = |sim: &Simulation| {
+        for id in [ENGINEER, TRUCK] {
+            let (fast, full) = step(sim, &rules, id, fresh);
+            assert_eq!(fast.map(Ok), Some(full), "mover {id}");
+        }
+    };
+    sim.substrate.raw_cell_occupation.mark_ground(16, 15, 0x20);
+    check(&sim);
+    for id in 100..=102 {
+        let mut unit = GameEntity::test_default(id, "ENGINEER", "Americans", 16, 15);
+        unit.set_owner_for_test(sim.intern("Americans"));
+        unit.set_type_ref_for_test(sim.intern("ENGINEER"));
+        unit.set_category_for_test(EntityCategory::Infantry);
+        sim.substrate.entities.insert(unit);
+        sim.substrate.occupancy.add(
+            16,
+            15,
+            id,
+            MovementLayer::Ground,
+            None,
+            CellListInsertion::from_category(EntityCategory::Infantry),
+        );
+        check(&sim);
+    }
+    // With both houses represented the original list ordering matters.
+    let mut enemy = GameEntity::test_default(103, "TRUCK", "Russians", 16, 15);
+    enemy.set_owner_for_test(sim.intern("Russians"));
+    enemy.set_type_ref_for_test(sim.intern("TRUCK"));
+    enemy.set_category_for_test(EntityCategory::Unit);
+    sim.substrate.entities.insert(enemy);
+    sim.substrate.occupancy.add(
+        16,
+        15,
+        103,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::from_category(EntityCategory::Unit),
+    );
+    assert!(step(&sim, &rules, TRUCK, fresh).0.is_none());
+}
+
+#[test]
 fn fresh_steps_infer_the_backstep_only_on_safe_interior_ground() {
     let (mut sim, rules) = fixture();
     let fresh = InfantryEntryArgs {

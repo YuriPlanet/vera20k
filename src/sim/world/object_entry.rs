@@ -1617,11 +1617,59 @@ fn plain_entry(
     Some(if nonzero { 0 } else { 7 })
 }
 
-/// VERA-only fast path for [`full_foot_entry`] on flat single-occupant interior
-/// ground cells (no bridges/tubes, no walls/crates, no buildings/aircraft, no
-/// Enter/AreaGuard/slave/victim/visceroid/disguise edge cases). Reads cached
-/// `CellFacts` + `BlockerFacts` directly without touching cold `GameEntity`
-/// records or the full 600-line entry state machine.
+/// Collapse ordinary mobile occupants of a single house to their two
+/// friendly entry codes. Only vehicles test for a head-on encounter. Keep
+/// their possible opposing directions so position-dependent cases still
+/// walk the occupants. Stationary infantry matter only at exactly three.
+fn read_ground_traffic(
+    live: &EntryReadContext<'_>,
+    cell: CellFactsRef<'_>,
+) -> Option<entry_facts::GroundTraffic> {
+    let mut traffic = entry_facts::GroundTraffic::default();
+    let occupants = EntryCell::Kept(cell).objects(live, cell.get().coord, MovementLayer::Ground);
+    for member in occupants {
+        let CellObjectMemberSlot::Entity { id, slot } = member else {
+            return None;
+        };
+        let (_, blocker) = live.blocker(id, slot)?;
+        let vehicle = match blocker.category() {
+            EntityCategory::Unit => true,
+            EntityCategory::Infantry => false,
+            _ => return None,
+        };
+        if traffic.members != 0 && traffic.owner != blocker.owner() {
+            return None;
+        }
+        traffic.owner = blocker.owner();
+        traffic.members |= 1u32 << (id & 31);
+        let moving = blocker.moving() == Some(true);
+        let navigating = moving || blocker.nav_com();
+        if navigating || blocker.rotating() {
+            let opposing = crate::util::direction_tables::dir_from_facing16(
+                blocker.facing().wrapping_add(0x7fff),
+            );
+            traffic.opposing |= 1 << opposing;
+            if (vehicle && blocker.foot_occupation()) || blocker.occupant_slot_a4() {
+                traffic.vehicle = traffic.vehicle.max(2);
+            }
+        } else {
+            traffic.vehicle = 6;
+        }
+        if vehicle {
+            if !navigating {
+                traffic.infantry = 6;
+            } else if blocker.foot_occupation() || blocker.occupant_slot_a4() {
+                traffic.infantry = traffic.infantry.max(2);
+            }
+        } else if !moving {
+            traffic.stationary = traffic.stationary.saturating_add(1);
+        }
+    }
+    Some(traffic)
+}
+
+/// Ordinary traffic on flat ground. Retain the full walk for special
+/// movers and cells, mixed lists, and possible head-on encounters.
 #[inline]
 fn plain_occupied_entry(
     live: &EntryReadContext<'_>,
@@ -1654,76 +1702,99 @@ fn plain_occupied_entry(
     {
         return None;
     }
-    let entry_facts::CellOccupantsHint::One {
-        id: blocker_id,
-        slot: blocker_slot,
-        is_building: false,
-    } = cf.occupants_hint(MovementLayer::Ground)
-    else {
-        return None;
-    };
-    if blocker_id == mover.id {
-        return None;
-    }
-    let (_, b) = live.blocker(blocker_id, blocker_slot)?;
-    let b_cat = b.category();
-    if matches!(b_cat, EntityCategory::Structure | EntityCategory::Aircraft) {
-        return None;
-    }
     let (bits, owner) = cf.ground();
     let vehicle_occupied = bits & 0x20 != 0;
-    let allied = mover.allied_with(live, b.owner());
     let mut entry_result = 0u8;
-    let mut stationary_infantry = 0u32;
+    let mut stationary_infantry = 0u8;
     let mut crush_latch = false;
-    if !allied {
-        if b.fully_cloaked() {
-            entry_result = 1;
-        } else if !mover.infantry
-            && mover.crusher
-            && bump_crush::can_crush(
-                CrushCapability::new(true, mover.obj.omni_crusher),
-                b.crush(),
-                |o| mover.allied_with(live, o),
-            )
-        {
-            crush_latch = true;
-        } else if if mover.infantry {
-            mover.weapon_damage(live) <= 0
+    // A raw reservation can outlive the listed occupant. It still goes
+    // through the normal owner, speed and subcell checks below.
+    let listed = cf.listed(MovementLayer::Ground);
+    let friendly = listed
+        .then(|| facts.ground_traffic(target, || read_ground_traffic(live, cell_ref)))
+        .flatten()
+        .filter(|traffic| {
+            traffic.members != 0
+                && traffic.members & (1u32 << (mover.id & 31)) == 0
+                && (mover.infantry || traffic.opposing & (1 << mover.mover_dir) == 0)
+                && mover.allied_with(live, traffic.owner)
+        });
+    if let Some(traffic) = friendly {
+        entry_result = if mover.infantry {
+            traffic.infantry
         } else {
-            mover.weapon0.is_none() && !mover.obj.is_train
-        } {
-            return Some(7);
-        } else if mover.infantry {
-            if b_cat == EntityCategory::Infantry {
-                if b.disguised() {
-                    return None;
+            traffic.vehicle
+        };
+        stationary_infantry = traffic.stationary;
+    } else if listed {
+        let entry_facts::CellOccupantsHint::One {
+            id: blocker_id,
+            slot: blocker_slot,
+            is_building: false,
+        } = cf.occupants_hint(MovementLayer::Ground)
+        else {
+            return None;
+        };
+        if blocker_id == mover.id {
+            return None;
+        }
+        let (_, b) = live.blocker(blocker_id, blocker_slot)?;
+        let b_cat = b.category();
+        if matches!(b_cat, EntityCategory::Structure | EntityCategory::Aircraft) {
+            return None;
+        }
+        let allied = mover.allied_with(live, b.owner());
+        if !allied {
+            if b.fully_cloaked() {
+                entry_result = 1;
+            } else if !mover.infantry
+                && mover.crusher
+                && bump_crush::can_crush(
+                    CrushCapability::new(true, mover.obj.omni_crusher),
+                    b.crush(),
+                    |o| mover.allied_with(live, o),
+                )
+            {
+                crush_latch = true;
+            } else if if mover.infantry {
+                mover.weapon_damage(live) <= 0
+            } else {
+                mover.weapon0.is_none() && !mover.obj.is_train
+            } {
+                return Some(7);
+            } else if mover.infantry {
+                if b_cat == EntityCategory::Infantry {
+                    if b.disguised() {
+                        return None;
+                    }
+                } else {
+                    entry_result = 5;
                 }
             } else {
                 entry_result = 5;
             }
-        } else {
-            entry_result = 5;
-        }
-    } else if !mover.infantry {
-        if b.nav_com() || b.rotating() || b.moving() == Some(true) {
-            if head_on(mover, &b) {
-                return Some(7);
+        } else if !mover.infantry {
+            if b.nav_com() || b.rotating() || b.moving() == Some(true) {
+                if head_on(mover, &b) {
+                    return Some(7);
+                }
+                if (b.foot_occupation() && b_cat != EntityCategory::Infantry)
+                    || b.occupant_slot_a4()
+                {
+                    entry_result = 2;
+                }
+            } else {
+                entry_result = 6;
             }
-            if (b.foot_occupation() && b_cat != EntityCategory::Infantry) || b.occupant_slot_a4() {
+        } else if b_cat == EntityCategory::Unit {
+            if b.moving() != Some(true) && !b.nav_com() {
+                entry_result = 6;
+            } else if b.foot_occupation() || b.occupant_slot_a4() {
                 entry_result = 2;
             }
-        } else {
-            entry_result = 6;
+        } else if b.moving() != Some(true) {
+            stationary_infantry = 1;
         }
-    } else if b_cat == EntityCategory::Unit {
-        if b.moving() != Some(true) && !b.nav_com() {
-            entry_result = 6;
-        } else if b.foot_occupation() || b.occupant_slot_a4() {
-            entry_result = 2;
-        }
-    } else if b.moving() != Some(true) {
-        stationary_infantry = 1;
     }
     if (!mover.infantry || !mover.tethered) && !cf.row_nonzero(mover.obj.speed_type)? {
         return Some(7);

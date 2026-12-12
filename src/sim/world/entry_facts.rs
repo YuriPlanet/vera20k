@@ -114,6 +114,21 @@ impl<T: Copy> GenSlot<T> {
     }
 }
 
+/// Ground occupants a path batch can classify once for all friendly
+/// movers. A zero membership mask means the list needs a full walk.
+/// The mask is conservative: collisions only cause another list walk.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) struct GroundTraffic {
+    pub(super) owner: InternedId,
+    pub(super) members: u32,
+    pub(super) opposing: u8,
+    pub(super) vehicle: u8,
+    pub(super) infantry: u8,
+    pub(super) stationary: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<GenSlot<GroundTraffic>>() == 16);
+
 /// One batch's [`CellFacts`], [`PlainCell`] and code-2 chains by real cell
 /// index and [`BlockerFacts`] by entity slot, each kept incrementally across
 /// batches and ticks while its underlying world state is unchanged.
@@ -151,6 +166,10 @@ pub struct EntryFacts {
     /// Each real cell's ground (`2 * index`) and deck (`2 * index + 1`)
     /// code-2 chain ([`EntryFacts::code2_chain`]).
     chains: Vec<GenSlot<u64>>,
+    /// Ground lists share the chain lifetime, never the longer lifetime
+    /// of cell facts. A blocker can start moving without changing its cell.
+    traffic: Vec<GenSlot<GroundTraffic>>,
+    sharing_traffic: bool,
 }
 
 impl Default for EntryFacts {
@@ -179,6 +198,8 @@ impl Default for EntryFacts {
             cells_entity_layout: 0,
             chains_generation: 2,
             chains: Vec::new(),
+            traffic: Vec::new(),
+            sharing_traffic: false,
         }
     }
 }
@@ -239,6 +260,7 @@ impl EntryFacts {
     /// `slots` entity slots, before a batch. Runs in O(1) via generation bump.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn reset(&mut self, cells: usize, slots: usize) {
+        self.sharing_traffic = false;
         self.bump_cells_generation();
         self.bump_blockers_generation();
         self.cells_synced = false;
@@ -266,6 +288,7 @@ impl EntryFacts {
         binary_frame: u32,
         rules: &RuleSet,
     ) {
+        self.sharing_traffic = false;
         let cells_len = terrain.cells().len();
         let slots_len = entities.slot_count();
         let entity_layout = entities.slot_layout_version();
@@ -391,11 +414,37 @@ impl EntryFacts {
             for slot in &mut self.chains {
                 *slot.state.get_mut() = 0;
             }
+            for slot in &mut self.traffic {
+                *slot.state.get_mut() = 0;
+            }
             self.chains_generation = 2;
         } else {
             self.chains_generation = next_gen;
         }
         self.chains.resize_with(2 * cells, GenSlot::new);
+        self.traffic.resize_with(cells, GenSlot::new);
+        self.sharing_traffic = true;
+    }
+
+    /// The movement pass and standalone searches must not reuse a path
+    /// batch's traffic. Within a batch every reader sees the same list.
+    #[inline]
+    pub(super) fn ground_traffic(
+        &self,
+        index: usize,
+        read: impl FnOnce() -> Option<GroundTraffic>,
+    ) -> Option<GroundTraffic> {
+        if !self.sharing_traffic {
+            return None;
+        }
+        let slot = &self.traffic[index];
+        let generation = self.chains_generation;
+        if let Some(&known) = slot.get(generation) {
+            return Some(known);
+        }
+        let value = read().unwrap_or_default();
+        let _ = slot.try_insert(generation, value);
+        Some(value)
     }
 
     /// Real cell `index`'s facts, kept from this batch's first ask, lent to
@@ -1710,6 +1759,29 @@ mod tests {
 
     /// Generation wraparound clears stale slots cleanly so a wrapped table
     /// never aliases a previously cached entry.
+    #[test]
+    fn traffic_lasts_for_one_set_of_searches_even_across_wraparound() {
+        let mut facts = EntryFacts::default();
+        let occupied = GroundTraffic {
+            members: 8,
+            infantry: 2,
+            ..Default::default()
+        };
+        let empty = GroundTraffic::default();
+        facts.reset(1, 0);
+        assert_eq!(facts.ground_traffic(0, || unreachable!()), None);
+        facts.reset_chains(1);
+        assert_eq!(facts.ground_traffic(0, || Some(occupied)), Some(occupied));
+        assert_eq!(facts.ground_traffic(0, || unreachable!()), Some(occupied));
+        facts.reset_chains(1);
+        assert_eq!(facts.ground_traffic(0, || None), Some(empty));
+        facts.chains_generation = u32::MAX - 1;
+        facts.reset_chains(1);
+        assert_eq!(facts.ground_traffic(0, || Some(occupied)), Some(occupied));
+        facts.reset(1, 0);
+        assert_eq!(facts.ground_traffic(0, || unreachable!()), None);
+    }
+
     #[test]
     fn generation_wraparound_clears_stale_entries() {
         let mut facts = EntryFacts::default();
