@@ -10,9 +10,10 @@ support:
 
 # Optional Phobos aircraft FiringForceScatter
 
-Retail aircraft attacks force every unit on the struck cell to `Scatter` after
-each shot. Phobos lets an AircraftType keep or drop that forced scatter; the
-stock answer is on, so rules without the keys play as the original.
+After an aircraft fires its initial burst, it forces eligible ground units on
+the target cell to scatter. Follow-up and strafing shots do the same.
+Phobos lets you turn this off for individual aircraft types or for all aircraft.
+The default keeps the original behaviour.
 
 ```ini
 [General]                              ; rulesmd.ini

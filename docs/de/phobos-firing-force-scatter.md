@@ -10,10 +10,11 @@ support:
 
 # Optionales Phobos-FiringForceScatter für Flugzeuge
 
-Im Original zwingt jeder Angriff eines Flugzeugs die Einheiten der getroffenen
-Zelle nach jedem Schuss zum `Scatter`. Phobos erlaubt es, dieses erzwungene
-Streuen je AircraftType zu behalten oder abzuschalten; der Standard ist an,
-Regeln ohne diese Schlüssel spielen also wie das Original.
+Nach der ersten Salve eines Flugzeugs erhalten die dafür infrage kommenden
+Bodeneinheiten auf dem Zielfeld den Befehl, sich zu zerstreuen. Das gilt auch
+für Folgeschüsse und Schüsse im Tiefflug. Mit Phobos lässt sich dieses
+Verhalten für einzelne Flugzeugtypen oder für alle Flugzeuge abschalten.
+Standardmäßig bleibt es aktiviert.
 
 ```ini
 [General]                              ; rulesmd.ini
