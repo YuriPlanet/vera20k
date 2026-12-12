@@ -1711,6 +1711,10 @@ impl App {
             .begin_offline(SessionMode::Campaign, None);
         state.process_assets.use_own_personal_rules();
         state.shell_art.release_in_game_pictures();
+        Self::open_replays(state);
+    }
+
+    pub(super) fn open_replays(state: &mut AppState) {
         super::shell_movies_credits::open_replays(
             &state.renderer,
             &state.shell_layout,
@@ -1722,20 +1726,18 @@ impl App {
     }
 
     pub(crate) fn close_replays(state: &mut AppState) {
-        Self::begin_leaving_shell_dialog(
-            state,
-            ShellSlideKind::Replays,
-            false,
-            Box::new(|state| {
-                super::shell_movies_credits::destroy_current_shell_dialog(
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                );
-                state.frontend.replays.close();
-                state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
-            }),
-        );
+        Self::leave_shell_dialog(state, ShellSlideKind::Replays, |state| {
+            super::shell_movies_credits::commit_replays_back(
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+                &mut state.frontend.replays,
+                &state.saved_games,
+            );
+            if state.frontend.chrome.shell_route() == ShellRoute::LoadSavedGame {
+                Self::refresh_load_saved_game_hover(state);
+            }
+        });
     }
 
     pub(crate) fn watch_replay(state: &mut AppState, from: ShellSlideKind) {
@@ -2017,14 +2019,6 @@ impl App {
                 &mut state.frontend.main_menu,
                 &mut state.dialogs,
                 &state.persistence.repository,
-            ),
-            Action::Replays => super::shell_movies_credits::open_replays(
-                &state.renderer,
-                &state.shell_layout,
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.replays,
-                &mut state.dialogs,
             ),
             Action::Options => super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,

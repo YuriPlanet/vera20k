@@ -1177,6 +1177,8 @@ pub struct SavedSeedLayout {
     /// VERA's Setups page only: Load and Delete under the action, Save.
     pub load: Option<RectPx>,
     pub delete: Option<RectPx>,
+    /// Only on Single Player's Load Saved Game page.
+    pub replays: Option<RectPx>,
     pub back: RectPx,
     pub blank: RectPx,
 }
@@ -1215,6 +1217,7 @@ pub fn compute_saved_seed_layout(
         convert: None,
         load: None,
         delete: None,
+        replays: None,
         back: at(0x686),
         blank: at(0x695),
     }
@@ -1250,7 +1253,7 @@ scaled_rects!(RandomMapSetupLayout {
 });
 scaled_rects!(SavedSeedLayout {
     [scale, screen]
-    dialog, title, prompt, list, name_edit, action, convert, load, delete, back, blank
+    dialog, title, prompt, list, name_edit, action, convert, load, delete, replays, back, blank
 });
 
 /// The `0x102` common shell on the mapping a page already holds: the retail
