@@ -16,6 +16,34 @@ Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Ale
   - Live `vera20k --version`, `--probe`, `--generate-map` (`VR1-…` share codes), and `-SPAWN` (`spawn.ini`) launch handoff
   - Ed25519-verified engine & desktop launcher update checks and one-click in-place installs via `downloads.vera20k.org` (with SHA-256 verified GitHub Releases fallback)
 
+## Game Options
+
+The settings gear opens Game Options once an installation is selected. The
+launcher asks the selected game for the available controls and saves edits to
+that game's profile. Quick settings and the individual pages share one draft.
+Apply saves the draft. Discard restores the last saved values. Launcher music,
+UI scale and the five launch overrides remain independent.
+
+The desktop command `vera20k --probe --options` prints a read-only JSON snapshot.
+The launcher passes the same game path, mod and caption language as its normal
+probe. Adding `--stdin` reads one versioned JSON request, bounded at 256 KiB.
+Version 1 accepts monitor dimensions and scale factors, optional `keyboard`
+discovery and optional edits. The normal probe carries no preference data.
+Older games reject the new switch without starting a game window.
+
+Edits need the revision returned by the snapshot. For example, a request to
+set music to 60% and battle zoom to 150% looks like this.
+
+```json
+{"version":1,"revision":"<current revision>","changes":{"Score":60,"Zoom":"150"}}
+```
+
+Use the types and choices returned for each row. The engine validates the
+complete draft before writing. A changed or busy profile requires a reload or
+retry. Keyboard edits use an ordered list of `{command,key}` assignments and
+can restore archive defaults with `resetKeys`. After a successful write,
+`rulesChanged` triggers a fresh compatibility probe before another skirmish.
+
 ## Development
 
 ### Prerequisites

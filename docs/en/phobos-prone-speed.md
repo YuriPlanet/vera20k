@@ -1,11 +1,15 @@
 # Optional Phobos prone movement speed
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-replace the two hardcoded prone speed multipliers in
-`InfantryClass::GetMovementSpeed` with configurable ones.
+Phobos `[General] ProneSpeed.Crawls=` and `ProneSpeed.NoCrawls=` replace the
+two hardcoded prone multipliers in `InfantryClass::GetMovementSpeed` with
+configurable ones, and `[InfantryTypes] ProneSpeed=` overrides both for a type.
+Every build reads the keys; with the Phobos switch off (`[General] Phobos=no`,
+the retail default) `RuleSet::prone_speed_for` answers `None` and the original
+integer arms run unchanged.
 
 ```ini
 [General]                     ; rulesmd.ini
+Phobos=yes                    ; turns the keys on
 ProneSpeed.Crawls=            ; double, default 0.67
 ProneSpeed.NoCrawls=          ; double, default 1.5
 
@@ -14,7 +18,9 @@ ProneSpeed=                   ; double, default: the [General] value Crawls= sel
 ```
 
 The global keys pick the multiplier by the type's `Crawls=` art flag; the
-InfantryType key, when present, overrides both.
+InfantryType key, when present, overrides both. Any one of the keys is a Phobos
+input, so it turns the extension on by itself, while `[General] Phobos=no` keeps
+it off whatever the keys say.
 
 ## Native site
 
@@ -43,16 +49,20 @@ man moves 6 here and 7 there, and at one lepton 0 instead of 1.
 
 ## Where VERA20K owns it
 
-- `rules/ruleset.rs` — `GeneralRules::prone_speed_crawls` /
-  `prone_speed_no_crawls`, and `RuleSet::prone_speed_for`, which resolves the
-  type value first and then the flag-selected global.
+- `rules/ruleset/general.rs` — `GeneralRules::prone_speed_crawls` /
+  `prone_speed_no_crawls`, defaults 0.67 / 1.5, read with the Phobos double
+  reader.
+- `rules/ruleset/country_side.rs` — `RuleSet::prone_speed_for`, which returns
+  `None` while Phobos is off and otherwise resolves the type value first and
+  then the flag-selected global.
 - `rules/object_type.rs` — `ObjectType::prone_speed`, read only for
   `[InfantryTypes]` sections, as `InfantryTypeExt` is.
 - `sim/infantry.rs` — `apply_prone_speed` takes the resolved multiplier;
   `None` keeps the retail integer arms byte for byte.
 - `sim/movement/walk_step.rs` — applies it where the foot step is paid, and
-  `sim/movement/movement_tick.rs` resolves it once per prone infantryman from
-  the same `is_prone_for_damage` gate the crawls byte uses.
+  `sim/movement/movement_tick.rs` / `sim/movement/parallel_pass.rs` resolve it
+  once per prone infantryman from the same `is_prone_for_damage` gate the
+  crawls byte uses.
 
 ## Residuals
 
@@ -63,3 +73,5 @@ man moves 6 here and 7 there, and at one lepton 0 instead of 1.
 - Non-positive speeds return unchanged, keeping the existing retail-arm guard;
   the hook itself would multiply them.
 - Speeds are whole leptons, as the native `int` current speed is.
+- A game without the switch still reads the two globals into `GeneralRules`; with
+  retail data no key is present, so nothing switches Phobos on.
