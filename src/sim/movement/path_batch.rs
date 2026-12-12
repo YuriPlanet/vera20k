@@ -462,7 +462,7 @@ impl PassWindow {
 }
 
 #[path = "formation_arrival.rs"]
-mod formation_arrival;
+pub(super) mod formation_arrival;
 #[path = "vehicle_files.rs"]
 mod vehicle_files;
 
@@ -969,10 +969,6 @@ impl PathBatch {
             || actor.active_tube().is_some()
             || actor.seldom.tether.partner().is_some()
             || !actor.navigation.nav_queue().is_empty()
-            || actor.navigation.path_replay().first_direction().is_some()
-            || loco
-                .track_progress(super::track_process::TrackFamily::Drive)
-                .is_some_and(|p| p.turn_index() >= 0)
         {
             return;
         }
@@ -984,9 +980,18 @@ impl PathBatch {
         };
         let (start, goal) = super::movement_tick::core_search_cells(actor, dest, terrain);
         if start != goal && goal == (rx, ry) {
-            // Remember a long-distance order before its first partial
-            // route. By the time the group enters the last queue of
-            // cells it may have split up and lost its original files.
+            // A redirect replaces the slot immediately, even when the
+            // driver must finish a track before it can request a route.
+            // That track's head still belongs to the previous order.
+            let moving = actor.navigation.path_replay().first_direction().is_some()
+                || loco
+                    .track_progress(super::track_process::TrackFamily::Drive)
+                    .is_some_and(|p| p.turn_index() >= 0);
+            let start = if moving {
+                (actor.position.rx(), actor.position.ry())
+            } else {
+                start
+            };
             let distance = u32::from(start.0.abs_diff(rx).max(start.1.abs_diff(ry)));
             let window = crate::sim::components::FIND_PATH_WINDOW_WORDS as u32;
             if distance > window
@@ -1003,8 +1008,10 @@ impl PathBatch {
                     );
                 }
             }
-            self.pending
-                .push((actor.stable_id(), WaitingRequest::NoQueue));
+            if !moving {
+                self.pending
+                    .push((actor.stable_id(), WaitingRequest::NoQueue));
+            }
         }
     }
 

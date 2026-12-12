@@ -85,6 +85,74 @@ impl PathBatch {
     }
 }
 
+/// Keep short adjustments near the goal available. Farther away, check
+/// a reversing approach from the goal outwards. Only parked
+/// friendly vehicles can close this region. Treat every other cell as
+/// open, and keep the path if a single queue's worth of cells is not
+/// enough to establish that the driver is outside the ring.
+pub(in crate::sim::movement) fn parking_detour(
+    grid: &crate::sim::pathfinding::PathGrid,
+    start: (u16, u16),
+    goal: (u16, u16),
+    path: &[i32],
+    parked: impl Fn((u16, u16)) -> bool,
+) -> bool {
+    use crate::sim::components::FIND_PATH_WINDOW_WORDS as WINDOW;
+    use crate::util::direction::DIRECTION_DELTAS;
+    let distance = |(x, y): (u16, u16)| x.abs_diff(goal.0).max(y.abs_diff(goal.1));
+    let range = usize::from(distance(start));
+    if range <= usize::from(RADIUS)
+        || range > WINDOW / 2
+        || path.len() <= range
+        || path.iter().any(|d| !(0..8).contains(d))
+    {
+        return false;
+    }
+    let step = |(x, y): (u16, u16), &(dx, dy): &(i32, i32)| {
+        (
+            x.wrapping_add_signed(dx as i16),
+            y.wrapping_add_signed(dy as i16),
+        )
+    };
+    let next = step(start, &DIRECTION_DELTAS[path[0] as usize]);
+    if distance(next) <= distance(start) || !DIRECTION_DELTAS.iter().any(|d| parked(step(start, d)))
+    {
+        return false;
+    }
+    if grid
+        .cell(goal.0, goal.1)
+        .is_none_or(|c| c.has_structural_bridge() || c.tube_index.is_some())
+    {
+        return false;
+    }
+    let mut cells = [goal; WINDOW];
+    let mut count = 1;
+    let mut head = 0;
+    while head < count {
+        let p = cells[head];
+        head += 1;
+        for dir in &DIRECTION_DELTAS {
+            let q = step(p, dir);
+            if q == start
+                || grid
+                    .cell(q.0, q.1)
+                    .is_none_or(|c| c.has_structural_bridge() || c.tube_index.is_some())
+            {
+                return false;
+            }
+            if cells[..count].contains(&q) || parked(q) {
+                continue;
+            }
+            if count == WINDOW {
+                return false;
+            }
+            cells[count] = q;
+            count += 1;
+        }
+    }
+    true
+}
+
 impl Simulation {
     pub(crate) fn settle_formations(&mut self, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
         let Some(batch) = self.path_batch.as_mut() else {

@@ -1667,6 +1667,44 @@ pub(super) fn foot_core_search(
         ),
         threat_memo,
     );
+    // A route through a parked row can repeatedly send the driver
+    // around the same end of the row. At the formation, let the normal
+    // blocked-path retry run if the requested space has no entrance.
+    let searched = if entry.corridor_vehicle.is_some()
+        && entry.corridor_window.is_some()
+        && !request.retain_head
+        && !actor.on_bridge()
+        && !resolved_terrain.is_some_and(|t| t.has_tubes())
+        && super::path_batch::corridor_move(actor)
+        && actor.attack_target.target().is_none()
+        && let Ok(directions) = &searched
+        && super::path_batch::formation_arrival::parking_detour(
+            grid,
+            own_cell,
+            ((goal.x / 256) as u16, (goal.y / 256) as u16),
+            directions,
+            |(x, y)| {
+                occupancy.get(x, y).is_some_and(|c| {
+                    c.iter_layer(MovementLayer::Ground).any(|p| {
+                        !p.is_building
+                            && p.entity_id != id
+                            && entities.get(p.entity_id).is_some_and(|e| {
+                                e.owner() == actor.owner()
+                                    && e.category() == EntityCategory::Unit
+                                    && e.navigation.nav_com().is_none()
+                                    && e.mission.queued() == MissionId::NONE
+                                    && e.navigation.path_replay().first_direction().is_none()
+                            })
+                    })
+                })
+            },
+        ) {
+        Err(super::movement_path::MovePathFailure::Search(
+            crate::sim::pathfinding::zone_search::PathSearchFailure::CellSearchExhausted,
+        ))
+    } else {
+        searched
+    };
     (searched, entry.read_own_cell.get(), entry.files.get())
 }
 

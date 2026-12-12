@@ -244,7 +244,19 @@ approach to an open slot, the driver can take a clear step along either
 axis. When the slot itself is occupied, a driver already in the group
 waits. An isolated driver can move a cell closer on clear ground while
 keeping the original assignment.
-A new order cancels that return. The slot carries no exclusive cell claim.
+A new order cancels that return. When a driver still has steps from the
+previous move, the new slot is saved immediately. The next route search
+waits until the current track allows it. The slot carries no exclusive
+cell claim.
+
+A free cell can be surrounded by parked vehicles. Outside the last
+four cells of fine positioning, a driver beside the group checks for
+an opening before reversing away from a nearby destination. The
+check visits up to 24 cells from the destination
+and treats only parked vehicles of the same owner as obstacles. If they
+completely enclose the space with the driver outside, the ordinary
+blocked-path retry takes over. A gap, a bridge, a tube or a larger area
+keeps the original route available.
 
 Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).
 The movement queue holds 24 directions. Beyond two queue lengths, the

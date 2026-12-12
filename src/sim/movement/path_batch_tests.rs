@@ -909,6 +909,56 @@ fn an_open_slot_behind_a_parked_diagonal_can_be_approached_from_the_side() {
 }
 
 #[test]
+fn a_redirect_keeps_its_slot_while_the_previous_track_finishes() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 77, 80);
+    let id = spawn(&mut sim, &rules, "TANK", (9, 12));
+    let frame = sim.session.binary_frame();
+    send(&mut sim, &rules, id, (70, 12));
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    actor
+        .mission
+        .assign_transition(MissionId::from_known(MissionType::Move), frame);
+    actor
+        .navigation
+        .path_replay_mut()
+        .set_directions_for_test(vec![WEST_STEP]);
+    let mut batch = PathBatch::default();
+    batch.prepare_move(
+        actor,
+        sim.map.resolved_terrain.as_ref(),
+        frame,
+        &sim.interner,
+        &rules,
+    );
+    assert!(batch.pending_slot(actor, frame));
+    assert!(batch.pending.is_empty());
+    assert_eq!(
+        actor.navigation.path_replay().first_direction(),
+        Some(WEST_STEP)
+    );
+    batch.cancel_arrival(id);
+    assert!(!batch.pending_slot(actor, frame));
+}
+
+#[test]
+fn a_reversing_parking_route_needs_a_closed_ring_and_a_driver_at_the_row() {
+    use formation_arrival::parking_detour;
+    let mut grid = crate::sim::pathfinding::PathGrid::new(24, 24);
+    let goal = (12, 12);
+    let here = (7, 12);
+    let ring = |(x, y): (u16, u16)| (x, y) == (8, 12) || x.abs_diff(12).max(y.abs_diff(12)) == 2;
+    let detour = [7, 1, 2, 2, 2, 3, 3];
+    assert!(parking_detour(&grid, here, goal, &detour, ring));
+    assert!(!parking_detour(&grid, (6, 12), goal, &detour, ring));
+    assert!(!parking_detour(&grid, (9, 12), goal, &detour, ring));
+    assert!(!parking_detour(&grid, here, goal, &[2; 5], ring));
+    assert!(!parking_detour(&grid, here, goal, &detour, |p| ring(p) && p != (14, 14)));
+    grid.set_cell_for_test(13, 12, 0, true, true);
+    assert!(!parking_detour(&grid, here, goal, &detour, ring));
+}
+
+#[test]
 fn the_first_unpaid_direction_stops_at_the_live_terminator() {
     let mut queue = crate::sim::components::FootPathQueue::default();
     assert_eq!(queue.first_direction(), None);
