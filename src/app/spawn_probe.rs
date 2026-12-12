@@ -28,7 +28,10 @@ use crate::assets::csf_file::CsfFile;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ProbeGameMode {
     pub id: i32,
+    /// Network launch without a room. A room supplies its own agreement.
     pub rules_digest: String,
+    /// Offline skirmish uses all the player's own rule switches.
+    pub offline_rules_digest: String,
     /// `rules_digest` in parts (docs/en/spawn.md, "Rules parts").
     pub rules_parts: RulesParts,
 }
@@ -424,29 +427,10 @@ pub(crate) fn probe(
         None if assets.client_install().is_some() => "",
         None => anyhow::bail!("the selected mode catalog has no Skirmish game mode"),
     };
-    // The default mode first, then each mode; the parts read each source
-    // once for all of them.
-    let files: Vec<&str> = std::iter::once(default_mode)
-        .chain(modes.iter().map(|mode| mode.override_file.as_str()))
-        .collect();
-    let digests = files
-        .iter()
-        .map(|file| process.multiplayer_rules_digest(file))
-        .collect::<Result<Vec<_>, _>>()
-        .and_then(|digests| Ok((digests, process.multiplayer_rules_parts(&files)?)))
-        .map_err(anyhow::Error::msg)
-        .context("could not digest the multiplayer rules")?;
-    let mut digests = digests.0.into_iter().zip(digests.1);
-    let (rules_digest, rules_parts) = digests.next().context("no default mode")?;
-    let game_modes = modes
-        .iter()
-        .zip(digests)
-        .map(|(mode, (rules_digest, rules_parts))| ProbeGameMode {
-            id: mode.id,
-            rules_digest,
-            rules_parts,
-        })
-        .collect();
+    let (rules_digest, rules_parts, game_modes) =
+        probe_mode_rules(&mut process, default_mode, &modes)
+            .map_err(anyhow::Error::msg)
+            .context("could not digest the launch rules")?;
     // The Session Country array and PrepareSession's Country bodies, as the
     // shell reads them before a multiplayer start; the digested sources do
     // not change.
@@ -533,6 +517,44 @@ pub(crate) fn probe(
         bots,
         room,
     })
+}
+
+/// Start with the same personal rules as an offline launch. As in network
+/// startup, switch to shared rules before reporting the network agreement.
+fn probe_mode_rules(
+    process: &mut ProcessAssets,
+    default_mode: &str,
+    modes: &[crate::skirmish_modes::SkirmishGameMode],
+) -> Result<(String, RulesParts, Vec<ProbeGameMode>), String> {
+    let files: Vec<&str> = std::iter::once(default_mode)
+        .chain(modes.iter().map(|mode| mode.override_file.as_str()))
+        .collect();
+    let network =
+        super::cncnet::unhosted_network_rules(process.personal_rules()).personal_rules()?;
+    let offline = (&network != process.personal_rules())
+        .then(|| process.multiplayer_rules_digests(&files[1..]))
+        .transpose()?;
+    process.use_personal_rules(network);
+    let digests = process.multiplayer_rules_digests(&files)?;
+    let offline = offline.unwrap_or_else(|| digests[1..].to_vec());
+    let mut network = digests
+        .into_iter()
+        .zip(process.multiplayer_rules_parts(&files)?);
+    let (rules_digest, rules_parts) = network.next().ok_or("no default mode")?;
+    let game_modes = modes
+        .iter()
+        .zip(network)
+        .zip(offline)
+        .map(
+            |((mode, (rules_digest, rules_parts)), offline_rules_digest)| ProbeGameMode {
+                id: mode.id,
+                rules_digest,
+                offline_rules_digest,
+                rules_parts,
+            },
+        )
+        .collect();
+    Ok((rules_digest, rules_parts, game_modes))
 }
 
 /// The agreement an in-game player of `input`'s room reports, from the
@@ -885,12 +907,11 @@ pub(crate) fn run_desktop(
     } else {
         config.use_ra2_mode(profile.ra2_mode());
     }
-    let personal_rules = existing_personal_rules(&profile);
     let ares = ares.unwrap_or(profile.ares());
     let map = map.map(resolve_probe_map_arg).transpose()?;
     probe(
         &config,
-        personal_rules,
+        profile.personal_rules(),
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         map.as_deref(),
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?,
@@ -968,23 +989,6 @@ pub(crate) fn existing_profile(
     .retained_profile
 }
 
-/// Options shared by a launcher's network match.
-pub(crate) fn existing_personal_rules(
-    profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
-) -> crate::rules::personal_rules::PersonalRules {
-    let mut rules = crate::rules::personal_rules::PersonalRules::default();
-    rules.set_terrain_deformation(profile.terrain_deformation());
-    rules.set_superweapon_limit(i32::from(profile.superweapon_limit()));
-    rules.set_fix_original_bugs(profile.fix_original_bugs());
-    // That match plays the player's own Wasm budget too (`cncnet`, which
-    // shares the player's own rules), so its digest counts it.
-    rules.set_wasm_budget(profile.wasm_budget());
-    // Building Production Queue and Original AI stay off: the probe reports
-    // the digest a launcher's network match agrees on, which plays without
-    // them (`App::start_spawn_session`).
-    rules
-}
-
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
@@ -1008,7 +1012,7 @@ mod tests {
             profile.npatch(),
             profile.phobos(),
             profile.ra2_mode(),
-            &existing_personal_rules(&profile),
+            &profile.personal_rules(),
         )
     }
 
@@ -1039,9 +1043,79 @@ mod tests {
             format!("[VERA]\nFullScreen=yes\n{written}").as_bytes(),
         );
         assert_eq!(agreed_ini_of(guest.path()), ini);
-        let played = existing_personal_rules(&existing_profile(guest.path()));
+        let played = existing_profile(guest.path()).personal_rules();
         assert_eq!(played.wasm_budget(), 5000);
         assert!(played.fix_original_bugs());
+    }
+
+    #[test]
+    fn skirmish_probe_matches_each_offline_mode_without_changing_network_rules() {
+        let dir = crate::assets::asset_manager::test_support::audio_test_install("offline-probe");
+        for (name, text) in [
+            ("rulesmd.ini", "[General]\nBuildSpeed=.7\n"),
+            ("artmd.ini", "[UNIT]\nVoxel=yes\n"),
+            ("aimd.ini", "[AI]\nValue=1\n"),
+            ("MPBattleMD.ini", "[General]\nMaximumCheerRate=12\n"),
+            ("MPFreeForAllMD.ini", "[General]\nMaximumCheerRate=10\n"),
+        ] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let modes = &crate::skirmish_modes::stock_skirmish_modes()[..2];
+        let read = |settings: &str| {
+            std::fs::write(
+                dir.path().join("VERA.INI"),
+                format!("[VERA]\nWasmBudget=5000\n{settings}"),
+            )
+            .unwrap();
+            let own = existing_profile(dir.path()).personal_rules();
+            let assets = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            let mut process =
+                ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false).with_personal_rules(own);
+            process.initialize_sources_if_needed(&assets).unwrap();
+            process.return_from_loading(assets);
+            let (default, _, rows) =
+                probe_mode_rules(&mut process, &modes[0].override_file, modes).unwrap();
+            assert_eq!(default, rows[0].rules_digest);
+            assert_eq!(
+                process
+                    .native_rules()
+                    .unwrap()
+                    .personal_rules()
+                    .wasm_budget(),
+                5000
+            );
+            process.use_own_personal_rules();
+            for (mode, row) in modes.iter().zip(&rows) {
+                assert_eq!(
+                    row.offline_rules_digest,
+                    process
+                        .multiplayer_rules_digest(&mode.override_file)
+                        .unwrap()
+                );
+            }
+            rows
+        };
+        let baseline = read("");
+        assert_ne!(baseline[0].rules_digest, baseline[1].rules_digest);
+        assert!(
+            baseline
+                .iter()
+                .all(|row| row.offline_rules_digest == row.rules_digest)
+        );
+        assert_eq!(read("PerFactoryQueues=yes\n"), baseline);
+        for settings in [
+            "ExperimentalMaster=yes\nPerFactoryQueues=yes\n",
+            "BuildingProductionQueue=yes\n",
+            "OriginalAI=yes\n",
+            "SuperweaponLimits=Test=2\n",
+        ] {
+            let rows = read(settings);
+            for (row, base) in rows.iter().zip(&baseline) {
+                assert_eq!(row.rules_digest, base.rules_digest, "{settings}");
+                assert_eq!(row.rules_parts, base.rules_parts, "{settings}");
+                assert_ne!(row.offline_rules_digest, base.rules_digest, "{settings}");
+            }
+        }
     }
 
     #[test]
@@ -1098,6 +1172,7 @@ mod tests {
             game_modes: vec![ProbeGameMode {
                 id: 1,
                 rules_digest: "r".into(),
+                offline_rules_digest: "local".into(),
                 rules_parts: RulesParts::for_test(),
             }],
             map: Some(ProbeMap {
@@ -1171,6 +1246,7 @@ mod tests {
             ]
         );
         assert_eq!(value["rules_parts"]["v"], 2);
+        assert_eq!(value["game_modes"][0]["offline_rules_digest"], "local");
         assert_eq!(value["game_modes"][0]["rules_parts"], value["rules_parts"]);
         let map: Vec<_> = value["map"].as_object().unwrap().keys().cloned().collect();
         assert_eq!(

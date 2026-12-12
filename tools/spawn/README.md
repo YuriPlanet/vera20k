@@ -147,19 +147,19 @@ BIN=$(ls -t target/owned-worktrees/*/fast/vera20k | head -n 1)
 "$BIN" --probe --ra2-dir "$RA2" --map tests/maps/match.map
 ```
 
-A launcher can copy `version`, `rules_digest` and `map.source_sha256` into
-`[Settings] ExpectedVersion`, `ExpectedRulesDigest`, `ExpectedMapDigest`.
+A launcher can copy `version` and `map.source_sha256` into `[Settings] ExpectedVersion`
+and `ExpectedMapDigest`. For `ExpectedRulesDigest`, use the selected `game_modes` row.
+Offline Skirmish (one human, no relay) uses `offline_rules_digest` to include the
+player's own settings such as per-factory queues and Original AI. Omit the
+offline check when an older engine lacks that field. Network launches use
+`rules_digest` from the row or, with a room file, from `room`.
 `countries` lists the `Side=` values with what the skirmish menu shows for each:
 `name` (the `[Countries]` ID), `label` (its `UIName=` text), `side` (its `[Sides]`
 index) and `selectable` (the menu offers it), so a launcher can offer a mod's
 countries as the game does.
-`rules_digest` is Battle's. A network launch plays each player's own Terrain Deformation
-and Superweapon Limit, which the digest covers, and never the Building Production Queue. A
-one-human launch plays all of the player's Options: with the Building Production Queue or
-Original AI ([VERA AI](../../docs/en/vera-ai.md)) on, which the digest leaves out, its
-`ExpectedRulesDigest` refuses the launch. Without these keys, players whose
-builds or rules differ still never play together: a relay launch ends at its start
-with `agreement_mismatch`, a direct one as the launcher notes below say.
+Even without these keys, players whose builds or rules differ cannot play together.
+A relay launch ends at its start with `agreement_mismatch`. The launcher notes
+below cover direct launches.
 `[Settings] Ares=Auto|On|Off` replaces the player's [Ares setting](../../docs/en/ares.md#the-ares-setting)
 for that launch (an unknown value plays Auto); the probe does not read spawn.ini, so
 pass the same with `--ares <Auto|On|Off>`, or it reports VERA.INI's.

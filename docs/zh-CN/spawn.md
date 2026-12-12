@@ -38,6 +38,8 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 模式目录是所选 mod 的 `[Files] Modes`，默认是 `MPModesMD.ini`。当探测器的类别支持遭遇战时，探测器默认使用已加载的模式 1，否则使用第一个已加载的遭遇战模式。选择其他 `GameMode` 的启动应使用 `game_modes` 中对应行的摘要。自定义 ID 也会报告；如果目录没有模式 1，启动器必须在 `spawn.ini` 中显式指定所选 id。
 
+离线遭遇战（仅一名真人玩家，且无 `[Relay]` 段）使用 `game_modes` 中所选模式的 `offline_rules_digest` 作为 `ExpectedRulesDigest`。该摘要包含玩家自己的设置，包括各工厂独立生产队列、建筑生产队列、原版 AI 和单项超级武器数量上限。旧版引擎缺少此字段时，离线遭遇战应省略 `ExpectedRulesDigest`。联机对战继续使用所选模式或房间的 `rules_digest`。
+
 <a id="rules-parts"></a>
 ### 规则部分
 
