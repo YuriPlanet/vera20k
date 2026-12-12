@@ -192,7 +192,8 @@ export interface LauncherOnlineState {
   liveChannels: LobbyChannelSummary[];
   liveMatches: LobbyMatchSummary[];
   liveRunning: LobbyMatchSummary[];
-  leaderboard: LobbyLeaderboardResponse | null;
+  // undefined while waiting for the first response, null if it failed.
+  leaderboard: LobbyLeaderboardResponse | null | undefined;
   selectedSeason: number | null;
   catalog: OnlineMapCatalogResponse | null;
   catalogLoading: boolean;
@@ -601,7 +602,7 @@ export function createInitialLauncherState(): LauncherState {
       liveChannels: [],
       liveMatches: [],
       liveRunning: [],
-      leaderboard: null,
+      leaderboard: undefined,
       selectedSeason: null,
       catalog: null,
       catalogLoading: false,
