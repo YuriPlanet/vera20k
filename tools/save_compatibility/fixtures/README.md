@@ -80,6 +80,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
 | `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115) | `skirmish` |
 | `phobos-timer-blink-color.sav` | `88e5cda1c8` (Phobos `TimerBlinkColorScheme` runtime switch) | `skirmish` |
+| `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -244,7 +245,12 @@ converts with no considered types, which is how those matches recruited.
 The `phobos-timer-blink-color` writer stores Phobos'
 `[AudioVisual] TimerBlinkColorScheme=` in the processed rules in every build,
 layout `0xC63F75CC`. Every earlier world converts with the constructor value 5,
-the third `[Colors]` entry the stock game blinks in. It is the current writer.
+the third `[Colors]` entry the stock game blinks in.
+
+The `phobos-prone-speed-land-only` writer stores each processed type's Phobos
+`ProneSpeed` multiplier and `SecondaryFireSequenceLandOnly` answer, layout
+`0xEF9A0D92`. Every earlier world converts with both absent: the type answers
+from `[General]`, which is how those matches played. It is the current writer.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

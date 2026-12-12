@@ -1067,10 +1067,7 @@ fn compute_walk(
         .then(|| view.interner.object_type(entity.type_ref(), view.rules))
         .flatten();
     let prone_crawls = prone_type.map(|obj| obj.crawls);
-    #[cfg(feature = "phobos")]
-    let prone_multiplier = prone_type.map(|obj| view.rules.prone_speed_for(obj));
-    #[cfg(not(feature = "phobos"))]
-    let prone_multiplier = None;
+    let prone_multiplier = prone_type.and_then(|obj| view.rules.prone_speed_for(obj));
     let object = view.interner.object_type(entity.type_ref(), view.rules);
     let adjusted_speed = super::foot_speed::adjusted_speed(
         entity,
