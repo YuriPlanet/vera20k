@@ -1326,6 +1326,7 @@ fn harvest_cutting(
                     &mut *dirty_cells,
                     rules,
                     overlay_registry,
+                    debug_tools,
                     snap,
                 )? {
                     return Ok(MinerAsk::Done);
@@ -1484,6 +1485,7 @@ pub(crate) fn harvest_ore_tick_for_test(
         dirty_cells,
         rules,
         overlay_registry,
+        &crate::sim::world::gated::DebugTools::default(),
         &mut snap,
     );
     // The owner takes the working copy back onto its record.
@@ -1524,6 +1526,7 @@ fn harvest_ore_tick(
     dirty_cells: &mut DirtyCells,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     snap: &mut MinerSnapshot,
 ) -> Result<bool, TiberiumImageError> {
     let id = snap.entity_id;
@@ -1557,6 +1560,35 @@ fn harvest_ore_tick(
     {
         arm_stage(&mut *substrate, id, now, 0);
         return Ok(false);
+    }
+    // Infinite Ore: a cut still fills the hold, but the cell keeps its
+    // density, so the field never runs dry. Weeders already produce without
+    // reduction above, and craters keep their ordinary reduction.
+    if !weeder
+        && crate::sim::cheats::cheat_flags(debug_tools).infinite_ore
+        && let Some(view) = overlay_grid
+            .as_ref()
+            .zip(overlay_registry)
+            .and_then(|(grid, registry)| {
+                crate::sim::tiberium::tiberium_cell_view(
+                    grid,
+                    registry,
+                    &rules.tiberium_types,
+                    cell,
+                )
+                .ok()
+                .flatten()
+            })
+        && let Some(bale) = CargoBale::of_type(view.tiberium_type, view.resource_type, rules)
+    {
+        snap.miner.add_bales(bale, 1);
+        arm_stage(
+            &mut *substrate,
+            id,
+            now,
+            load_rate(super::ore_scan::HarvestField::Ore, rules, object),
+        );
+        return Ok(true);
     }
     if weeder {
         // `0x0073D4A6..0x0073D570`: `Reduce_Weed` only redraws the vein

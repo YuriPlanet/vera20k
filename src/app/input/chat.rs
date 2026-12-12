@@ -146,6 +146,14 @@ pub enum SkirmishCommand {
         level: Option<AiLevel>,
         house: Option<String>,
     },
+    /// `/money` without an amount toggles infinite money.
+    ToggleMoney,
+    /// `/build`: toggles instant build.
+    ToggleBuild,
+    /// `/ore`: toggles the trainer's infinite ore.
+    ToggleOre,
+    /// `/elite`: promotes the selected units to Elite.
+    Elite,
 }
 
 pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
@@ -162,9 +170,14 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
     } else if name.eq_ignore_ascii_case("spysat") {
         SkirmishCommand::Apply(SkirmishCheat::SpySat)
     } else if name.eq_ignore_ascii_case("money") {
-        SkirmishCommand::Apply(SkirmishCheat::Money(
-            words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?,
-        ))
+        match words.next() {
+            Some(amount) => SkirmishCommand::Apply(SkirmishCheat::Money(
+                amount.parse().map_err(|_| USAGE)?,
+            )),
+            None => SkirmishCommand::ToggleMoney,
+        }
+    } else if name.eq_ignore_ascii_case("build") || name.eq_ignore_ascii_case("instantbuild") {
+        SkirmishCommand::ToggleBuild
     } else if name.eq_ignore_ascii_case("spawn") || name.eq_ignore_ascii_case("rhino") {
         let type_id = if name.eq_ignore_ascii_case("rhino") {
             "HTNK"
@@ -187,6 +200,10 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
             level,
             house: words.next().map(str::to_owned),
         }
+    } else if name.eq_ignore_ascii_case("ore") {
+        SkirmishCommand::ToggleOre
+    } else if name.eq_ignore_ascii_case("elite") || name.eq_ignore_ascii_case("promote") {
+        SkirmishCommand::Elite
     } else {
         return Err(USAGE);
     };
@@ -1510,5 +1527,37 @@ mod tests {
             Err("VERA:CheatUsage")
         );
         assert_eq!(parse_skirmish_command("/ai brutal"), Err("VERA:CheatUsage"));
+    }
+
+    #[test]
+    fn ore_and_elite_commands_parse() {
+        assert_eq!(
+            parse_skirmish_command("/money"),
+            Ok(SkirmishCommand::ToggleMoney)
+        );
+        assert_eq!(
+            parse_skirmish_command("/money 5000"),
+            Ok(SkirmishCommand::Apply(SkirmishCheat::Money(5000)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build"),
+            Ok(SkirmishCommand::ToggleBuild)
+        );
+        assert_eq!(
+            parse_skirmish_command("/ore"),
+            Ok(SkirmishCommand::ToggleOre)
+        );
+        assert_eq!(
+            parse_skirmish_command("/elite"),
+            Ok(SkirmishCommand::Elite)
+        );
+        assert_eq!(
+            parse_skirmish_command("/promote"),
+            Ok(SkirmishCommand::Elite)
+        );
+        assert_eq!(
+            parse_skirmish_command("/ore now"),
+            Err("VERA:CheatUsage")
+        );
     }
 }

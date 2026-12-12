@@ -13,18 +13,22 @@ already entered.
 | Command | Effect |
 | --- | --- |
 | `/money 10000` | Adds 10,000 credits to your current balance. |
+| `/money` | Toggles infinite money (keeps the balance topped up). |
+| `/build` | Toggles instant build for your house. |
 | `/ai easy` | Moves every computer player to that difficulty. |
 | `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |
+| `/ore` | Toggles infinite ore: a cut fills the harvester but does not lower the cell. |
+| `/elite` | Promotes the selected units to Elite (three stars). |
 | `/spysat` | Reveals the map for your house once. A later shroud reset can hide terrain again. |
 | `/rhino 200` | Places up to 200 Rhino Tanks where you click. |
 | `/spawn ZEP 100` | Places up to 100 Kirov Airships where you click. |
 | `/help` | Lists the commands. |
 
-`/ai` applies at once: the house reads the selected row's combat multipliers
-and every difficulty-indexed AI table, and leaving Hard drops the Brutal VERA
-commander, a Hard-only seat. The change is a trainer write, so it needs
-**Allow cheat codes**, closes replay recording for the match, and never enters
-a network match.
+`/ai`, `/ore` and `/elite` are trainer writes: they need **Allow cheat codes**,
+close replay recording for the match, and never enter a network match. `/ai`
+applies at once: the house reads the selected row's combat multipliers and
+every difficulty-indexed AI table, and leaving Hard drops the Brutal VERA
+commander, a Hard-only seat.
 
 `/spawn` accepts infantry, vehicle, ship and aircraft IDs from the active rules,
 including units added by a mod. Both `/spawn` and `/rhino` accept 1 to 1,000

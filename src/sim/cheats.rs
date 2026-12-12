@@ -41,6 +41,10 @@ pub struct CheatFlags {
     pub build_anywhere: bool,
     /// Keep all granted superweapons of the local player charged to 100% Ready.
     pub instant_superweapons: bool,
+    /// A harvester cuts a bale without lowering the cell's ore density, so an
+    /// ore field never runs dry. Only the harvest path reads it; craters and
+    /// other reduction sources still remove ore.
+    pub infinite_ore: bool,
 }
 
 impl CheatFlags {
@@ -61,6 +65,7 @@ impl CheatFlags {
             || self.tech_boost
             || self.build_anywhere
             || self.instant_superweapons
+            || self.infinite_ore
     }
 }
 
@@ -2101,5 +2106,13 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
             Err(DebugToolsError::Unavailable)
         );
+    }
+
+    #[test]
+    fn infinite_ore_counts_as_a_trainer_write() {
+        let mut flags = CheatFlags::default();
+        assert!(!flags.active());
+        flags.infinite_ore = true;
+        assert!(flags.active());
     }
 }

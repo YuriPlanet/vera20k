@@ -609,6 +609,10 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
         SkirmishCommand::Ai { level, house } => skirmish_ai_difficulty(state, level, house),
+        SkirmishCommand::ToggleOre => skirmish_toggle_ore(state),
+        SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
+        SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
+        SkirmishCommand::Elite => skirmish_promote_selected(state),
         SkirmishCommand::Place(order) => {
             let rt = state
                 .match_state
@@ -743,6 +747,128 @@ fn difficulty_label(difficulty: crate::sim::house_state::HouseDifficulty) -> &'s
         HouseDifficulty::Normal => "normal",
         HouseDifficulty::Hard => "hard",
     }
+}
+
+/// Toggles one trainer flag from chat. The read-only gate runs before any
+/// replay cut, so a refused toggle leaves the recording intact.
+fn skirmish_toggle_trainer_flag(
+    state: &mut AppState,
+    flip: impl FnOnce(&mut crate::sim::cheats::CheatFlags) -> bool,
+    label: &str,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    let mut flags = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .ok_or("VERA:CheatUnavailable")?
+        .simulation
+        .cheat_flags();
+    let on = flip(&mut flags);
+    let modified = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_modified());
+    if !modified {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_diagnostics,
+            state.match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    rt.simulation
+        .set_cheat_flags(flags)
+        .map_err(|_| "VERA:CheatUnavailable")?;
+    rt.simulation.apply_debug_tools(&rt.resources.rules);
+    Ok(format!("{label}: {}", if on { "on" } else { "off" }))
+}
+
+/// `/ore` toggles infinite ore: a harvester cut still fills the hold, but the
+/// cell keeps its density so the field never runs dry.
+fn skirmish_toggle_ore(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_toggle_trainer_flag(
+        state,
+        |flags| {
+            flags.infinite_ore = !flags.infinite_ore;
+            flags.infinite_ore
+        },
+        "Infinite ore",
+    )
+}
+
+/// `/build` toggles instant build for the local player.
+fn skirmish_toggle_instant_build(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_toggle_trainer_flag(
+        state,
+        |flags| {
+            flags.instant_build = !flags.instant_build;
+            flags.instant_build
+        },
+        "Instant build",
+    )
+}
+
+/// `/money` without an amount toggles the infinite-money top-up; a target of
+/// the maximum keeps the balance from ever running short.
+fn skirmish_toggle_infinite_money(state: &mut AppState) -> Result<String, &'static str> {
+    skirmish_toggle_trainer_flag(
+        state,
+        |flags| {
+            flags.infinite_money = !flags.infinite_money;
+            if flags.infinite_money && flags.money_target <= 0 {
+                flags.money_target = crate::sim::cheats::MAX_MONEY_TARGET;
+            }
+            flags.infinite_money
+        },
+        "Infinite money",
+    )
+}
+
+/// `/elite` promotes the selected units of the local player to Elite (three
+/// stars), the same trainer action the cheat panel's button requests.
+fn skirmish_promote_selected(state: &mut AppState) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+    use crate::sim::cheats::TrainerAction;
+
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    let modified = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_modified());
+    if !modified {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_diagnostics,
+            state.match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    rt.simulation
+        .request_trainer_action(TrainerAction::PromoteSelected)
+        .map_err(|_| "VERA:CheatUnavailable")?;
+    rt.simulation.apply_debug_tools(&rt.resources.rules);
+    Ok("Promoted the selected units to Elite".to_owned())
 }
 
 fn cancel_skirmish_spawn(
