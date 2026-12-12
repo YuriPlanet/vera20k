@@ -90,7 +90,9 @@
 //! CrushSlowdownMultiplier`/`SkipCrushSlowdown` and a VehicleType's
 //! `TiltsWhenCrushes.Vehicles`/`TiltsWhenCrushes.Overlays`,
 //! `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`,
-//! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), and the power plant
+//! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
+//! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
+//! `WeaponGroupAsN`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
