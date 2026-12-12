@@ -1227,13 +1227,6 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     let h = grid.height() as usize;
     let total_cells = w * h;
     let sqrt_table = sqrt_approx_table_ref();
-    // A group can use several gaps where the zone route picked only one.
-    // Open those alternatives together, retaining the route for refinement.
-    let passage = if WIDEN {
-        foot_entry.passage(grid, start, goal)
-    } else {
-        None
-    };
     // The start stamp compares just the two levels (0x00429C3B). A fixed
     // deck can sit at the ground's level, so there the layer decides.
     let start_on_bridge = if start_deck.is_some() {
@@ -1241,11 +1234,20 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     } else {
         start_height > start_cell.signed_level()
     };
-    let bend = if WIDEN && passage.is_none() && !start_on_bridge && foot_entry.corridor_driver() {
+    let bend = if WIDEN && !start_on_bridge && foot_entry.corridor_driver() {
         corner::Bend::find(grid, resolved_terrain, foot_entry, start, goal)
     } else {
         None
     };
+    // A gap scan can see an alley on the far side of the very wall
+    // we need to round. Prefer a continuous lane along the visible face
+    // until the corner. Keep real openings and bridges in charge elsewhere.
+    let passage = if WIDEN && !bend.is_some_and(|bend| bend.open_turn()) {
+        foot_entry.passage(grid, start, goal)
+    } else {
+        None
+    };
+    let bend = bend.filter(|_| passage.is_none());
     let shift = if WIDEN
         && foot_entry.coordinated_departure()
         && passage.is_none()

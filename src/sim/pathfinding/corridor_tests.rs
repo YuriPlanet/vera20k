@@ -890,3 +890,52 @@ fn coordinated_rows_only_shift_across_a_clear_approach() {
     grid.set_blocked(18, 14, true);
     assert!(shift(&grid).is_none());
 }
+
+#[test]
+fn an_alley_behind_a_solid_row_does_not_redirect_the_approach() {
+    struct Factories<'a> {
+        grid: &'a PathGrid,
+        scanned: std::cell::Cell<bool>,
+    }
+    impl SearchFootEntry for Factories<'_> {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+        fn corridor_window(&self) -> Option<u16> {
+            Some(24)
+        }
+        fn corridor_peer(&self, pos: (u16, u16), _: MovementLayer) -> Option<(u16, u16)> {
+            (pos == (6, 26)).then_some((30, 3))
+        }
+        fn passage(&self, _: &PathGrid, _: (u16, u16), _: (u16, u16)) -> Option<Passage> {
+            self.scanned.set(true);
+            None
+        }
+        fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
+            WalkableEntry::new(self.grid).classify(q)
+        }
+    }
+
+    let mut grid = PathGrid::new(40, 40);
+    for x in 3..=27 {
+        for y in (20..=22).chain(14..=16) {
+            grid.set_blocked(x, y, true);
+        }
+    }
+    let entry = Factories {
+        grid: &grid,
+        scanned: std::cell::Cell::new(false),
+    };
+    let path = search(&grid, (7, 26), (31, 3), &entry).unwrap();
+    assert!(!entry.scanned.get());
+    assert!(path.iter().all(|p| p.rx > 27 || p.ry >= 23));
+
+    grid.set_blocked(18, 26, true);
+    let entry = Factories {
+        grid: &grid,
+        scanned: std::cell::Cell::new(false),
+    };
+    let path = search(&grid, (7, 26), (31, 3), &entry).unwrap();
+    assert!(entry.scanned.get());
+    assert!(path.iter().all(|p| grid.is_walkable(p.rx, p.ry)));
+}

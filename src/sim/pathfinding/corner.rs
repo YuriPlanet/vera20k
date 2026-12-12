@@ -49,6 +49,7 @@ pub(super) struct Turn {
     span: i32,
     tail: i32,
     offset: i32,
+    open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -60,6 +61,10 @@ pub(super) struct Bypass {
 }
 
 impl Bend {
+    pub(super) fn open_turn(self) -> bool {
+        matches!(self, Self::Turn(turn) if turn.open)
+    }
+
     pub(super) fn find<E: SearchFootEntry + ?Sized>(
         grid: &PathGrid,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -209,6 +214,7 @@ impl Bend {
                 leave,
                 span,
                 offset,
+                open: offset == 0 && (1..=lead).all(|x| block(x, 0) == Some(false)),
                 tail: v + tail,
             }));
         }
