@@ -157,7 +157,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   } = deps;
 
   let initialSnapshotSeq = 0;
-  let leaderboardRequest = 0;
+  let pendingLeaderboard: { url: string; season: number | null } | null = null;
   let watchLaunchPending = false;
 
   function requestLadderForNames(names: string[]): void {
@@ -2270,8 +2270,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           // a season changes or the first result makes the cached empty board stale.
           const board = state.online.leaderboard;
           const firstResult = board?.total === 0 && Array.isArray(p.records) && p.records.length > 0;
-          if (board && (board.season !== nextSeason || firstResult) &&
-              state.online.selectedSeason === null && isLiveOnline()) {
+          if (board && state.online.selectedSeason !== null) {
+            // Quick Match still needs the live season while these rows stay archived.
+            board.running = nextSeason;
+          } else if (board && (board.season !== nextSeason || firstResult) &&
+                     pendingLeaderboard?.season == null && isLiveOnline()) {
             state.online.leaderboard = undefined;
             void loadLeaderboard(null).then(() => {
               if (state.subTab === 'leaderboard' || state.subTab === 'quickmatch') renderAll();
@@ -2713,10 +2716,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   // Keep the season selector and its rows together, even if an earlier
   // request finishes after the user has switched seasons.
   async function loadLeaderboard(season: number | null): Promise<boolean | undefined> {
-    const request = ++leaderboardRequest;
-    const url = state.online.lobbyUrl;
-    const board = await fetchLobbyLeaderboard(url, season).catch(() => null);
-    if (request !== leaderboardRequest || url !== state.online.lobbyUrl) return;
+    const request = { url: state.online.lobbyUrl, season };
+    pendingLeaderboard = request;
+    const board = await fetchLobbyLeaderboard(request.url, season).catch(() => null);
+    if (request !== pendingLeaderboard) return;
+    pendingLeaderboard = null;
+    if (request.url !== state.online.lobbyUrl) return;
     if (board) {
       state.online.leaderboard = board;
       state.online.selectedSeason = season;

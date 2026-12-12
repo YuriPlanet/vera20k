@@ -86,14 +86,50 @@ describe('Live season leaderboard', () => {
     expect(document.querySelectorAll('#main-stage [data-player-card]')).toHaveLength(2);
   });
 
+  it('keeps Quick Match in the live season when the first standings refresh fails', async () => {
+    app.state.online.leaderboard = empty;
+    mocks.fetchLobbyLeaderboard.mockRejectedValueOnce(new Error('offline'));
+    app.applyLobbyEvents({ cursor: 1, events: [{ kind: 'ladder', payload: { season: 1, records: [player] } }] });
+    app.setTopSection('multiplayer', 'quickmatch');
+    expect(text()).toContain('SEASON 1 · RANKED 1v1');
+    await flushAsync();
+    expect(app.state.online.leaderboard).toBeNull();
+    expect(text()).toContain('SEASON 1 · RANKED 1v1');
+    app.setSubTab('leaderboard');
+    expect(text()).toContain('Couldn’t load the leaderboard');
+  });
+
+  it('does not replace a pending archive request with an automatic live refresh', async () => {
+    const live = { ...empty, season: 2, running: 2, seasons: [{ number: 1, started_at: 100, ended_at: 200 }] };
+    app.state.online.leaderboard = live;
+    app.state.online.ladderSeason = 2;
+    app.renderAll();
+    let reply!: (board: typeof live) => void;
+    mocks.fetchLobbyLeaderboard.mockReturnValueOnce(new Promise<typeof live>(resolve => { reply = resolve; }));
+    const select = document.querySelector<HTMLSelectElement>('#lb-season-select')!;
+    select.value = '1';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(mocks.fetchLobbyLeaderboard).toHaveBeenCalledWith(app.state.online.lobbyUrl, 1);
+    app.applyLobbyEvents({ cursor: 1, events: [{ kind: 'ladder', payload: { season: 2, records: [player] } }] });
+    reply({ ...live, season: 1 });
+    await flushAsync();
+    expect(mocks.fetchLobbyLeaderboard).toHaveBeenCalledTimes(1);
+    expect(app.state.online.selectedSeason).toBe(1);
+    expect(text()).toContain('No players were ranked in this season');
+    app.setSubTab('quickmatch');
+    expect(text()).toContain('SEASON 2 · RANKED 1v1');
+  });
+
   it('keeps an empty archived season on screen when the live ladder changes', () => {
     app.state.online.selectedSeason = 1;
-    app.state.online.leaderboard = { ...empty, running: 2, seasons: [{ number: 1, started_at: 100, ended_at: 200 }] };
+    app.state.online.leaderboard = { ...empty, running: null, seasons: [{ number: 1, started_at: 100, ended_at: 200 }] };
     app.renderAll();
     app.applyLobbyEvents({ cursor: 1, events: [{ kind: 'ladder', payload: { season: 2, records: [player] } }] });
     expect(mocks.fetchLobbyLeaderboard).not.toHaveBeenCalled();
     expect(text()).toContain('No players were ranked in this season');
     expect(text()).not.toContain('Season 1 is live');
+    app.setSubTab('quickmatch');
+    expect(text()).toContain('SEASON 2 · RANKED 1v1');
   });
 });
 
