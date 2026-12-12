@@ -242,21 +242,13 @@ fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
     }
 }
 
-/// Populate and install a fresh Keyboard Options dialog state for `parent`.
-/// When opening from `KeyboardParent::GameControls`, the host shell must enter
-/// `InGameMenuState::Keyboard` first.
-pub fn install(
-    window: &PlatformWindow,
-    dialog: &mut Option<KeyboardState>,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    parent: KeyboardParent,
-) {
+/// Both desktop editors offer the commands enabled by the selected game's rules.
+pub fn command_rows(rules: Option<&RuleSet>, strings: &Strings) -> Vec<KeyboardCommandRow> {
     let sw_sidebar_globals = rules
         .filter(|rules| rules.phobos())
         .map(|rules| rules.sw_sidebar);
     let ares = rules.is_some_and(RuleSet::ares);
-    let commands = registered_commands()
+    registered_commands()
         .iter()
         .enumerate()
         .filter(|(_, metadata)| ares || !hotkeys::catalog::is_ares_command(metadata.command))
@@ -273,7 +265,20 @@ pub fn install(
             category: localized(strings, metadata.category_key, None),
             description: localized(strings, metadata.description_key, metadata.parameter),
         })
-        .collect();
+        .collect()
+}
+
+/// Populate and install a fresh Keyboard Options dialog state for `parent`.
+/// When opening from `KeyboardParent::GameControls`, the host shell must enter
+/// `InGameMenuState::Keyboard` first.
+pub fn install(
+    window: &PlatformWindow,
+    dialog: &mut Option<KeyboardState>,
+    rules: Option<&RuleSet>,
+    strings: &Strings,
+    parent: KeyboardParent,
+) {
+    let commands = command_rows(rules, strings);
     *dialog = Some(KeyboardState::new(
         parent,
         commands,

@@ -443,9 +443,8 @@ impl ObjectType {
             is_dropship: section.read_bool("IsDropship", false),
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
-            #[cfg(feature = "phobos")]
             prone_speed: if category == ObjectCategory::Infantry {
-                section.read_phobos_nullable_double("ProneSpeed", None)
+                phobos_read(|| section.read_phobos_nullable_double("ProneSpeed", None))
             } else {
                 None
             },
@@ -961,6 +960,13 @@ impl ObjectType {
             deploying_anim: None,
             ammo: section.read_int("Ammo", -1),
             initial_ammo: section.read_int("InitialAmmo", -1),
+            // Phobos UnitTypeExt only, so other categories neither read the
+            // key nor open the Phobos switch with it.
+            ammo_add_on_deploy: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_int("Ammo.AddOnDeploy", 0))
+            } else {
+                0
+            },
             // TechnoTypeClass::ReadINI71486A..7148B2, raw signed frames.
             // The retained section folds each reached pass with its current
             // member as the next default; no time conversion or clamp.
@@ -996,6 +1002,7 @@ impl ObjectType {
             // (`0x00523788`); the per-pass ART read projects over it
             // ([`InfantryArt`]). Other types have no such field.
             crawls: category == ObjectCategory::Infantry,
+            secondary_fire_sequence_land_only: None,
             fire_up_frame: 0,
             fire_prone_frame: 0,
             secondary_fire_frame: 0,

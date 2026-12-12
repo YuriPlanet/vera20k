@@ -74,7 +74,8 @@
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
 //! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,
 //! `KeepTargetOnMove.Weapon`, `KeepTargetOnMove.NoMorePursuit` and
-//! `KeepTargetOnMove.ExtraDistance`), the
+//! `KeepTargetOnMove.ExtraDistance`), the simple-deploy ammo change (a
+//! VehicleType's `Ammo.AddOnDeploy`), the
 //! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
@@ -92,7 +93,11 @@
 //! `*LocomotorMakesWake` switches and a TechnoType's
 //! `MakesWake`/`Wake`/`Wake.Grapple`/`Wake.Sinking`), the infantry auto-deploy
 //! key (`[General] InfantryAutoDeploy` and an InfantryType's
-//! `InfantryAutoDeploy`), and the warhead animation enhancements (a
+//! `InfantryAutoDeploy`), the prone speed keys (`[General] ProneSpeed.Crawls`
+//! and `ProneSpeed.NoCrawls`, and an InfantryType's `ProneSpeed`), the land-only
+//! secondary-fire sequences (`[General] SecondaryFireSequenceLandOnly` and an
+//! infantry Image section's key of the same name), and the warhead animation
+//! enhancements (a
 //! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
 //! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
 //! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,

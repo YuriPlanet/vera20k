@@ -24,18 +24,7 @@ pub fn import_legacy(paths: &PathsConfig) -> io::Result<()> {
         return Ok(());
     }
     let sources = [paths.legacy_settings_dir(), paths.ra2_dir.as_path()];
-    let mut profile = read_legacy(&sources, "RA2MD.INI")?.unwrap_or_default();
-    if let Some(keyboard) = read_legacy(&sources, "KeyboardMD.ini")? {
-        let ini = IniFile::from_bytes(&keyboard)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-        if let Some(hotkeys) = ini.section("Hotkey") {
-            profile = replace_ini_section(
-                &profile,
-                "Hotkey",
-                &hotkeys.raw_entries().collect::<Vec<_>>(),
-            );
-        }
-    }
+    let profile = legacy_snapshot(paths)?;
     crate::util::file_system::create_dir_all(paths.settings_dir())?;
     // These retain their own schemas and owners, but move out of the retail
     // folder with the options they accompany.
@@ -49,6 +38,24 @@ pub fn import_legacy(paths: &PathsConfig) -> io::Result<()> {
     // Even an empty profile records that import has happened. Deleting/resetting
     // a section later must not bring an old retail preference back.
     create_new(&destination, &profile)
+}
+
+/// Preview exactly what initial import would read, without creating a profile.
+pub fn legacy_snapshot(paths: &PathsConfig) -> io::Result<Vec<u8>> {
+    let sources = [paths.legacy_settings_dir(), paths.ra2_dir.as_path()];
+    let mut profile = read_legacy(&sources, "RA2MD.INI")?.unwrap_or_default();
+    if let Some(keyboard) = read_legacy(&sources, "KeyboardMD.ini")? {
+        let ini = IniFile::from_bytes(&keyboard)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        if let Some(hotkeys) = ini.section("Hotkey") {
+            profile = replace_ini_section(
+                &profile,
+                "Hotkey",
+                &hotkeys.raw_entries().collect::<Vec<_>>(),
+            );
+        }
+    }
+    Ok(profile)
 }
 
 fn read_legacy(directories: &[&Path], name: &str) -> io::Result<Option<Vec<u8>>> {

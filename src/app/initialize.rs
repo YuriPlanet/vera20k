@@ -310,8 +310,9 @@ impl App {
         // automation lane, so it uses exact defaults and its explicit
         // dimensions instead of ingesting operator argv/profile screen state.
         let mut main_menu_shell_error = None;
-        let mut personal_rules = crate::rules::personal_rules::PersonalRules::default();
         let mut startup_problem = None;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let mut profile_lock = None;
         let game_config = GameConfig::load()
             .and_then(|config| match replay_retail_directory {
                 Some(directory) => config.with_retail_directory(directory.to_owned()),
@@ -325,6 +326,14 @@ impl App {
                 if capture_dimensions.is_none()
                     && crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
                 {
+                    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                    {
+                        profile_lock = crate::app::frontend::desktop_options::hold_game_profile(
+                            config.paths.settings_dir(),
+                        )
+                        .inspect_err(|error| log::warn!("Could not reserve the settings profile: {error}"))
+                        .ok();
+                    }
                     let imported =
                         crate::app::persistence::profile_file::import_legacy(&config.paths);
                     if let Err(error) = imported {
@@ -426,16 +435,7 @@ impl App {
         } else {
             crate::app::shell_wol::LauncherSignIn::default()
         };
-        personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
-        personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
-        for (name, limit) in options_profile.superweapon_limits() {
-            personal_rules.set_superweapon_limit_for(name, i32::from(*limit));
-        }
-        personal_rules.set_fix_original_bugs(options_profile.fix_original_bugs());
-        personal_rules.set_building_production_queue(options_profile.building_production_queue());
-        personal_rules.set_original_ai(options_profile.original_ai());
-        personal_rules.set_per_factory_queues(options_profile.effective_per_factory_queues());
-        personal_rules.set_wasm_budget(options_profile.wasm_budget());
+        let personal_rules = options_profile.personal_rules();
         // The Ares setting holds for the whole launch, as the mod does.
         let ares_setting = spawn_ares.unwrap_or(options_profile.ares());
         if ares_setting != crate::util::ares_launch::AresSetting::Auto {
@@ -743,6 +743,8 @@ impl App {
                 gpu,
                 platform_window,
                 game_config,
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                profile_lock,
                 main_menu_shell_error,
                 startup_files,
                 personal_rules,
@@ -776,6 +778,8 @@ impl App {
         gpu: GpuContext,
         window: super::state::PlatformWindow,
         game_config: Option<GameConfig>,
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        profile_lock: Option<std::fs::File>,
         mut main_menu_shell_error: Option<String>,
         startup_files: StartupFiles,
         personal_rules: crate::rules::personal_rules::PersonalRules,
@@ -1218,6 +1222,8 @@ impl App {
                         crate::app::persistence::intro_play::consume(config.paths.settings_dir())
                     });
                 let config = crate::app::config::Config::new(game_config);
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                let config = config.with_profile_lock(profile_lock);
                 let high_terrain_lift = config.high_terrain_building_lift();
                 let mut state = AppState {
                     platform: PlatformState::new(

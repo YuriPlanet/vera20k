@@ -81,6 +81,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115) | `skirmish` |
 | `phobos-timer-blink-color.sav` | `88e5cda1c8` (Phobos `TimerBlinkColorScheme` runtime switch) | `skirmish` |
 | `phobos-keep-target-on-move.sav` | `a169875fd6` (Phobos `[VehicleType] KeepTargetOnMove`) | `skirmish` |
+| `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -249,8 +250,17 @@ the third `[Colors]` entry the stock game blinks in.
 
 The `phobos-keep-target-on-move` writer adds each unit's
 `keep_target_on_move` latch, layout `0xEE93CC71`. Every older world converts
-with `false`, which is how a stock Move command cleared the target. It is the
-current writer.
+with `false`, which is how a stock Move command cleared the target. It predates
+the prone-speed writer.
+
+The `phobos-prone-speed-land-only` writer stores each processed type's Phobos
+`ProneSpeed` multiplier and `SecondaryFireSequenceLandOnly` answer, layout
+`0xEF9A0D92`. Every earlier world converts with the keep latch false and both
+answers absent: the type answers from `[General]`, which is how those matches
+played. It predates the merged current writer.
+
+The merged current writer stores both the keep-target latch and the
+prone-speed/land-only answers. Its layout and fixture are added below.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

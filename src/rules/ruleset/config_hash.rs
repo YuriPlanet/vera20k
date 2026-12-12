@@ -352,6 +352,31 @@ impl RuleSet {
             }
         }
         if self.phobos {
+            // `SecondaryFireSequenceLandOnly` picks `WetAttack` over
+            // `SecondaryFire`/`SecondaryProne` for a swimming infantryman, and
+            // those sequences gate the secondary shot on different frames. The
+            // stock resolution is true, so only a key that changes it enters
+            // the digest.
+            if !self.general.secondary_fire_sequence_land_only
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.secondary_fire_sequence_land_only.is_some())
+            {
+                b"phobos-secondary-fire-sequence-land-only-v1".hash(&mut hasher);
+                self.general
+                    .secondary_fire_sequence_land_only
+                    .hash(&mut hasher);
+                Self::by_upper_id(
+                    self.object_list
+                        .iter()
+                        .filter(|object| object.category == ObjectCategory::Infantry)
+                        .map(|object| (&object.id, object.secondary_fire_sequence_land_only)),
+                )
+                .hash(&mut hasher);
+            }
+        }
+        if self.phobos {
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.
@@ -732,6 +757,22 @@ impl RuleSet {
                 b"phobos-keep-target-on-move-v1".hash(&mut hasher);
                 keep_targets.hash(&mut hasher);
             }
+        }
+        // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
+        // deploy or undeploy; hash only authored non-zero values so a Phobos
+        // game without the key keeps its earlier digest.
+        let deploy_ammo: BTreeMap<String, i32> = self
+            .object_list
+            .iter()
+            .filter(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Vehicle
+                    && object.ammo_add_on_deploy != 0
+            })
+            .map(|object| (object.id.to_ascii_uppercase(), object.ammo_add_on_deploy))
+            .collect();
+        if self.phobos && !deploy_ammo.is_empty() {
+            b"phobos-ammo-add-on-deploy-v1".hash(&mut hasher);
+            deploy_ammo.hash(&mut hasher);
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of

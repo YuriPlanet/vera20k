@@ -690,10 +690,9 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
     let config = crate::util::config::GameConfig::load().map_err(error)?;
     let profile = crate::app::spawn_probe::existing_profile(config.paths.settings_dir());
     crate::app::spawn_probe::init_probe_language(config.paths.settings_dir(), &profile, None);
-    let personal_rules = crate::app::spawn_probe::existing_personal_rules(&profile);
     let report = crate::app::spawn_probe::probe(
         &config,
-        personal_rules,
+        profile.personal_rules(),
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         map.as_deref(),
         // The mod `set_mod` chose, as config.toml names it on the desktop.

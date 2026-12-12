@@ -1,0 +1,97 @@
+.control-center-tabs [data-settings-tab] {
+  flex: 1 1 auto;
+  padding: 10px 8px;
+  font-size: 12px;
+  letter-spacing: .45px;
+  text-align: center;
+}
+
+/* Game Options occupies the existing Control Center body. Only its active
+   category scrolls, so Apply and Discard stay visible at smaller UI scales. */
+[data-game-options] {
+  --go-text: #e8f2ff;
+  --go-blue: #83caff;
+  --go-muted: #a3bad3;
+  --go-line: #86baf52e;
+  --go-gold: #ffce80;
+  color: var(--go-text);
+  background: #0c1a2cee;
+  font-size: 14px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.go-main { display: grid; grid-template-columns: 175px minmax(0, 1fr); min-height: 0; height: 456px; }
+.go-nav { display: flex; flex-direction: column; padding: 14px 10px; gap: 3px; background: #061225cc; border-inline-end: 1px solid var(--go-line); overflow-y: auto; }
+.go-nav button {
+  position: relative; display: flex; align-items: center; flex-shrink: 0;
+  color: var(--go-muted); font-size: 13px; font-weight: 500;
+  text-align: start; padding: 9px 13px; border-radius: 5px;
+  overflow-wrap: anywhere; min-height: 37px;
+}
+[data-game-options] :is(button,input,select):enabled { cursor: pointer; }
+[data-game-options] :is(button,input,select):focus-visible { outline: 2px solid var(--go-blue); outline-offset: 2px; }
+[data-game-options] :is(button,input,select):disabled { opacity: .46; cursor: default; }
+.go-nav button:hover, .go-secondary:hover, .go-key:hover { color: white; background: #203d60; }
+.go-nav button[aria-current=page] { background: #173a60; color: #a0dbff; font-weight: 600; }
+.go-nav button[data-edited]::after {
+  content: ""; flex-shrink: 0; margin-inline-start: auto; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--go-gold);
+}
+.go-contents { padding: 16px 24px; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+.go-contents h3 { font-size: 18px; font-weight: 600; margin-bottom: 8px; color: white; }
+.go-contents h4 {
+  font-size: 11px; color: var(--go-blue); font-weight: 700;
+  letter-spacing: 1.5px; text-transform: uppercase; margin: 14px 0 3px;
+}
+.go-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; min-height: 44px; border-bottom: 1px solid var(--go-line); }
+.go-row:last-child { border-bottom: 0; }
+.go-title { display: block; min-width: 0; overflow-wrap: anywhere; color: var(--go-text); font-size: 14px; font-weight: 500; }
+.go-row[data-edited] .go-title, .go-key[aria-pressed=true] { color: var(--go-gold); }
+.go-row[data-disabled] .go-title { color: var(--go-muted); }
+.go-title small, .go-muted, .go-note { display: block; color: var(--go-muted); font-size: 12px; margin-top: 2px; font-weight: 400; }
+.go-note { margin: 12px 0; font-size: 13px; overflow-wrap: anywhere; }
+.go-field { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: 0 0 49%; min-width: 0; }
+.go-contents select, .go-key, .go-secondary, .go-footer button:not(.go-apply) {
+  color: var(--go-text); background-color: #152b43; border: 1px solid #416180;
+  border-radius: 5px; min-height: 32px; font-size: 13px; padding: 6px 12px;
+}
+.go-contents select { min-width: 0; width: 100%; height: 34px; padding-inline-end: 26px; text-overflow: ellipsis; }
+.go-contents .go-key { min-width: 98px; max-width: 50%; overflow-wrap: anywhere; }
+.go-contents .go-secondary { margin-inline-end: 8px; flex-shrink: 0; }
+.go-key-tools { display: flex; align-items: center; gap: 8px; }
+.go-field input[type=checkbox] {
+  appearance: none; -webkit-appearance: none; width: 37px; height: 21px; margin: 0; padding: 3px; background: #405775;
+  border-radius: 13px; border: 0; box-shadow: none; flex-shrink: 0;
+}
+.go-field input[type=checkbox]::before { content: ""; display: block; width: 15px; height: 15px; border-radius: 50%; background: #deedff; }
+.go-field input[type=checkbox]:checked { background: #7dccff; }
+.go-field input[type=checkbox]:checked::before { transform: translateX(16px); background: #07233f; }
+[dir=rtl] .go-field input[type=checkbox]:checked::before { transform: translateX(-16px); }
+.go-field input[type=range] {
+  appearance: none; -webkit-appearance: none; direction: ltr; flex: 1; min-width: 40px; width: 100%; height: 26px; margin: 0;
+  background: linear-gradient(to right,#73c2ff 0 var(--pos),#3b5674 var(--pos) 100%) center / 100% 5px no-repeat;
+  border: 0; box-shadow: none;
+}
+.go-field input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; background: #85d0ff; width: 15px; height: 15px;
+  border: 2px solid #0e1e32; border-radius: 50%; box-shadow: 0 0 0 1px #85d0ff;
+}
+.go-field output { font-variant-numeric: tabular-nums; min-width: 42px; text-align: end; font-size: 13px; font-weight: 600; }
+.go-footer {
+  border-top: 1px solid var(--go-line); background: #071428ef; display: flex;
+  align-items: center; flex-shrink: 0; gap: 10px; padding: 12px 20px;
+}
+.go-footer button { padding: 8px 20px; font-weight: 600; min-width: 86px; border-radius: 5px; font-size: 13px; }
+.go-footer button.go-apply:disabled { opacity: .56; }
+.go-status { color: var(--go-muted); font-size: 12px; flex: 1; overflow-wrap: anywhere; }
+.go-warning { color: var(--go-gold); }
+@container (max-width: 595px) {
+  .go-main { grid-template-columns: 140px minmax(0, 1fr); }
+  .go-contents { padding: 12px; }
+  .go-row:has(select, input[type=range]) { display: grid; grid-template-columns: minmax(0,1fr); gap: 5px; }
+  .go-nav { padding-inline: 5px; }
+  .go-nav button { padding-inline: 6px; }
+  .go-footer, .go-key-tools { flex-wrap: wrap; }
+}

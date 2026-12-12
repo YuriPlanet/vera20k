@@ -14,12 +14,25 @@ pub struct Config {
     /// fails. Set once at process start from `GameConfig::load()`; not
     /// mutated afterwards.
     game_config: Option<GameConfig>,
+    /// Keep external option writers out until this game session closes.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    profile_lock: Option<std::fs::File>,
 }
 
 impl Config {
     /// The config start-up loaded, or `None` when loading it failed.
     pub fn new(game_config: Option<GameConfig>) -> Self {
-        Self { game_config }
+        Self {
+            game_config,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            profile_lock: None,
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub fn with_profile_lock(mut self, lock: Option<std::fs::File>) -> Self {
+        self.profile_lock = lock;
+        self
     }
 
     /// The loaded GameConfig; `None` only when config loading or

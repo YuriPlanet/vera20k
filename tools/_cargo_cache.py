@@ -836,16 +836,27 @@ class _Eviction:
 
     def __init__(self, policy: CachePolicy, free_target: int, used: dict, idle_before: float):
         self.policy, self.free_target, self.used, self.idle_before = policy, free_target, used, idle_before
+        # Eviction is all-or-nothing for a profile. In a concurrent build
+        # run the final step to reach 20 GiB free threw away a three-minute-old
+        # fast build's incremental graph and left 23.5 GiB free. Seek the full
+        # headroom from idle and disposable files. Allow the last quarter (at
+        # most 2 GiB) to go unmet before starting another active working set.
+        extra = free_target - policy.min_free_bytes
+        self.active_target = free_target - min(extra // 4, 2 * GIB)
         self.evicted = []  # Profiles in the order their working sets went.
 
     def wanted(self, group: _Group, total: int, incremental: int, free: int) -> bool:
         if group.output:
             return free < self.free_target and self.used[group.profile] < self.idle_before
-        if group.kind == ABANDONED or group.profile in self.evicted or free < self.free_target:
+        if group.kind == ABANDONED or group.profile in self.evicted:
+            return True
+        if group.kind == WORKING_SET and self.used[group.profile] >= self.idle_before:
+            return free < self.active_target
+        if free < self.free_target:
             return True
         over = total > self.policy.cache_bytes or (
             group.incremental and incremental > self.policy.incremental_bytes)
-        return over and (group.kind == DISPOSABLE or self.used[group.profile] < self.idle_before)
+        return over
 
     def take(self, group: _Group) -> bool:
         """Note a group the pass takes; True when it starts its profile's eviction."""

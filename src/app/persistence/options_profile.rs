@@ -713,7 +713,7 @@ impl RetailOptionsLoad {
         Self::from_ini_snapshot(startup, Some(&ini))
     }
 
-    fn from_ini_snapshot(startup: &RetailStartupOptions, ini: Option<&IniFile>) -> Self {
+    pub fn from_ini_snapshot(startup: &RetailStartupOptions, ini: Option<&IniFile>) -> Self {
         let mut retained_profile = RetailOptionsProfile::from_startup(startup);
 
         // Retail provenance: WinMain's pre-window Video-only read and paired
@@ -1648,6 +1648,23 @@ impl RetailOptionsProfile {
     pub fn minimap_beacons(&self) -> bool {
         self.minimap_beacons
     }
+
+    /// The player's own rules for startup and an offline skirmish probe.
+    pub fn personal_rules(&self) -> crate::rules::personal_rules::PersonalRules {
+        let mut rules = crate::rules::personal_rules::PersonalRules::default();
+        rules.set_terrain_deformation(self.terrain_deformation());
+        rules.set_superweapon_limit(i32::from(self.superweapon_limit()));
+        for (name, limit) in self.superweapon_limits() {
+            rules.set_superweapon_limit_for(name, i32::from(*limit));
+        }
+        rules.set_fix_original_bugs(self.fix_original_bugs());
+        rules.set_building_production_queue(self.building_production_queue());
+        rules.set_original_ai(self.original_ai());
+        rules.set_per_factory_queues(self.effective_per_factory_queues());
+        rules.set_wasm_budget(self.wasm_budget());
+        rules
+    }
+
     pub fn terrain_deformation(&self) -> bool {
         self.terrain_deformation
     }
