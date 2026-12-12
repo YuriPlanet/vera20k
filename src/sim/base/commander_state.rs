@@ -224,6 +224,54 @@ pub struct Hunt {
     pub frame: u32,
 }
 
+/// The current purpose of the army and its factories. A short hold
+/// time keeps a scout briefly crossing sight from changing the plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Approach {
+    #[default]
+    Develop,
+    Defend,
+    Raid,
+    Siege,
+    Counter,
+    LastStand,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Strategy {
+    pub approach: Approach,
+    pub since: u32,
+    pub collapse_since: Option<u32>,
+    /// Cash plus expenditure. A change reveals new receipts even while
+    /// the factories spend each deposit immediately.
+    pub receipts: i64,
+    pub last_receipt: u32,
+    pub expecting_refund: bool,
+    pub losses: u32,
+    pub last_loss: u32,
+    /// A temporarily blocked factory deserves a chance to finish.
+    pub idle_since: Option<u32>,
+    pub output: u32,
+}
+
+impl std::hash::Hash for Strategy {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // A legacy commander never enters strategic planning.
+        if *self != Self::default() {
+            self.approach.hash(state);
+            self.since.hash(state);
+            self.collapse_since.hash(state);
+            self.receipts.hash(state);
+            self.last_receipt.hash(state);
+            self.expecting_refund.hash(state);
+            self.losses.hash(state);
+            self.last_loss.hash(state);
+            self.idle_since.hash(state);
+            self.output.hash(state);
+        }
+    }
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -393,6 +441,8 @@ pub struct ArmyState {
     /// hunters met the enemy, and their prey's.
     #[serde(default)]
     pub hunt_fails: Vec<((u16, u16), u32)>,
+    #[serde(default)]
+    pub strategy: Strategy,
 }
 
 /// One enemy object the commander remembers.

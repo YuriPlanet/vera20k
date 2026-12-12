@@ -531,6 +531,26 @@ pub(crate) fn update_production_choices(
         UnitChoiceKind::Infantry,
         UnitChoiceKind::Aircraft,
     ];
+    if house.commander_last_stand() {
+        if let Some(house) = houses.get_mut(&owner) {
+            house.ai_production_mut().clear_building_choice();
+        }
+        choose_units(
+            &substrate.entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            rng,
+            teams,
+            houses,
+            triggers,
+            ext_modules,
+            &ALL,
+        );
+        return;
+    }
     // A campaign runs mode 0's choices (`0x004F9099..0x004F90A1`).
     let mode = if session.rule_policy().uses_managed_ai_base() {
         house.ai_production().mode

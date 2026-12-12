@@ -624,7 +624,12 @@ pub(crate) fn hunt(
         .copied()
         .filter(|unit| distance_sq(unit.cell, view.base_center) <= home_radius * home_radius)
         .collect();
-    let budget = force_of(&home, profiles).value * HUNT_SHARE / 100;
+    let share = match state.strategy.approach {
+        crate::sim::commander_state::Approach::Raid => 50,
+        crate::sim::commander_state::Approach::Defend => 20,
+        _ => HUNT_SHARE,
+    };
+    let budget = force_of(&home, profiles).value * share / 100;
     let mut able: Vec<&Own> = home
         .iter()
         .copied()

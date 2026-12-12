@@ -3597,6 +3597,7 @@ fn choose_target_prefers_main_army_reachable_and_downweights_mobile_refinery() {
         &Memory::default(),
         &profiles,
         &group_tuning,
+        Approach::Develop,
         &buildings,
         &army_bands,
         &[],
@@ -3619,6 +3620,7 @@ fn choose_target_prefers_main_army_reachable_and_downweights_mobile_refinery() {
         &Memory::default(),
         &profiles,
         &legacy_tuning,
+        Approach::Develop,
         &buildings,
         &army_bands,
         &[],
@@ -3655,6 +3657,7 @@ fn choose_target_prefers_main_army_reachable_and_downweights_mobile_refinery() {
         &Memory::default(),
         &profiles,
         &group_tuning,
+        Approach::Develop,
         &reach_buildings,
         &army_bands,
         &[&flier],
@@ -5205,4 +5208,161 @@ fn routine_rally_does_not_reverse_a_recent_interception() {
     unit.mission = Some(MissionType::Move);
     unit.cell = (43, 20);
     assert!(!keep_heading(&state, &unit, (10, 20), 130));
+}
+
+#[test]
+fn next_gen_new_crews_join_a_committed_wave_without_retreating() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[InfantryTypes]\n0=CREW\n[CREW]\nStrength=75\nCost=100\nSpeed=5\nPrimary=TestGun\n\
+         [TestGun]\nDamage=40\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )).unwrap();
+    let mut sim = rival_arena(&rules, 37);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let ty = sim.interner().get("CREW").unwrap();
+    let crew = |id| Own {
+        type_id: ty,
+        kind: Kind::Infantry,
+        ..engineer_at(id, (10, 10))
+    };
+    let mut view = huts_view(3000, vec![crew(1)], vec![]);
+    view.owner = sim.interner().get("Americans").unwrap();
+    view.seen.push(Seen {
+        id: 100,
+        owner: sim.interner().get("Russians").unwrap(),
+        type_id: ty,
+        kind: Kind::Infantry,
+        cell: (11, 10),
+        hp: 75,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    let mut state = ArmyState {
+        mode: Mode::Retreat,
+        scout: Some(1),
+        ..Default::default()
+    };
+    state.strategy.approach = Approach::LastStand;
+    state.strategy.since = 3000;
+    for frame in [3000, 3180, 3390] {
+        view.frame = frame;
+        if frame == 3390 {
+            view.own.push(crew(2));
+        }
+        let mut orders = Orders::new(view.owner, u64::from(frame), frame);
+        let plan = last_stand::run(
+            &sim,
+            &rules,
+            &view,
+            &Memory::default(),
+            &profiles,
+            &BrainTuning::default(),
+            &mut state,
+            &mut orders,
+            &mut Vec::new(),
+        );
+        assert_eq!(state.scout, None);
+        assert_eq!(plan.reserve, 0);
+        if frame == 3000 {
+            assert_eq!(state.mode, Mode::Gather);
+        } else {
+            assert_eq!(state.mode, Mode::Advance);
+            for unit in &view.own {
+                assert!(state.wave.contains(&unit.id));
+                assert_eq!(state.orders[&unit.id].target, 100);
+            }
+        }
+    }
+}
+
+#[test]
+fn next_gen_resumes_a_committed_push_and_reads_pre_strategy_state() {
+    use crate::sim::commander_state::Strategy;
+    let mut state = ArmyState::default();
+    let mut old = serde_json::to_value(&state).unwrap();
+    old.as_object_mut().unwrap().remove("strategy");
+    assert_eq!(serde_json::from_value::<ArmyState>(old).unwrap(), state);
+    state.strategy = Strategy {
+        approach: Approach::LastStand,
+        since: 3010,
+        collapse_since: Some(2800),
+        receipts: 20_000,
+        last_receipt: 2980,
+        expecting_refund: true,
+        idle_since: Some(3080),
+        ..Default::default()
+    };
+    state.mode = Mode::Advance;
+    state.wave = vec![2, 4, 17];
+    let json = serde_json::to_string(&state).unwrap();
+    assert_eq!(serde_json::from_str::<ArmyState>(&json).unwrap(), state);
+}
+
+#[test]
+fn next_gen_final_plan_keeps_payable_fighters_and_discards_rebuilding() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Shell]\nAG=yes\n[Gun]\nDamage=40\nROF=40\nRange=5\nWarhead=AP\nProjectile=Shell\n\
+         [InfantryTypes]\n0=CREW\n1=ENG\n\
+         [CREW]\nCost=100\nSpeed=5\nStrength=75\nPrimary=Gun\nTechLevel=1\nOwner=Americans\n\
+         [ENG]\nCost=500\nSpeed=4\nStrength=75\nEngineer=yes\nTechLevel=1\nOwner=Americans\n\
+         [VehicleTypes]\n0=TANK\n1=MCV\n\
+         [TANK]\nCost=800\nStrength=300\nSpeed=6\nPrimary=Gun\nTechLevel=1\nOwner=Americans\n\
+         [MCV]\nCost=3000\nStrength=600\nSpeed=4\nDeploysInto=YARD\nTechLevel=1\nOwner=Americans\n\
+         [BuildingTypes]\n0=INF\n1=VEH\n2=YARD\n\
+         [INF]\nFactory=InfantryType\nStrength=500\nCost=500\nTechLevel=1\nOwner=Americans\n\
+         [VEH]\nFactory=UnitType\nStrength=1000\nCost=2000\nTechLevel=1\nOwner=Americans\n\
+         [YARD]\nConstructionYard=yes\nFactory=BuildingType\nStrength=1000\nCost=3000\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 73, 40);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_country_for_test(Some(owner));
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    house.economy_mut().set_credits_for_test(150);
+    sim.spawn_object("INF", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    sim.spawn_object("VEH", "Americans", 14, 10, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let mut plan = liquidation::final_plan(
+        &sim,
+        &rules,
+        &view,
+        &Memory::default(),
+        &profiles,
+        rules.vera_ai().brain_tuning(),
+        &ArmyState::default(),
+    );
+    assert_eq!(plan.reserve, 0);
+    assert_eq!(plan.infantry, [0]);
+    assert_eq!(plan.unit, [0]);
+    let mut orders = Orders::new(owner, 0, 0);
+    liquidation::fund(
+        &sim,
+        &rules,
+        &view,
+        &profiles,
+        &mut plan,
+        &mut Default::default(),
+        true,
+        &mut orders,
+        &mut Vec::new(),
+    );
+    assert!(orders.groups.is_empty());
+    assert_eq!(plan.infantry, [0]);
+    assert!(plan.unit.is_empty());
 }

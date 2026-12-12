@@ -279,7 +279,23 @@ pub(super) fn scout(
                         })
                     })
                     .max_by_key(|unit| cheap_key(unit));
-                cheap_fast.or_else(|| {
+                // When the land patrols repeatedly fail to locate a base,
+                // use a free, fast flier that can cross the gap. It still
+                // needs a survivable route and returns on first contact.
+                let aerial = || {
+                    if !tuning.next_gen || frame < 5400 {
+                        return None;
+                    }
+                    land.iter()
+                        .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                        .filter(|unit| {
+                            profiles.get(unit.type_id).is_some_and(|p| {
+                                p.flies && !p.airport_bound && p.speed >= 6 && p.cost <= 1400
+                            })
+                        })
+                        .max_by_key(|unit| cheap_key(unit))
+                };
+                cheap_fast.or_else(aerial).or_else(|| {
                     if state.scout_frame == 0 || frame < 4500 {
                         land.iter()
                             .filter(|unit| eligible(unit) && reaches_unexplored(unit))

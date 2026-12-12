@@ -1769,6 +1769,13 @@ impl HouseState {
         !self.is_human && self.vera_commander.is_some()
     }
 
+    pub(crate) fn commander_last_stand(&self) -> bool {
+        self.plays_commander()
+            && self.vera_commander().is_some_and(|commander| {
+                commander.army.strategy.approach == crate::sim::commander_state::Approach::LastStand
+            })
+    }
+
     pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
         policy.vera_commander_player_rules() && self.plays_commander()
     }

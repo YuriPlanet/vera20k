@@ -40,6 +40,9 @@ use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
 mod cooperation;
 pub(crate) mod expand;
+pub(super) mod last_stand;
+mod liquidation;
+pub(super) mod strategy;
 mod objective;
 pub(crate) mod obstacles;
 mod scouting;
@@ -76,7 +79,7 @@ pub(crate) use crate::sim::commander_state::{
 };
 // Enemies destroyed this close to an attack's middle count as its
 // progress, as they do for kill credit (`commander_bridge`).
-use crate::sim::commander_state::PROGRESS_CELLS;
+use crate::sim::commander_state::{Approach, PROGRESS_CELLS};
 
 const MOVE: u8 = 1;
 const ATTACK_MOVE: u8 = 2;
@@ -2916,6 +2919,7 @@ fn gather(
             memory,
             profiles,
             tuning,
+            state.strategy.approach,
             sites,
             bands,
             fliers,
@@ -2998,7 +3002,6 @@ fn gather(
         };
         // The enemy army it sees far from the target gets back too late to
         // defend it in full (`StrikeAway=`).
-        let approach_exposed = defense.is_empty();
         let away = if tuning.strike_away {
             let (there, away) =
                 groups::split_army(memory, profiles, &state.groups, frame, target.cell, center);
@@ -3071,16 +3074,14 @@ fn gather(
             force.value >= minimum && mobile >= 4 && (frame >= 3600 || force.value >= 2 * minimum);
         // A scouted gap or a counterattack can be worth moving before
         // the normal formation is ready. Don't wait forever on an island.
-        let exposed = frame >= 2700
-            && approach_exposed
-            && raw_odds >= 240
+        let counter = state.strategy.approach == Approach::Counter
             && memory.objects.get(&target.id).is_some_and(|site| {
-                frame.saturating_sub(site.seen) < 360
+                frame.saturating_sub(site.seen) < 600
                     && profiles
                         .get(site.type_id)
                         .is_some_and(|p| p.refinery || p.factory.is_some())
             });
-        let opening = (exposed
+        let opening = (counter
             || away > defense.value
             || (state.raid >= 2000 && frame.saturating_sub(state.raid_frame) < 1200))
             && raw_odds >= 170
@@ -3107,7 +3108,9 @@ fn gather(
         };
         let reinforce =
             partner.is_some() && raw_odds >= 85 && force.value >= minimum * 3 / 4 && mobile >= 3;
-        let go = !tuning.turtle && rested && !raided && (solo || reinforce);
+        let screening = state.strategy.approach == Approach::Defend
+            && force.value < i64::from(tuning.full_attack_value);
+        let go = !tuning.turtle && rested && !raided && !screening && (solo || reinforce);
         if go {
             if tuning.next_gen
                 && let Some(site) = memory.objects.get(&target.id)
@@ -3121,8 +3124,6 @@ fn gather(
                     mobile,
                     if !solo {
                         "allied opening"
-                    } else if exposed && opening {
-                        "scouted gap"
                     } else if opening {
                         "counterattack"
                     } else if siege {
@@ -3301,6 +3302,7 @@ fn choose_target(
     memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
+    approach: Approach,
     buildings: &[(u64, (u16, u16), InternedId)],
     bands: &[Band<'_>],
     fliers: &[&Own],
@@ -3421,7 +3423,7 @@ fn choose_target(
                 && let Some(profile) = profiles.get(type_id)
             {
                 let intent = objective::Objective::for_site(profile, unpowers);
-                score * intent.priority(lean) / 100
+                score * intent.priority(lean, approach, defense.value) / 100
             } else {
                 score
             };
@@ -3574,6 +3576,7 @@ fn advance(
             memory,
             profiles,
             tuning,
+            state.strategy.approach,
             if nearby.is_empty() {
                 buildings
             } else {
@@ -3595,6 +3598,7 @@ fn advance(
                 memory,
                 profiles,
                 tuning,
+                state.strategy.approach,
                 buildings,
                 bands,
                 fliers,
@@ -3849,7 +3853,27 @@ fn advance(
         hold_elsewhere(sim, profiles, state, orders, &away, tuning);
         return;
     }
-    if force.value < i64::from(tuning.min_attack_value) / 4 {
+    // A small surviving group can still take an undefended building it
+    // can see and hit. The ordinary danger and stall checks remain live.
+    let finishing = tuning.next_gen
+        && local.is_empty()
+        && beyond.is_empty()
+        && state
+            .target
+            .and_then(|id| view.contact(id))
+            .is_some_and(|site| {
+                !site.invulnerable
+                    && profiles.get(site.type_id).is_some_and(|target| {
+                        group.iter().any(|unit| {
+                            fighting_profile(profiles, unit).is_some_and(|p| {
+                                let reach = p.ground_range.clamp(1, 24);
+                                distance_sq(unit.cell, site.cell) <= reach * reach
+                                    && p.rate_vs(target) > 0
+                            })
+                        })
+                    })
+            });
+    if force.value < i64::from(tuning.min_attack_value) / 4 && !finishing {
         log.push(format!("attack spent: {} left, regrouping", force.value));
         if tuning.repulses {
             remember_repulse(sim, state, center, frame, met, log);

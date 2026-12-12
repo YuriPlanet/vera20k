@@ -32,8 +32,14 @@ impl Objective {
     /// The field commander's existing synchronized leaning lasts for the
     /// entire gathering phase. Against a powered defense use the opportunity
     /// to shut it down irrespective of the preferred kind of attack.
-    pub(super) fn priority(self, lean: u32) -> i64 {
+    pub(super) fn priority(self, lean: u32, approach: Approach, defenders: i64) -> i64 {
+        // Fresh openings favor income and production. As defenders arrive
+        // the extra incentive falls away, leaving the ordinary target score.
+        let opening = 100_000 / (2000 + defenders.max(0));
         match self {
+            Self::Power if approach == Approach::Siege => 200,
+            Self::Income if approach == Approach::Raid => 130 + opening,
+            Self::Production | Self::Income if approach == Approach::Counter => 120 + opening,
             Self::Power => 160,
             Self::Income if lean_pick(lean, 5, 3) == 0 => 145,
             Self::Production if lean_pick(lean, 5, 3) == 1 => 145,

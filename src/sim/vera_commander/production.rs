@@ -22,7 +22,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 use crate::sim::commander_bridge::player_can_build;
-use crate::sim::commander_state::Plan;
+use crate::sim::commander_state::{Approach, Plan};
 use crate::sim::intern::InternedId;
 use crate::sim::world::{Simulation, cost_of};
 
@@ -105,6 +105,7 @@ pub(crate) fn buildable(
 /// What the army stands against when it chooses what to build.
 #[derive(Default)]
 pub(crate) struct Situation {
+    pub approach: Approach,
     /// The enemy as one force, for the report.
     pub enemy: Force,
     /// The enemy's units (with `AirFront=`, those on the ground and the
@@ -350,7 +351,9 @@ pub(crate) fn edges(army: &Force, situation: &Situation, profiles: &Profiles) ->
 /// The weights of the units front on the ground and in the air: the units
 /// front's, shared by the worth of the enemy's units and fliers.
 fn unit_weights(situation: &Situation) -> (i128, i128, i128) {
-    let (units_weight, static_weight) = if situation.siege_pressure {
+    let (units_weight, static_weight) = if situation.approach == Approach::Defend {
+        (90, 10)
+    } else if situation.siege_pressure {
         (45i128, 55i128)
     } else {
         (UNITS_WEIGHT, STATIC_WEIGHT)
@@ -666,7 +669,8 @@ pub(crate) fn plan(
         }
         // Infantry waits for money while vehicles can be built, but for
         // engineers, requested spies, and the seats free in the army's carriers.
-        let infantry_waits = kind == UnitChoiceKind::Infantry
+        let infantry_waits = situation.approach != Approach::LastStand
+            && kind == UnitChoiceKind::Infantry
             && factories.war_factories > 0
             && money < tuning.infantry_credits
             && !situation.wants_engineer
@@ -868,6 +872,16 @@ pub(crate) fn plan(
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }
+            // Mobility pays more on short-lived openings. Cheap units can
+            // get out of a threatened factory before the enemy reaches it.
+            let speed = i128::from(profile.speed.clamp(3, 10) - 3);
+            let bonus = match situation.approach {
+                Approach::Raid if profile.hits_ground() => speed * speed,
+                Approach::Counter if line_vehicle(profile) => speed * 4,
+                Approach::Defend | Approach::LastStand => 30000 / (i128::from(cost.max(200)) + 600),
+                _ => 0,
+            };
+            entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
             scored.push(entry);
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -902,7 +916,9 @@ pub(crate) fn plan(
                     && infantry_share >= INFANTRY_SHARE
                     && (!rich || (tuning.smart_macro && infantry_share >= 45))
             };
-            if enough || infantry_waits || scored.iter().any(|entry| entry.4) {
+            if situation.approach != Approach::LastStand
+                && (enough || infantry_waits || scored.iter().any(|entry| entry.4))
+            {
                 scored.retain(|entry| entry.4);
             }
         }
@@ -932,7 +948,13 @@ pub(crate) fn plan(
                     .map_or("?", String::as_str)
             ));
         }
-        list.extend(scored.iter().take(3).map(|entry| entry.1));
+        // Keep even the cheapest payable fallback in a final push.
+        let limit = if situation.approach == Approach::LastStand {
+            scored.len()
+        } else {
+            3
+        };
+        list.extend(scored.iter().take(limit).map(|entry| entry.1));
         if let Some(index) = transport {
             notes.push(format!(
                 "{:?}:{}(transport)",

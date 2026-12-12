@@ -37,6 +37,7 @@ mod view;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::command::CommandEnvelope;
+use crate::sim::commander_state::Approach;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::world::{FrameEffects, Simulation};
@@ -413,6 +414,41 @@ fn think(
             &state.memory,
             profiles,
         ));
+    if tuning.next_gen
+        && controls_forces
+        && !module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        )
+    {
+        army::strategy::assess(
+            sim,
+            rules,
+            &view,
+            profiles,
+            &state.memory,
+            &mut state.army,
+            &mut log,
+        );
+        if state.army.strategy.approach == Approach::LastStand {
+            state.wanted_building = None;
+            state.plan = army::last_stand::run(
+                sim,
+                rules,
+                &view,
+                &state.memory,
+                profiles,
+                tuning,
+                &mut state.army,
+                &mut orders,
+                &mut log,
+            );
+            report(sim, owner, frame, log);
+            return orders.groups;
+        }
+    }
     if controls_forces {
         army::think(
             sim,
@@ -626,7 +662,8 @@ fn think(
             ));
     let (_, enemy_defenses_seen) = view.known_enemy(&state.memory, profiles);
     let siege_pressure = tuning.multi_tactics
-        && (enemy_defenses_seen.value >= 3000
+        && (state.army.strategy.approach == Approach::Siege
+            || enemy_defenses_seen.value >= 3000
             || !state.army.stalled.is_empty()
             || state.army.doubt > 0
             || state.army.distrust >= 20);
@@ -692,6 +729,7 @@ fn think(
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         );
     let situation = production::Situation {
+        approach: state.army.strategy.approach,
         enemy: planned.whole,
         enemy_units: planned.units,
         enemy_air: planned.air,
@@ -762,6 +800,7 @@ fn think(
     };
     let tech_time = |frames: i32| {
         frame >= u32::try_from(frames).unwrap_or(0)
+            && (state.army.strategy.approach != Approach::Defend || money >= 3500)
             && factories.war_factories > 0
             && if tuning.smart_macro {
                 econ_ready && (own_army_value >= 4000 || money >= 2000)
@@ -1062,13 +1101,17 @@ fn think(
             ));
         }
     }
+    report(sim, owner, frame, log);
+    orders.groups
+}
+
+fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
     if log::log_enabled!(target: "vera_ai", log::Level::Info) {
         let name = sim.interner().resolve(owner);
         for line in log {
             log::info!(target: "vera_ai", "{name} f={frame}: {line}");
         }
     }
-    orders.groups
 }
 
 /// What one transport is counted to carry before it has any: a landing
