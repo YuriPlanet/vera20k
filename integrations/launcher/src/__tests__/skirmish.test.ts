@@ -29,6 +29,45 @@ afterEach(() => {
 });
 
 describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
+  it.each([
+    ['current engine', '5'.repeat(64)],
+    ['network-only probe', undefined],
+  ] as const)('uses only the selected mode’s offline rules for launch and diagnostics (%s)', async (_, offline) => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 42 });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    const probe = {
+      ...sampleProbe(),
+      game_modes: [
+        { id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: '2'.repeat(64) },
+        { id: 2, rules_digest: '3'.repeat(64), offline_rules_digest: offline },
+      ],
+    };
+    app.state.engine.liveProbeJson = probe;
+    app.state.skirmish.mapPath = '/maps/all_the_fury.map';
+    app.state.skirmish.gameMode = 2;
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(
+      expect.objectContaining({ gameMode: 2, expectedVersion: probe.version, expectedRulesDigest: offline ?? null })
+    );
+
+    // A later probe must not replace the agreement sent at launch.
+    app.state.engine.liveProbeJson = sampleProbe();
+    app.handleEngineExit({
+      pid: 42, mode: 'skirmish', label: 'All The Fury', runDir: '/tmp/run', exitCode: 1,
+      result: 'failed', reason: 'Failed to start', failure: null, rulesParts: null,
+      durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+      document.getElementById('diag-copy')!.click();
+      expect(copy).toHaveBeenCalledWith(expect.stringContaining(`Rules Digest: ${offline ?? 'unknown'}\n`));
+    } finally {
+      copy.mockRestore();
+    }
+  });
+
   it('renders Mods rules breakdown without leaked #acc-hide-on-launch and has zero duplicate DOM IDs across views', async () => {
     app.state.engine.liveProbeJson = sampleProbe();
     app.setTopSection('library', 'mods');

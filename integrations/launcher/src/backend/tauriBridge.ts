@@ -325,6 +325,7 @@ export interface ProbeGameMode {
   id: number;
   name?: string | null;
   rules_digest: string;
+  offline_rules_digest?: string;
   rules_parts?: RulesParts;
 }
 

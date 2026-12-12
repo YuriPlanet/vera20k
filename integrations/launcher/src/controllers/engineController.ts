@@ -799,7 +799,11 @@ export function createEngineController(deps: EngineControllerDeps) {
     return res.newlyUnlocked;
   }
 
-  function getPostMatchContext(): PostMatchContext {
+  function getPostMatchContext(ev: EngineExitEvent, launch: LastLaunchMeta | null): PostMatchContext {
+    const probe = state.engine.liveProbeJson;
+    const rulesDigest = ev.mode === 'skirmish'
+      ? launch?.expectedRulesDigest ?? null
+      : probe?.rules_digest ?? null;
     return {
       get lang() {
         return state.lang;
@@ -808,7 +812,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       veraBin: state.engine.veraBin,
       veraDataDir: state.engine.veraDataDir,
       versionStr: state.engine.versionStr,
-      probeJson: state.engine.liveProbeJson,
+      rulesDigest,
       openModal,
       closeModal,
       showToast,
@@ -843,11 +847,11 @@ export function createEngineController(deps: EngineControllerDeps) {
           runDir: ev.runDir,
           destPath,
           exitSummary: ev,
-          probeSummary: state.engine.liveProbeJson
+          probeSummary: probe
             ? {
-                version: state.engine.liveProbeJson.version,
-                rules_digest: state.engine.liveProbeJson.rules_digest,
-                build_identity: state.engine.liveProbeJson.build_identity,
+                version: probe.version,
+                rules_digest: rulesDigest,
+                build_identity: probe.build_identity,
               }
             : null,
         });
@@ -923,7 +927,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       }
     } else {
       showToast(`${eu.resultFailed}: ${ev.reason || `exit ${ev.exitCode}`}`, 'warning');
-      openEnhancedExitDiagModal(ev, getPostMatchContext());
+      openEnhancedExitDiagModal(ev, getPostMatchContext(ev, launchMeta));
     }
     renderAll();
     const isOnlinePlayerExit = ev.mode === 'online' && !ev.watch;
@@ -1016,7 +1020,7 @@ export function createEngineController(deps: EngineControllerDeps) {
           const cutoff = (launchMeta?.startedEpochMs ?? Date.now() - 60000) - 2000;
           const latestReplay =
             state.localReplays.find((r) => r.playable && r.modifiedEpochMs >= cutoff) || null;
-          openPostMatchModal(ev, launchMeta, latestReplay, getPostMatchContext(), newlyUnlockedBadges);
+          openPostMatchModal(ev, launchMeta, latestReplay, getPostMatchContext(ev, launchMeta), newlyUnlockedBadges);
         }
       })
       .catch(() => {});
@@ -1106,7 +1110,10 @@ export function createEngineController(deps: EngineControllerDeps) {
     const selectedMap = state.localMaps.find((m) => m.path === sk.mapPath);
     clampSkirmishSeatsToMap(getSkirmishMapWaypoints(selectedMap));
     const selectableIndices = getSelectableCountries().map((c) => c.index);
-    const modeDigest = state.engine.liveProbeJson?.game_modes?.find((m) => m.id === sk.gameMode)?.rules_digest;
+    // Older engines only report network rules, which exclude offline settings
+    // such as per-factory queues. Leave the optional check unset on those builds.
+    const expectedRulesDigest =
+      state.engine.liveProbeJson?.game_modes?.find((m) => m.id === sk.gameMode)?.offline_rules_digest ?? null;
 
     try {
       const res = await launchSkirmish({
@@ -1134,7 +1141,7 @@ export function createEngineController(deps: EngineControllerDeps) {
         modFolder: state.user.activeMod,
         selectableCountryIndices: selectableIndices,
         expectedVersion: state.engine.liveProbeJson?.version ?? null,
-        expectedRulesDigest: modeDigest ?? state.engine.liveProbeJson?.rules_digest ?? null,
+        expectedRulesDigest,
         seats: sk.seats.map((s) => ({
           name: s.isAi ? s.name : state.user.name,
           isAi: s.isAi,
@@ -1152,6 +1159,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       );
       state.engine.lastLaunchMeta = {
         mode: 'skirmish',
+        expectedRulesDigest,
         mapPath: sk.mapPath,
         mapName: selectedMap?.name || selectedMap?.filename || 'Skirmish',
         modFolder: state.user.activeMod,

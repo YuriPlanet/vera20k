@@ -1,4 +1,4 @@
-import type { EngineExitEvent, LocalReplayEntry, ProbeResult } from '../backend/tauriBridge';
+import type { EngineExitEvent, LocalReplayEntry } from '../backend/tauriBridge';
 import { pickLang, type UiLang } from '../i18n/translations';
 import {
   achievementName,
@@ -9,6 +9,7 @@ import {
 
 export interface LastLaunchMeta {
   mode: 'skirmish' | 'campaign';
+  expectedRulesDigest?: string | null;
   mapPath?: string;
   mapName?: string;
   modFolder: string | null;
@@ -26,7 +27,7 @@ export interface PostMatchContext {
   veraBin: string | null;
   veraDataDir: string | null;
   versionStr: string | null;
-  probeJson: ProbeResult | null;
+  rulesDigest: string | null;
   openModal: (html: string) => HTMLElement;
   closeModal: () => void;
   showToast: (msg: string, tone?: 'info' | 'success' | 'warning') => void;
@@ -233,7 +234,7 @@ export function openEnhancedExitDiagModal(ev: EngineExitEvent, ctx: PostMatchCon
     `Label: ${ev.label}`,
     `Mode: ${ev.mode} | Exit Code: ${ev.exitCode} | Result: ${ev.result}${ev.failure ? ` (${ev.failure})` : ''}`,
     `Engine Version: ${ctx.versionStr || 'unknown'}`,
-    `Rules Digest: ${ctx.probeJson?.rules_digest || 'unknown'}`,
+    `Rules Digest: ${ctx.rulesDigest || 'unknown'}`,
     `Run Dir: ${ev.runDir}`,
     `Reason: ${ev.reason || `Process exited with code ${ev.exitCode}`}`,
     changedFiles.length > 0
