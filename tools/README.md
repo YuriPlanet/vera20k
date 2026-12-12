@@ -841,7 +841,10 @@ their predecessors and do not postpone normal Cargo retention.
 When Homebrew's `/opt/homebrew/bin/afsctool` is available, a short reserve
 also enables transparent APFS compression from 1 MiB, largest files first.
 Finalized rustc dependency graphs and query caches qualify after ten
-minutes. Debug workspace libraries and metadata with matching Cargo units
+minutes. Below 20 GiB free, the normal admission floor plus one build
+of headroom, graphs and query caches of at least 8 MiB qualify after two
+minutes. Staging requires the admission floor plus 64 MiB and twice the
+file's size. Debug workspace libraries and metadata with matching Cargo units
 qualify after twenty minutes. So do private Mach-O object files listed in
 a finalized session's work-products index when both are old enough. The
 worker ignores unknown index formats and verifies the object type before

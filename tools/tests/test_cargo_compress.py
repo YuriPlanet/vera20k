@@ -219,3 +219,29 @@ class Graphs(unittest.TestCase):
             self.assertEqual(self.visit()['files'], 0)
         self.assertGreater(index.stat().st_mtime, self.old)
         self.assertEqual(obj.stat().st_ino, before.st_ino)
+
+    def test_only_large_finalized_graphs_qualify_sooner_under_pressure(self):
+        smaller = self.graph.with_name('query-cache.bin')
+        smaller.write_bytes(b'Q' * (2 * 1024**2))
+        stamp = time.time() - 3 * 60
+        for path in (self.graph, smaller):
+            os.utime(path, (stamp, stamp))
+        with patch.object(comp.shutil, 'disk_usage', return_value=SimpleNamespace(free=comp.LOW_SPACE)):
+            self.assertEqual(self.visit()['files'], 0)
+        with patch.object(comp.shutil, 'disk_usage', return_value=SimpleNamespace(free=comp.LOW_SPACE - 1)):
+            with cargo_run.file_lock(self.store / 'checkouts' / (self.namespace + '.lock'), time.monotonic()):
+                self.assertEqual(self.visit()['files'], 0)
+            self.assertEqual(self.visit()['files'], 1)
+        self.assertTrue(self.graph.stat().st_flags & comp.UF_COMPRESSED)
+        self.assertFalse(smaller.stat().st_flags)
+
+    def test_small_batch_fits_without_crossing_cargo_reserve(self):
+        small = self.graph.with_name('query-cache.bin')
+        small.write_bytes(b'Q' * (2 * 1024**2))
+        os.utime(small, (self.old, self.old))
+        free = comp.STAGING_RESERVE + 2 * small.stat().st_size
+        self.assertGreater(free - 2 * small.stat().st_size, cache.CachePolicy().min_free_bytes)
+        with patch.object(comp.shutil, 'disk_usage', return_value=SimpleNamespace(free=free)):
+            self.assertEqual(self.visit()['files'], 1)
+        self.assertTrue(small.stat().st_flags & comp.UF_COMPRESSED)
+        self.assertEqual(self.graph.stat().st_ino, self.info.st_ino)

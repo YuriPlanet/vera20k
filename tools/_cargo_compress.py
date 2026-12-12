@@ -37,7 +37,14 @@ PRIVATE_SIZE = struct.pack('=HH5I', 5, 0, 0, 0, 0, 0, 8)
 MIN_AGE = 10 * 60
 MIN_BYTES = 1024**2
 UF_COMPRESSED = 0x20
-STAGING_RESERVE = cache.CachePolicy().min_free_bytes + cache.GIB
+# Large graphs can consume several GiB in one ten-minute interval. When the
+# runner has less than one build of headroom, compact finalized graphs sooner.
+# Keep the admission floor, a metadata margin and twice each file's size.
+_DEFAULT = cache.CachePolicy()
+STAGING_RESERVE = _DEFAULT.min_free_bytes + 64 * 1024**2
+LOW_SPACE = _DEFAULT.min_free_bytes + _DEFAULT.free_headroom_bytes
+LARGE_GRAPH = 8 * 1024**2
+LOW_SPACE_AGE = 2 * 60
 # Do not spend each visit retrying already compressed bitcode or other
 # incompressible data. This can only postpone compression, never authorize it.
 _skipped: dict[Path, tuple] = {}
@@ -141,7 +148,7 @@ def _outputs(profile: Path):
                     continue
 
 
-def _candidates(root: Path, store: Path, now: float):
+def _candidates(root: Path, store: Path, now: float, *, low_space=False):
     directory = root / 'target' / 'owned-worktrees'
     registry = store / 'cache-roots.json'
     if not directory.is_dir() or not registry.exists():
@@ -177,6 +184,8 @@ def _candidates(root: Path, store: Path, now: float):
                     info = path.lstat()
                 except FileNotFoundError:
                     continue
+                if low_space and path.name in METADATA and info.st_size >= LARGE_GRAPH:
+                    age = LOW_SPACE_AGE
                 if (info.st_mode == (stat.S_IFREG | 0o644) and info.st_nlink == 1
                         and info.st_uid == os.getuid() and not info.st_flags
                         and MIN_BYTES <= info.st_size <= cache.GIB
@@ -264,7 +273,8 @@ def compact(root: Path, scratch: Path, goal: int, *, seconds=20) -> dict:
     summary = {'files': 0, 'saved_allocated_bytes': 0}
     if sys.platform != 'darwin' or not COMPRESSOR.is_file():
         return summary
-    if not STAGING_RESERVE + 2 * MIN_BYTES <= shutil.disk_usage(root).free < goal:
+    free = shutil.disk_usage(root).free
+    if not STAGING_RESERVE + 2 * MIN_BYTES <= free < goal:
         return summary
     store = root / '.git' / 'owned-builds'
     cache._plain(scratch)
@@ -274,9 +284,16 @@ def compact(root: Path, scratch: Path, goal: int, *, seconds=20) -> dict:
             # A benchmark may own the machine even when no compiler is running.
             with cargo_run.file_lock(store / 'cargo.lock', time.monotonic(), shared=True):
                 pass
-            for candidate in sorted(_candidates(root, store, time.time())):
-                if time.monotonic() >= deadline or shutil.disk_usage(root).free >= goal:
+            candidates = _candidates(root, store, time.time(), low_space=free < LOW_SPACE)
+            for candidate in sorted(candidates):
+                available = shutil.disk_usage(root).free
+                if time.monotonic() >= deadline or available >= goal:
                     break
+                # Skip oversized files without taking any build locks. The
+                # publication protocol checks headroom again before staging.
+                size = -candidate[0]
+                if available < STAGING_RESERVE + 2 * size:
+                    continue
                 try:
                     saved = _compress(store, scratch, candidate)
                 except (TimeoutError, FileNotFoundError):
