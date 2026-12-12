@@ -916,20 +916,19 @@ fn skirmish_promote_selected(state: &mut AppState) -> Result<String, &'static st
     if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
         return Err("VERA:CheatUnavailable");
     }
-    let trainer_ready = state
+    let sim = &state
         .match_state
         .sim_runtime
         .home_runtime()
-        .is_some_and(|home| home.simulation.trainer_available());
-    if !trainer_ready {
+        .ok_or("VERA:CheatUnavailable")?
+        .simulation;
+    if !sim.trainer_available() {
         return Err("VERA:CheatUnavailable");
     }
-    let modified = state
-        .match_state
-        .sim_runtime
-        .home_runtime()
-        .is_some_and(|home| home.simulation.trainer_modified());
-    if !modified {
+    if !sim.trainer_can_promote_selected() {
+        return Ok("No selected units to promote".to_owned());
+    }
+    if !sim.trainer_modified() {
         sim_tick::close_home_replay_segment_for_new_timeline(
             &state.match_state.sim_runtime,
             &mut state.match_state.match_diagnostics,

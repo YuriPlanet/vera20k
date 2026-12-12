@@ -260,6 +260,15 @@ fn debug_local_owner(session: &ScenarioSession, houses: &Houses) -> Option<Inter
     })
 }
 
+fn promotion_target(entity: &crate::sim::game_entity::GameEntity, owner: InternedId) -> bool {
+    entity.owner() == owner
+        && entity.lifecycle.object_alive()
+        && !entity.death.is_dying()
+        && entity.category() != crate::map::entities::EntityCategory::Structure
+        && entity.seldom.selection.is_selected()
+        && entity.veterancy.rank_kind() != crate::sim::combat::veterancy::VeterancyRank::Elite
+}
+
 fn trainer_write_owner(
     session: &ScenarioSession,
     debug_tools: &DebugTools,
@@ -393,6 +402,16 @@ impl Simulation {
         Ok(())
     }
 
+    /// Check the live selection before ending an unmodified replay.
+    pub fn trainer_can_promote_selected(&self) -> bool {
+        trainer_write_owner(&self.session, &self.debug_tools, &self.houses).is_ok_and(|owner| {
+            self.substrate
+                .entities
+                .values()
+                .any(|entity| promotion_target(entity, owner))
+        })
+    }
+
     pub fn request_trainer_action(&mut self, action: TrainerAction) -> Result<(), DebugToolsError> {
         self.debug_tools.owner = Some(trainer_write_owner(
             &self.session,
@@ -448,6 +467,38 @@ impl Simulation {
         Ok(self.houses[&owner].economy().credits())
     }
 
+    fn trainer_ai_target(
+        &self,
+        target: &str,
+    ) -> Result<(InternedId, &crate::sim::house_state::HouseState), DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let house = self
+            .houses
+            .in_order()
+            .find(|house| self.interner.resolve(house.name()).eq_ignore_ascii_case(target))
+            .ok_or(DebugToolsError::UnknownHouse)?;
+        if house.is_controlled_by_human(self.session.rule_policy())
+            || house.is_defeated()
+            || house.multiplay_passive()
+            || !is_non_observer_house(&self.session, house.name())
+            || matches!(
+                self.interner.resolve(house.name()),
+                "Neutral" | "Civilian" | "Passive" | "Special"
+            )
+        {
+            return Err(DebugToolsError::NotAiHouse);
+        }
+        Ok((owner, house))
+    }
+
+    /// Check a queued change against the live house before closing the replay.
+    pub fn trainer_ai_difficulty(
+        &self,
+        target: &str,
+    ) -> Result<crate::sim::house_state::HouseDifficulty, DebugToolsError> {
+        self.trainer_ai_target(target).map(|(_, house)| house.difficulty())
+    }
+
     /// Point one computer house at another difficulty while the match runs.
     /// The row rewrites the house's live combat biases and every
     /// difficulty-indexed AI table; leaving Hard also drops the Brutal VERA
@@ -460,34 +511,11 @@ impl Simulation {
         difficulty: crate::sim::house_state::HouseDifficulty,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Result<crate::sim::house_state::HouseDifficulty, DebugToolsError> {
-        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let (owner, house) = self.trainer_ai_target(target)?;
+        let target_id = house.name();
+        let previous = house.difficulty();
+        let country = house.country();
         let policy = self.session.rule_policy();
-        let target_id = self
-            .houses
-            .order()
-            .iter()
-            .copied()
-            .find(|id| self.interner.resolve(*id).eq_ignore_ascii_case(target))
-            .ok_or(DebugToolsError::UnknownHouse)?;
-        let name = self.interner.resolve(target_id).to_owned();
-        let (previous, country) = {
-            let house = self
-                .houses
-                .get(&target_id)
-                .ok_or(DebugToolsError::UnknownHouse)?;
-            if house.is_controlled_by_human(policy)
-                || house.is_defeated()
-                || house.multiplay_passive()
-                || !is_non_observer_house(&self.session, target_id)
-                || matches!(
-                    name.as_str(),
-                    "Neutral" | "Civilian" | "Passive" | "Special"
-                )
-            {
-                return Err(DebugToolsError::NotAiHouse);
-            }
-            (house.difficulty(), house.country())
-        };
         if previous == difficulty {
             return Ok(previous);
         }
@@ -906,12 +934,7 @@ impl Simulation {
         }
         if pending & 8 != 0 {
             for entity in self.substrate.entities.values_mut() {
-                if entity.owner() == owner
-                    && entity.lifecycle.object_alive()
-                    && !entity.death.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
-                    && entity.seldom.selection.is_selected()
-                {
+                if promotion_target(entity, owner) {
                     entity.veterancy.set_elite();
                 }
             }
@@ -1414,6 +1437,7 @@ mod tests {
         let enemy = sim.interner.intern("Enemy");
         let inf = sim.interner.intern("E1");
         let bld = sim.interner.intern("GAPOWR");
+        assert!(!sim.trainer_can_promote_selected());
         for (id, house, ty, cat, selected) in [
             (1, owner, inf, crate::map::entities::EntityCategory::Infantry, true),
             (2, owner, inf, crate::map::entities::EntityCategory::Infantry, false),
@@ -1439,9 +1463,12 @@ mod tests {
             }
             sim.substrate.entities.insert(entity);
         }
+        assert!(sim.trainer_can_promote_selected());
         sim.request_trainer_action(TrainerAction::PromoteSelected)
             .unwrap();
         sim.apply_debug_tools(rules);
+        // A selected elite unit, enemy and building cannot be promoted.
+        assert!(!sim.trainer_can_promote_selected());
         assert_eq!(sim.entities().get(1).unwrap().veterancy.rank(), 200);
         assert_eq!(sim.entities().get(2).unwrap().veterancy.rank(), 0);
         assert_eq!(sim.entities().get(3).unwrap().veterancy.rank(), 0);
@@ -2213,6 +2240,10 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             .get_mut(&computer)
             .unwrap()
             .set_is_defeated_for_test(true);
+        assert_eq!(
+            sim.trainer_ai_difficulty("Computer1"),
+            Err(DebugToolsError::NotAiHouse)
+        );
         assert_eq!(
             sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
             Err(DebugToolsError::NotAiHouse)

@@ -837,6 +837,15 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             apply_flags(ctx, |flags| flags.money_target = clamped);
         }
         CheatPanelAction::Action(trainer_action) => {
+            if trainer_action == TrainerAction::PromoteSelected
+                && ctx
+                    .sim_runtime
+                    .home_runtime()
+                    .is_none_or(|rt| !rt.simulation.trainer_can_promote_selected())
+            {
+                ctx.panel.set_status("No selected units to promote".to_owned());
+                return;
+            }
             close_unmodified_recording(ctx);
             let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
                 return;
@@ -1133,25 +1142,19 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             house_key,
             difficulty,
         } => {
-            // Check the authority before the replay cut, as the chat path does.
-            if ctx
-                .sim_runtime
-                .runtime()
-                .is_none_or(|rt| !rt.simulation.trainer_available())
-            {
-                ctx.panel
-                    .set_status("Denied: trainer unavailable".to_owned());
+            // Earlier actions in this queue may have changed the same house
+            // since the panel was drawn.
+            let Some(rt) = ctx.sim_runtime.home_runtime() else {
                 return;
-            }
-            // Picking the difficulty a row already has changes nothing; skip
-            // before cutting the replay segment for no reason.
-            if ctx
-                .panel
-                .snapshot()
-                .ai_computers
-                .iter()
-                .any(|entry| entry.house_key == house_key && entry.difficulty == difficulty)
-            {
+            };
+            let current = match rt.simulation.trainer_ai_difficulty(&house_key) {
+                Ok(current) => current,
+                Err(err) => {
+                    ctx.panel.set_status(format!("Denied: {err}"));
+                    return;
+                }
+            };
+            if current == difficulty {
                 ctx.panel.set_status(format!(
                     "AI {house_key}: {} already",
                     ai_difficulty_label(difficulty)
@@ -1580,6 +1583,56 @@ mod tests {
         let mut host = SimHost::without_drivers_for_test();
         host.install(Some(SimRuntime::from_simulation(sim)));
         (host, owner)
+    }
+
+    #[test]
+    fn queued_ai_changes_use_the_live_difficulty_before_the_panel_refreshes() {
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+        let (mut host, _) = test_host_with_human_house();
+        let sim = &mut host.write_sim(SimWrite::Debug).unwrap().simulation;
+        let computer = sim.intern("Computer1");
+        sim.register_house(HouseState::new(computer, 1, None, false, 0, 10));
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            true,
+        );
+        let mut panel = CheatPanelState::new();
+        panel.set_admitted(true);
+        panel.sync_snapshot(CheatPanelSnapshot {
+            ai_computers: vec![AiComputerEntry {
+                house_key: "Computer1".to_owned(),
+                display_name: "AI #1".to_owned(),
+                color_rgb: [0; 3],
+                difficulty: HouseDifficulty::Normal,
+            }],
+            ..Default::default()
+        });
+        for difficulty in [HouseDifficulty::Hard, HouseDifficulty::Normal] {
+            panel.queue_action(CheatPanelAction::SetAiDifficulty {
+                house_key: "Computer1".to_owned(),
+                difficulty,
+            });
+        }
+        let mut visible = false;
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base_facts(),
+            &mut host,
+            &mut MatchDiagnosticsState::default(),
+            &mut MatchInputState::new(Default::default()),
+            &mut SidebarGadgetState::default(),
+            &mut visible,
+            false,
+            &mut panel,
+            &Strings::new(None),
+            &profile,
+            false,
+            false,
+        ));
+        let sim = &host.home_runtime().unwrap().simulation;
+        assert!(sim.trainer_modified(), "the first change was applied");
+        assert_eq!(sim.houses()[&computer].difficulty(), HouseDifficulty::Normal);
     }
 
     #[test]
