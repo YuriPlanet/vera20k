@@ -2737,7 +2737,8 @@ pub(super) fn emit_admitted_fire(
                     world.map.resolved_terrain.as_ref(),
                     &world.map.shared_cell_dummy,
                     rules,
-                    crate::sim::combat::target_projectile_target(snap.target,
+                    crate::sim::combat::target_projectile_target(
+                        snap.target,
                         &world.terrain_objects,
                         world.map.resolved_terrain.as_ref(),
                     ),
@@ -3030,7 +3031,8 @@ pub(super) fn emit_admitted_fire(
                 },
                 target_on_bridge: super::projectile_delivery::target_on_bridge(
                     &world.substrate.entities,
-                    crate::sim::combat::target_projectile_target(entry_target,
+                    crate::sim::combat::target_projectile_target(
+                        entry_target,
                         &world.terrain_objects,
                         world.map.resolved_terrain.as_ref(),
                     ),
@@ -3155,7 +3157,25 @@ pub(super) fn emit_admitted_fire(
         } else {
             obj.has_turret
         };
-        entity.fire_voxel_recoil(has_turret);
+        // Phobos `TechnoClass_FireAt_TurretRecoil` (`0x6FF0DD`,
+        // `Ext/Techno/Hooks.Firing.cpp:820-833`): a weapon whose
+        // `TurretRecoil.Suppress=yes` skips the whole recoil arm, leaving the
+        // turret and barrel at rest. The shot, rearm and other FireAt tails
+        // are unchanged.
+        //
+        // The same hook replaces the arm for a Phobos game. Its
+        // `UnitExt::RecordRecoilData` (`Ext/Unit/Body.cpp:423-460`) is the arm
+        // for a ground Unit and zeroes both parts' travel first; the extension
+        // documents VehicleType only, and Phobos's non-Unit skip would delete
+        // stock building recoil, so non-Units keep the native arm here.
+        let phobos = rules.phobos();
+        if !weapon.turret_recoil_suppressed(phobos) {
+            if phobos && entity.category() == EntityCategory::Unit {
+                entity.record_phobos_voxel_recoil(has_turret);
+            } else {
+                entity.fire_voxel_recoil(has_turret);
+            }
+        }
     }
     // FireAt6FF15F..6FF1A7: a UseFireParticles weapon with no live +304
     // system builds its AttachedParticleSystem as the Spark arm below does.

@@ -40,6 +40,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 - [建筑类型选择](phobos-building-type-selectable.md)
 - [步兵自动部署](phobos-infantry-auto-deploy.md)
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)
+- [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
 
 其余部分尚未移植，因此没有构建包含它。它的代码仍位于 `cfg(feature = "phobos")` 之后，而它已不再是 Cargo 特性；每个部分在移植时都会进入所有构建，并位于 Phobos 开关之后。该开关沿用 NPatch 的三层：上面的键、游戏数据总开关，以及启动设置。
 
@@ -102,6 +103,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）
 - [钻地移动高度与速度](phobos-subterranean.md)（全局与每类型 `SubterraneanHeight`、`SubterraneanSpeed`）
+- [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（`TurretRecoil.Suppress` 让开火的武器不进入原生后坐臂；后坐键本身是原生的）
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md)（生成器颜色索引可寻址任何`[Colors]`条目）
 - [Superweapon sidebar](phobos-superweapon-sidebar.md)（左边缘超级武器图标、切换和位置热键）
 - [Prone movement speed](phobos-prone-speed.md)（`ProneSpeed` 用于爬行和非爬行俯卧步兵）

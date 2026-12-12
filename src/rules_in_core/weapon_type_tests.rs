@@ -354,6 +354,39 @@ fn authored_phobos_gravity_changes_the_rules_digest() {
 }
 
 #[test]
+fn turret_recoil_suppress_only_applies_while_phobos_plays() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let read = |general: &str, suppress: &str| {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "{general}[WeaponTypes]\n0=W\n[W]\nDamage=10\n\
+             TurretRecoil.Suppress={suppress}\n\
+             [BuildingTypes]\n0=Tower\n[Tower]\nPrimary=W\n"
+        )))
+        .process()
+        .unwrap();
+        let rules = RuleSet::from_processed_rules(&processed).unwrap();
+        let weapon = rules.weapon("W").unwrap();
+        (
+            rules.phobos(),
+            weapon.turret_recoil_suppressed(rules.phobos()),
+        )
+    };
+    // The key alone counts under `Phobos=no`, but only a Phobos game reads it.
+    assert_eq!(read("[General]\nPhobos=yes\n", "yes"), (true, true));
+    assert_eq!(read("[General]\nPhobos=yes\n", "no"), (true, false));
+    assert_eq!(read("[General]\nPhobos=no\n", "yes"), (false, false));
+    // A weapon's key alone switches Phobos on, as every Phobos reader's does.
+    assert_eq!(read("", "yes"), (true, true));
+    assert_eq!(
+        WeaponType::from_ini_section("W", IniSection::empty()).turret_recoil_suppressed(true),
+        false,
+        "the constructor default leaves recoil armed"
+    );
+}
+
+#[test]
 fn authored_phobos_target_and_laser_flags_change_the_rules_digest() {
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::ruleset::RuleSet;
