@@ -89,7 +89,11 @@
 //! `*LocomotorMakesWake` switches and a TechnoType's
 //! `MakesWake`/`Wake`/`Wake.Grapple`/`Wake.Sinking`), the infantry auto-deploy
 //! key (`[General] InfantryAutoDeploy` and an InfantryType's
-//! `InfantryAutoDeploy`), and the warhead animation enhancements (a
+//! `InfantryAutoDeploy`), the prone speed keys (`[General] ProneSpeed.Crawls`
+//! and `ProneSpeed.NoCrawls`, and an InfantryType's `ProneSpeed`), the land-only
+//! secondary-fire sequences (`[General] SecondaryFireSequenceLandOnly` and an
+//! infantry Image section's key of the same name), and the warhead animation
+//! enhancements (a
 //! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
 //! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
 //! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,

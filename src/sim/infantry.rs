@@ -1614,5 +1614,19 @@ mod tests {
             apply_prone_speed(SimFixed::from_num(11), false, None),
             SimFixed::from_num(16)
         );
+        // The Phobos arms are a plain binary64 product truncated toward zero,
+        // so 0.67 at eleven leptons is 7 where the retail arm says 8.
+        assert_eq!(
+            apply_prone_speed(SimFixed::from_num(10), true, Some(0.67)),
+            SimFixed::from_num(6)
+        );
+        assert_eq!(
+            apply_prone_speed(SimFixed::from_num(11), true, Some(0.67)),
+            SimFixed::from_num(7)
+        );
+        assert_eq!(
+            apply_prone_speed(SimFixed::from_num(10), false, Some(1.5)),
+            SimFixed::from_num(15)
+        );
     }
 }

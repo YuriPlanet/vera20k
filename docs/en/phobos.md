@@ -118,6 +118,7 @@ Supported extensions:
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` for crawling and non-crawling prone infantry)
+- [Land-only secondary-fire sequences](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` keeps `SecondaryFire`/`SecondaryProne` off the water)
 - [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` for every building type)
 - [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` names a `[Colors]` entry)
 - [Missing cameo](phobos-missing-cameo.md) (`[AudioVisual] MissingCameo=` for types with no cameo art)
@@ -204,6 +205,7 @@ The features ported here originate with:
 - Unlimited skirmish colours - **Morton**.
 - Superweapon sidebar - **NetsuNegi**, **CrimRecya**.
 - Prone speed customization - **TaranDahl**.
+- Land-only secondary-fire sequences - **TaranDahl**.
 - Type select for buildings - **TaranDahl** (code), **Ollerus** (doc).
 - Flashing Technos on selecting - **Fryone**.
 - Warhead self-damaging toggle (`AllowDamageOnSelf`) - **Starkku**; its and

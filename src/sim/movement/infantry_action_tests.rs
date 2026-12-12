@@ -972,3 +972,29 @@ fn ra2_admits_down_for_a_non_crawling_type_and_keeps_the_prone_speed_bonus() {
         }
     }
 }
+
+#[test]
+fn water_remap_sends_secondary_fire_and_prone_to_wet_attack_under_the_land_only_key() {
+    for requested in [DO_SECONDARY_FIRE, DO_SECONDARY_PRONE] {
+        assert_eq!(remap_water_action(requested, false, true), DO_WET_ATTACK);
+        assert_eq!(remap_water_action(requested, false, false), requested);
+    }
+    // The native rows keep their own targets whatever the key says.
+    assert_eq!(remap_water_action(4, false, true), DO_WET_ATTACK);
+    assert_eq!(remap_water_action(8, false, false), DO_WET_ATTACK);
+    assert_eq!(remap_water_action(DO_WALK, false, false), DO_SWIM);
+    assert_eq!(remap_water_action(DO_CRAWL, false, true), DO_SWIM);
+    assert_eq!(remap_water_action(DO_READY, false, true), DO_TREAD);
+    assert_eq!(remap_water_action(DO_PRONE, false, true), DO_TREAD);
+    assert_eq!(remap_water_action(5, false, false), 5);
+    assert_eq!(remap_water_action(5, true, false), DO_TREAD);
+    assert_eq!(remap_water_action(12, false, true), 21);
+    assert_eq!(
+        remap_water_action(DO_WET_ATTACK, false, true),
+        DO_WET_ATTACK
+    );
+    assert_eq!(
+        remap_water_action(DO_SECONDARY_FIRE, true, false),
+        DO_SECONDARY_FIRE
+    );
+}
