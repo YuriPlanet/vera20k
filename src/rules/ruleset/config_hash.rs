@@ -1516,6 +1516,7 @@ impl RuleSet {
                             &object.spawns,
                             &object.explosion_anims,
                             &object.destroy_anims,
+                            &object.phobos_destroy_anim_random,
                             &object.dead_bodies,
                         ),
                         (

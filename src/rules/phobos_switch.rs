@@ -53,7 +53,9 @@
 //! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
 //! switch (`[General] DisableOveroptimizationInTargeting`), the repair step
 //! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
-//! moving check (`[General] ReadyToNextMission.MovingCheck`), the optional
+//! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
+//! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
+//! `DestroyAnim.Random`), the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), the timer blink colour (`[AudioVisual]
 //! TimerBlinkColorScheme`), and custom insignia (`[InsigniaTypes]`,

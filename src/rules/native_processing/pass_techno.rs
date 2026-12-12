@@ -1056,6 +1056,9 @@ impl RulesPassProcessor {
                 .techno_references
                 .destroy_anim = anims;
         }
+        let reference = &mut self.family_mut(family)[index].techno_references;
+        reference.destroy_anim_random =
+            raw.read_phobos_nullable_bool("DestroyAnim.Random", reference.destroy_anim_random);
         if let Some(system) = self.resolve_scalar_from(
             raw,
             "NaturalParticleSystem",

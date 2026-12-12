@@ -248,6 +248,10 @@ fn simulation_config_hash_covers_retained_references_and_range() {
             unit_edit(|unit| unit.destroy_anims = vec!["NAME".into()]),
         ),
         (
+            "DestroyAnim.Random",
+            unit_edit(|unit| unit.phobos_destroy_anim_random = Some(false)),
+        ),
+        (
             "DeadBodies",
             unit_edit(|unit| unit.dead_bodies = vec!["NAME".into()]),
         ),
