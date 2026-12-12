@@ -83,6 +83,28 @@ class ScheduleTests(unittest.TestCase):
             with self.assertRaises(TimeoutError), self.admit(self.other):
                 self.fail('entered during an exclusive build')
 
+    def test_a_third_worktree_waits_without_holding_up_the_finishing_compiler(self):
+        third = self.store / 'targets/c'
+        (third / 'debug/.fingerprint').mkdir(parents=True)
+        with self.admit(self.target) as first, ExitStack() as pair:
+            first.start_cargo()
+            second = pair.enter_context(self.admit(self.other))
+            second.start_cargo()
+
+            def finish_second(_delay):
+                self.assertFalse(schedule._occupied(self.store / 'admission.lock'))
+                self.assertFalse(second.finish_cargo())
+                pair.close()
+
+            with patch.object(schedule.time, 'sleep', side_effect=finish_second) as wait:
+                with schedule.admission(self.store, third, self.policy, time.monotonic() + 10, CHECK,
+                                        profile='debug', labelled=False, focused=False) as next_job:
+                    wait.assert_called_once()
+                    self.assertTrue(next_job.joining)
+                    next_job.start_cargo()
+                    self.assertFalse(next_job.finish_cargo())
+            self.assertTrue(first.finish_cargo())
+
     def test_longer_second_job_keeps_the_build_lock_if_the_first_finishes(self):
         with ExitStack() as second_run:
             with self.admit(self.target) as first:

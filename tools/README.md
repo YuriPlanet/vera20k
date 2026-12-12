@@ -591,6 +591,63 @@ other custom-profile builds (such as `shipping`) still support explicit
 paths/labels; they are not auto-run by host tooling. Conventional target paths
 are not a fallback.
 
+## Measuring concurrent Cargo builds
+
+`tools.bench_cargo` compares runners on the **same two dedicated, clean,
+detached worktrees** of one source commit. Each worktree keeps its own
+target throughout. Use two disposable checkouts because the harness edits
+and restores a Rust source file in each. Leave both checkouts alone during
+the run. Run the harness from the checkout containing the updated tools.
+
+For example, with `TEST_TREE` and `GAME_TREE` set to the absolute paths of
+two worktrees at `d588e6c6a7`, keep the output outside those worktrees.
+
+```sh
+python -m tools.cargo_run --trim-cache --dry-run
+python -m tools.bench_cargo "$TEST_TREE" "$GAME_TREE" --runner "$TEST_TREE" --rounds 5 > before.jsonl
+python -m tools.bench_cargo "$TEST_TREE" "$GAME_TREE" --rounds 5 > after.jsonl
+```
+
+The first invocation selects the runner from the baseline test tree. The
+second uses the current tools. To check for changes in machine load, run
+them again in reverse order with new output names. Each invocation excludes
+its first solo test and game build (round zero) from the medians on stderr.
+The JSON lines include those warm-ups, lock wait, Cargo and retention time,
+and the packages Cargo reported compiling. Check for unrelated lock waits
+or retention passes before interpreting the results.
+
+Each round includes two solo edits and both orders of the pair. The second
+edit starts when the first runner announces its Cargo command. Wall time
+starts after writing the edit and ends when the runner exits, including
+test execution or publishing the executable. Every edit has a unique tag.
+The harness checks that the renamed pathfinding test passed among the five
+history hash tests. After each native `--profile fast --bin vera20k` build it
+uses `--resolve` and verifies the tag in the game's `--version` output outside
+the timed interval. These are build latencies. Measure gameplay with
+`tools.scale_bench`.
+
+On an Apple M4 Mac mini with 16 GB of RAM, Python 3.13.2 and Rust 1.98.1,
+both trials used `d588e6c6a7` for the sources and baseline runner and
+`09b947d84b` for the updated runner. The table gives median seconds from
+baseline to updated. “Second” means an edit during the other build.
+
+| Edit | First five rounds | Time saved | Three more rounds, reversed runner order |
+| --- | ---: | ---: | ---: |
+| Test second | 11.49 → 1.81 s | 84% | 12.73 → 1.67 s |
+| Game second | 12.27 → 8.60 s | 30% | 11.77 → 9.19 s |
+| Test first | 3.94 → 1.81 s | 54% | 4.47 → 2.47 s |
+| Game first | 8.60 → 7.94 s | 8% | 10.80 → 7.50 s |
+| Test solo | 5.20 → 2.29 s | 56% | 4.28 → 1.88 s |
+| Game solo | 10.63 → 9.06 s | 15% | 11.40 → 8.00 s |
+
+All 16 pairs shared the compile lock with the updated runner. In the first
+five rounds median lock wait for a test arriving second fell from 7.1 s to
+0.0 s and for a game from 1.6 s to 0.0 s, at 0.1 s reporting precision.
+One game starting first in the repeat waited 20.6 s for an unrelated lock
+owner before the pair started. That sample remains in the repeat. Machine
+load varied and solo game builds retained the same worker count. These
+figures cover warm edits on one host.
+
 ## Shell pitfalls
 
 These fail quietly, so a broken run can read as a clean one.
