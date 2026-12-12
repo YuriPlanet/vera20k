@@ -13,6 +13,43 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::sim_construction::{intern_rule_type_ids, resolve_type_handles};
 
+/// The object pass' application of the post-Foot-AI decision, which is what
+/// the tests drive after asking the production owner for its answer.
+fn run_post_foot_ai(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+    use super::keep_target_on_move::{KeepTargetAction, set_keep_target_on_move};
+
+    let action = super::keep_target_on_move::update_keep_target_on_move(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.substrate.occupancy,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        rules,
+    );
+    match action {
+        KeepTargetAction::Keep => {}
+        KeepTargetAction::ClearLatch => {
+            set_keep_target_on_move(&mut sim.substrate.entities, id, false);
+        }
+        KeepTargetAction::DropTarget => {
+            let _ = sim.assign_target_represented(id, None, rules, &mut FrameEffects::default());
+            set_keep_target_on_move(&mut sim.substrate.entities, id, false);
+        }
+        KeepTargetAction::QueueAttack => {
+            crate::sim::mission::authority::queue_mission(
+                &mut sim.substrate.entities,
+                id,
+                MissionType::Attack,
+            );
+            set_keep_target_on_move(&mut sim.substrate.entities, id, false);
+        }
+    }
+}
+
 fn rules(extra: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
         "[Countries]\n0=Americans\n1=Russians\n\
@@ -180,7 +217,7 @@ fn the_unit_ai_drops_a_target_that_left_the_weapon_reach() {
     entity
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
-    sim.update_keep_target_on_move(attacker, &rules, &mut FrameEffects::default());
+    run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(entity.attack_target.target(), None);
     assert!(!entity.keep_target_on_move);
@@ -197,7 +234,7 @@ fn extra_distance_widens_the_per_turn_range_check() {
     entity
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
-    sim.update_keep_target_on_move(attacker, &rules, &mut FrameEffects::default());
+    run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(
         entity.attack_target.target(),
@@ -217,7 +254,7 @@ fn a_negative_extra_distance_tightens_the_per_turn_check() {
     entity
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
-    sim.update_keep_target_on_move(attacker, &rules, &mut FrameEffects::default());
+    run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(entity.attack_target.target(), None);
     assert!(!entity.keep_target_on_move);
@@ -234,7 +271,7 @@ fn a_stopped_guard_without_pursuit_queues_attack() {
     entity
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
-    sim.update_keep_target_on_move(attacker, &rules, &mut FrameEffects::default());
+    run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(entity.mission.queued().known(), Some(MissionType::Attack));
     assert_eq!(
@@ -252,7 +289,7 @@ fn a_guard_that_still_pursues_drops_the_target() {
     entity
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
-    sim.update_keep_target_on_move(attacker, &rules, &mut FrameEffects::default());
+    run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(entity.attack_target.target(), None);
     assert!(!entity.keep_target_on_move);
@@ -266,7 +303,7 @@ fn a_type_without_the_key_clears_the_latched_target() {
     entity
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
-    sim.update_keep_target_on_move(attacker, &rules, &mut FrameEffects::default());
+    run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(entity.attack_target.target(), None);
     assert!(!entity.keep_target_on_move);
