@@ -598,6 +598,7 @@ export function clearLiveRoomState(): void {
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
   state.activeRoom.joined = false;
+  state.activeRoom.optionsTab = 'options';
   state.activeRoom.closedSeats = 0;
   state.activeRoom.queue = [];
   state.activeRoom.spectatorQueue = [];
@@ -782,6 +783,8 @@ export function speedLabelToCode(label: string): number {
   if (label.startsWith('30')) return 2;
   if (label.startsWith('20')) return 3;
   if (label.startsWith('15')) return 4;
+  if (label.startsWith('12')) return 5;
+  if (label.startsWith('10')) return 6;
   return 0; // 60 FPS (Fast)
 }
 
@@ -791,6 +794,8 @@ export function speedCodeToLabel(code: number): string {
   if (code === 2) return '30 FPS';
   if (code === 3) return '20 FPS';
   if (code === 4) return '15 FPS';
+  if (code === 5) return '12 FPS';
+  if (code === 6) return '10 FPS';
   return '60 FPS (Fast)';
 }
 

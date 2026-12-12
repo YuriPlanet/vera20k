@@ -42,6 +42,8 @@ pub(crate) struct ProbeReport {
     /// build hash. `ExpectedVersion`.
     pub version: String,
     pub build_identity: BuildIdentity,
+    /// Recording format that this game can open. Independent of network compatibility.
+    pub replay_version: u32,
     /// The multiplayer rules agreement for the loaded default Skirmish mode:
     /// eligible id 1, else the first eligible row. A campaign-only client
     /// folder reports the base rules with no mode override. `ExpectedRulesDigest`.
@@ -499,6 +501,7 @@ pub(crate) fn probe(
     Ok(ProbeReport {
         version: crate::app::network_build_version(),
         build_identity: build_identity(),
+        replay_version: crate::sim::replay::REPLAY_VERSION,
         rules_digest,
         rules_parts,
         game_modes,
@@ -1167,6 +1170,7 @@ mod tests {
         let report = ProbeReport {
             version: "v".into(),
             build_identity: build_identity(),
+            replay_version: crate::sim::replay::REPLAY_VERSION,
             rules_digest: "r".into(),
             rules_parts: RulesParts::for_test(),
             game_modes: vec![ProbeGameMode {
@@ -1238,6 +1242,7 @@ mod tests {
                 "max_offline_houses",
                 "max_start_waypoints",
                 "quick_match_maps",
+                "replay_version",
                 "rules_digest",
                 "rules_parts",
                 "shared_starts",
@@ -1245,6 +1250,7 @@ mod tests {
                 "version"
             ]
         );
+        assert_eq!(value["replay_version"], crate::sim::replay::REPLAY_VERSION);
         assert_eq!(value["rules_parts"]["v"], 2);
         assert_eq!(value["game_modes"][0]["offline_rules_digest"], "local");
         assert_eq!(value["game_modes"][0]["rules_parts"], value["rules_parts"]);

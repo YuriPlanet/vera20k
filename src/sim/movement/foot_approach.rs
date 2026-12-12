@@ -826,38 +826,6 @@ impl Simulation {
         }
     }
 
-    /// Phobos `ApproachTarget.StopWhenInRange` hook at `0x4D5A34`:
-    /// `FootClass::StopMoving` (the active locomotor's `Stop_Moving`) and then
-    /// `FootClass::AbortMotion` (`0x004DF0D0`, NavComAux and NavCom clear),
-    /// only while `Is_Really_Moving_Now` holds. A stopped mover keeps its
-    /// Target and does not search for a ring cell.
-    fn stop_approach_motion(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let moving = super::motion_query::is_really_moving_now(
-            actor,
-            super::SpeedRules::new(rules, &self.interner, &self.houses),
-            self.session.binary_frame(),
-        );
-        if !moving {
-            return;
-        }
-        if let Err(cause) = self.locomotor_stop_moving(id, rules) {
-            log::debug!("Phobos Approach stop for {id}: {cause}");
-        }
-        // Native order: StopMoving(), its locomotor effects, then
-        // AbortMotion()'s NavCom clear.
-        self.apply_call_follow_ups(rules, frame_effects);
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.navigation.stop_moving();
-        }
-    }
 }
 
 /// The head of Approach ([`Simulation::approach_target`]) for a Unit
@@ -1586,7 +1554,33 @@ impl Simulation {
                 .is_some_and(|actor| actor.passenger_role().passenger_count() > 0);
         if can_fire && stop_key && in_playfield {
             if !in_limbo && !open_topped_passengers {
-                self.stop_approach_motion(id, rules, frame_effects);
+                // Phobos `ApproachTarget.StopWhenInRange` hook at `0x4D5A34`:
+                // `FootClass::StopMoving` (the active locomotor's
+                // `Stop_Moving`) and then `FootClass::AbortMotion`
+                // (`0x004DF0D0`, NavComAux and NavCom clear), only while
+                // `Is_Really_Moving_Now` holds. A stopped mover keeps its
+                // Target and does not search for a ring cell. Both callees
+                // take the world themselves, so this body stays here rather
+                // than in a world-taking helper the object-pass knot counts.
+                let frame = self.session.binary_frame();
+                let moving = self.substrate.entities.get(id).is_some_and(|actor| {
+                    super::motion_query::is_really_moving_now(
+                        actor,
+                        super::SpeedRules::new(rules, &self.interner, &self.houses),
+                        frame,
+                    )
+                });
+                if moving {
+                    if let Err(cause) = self.locomotor_stop_moving(id, rules) {
+                        log::debug!("Phobos Approach stop for {id}: {cause}");
+                    }
+                    // Native order: StopMoving(), its locomotor effects, then
+                    // AbortMotion()'s NavCom clear.
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    if let Some(actor) = self.substrate.entities.get_mut(id) {
+                        actor.navigation.stop_moving();
+                    }
+                }
             }
             return Ok(None);
         }

@@ -345,7 +345,14 @@ pub fn hover_object_at_point(
     local_owner: &str,
     ignore_visibility: bool,
 ) -> Option<HoverObject> {
-    hover_object_with_spans(source, None, world_x, world_y, local_owner, ignore_visibility)
+    hover_object_with_spans(
+        source,
+        None,
+        world_x,
+        world_y,
+        local_owner,
+        ignore_visibility,
+    )
 }
 
 /// [`hover_object_at_point`], scoring only the objects whose span in
@@ -383,8 +390,7 @@ pub fn hover_object_with_spans(
                         // still sees under the cursor. Keep native encounter order.
                         may_pick(span, world_x, world_y)
                             || source.painted_anchor(id).is_some_and(|[x, y]| {
-                                pick_distance_sq(x - world_x, y - world_y)
-                                    < PICK_DISTANCE_THRESHOLD
+                                pick_distance_sq(x - world_x, y - world_y) < PICK_DISTANCE_THRESHOLD
                             })
                     })
                     .map(|(id, _)| id),
@@ -392,9 +398,8 @@ pub fn hover_object_with_spans(
             // The cross-check picks again over every drawn object: debug
             // builds only.
             if cfg!(debug_assertions) {
-                let unfiltered = pick(
-                    &mut tactical_queries::display_draw_ids(sim, source.rules()).iter(),
-                );
+                let unfiltered =
+                    pick(&mut tactical_queries::display_draw_ids(sim, source.rules()).iter());
                 assert_eq!(
                     picked, unfiltered,
                     "the pick's pre-filter passed by the object at {world_x}, {world_y}"
@@ -910,6 +915,7 @@ pub fn compute_type_select_tap_with_playfield(
     local_owner: Option<&str>,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
     across_map: bool,
     require_playfield_membership: bool,
 ) -> TypeSelectTapResult {
@@ -933,7 +939,7 @@ pub fn compute_type_select_tap_with_playfield(
         let Some(entity) = entities.get(id) else {
             continue;
         };
-        push_type_select_entity_seeds(&mut seeds, entity, rules, interner);
+        push_type_select_entity_seeds(&mut seeds, entity, rules, interner, ifv_type_select);
     }
     if seeds.is_empty() {
         // `TypeSelectCommand::ExecuteTap @ 0x00732950` has no seedless return:
@@ -957,6 +963,7 @@ pub fn compute_type_select_tap_with_playfield(
             local_owner,
             rules,
             interner,
+            ifv_type_select,
             true,
             require_playfield_membership,
         );
@@ -985,6 +992,7 @@ pub fn compute_type_select_tap_with_playfield(
         local_owner,
         rules,
         interner,
+        ifv_type_select,
         false,
         require_playfield_membership,
     );
@@ -1006,11 +1014,78 @@ pub fn compute_type_select_tap_with_playfield(
 /// IDMatches732C30 ->1004A490, click/band4ABD6C..4ABE58 ->10041760 and
 /// PlayerOwnedAliveAndNamed7327AA ->10041CD0. The rules owner provides the
 /// same key for all these callers; ownership, scope and admission stay here.
-type TypeSelectionSeed = (InternedId, EntityCategory);
+///
+/// A Gunner's Phobos `GetGunnerID` is the extra group its current weapon mode
+/// contributes. It is resolved when the seed is made so the selection pass
+/// compares labels without looking up the type again.
+#[derive(Debug, Clone)]
+struct TypeSelectionSeed {
+    type_ref: InternedId,
+    category: EntityCategory,
+    ifv_group: Option<Box<str>>,
+}
 
-fn type_selection_matches(
-    left: TypeSelectionSeed,
-    right: TypeSelectionSeed,
+/// The selected or banded seeds and the Gunner groups they contributed.
+/// Phobos `IFVGroups` gates a candidate Gunner only when at least one
+/// selected object contributed a group; a non-Gunner candidate is never
+/// filtered by that layer.
+struct TypeSelectionCriteria {
+    seeds: Vec<TypeSelectionSeed>,
+    ifv_groups: Vec<Box<str>>,
+}
+
+impl TypeSelectionCriteria {
+    fn from_seeds(seeds: &[TypeSelectionSeed]) -> Self {
+        let mut ifv_groups: Vec<Box<str>> = Vec::new();
+        for group in seeds.iter().filter_map(|seed| seed.ifv_group.as_deref()) {
+            if !ifv_groups
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(group))
+            {
+                ifv_groups.push(group.into());
+            }
+        }
+        Self {
+            seeds: seeds.to_vec(),
+            ifv_groups,
+        }
+    }
+
+    fn matches(
+        &self,
+        candidate: &TypeSelectionSeed,
+        rules: Option<&RuleSet>,
+        interner: Option<&crate::sim::intern::StringInterner>,
+    ) -> bool {
+        if !self
+            .seeds
+            .iter()
+            .any(|seed| base_type_selection_matches(seed, candidate, rules, interner))
+        {
+            return false;
+        }
+        let Some(group) = candidate.ifv_group.as_deref() else {
+            return true;
+        };
+        if self.ifv_groups.is_empty() {
+            return true;
+        }
+        // `TechnoClass_IDMatches` compares the candidate's current-mode group
+        // against the operation's whole `IFVGroups` set, after the base match.
+        if self
+            .ifv_groups
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(group))
+        {
+            return true;
+        }
+        false
+    }
+}
+
+fn base_type_selection_matches(
+    left: &TypeSelectionSeed,
+    right: &TypeSelectionSeed,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
 ) -> bool {
@@ -1018,12 +1093,59 @@ fn type_selection_matches(
         && rules.ares()
     {
         return rules
-            .type_selection_key(left.1.into(), interner.resolve(left.0))
+            .type_selection_key(left.category.into(), interner.resolve(left.type_ref))
             .eq_ignore_ascii_case(
-                rules.type_selection_key(right.1.into(), interner.resolve(right.0)),
+                rules.type_selection_key(right.category.into(), interner.resolve(right.type_ref)),
             );
     }
-    left.0 == right.0
+    left.type_ref == right.type_ref
+}
+
+fn same_type_selection_seed(
+    left: &TypeSelectionSeed,
+    right: &TypeSelectionSeed,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+) -> bool {
+    if !base_type_selection_matches(left, right, rules, interner) {
+        return false;
+    }
+    match (left.ifv_group.as_deref(), right.ifv_group.as_deref()) {
+        (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn entity_ifv_group(
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
+) -> Option<Box<str>> {
+    let rules = rules?;
+    let interner = interner?;
+    rules
+        .ifv_selection_group(
+            entity.category().into(),
+            interner.resolve(entity.type_ref()),
+            entity.current_weapon_number(),
+            ifv_type_select,
+        )
+        .map(|group| group.into_owned().into_boxed_str())
+}
+
+fn entity_type_selection_seed(
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
+) -> TypeSelectionSeed {
+    TypeSelectionSeed {
+        type_ref: entity.type_ref(),
+        category: entity.category(),
+        ifv_group: entity_ifv_group(entity, rules, interner, ifv_type_select),
+    }
 }
 
 fn push_type_select_seed(
@@ -1034,13 +1156,13 @@ fn push_type_select_seed(
 ) {
     if !seeds
         .iter()
-        .any(|&existing| type_selection_matches(existing, seed, rules, interner))
+        .any(|existing| same_type_selection_seed(existing, &seed, rules, interner))
     {
         seeds.push(seed);
     }
 }
 
-/// One object's TypeSelect seeds: its exact `(type, category)` and, while
+/// One object's TypeSelect seeds: its exact type and, while
 /// `General/TypeSelectUseDeploy` admits it, the types it deploys into and
 /// undeploys into (`TypeSelectCommand::ExecuteTap @ 0x00732950` seeds the walk
 /// this way). Shared by the T tap and VERA's right-click-orders double-click.
@@ -1049,11 +1171,12 @@ fn push_type_select_entity_seeds(
     entity: &crate::sim::game_entity::GameEntity,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
 ) {
     let own = interner.map_or("", |i| i.resolve(entity.type_ref()));
     push_type_select_seed(
         seeds,
-        (entity.type_ref(), entity.category()),
+        entity_type_selection_seed(entity, rules, interner, ifv_type_select),
         rules,
         interner,
     );
@@ -1065,7 +1188,11 @@ fn push_type_select_entity_seeds(
         {
             push_type_select_seed(
                 seeds,
-                (type_ref, EntityCategory::Structure),
+                TypeSelectionSeed {
+                    type_ref,
+                    category: EntityCategory::Structure,
+                    ifv_group: None,
+                },
                 rules,
                 interner,
             );
@@ -1073,7 +1200,16 @@ fn push_type_select_entity_seeds(
         if let Some(undeploys_into) = object.undeploys_into.as_deref()
             && let Some(type_ref) = interner.and_then(|i| i.get(undeploys_into))
         {
-            push_type_select_seed(seeds, (type_ref, EntityCategory::Unit), rules, interner);
+            push_type_select_seed(
+                seeds,
+                TypeSelectionSeed {
+                    type_ref,
+                    category: EntityCategory::Unit,
+                    ifv_group: None,
+                },
+                rules,
+                interner,
+            );
         }
     }
 }
@@ -1087,10 +1223,12 @@ fn type_select_candidates(
     local_owner: Option<&str>,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
     screen_only: bool,
     require_playfield_membership: bool,
 ) -> Vec<u64> {
     let entities = source.entities();
+    let criteria = TypeSelectionCriteria::from_seeds(seeds);
     let local_owner_id = local_owner.and_then(|owner| interner.and_then(|i| i.get(owner)));
     source_order
         .iter()
@@ -1098,16 +1236,10 @@ fn type_select_candidates(
             let entity = entities.get(*id)?;
             let owner = interner.map_or("", |i| i.resolve(entity.owner()));
             let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
+            let candidate = entity_type_selection_seed(entity, rules, interner, ifv_type_select);
             if !entity.lifecycle.object_alive()
                 || !type_select_owner_admits(control, local_owner, entity, interner)
-                || !seeds.iter().any(|&seed| {
-                    type_selection_matches(
-                        seed,
-                        (entity.type_ref(), entity.category()),
-                        rules,
-                        interner,
-                    )
-                })
+                || !criteria.matches(&candidate, rules, interner)
                 || (screen_only
                     && entity.category() != EntityCategory::Structure
                     && !is_drawn_for_local_owner(
@@ -1182,12 +1314,13 @@ pub fn compute_type_select_click_mutation_with_playfield(
     local_owner: Option<&str>,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
     require_playfield_membership: bool,
 ) -> SelectionMutation {
     let Some(clicked) = source.entities().get(clicked_id) else {
         return SelectionMutation::default();
     };
-    let clicked_type = (clicked.type_ref(), clicked.category());
+    let clicked_type = entity_type_selection_seed(clicked, rules, interner, ifv_type_select);
     let control = source.selection_control();
     let additive = additive
         && (current_selection.is_empty()
@@ -1198,10 +1331,11 @@ pub fn compute_type_select_click_mutation_with_playfield(
                 source,
                 control.as_ref(),
                 scope_order,
-                clicked_type,
+                clicked_type.clone(),
                 local_owner,
                 rules,
                 interner,
+                ifv_type_select,
                 false,
                 require_playfield_membership,
             )
@@ -1221,6 +1355,7 @@ pub fn compute_type_select_click_mutation_with_playfield(
             local_owner,
             rules,
             interner,
+            ifv_type_select,
             true,
             require_playfield_membership,
         ),
@@ -1249,6 +1384,7 @@ pub fn compute_double_click_type_select_with_playfield(
     world_y: f32,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
     require_playfield_membership: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<SelectionMutation> {
@@ -1273,7 +1409,7 @@ pub fn compute_double_click_type_select_with_playfield(
         return None;
     }
     let mut seeds = Vec::new();
-    push_type_select_entity_seeds(&mut seeds, clicked, rules, interner);
+    push_type_select_entity_seeds(&mut seeds, clicked, rules, interner, ifv_type_select);
     let visible = type_select_candidates(
         source,
         control.as_ref(),
@@ -1283,6 +1419,7 @@ pub fn compute_double_click_type_select_with_playfield(
         local_owner,
         rules,
         interner,
+        ifv_type_select,
         true,
         require_playfield_membership,
     );
@@ -1318,6 +1455,7 @@ pub fn compute_type_select_box_mutation_with_playfield(
     additive: bool,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
     require_playfield_membership: bool,
 ) -> SelectionMutation {
     let entities = source.entities();
@@ -1338,7 +1476,7 @@ pub fn compute_type_select_box_mutation_with_playfield(
         }
         push_type_select_seed(
             &mut represented_types,
-            (entity.type_ref(), entity.category()),
+            entity_type_selection_seed(entity, rules, interner, ifv_type_select),
             rules,
             interner,
         );
@@ -1355,6 +1493,7 @@ pub fn compute_type_select_box_mutation_with_playfield(
             local_owner,
             rules,
             interner,
+            ifv_type_select,
             true,
             require_playfield_membership,
         ));
@@ -1375,22 +1514,20 @@ fn matching_type_group(
     local_owner: Option<&str>,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    ifv_type_select: bool,
     selecting: bool,
     require_playfield_membership: bool,
 ) -> Vec<u64> {
+    let criteria = TypeSelectionCriteria::from_seeds(std::slice::from_ref(&type_ref));
     source_order
         .iter()
         .filter_map(|id| {
             let entity = source.entities().get(*id)?;
             let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
+            let candidate = entity_type_selection_seed(entity, rules, interner, ifv_type_select);
             if !entity.lifecycle.object_alive()
                 || entity.lifecycle.in_limbo()
-                || !type_selection_matches(
-                    (entity.type_ref(), entity.category()),
-                    type_ref,
-                    rules,
-                    interner,
-                )
+                || !criteria.matches(&candidate, rules, interner)
                 || !type_select_owner_admits(control, local_owner, entity, interner)
                 || (selecting
                     && !static_selection_gate(entity, type_id, rules, require_playfield_membership))
@@ -2083,6 +2220,7 @@ mod tests {
                 Some("me"),
                 None,
                 Some(sim.interner()),
+                false,
                 false,
                 false,
             );

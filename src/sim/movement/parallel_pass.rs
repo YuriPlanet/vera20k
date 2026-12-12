@@ -399,6 +399,14 @@ pub(crate) fn compute_movement_batch(
                 view.entities.warm_at_slot(ahead.slot);
             }
             let candidate = candidates[idx];
+            // These vehicles need to see the cell just released by the
+            // vehicle in front of them during the ordered movement commit.
+            if view
+                .path_batch
+                .is_some_and(|batch| batch.in_file(candidate.id))
+            {
+                return MovePlan::Deferred;
+            }
             let (plan, stamped) = detached.scope_stamps(|| compute_one_mover(view, candidate));
             if stamped { MovePlan::Deferred } else { plan }
         },
@@ -658,6 +666,16 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> M
     if view.rules.kratos()
         && entity_object_type(view.interner, entity, view.rules)
             .is_some_and(|object| object.kratos_freeze().frozen())
+    {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::NoOp,
+        };
+    }
+    // Phobos `FootExt::CannotMove`: a stationary Vehicle does not consume a
+    // path, turn its hull or drive, even if one survived an older order.
+    if entity_object_type(view.interner, entity, view.rules)
+        .is_some_and(|object| view.rules.fixed_vehicle_for(object))
     {
         return MovePlan::Pure {
             slot,
@@ -987,13 +1005,7 @@ fn compute_walk(
     }
 
     // No-queue Walk path request (`step_head == None && remaining_directions.is_empty()`).
-    if step_head.is_none()
-        && entity
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .is_empty()
-    {
+    if step_head.is_none() && entity.navigation.path_replay().first_direction().is_none() {
         if !entity
             .navigation
             .path_runtime()
@@ -1039,9 +1051,7 @@ fn compute_walk(
         let direction = entity
             .navigation
             .path_replay()
-            .remaining_directions()
-            .first()
-            .copied()
+            .first_direction()
             .map(i32::from)
             .unwrap_or(-1);
         return compute_walk_admission(view, id, slot, entity, direction, false);
@@ -1078,6 +1088,7 @@ fn compute_walk(
     let step = super::walk_step::advance_pure(
         entity,
         adjusted_speed,
+        super::path_batch::group_pace::walk_limit(view.path_batch, id),
         prone_crawls,
         prone_multiplier,
         frame,
@@ -1376,11 +1387,7 @@ fn compute_track(
             },
         };
     }
-    let queue_empty = entity
-        .navigation
-        .path_replay()
-        .remaining_directions()
-        .is_empty();
+    let queue_empty = entity.navigation.path_replay().first_direction().is_none();
     if !moving && queue_empty {
         if entity.navigation.nav_com().is_some() {
             return MovePlan::Deferred;
@@ -1419,12 +1426,7 @@ fn compute_track(
     }
 
     // `track_process_movement` (`track_fresh.rs`).
-    let head = entity
-        .navigation
-        .path_replay()
-        .remaining_directions()
-        .first()
-        .copied();
+    let head = entity.navigation.path_replay().first_direction();
     let (track_moving, _) = super::track_head::motion_state(entity, family);
     if !track_moving && head.is_none() {
         if mission == Some(MissionType::Move) {
@@ -1670,7 +1672,24 @@ fn compute_track(
             let mut clear_head_and_retire = true;
             let defer_path = if runtime.movement_timer().expired(frame as i32) {
                 let urgency = runtime.code2_urgency(frame);
-                if loco.track_head(family).is_none() {
+                // Keep the live queue during a brief delay behind a
+                // moving file, as on the serial movement pass.
+                if urgency == 1
+                    && view.rules.general.astar_corridor
+                    && family == TrackFamily::Drive
+                    && !object.is_train
+                    && super::track_fresh::clearing_lane(
+                        view.path_grid,
+                        view.occupancy,
+                        view.entities,
+                        entity,
+                        cell,
+                        direction,
+                        frame,
+                    )
+                {
+                    None
+                } else if loco.track_head(family).is_none() {
                     let asked = WaitingRequest::Code2Ladder { urgency };
                     let deferred = if install_batched_path {
                         deferred_path_request_after_claim(
@@ -2376,7 +2395,7 @@ fn compute_track_fresh_accept(
         family,
         progress,
         accepted_head,
-        speed.budget,
+        super::path_batch::group_pace::limit(view.path_batch, id, speed.budget),
         first_dir_after,
         allow_cross_cell,
     ) else {
@@ -2435,12 +2454,7 @@ fn compute_active_track(
     let latched = loco.track_turn_latched(family).unwrap_or(false);
     let object = view.interner.object_type(entity.type_ref(), view.rules);
     let has_turret = object.is_some_and(|o| o.has_turret);
-    let first_dir = entity
-        .navigation
-        .path_replay()
-        .remaining_directions()
-        .first()
-        .copied();
+    let first_dir = entity.navigation.path_replay().first_direction();
     let queue_eight = first_dir == Some(TUBE_STEP_DIRECTION);
     let admitted =
         ((valid && progress.turn_index() != -1) || queue_eight) && (!latched || has_turret);
@@ -2488,7 +2502,7 @@ fn compute_active_track(
         family,
         progress,
         head,
-        speed.budget,
+        super::path_batch::group_pace::limit(view.path_batch, id, speed.budget),
         first_dir,
         allow_cross_cell,
     ) else {
@@ -2520,11 +2534,7 @@ fn track_rest_speed_writes(entity: &GameEntity, family: TrackFamily, head_cleare
             loco.track_destination(family).is_none()
                 && (head_cleared || loco.track_head(family).is_none())
         })
-        && entity
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .is_empty()
+        && entity.navigation.path_replay().first_direction().is_none()
 }
 
 fn cell_has_gate(view: &ParallelMoveView<'_>, cell: (i16, i16), mover_id: u64) -> bool {
@@ -4378,8 +4388,8 @@ mod tests {
                 .unwrap()
                 .navigation
                 .path_replay()
-                .remaining_directions()
-                .is_empty(),
+                .first_direction()
+                .is_none(),
             "installed batched route must populate remaining directions"
         );
     }

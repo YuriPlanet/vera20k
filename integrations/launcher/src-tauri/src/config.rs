@@ -219,8 +219,11 @@ pub struct SavedSkirmishSetup {
     pub teams_count: i32,
     #[serde(default = "default_one_i32")]
     pub game_mode: i32,
-    #[serde(default)]
-    pub game_speed: u32,
+    // Saving another setting before discovery finishes must not turn a missing
+    // choice into the explicit Unlimited speed (zero). Older launchers accept
+    // an omitted field and still read numeric codes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_speed: Option<u32>,
     #[serde(default = "default_credits")]
     pub credits: u32,
     #[serde(default = "default_units")]
@@ -251,6 +254,23 @@ pub struct SavedSkirmishSetup {
     pub allies_allowed: bool,
     #[serde(default)]
     pub seats: Vec<SavedSkirmishSeat>,
+}
+
+/// Remember choices for the next game independently of the engine profile.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PlayPreferences {
+    pub campaign_speed: Option<u32>,
+    pub campaign_difficulty: Option<u32>,
+    pub campaign_cheats: Option<bool>,
+    pub campaign_scenario: Option<String>,
+    pub skirmish_cheats: Option<bool>,
+    pub quick_match_country: Option<String>,
+    pub quick_match_color: Option<u32>,
+    // The launcher validates individual rules against the room editor.
+    // Never persist a lobby snapshot, players, map, or session details here.
+    pub host_rules: Option<serde_json::Value>,
+    pub last_page: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -285,6 +305,8 @@ pub struct LauncherConfig {
     pub skirmish_presets: Vec<SkirmishPreset>,
     #[serde(default)]
     pub skirmish_setup: Option<SavedSkirmishSetup>,
+    #[serde(default)]
+    pub play_preferences: PlayPreferences,
     #[serde(default)]
     pub favorite_maps: Vec<String>,
     #[serde(default)]
@@ -392,6 +414,7 @@ impl Default for LauncherConfig {
             window_bounds: None,
             skirmish_presets: Vec::new(),
             skirmish_setup: None,
+            play_preferences: PlayPreferences::default(),
             favorite_maps: Vec::new(),
             recent_maps: Vec::new(),
             favorite_replays: Vec::new(),
@@ -1143,6 +1166,44 @@ mod tests {
     }
 
     #[test]
+    fn setup_saved_before_discovery_distinguishes_unset_speed_from_unlimited() {
+        let unset: SavedSkirmishSetup = serde_json::from_str("{}").unwrap();
+        assert_eq!(unset.game_speed, None);
+        assert!(serde_json::to_value(unset)
+            .unwrap()
+            .get("gameSpeed")
+            .is_none());
+        let unlimited: SavedSkirmishSetup = serde_json::from_str(r#"{"gameSpeed":0}"#).unwrap();
+        assert_eq!(unlimited.game_speed, Some(0));
+        assert_eq!(serde_json::to_value(unlimited).unwrap()["gameSpeed"], 0);
+    }
+
+    #[test]
+    fn play_preferences_keep_valid_zero_values_and_distinct_mode_choices() {
+        let cfg = LauncherConfig {
+            play_preferences: PlayPreferences {
+                campaign_speed: Some(0),
+                campaign_difficulty: Some(0),
+                campaign_cheats: Some(false),
+                skirmish_cheats: Some(true),
+                quick_match_country: Some("France".into()),
+                quick_match_color: Some(0),
+                host_rules: Some(serde_json::json!({"speed":"12 FPS","shortGame":false})),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(value["playPreferences"]["quickMatchColor"], 0);
+        assert_eq!(value["playPreferences"]["hostRules"]["speed"], "12 FPS");
+        let saved: LauncherConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(saved.play_preferences.campaign_speed, Some(0));
+        assert_eq!(saved.play_preferences.campaign_difficulty, Some(0));
+        assert_eq!(saved.play_preferences.campaign_cheats, Some(false));
+        assert_eq!(saved.play_preferences.skirmish_cheats, Some(true));
+    }
+
+    #[test]
     fn older_config_json_defaults_hide_on_launch_to_false() {
         let raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Halvor","uiLang":"en","translateLang":"EN","activeMod":null}"#;
         let cfg: LauncherConfig = serde_json::from_str(raw).unwrap();
@@ -1158,6 +1219,7 @@ mod tests {
         assert!(cfg.window_bounds.is_none());
         assert!(cfg.skirmish_presets.is_empty());
         assert!(cfg.skirmish_setup.is_none());
+        assert!(cfg.play_preferences.campaign_speed.is_none());
         assert!(cfg.favorite_maps.is_empty());
         assert!(cfg.recent_maps.is_empty());
         assert!(cfg.favorite_replays.is_empty());

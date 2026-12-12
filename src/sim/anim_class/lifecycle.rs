@@ -1052,6 +1052,27 @@ impl crate::sim::world::ObjectSubstrate {
         true
     }
 
+    /// Phobos `AnimTypeExt::ProcessDestroyAnims`' death-unit facts
+    /// (`Ext/AnimType/Body.cpp:55-70`): `FromDeathUnit` and the inherited
+    /// facing/turret facts a `CreateUnit` anim consumes.
+    pub(crate) fn set_anim_death_facts(
+        &mut self,
+        id: AnimId,
+        from_death_unit: bool,
+        facing: Option<u8>,
+        has_turret: bool,
+        turret_facing: Option<u16>,
+    ) -> bool {
+        let Some(anim) = self.anims.get_mut(id) else {
+            return false;
+        };
+        anim.from_death_unit = from_death_unit;
+        anim.death_unit_facing = facing;
+        anim.death_unit_has_turret = has_turret;
+        anim.death_unit_turret_facing = turret_facing;
+        true
+    }
+
     /// `0x00424C90`: store `+0x17C`, the bullet whose expiry ends the anim.
     pub(crate) fn set_anim_attached_bullet(&mut self, id: AnimId, bullet: Option<u64>) -> bool {
         self.anims.set_attached_bullet(id, bullet)

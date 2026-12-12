@@ -871,8 +871,46 @@ impl Simulation {
         // The loop's tail (`0x00741925..0x00741954`): any crush uncloaks the
         // crusher (vtable `+0x45C`, argument 0; no stock crusher cloaks),
         // and crushing a Unit tilts a level crusher forwards.
-        if crushed_unit && let Some(crusher) = self.substrate.entities.get_mut(id) {
-            crusher.rocking_mut().tilt_after_unit_crush();
+        let unit_tilt = if crushed_unit {
+            let object = self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|crusher| self.interner.object_type(crusher.type_ref(), rules));
+            match object {
+                Some(object) => {
+                    let rate = crate::util::native_x87::NativeF32Bits::from_bits(
+                        object
+                            .crush_forward_tilt_per_frame(rules, false, false)
+                            .to_bits(),
+                    );
+                    if rules.phobos() {
+                        //741941's Phobos gate replaces the stock conditional
+                        //with an unconditional rate write; a false key skips
+                        //the tail entirely.
+                        object
+                            .tilts_when_crushes_vehicles(rules)
+                            .then_some((rate, true))
+                    } else {
+                        //Without Phobos the tail is the stock FCOMP: it writes
+                        //only from zero/NaN, independent of TiltsWhenCrushes.
+                        Some((rate, false))
+                    }
+                }
+                //No type means no Phobos key; keep the stock tail.
+                None if !rules.phobos() => Some((
+                    crate::util::native_x87::NativeF32Bits::from_bits(0xbd4c_cccd),
+                    false,
+                )),
+                None => None,
+            }
+        } else {
+            None
+        };
+        if let Some((rate, force)) = unit_tilt
+            && let Some(crusher) = self.substrate.entities.get_mut(id)
+        {
+            crusher.rocking_mut().tilt_after_unit_crush(rate, force);
         }
         // 0x0073B08F tests only IsAlive (`+0x90`) before the Foot body.
         if per_cell_owner_alive(&self.substrate.entities, id) {
@@ -1026,8 +1064,19 @@ fn unit_per_cell_overlay_crush(
         -1,
         registry,
     );
+    //73B05B adds the extra unconditionally in stock; Phobos lets
+    //TiltsWhenCrushes.Overlays suppress it. The base 4B19F7/6A108D write is
+    //gated by the same key in track_host, before this per-cell tail.
+    let overlay_extra_enabled = !rules.phobos() || object.tilts_when_crushes_overlays(rules);
+    let overlay_extra = crate::util::native_x87::NativeF32Bits::from_bits(
+        object.crush_overlay_extra_forward_tilt(rules).to_bits(),
+    );
     if let Some(actor) = entities.get_mut(id) {
-        actor.rocking_mut().recoil_after_overlay_crush();
+        if overlay_extra_enabled {
+            actor
+                .rocking_mut()
+                .recoil_after_overlay_crush(overlay_extra);
+        }
         //73B067 clears Foot+6B5 after the damage call, even when the
         //Cell refuses a non-Wall overlay. TiltsWhenCrushes is not a gate.
         actor.foot_speed.clear_crush_slowdown();

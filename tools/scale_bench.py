@@ -92,10 +92,23 @@ def write_map() -> Path:
 
 @contextmanager
 def quiet_machine(wait_seconds: float) -> Iterator[None]:
-    """Hold the shared build lock, taken once no Cargo or rustc is running."""
+    """Drain compilations and the test executables released by their runners."""
     store, _ = cargo_run.build_store(ROOT)
-    with cargo_run.build_lock(store / 'cargo.lock', wait_seconds):
-        yield
+    deadline = time.monotonic() + wait_seconds
+    for first in (True, False):
+        with cargo_run.build_lock(store / 'cargo.lock', deadline - time.monotonic()):
+            # A long test can still be running after its compiler exits.
+            # Give pending builds one turn before insisting on exclusivity.
+            # Both probes run under cargo.lock to protect the test handoff.
+            try:
+                cargo_run.drain_recorded_tests(store, time.monotonic() if first else deadline)
+            except TimeoutError:
+                if not first or time.monotonic() >= deadline:
+                    raise
+                print('Tests still running. Rejoining the build queue once.', file=sys.stderr)
+                continue
+            yield
+            return
 
 
 def sim_run(binary: Path, map_path: Path, threads: int | None, extra: Sequence[str]) -> dict:

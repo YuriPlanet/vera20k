@@ -140,6 +140,9 @@ pub mod phobos_switch;
 #[path = "phobos_ai_base_building_tests.rs"]
 mod phobos_ai_base_building_tests;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_crush_tilt_tests.rs"]
+mod phobos_crush_tilt_tests;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_custom_wake_tests.rs"]
 mod phobos_custom_wake_tests;
 #[cfg(all(test, tests_rules_o_z))]
@@ -155,13 +158,26 @@ mod phobos_infantry_deploy_tests;
 #[path = "phobos_approach_target_tests.rs"]
 mod phobos_approach_target_tests;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_ammo_add_on_deploy_tests.rs"]
+mod phobos_ammo_add_on_deploy_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_fixed_vehicle_tests.rs"]
+mod phobos_fixed_vehicle_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_reinforcement_spawn_tests.rs"]
+mod phobos_reinforcement_spawn_tests;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_extended_aircraft_tests.rs"]
+mod phobos_extended_aircraft_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_wet_secondary_fire_tests.rs"]
 mod phobos_wet_secondary_fire_tests;
 pub mod phobos_airburst;
 pub mod phobos_damaged_speed;
+pub mod phobos_firing_force_scatter;
 pub mod phobos_fly_wobble;
 pub mod phobos_globals;
 pub mod phobos_pause_menu;

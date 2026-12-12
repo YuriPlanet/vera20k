@@ -10,7 +10,7 @@ ordinary click.
 
 - Each unit gets an ordinary Move to its point, the same order a click there
   would give it alone. In attack-move mode the units attack-move instead.
-  Nothing new goes over the network.
+  Holding Move Together also sends the group for this move.
 - Units are matched to points so that the group travels as little as it can.
   A group of more than 128 is cut into pieces together with the line, the
   units nearest each stretch of line taking that stretch, and each piece is
@@ -63,17 +63,34 @@ message says how many units were locked.
 - If any selected unit is not locked, the click is the original one.
 - Pressing the key on units that are one locked formation unlocks them.
   Pressing it on anything else locks the selection as a new formation.
-- Only the destination keeps the shape. On the way each unit drives at its
-  own speed along its own path.
+- Formation Lock keeps the destination shape. Each unit travels at its
+  own speed unless you also use Move Together.
 - Other orders (attack, enter, deploy, Planning Mode) are the original ones.
 - The lock is this player's own note about their units. It is not sent to
   other players and not saved: it ends with the match, and a loaded game
   starts with nothing locked.
 
+## Move Together
+
+Select at least two ground units. Hold **comma** while giving a move
+order, then release it. That order stays coordinated until it finishes
+or you give the units another order. To let a few fast vehicles break
+away immediately, select them and give an ordinary move.
+
+Faster vehicles ease off so slower vehicles and infantry can keep up.
+A unit that gets stuck stops setting the pace, and a unit that falls
+behind can catch up at its own speed. The group can narrow at a gap.
+Near the destination each unit finishes parking independently.
+
+Combine this with **Formation Lock** or a drawn line or block to choose
+the places where units finish. Hold comma when you release the mouse.
+Attack moves, planning orders, aircraft and ships keep their usual
+behaviour. Active Move Together orders survive a save and reload.
+
 ## Keys
 
-The keys are **Formation Line** and **Formation Lock** in the VERA category of
-Keyboard Options and can be changed or removed there. Removing a key turns
+Change or remove **Formation Line**, **Formation Lock** or **Move Together**
+in the VERA category of Keyboard Options. Removing a key turns
 that feature off; the block goes with the line's key. Shift with the Formation
 Line key belongs to the block: no other command can be given that pair, and
 one that already has it no longer runs.

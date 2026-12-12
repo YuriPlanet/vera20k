@@ -51,8 +51,9 @@ pub struct OsPointer {
     /// `None` while it does not.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     locked_position: Option<(f64, f64)>,
-    /// Whether a match is on screen. The lock holds only during a match: the
-    /// menus, and the page around a browser game, need the pointer free.
+    /// Whether a match is in play: on screen with its in-game menu closed.
+    /// The lock holds only then: the menus, the in-game menu among them, and
+    /// the page around a browser game need the pointer free.
     in_match: bool,
 }
 
@@ -446,10 +447,11 @@ impl PlatformState {
         self.pointer.confined && self.pointer.in_match
     }
 
-    /// Whether a match is on screen, each frame before the re-assert. A match
-    /// coming on screen applies the lock (a browser grants it only close after
-    /// a click or key press; otherwise the first click in the match asks,
-    /// `relock_cursor_on_click`). Leaving the match lets go.
+    /// Whether a match is in play (on screen, in-game menu closed), each frame
+    /// before the re-assert. Play starting or resuming applies the lock (a
+    /// browser grants it only close after a click or key press; otherwise the
+    /// first click in the match asks, `relock_cursor_on_click`). Leaving the
+    /// match or opening the in-game menu lets go.
     pub fn follow_match_screen(&mut self, in_match: bool) {
         if self.pointer.in_match == in_match {
             return;

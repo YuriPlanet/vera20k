@@ -63,6 +63,9 @@ text the game shows, empty when it has none), the official 2-player Yuri's Reven
 empty in classic RA2 mode and on standalone client installs), and `"generate_map": true` when the
 build has the random-map command below. A build without it
 lacks the field and would start the game for `--generate-map`, so check it first.
+`replay_version` reports the recording format the game reads. Compare it with
+a replay's `header.version` before offering playback. Older builds omit this
+field, so leave playback available when the version is unknown.
 `max_offline_houses` is the most houses a launch with one human and no `[Relay]` section seats,
 120, as offline Skirmish does: `AIPlayers` up to 119, AI rows `Multi2` to `Multi120`, starts
 (`[SpawnLocations]`) and `[HouseTeams]` numbers 0 to 119. Every other launch seats at most 30

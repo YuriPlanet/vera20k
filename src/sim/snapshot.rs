@@ -19,6 +19,7 @@ pub mod player_restore;
 pub mod repository;
 pub use vera20k_sim_world::sim::snapshot::retired_driver;
 use vera20k_sim_world::sim::snapshot::saved_ids;
+pub use vera20k_sim_world::sim::snapshot::static_sound;
 pub use saved_ids::SavedIdError;
 // The local view's saved records and the sidebar's cameo identity, compiled in
 // `vera20k-sim-base` so the client's interface reads them without depending on

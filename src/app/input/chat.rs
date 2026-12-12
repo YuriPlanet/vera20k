@@ -128,12 +128,50 @@ pub fn spawn_cancel_allowed(
         && !outcome_wait_pending
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiLevel {
+    Easy,
+    Normal,
+    Hard,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum SkirmishCommand {
     Help,
     TogglePanel,
     Apply(SkirmishCheat),
     Place(SpawnOrder),
+    /// `/ai [easy|normal|hard] [computer]`: no level lists the computers.
+    Ai {
+        level: Option<AiLevel>,
+        house: Option<String>,
+    },
+    /// `/money` without an amount toggles infinite money.
+    ToggleMoney,
+    /// `/build`: toggles instant build.
+    ToggleBuild,
+    /// `/build anywhere [open|close]` (or `/buildanywhere`): sets or toggles
+    /// the trainer's build-anywhere switch; None toggles.
+    BuildAnywhere(Option<bool>),
+    /// `/reveal`: toggles persistent full-map visibility.
+    ToggleReveal,
+    /// `/power`: toggles infinite power for the local house.
+    TogglePower,
+    /// `/ai income <pct>`: scales a computer house's deposit income.
+    AiIncome(u16),
+    /// `/ore`: toggles the trainer's infinite ore.
+    ToggleOre,
+    /// `/elite`: promotes the selected units to Elite.
+    Elite,
+}
+
+/// The open/close words `/build anywhere` accepts, in English and Chinese.
+fn parse_on_off(word: &str) -> Result<bool, &'static str> {
+    match word.to_ascii_lowercase().as_str() {
+        "open" | "on" | "yes" | "1" | "开" => Ok(true),
+        "close" | "off" | "no" | "0" | "关" => Ok(false),
+        _ => Err("VERA:CheatUsage"),
+    }
 }
 
 pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
@@ -150,9 +188,29 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
     } else if name.eq_ignore_ascii_case("spysat") {
         SkirmishCommand::Apply(SkirmishCheat::SpySat)
     } else if name.eq_ignore_ascii_case("money") {
-        SkirmishCommand::Apply(SkirmishCheat::Money(
-            words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?,
-        ))
+        match words.next() {
+            Some(amount) => {
+                SkirmishCommand::Apply(SkirmishCheat::Money(amount.parse().map_err(|_| USAGE)?))
+            }
+            None => SkirmishCommand::ToggleMoney,
+        }
+    } else if name.eq_ignore_ascii_case("build") || name.eq_ignore_ascii_case("instantbuild") {
+        match words.next() {
+            None => SkirmishCommand::ToggleBuild,
+            Some(word) if word.eq_ignore_ascii_case("anywhere") => {
+                SkirmishCommand::BuildAnywhere(words.next().map(parse_on_off).transpose()?)
+            }
+            Some(_) => return Err(USAGE),
+        }
+    } else if name.eq_ignore_ascii_case("buildanywhere") {
+        SkirmishCommand::BuildAnywhere(words.next().map(parse_on_off).transpose()?)
+    } else if name.eq_ignore_ascii_case("power") || name.eq_ignore_ascii_case("infinitepower") {
+        SkirmishCommand::TogglePower
+    } else if name.eq_ignore_ascii_case("reveal")
+        || name.eq_ignore_ascii_case("map")
+        || name.eq_ignore_ascii_case("fullmap")
+    {
+        SkirmishCommand::ToggleReveal
     } else if name.eq_ignore_ascii_case("spawn") || name.eq_ignore_ascii_case("rhino") {
         let type_id = if name.eq_ignore_ascii_case("rhino") {
             "HTNK"
@@ -161,6 +219,29 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         };
         let count = words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?;
         SkirmishCommand::Place(SpawnOrder::new(type_id.to_owned(), count))
+    } else if name.eq_ignore_ascii_case("ai") {
+        let first = words.next();
+        if first.is_some_and(|word| word.eq_ignore_ascii_case("income")) {
+            let pct = words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?;
+            SkirmishCommand::AiIncome(pct)
+        } else {
+            let level = first
+                .map(|word| match word.to_ascii_lowercase().as_str() {
+                    "easy" | "简单" => Ok(AiLevel::Easy),
+                    "normal" | "普通" => Ok(AiLevel::Normal),
+                    "hard" | "困难" => Ok(AiLevel::Hard),
+                    _ => Err(USAGE),
+                })
+                .transpose()?;
+            SkirmishCommand::Ai {
+                level,
+                house: words.next().map(str::to_owned),
+            }
+        }
+    } else if name.eq_ignore_ascii_case("ore") {
+        SkirmishCommand::ToggleOre
+    } else if name.eq_ignore_ascii_case("elite") || name.eq_ignore_ascii_case("promote") {
+        SkirmishCommand::Elite
     } else {
         return Err(USAGE);
     };
@@ -1447,5 +1528,122 @@ mod tests {
             true,
             false
         ));
+    }
+
+    #[test]
+    fn ai_command_parses_a_level_and_an_optional_computer() {
+        assert_eq!(
+            parse_skirmish_command("/ai"),
+            Ok(SkirmishCommand::Ai {
+                level: None,
+                house: None
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai hard"),
+            Ok(SkirmishCommand::Ai {
+                level: Some(AiLevel::Hard),
+                house: None
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai EASY Computer1"),
+            Ok(SkirmishCommand::Ai {
+                level: Some(AiLevel::Easy),
+                house: Some("Computer1".to_owned())
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai 困难"),
+            Ok(SkirmishCommand::Ai {
+                level: Some(AiLevel::Hard),
+                house: None
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai normal Computer1 extra"),
+            Err("VERA:CheatUsage")
+        );
+        assert_eq!(parse_skirmish_command("/ai brutal"), Err("VERA:CheatUsage"));
+        assert_eq!(
+            parse_skirmish_command("/ai income 150"),
+            Ok(SkirmishCommand::AiIncome(150))
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai income"),
+            Err("VERA:CheatUsage")
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai income lots"),
+            Err("VERA:CheatUsage")
+        );
+    }
+
+    #[test]
+    fn ore_and_elite_commands_parse() {
+        assert_eq!(
+            parse_skirmish_command("/money"),
+            Ok(SkirmishCommand::ToggleMoney)
+        );
+        assert_eq!(
+            parse_skirmish_command("/money 5000"),
+            Ok(SkirmishCommand::Apply(SkirmishCheat::Money(5000)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build"),
+            Ok(SkirmishCommand::ToggleBuild)
+        );
+        assert_eq!(
+            parse_skirmish_command("/reveal"),
+            Ok(SkirmishCommand::ToggleReveal)
+        );
+        assert_eq!(
+            parse_skirmish_command("/power"),
+            Ok(SkirmishCommand::TogglePower)
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere open"),
+            Ok(SkirmishCommand::BuildAnywhere(Some(true)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere close"),
+            Ok(SkirmishCommand::BuildAnywhere(Some(false)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere"),
+            Ok(SkirmishCommand::BuildAnywhere(None))
+        );
+        assert_eq!(
+            parse_skirmish_command("/buildanywhere 开"),
+            Ok(SkirmishCommand::BuildAnywhere(Some(true)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere maybe"),
+            Err("VERA:CheatUsage")
+        );
+        assert_eq!(
+            parse_skirmish_command("/infinitepower"),
+            Ok(SkirmishCommand::TogglePower)
+        );
+        assert_eq!(
+            parse_skirmish_command("/fullmap"),
+            Ok(SkirmishCommand::ToggleReveal)
+        );
+        assert_eq!(
+            parse_skirmish_command("/ore"),
+            Ok(SkirmishCommand::ToggleOre)
+        );
+        assert_eq!(
+            parse_skirmish_command("/elite"),
+            Ok(SkirmishCommand::Elite)
+        );
+        assert_eq!(
+            parse_skirmish_command("/promote"),
+            Ok(SkirmishCommand::Elite)
+        );
+        assert_eq!(
+            parse_skirmish_command("/ore now"),
+            Err("VERA:CheatUsage")
+        );
     }
 }

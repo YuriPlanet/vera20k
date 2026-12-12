@@ -200,3 +200,34 @@ fn retail_fv_approach_flags_match_original_root_mode_and_map_readers() {
         "retail final state",
     );
 }
+
+/// `TechnoTypeExt::KeepTargetOnMove` reads `Body.cpp:1167-1170`'s four keys
+/// from the type's own section, in that order, with Phobos' defaults.
+#[test]
+fn keep_target_on_move_defaults_and_keys_match_phobos() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n1=OTHER\n\
+         [TEST]\nStrength=100\nSpeed=4\n\
+         [OTHER]\nStrength=100\nSpeed=4\n\
+         KeepTargetOnMove=yes\n\
+         KeepTargetOnMove.Weapon=2\n\
+         KeepTargetOnMove.NoMorePursuit=no\n\
+         KeepTargetOnMove.ExtraDistance=-1.5\n",
+    ))
+    .unwrap();
+    let default = rules.object("TEST").expect("TEST");
+    assert!(!default.keep_target_on_move);
+    assert_eq!(default.keep_target_on_move_weapon, -1);
+    assert!(default.keep_target_on_move_no_more_pursuit);
+    assert_eq!(default.keep_target_on_move_extra_distance, 0);
+
+    let configured = rules.object("OTHER").expect("OTHER");
+    assert!(configured.keep_target_on_move);
+    assert_eq!(configured.keep_target_on_move_weapon, 2);
+    assert!(!configured.keep_target_on_move_no_more_pursuit);
+    assert_eq!(
+        configured.keep_target_on_move_extra_distance,
+        -(crate::util::lepton::LEPTONS_PER_CELL_I32
+            + crate::util::lepton::LEPTONS_PER_CELL_I32 / 2)
+    );
+}

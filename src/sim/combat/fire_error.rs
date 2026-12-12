@@ -453,10 +453,16 @@ pub(crate) struct FirerTypeFacts {
     pub facings: i32,
     pub firing_sync_frame: [i32; 2],
     pub jumpjet_turn: bool, // InfantryType +0xECB
+    /// Phobos `NoTurret.TrackTarget=` as the effective VehicleType override of
+    /// `[General]`. The hook at `0x007410BB` asks it only for a turretless Unit.
+    pub no_turret_track_target: bool,
+    /// Phobos `FootExt::CannotMove`: a `Speed=0` Vehicle is stationary. The
+    /// range answer at `0x0074132B` becomes ILLEGAL for it.
+    pub fixed_vehicle: bool,
     /// BuildingType.
     pub can_be_occupied: bool, // +0x157B
-    pub can_occupy_fire: bool, // +0x157C
-    pub emp_pulse_cannon: bool, // +0x16C3
+    pub can_occupy_fire: bool,      // +0x157C
+    pub emp_pulse_cannon: bool,     // +0x16C3
     pub turret_anim_is_voxel: bool, // +0x16C5
 }
 
@@ -482,6 +488,8 @@ impl Default for FirerTypeFacts {
             facings: 8,
             firing_sync_frame: [-1, -1],
             jumpjet_turn: false,
+            no_turret_track_target: false,
+            fixed_vehicle: false,
             can_be_occupied: false,
             can_occupy_fire: false,
             emp_pulse_cannon: false,
@@ -753,6 +761,16 @@ pub(crate) fn get_fire_error(
     }
 }
 
+/// Phobos `Hooks.Misc.cpp` at `0x0074132B`: a stationary Vehicle's RANGE
+/// answer is ILLEGAL, so it neither retargets nor chases out-of-range prey.
+fn fixed_vehicle_range(firer_type: &FirerTypeFacts, error: FireError) -> FireError {
+    if firer_type.fixed_vehicle && error == FireError::Range {
+        FireError::Illegal
+    } else {
+        error
+    }
+}
+
 /// `UnitClass::GetFireError @ 0x00740FD0`.
 fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> FireError {
     let firer = &facts.firer;
@@ -773,18 +791,31 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
         return FireError::Illegal;
     }
     let base = techno(facts, query, check_range);
+    let tracking_rearm = base == FireError::Rearm
+        && firer_type.no_turret_track_target
+        && !firer_type.turret
+        && !firer.warping_in;
     // `0x0074104B`: the base has no producer of Facing, so only 0 goes on.
-    if base != FireError::Ok && base != FireError::Facing {
-        return base;
+    // A turretless Unit tracking during REARM is the Phobos arm below.
+    if base != FireError::Ok && base != FireError::Facing && !tracking_rearm {
+        return fixed_vehicle_range(firer_type, base);
     }
-    // U4 `0x00741050..0x007410A8`: the cell is asked first, on every call.
-    // vt+0x4E4 (`0x00736D50`) answers true at once for DeployToFire.
-    let cell_ok = query.deploy_cell_ok();
-    if firer_type.deploy_to_fire && !cell_ok {
-        return FireError::MustDeploy;
+    // U4 `0x00741050..0x007410A8`: the cell is asked first, on every call that
+    // reaches it. A tracking REARM jumps straight to `0x007410C3`; the native
+    // hook never asks the cell for that arm.
+    if !tracking_rearm {
+        // vt+0x4E4 (`0x00736D50`) answers true at once for DeployToFire.
+        let cell_ok = query.deploy_cell_ok();
+        if firer_type.deploy_to_fire && !cell_ok {
+            return FireError::MustDeploy;
+        }
     }
-    if base != FireError::Ok {
-        return base;
+    // U4 `0x007410BB`, Phobos `NoTurret.TrackTarget`: a turretless Unit that
+    // is rearming skips this REARM return and continues into U5..U12, so U12
+    // can answer FACING and `Fire_At_Target` turns the hull while the ROF
+    // timer runs. The hook also skips a Unit warping in.
+    if base != FireError::Ok && !tracking_rearm {
+        return fixed_vehicle_range(firer_type, base);
     }
     // U5 `0x007410C3`: docked at a building.
     if firer.tethered && firer.radio_link == RadioLink::Building {
@@ -865,7 +896,15 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
         }
     }
     // U13 `0x00741300`.
-    query.locomotor_can_fire()
+    let result = query.locomotor_can_fire();
+    if tracking_rearm && result == FireError::Ok {
+        // U13's zero answer loads the saved error at `[esp+0x28]` again;
+        // with `tracking_rearm` that is the earlier REARM, so an aligned
+        // hull still waits for the ROF.
+        FireError::Rearm
+    } else {
+        fixed_vehicle_range(firer_type, result)
+    }
 }
 
 /// `InfantryClass::GetFireError @ 0x0051C8B0`.

@@ -719,12 +719,21 @@ pub(crate) fn build_display_effect_instances_with_stats(
             input.rules,
         );
         let palette_light = match deploy_unit {
-            Some(unit) => palette_light.with_colour_word(
-                crate::app::presentation::lighting::shp_colour_word(unit, sim, input.rules, || {
-                    false
-                }),
-            ),
-            None => palette_light,
+            // Phobos `DeployingAnim.UseUnitDrawer=no` leaves the animation's
+            // own palette in place; `GetDeployingAnimIntensity` still runs.
+            Some(unit)
+                if sim
+                    .interner()
+                    .object_type(unit.type_ref(), input.rules)
+                    .is_none_or(|object| object.deploying_anim_use_unit_drawer) =>
+            {
+                palette_light.with_colour_word(
+                    crate::app::presentation::lighting::shp_colour_word(unit, sim, input.rules, || {
+                        false
+                    }),
+                )
+            }
+            _ => palette_light,
         };
         let (tint, palette_light) = match deploy_unit {
             Some(unit) if config.is_none_or(|config| !config.use_normal_light) => {

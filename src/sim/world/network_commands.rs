@@ -18,64 +18,11 @@ use crate::sim::world::command_schedule::admit_native_command_record;
 use crate::sim::world::command_schedule::admit_queued_command;
 use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::local_command_source;
-
-/// The immutable post-Logic values of the frame being exchanged. A resumed
-/// wait uses these same values without another Logic or checksum pass.
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub struct NetworkQueueContext {
-    pub frame: u32,
-    pub checksum: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NetworkQueuePass {
-    Dispatch,
-    /// Protocol2 off-cadence, and frame zero after its initial send: MainTick
-    /// commits but neither ExecuteDoList nor its retirement runs.
-    SkipDispatch,
-    /// Keep this post-Logic frame suspended while transport/UI service runs.
-    Waiting,
-}
-
-/// Fatal Wait_For_Players return paths handled by its caller before MainTick
-/// resumes the same frame tail (6480A7..648209). These are distinct from a
-/// checksum mismatch during the later ExecuteDoList call.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
-)]
-pub enum NetworkInterruption {
-    #[error("network scenario initialization differs")]
-    ScenariosDiffer,
-    #[error("synchronized network event queue is full")]
-    QueueFull,
-    #[error("network connection stopped responding")]
-    ConnectionFailed,
-    /// VERA relay adaptation: the relay sent a record this build cannot read.
-    #[error("this online match needs a newer VERA20k")]
-    NewerClientRequired,
-    /// VERA relay adaptation: the relay refused this game's start because it
-    /// differs from the start another player's game already offered.
-    #[error("this game's match start differs from another player's")]
-    StartMismatch,
-    /// VERA relay adaptation: the relay closed the match before it started,
-    /// which a player leaving does.
-    #[error("another player left before the match started")]
-    StartCancelled,
-    #[error("the game servers lost contact with each other")]
-    FederationLost,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum NetworkQueueError {
-    #[error("local event {index} has no native record")]
-    UnencodedLocalEvent { index: usize },
-    #[error(
-        "packet consumed {count} local events, beyond the admitted mirror allowance {allowance}"
-    )]
-    MirrorCapacity { count: usize, allowance: usize },
-    #[error("packet mirror {index} does not preserve its local event payload")]
-    ChangedLocalEvent { index: usize },
-}
+// The transport's view of the queues and its vocabulary, kept in
+// `vera20k-sim-world` so the network transport does not depend on this crate.
+pub use vera20k_sim_world::sim::world::network_queue::{
+    NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass, NetworkQueues,
+};
 
 /// One temporary borrow of the authoritative queues. The transport can inspect
 /// a prefix and commit its encoder's result, but cannot keep or replace either
@@ -497,6 +444,86 @@ impl<'a> NetworkCommandQueues<'a> {
             &mut self.frame_command_admissions,
             record,
         )
+    }
+}
+
+/// The transport's view of the queues (`vera20k-net` names only the trait):
+/// each step is the inherent method above.
+impl NetworkQueues for NetworkCommandQueues<'_> {
+    #[inline]
+    fn local_len(&self) -> usize {
+        NetworkCommandQueues::local_len(self)
+    }
+
+    #[inline]
+    fn max_ahead_frames(&self) -> Option<i32> {
+        NetworkCommandQueues::max_ahead_frames(self)
+    }
+
+    #[inline]
+    fn timing(&self) -> Option<&crate::sim::command_queue::NetworkCommandTiming> {
+        NetworkCommandQueues::timing(self)
+    }
+
+    #[inline]
+    fn timing_host_house(&self) -> Option<i8> {
+        NetworkCommandQueues::timing_host_house(self)
+    }
+
+    #[inline]
+    fn game_speed(&self) -> i32 {
+        NetworkCommandQueues::game_speed(self)
+    }
+
+    #[inline]
+    fn fog_of_war(&self) -> bool {
+        NetworkCommandQueues::fog_of_war(self)
+    }
+
+    #[inline]
+    fn issue_timing_record(&mut self, record: CommandRecord) -> bool {
+        NetworkCommandQueues::issue_timing_record(self, record)
+    }
+
+    #[inline]
+    fn synchronized_len(&self) -> usize {
+        NetworkCommandQueues::synchronized_len(self)
+    }
+
+    #[inline]
+    fn mirror_allowance(&self) -> usize {
+        NetworkCommandQueues::mirror_allowance(self)
+    }
+
+    #[inline]
+    fn local_records(&self) -> Result<Vec<&CommandRecord>, NetworkQueueError> {
+        NetworkCommandQueues::local_records(self)
+    }
+
+    #[inline]
+    fn local_records_after<'r>(
+        &self,
+        reserved: impl IntoIterator<Item = &'r CommandRecord>,
+    ) -> Result<Vec<&CommandRecord>, NetworkQueueError> {
+        NetworkCommandQueues::local_records_after(self, reserved)
+    }
+
+    #[inline]
+    fn commit_local_mirrors(&mut self, mirrors: &[CommandRecord]) -> Result<(), NetworkQueueError> {
+        NetworkCommandQueues::commit_local_mirrors(self, mirrors)
+    }
+
+    #[inline]
+    fn commit_local_submission(
+        &mut self,
+        records: &[CommandRecord],
+    ) -> Result<(), NetworkQueueError> {
+        NetworkCommandQueues::commit_local_submission(self, records)
+    }
+
+    #[inline]
+    fn admit_received(&mut self, record: CommandRecord) -> bool {
+        NetworkCommandQueues::admit_received(self, record)
     }
 }
 

@@ -241,6 +241,17 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
     }
 }
 
+/// Launch requests carry speed codes. The Game Options slider carries a
+/// position, with Unlimited and 90 in a different order from network play.
+pub(super) fn match_defaults(profile: &Profile) -> Value {
+    let difficulty = ui::admitted_initial_position(i64::from(profile.difficulty()), 2);
+    let speed = crate::sim::game_options::clamp_game_speed(profile.game_speed());
+    json!({
+        "gameSpeed":speed, "difficulty":difficulty,
+        "offlineCheats":profile.skirmish_cheats(), "originalAi":profile.original_ai()
+    })
+}
+
 fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Result<Value> {
     use Slider::*;
     let (min, max, step, value, unit) = match id {
@@ -259,7 +270,9 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
             0,
             crate::ui::shell::game_speed::MAX_POSITION,
             1,
-            SpeedContext::Offline.visual_position(p.game_speed()).max(0),
+            SpeedContext::Offline.visual_position(i32::from(
+                crate::sim::game_options::clamp_game_speed(p.game_speed()),
+            )),
             "",
         ),
         SidebarColumns => bail!("Sidebar columns use the shared list"),

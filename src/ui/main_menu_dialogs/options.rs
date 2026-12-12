@@ -1272,6 +1272,9 @@ pub enum LauncherCheckboxId {
     /// superweapon slots in the Left Support Powers bar
     /// (`[VERA] LeftSupportPowerNumbers=`), default off.
     LeftSupportPowerNumbers,
+    /// Experimental: draw the local player's build area perimeter while
+    /// placing a building (`[VERA] BuildPerimeter=`), default on.
+    BuildPerimeter,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1293,6 +1296,7 @@ impl LauncherCheckboxId {
                 | Self::PerFactoryQueues
                 | Self::LeftSupportPowerBar
                 | Self::LeftSupportPowerNumbers
+                | Self::BuildPerimeter
         )
     }
 
@@ -1530,6 +1534,7 @@ pub const ROWS: &[Row] = {
             Checkbox(ExperimentalMaster),
             "ExperimentalMaster"
         ),
+        row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
@@ -1783,6 +1788,7 @@ impl Default for LauncherOptionsValues {
             C::RenderInterpolation,
             C::HdMapPreviews,
             C::CommanderFeedback,
+            C::BuildPerimeter,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]
@@ -2658,9 +2664,9 @@ mod tests {
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // Thirteen common lists, including Font, HD Art, and Left Support
-            // Power bar layout & scale, plus the platform-dependent Graphics
-            // API and Output Device lists.
+            // Thirteen common lists, including Font, HD Art, and Left Support Power
+            // bar layout & scale, plus the platform-dependent Graphics API and
+            // Output Device lists.
             13 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {

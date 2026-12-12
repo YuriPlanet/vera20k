@@ -131,23 +131,28 @@ impl RockingState {
     }
 
     /// Unit73B05B..73B06E, after Cell480CB0(-1) regardless of its return:
-    /// FADD binary32 constant7F4E38 (+0.02), then FSTP Techno+334.
+    /// FADD the overlay extra (stock binary32 `0x7F4E38`, +0.02), then FSTP
+    /// Techno+334. Phobos replaces the constant with
+    /// `CrushOverlayExtraForwardTilt`.
     /// Original numeric controls: unit_per_cell_overlay.json.
-    pub(crate) fn recoil_after_overlay_crush(&mut self) {
-        self.vel_forwards = store(X::add(
-            load(self.vel_forwards),
-            load(NativeF32Bits::from_bits(0x3ca3_d70a)),
-        ));
+    pub(crate) fn recoil_after_overlay_crush(&mut self, extra: NativeF32Bits) {
+        self.vel_forwards = store(X::add(load(self.vel_forwards), load(extra)));
     }
 
     /// Crush_Or_Prescatter_Cell's tail after crushing a Unit
     /// (`0x00741939..0x00741954`): FCOMP of Techno+334 with binary32 0.0
     /// (`0x007E1748`); on C3 (equal, either zero, or unordered) the store of
-    /// binary32 -0.05 (`0xBD4CCCCD`).
-    pub(crate) fn tilt_after_unit_crush(&mut self) {
+    /// binary32 -0.05 (`0xBD4CCCCD`). Phobos's `TiltsWhenCrushes.Vehicles`
+    /// hook replaces the whole conditional with an unconditional authored
+    /// rate; `force` selects that path.
+    pub(crate) fn tilt_after_unit_crush(&mut self, rate: NativeF32Bits, force: bool) {
+        if force {
+            self.vel_forwards = rate;
+            return;
+        }
         let forwards = f32::from_bits(self.vel_forwards.bits());
         if forwards == 0.0 || forwards.is_nan() {
-            self.vel_forwards = NativeF32Bits::from_bits(0xbd4c_cccd);
+            self.vel_forwards = rate;
         }
     }
 

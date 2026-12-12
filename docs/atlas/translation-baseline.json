@@ -582,6 +582,11 @@
       "sourceHash": "9294db1d89c6150a36cd4a9e7e9b3106e22a375cad672261df1ffda043e68347",
       "translationHash": "b0b707b03cc4a493c033fdaf0083bc017b173d94e49e19defcf7a0b686617f26"
     },
+    "de/phobos-crush-tilt.md": {
+      "source": "en/phobos-crush-tilt.md",
+      "sourceHash": "8a2e7dceaf9f9dc67fc2b54007a1957291a76f0d67ecc9ef1bf63fa4903026d7",
+      "translationHash": "7d56b58d62b46b0bcf80b16d331659bea293de2e6a474abb4fc4ee9650668055"
+    },
     "de/phobos-custom-insignia.md": {
       "source": "en/phobos-custom-insignia.md",
       "sourceHash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
@@ -621,6 +626,11 @@
       "source": "en/phobos-falling-damage.md",
       "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
       "translationHash": "627223bb2a6072951efd9ca014c6def2f2038b3882bc8539a4d0b70fd8562d50"
+    },
+    "de/phobos-firing-force-scatter.md": {
+      "source": "en/phobos-firing-force-scatter.md",
+      "sourceHash": "e18a2d653b82845ab974d322ff72a23577c12af5d31f9913ee2cc05f537f8b34",
+      "translationHash": "246098cf7f2b59486c6a91b51ce380fef0eadd69e6652ced5dfc3002de883c21"
     },
     "de/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
@@ -774,8 +784,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "c3ba276122bdbd9de27704e5af0147aeafa083c8d18a6da93ed651681c8e6ea9",
-      "translationHash": "39238a31d39c2bd36343c6fb8805c4b09d3b0c25f97dccbf84bfebf76ceeea4"
+      "sourceHash": "f1e3a81b07d01273244d482da22e254f9fc0de206c674ef04c032c39d897f41b",
+      "translationHash": "3483efda72b0e81881b787a522db2cff65c3569b3b71861fca2765d9105d6f2b"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1582,6 +1592,11 @@
       "sourceHash": "9294db1d89c6150a36cd4a9e7e9b3106e22a375cad672261df1ffda043e68347",
       "translationHash": "6b7901df75794ba76c9969964ff725ace8757a61a4f9bf67e5d659282d05bf97"
     },
+    "zh-CN/phobos-crush-tilt.md": {
+      "source": "en/phobos-crush-tilt.md",
+      "sourceHash": "8a2e7dceaf9f9dc67fc2b54007a1957291a76f0d67ecc9ef1bf63fa4903026d7",
+      "translationHash": "3ac6e800553010fc93a1706a2b0fb7e15d4dd171df52a696e47f06ed88e013dc"
+    },
     "zh-CN/phobos-custom-insignia.md": {
       "source": "en/phobos-custom-insignia.md",
       "sourceHash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
@@ -1621,6 +1636,11 @@
       "source": "en/phobos-falling-damage.md",
       "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
       "translationHash": "2c798db1c255e37f820f75ef398b3dc70706ab22a7ba5385234fd5a4e3e0099b"
+    },
+    "zh-CN/phobos-firing-force-scatter.md": {
+      "source": "en/phobos-firing-force-scatter.md",
+      "sourceHash": "e18a2d653b82845ab974d322ff72a23577c12af5d31f9913ee2cc05f537f8b34",
+      "translationHash": "bef28a287f08d26d0ab97a250cb58026853df677665b0362a52e4fb0d32eb09b"
     },
     "zh-CN/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
@@ -1764,8 +1784,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "c3ba276122bdbd9de27704e5af0147aeafa083c8d18a6da93ed651681c8e6ea9",
-      "translationHash": "c62e9628f17bb007aec96630d1334410dbb8b63b5ddc25e728c3c5ca63eed549"
+      "sourceHash": "f1e3a81b07d01273244d482da22e254f9fc0de206c674ef04c032c39d897f41b",
+      "translationHash": "4e36d96d9432ebd950ac7f16c5367bd2cfcc26a78ad2ad3d20ac468a809ec40d"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -2006,6 +2026,66 @@
       "source": "en/phobos-harvester.md",
       "sourceHash": "20e8c419664f5077b8e9b80ae5d5753de806fcbcb6f224b36ac51e662fd26583",
       "translationHash": "979ce64464b4a87734fa1e8a2e6aea46097d73c5b62af5bb8e7f994371f49094"
+    },
+    "de/phobos-ammo-add-on-deploy.md": {
+      "source": "en/phobos-ammo-add-on-deploy.md",
+      "sourceHash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
+      "translationHash": "d053be7f989ab5abaa67ec346d56b51427cb5e76002da76e4413945557434f14"
+    },
+    "zh-CN/phobos-ammo-add-on-deploy.md": {
+      "source": "en/phobos-ammo-add-on-deploy.md",
+      "sourceHash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
+      "translationHash": "4abafc35074b0291a1d42278b79ceee376b226c1a5b9f61d34f59b533844f13d"
+    },
+    "de/phobos-keep-target-on-move.md": {
+      "source": "en/phobos-keep-target-on-move.md",
+      "sourceHash": "45f0ebc9834f00bb0d99a5cc02e268c197ddc577f9beb491f79e7f9df5271534",
+      "translationHash": "7e714778623b0f7e9df84bc55aaf570a6232c5a11cc68be17a4a96daf9008885"
+    },
+    "zh-CN/phobos-keep-target-on-move.md": {
+      "source": "en/phobos-keep-target-on-move.md",
+      "sourceHash": "45f0ebc9834f00bb0d99a5cc02e268c197ddc577f9beb491f79e7f9df5271534",
+      "translationHash": "68fa879ab94ae474b0b0965146fb83b88fa780472e2d780a645bcb95a5ec86e6"
+    },
+    "zh-CN/phobos-deploy-direction.md": {
+      "source": "en/phobos-deploy-direction.md",
+      "sourceHash": "169d63f200507422e4e02dc5479f316ef547da0e9a3ce722bc5b76d2a8cc5b83",
+      "translationHash": "7477d50620765797f732cb06d40db24f7b6a05991168ee750121031c863c46f0"
+    },
+    "de/phobos-deploy-direction.md": {
+      "source": "en/phobos-deploy-direction.md",
+      "sourceHash": "169d63f200507422e4e02dc5479f316ef547da0e9a3ce722bc5b76d2a8cc5b83",
+      "translationHash": "4261a8f02744fd7ba82f1a75f72b62150ae1916306461b295eff3073171d1400"
+    },
+    "de/phobos-spawner-controls.md": {
+      "source": "en/phobos-spawner-controls.md",
+      "sourceHash": "1bce79627ed55436e2f812fdcc9969150fde64009463a463c0e2da66cfc36007",
+      "translationHash": "c7a596688f41e88051984266369cc2a5e46ac2c254ffe9d723b7e49858061388"
+    },
+    "zh-CN/phobos-spawner-controls.md": {
+      "source": "en/phobos-spawner-controls.md",
+      "sourceHash": "1bce79627ed55436e2f812fdcc9969150fde64009463a463c0e2da66cfc36007",
+      "translationHash": "e3186a99e3b6e069890dca6e4748c0aef28f4801571bd3b060e7205e493131bd"
+    },
+    "de/phobos-fixed-vehicles.md": {
+      "source": "en/phobos-fixed-vehicles.md",
+      "sourceHash": "1181aeb6245cf8c921503bf4f257bbd123128226c2cb1c9c9a7aa17a552547b8",
+      "translationHash": "aec9e12e6e47cb82176b639537667a987b08fe03852a81731171dc5e3a7290c2"
+    },
+    "zh-CN/phobos-fixed-vehicles.md": {
+      "source": "en/phobos-fixed-vehicles.md",
+      "sourceHash": "1181aeb6245cf8c921503bf4f257bbd123128226c2cb1c9c9a7aa17a552547b8",
+      "translationHash": "2f120f6d60f5194d88bf7146916954382f9cbb02920957bedd576f4a7d347f3d"
+    },
+    "de/phobos-no-turret-track-target.md": {
+      "source": "en/phobos-no-turret-track-target.md",
+      "sourceHash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
+      "translationHash": "16d8103d2b16eb1b410c4b6872adf0a3f4ffc99eaa8dec18b6102093d0a5bca0"
+    },
+    "zh-CN/phobos-no-turret-track-target.md": {
+      "source": "en/phobos-no-turret-track-target.md",
+      "sourceHash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
+      "translationHash": "021932bb8a10b1cca0e62356e24e84c3c13e47e0ef6fd2f46b3bb656ce1a8a82"
     }
   }
 }

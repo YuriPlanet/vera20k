@@ -164,6 +164,10 @@ pub(crate) fn execute_type_select_tap(
                 match_state.sim_runtime.rules(),
             ),
             Some(sim.interner()),
+            match_state
+                .match_presentation
+                .toggles()
+                .type_select_use_ifv_mode(),
             match_state.input.type_select().across_map(),
             sim.playfield_bounds().is_some(),
         )
@@ -1222,7 +1226,7 @@ pub(crate) fn dispatch_retail_hotkey(
             );
         }
         // A held key: `input_driver::in_game_key_edge` tracks it.
-        HotkeyCommand::FormationLine => {}
+        HotkeyCommand::FormationLine | HotkeyCommand::MoveTogether => {}
         HotkeyCommand::FormationLock => {
             let mut sounds = UiSounds::default();
             let (input, _, mut bus) = match_state.input_command_bus(

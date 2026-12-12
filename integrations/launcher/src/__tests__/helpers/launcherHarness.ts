@@ -227,6 +227,8 @@ export function resetLauncherState(app: LauncherTestApp): void {
   document.documentElement.lang = 'en';
   app.state.topSection = 'multiplayer';
   app.state.subTab = 'lobbies';
+  app.state.socialPanels = { multiplayer: 'chat', other: null };
+  app.state.lobbyPreviewEnded = false;
   app.state.showSpawnOverlay = true;
   app.state.user.activeMod = null;
   app.state.user.isGuest = false;
@@ -256,6 +258,16 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.activeRoom.options.superweaponLimit = 0;
   app.state.activeRoom.spectatorQueue = [];
   app.state.engine.veraBin = null;
+  app.state.engine.matchDefaults = null;
+  app.state.campaign.selectedCampaignId = 'ALL1';
+  app.state.campaign.selectedScenario = 'ALL01UMD.MAP';
+  app.state.campaign.search = '';
+  app.state.campaign.difficulty = null;
+  app.state.campaign.gameSpeed = null;
+  app.state.skirmish.gameSpeed = null;
+  app.state.skirmish.cheats = null;
+  app.state.campaign.cheats = null;
+  app.state.lastPage = null;
   app.state.engine.ra2Dir = null;
   app.state.engine.ra2Valid = false;
   app.state.engine.hideOnLaunch = false;
@@ -353,6 +365,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.activeRoom.spectators = [{ id: 'sp1', name: 'Observer_Kai', os: 21.2, isMe: false }];
 
   mocks.isTauriRuntime.mockReturnValue(false);
+  mocks.isSimulatedLobby.mockReturnValue(false);
   mocks.saveConfig.mockResolvedValue(undefined);
   mocks.loadConfig.mockResolvedValue(null);
   mocks.detectInstall.mockResolvedValue(null);

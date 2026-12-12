@@ -783,6 +783,7 @@ impl RadioPayload {
     }
 }
 
+#[cfg(tests_sim_p_s)]
 #[test]
 fn message_codes_match_wire_opcodes() {
     assert_eq!(RadioMessage::Hello.code(), 0x02);
@@ -793,6 +794,7 @@ fn message_codes_match_wire_opcodes() {
     assert_eq!(RadioMessage::IsOccupied.code(), 0x23);
 }
 
+#[cfg(tests_sim_p_s)]
 #[test]
 fn response_codes_match_wire_opcodes() {
     assert_eq!(RadioResponse::None.code(), 0);

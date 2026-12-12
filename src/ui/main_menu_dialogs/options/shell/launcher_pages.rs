@@ -198,6 +198,7 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
+            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
         }
         Category::Extensions => {
             let upper = 50;

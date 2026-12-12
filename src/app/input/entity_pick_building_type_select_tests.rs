@@ -98,6 +98,7 @@ fn tap(
         Some("me"),
         Some(rules),
         Some(interner),
+        false,
         true,
         false,
     );
@@ -176,6 +177,7 @@ fn ra2_type_select_takes_the_screens_buildings_then_the_maps() {
             Some("me"),
             Some(&rules),
             Some(sim.interner()),
+            false,
             false,
             false,
         )
@@ -276,6 +278,7 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
         Some("me"),
         Some(&rules),
         Some(sim.interner()),
+        false,
         true,
         false,
     );
@@ -296,6 +299,7 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
         Some("me"),
         Some(&rules),
         Some(sim.interner()),
+        false,
         true,
         false,
     );

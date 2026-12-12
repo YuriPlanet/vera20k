@@ -108,7 +108,7 @@ const CAMERA_COMMANDS: [CommandMetadata; 4] = [
 /// (`hotkeys::VERA_DEFAULT_KEYS`). Each name is the Options page's label for
 /// the same setting, but Thread Stats', Ferry's, Relation Colours' and the two
 /// Formation commands', which have none; each category literal is [`VERA_CATEGORY_KEY`].
-const SHORTCUT_COMMANDS: [CommandMetadata; 19] = [
+const SHORTCUT_COMMANDS: [CommandMetadata; 20] = [
     command!(
         HotkeyCommand::PerformanceStats,
         "PerformanceStats",
@@ -179,6 +179,14 @@ const SHORTCUT_COMMANDS: [CommandMetadata; 19] = [
         "VERA:FormationLock",
         "VERA:HotkeyCategory",
         "VERA:FormationLockDesc",
+        None
+    ),
+    command!(
+        HotkeyCommand::MoveTogether,
+        "MoveTogether",
+        "VERA:MoveTogether",
+        "VERA:HotkeyCategory",
+        "VERA:MoveTogetherDesc",
         None
     ),
     command!(

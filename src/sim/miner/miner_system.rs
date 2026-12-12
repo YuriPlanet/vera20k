@@ -1326,6 +1326,7 @@ fn harvest_cutting(
                     &mut *dirty_cells,
                     rules,
                     overlay_registry,
+                    debug_tools,
                     snap,
                 )? {
                     return Ok(MinerAsk::Done);
@@ -1468,6 +1469,7 @@ pub(crate) fn harvest_ore_tick_for_test(
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     id: u64,
+    debug_tools: &crate::sim::world::gated::DebugTools,
 ) -> bool {
     let mut snap = build_miner_snapshot(&substrate.entities, &substrate.miners, id)
         .expect("a dispatchable miner");
@@ -1484,6 +1486,7 @@ pub(crate) fn harvest_ore_tick_for_test(
         dirty_cells,
         rules,
         overlay_registry,
+        debug_tools,
         &mut snap,
     );
     // The owner takes the working copy back onto its record.
@@ -1524,6 +1527,7 @@ fn harvest_ore_tick(
     dirty_cells: &mut DirtyCells,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     snap: &mut MinerSnapshot,
 ) -> Result<bool, TiberiumImageError> {
     let id = snap.entity_id;
@@ -1535,13 +1539,20 @@ fn harvest_ore_tick(
     {
         return Ok(true);
     }
+    let on_bridge = substrate
+        .entities
+        .get(id)
+        .is_some_and(crate::sim::game_entity::GameEntity::on_bridge);
     let cell = (snap.rx, snap.ry);
     let object = interner.object_type(snap.type_id, rules);
     let weeder = object.is_some_and(|object| object.weeder);
     let harvester = object.is_some_and(|object| object.harvester);
     // `0x0073E62F`: a type with neither arm answers non-harvester; the
     // Weeder arm is the stock-dormant `0x0073E9A0` test Phobos clears.
+    // A harvester sitting on top of an elevated bridge deck (`on_bridge`) must
+    // not extract ore/weeds from the ground plane four levels underneath.
     if (!harvester && !weeder)
+        || on_bridge
         || snap.miner.is_full()
         || !super::ore_scan::cell_has_harvest_field(
             if weeder {
@@ -1557,6 +1568,38 @@ fn harvest_ore_tick(
     {
         arm_stage(&mut *substrate, id, now, 0);
         return Ok(false);
+    }
+    // Infinite Ore: a cut still fills the hold, but the cell keeps its
+    // density, so the field never runs dry. A density-0 cell stays empty for
+    // the ordinary path and does not feed this one. Weeders already produce
+    // without reduction above, and craters keep their ordinary reduction.
+    if !weeder
+        && crate::sim::cheats::cheat_flags(debug_tools).infinite_ore
+        && let Some(view) =
+            overlay_grid
+                .as_ref()
+                .zip(overlay_registry)
+                .and_then(|(grid, registry)| {
+                    crate::sim::tiberium::tiberium_cell_view(
+                        grid,
+                        registry,
+                        &rules.tiberium_types,
+                        cell,
+                    )
+                    .ok()
+                    .flatten()
+                })
+        && view.overlay_data > 0
+        && let Some(bale) = CargoBale::of_type(view.tiberium_type, view.resource_type, rules)
+    {
+        snap.miner.add_bales(bale, 1);
+        arm_stage(
+            &mut *substrate,
+            id,
+            now,
+            load_rate(super::ore_scan::HarvestField::Ore, rules, object),
+        );
+        return Ok(true);
     }
     if weeder {
         // `0x0073D4A6..0x0073D570`: `Reduce_Weed` only redraws the vein

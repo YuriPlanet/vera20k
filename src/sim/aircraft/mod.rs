@@ -19,12 +19,15 @@ mod hunt_mission;
 mod idle_entry;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use idle_entry::record_idle_calls_for_test;
-pub(crate) use idle_entry::{enter_idle_mode_after_attack, enter_idle_mode_for};
+pub(crate) use idle_entry::{
+    aircraft_mission_sleep, enter_idle_mode_after_attack, enter_idle_mode_for,
+};
 pub(crate) mod landing_base;
 mod leave_map;
 pub(crate) mod move_mission;
 pub mod paradrop_mission;
 mod patrol_mission;
+pub(crate) mod reinforcement_spawn;
 mod retreat_mission;
 pub(crate) mod spyplane_mission;
 mod trailer;
@@ -280,6 +283,9 @@ pub(crate) fn dispatch_mission(
             sim.aircraft_mission_guard(id, rules, ctx)
         }
         Some(MissionType::AreaGuard) => sim.aircraft_mission_area_guard(id, rules, ctx),
+        Some(MissionType::Sleep) => {
+            crate::sim::aircraft::aircraft_mission_sleep(sim, id, rules, &mut ctx.effects)
+        }
         Some(MissionType::Enter) => sim.aircraft_mission_enter(id, rules, &mut ctx.effects),
         Some(MissionType::Hunt) => sim.aircraft_mission_hunt(id, rules, ctx),
         Some(MissionType::Patrol) => sim.aircraft_mission_patrol(id, rules, ctx),

@@ -1,3 +1,5 @@
+import { playText } from './playText';
+import { I18N } from '../i18n/translations';
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { EngineRunningState, ProbeResult, RetailArchiveStatus } from '../backend/tauriBridge';
 import { pickLang, type UiLang } from '../i18n/translations';
@@ -38,15 +40,23 @@ function escHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+type GameFiles = Pick<PreflightEngineSnapshot, 'ra2Dir' | 'ra2Valid' | 'retailArchives'>;
+
+function missingArchives(engine: GameFiles): string[] {
+  return engine.retailArchives.filter(a => a.required && !a.present).map(a => a.filename);
+}
+
+export function gameFilesReady(engine: GameFiles): boolean {
+  return Boolean(engine.ra2Dir && engine.ra2Valid && !missingArchives(engine).length);
+}
+
 export function computePreflightStatus(
   engine: PreflightEngineSnapshot,
   activeMod: string | null,
   lang: UiLang
 ): PreflightStatus {
   const L = <T>(en: T, zhStr: T, de: T, th?: T, vi?: T): T => pickLang(lang, en, zhStr, de, th, vi);
-  const missingReq = engine.retailArchives
-    .filter((a) => a.required && !a.present)
-    .map((a) => a.filename);
+  const missingReq = missingArchives(engine);
   const items: PreflightItem[] = [
     {
       label: L('VERA20k Engine', 'VERA20k 引擎', 'VERA20k-Engine', 'เอนจิน VERA20k', 'Engine VERA20k'),
@@ -168,75 +178,33 @@ export function renderPreflightBannerHtml(
   isTauri: boolean,
   dismissed: boolean
 ): string {
-  if (!isTauri || dismissed) return '';
-  if (engine.veraBin && engine.ra2Valid) return '';
-  const L = <T>(en: T, zhStr: T, de: T, th?: T, vi?: T): T => pickLang(lang, en, zhStr, de, th, vi);
-  const binOk = Boolean(engine.veraBin);
-  const ra2Ok = Boolean(engine.ra2Valid);
-
-  return `
-    <div id="preflight-setup-banner" class="shrink-0 mb-3 glass-modal rounded-[4px] border-[#f59e0b]/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-      <div class="space-y-1 min-w-0">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="w-2 h-2 rounded-full bg-[#f59e0b] shadow-[0_0_8px_#f59e0b]"></span>
-          <span class="font-bold uppercase tracking-wider text-[#fde68a]">${escHtml(
-            L('First-Run Setup — Ready in 60 Seconds', '首次启动配置向导 — 60 秒就绪', 'Ersteinrichtung — in 60 Sekunden bereit', 'ตั้งค่าครั้งแรก — พร้อมเล่นใน 60 วินาที', 'Thiết lập lần đầu — Sẵn sàng trong 60 giây')
-          )}</span>
-          <span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] ${
-            binOk ? 'bg-[#0d3220] text-[#5ef0a2]' : 'bg-[#2a170b] text-[#fbbf24]'
-          }">${escHtml(
-            binOk
-              ? L('1. Engine ✓', '1. 引擎 ✓', '1. Engine ✓', '1. เอนจิน ✓', '1. Engine ✓')
-              : L('1. Missing vera20k', '1. 缺少 vera20k', '1. vera20k fehlt', '1. ยังไม่มี vera20k', '1. Thiếu vera20k')
-          )}</span>
-          <span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] ${
-            ra2Ok ? 'bg-[#0d3220] text-[#5ef0a2]' : 'bg-[#2a170b] text-[#fbbf24]'
-          }">${escHtml(
-            ra2Ok
-              ? L('2. RA2 Folder ✓', '2. 原版目录 ✓', '2. RA2-Ordner ✓', '2. โฟลเดอร์ RA2 ✓', '2. Thư mục RA2 ✓')
-              : L('2. Missing ra2_dir', '2. 缺少 ra2_dir', '2. ra2_dir fehlt', '2. ยังไม่มี ra2_dir', '2. Thiếu ra2_dir')
-          )}</span>
-        </div>
-        <p class="text-[#b8d4f2]">${escHtml(
-          L(
-            "Click Auto-Detect to scan Steam / EA / GOG / local folders, or drag and drop your retail Yuri's Revenge folder onto this window.",
-            '点击“自动检测”扫描 Steam / EA / GOG / 本地目录，或直接将原版《尤里的复仇》文件夹拖放到窗口中。',
-            'Klicke auf „Automatisch erkennen“, um Steam / EA / GOG / lokale Ordner zu scannen, oder ziehe deinen Yuris-Rache-Ordner direkt in dieses Fenster.',
-            "คลิก “ตรวจหาอัตโนมัติ” เพื่อค้นหาใน Steam / EA / GOG / โฟลเดอร์เครื่อง หรือลากโฟลเดอร์เกม Yuri's Revenge มาวางบนหน้าต่างนี้",
-            "Nhấn “Tự động dò” để quét thư mục Steam / EA / GOG / trên máy, hoặc kéo thả thư mục Yuri's Revenge gốc vào cửa sổ này."
-          )
-        )}</p>
-      </div>
-      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-        <button id="pf-autodetect-btn" class="btn-amber h-7 px-3 rounded-[2px] font-bold uppercase cursor-pointer">${escHtml(
-          L('Auto-Detect', '自动检测', 'Automatisch erkennen', 'ตรวจหาอัตโนมัติ', 'Tự động dò')
-        )}</button>
-        ${
-          !binOk
-            ? `<button id="pf-download-vera-btn" class="btn-cobalt h-7 px-2.5 rounded-[2px] font-semibold cursor-pointer">${escHtml(
-                L('Download VERA20k', '下载 VERA20k', 'VERA20k laden', 'ดาวน์โหลด VERA20k', 'Tải VERA20k')
-              )}</button>
-               <button id="pf-pick-bin-btn" class="btn-steel h-7 px-2.5 rounded-[2px] font-semibold cursor-pointer">${escHtml(
-                 L('Pick vera20k…', '选择 vera20k…', 'vera20k wählen…', 'เลือกไฟล์ vera20k…', 'Chọn vera20k…')
-               )}</button>`
-            : ''
-        }
-        ${
-          !ra2Ok
-            ? `<button id="pf-pick-ra2-btn" class="btn-cobalt h-7 px-2.5 rounded-[2px] font-semibold cursor-pointer">${escHtml(
-                L('Pick RA2 Folder…', '选择 RA2 目录…', 'RA2-Ordner wählen…', 'เลือกโฟลเดอร์ RA2…', 'Chọn thư mục RA2…')
-              )}</button>`
-            : ''
-        }
-        <button id="pf-open-settings-btn" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${escHtml(
-          L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt')
-        )}</button>
-        <button id="pf-dismiss-btn" class="text-[#8ab0d8] hover:text-white px-1.5 cursor-pointer" title="${escHtml(
-          L('Dismiss for this session', '本次会话隐藏', 'Für diese Sitzung ausblenden', 'ซ่อนไว้ในรอบนี้', 'Ẩn trong phiên này')
-        )}">✕</button>
-      </div>
+  const hasFiles = gameFilesReady(engine);
+  if (!isTauri || dismissed || (engine.veraBin && hasFiles)) return '';
+  const label = (id: Parameters<typeof playText>[0]) => playText(id, lang);
+  const ui = I18N[lang].settings;
+  const step = (ok: boolean, text: string, action: string) => `
+    <div class="setup-step">
+      <span class="step-status ${ok ? 'complete' : ''}">${ok ? '✓' : '!'}</span>
+      <span>${escHtml(text)}</span>${ok ? '' : action}
+    </div>`;
+  return `<section id="preflight-setup-banner" aria-label="${escHtml(label('setup'))}">
+    <header>
+      <strong>${escHtml(label('setup'))}</strong>
+      <button id="pf-autodetect-btn" class="btn-cobalt">${escHtml(ui.autoDetect)}</button>
+      <button id="pf-open-settings-btn" class="mode-link">${escHtml(label('advanced'))}</button>
+      <button id="pf-dismiss-btn" class="mode-link" aria-label="${escHtml(I18N[lang].modals.close)}">✕</button>
+    </header>
+    <div class="setup-steps">
+      ${step(Boolean(engine.veraBin), label('gameApp'), `
+        <button id="pf-download-vera-btn" class="btn-amber">${escHtml(label('getGame'))}</button>
+        <button id="pf-pick-bin-btn" class="btn-steel">${escHtml(ui.browse)}</button>`)}
+      ${step(hasFiles, label('gameFiles'), `
+        <button id="pf-pick-ra2-btn" class="btn-amber">${escHtml(ui.browse)}</button>`)}
     </div>
-  `;
+    ${!hasFiles ? `<p>${escHtml(engine.ra2Dir && missingArchives(engine).length
+      ? label('missing') + ' · ' + missingArchives(engine).join(', ')
+      : label('chooseFolder'))}</p>` : ''}
+  </section>`;
 }
 
 export interface PreflightBannerHandlers {

@@ -255,3 +255,502 @@ fn infantry_returns_fire_on_a_slave_freed_to_neutral() {
         "the Conscript must damage the freed slave"
     );
 }
+
+fn slave_miner_return_fire_rules() -> RuleSet {
+    let ini = IniFile::from_str(
+        "[Sides]\n\
+         GDI=Americans\n\
+         Nod=Russians\n\
+         Civilian=Neutral\n\
+         [Countries]\n\
+         0=Americans\n\
+         1=Russians\n\
+         2=Neutral\n\
+         [Americans]\n\
+         Side=GDI\n\
+         [Russians]\n\
+         Side=Nod\n\
+         [Neutral]\n\
+         Side=Civilian\n\
+         MultiplayPassive=yes\n\
+         [CombatDamage]\n\
+         PlayerReturnFire=no\n\
+         [Clear]\n\
+         Buildable=yes\n\
+         Foot=100%\n\
+         Track=100%\n\
+         Wheel=100%\n\
+         [Warheads]\n\
+         0=SA\n\
+         [BuildingTypes]\n\
+         0=GAPOWR\n\
+         1=NAPOWR\n\
+         2=YAREFN\n\
+         [VehicleTypes]\n\
+         0=SMIN\n\
+         [InfantryTypes]\n\
+         0=SLAV\n\
+         1=SNIP\n\
+         [GAPOWR]\n\
+         Strength=750\n\
+         Armor=wood\n\
+         Power=200\n\
+         Owner=Americans\n\
+         [NAPOWR]\n\
+         Strength=750\n\
+         Armor=wood\n\
+         Power=200\n\
+         Owner=Russians\n\
+         [YAREFN]\n\
+         Strength=2000\n\
+         Armor=medium\n\
+         Primary=20mmRapid\n\
+         Turret=yes\n\
+         Sight=6\n\
+         ROT=10\n\
+         Owner=Americans,Russians\n\
+         Enslaves=SLAV\n\
+         SlavesNumber=1\n\
+         SlaveRegenRate=500\n\
+         SlaveReloadRate=25\n\
+         UndeploysInto=SMIN\n\
+         ResourceGatherer=yes\n\
+         ResourceDestination=yes\n\
+         [SMIN]\n\
+         Strength=2000\n\
+         Armor=medium\n\
+         Primary=20mmRapid\n\
+         Turret=yes\n\
+         OpportunityFire=yes\n\
+         Sight=4\n\
+         Speed=4\n\
+         ROT=10\n\
+         Owner=Americans,Russians\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         MovementZone=Normal\n\
+         Enslaves=SLAV\n\
+         SlavesNumber=1\n\
+         SlaveRegenRate=500\n\
+         SlaveReloadRate=25\n\
+         DeploysInto=YAREFN\n\
+         ResourceGatherer=yes\n\
+         ResourceDestination=yes\n\
+         [SLAV]\n\
+         Strength=125\n\
+         Armor=none\n\
+         Primary=SHOVEL\n\
+         Slaved=yes\n\
+         Sight=5\n\
+         Speed=3\n\
+         ROT=10\n\
+         Owner=Americans,Russians,Neutral\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         MovementZone=Infantry\n\
+         [SNIP]\n\
+         Strength=125\n\
+         Armor=none\n\
+         Primary=LongRifle\n\
+         Sight=10\n\
+         Speed=3\n\
+         ROT=10\n\
+         Owner=Neutral\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         MovementZone=Infantry\n\
+         [20mmRapid]\n\
+         Damage=25\n\
+         ROF=15\n\
+         Range=5\n\
+         Speed=100\n\
+         Projectile=InvisibleLow\n\
+         Warhead=SA\n\
+         [SHOVEL]\n\
+         Damage=10\n\
+         ROF=25\n\
+         Range=1.8\n\
+         Speed=100\n\
+         Projectile=InvisibleLow\n\
+         Warhead=SA\n\
+         [LongRifle]\n\
+         Damage=15\n\
+         ROF=25\n\
+         Range=10\n\
+         Speed=100\n\
+         Projectile=InvisibleLow\n\
+         Warhead=SA\n\
+         [InvisibleLow]\n\
+         Inviso=yes\n\
+         Image=none\n\
+         [SA]\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Guard]\n\
+         Rate=.016\n\
+         AARate=.016\n\
+         Retaliate=yes\n\
+         [Attack]\n\
+         Rate=.016\n\
+         AARate=.016\n\
+         Retaliate=yes\n\
+         [Move]\n\
+         Rate=.016\n\
+         AARate=.016\n\
+         Retaliate=no\n",
+    );
+    let art = IniFile::from_str(
+        "[GAPOWR]\nFoundation=1x1\n\
+         [NAPOWR]\nFoundation=1x1\n\
+         [YAREFN]\nFoundation=2x2\n",
+    );
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("slave miner return-fire rules")
+}
+
+#[test]
+fn deployed_slave_miner_returns_fire_on_neutral_freed_slave_without_stopping_work() {
+    use crate::sim::slave_manager::ManagerState;
+
+    let rules = slave_miner_return_fire_rules();
+    let mut sim = skirmish(&rules);
+    let yarefn = sim
+        .spawn_object("YAREFN", "Americans", 16, 16, 0, &rules)
+        .expect("deployed slave miner");
+    let slave = sim
+        .spawn_object("SLAV", "Neutral", 18, 16, 0, &rules)
+        .expect("neutral freed slave");
+    // Let YAREFN's SlaveManager advance from Ready -> Working before combat.
+    for _ in 0..12 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(
+        sim.substrate
+            .slave_managers
+            .get(yarefn)
+            .map(crate::sim::slave_manager::SlaveManager::state),
+        Some(ManagerState::Working),
+        "deployed YAREFN must enter ManagerState::Working"
+    );
+    let order = Command::Attack {
+        attacker_id: slave,
+        target_id: yarefn,
+    };
+    assert!(sim.apply_command("Neutral", &order, Some(&rules)));
+
+    let yarefn_start = health(&sim, yarefn);
+    let slave_start = health(&sim, slave);
+    let mut fired_back = false;
+    for _ in 0..160 {
+        let frame = step(&mut sim, &rules);
+        if frame
+            .fire_events
+            .iter()
+            .any(|shot| shot.attacker_id == yarefn && shot.target == TargetKind::Entity(slave))
+        {
+            assert!(
+                health(&sim, yarefn) < yarefn_start,
+                "YAREFN must only fire back after the neutral slave hits it"
+            );
+            fired_back = true;
+        }
+        if fired_back && health(&sim, slave) < slave_start {
+            break;
+        }
+    }
+    assert!(
+        health(&sim, yarefn) < yarefn_start,
+        "neutral freed slave must land a hit on YAREFN"
+    );
+    assert!(
+        fired_back && health(&sim, slave) < slave_start,
+        "deployed YAREFN must return fire and damage the neutral freed slave"
+    );
+    assert_eq!(
+        sim.substrate
+            .slave_managers
+            .get(yarefn)
+            .map(crate::sim::slave_manager::SlaveManager::state),
+        Some(ManagerState::Working),
+        "YAREFN must remain in ManagerState::Working while returning fire"
+    );
+}
+
+#[test]
+fn mobile_slave_miner_returns_fire_on_neutral_slave_without_stopping_move() {
+    use crate::sim::components::NavTargetRef;
+
+    let rules = slave_miner_return_fire_rules();
+    let mut sim = skirmish(&rules);
+    let smin = sim
+        .spawn_object("SMIN", "Americans", 14, 16, 0, &rules)
+        .expect("mobile slave miner");
+    let slave = sim
+        .spawn_object("SLAV", "Neutral", 15, 16, 0, &rules)
+        .expect("neutral freed slave");
+    // Give the neutral slave enough HP to survive the drive-by so we can also
+    // verify SMIN drops the passively-acquired return-fire target once out of
+    // weapon range at the destination.
+    sim.substrate
+        .entities
+        .get_mut(slave)
+        .unwrap()
+        .health
+        .set_for_test(1000);
+    let move_order = Command::Move {
+        entity_id: smin,
+        target_rx: 24,
+        target_ry: 16,
+    };
+    assert!(sim.apply_command("Americans", &move_order, Some(&rules)));
+    let attack_order = Command::Attack {
+        attacker_id: slave,
+        target_id: smin,
+    };
+    assert!(sim.apply_command("Neutral", &attack_order, Some(&rules)));
+
+    let smin_start = health(&sim, smin);
+    let slave_start = health(&sim, slave);
+    let mut fired_back = false;
+    let mut nav_preserved_on_hit = false;
+    let mut arrived = false;
+    let mut dropped_out_of_range_target = false;
+    for _ in 0..320 {
+        let frame = step(&mut sim, &rules);
+        if !nav_preserved_on_hit && health(&sim, smin) < smin_start {
+            let entity = sim.entities().get(smin).unwrap();
+            assert_eq!(
+                entity.mission.current().known(),
+                Some(MissionType::Move),
+                "SMIN must stay on Move mission when returning fire"
+            );
+            assert_eq!(
+                entity.navigation.nav_com(),
+                Some(NavTargetRef::cell(24, 16)),
+                "SMIN must keep its NavCom destination intact"
+            );
+            assert!(
+                sim.substrate
+                    .entities
+                    .passive_scan(smin)
+                    .is_some_and(crate::sim::world::PassiveScan::acquired),
+                "SMIN return-fire target must be marked passively acquired"
+            );
+            // Hold the slave in place at (15, 16) after its first hit so SMIN
+            // drives well outside 20mmRapid's 5-cell range.
+            let stop_slave = Command::Guard {
+                entity_id: slave,
+                target: None,
+            };
+            assert!(sim.apply_command("Neutral", &stop_slave, Some(&rules)));
+            nav_preserved_on_hit = true;
+        }
+        if frame
+            .fire_events
+            .iter()
+            .any(|shot| shot.attacker_id == smin && shot.target == TargetKind::Entity(slave))
+        {
+            fired_back = true;
+        }
+        let smin_entity = sim.entities().get(smin).unwrap();
+        if (smin_entity.position.rx(), smin_entity.position.ry()) == (24, 16) {
+            arrived = true;
+            if smin_entity.attack_target.target().is_none() {
+                dropped_out_of_range_target = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        nav_preserved_on_hit,
+        "neutral freed slave must hit moving SMIN without clearing its Move NavCom"
+    );
+    assert!(
+        fired_back && health(&sim, slave) < slave_start,
+        "moving SMIN must fire back on the move and damage the neutral freed slave"
+    );
+    assert!(
+        arrived,
+        "moving SMIN must finish its Move order and arrive at (24, 16)"
+    );
+    assert!(
+        health(&sim, slave) > 0,
+        "test setup must keep the neutral slave alive to exercise out-of-range drop"
+    );
+    assert!(
+        dropped_out_of_range_target,
+        "SMIN must drop its return-fire target once the attacker is out of weapon range"
+    );
+}
+
+#[test]
+fn slave_miner_returns_fire_on_no_harvester_auto_attack_slave_and_ignores_out_of_range() {
+    let rules = slave_miner_return_fire_rules();
+
+    // Part A: Enemy-owned freed slave spared by No Harvester Auto-Attack.
+    let mut sim = skirmish(&rules);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .no_harvester_auto_attack = true;
+    let yarefn = sim
+        .spawn_object("YAREFN", "Americans", 16, 16, 0, &rules)
+        .expect("deployed slave miner");
+    let enemy_slave = sim
+        .spawn_object("SLAV", "Russians", 18, 16, 0, &rules)
+        .expect("enemy freed slave");
+    // Before attacking, No Harvester Auto-Attack keeps YAREFN from auto-acquiring SLAV.
+    for _ in 0..12 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(
+        sim.entities().get(yarefn).unwrap().attack_target.target(),
+        None,
+        "No Harvester Auto-Attack must still spare peaceful enemy SLAV from passive scans"
+    );
+    let order = Command::Attack {
+        attacker_id: enemy_slave,
+        target_id: yarefn,
+    };
+    assert!(sim.apply_command("Russians", &order, Some(&rules)));
+    let slave_start = health(&sim, enemy_slave);
+    let mut fired_back = false;
+    for _ in 0..160 {
+        let frame = step(&mut sim, &rules);
+        if frame.fire_events.iter().any(|shot| {
+            shot.attacker_id == yarefn && shot.target == TargetKind::Entity(enemy_slave)
+        }) {
+            fired_back = true;
+        }
+        if fired_back && health(&sim, enemy_slave) < slave_start {
+            break;
+        }
+    }
+    assert!(
+        fired_back && health(&sim, enemy_slave) < slave_start,
+        "YAREFN must return fire when an enemy freed slave hits it under No Harvester Auto-Attack"
+    );
+
+    // Part B: Out-of-range neutral sniper (8 cells away vs 20mmRapid range 5)
+    // must NOT be targeted by SMIN.
+    let mut far_sim = skirmish(&rules);
+    let smin = far_sim
+        .spawn_object("SMIN", "Americans", 14, 16, 0, &rules)
+        .expect("mobile slave miner");
+    let sniper = far_sim
+        .spawn_object("SNIP", "Neutral", 22, 16, 0, &rules)
+        .expect("out-of-range neutral sniper");
+    let snipe_order = Command::Attack {
+        attacker_id: sniper,
+        target_id: smin,
+    };
+    assert!(far_sim.apply_command("Neutral", &snipe_order, Some(&rules)));
+    let smin_start = health(&far_sim, smin);
+    for _ in 0..80 {
+        step(&mut far_sim, &rules);
+        if health(&far_sim, smin) < smin_start {
+            break;
+        }
+    }
+    assert!(
+        health(&far_sim, smin) < smin_start,
+        "neutral sniper must land a hit from out of SMIN range"
+    );
+    assert_eq!(
+        far_sim.entities().get(smin).unwrap().attack_target.target(),
+        None,
+        "SMIN must not lock onto an out-of-range attacker"
+    );
+}
+
+#[test]
+fn slave_miner_return_fire_skips_packing_refinery_and_unloading_miner() {
+    let rules = slave_miner_return_fire_rules();
+
+    // Part A: YAREFN with Selling queued (not yet commenced) must not acquire
+    // TarCom when hit, otherwise Mission_Guard would overwrite queued Selling
+    // with Attack.
+    let mut sim = skirmish(&rules);
+    let yarefn = sim
+        .spawn_object("YAREFN", "Americans", 16, 16, 0, &rules)
+        .expect("deployed slave miner");
+    let slave = sim
+        .spawn_object("SLAV", "Neutral", 18, 16, 0, &rules)
+        .expect("neutral freed slave");
+    let now = sim.session.binary_frame();
+    let _ = crate::sim::mission::authority::mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.substrate.miners,
+        &sim.interner,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        now,
+        yarefn,
+        MissionId::from_known(MissionType::Selling),
+        0,
+        now,
+        &crate::sim::mission::authority::LiveReadyInputProvider { rules: &rules },
+    );
+    assert_eq!(
+        sim.entities().get(yarefn).unwrap().mission.queued().known(),
+        Some(MissionType::Selling),
+        "test setup must leave Selling queued (not yet commenced)"
+    );
+    assert!(!combat_targeting::slave_miner_should_return_fire(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        yarefn,
+        slave,
+    ));
+
+    // Only mobile missions that can release a passive target may acquire one.
+    let smin = sim
+        .spawn_object("SMIN", "Americans", 12, 16, 0, &rules)
+        .expect("mobile slave miner");
+    let slave2 = sim
+        .spawn_object("SLAV", "Neutral", 13, 16, 0, &rules)
+        .expect("adjacent neutral freed slave");
+    let now = sim.session.binary_frame();
+    for blocked_mission in [
+        MissionType::Sticky,
+        MissionType::Unload,
+        MissionType::AreaGuard,
+        MissionType::Stop,
+    ] {
+        sim.substrate
+            .mission_assign_exact(smin, MissionId::from_known(blocked_mission), now)
+            .unwrap();
+        assert!(
+            !combat_targeting::slave_miner_should_return_fire(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.slave_managers,
+                &sim.bombs,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                smin,
+                slave2,
+            ),
+            "SMIN on {blocked_mission:?} must not trigger target-only return fire"
+        );
+    }
+}

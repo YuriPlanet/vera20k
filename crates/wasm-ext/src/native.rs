@@ -1,8 +1,14 @@
-//! Desktop and WASI bindings for the rewritten module. Both runtimes use the
+//! Desktop, WASI and Horizon bindings for the rewritten module. Both runtimes use the
 //! same host imports, meter, memory accesses and saved globals.
 
-#[cfg_attr(target_os = "wasi", path = "native/wasi.rs")]
-#[cfg_attr(not(target_os = "wasi"), path = "native/desktop.rs")]
+#[cfg_attr(
+    any(target_os = "wasi", target_os = "horizon"),
+    path = "native/wasi.rs"
+)]
+#[cfg_attr(
+    not(any(target_os = "wasi", target_os = "horizon")),
+    path = "native/desktop.rs"
+)]
 mod backend;
 use backend::*;
 
@@ -172,13 +178,13 @@ impl Runtime for Embedded {
         match global.get(&mut self.store) {
             Val::I32(v) => u64::from(v as u32),
             Val::I64(v) => v as u64,
-            #[cfg(not(target_os = "wasi"))]
+            #[cfg(not(any(target_os = "wasi", target_os = "horizon")))]
             Val::F32(bits) => u64::from(bits),
-            #[cfg(target_os = "wasi")]
+            #[cfg(any(target_os = "wasi", target_os = "horizon"))]
             Val::F32(value) => u64::from(value.to_bits()),
-            #[cfg(not(target_os = "wasi"))]
+            #[cfg(not(any(target_os = "wasi", target_os = "horizon")))]
             Val::F64(bits) => bits,
-            #[cfg(target_os = "wasi")]
+            #[cfg(any(target_os = "wasi", target_os = "horizon"))]
             Val::F64(value) => value.to_bits(),
             // MVP globals hold only numbers; the load checks admit no other.
             _ => 0,

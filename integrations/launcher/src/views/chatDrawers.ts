@@ -1,7 +1,7 @@
 import { renderRankBadgeSvg } from '../features/rankBadges';
 import type { ChatMessage } from '../state/catalog';
-import { L, esc, isLiveOnline, state, tr } from '../state/store';
-import { rankChevronSvg, resolveEventElement, wireOncePerElement } from '../ui/dom';
+import { L, esc, isLiveOnline, socialPanelGroup, state, tr } from '../state/store';
+import { launcherViewportScale, rankChevronSvg, resolveEventElement, wireOncePerElement } from '../ui/dom';
 import { lookupLadderEntry, resolvePlayerBadgeForDisplay } from '../ui/rosterAndLobbyFormat';
 import type { OnlineAuthTab, SignInInput } from './modals/authAndPlayerModals';
 
@@ -127,8 +127,85 @@ function ensureSocialListDelegation(box: HTMLElement): void {
   });
 }
 
+// One grip per view, with a shared size for each edge of the workspace.
+// The grid clamps both dimensions to the room left for the game panels.
+export function wireSocialDock(): void {
+  const layout = document.getElementById('play-layout');
+  if (!layout) return;
+  for (const handle of layout.querySelectorAll<HTMLElement>('.chat-resize-handle')) {
+    const panel = handle.parentElement!;
+    const onRight = () => handle.offsetHeight > handle.offsetWidth;
+    const size = () => onRight() ? panel.offsetWidth : panel.offsetHeight;
+    const property = () => onRight() ? '--dock-width' : '--dock-height';
+
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      const horizontal = onRight();
+      const start = size();
+      const scale = launcherViewportScale(window.innerWidth, window.innerHeight);
+      const move = (next: PointerEvent) => {
+        if (next.pointerId !== event.pointerId || horizontal !== onRight()) return;
+        const delta = horizontal ? event.clientX - next.clientX : event.clientY - next.clientY;
+        layout.style.setProperty(property(), `${Math.round(start + delta / scale)}px`);
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('lostpointercapture', () => handle.removeEventListener('pointermove', move), { once: true });
+    });
+    handle.addEventListener('dblclick', () => layout.style.removeProperty(property()));
+    handle.addEventListener('keydown', (event) => {
+      const [grow, shrink] = onRight() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+      if (event.key !== grow && event.key !== shrink && event.key !== 'Home') return;
+      event.preventDefault();
+      if (event.key === 'Home') layout.style.removeProperty(property());
+      else layout.style.setProperty(property(), `${size() + (event.key === grow ? 24 : -24)}px`);
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      const resize = new ResizeObserver(() => {
+        if (!size()) return;
+        const extent = onRight() ? layout.clientWidth : layout.clientHeight;
+        handle.setAttribute('aria-orientation', onRight() ? 'vertical' : 'horizontal');
+        handle.setAttribute('aria-valuenow', String(Math.round(100 * size() / extent)));
+      });
+      resize.observe(panel);
+      resize.observe(layout);
+    }
+  }
+
+  // Follow the latest message through a resize unless the player scrolled up.
+  const messages = document.getElementById('chat-messages');
+  if (messages && typeof ResizeObserver !== 'undefined') {
+    let follow = true;
+    messages.addEventListener('scroll', () => {
+      if (messages.clientHeight) follow = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 40;
+    });
+    new ResizeObserver(() => {
+      if (follow && messages.clientHeight && messages.querySelector('[data-chat-block]')) {
+        messages.scrollTop = messages.scrollHeight;
+      }
+    }).observe(messages);
+  }
+}
+
+function channelName(channel: 'lobby' | 'room'): string {
+  const t = tr().chat;
+  return (channel === 'room' ? t.prefixRoom : t.prefixLobby).replace(/^\[|\]$/g, '');
+}
+
 export function renderChatHeaderIndicators(): void {
   const t = tr().chat;
+  if (state.chatOpen) state.chatUnread[state.chatChannel] = false;
+  for (const kind of ['chat', 'players'] as const) {
+    const open = kind === 'chat' ? state.chatOpen : state.playersOpen;
+    const drawer = document.getElementById(`${kind}-drawer`);
+    const toggle = document.getElementById(`${kind}-toggle-btn`);
+    if (!open && drawer?.contains(document.activeElement)) toggle?.focus();
+    drawer?.classList.toggle('hidden', !open);
+    toggle?.classList.toggle('drawer-toggle-active', open);
+    toggle?.setAttribute('aria-expanded', String(open));
+  }
+  document.getElementById('chat-channel-prefix')?.setAttribute('aria-expanded', String(state.chatOpen));
   const cLobby = document.getElementById('ctab-lobby');
   if (cLobby) {
     const onlineDot =
@@ -138,40 +215,29 @@ export function renderChatHeaderIndicators(): void {
     const unreadDot = state.chatUnread.lobby
       ? `<span data-chat-unread-dot class="absolute top-1.5 -right-2 w-1.5 h-1.5 rounded-full bg-[#62c2ff] shadow-[0_0_6px_rgba(98,194,255,0.9)] pointer-events-none"></span>`
       : '';
-    cLobby.innerHTML = `${onlineDot}<span>${esc(t.lobbyTab)}</span>${unreadDot}`;
+    cLobby.innerHTML = `${onlineDot}<span class="full-channel">${esc(t.lobbyTab)}</span><span class="short-channel">${esc(channelName('lobby'))}</span>${unreadDot}`;
   }
   const cRoom = document.getElementById('ctab-room');
   if (cRoom) {
     const unreadDot = state.chatUnread.room
       ? `<span data-chat-unread-dot class="absolute top-1.5 -right-2 w-1.5 h-1.5 rounded-full bg-[#62c2ff] shadow-[0_0_6px_rgba(98,194,255,0.9)] pointer-events-none"></span>`
       : '';
-    cRoom.innerHTML = `<span>${esc(t.roomTab)}</span>${unreadDot}`;
+    cRoom.innerHTML = `<span class="full-channel">${esc(t.roomTab)}</span><span class="short-channel">${esc(channelName('room'))}</span>${unreadDot}`;
   }
   const anyUnread = !state.chatOpen && (state.chatUnread.lobby || state.chatUnread.room);
   document.getElementById('chat-unread-dot')?.classList.toggle('hidden', !anyUnread);
 }
 
 export function toggleChatDrawer(ctx: ChatDrawersContext, force?: boolean): void {
-  state.chatOpen = typeof force === 'boolean' ? force : !state.chatOpen;
-  if (state.chatOpen) {
-    state.playersOpen = false;
-    state.chatUnread[state.chatChannel] = false;
-  }
-  document.getElementById('chat-drawer')?.classList.toggle('hidden', !state.chatOpen);
-  document.getElementById('players-drawer')?.classList.toggle('hidden', !state.playersOpen);
-  document.getElementById('chat-toggle-btn')?.classList.toggle('drawer-toggle-active', state.chatOpen);
-  document.getElementById('players-toggle-btn')?.classList.toggle('drawer-toggle-active', state.playersOpen);
+  const open = force ?? !state.chatOpen;
+  if (open || state.chatOpen) state.socialPanels[socialPanelGroup(state)] = open ? 'chat' : null;
   renderChatHeaderIndicators();
   if (state.chatOpen) renderChatDrawer(ctx);
 }
 
 export function togglePlayersDrawer(ctx: ChatDrawersContext, force?: boolean): void {
-  state.playersOpen = typeof force === 'boolean' ? force : !state.playersOpen;
-  if (state.playersOpen) state.chatOpen = false;
-  document.getElementById('players-drawer')?.classList.toggle('hidden', !state.playersOpen);
-  document.getElementById('chat-drawer')?.classList.toggle('hidden', !state.chatOpen);
-  document.getElementById('chat-toggle-btn')?.classList.toggle('drawer-toggle-active', state.chatOpen);
-  document.getElementById('players-toggle-btn')?.classList.toggle('drawer-toggle-active', state.playersOpen);
+  const open = force ?? !state.playersOpen;
+  if (open || state.playersOpen) state.socialPanels[socialPanelGroup(state)] = open ? 'players' : null;
   renderChatHeaderIndicators();
   if (state.playersOpen) {
     renderSocialList((document.getElementById('social-filter') as HTMLInputElement | null)?.value || '', ctx);
@@ -253,14 +319,9 @@ export function patchChatSenderBadgesDom(): boolean {
 
 export function renderChatDrawer(ctx: ChatDrawersContext): void {
   activeChatCtx = ctx;
-  const drawer = document.getElementById('chat-drawer');
-  if (drawer) {
-    drawer.style.height = `${state.chatHeightPx}px`;
-  }
   const pref = document.getElementById('chat-channel-prefix');
   if (pref) {
-    const raw = state.chatChannel === 'room' ? tr().chat.prefixRoom : tr().chat.prefixLobby;
-    const clean = raw.replace(/^\[|\]$/g, '');
+    const clean = channelName(state.chatChannel);
     const dotColor =
       state.chatChannel === 'room'
         ? 'bg-[#62c2ff] shadow-[0_0_5px_rgba(98,194,255,0.8)]'
@@ -272,6 +333,7 @@ export function renderChatDrawer(ctx: ChatDrawersContext): void {
   document.querySelectorAll('.ctab-btn').forEach((b) => {
     const on = b.getAttribute('data-ctab') === state.chatChannel;
     b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
   });
   const box = document.getElementById('chat-messages');
   if (!box) return;
@@ -479,12 +541,9 @@ export function patchSocialListRatingsDom(): boolean {
 
 export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
   activeChatCtx = ctx;
-  const drawer = document.getElementById('players-drawer');
-  if (drawer) {
-    drawer.style.height = `${state.playersHeightPx}px`;
-  }
   const box = document.getElementById('social-list');
   if (!box) return;
+  const prevScrollTop = box.scrollTop;
   ensureSocialListDelegation(box);
 
   const needle = q.trim().toLowerCase();
@@ -553,6 +612,7 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
       `;
       })
       .join('');
+    box.scrollTop = prevScrollTop;
     return;
   }
 
@@ -582,4 +642,5 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
     `
     )
     .join('');
+  box.scrollTop = prevScrollTop;
 }

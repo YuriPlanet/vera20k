@@ -212,6 +212,7 @@ fn type_select_tap(sim: &Simulation, selected: &[u64]) -> TypeSelectTapResult {
         Some(sim.interner()),
         false,
         false,
+        false,
     )
 }
 

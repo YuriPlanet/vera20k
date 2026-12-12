@@ -756,6 +756,13 @@ fn find_matching_map_file(vera_bin: &str, map_name: &str) -> Option<PathBuf> {
     None
 }
 
+fn check_replay_format(recorded: u32, supported: Option<u32>) -> Result<(), String> {
+    if let Some(expected) = supported.filter(|&v| v != 0 && recorded != 0 && v != recorded) {
+        return Err(format!("REPLAY_FORMAT:{recorded}:{expected}"));
+    }
+    Ok(())
+}
+
 /// Launches `vera20k --replay <replay.json> --ra2-dir <ra2_dir>` with exact positional arguments.
 pub fn launch_replay_managed(
     app: &AppHandle,
@@ -763,6 +770,7 @@ pub fn launch_replay_managed(
     vera_bin: &str,
     ra2_dir: &str,
     replay_path: &str,
+    replay_version: Option<u32>,
 ) -> Result<LaunchResponse, String> {
     if !Path::new(vera_bin).is_file() {
         return Err(format!("VERA20k binary not found: {vera_bin}"));
@@ -778,7 +786,7 @@ pub fn launch_replay_managed(
     let lower = replay_path.to_ascii_lowercase();
     let is_gz = lower.ends_with(".gz");
     let head = read_replay_head(src_path, is_gz)?;
-    let (map_name, _, _, playable) = parse_replay_header_bytes(&head);
+    let (map_name, _, recorded, playable) = parse_replay_header_bytes(&head);
     if !playable {
         return Err(
             "This recording is a diagnostic-only replay (missing startup state) and cannot be opened in playback mode."
@@ -786,6 +794,8 @@ pub fn launch_replay_managed(
         );
     }
 
+    // Cover files picked or dropped from outside the replay library too.
+    check_replay_format(recorded, replay_version)?;
     let label = if map_name.is_empty() {
         src_path
             .file_name()
@@ -1769,6 +1779,17 @@ Theater=TEMPERATE
         // Duplicate [Basic] override section still gets read
         let dup = "[Basic]\nName=First\n[Map]\nTheater=URBAN\n[Waypoints]\n0=1001\n1=2002\n[Basic]\nMaxPlayer=4\n";
         assert_eq!(parse_map_ini_meta(dup.as_bytes(), "dup").2, 4);
+    }
+
+    #[test]
+    fn replay_format_is_checked_only_when_both_versions_are_known() {
+        assert_eq!(check_replay_format(6, None), Ok(()));
+        assert_eq!(check_replay_format(0, Some(7)), Ok(()));
+        assert_eq!(check_replay_format(7, Some(7)), Ok(()));
+        assert_eq!(
+            check_replay_format(6, Some(7)),
+            Err("REPLAY_FORMAT:6:7".into())
+        );
     }
 
     #[test]

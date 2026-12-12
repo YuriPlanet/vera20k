@@ -819,7 +819,6 @@ impl Simulation {
     /// `0x007461B9`, Infantry notice `0x00522B7D`/`0x00522B8B`) and a fall's
     /// landing (`0x005F3F7A`). An unmarked object takes the Z write alone
     /// ([`Self::set_object_height_unmarked`]).
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_object_height(
         &mut self,
         id: u64,

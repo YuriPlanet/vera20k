@@ -15,6 +15,7 @@ fn sample_skirmish_req() -> SkirmishLaunchRequest {
         player_name: "Halvor".into(),
         game_mode: 1,
         game_speed: 0,
+        offline_cheats: None,
         credits: 10000,
         unit_count: 10,
         tech_level: 10,
@@ -119,6 +120,7 @@ fn campaign_spawn_ini_marks_single_player() {
         scenario: "ALL01UMD.MAP".into(),
         difficulty: 1,
         game_speed: Some(4),
+        offline_cheats: Some(true),
         mod_folder: None,
     });
     assert!(ini.contains("Scenario=ALL01UMD.MAP"));
@@ -126,6 +128,7 @@ fn campaign_spawn_ini_marks_single_player() {
     assert!(ini.contains("DifficultyModeHuman=1"));
     assert!(ini.contains("DifficultyModeComputer=1"));
     assert!(ini.contains("GameSpeed=4"));
+    assert!(ini.contains("OfflineCheats=Yes"));
 }
 
 #[test]
@@ -618,6 +621,7 @@ fn skirmish_spawn_ini_allows_up_to_120_houses_and_deduplicates_ai_spawns() {
         player_name: "Halvor".to_string(),
         game_mode: 1,
         game_speed: 8,
+        offline_cheats: None,
         credits: 100000,
         unit_count: 10,
         tech_level: 10,
@@ -710,6 +714,7 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
         ],
         "countries": [{ "index": 0, "name": "Americans", "label": "America", "side": null, "selectable": true }],
         "quick_match_maps": [{ "file": "XMP29U2.MAP", "name": "Heck Freezes Over" }],
+        "replay_version": 7,
         "generate_map": true,
         "max_offline_houses": 120,
         "shared_starts": true,
@@ -726,6 +731,7 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
     assert_eq!(probe.quick_match_maps.as_ref().unwrap()[0].file, "XMP29U2.MAP");
     assert_eq!(probe.room.as_ref().unwrap().official_rules_version, "2026.12.1");
     let probe_back = serde_json::to_value(&probe).unwrap();
+    assert_eq!(probe_back["replay_version"], 7);
     assert_eq!(probe_back["game_modes"][0]["offline_rules_digest"], "e".repeat(64));
     assert!(probe_back["game_modes"][1].get("offline_rules_digest").is_none());
     assert!(probe_back["rules_parts"].as_object().unwrap().contains_key("mod_check"));
