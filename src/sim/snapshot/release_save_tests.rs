@@ -111,6 +111,7 @@ released_saves! {
     phobos_prone_speed_land_only: "phobos-prone-speed-land-only", 0xEF9A_0D92, Skirmish;
     phobos_destroy_anim: "phobos-destroy-anim", 0xA024_1FB6, Skirmish;
     phobos_prone_speed_and_keep_target: "phobos-prone-speed-and-keep-target", 0xA77B_E06C, Skirmish;
+    phobos_deploy_direction: "phobos-deploy-direction", 0x834E_7BFD, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

@@ -368,10 +368,28 @@ const DESTROY_ANIM_RANDOM_FIELD: (&str, &[&str]) =
     ("TechnoTypeReferences", &["destroy_anim_random"]);
 const INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY: (&str, &[&str]) =
     ("InfantryArt", &["secondary_fire_sequence_land_only"]);
-// The merged writer stores main's destroy-anim reference and prone-speed
-// fields together with this branch's keep-target latch; its test build's
-// overlay fields give the layout the frozen save check names.
+// The merged writer stores main's destroy-anim reference, prone-speed fields
+// and keep-target latch together with this branch's deployment keys; its test
+// build's overlay fields give the layout the frozen save check names.
 const PHOBOS_PRONE_SPEED_AND_KEEP_TARGET: u32 = 0xA77B_E06C;
+/// The deploy-direction writer adds the eight Phobos `[VehicleType]`
+/// deployment keys on `TechnoTypeReferences` to the keep-target layout. Every
+/// earlier writer stored none, so their saves convert with the constructor
+/// values below.
+const PHOBOS_DEPLOY_DIRECTION: u32 = 0x834E_7BFD;
+const PROCESSED_TYPE_DEPLOY_DIRECTION: (&str, &[&str]) = (
+    "TechnoTypeReferences",
+    &[
+        "deploying_anims",
+        "deploying_anim_keep_unit_visible",
+        "deploying_anim_reverse_for_undeploy",
+        "deploying_anim_use_unit_drawer",
+        "deploying_anim_allow_any_direction",
+        "deploy_dir",
+        "is_simple_deployer_consider_pathfinding",
+        "is_simple_deployer_disallowed_land_types",
+    ],
+);
 const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
 const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
     "TerrainObjectStore",
@@ -394,7 +412,7 @@ macro_rules! with_projectile_and_missing_cameo {
           TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
           TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD,
           INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY, DESTROY_ANIM_RANDOM_FIELD,
-          KEEP_TARGET_ON_MOVE_FIELD]
+          KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION]
     };
 }
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
@@ -462,7 +480,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+        && snapshot_layout() == PHOBOS_DEPLOY_DIRECTION
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2490,22 +2508,28 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
     let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET {
-        &[]
+        &[PROCESSED_TYPE_DEPLOY_DIRECTION]
     } else if source == PHOBOS_KEEP_TARGET_ON_MOVE {
         &[
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
         ]
     } else if source == PHOBOS_DESTROY_ANIM {
-        &[KEEP_TARGET_ON_MOVE_FIELD]
+        &[KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION]
     } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
-        &[DESTROY_ANIM_RANDOM_FIELD, KEEP_TARGET_ON_MOVE_FIELD]
+        &[
+            DESTROY_ANIM_RANDOM_FIELD,
+            KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
+        ]
     } else if source == PHOBOS_TEAM_CONSIDERED_AS {
         &[
             TIMER_BLINK_COLOR_FIELD,
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
         ]
     } else if source == PHOBOS_MISSING_CAMEO {
         &[
@@ -2518,6 +2542,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
         ]
     } else if source == PROJECTILE_PHOBOS_FIELDS {
         &[
@@ -2531,6 +2556,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
         ]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
         with_projectile_and_missing_cameo![]
@@ -2603,6 +2629,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
         ]
     } else if source == PHOBOS_TIMER_BLINK_COLOR {
         // It has every timer field; only the prone ART answer and both newer
@@ -2611,9 +2638,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
         ]
     } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
-        &[DESTROY_ANIM_RANDOM_FIELD, KEEP_TARGET_ON_MOVE_FIELD]
+        &[
+            DESTROY_ANIM_RANDOM_FIELD,
+            KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
+        ]
+    } else if source == PHOBOS_DESTROY_ANIM {
+        &[KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -2669,6 +2703,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ("TerrainObjectStore", "veinhole_centers", EMPTY_MAP),
             ("AnimRuntime", "is_veins", &[0]),
             ("TerrainObjectStore", "vein_anim_attached", EMPTY_MAP),
+            (
+                "TechnoTypeReferences",
+                "deploying_anim_reverse_for_undeploy",
+                &[1],
+            ),
+            (
+                "TechnoTypeReferences",
+                "deploying_anim_use_unit_drawer",
+                &[1],
+            ),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2699,7 +2743,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_MISSING_CAMEO
             | PHOBOS_VEINHOLE_WEEDS
             | PHOBOS_TEAM_CONSIDERED_AS
-            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY => &[],
+            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
+            | PHOBOS_DESTROY_ANIM
+            | PHOBOS_KEEP_TARGET_ON_MOVE
+            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2751,7 +2798,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_MISSING_CAMEO
             | PHOBOS_VEINHOLE_WEEDS
             | PHOBOS_TEAM_CONSIDERED_AS
-            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY => &[],
+            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
+            | PHOBOS_DESTROY_ANIM
+            | PHOBOS_KEEP_TARGET_ON_MOVE
+            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2777,7 +2827,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
     if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+        || target != PHOBOS_DEPLOY_DIRECTION
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -2927,7 +2977,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+            || snapshot_layout() != PHOBOS_DEPLOY_DIRECTION
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3032,7 +3082,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_PRONE_SPEED_AND_KEEP_TARGET);
+        assert_eq!(snapshot_layout(), PHOBOS_DEPLOY_DIRECTION);
     }
 
     #[test]
@@ -3047,6 +3097,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -3059,7 +3110,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+                PHOBOS_DEPLOY_DIRECTION
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -3081,6 +3132,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
@@ -3111,7 +3163,11 @@ mod tests {
             previous_layout(PHOBOS_PRONE_SPEED_AND_LAND_ONLY).expect("the prone-speed writer");
         assert_eq!(
             previous.common_absent_fields,
-            &[DESTROY_ANIM_RANDOM_FIELD, KEEP_TARGET_ON_MOVE_FIELD]
+            &[
+                DESTROY_ANIM_RANDOM_FIELD,
+                KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
+            ]
         );
     }
 
@@ -3263,6 +3319,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
         assert_eq!(
@@ -3372,6 +3429,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3422,6 +3480,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3462,6 +3521,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
     }
@@ -3493,6 +3553,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
     }
@@ -3525,6 +3586,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3566,6 +3628,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3608,6 +3671,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3667,6 +3731,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3726,6 +3791,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3774,6 +3840,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
 
@@ -3818,6 +3885,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
     }
@@ -4368,7 +4436,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_PRONE_SPEED_AND_KEEP_TARGET);
+            assert_eq!(migrated.layout, PHOBOS_DEPLOY_DIRECTION);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4460,7 +4528,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+            || snapshot_layout() != PHOBOS_DEPLOY_DIRECTION
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

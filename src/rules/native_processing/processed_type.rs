@@ -597,6 +597,11 @@ pub struct ProcessedType {
 /// `0x007480D0`, AnimTypes `0x00428B80`, ParticleSystemTypes `0x00644890`).
 /// Each list is a ReadString into 0x80 bytes whose nonempty read replaces the
 /// list with the non-null answers for its `strtok` tokens. The constructors
+/// `serde(default = "yes")` for Phobos keys that default on.
+fn yes() -> bool {
+    true
+}
+
 /// leave every pointer null and every list empty.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TechnoTypeReferences {
@@ -652,22 +657,6 @@ pub struct TechnoTypeReferences {
     #[serde(default)]
     pub(super) water_image: Option<String>,
     pub(super) deploying_anim: Option<String>,
-    /// Phobos `[VehicleType] DeployingAnims=`; a present key replaces the list.
-    pub(super) deploying_anims: Vec<String>,
-    /// Phobos `DeployingAnim.KeepUnitVisible=`; default no.
-    pub(super) deploying_anim_keep_unit_visible: bool,
-    /// Phobos `DeployingAnim.ReverseForUndeploy=`; default yes.
-    pub(super) deploying_anim_reverse_for_undeploy: bool,
-    /// Phobos `DeployingAnim.UseUnitDrawer=`; default yes.
-    pub(super) deploying_anim_use_unit_drawer: bool,
-    /// Phobos `DeployingAnim.AllowAnyDirection=`; default no.
-    pub(super) deploying_anim_allow_any_direction: bool,
-    /// Phobos `[VehicleType] DeployDir=`: `0..7`, or `-1` to disable it.
-    pub(super) deploy_dir: Option<i32>,
-    /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
-    pub(super) is_simple_deployer_consider_pathfinding: bool,
-    /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: `LandType` bits.
-    pub(super) is_simple_deployer_disallowed_land_types: Option<u16>,
     /// `Enslaves=` (+D40, `0x00714DD7..0x00714DEC`) through the InfantryType
     /// reader `0x0067BAC0`, and `Spawns=` (+D58, `0x00714E9E..0x00714EB3`)
     /// through the AircraftType reader `0x0067BD30`. Both are the same
@@ -696,6 +685,30 @@ pub struct TechnoTypeReferences {
     pub(super) convert_water: Option<crate::rules::superweapon_type::DeliveryType>,
     #[serde(default)]
     pub(super) convert_land: Option<crate::rules::superweapon_type::DeliveryType>,
+    /// Phobos `[VehicleType] DeployingAnims=`; a present key replaces the list.
+    #[serde(default)]
+    pub(super) deploying_anims: Vec<String>,
+    /// Phobos `DeployingAnim.KeepUnitVisible=`; default no.
+    #[serde(default)]
+    pub(super) deploying_anim_keep_unit_visible: bool,
+    /// Phobos `DeployingAnim.ReverseForUndeploy=`; default yes.
+    #[serde(default = "yes")]
+    pub(super) deploying_anim_reverse_for_undeploy: bool,
+    /// Phobos `DeployingAnim.UseUnitDrawer=`; default yes.
+    #[serde(default = "yes")]
+    pub(super) deploying_anim_use_unit_drawer: bool,
+    /// Phobos `DeployingAnim.AllowAnyDirection=`; default no.
+    #[serde(default)]
+    pub(super) deploying_anim_allow_any_direction: bool,
+    /// Phobos `[VehicleType] DeployDir=`: `0..7`, or `-1` to disable it.
+    #[serde(default)]
+    pub(super) deploy_dir: Option<i32>,
+    /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
+    #[serde(default)]
+    pub(super) is_simple_deployer_consider_pathfinding: bool,
+    /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: `LandType` bits.
+    #[serde(default)]
+    pub(super) is_simple_deployer_disallowed_land_types: Option<u16>,
 }
 
 impl TechnoTypeReferences {
