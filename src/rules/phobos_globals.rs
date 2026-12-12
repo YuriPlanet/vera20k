@@ -33,6 +33,16 @@ pub struct PhobosGlobals {
     /// default **no**: a tracked laser stops following a firer whose type
     /// changes while this is set (`Ext/Rules/Body.cpp:279`).
     pub laser_position_update_stop_on_firer_convert: bool,
+    /// `[General] AllowBeaconHotKeyInSinglePlayer=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:1050`): the PlaceBeacon key also enters the mode in
+    /// campaign and skirmish games (`Ext/Beacon/Hooks.cpp`: hook
+    /// `0x5370A0` skips the GameMode test and resumes at `0x5370AE`).
+    pub allow_beacon_hot_key_in_single_player: bool,
+    /// `[General] AutoRemoveEarliestBeacon=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:1048`): placing a fourth beacon removes the oldest
+    /// one instead of refusing (`Ext/House/Hooks.cpp`: the
+    /// `BeaconsPlacedOrder` hooks and `0x4AC9B2`).
+    pub auto_remove_earliest_beacon: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -45,13 +55,15 @@ impl Default for PhobosGlobals {
             shrapnel_obey_warhead_trigger_conditions: true,
             ignore_invoker_state: true,
             laser_position_update_stop_on_firer_convert: false,
+            allow_beacon_hot_key_in_single_player: false,
+            auto_remove_earliest_beacon: false,
         }
     }
 }
 
 impl PhobosGlobals {
-    /// `RulesExt::LoadFromINIFile` reads these from `[CombatDamage]` and
-    /// `[AudioVisual]`.
+    /// `RulesExt::LoadFromINIFile` reads these from `[General]`,
+    /// `[CombatDamage]` and `[AudioVisual]`.
     pub fn from_ini(ini: &IniFile) -> Self {
         crate::rules::phobos_switch::phobos_read(|| Self::read_ini(ini))
     }
@@ -60,6 +72,7 @@ impl PhobosGlobals {
         let defaults = Self::default();
         let combat = ini.section("CombatDamage");
         let audio = ini.section("AudioVisual");
+        let general = ini.section("General");
         Self {
             shrapnel_affects_ground: combat.map_or(defaults.shrapnel_affects_ground, |section| {
                 section.read_bool("Shrapnel.AffectsGround", defaults.shrapnel_affects_ground)
@@ -112,6 +125,24 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            allow_beacon_hot_key_in_single_player: general.map_or(
+                defaults.allow_beacon_hot_key_in_single_player,
+                |section| {
+                    section.read_bool(
+                        "AllowBeaconHotKeyInSinglePlayer",
+                        defaults.allow_beacon_hot_key_in_single_player,
+                    )
+                },
+            ),
+            auto_remove_earliest_beacon: general.map_or(
+                defaults.auto_remove_earliest_beacon,
+                |section| {
+                    section.read_bool(
+                        "AutoRemoveEarliestBeacon",
+                        defaults.auto_remove_earliest_beacon,
+                    )
+                },
+            ),
         }
     }
 }
@@ -137,5 +168,26 @@ mod tests {
         let globals = PhobosGlobals::from_ini(&both);
         assert!(globals.shrapnel_affects_ground);
         assert!(globals.laser_position_update_stop_on_firer_convert);
+    }
+
+    #[test]
+    fn general_beacon_keys_default_off_and_read_independently() {
+        let plain = IniFile::from_str("[General]\nPhobos=yes\n");
+        let globals = PhobosGlobals::from_ini(&plain);
+        assert!(!globals.allow_beacon_hot_key_in_single_player);
+        assert!(!globals.auto_remove_earliest_beacon);
+
+        let hotkey = IniFile::from_str("[General]\nAllowBeaconHotKeyInSinglePlayer=yes\n");
+        let globals = PhobosGlobals::from_ini(&hotkey);
+        assert!(globals.allow_beacon_hot_key_in_single_player);
+        assert!(
+            !globals.auto_remove_earliest_beacon,
+            "each [General] key reads on its own"
+        );
+
+        let removal = IniFile::from_str("[General]\nAutoRemoveEarliestBeacon=yes\n");
+        let globals = PhobosGlobals::from_ini(&removal);
+        assert!(globals.auto_remove_earliest_beacon);
+        assert!(!globals.allow_beacon_hot_key_in_single_player);
     }
 }

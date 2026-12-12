@@ -3322,6 +3322,7 @@ fn finish_simulation_frame(
                                 gadgets,
                                 &mut sounds,
                                 crate::app::input::beacon::BeaconModeRequest::Off,
+                                None,
                             );
                         }
                         play_ui_sounds(

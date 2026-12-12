@@ -866,6 +866,30 @@
       "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-beacon-placement.md": {
+      "status": "ok",
+      "note": "AI review: the beacon key's GameMode hook, the placement order and its delete shift, the offline presentation gate, the three languages and the VERA tests checked",
+      "hash": "57e2b1ee708840466553e8ea914d9e10260e3f887c2727ffa5ac4d0204fdf48c",
+      "updated": "2026-12-11T17:52:06Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-beacon-placement.md": {
+      "status": "ok",
+      "note": "AI review: the beacon key's GameMode hook, the placement order and its delete shift, the offline presentation gate, the three languages and the VERA tests checked",
+      "hash": "b5489272586480d442c02adf8b3000e5bc234d67aeaf38229885b97f538d25cd",
+      "updated": "2026-12-11T17:52:06Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-beacon-placement.md": {
+      "status": "ok",
+      "note": "AI review: the beacon key's GameMode hook, the placement order and its delete shift, the offline presentation gate, the three languages and the VERA tests checked",
+      "hash": "50c598b6bc78b4f0f5d297eea093e81eb4019965df900181865a1784518bc9e1",
+      "updated": "2026-12-11T17:52:06Z",
+      "ai": true,
+      "human": false
     }
   }
 }

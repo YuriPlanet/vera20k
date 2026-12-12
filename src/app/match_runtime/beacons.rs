@@ -97,42 +97,69 @@ pub enum Deletion {
     },
 }
 
+/// One House's three slots and the Phobos placement order beside them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HouseBeacons {
+    slots: [Option<Beacon>; BEACONS_PER_HOUSE],
+    /// `HouseExt::BeaconsPlacedOrder` (`src/Ext/House/Hooks.cpp`): 1 marks
+    /// the oldest record and every placement takes `max + 1`. The hooks
+    /// (`0x430C64`/`0x430E5D` place, `0x43131B` delete) keep it beside the
+    /// slots; only `AutoRemoveEarliestBeacon` reads it. VERA maintains it for
+    /// every placement and deletion; Phobos' hooks only run while the key is
+    /// on, but the key is fixed for a game and nothing reads it while off.
+    order: [u32; BEACONS_PER_HOUSE],
+}
+
+impl Default for HouseBeacons {
+    fn default() -> Self {
+        Self {
+            slots: [None; BEACONS_PER_HOUSE],
+            order: [0; BEACONS_PER_HOUSE],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BeaconManager {
     /// Native keeps a count beside the slots (`+0x60`); every writer moves it
     /// with a slot, so emptiness is read from the slots.
     // VERA extends the native eight rows to actual House registry indices.
     // BTreeMap preserves the native House-major visit order without a cap.
-    slots: std::collections::BTreeMap<usize, [Option<Beacon>; BEACONS_PER_HOUSE]>,
+    slots: std::collections::BTreeMap<usize, HouseBeacons>,
 }
 
 impl BeaconManager {
-    fn row(&self, house: usize) -> Option<&[Option<Beacon>; BEACONS_PER_HOUSE]> {
+    fn row(&self, house: usize) -> Option<&HouseBeacons> {
         self.slots.get(&house)
     }
 
     /// `CanPlaceBeacon 0x00430F30`: the House has an empty slot.
     pub fn can_place(&self, house: usize) -> bool {
         self.row(house)
-            .is_none_or(|row| row.iter().any(Option::is_none))
+            .is_none_or(|row| row.slots.iter().any(Option::is_none))
     }
 
     /// The slot half of `PlaceBeacon 0x00430BA0` (`0x00430BA0..0x00430CD1`):
     /// with no slot the first empty one, refused when the House has none;
     /// a given slot replaces whatever it holds. Returns the slot filled.
-    pub fn store(
-        &mut self,
-        house: usize,
-        coord: [i32; 3],
-        slot: Option<usize>,
-    ) -> Option<usize> {
+    pub fn store(&mut self, house: usize, coord: [i32; 3], slot: Option<usize>) -> Option<usize> {
         let row = self.slots.entry(house).or_default();
         let slot = match slot {
-            None => row.iter().position(Option::is_none)?,
+            None => row.slots.iter().position(Option::is_none)?,
             Some(slot) if slot < BEACONS_PER_HOUSE => slot,
             Some(_) => return None,
         };
-        row[slot] = Some(Beacon::placed(coord));
+        // Phobos `BeaconManagerClass_PlaceBeacon_RecordOrder` (`0x430C64`,
+        // `0x430E5D`): the new record becomes the newest, `max + 1`.
+        let newest = row
+            .order
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        row.slots[slot] = Some(Beacon::placed(coord));
+        row.order[slot] = newest;
         Some(slot)
     }
 
@@ -150,7 +177,7 @@ impl BeaconManager {
             BeaconTarget::Selected => self.selected()?,
             BeaconTarget::Slot { house, slot } => (house, slot),
         };
-        let beacon = self.slots.get_mut(&house)?.get_mut(slot)?.as_mut()?;
+        let beacon = self.slots.get_mut(&house)?.slots.get_mut(slot)?.as_mut()?;
         beacon.text = [0; BEACON_TEXT_UNITS];
         if let Some(text) = text {
             let units = text.iter().take_while(|unit| **unit != 0);
@@ -183,7 +210,10 @@ impl BeaconManager {
             },
             BeaconTarget::Slot { house, slot } => (house, slot, false),
         };
-        let Some(record) = self.slots.get_mut(&house).and_then(|row| row.get_mut(slot)) else {
+        let Some(row) = self.slots.get_mut(&house) else {
+            return Deletion::None;
+        };
+        let Some(record) = row.slots.get_mut(slot) else {
             return Deletion::None;
         };
         let Some(beacon) = record.as_mut() else {
@@ -196,6 +226,18 @@ impl BeaconManager {
         }
         let active_coord = beacon.active.then_some(beacon.coord);
         *record = None;
+        // Phobos `BeaconManagerClass_DeleteBeacon_RecordOrder` (`0x43131B`):
+        // clear the removed record's order and close the gap above it.
+        // The ally-hiding arm returns before this site, so a record that
+        // stays in its slot keeps its order.
+        let order = std::mem::replace(&mut row.order[slot], 0);
+        if order != 0 {
+            for (i, other) in row.order.iter_mut().enumerate() {
+                if i != slot && *other > order {
+                    *other -= 1;
+                }
+            }
+        }
         Deletion::Removed {
             active_coord,
             house,
@@ -230,23 +272,39 @@ impl BeaconManager {
     /// `SelectBeacon 0x00430F70`'s flag write (`0x0043104E`), after its
     /// Unselect_All (`0x00431045`).
     pub fn set_selected(&mut self, house: usize, slot: usize) {
-        if let Some(Some(beacon)) = self.slots.get_mut(&house).and_then(|row| row.get_mut(slot)) {
+        if let Some(Some(beacon)) = self
+            .slots
+            .get_mut(&house)
+            .and_then(|row| row.slots.get_mut(slot))
+        {
             beacon.selected = true;
         }
     }
 
     /// `0x00431060`, the tail of `Unselect_All_With_Mode_Reset 0x0048DC90`.
     pub fn clear_selection(&mut self) {
-        for beacon in self.slots.values_mut().flatten().flatten() {
-            beacon.selected = false;
+        for row in self.slots.values_mut() {
+            for beacon in row.slots.iter_mut().flatten() {
+                beacon.selected = false;
+            }
         }
+    }
+
+    /// `HouseExt::BeaconsPlacedOrder`'s oldest record: the first slot whose
+    /// order is 1 (`src/Ext/House/Hooks.cpp`, the `0x4AC9B2` hook). Only
+    /// `AutoRemoveEarliestBeacon` reads it, and only a record still in its
+    /// slot counts.
+    pub fn earliest(&self, house: usize) -> Option<usize> {
+        let row = self.row(house)?;
+        let slot = row.order.iter().position(|order| *order == 1)?;
+        row.slots[slot].as_ref().map(|_| slot)
     }
 
     /// The House's occupied slots, for `DeleteAllBeacons 0x00431410`.
     fn occupied(&self, house: usize) -> Vec<usize> {
         self.row(house).map_or_else(Vec::new, |row| {
             (0..BEACONS_PER_HOUSE)
-                .filter(|slot| row[*slot].is_some())
+                .filter(|slot| row.slots[*slot].is_some())
                 .collect()
         })
     }
@@ -254,9 +312,12 @@ impl BeaconManager {
     /// Every record, House-major as the native loops visit them.
     pub fn iter(&self) -> impl Iterator<Item = (usize, usize, &Beacon)> {
         self.slots.iter().flat_map(|(&house, row)| {
-            row.iter().enumerate().filter_map(move |(slot, beacon)| {
-                beacon.as_ref().map(|beacon| (house, slot, beacon))
-            })
+            row.slots
+                .iter()
+                .enumerate()
+                .filter_map(move |(slot, beacon)| {
+                    beacon.as_ref().map(|beacon| (house, slot, beacon))
+                })
         })
     }
 }
@@ -276,14 +337,20 @@ pub enum PlacementFeedback {
 /// other House's only when the player may see it. VERA shared control: a
 /// received record is never the local placement, though a teammate's names
 /// the local House; answering it locally would send it back.
+///
+/// Phobos removes the GameMode test for every game it plays in
+/// (`DEFINE_JUMP(LJMP, 0x430CD4, 0x430CEA)`, `src/Ext/Beacon/Hooks.cpp`
+/// bottom), so `phobos` skips it: a single-player beacon then answers like a
+/// network one.
 pub fn placement_feedback(
     mode: SessionMode,
+    phobos: bool,
     house: usize,
     local: Option<usize>,
     visible: bool,
     received: bool,
 ) -> PlacementFeedback {
-    if !feedback_mode(mode) {
+    if !phobos && !feedback_mode(mode) {
         PlacementFeedback::None
     } else if Some(house) == local && !received {
         PlacementFeedback::Local
@@ -298,6 +365,14 @@ pub fn placement_feedback(
 /// (`0x00430CD4`, `0x00431331`, `0x005370A0`).
 pub fn feedback_mode(mode: SessionMode) -> bool {
     !mode.is_single_player()
+}
+
+/// `BeaconPlacementCommandClass::Execute 0x005370A0`'s GameMode test, with
+/// Phobos `AllowBeaconHotKeyInSinglePlayer` (`src/Ext/Beacon/Hooks.cpp`):
+/// enabled, the hook returns `0x5370AE` past the two compares, so the key
+/// enters the mode in campaign and skirmish games too.
+pub fn hotkey_allowed(mode: SessionMode, allow_single_player: bool) -> bool {
+    feedback_mode(mode) || allow_single_player
 }
 
 /// The cell `CreateRadarEvent` gets: each axis divided by 256 toward zero
@@ -419,6 +494,7 @@ pub fn place_beacon(
     let visible = visible_to_player(sim_runtime, house, &Beacon::placed(coord));
     match placement_feedback(
         mode,
+        rules.is_some_and(|rules| rules.phobos()),
         house,
         local_house_index(sim_runtime),
         visible,
@@ -433,9 +509,9 @@ pub fn place_beacon(
                 .hud_messages
                 .push(HudMessage::BeaconHelp("TXT_BEACON_HELP2"));
             match_audio.push_local_eva(EVA_BEACON_PLACED);
-            if let Some(sound_id) =
-                rules.and_then(|rules| Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?)))
-            {
+            if let Some(sound_id) = rules.and_then(|rules| {
+                Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?))
+            }) {
                 match_audio
                     .sound_events_mut()
                     .push(crate::audio::events::GameSoundEvent::UiSound { sound_id });
@@ -497,6 +573,30 @@ pub fn delete_beacon(
     effects
 }
 
+/// Phobos `AutoRemoveEarliestBeacon` at `DisplayClass::SetPlaceBeaconMode`
+/// (`0x004AC9B2`, `src/Ext/House/Hooks.cpp`): with every slot held, the
+/// House loses its oldest record so the wanted placement has a slot. Native
+/// unselects all, marks that record selected and calls
+/// `DeleteBeacon(-1, -1)` — the search is what sends the packet — so this
+/// goes through [`delete_beacon`] too, and the mode entry that called it
+/// then finds a free slot.
+pub fn remove_earliest_beacon(
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    mode: SessionMode,
+    house: usize,
+) -> BeaconEffects {
+    let Some(slot) = beacons.earliest(house) else {
+        return BeaconEffects::default();
+    };
+    // `MapClass::UnselectAll`, then `pBeacon->Bitfield |= 2`: without a
+    // selected record the `(-1, -1)` search finds nothing and sends nothing.
+    beacons.clear_selection();
+    beacons.set_selected(house, slot);
+    delete_beacon(beacons, sim_runtime, session, mode, BeaconTarget::Selected)
+}
+
 /// `BeaconManagerClass::EditBeaconMessage 0x00431450`: the chat pre-hook's
 /// edits (`0x0055E5F3`, `0x0055E734`, `0x0055E7A9`, always `Selected`) and a
 /// received packet (`0x0048D810`, its House and slot, never broadcast).
@@ -531,7 +631,8 @@ pub fn edit_beacon_message(
                 units.iter().copied().take(BEACON_TEXT_UNITS).collect(),
             );
         }
-    } else if Some(house) != local && visible_to_player(sim_runtime, house, &beacon)
+    } else if Some(house) != local
+        && visible_to_player(sim_runtime, house, &beacon)
         && let Some(cell) = coord_cell(beacon.coord)
     {
         effects.radar_event = Some((cell, None));
@@ -559,7 +660,15 @@ pub fn receive_text(
             _ => return BeaconEffects::default(),
         },
     };
-    edit_beacon_message(beacons, sim_runtime, session, mode, Some(text), target, false)
+    edit_beacon_message(
+        beacons,
+        sim_runtime,
+        session,
+        mode,
+        Some(text),
+        target,
+        false,
+    )
 }
 
 /// `0x00431170(PlayerPtr)`, the pre-hook's test: PlayerPtr's House has a
@@ -765,32 +874,126 @@ mod tests {
     fn placement_feedback_is_local_or_allied_and_never_offline() {
         let lan = SessionMode::Lan;
         assert_eq!(
-            placement_feedback(lan, 1, Some(1), false, false),
+            placement_feedback(lan, false, 1, Some(1), false, false),
             PlacementFeedback::Local
         );
         assert_eq!(
-            placement_feedback(lan, 2, Some(1), true, false),
+            placement_feedback(lan, false, 2, Some(1), true, false),
             PlacementFeedback::Detected
         );
         assert_eq!(
-            placement_feedback(lan, 2, Some(1), false, false),
+            placement_feedback(lan, false, 2, Some(1), false, false),
             PlacementFeedback::None
         );
         for offline in [SessionMode::Skirmish, SessionMode::Campaign] {
             assert_eq!(
-                placement_feedback(offline, 1, Some(1), true, false),
+                placement_feedback(offline, false, 1, Some(1), true, false),
                 PlacementFeedback::None
+            );
+            // Phobos removes the GameMode test, so the placement answers.
+            assert_eq!(
+                placement_feedback(offline, true, 1, Some(1), false, false),
+                PlacementFeedback::Local
             );
         }
         assert_eq!(
-            placement_feedback(SessionMode::Wol, 3, Some(3), false, false),
+            placement_feedback(SessionMode::Wol, false, 3, Some(3), false, false),
             PlacementFeedback::Local
         );
         // VERA shared control: a teammate's beacon on the shared House.
         assert_eq!(
-            placement_feedback(lan, 1, Some(1), true, true),
+            placement_feedback(lan, false, 1, Some(1), true, true),
             PlacementFeedback::Detected
         );
         assert_eq!(coord_cell([10 * 256 + 128, 255, 0]), Some((10, 0)));
+    }
+
+    #[test]
+    fn the_placement_order_names_the_oldest_beacon() {
+        let mut beacons = BeaconManager::default();
+        for expected in 0..3 {
+            beacons.store(1, [expected, 0, 0], None);
+            assert_eq!(beacons.earliest(1), Some(0), "the first is still oldest");
+        }
+        assert_eq!(beacons.earliest(0), None, "a House with no record");
+        // Deleting the middle record closes the gap: the oldest keeps 1 and
+        // the newest steps from 3 to 2.
+        beacons.delete(BeaconTarget::Slot { house: 1, slot: 1 }, Some(1));
+        assert_eq!(beacons.earliest(1), Some(0));
+        assert_eq!(beacons.store(1, [7, 0, 0], None), Some(1));
+        assert_eq!(beacons.earliest(1), Some(0), "orders are now 1, 3, 2");
+        // Deleting the oldest moves 1 to the record that followed it.
+        beacons.delete(BeaconTarget::Slot { house: 1, slot: 0 }, Some(1));
+        assert_eq!(beacons.earliest(1), Some(2));
+        // Replacing the record that holds 1 leaves no record marked 1, as
+        // Phobos' own `max + 1` does; only a lost packet makes that happen.
+        beacons.store(1, [5, 0, 0], Some(2));
+        assert_eq!(beacons.earliest(1), None);
+        // The ally-hiding arm keeps the record, so its order stays.
+        beacons.store(2, [0; 3], None);
+        beacons.set_selected(2, 0);
+        assert_eq!(
+            beacons.delete(BeaconTarget::Selected, Some(1)),
+            Deletion::Hidden
+        );
+        assert_eq!(beacons.earliest(2), Some(0));
+    }
+
+    #[test]
+    fn the_removal_selects_and_deletes_the_oldest_record() {
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(local, 0, None, true, 0, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(local));
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(sim)));
+
+        let mut beacons = BeaconManager::default();
+        for coord in 0..3 {
+            beacons.store(0, [i32::from(coord), 0, 0], None);
+        }
+        let effects = remove_earliest_beacon(
+            &mut beacons,
+            &host,
+            &mut MatchSession::default(),
+            SessionMode::Lan,
+            0,
+        );
+        assert_eq!(beacons.iter().count(), 2, "the oldest record is gone");
+        assert!(
+            beacons.iter().all(|(_, _, beacon)| beacon.coord[0] != 0),
+            "the removal deleted slot 0, not another record"
+        );
+        assert_eq!(
+            beacons.earliest(0),
+            Some(1),
+            "order 1 steps to the record that followed"
+        );
+        assert_eq!(
+            beacons.selected_of(0),
+            None,
+            "the search's selected mark is gone with the record"
+        );
+        assert_eq!(
+            effects.erase_minimap_coord,
+            Some([0; 3]),
+            "the visible oldest record's radar art is erased"
+        );
+    }
+
+    #[test]
+    fn the_hotkey_adds_single_player_only_when_the_key_says_so() {
+        assert!(hotkey_allowed(SessionMode::Lan, false));
+        assert!(hotkey_allowed(SessionMode::Wol, false));
+        assert!(!hotkey_allowed(SessionMode::Skirmish, false));
+        assert!(!hotkey_allowed(SessionMode::Campaign, false));
+        assert!(hotkey_allowed(SessionMode::Skirmish, true));
+        assert!(hotkey_allowed(SessionMode::Campaign, true));
     }
 }
