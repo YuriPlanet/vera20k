@@ -129,6 +129,7 @@ Supported extensions:
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in a `[Projectiles]` entry)
 - [Custom explosion behaviour](phobos-explodes-customization.md) (`Explodes.KillPassengers` and `Explodes.DuringBuildup`, globally and per type)
 - [Parasite water exit](phobos-parasite-water-exit.md) (`Parasite.AllowWaterExit` globally and per TechnoType)
+- [Crush tilt and slowdown](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` and `SkipCrushSlowdown`)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)

@@ -462,6 +462,46 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
+            // Phobos crush tilt and slowdown keys change vehicle motion and
+            // the crush speed cap. Fold them only when a game authors a global
+            // or type key, so a stock game keeps its old digest.
+            let crush_tilt_changed = self.general.crush_slowdown_multiplier.is_some()
+                || self.general.skip_crush_slowdown.is_some()
+                || self.object_list.iter().any(|object| {
+                    object.phobos_tilts_when_crushes_vehicles.is_some()
+                        || object.phobos_tilts_when_crushes_overlays.is_some()
+                        || object.phobos_crush_forward_tilt_per_frame.is_some()
+                        || object.phobos_crush_overlay_extra_forward_tilt.is_some()
+                        || object.phobos_crush_slowdown_multiplier.is_some()
+                        || object.phobos_skip_crush_slowdown.is_some()
+                });
+            if crush_tilt_changed {
+                b"phobos-crush-tilt-v1".hash(&mut hasher);
+                (
+                    self.general.crush_slowdown_multiplier.map(f64::to_bits),
+                    self.general.skip_crush_slowdown,
+                )
+                    .hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.phobos_tilts_when_crushes_vehicles,
+                                object.phobos_tilts_when_crushes_overlays,
+                                object.phobos_crush_forward_tilt_per_frame.map(f64::to_bits),
+                                object
+                                    .phobos_crush_overlay_extra_forward_tilt
+                                    .map(f64::to_bits),
+                                object.phobos_crush_slowdown_multiplier.map(f64::to_bits),
+                                object.phobos_skip_crush_slowdown,
+                            ),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
         }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);

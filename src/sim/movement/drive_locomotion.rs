@@ -23,7 +23,8 @@ const DRIVE_DESTINATION_BRAKE_FLOOR: NativeF64Bits =
     NativeF64Bits::from_bits(0x3fd3_3333_4000_0000);
 const SINKING_BRAKE_FLOOR: NativeF64Bits = NativeF64Bits::from_bits(0x3fb9_9999_a000_0000);
 const SINKING_BRAKE: NativeF64Bits = NativeF64Bits::from_bits(0x3f58_9374_c000_0000);
-const CRUSH_SLOWDOWN_CAP: NativeF64Bits = NativeF64Bits::from_bits(0x3fc9_9999_9999_999a);
+pub(super) const CRUSH_SLOWDOWN_CAP: NativeF64Bits =
+    NativeF64Bits::from_bits(0x3fc9_9999_9999_999a);
 
 /// Drive4B0EF0, Ship6A05C0, Hover516370 and Teleport7192C0 have identical
 /// ILocomotion+4C bodies: Set4C9220 on the owner's PrimaryFacing+388.
@@ -48,6 +49,10 @@ pub(super) struct TrackSpeedPrefix {
     pub slowdown_distance: i32,
     pub sinking: bool,
     pub crush_slowdown: bool,
+    /// Phobos `CrushSlowdownMultiplier`, or the stock binary64 0.2.
+    pub crush_slowdown_multiplier: NativeF64Bits,
+    /// Phobos `SkipCrushSlowdown`: bypass the crush cap, not the flag.
+    pub skip_crush_slowdown: bool,
 }
 
 impl TrackSpeedPrefix {
@@ -138,13 +143,18 @@ pub(super) fn track_speed_prefix(
     // Native computes/spills any brake candidate before testing Foot+6B5,
     // even though the crush arm subsequently overwrites that local argument.
     if input.crush_slowdown {
+        // Phobos `SkipCrushSlowdown` jumps over the cap and keeps class+50 /
+        // the Foot argument at the unchanged target.
+        if input.skip_crush_slowdown {
+            return unchanged_target(Some(target));
+        }
         let selected = if track_c0_set(M::compare(
             M::load_f64(target),
-            M::load_f64(CRUSH_SLOWDOWN_CAP),
+            M::load_f64(input.crush_slowdown_multiplier),
         )) {
             M::load_f64(target)
         } else {
-            M::load_f64(CRUSH_SLOWDOWN_CAP)
+            M::load_f64(input.crush_slowdown_multiplier)
         };
         // The same register is FST to local and FSTP to class+50. Both stores
         // have identical bits, including quieting a selected signaling NaN.
@@ -325,7 +335,34 @@ mod tests {
             slowdown_distance,
             sinking: false,
             crush_slowdown: false,
+            crush_slowdown_multiplier: CRUSH_SLOWDOWN_CAP,
+            skip_crush_slowdown: false,
         }
+    }
+
+    #[test]
+    fn crush_multiplier_and_skip_select_the_authored_cap() {
+        let target = NativeF64Bits::from_bits(1.0_f64.to_bits());
+        let applied = NativeF64Bits::from_bits(0.5_f64.to_bits());
+        let mut input = prefix(true, 17, 500);
+        input.crush_slowdown = true;
+
+        let stock = track_speed_prefix(&input, || 500, target, applied);
+        assert_eq!(stock.target, CRUSH_SLOWDOWN_CAP, "stock 0.2 cap");
+
+        input.crush_slowdown_multiplier = NativeF64Bits::from_bits(0.5_f64.to_bits());
+        let custom = track_speed_prefix(&input, || 500, target, applied);
+        assert_eq!(
+            custom.target,
+            NativeF64Bits::from_bits(0.5_f64.to_bits()),
+            "the authored multiplier replaces the stock cap"
+        );
+        assert_eq!(custom.set_fraction, Some(custom.target));
+
+        input.skip_crush_slowdown = true;
+        let skipped = track_speed_prefix(&input, || 500, target, applied);
+        assert_eq!(skipped.target, target, "skip keeps class+50 unchanged");
+        assert_eq!(skipped.set_fraction, Some(target));
     }
 
     #[test]

@@ -599,6 +599,24 @@ impl ObjectType {
             phobos_parasite_allow_water_exit: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),
+            phobos_tilts_when_crushes_vehicles: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("TiltsWhenCrushes.Vehicles", None)
+            }),
+            phobos_tilts_when_crushes_overlays: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("TiltsWhenCrushes.Overlays", None)
+            }),
+            phobos_crush_forward_tilt_per_frame: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("CrushForwardTiltPerFrame", None)
+            }),
+            phobos_crush_overlay_extra_forward_tilt: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_double("CrushOverlayExtraForwardTilt", None),
+            ),
+            phobos_crush_slowdown_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("CrushSlowdownMultiplier", None)
+            }),
+            phobos_skip_crush_slowdown: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("SkipCrushSlowdown", None)
+            }),
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),

@@ -305,7 +305,9 @@ fn overlay_recoil_retains_original_unit_rate_words() {
             0x3d80_0000,
             word(&row["input"]["velocity_bits"]).bits(),
         ]);
-        value.recoil_after_overlay_crush();
+        value.recoil_after_overlay_crush(crate::util::native_x87::NativeF32Bits::from_bits(
+            0x3ca3_d70a,
+        ));
         assert_eq!(
             value.native_bits(),
             [
@@ -320,4 +322,33 @@ fn overlay_recoil_retains_original_unit_rate_words() {
         admitted += 1;
     }
     assert_eq!(admitted, 144);
+}
+
+#[test]
+fn phobos_crush_tilt_uses_the_authored_rate_and_extra() {
+    let mut value = RockingState::default();
+    value.set_vel_forwards_native(NativeF32Bits::from_bits(0x3e80_0000)); // 0.25
+    value.recoil_after_overlay_crush(NativeF32Bits::from_bits(0x3e80_0000)); // +0.25
+    let extra = f32::from_bits(value.native_bits()[3]);
+    assert!((extra - 0.5).abs() < 1e-6, "{extra}");
+
+    value.tilt_after_unit_crush(
+        NativeF32Bits::from_bits(0xbe99_999a), // -0.3
+        false,
+    );
+    assert_eq!(
+        value.native_bits()[3],
+        0x3f00_0000,
+        "stock keeps a nonzero rate"
+    );
+
+    value.tilt_after_unit_crush(
+        NativeF32Bits::from_bits(0xbe99_999a), // -0.3
+        true,
+    );
+    assert_eq!(
+        value.native_bits()[3],
+        0xbe99_999a,
+        "Phobos writes the authored rate unconditionally"
+    );
 }
