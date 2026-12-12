@@ -22,7 +22,7 @@ python -m tools.run_test_map ore-spawners --interactive
 
 The entry sets `spawn_units=""`: the map already has its MCV. For an
 observation without an empty AI opponent, set `ai_player_count = 0` in
-`config.toml`.
+`VERA.INI`.
 
 ## Scene
 

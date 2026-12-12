@@ -134,7 +134,7 @@ checks, even when it comes from a language archive. Selected mods retain that
 layer and compare it. Translated `.csf` text still loads. Mixed builds are refused
 by the existing build check; a rollback restores that build's LANGRULE selection.
 The agreement also covers each theater's INI (`map::theater::theater_ini_names`: the file
-[`theater_suffix`](ini-roots.md) selects, else the stock name such as `snowmd.ini`),
+[`TheaterSuffix`](ini-roots.md) selects, else the stock name such as `snowmd.ini`),
 whose tilesets decide each cell's land and height. With a mod in use it is the INI the
 theater loader reads, and the agreement also covers the theater tiles the
 game folder changes (`map::theater::changed_tiles`, found once per process): by name and
@@ -181,7 +181,7 @@ select what a match plays and the modes and maps a game offers also take part in
 agreement: the Rules, Art, AI, mode roster and map catalog files
 (`IniRoots::agreed_files`), every archive name and the Ares requirement. Its display
 metadata does not, and neither do the names of the sound, EVA, theme, campaign, mission
-and map-selection files, in `mod.ini` or in config.toml's `[ini]`: they name what a game
+and map-selection files, in `mod.ini` or in VERA.INI's `[INI]`: they name what a game
 plays aloud or shows, and two games that differ only in those names play together. An
 archive name stays whatever the archive is for, since it mounts into the search order
 and can supply any file. A classic RA2 folder mod's detected rules, art, AI, mode and
@@ -1174,7 +1174,7 @@ A legacy admission check can refuse a player for a changed unused mode file.
 Official online rooms compare the pinned files after loading. The effective
 start comparison also covers the map and its required assets. When the door
 still refuses a join because the rules files differ, or the digest a start, each game
-says what it changes from the original game, its mod, `config.toml`'s INI roots, its
+says what it changes from the original game, its mod, `VERA.INI`'s INI roots, its
 Ares setting where it decides which game opens, changed game files, and a missing patch
 1.001 or retail archives that hold other rules, with what to do about those two
 (`agreement::original_game_changes`),
@@ -1600,14 +1600,14 @@ App processes through the ordinary LAN service and gameplay frame boundary.
 They require isolated mutable copies of the retail game directory, each with a
 `.vera20k-lan-capture-root` containing `VERA20k isolated shell capture fixture`
 followed by a newline. Set each process's `RA2_DIR` to its own copy and keep its
-own `config.toml`.
+own `VERA.INI`.
 
 The single-process `lan-*` targets (listed in
 `src/app/diagnostics/shell_capture/movies/lan.rs`) enter Main Menu Network and the
 real BB/BC/BD handlers; declared service events stand in for the remote side:
 discovery, admission, host options, readiness, map reports and completion. They
 write LAN and MultiPlayer preferences, so give them an isolated `RA2_DIR` and a
-`[paths] settings_dir` outside it, never a player's profile. The WOL persona
+`[Paths] SettingsDir` outside it, never a player's profile. The WOL persona
 targets (`wolinfoMD.ini`) write into that settings directory only when it holds the
 same marker. The `lan-*-loading-first` targets stop at the network
 loading boundary, while `lan-host-abort-return` and `lan-guest-abort-return` go on

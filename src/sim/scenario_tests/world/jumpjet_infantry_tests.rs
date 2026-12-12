@@ -59,7 +59,7 @@ pub(super) fn retail_dustbowl_rocketeer()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             crate::test_fixture::game_config()
-                .expect("set RA2_DIR or provide config.toml for this ignored test")
+                .expect("set RA2_DIR or provide VERA.INI for this ignored test")
                 .paths
                 .ra2_dir
         });
@@ -185,7 +185,7 @@ pub(super) fn retail_frame(
 /// Foot4DA7B0..4DA806 is independent of the Jumpjet's arrival notification:
 /// the holding infantryman continues raising only59 at the absolute cadence.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::snapshot::GameSnapshot;
@@ -380,7 +380,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
 /// this chain, VERA showed its standing Ready frame in the air, and it fired
 /// at full speed.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_rocketeer_flies_hovers_and_fires_in_its_airborne_poses() {
     use crate::sim::command::{Command, CommandEnvelope};
 

@@ -18,12 +18,12 @@
 // --cors ORIGIN answers the browser's CORS preflight for that page origin.
 // --gateway ORIGIN names the WebSocket gateway browser players reach the relay by.
 // --mod FOLDER copies that mod folder into every player's Mods and plays it
-// (config.toml `[paths] mod`; browser players import it, browser.mjs).
+// (VERA.INI `[Paths] Mod`; browser players import it, browser.mjs).
 // --bots A,B,... copies bot modules into every player's Bots folder and seats
 // them on the computer houses in order ([HouseBots], docs/en/spawn.md "Bot seats").
 //
 // Both write one directory per player (DIR/p0, DIR/p1, ...) holding spawn.ini,
-// the map as spawnmap.ini and a config.toml pointing at RETAIL with settings
+// the map as spawnmap.ini and a VERA.INI pointing at RETAIL with settings
 // kept in that directory. `relay` then serves the match API subset the
 // spawned client uses, signing relay grants in the lobby's format
 // (relay_grant.mjs); it is a test mock, never a deployment.
@@ -121,16 +121,17 @@ function playerDirectory(opts, source, ini, prefix = 'p') {
     const name = basename(resolve(opts.mod));
     rmSync(join(directory, 'Mods', name), { recursive: true, force: true });
     cpSync(resolve(opts.mod), join(directory, 'Mods', name), { recursive: true });
-    mod = `mod = ${JSON.stringify(name)}\n`;
+    mod = `Mod="${name}"\n`;
   }
   for (const file of opts.botList) {
     mkdirSync(join(directory, 'Bots'), { recursive: true });
     copyFileSync(file, join(directory, 'Bots', basename(file)));
   }
-  writeFileSync(join(directory, 'config.toml'),
-    `[paths]\nra2_dir = ${JSON.stringify(resolve(opts.ra2))}\nsettings_dir = "."\n${mod}`);
-  // A small frontend surface; run.sh keeps the window invisible.
-  writeFileSync(join(directory, 'VERA.INI'), '[Video]\nScreenWidth=640\nScreenHeight=480\n');
+  // Keep the game path and video settings in the same private profile.
+  const game = resolve(opts.ra2);
+  if (/[\r\n]/.test(game + mod.trimEnd())) throw new Error('Invalid line break in profile value');
+  writeFileSync(join(directory, 'VERA.INI'),
+    `[Paths]\nGameDir="${game}"\n${mod}[Video]\nScreenWidth=640\nScreenHeight=480\n`);
   return directory;
 }
 

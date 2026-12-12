@@ -91,8 +91,8 @@ Windows, macOS, Linux용 데스크톱 설치 파일은 계속 이 저장소에�
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# 실행 전에 config.toml을 편집하여 ra2_dir을 게임 폴더로 설정하세요:
+cp VERA.INI.example VERA.INI
+# 실행 전에 VERA.INI을 편집하여 GameDir을 게임 폴더로 설정하세요:
 cargo run --release --bin vera20k
 ```
 

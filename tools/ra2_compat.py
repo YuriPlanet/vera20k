@@ -4,7 +4,7 @@ VERA20k reads Yuri's Revenge retail data by default. Running the original Red
 Alert 2 campaign/data through it takes three kinds of loose-file patch, all
 proven in a live run:
 
-  1. config.toml [ini] -> custom profile with the non-md root file names
+  1. VERA.INI [ini] -> custom profile with the non-md root file names
      (rules.ini / art.ini / ... instead of rulesmd.ini / artmd.ini / ...).
   2. mission.ini -> every campaign section gets LS800BkgdPal/LS640BkgdPal with
      the faction palette derived from its background SHP (A/S/B). RA2 never
@@ -43,10 +43,12 @@ from pathlib import Path
 if sys.version_info < (3, 12):
     sys.exit(f'Python 3.12 or newer is required; {sys.executable} is {sys.version.split()[0]}')
 
-import tomllib
+
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools import vera_ini
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -63,9 +65,9 @@ INI_ROOTS = {
     'mission': 'mission.ini',
     'mapsel': 'mapsel.ini',
     'modes': 'mpmodes.ini',
-    'map_catalog': 'missions.pkt',
+    'MapCatalog': 'missions.pkt',
 }
-INI_SECTION = re.compile(r'(?ms)^\[ini\]\s*\n.*?(?=^\[|\Z)')
+INI_SECTION = re.compile(r'(?ims)^\[ini\]\s*\n.*?(?=^\[|\Z)')
 
 PALETTE = 'LDSCRNS.PAL'
 BG_NAME_KEY = 'LS800BkgdName'
@@ -126,12 +128,10 @@ def read_ra2_dir(config: Path, override: str | None) -> Path:
         return Path(override)
     if not config.is_file():
         raise CompatError(f'config not found: {config} (pass --config or --ra2-dir)')
-    with config.open('rb') as handle:
-        data = tomllib.load(handle)
-    value = data.get('paths', {}).get('ra2_dir')
+    value = vera_ini.game_dir(config.read_bytes())
     if not value:
-        raise CompatError(f'no [paths].ra2_dir in {config}; pass --ra2-dir')
-    return Path(value)
+        raise CompatError(f'no [Paths] GameDir in {config}; pass --ra2-dir')
+    return config.parent / value
 
 
 def extract_bytes(asset: Path, name: str, ra2_dir: Path, work: Path) -> tuple[bytes, dict]:
@@ -204,7 +204,7 @@ def scenario_names(asset: Path, ra2_dir: Path, work: Path) -> list[str]:
 def expected_ini_block() -> str:
     lines = ['[ini]']
     for key, value in INI_ROOTS.items():
-        lines.append(f'{key} = "{value}"')
+        lines.append(f'{key}={value}')
     return '\n'.join(lines) + '\n'
 
 
@@ -217,13 +217,13 @@ def config_has_ini(config: Path) -> bool:
         return False
     block = match.group(0)
     for key, value in INI_ROOTS.items():
-        if not re.search(rf'(?m)^{key}\s*=\s*"{re.escape(value)}"', block):
+        if not re.search(rf'(?im)^{key}\s*=\s*{re.escape(value)}\s*$', block):
             return False
     return True
 
 
 def write_ini_block(config: Path) -> None:
-    text = config.read_text(encoding='utf-8') if config.is_file() else '[paths]\n'
+    text = config.read_bytes().decode('utf-8', 'surrogateescape') if config.is_file() else '[paths]\n'
     newline = '\r\n' if '\r\n' in text else '\n'
     block = expected_ini_block().replace('\n', newline)
     if INI_SECTION.search(text):
@@ -236,7 +236,7 @@ def write_ini_block(config: Path) -> None:
         else:
             text = text.rstrip(newline) + newline + block
     config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(text, encoding='utf-8', newline='')
+    config.write_bytes(text.encode('utf-8', 'surrogateescape'))
 
 
 def sha256(path: Path) -> str:
@@ -254,7 +254,7 @@ def run_check(asset: Path, ra2_dir: Path, config: Path, work: Path) -> tuple[boo
     log(f'Config  : {config}')
     all_ok = True
 
-    log('[1/4] config.toml [ini] custom profile (11 non-md roots)')
+    log('[1/4] VERA.INI [ini] custom profile (11 non-md roots)')
     ok = config_has_ini(config)
     all_ok &= check_one('[ini] profile', ok, 'all non-md roots set' if ok else 'profile needs update')
     if not ok:
@@ -290,7 +290,7 @@ def run_apply(asset: Path, ra2_dir: Path, config: Path, work: Path) -> None:
     log(f'RA2 dir : {ra2_dir}')
     log(f'Config  : {config}')
 
-    log('[1/4] config.toml [ini] custom profile')
+    log('[1/4] VERA.INI [ini] custom profile')
     if config_has_ini(config):
         log('  [KEEP] already correct')
     else:
@@ -339,8 +339,8 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='report patch state only')
     mode.add_argument('--apply', action='store_true', help='write missing patches (idempotent)')
-    parser.add_argument('--ra2-dir', help='game install dir (default: [paths].ra2_dir in --config)')
-    parser.add_argument('--config', default='config.toml', help='config.toml to read/write (default: ./config.toml)')
+    parser.add_argument('--ra2-dir', help='game install dir (default: [Paths] GameDir in --config)')
+    parser.add_argument('--config', default='VERA.INI', help='VERA.INI to read/write (default: ./VERA.INI)')
     parser.add_argument('--asset', help='path to the asset binary (default: auto-detect target/)')
     args = parser.parse_args()
 

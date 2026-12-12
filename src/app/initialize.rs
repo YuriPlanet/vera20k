@@ -318,9 +318,8 @@ impl App {
             })
             .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)))
             .and_then(|config| {
-                // VERA.INI waits for the game: written before it, an empty one
-                // would stand for an import of the game folder's RA2MD.INI that
-                // never happened.
+                // A missing installation must not consume the one-time import.
+                // Keep the installer's ImportSettings flag until the files exist.
                 if capture_dimensions.is_none()
                     && crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
                 {
@@ -363,7 +362,10 @@ impl App {
             crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
         }
         let startup_files = StartupFiles {
-            config_file: GameConfig::path(),
+            config_file: game_config
+                .as_ref()
+                .map(|config| crate::util::config::profile_path(config.paths.settings_dir()))
+                .or_else(GameConfig::path),
             problem: startup_problem,
             // Also a copy there that does not load, as one still being made.
             own_game_folder: own_game_folder.filter(|own| {
@@ -469,8 +471,7 @@ impl App {
         // still opens on the texts until the hotkey asks for keys.
         crate::i18n::set_show_string_keys(options_profile.show_string_keys());
         // After the language is known: a mod that cannot be used is refused
-        // in it. A sealed capture takes no mod from config.toml, as it takes
-        // no VERA.INI.
+        // in it. A sealed capture uses only its explicit mod choice.
         let mut mods = game_config
             .as_ref()
             .map(|config| {

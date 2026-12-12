@@ -339,7 +339,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     const engineTabHtml = `
       <div class="recessed-panel rounded-[2px] p-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div class="font-semibold text-white">${esc(L('Engine Presentation Presets (config.toml)', '引擎画质与规则预设 (config.toml)', 'Engine-Darstellungsvorlagen (config.toml)', 'ชุดตั้งค่ากราฟิกเอนจิน (config.toml)', 'Cấu Hình Đồ Họa Engine (config.toml)'))}</div>
+          <div class="font-semibold text-white">${esc(L('Engine Presentation Presets', '引擎画质与规则预设', 'Engine-Darstellungsvorlagen', 'ชุดตั้งค่ากราฟิกเอนจิน', 'Cấu Hình Đồ Họa Engine'))}</div>
           <div class="text-[11px] text-[#8ab2dc] mt-0.5">${esc(
             L(
               'Applied on every launch under [graphics] / [gameplay] / [profile] without overwriting custom [ini] sections.',

@@ -155,7 +155,7 @@ finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，�
 浏览器构建和桌面一样使用 Mod（`app::mods`、docs/en/modding.md）：Mod 的文件像复制到游戏目录上一样被读取。页面没有玩家自己的 Mods 文件夹，由页面导入一局要用的 Mod：
 
 - `import_mod_file(folder, name, bytes)` 把 Mod 的一个文件放到 `/mods/<folder>/<name>`，和 `import_spawn_file` 一样只能在两局之间调用。
-- `set_mod(folder)` 指定下一次 `start_spawn`、`start_game` 或 `probe` 用哪个 Mod（`null` 为不用）。它相当于桌面 config.toml 的 `[paths] mod`：文件夹不存在或 `Needs=` 高于当前版本时，按原版开局并说明原因。`probe` 会报告该 Mod 的规则摘要和战役。
+- `set_mod(folder)` 指定下一次 `start_spawn`、`start_game` 或 `probe` 用哪个 Mod（`null` 为不用）。它相当于桌面 VERA.INI 的 `[Paths] Mod`：文件夹不存在或 `Needs=` 高于当前版本时，按原版开局并说明原因。`probe` 会报告该 Mod 的规则摘要和战役。
 - `remove_mod(folder)` 在导入下一个 Mod 前把它的文件移出引擎内存。线性内存不会缩小，但下一次导入会复用。
 - 同一页面这一局用一个 Mod，下一局可以换另一个或不用。每次启动都会重新设置 Mod 的地图目录（`map::source::set_mod_dir`）。浏览器不保留桌面的启动记录（`mod-start.txt`）：启动失败会结束整个页面。
 

@@ -97,8 +97,8 @@ Bạn cần:
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# Sửa config.toml và đặt ra2_dir thành thư mục trò chơi của bạn trước khi chạy:
+cp VERA.INI.example VERA.INI
+# Sửa VERA.INI và đặt GameDir thành thư mục trò chơi của bạn trước khi chạy:
 cargo run --release --bin vera20k
 ```
 

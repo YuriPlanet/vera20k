@@ -58,13 +58,13 @@ args = ['<checkout>/tools/asset_browser/mcp_server.py']
 The server locates the workspace from its own file path, never from the working
 directory, so both launch styles resolve the same repo. Child processes are then
 run with the workspace as their working directory, which is what lets the CLI
-find `config.toml` and keeps its default `target/asset` output root inside the
+find `VERA.INI` and keeps its default `target/asset` output root inside the
 repo.
 
 ## Retail root
 
 Every tool takes an optional `ra2_dir`. Omit it and the CLI resolves the retail
-install itself, in its own order: `--ra2-dir` → `$RA2_DIR` → `config.toml`.
+install itself, in its own order: `--ra2-dir` → `$RA2_DIR` → `VERA.INI`.
 
 ## Tools
 

@@ -25,7 +25,7 @@ README. The steps below are the maintainer's workflow.
    `target/fast` or copy a prior build.
 
 4. Launch that preserved executable with the primary worktree as working directory, so its
-   ignored `config.toml` supplies retail-data configuration. Preserve `RA2_DIR`
+   ignored `VERA.INI` supplies retail-data configuration. Preserve `RA2_DIR`
    when it supplies the configured data path.
 5. Remove every other inherited `RA2_*` variable from the child environment;
    restore any temporarily changed caller environment immediately after launch.

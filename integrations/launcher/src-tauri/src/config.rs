@@ -504,7 +504,7 @@ pub fn is_macos_app_bundle_exe(exe: &Path) -> bool {
 }
 
 /// Returns the VERA20k engine's own data directory (where `Maps/`, `Mods/`, `replays/`,
-/// and `config.toml` live).
+/// and `VERA.INI` live).
 pub fn vera_data_dir(vera_bin: Option<&str>) -> PathBuf {
     if cfg!(target_os = "macos") {
         if let Some(home) = dirs::home_dir() {
@@ -625,43 +625,28 @@ pub fn is_valid_ra2_dir(dir: &Path) -> bool {
     })
 }
 
-/// Parses `ra2_dir = "..."` from a VERA20k `config.toml` file.
-pub fn read_ra2_dir_from_toml(path: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(path).ok()?;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        let Some((key, rest)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "ra2_dir" {
-            continue;
-        }
-        let val = rest.trim();
-        let unquoted = if let Some(s) = val.strip_prefix('"') {
-            let mut out = String::new();
-            let mut chars = s.chars();
-            while let Some(c) = chars.next() {
-                match c {
-                    '\\' => {
-                        if let Some(next) = chars.next() {
-                            out.push(next);
-                        }
-                    }
-                    '"' => break,
-                    other => out.push(other),
-                }
+/// Read just the startup path. An imported player name elsewhere in the
+/// profile may still use the original game's encoding.
+fn read_game_dir(profile: &Path) -> Option<PathBuf> {
+    let bytes = fs::read(profile).ok()?;
+    let mut paths = false;
+    for raw in bytes.split(|byte| *byte == b'\n') {
+        let line = String::from_utf8_lossy(raw);
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if line.starts_with('[') {
+            paths = line.split(';').next()?.trim().eq_ignore_ascii_case("[Paths]");
+        } else if paths {
+            let Some((key,value)) = line.split_once('=') else { continue };
+            if !key.trim().eq_ignore_ascii_case("GameDir") {continue}
+            let value = value.trim();
+            let folder = if let Some(rest) = value.strip_prefix('"') {
+                rest.rsplit_once('"')?.0
+            } else {
+                value.split(';').next()?.trim()
+            };
+            if !folder.is_empty() {
+                return Some(profile.parent()?.join(folder));
             }
-            out
-        } else if let Some(s) = val.strip_prefix('\'') {
-            s.split('\'').next().unwrap_or("").to_string()
-        } else {
-            continue;
-        };
-        if !unquoted.trim().is_empty() {
-            return Some(PathBuf::from(unquoted));
         }
     }
     None
@@ -878,8 +863,8 @@ pub fn detect_install(
     {
         let mut ra2_candidates: Vec<PathBuf> = Vec::new();
 
-        // Check existing VERA20k config.toml first
-        if let Some(p) = read_ra2_dir_from_toml(&data_dir.join("config.toml")) {
+        // Check existing VERA20k VERA.INI first
+        if let Some(p) = read_game_dir(&data_dir.join("VERA.INI")) {
             ra2_candidates.push(p);
         }
 
@@ -991,21 +976,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_ra2_dir_from_toml_with_escapes() {
-        let dir = std::env::temp_dir().join(format!(
-            "vera_launcher_cfg_test_{}",
-            std::process::id()
-        ));
-        let _ = fs::create_dir_all(&dir);
-        let toml = dir.join("config.toml");
-        fs::write(
-            &toml,
-            "[paths]\n# comment\nra2_dir = \"C:\\\\Games\\\\Red Alert II\"\n",
-        )
-        .unwrap();
-        let parsed = read_ra2_dir_from_toml(&toml).unwrap();
-        assert_eq!(parsed, PathBuf::from(r"C:\Games\Red Alert II"));
-        let _ = fs::remove_dir_all(&dir);
+    fn reads_relative_game_folder_from_mixed_encoding_profile() {
+        let dir = std::env::temp_dir().join(format!("vera_launcher_cfg_test_{}",std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let profile = dir.join("VERA.INI");
+        fs::write(&profile,b"[Other]\nGameDir=wrong\nHandle=Jos\xe9\n[PATHS]\ngamedir=Red Alert II ; old game\n").unwrap();
+        assert_eq!(read_game_dir(&profile), Some(dir.join("Red Alert II")));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

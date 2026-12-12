@@ -91,8 +91,8 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# ก่อนรัน ให้แก้ไข config.toml และตั้งค่า ra2_dir เป็นโฟลเดอร์เกมของคุณ:
+cp VERA.INI.example VERA.INI
+# ก่อนรัน ให้แก้ไข VERA.INI และตั้งค่า GameDir เป็นโฟลเดอร์เกมของคุณ:
 cargo run --release --bin vera20k
 ```
 

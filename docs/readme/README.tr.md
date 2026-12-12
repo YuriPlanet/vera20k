@@ -97,8 +97,8 @@ Gerekenler:
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# Çalıştırmadan önce config.toml dosyasını düzenleyip ra2_dir değerini oyun klasörünüz olarak ayarlayın:
+cp VERA.INI.example VERA.INI
+# Çalıştırmadan önce VERA.INI dosyasını düzenleyip GameDir değerini oyun klasörünüz olarak ayarlayın:
 cargo run --release --bin vera20k
 ```
 

@@ -4,7 +4,7 @@ A launcher outside the game starts a match with `-SPAWN` and a `spawn.ini`. Befo
 headless commands answer what that launch needs: the version says which build this is, the probe
 says what a launch on this installation is checked against, and the random-map command makes the
 file of a random-map room. The probe and the random-map command run in a folder whose
-`config.toml` names the game folder; the version needs none. Each opens no window, prints one
+`VERA.INI` names the game folder; the version needs none. Each opens no window, prints one
 JSON line on stdout and exits 0; on failure it exits non-zero with the reason on stderr. The
 browser package exports them as functions ([Wasm guide](wasm.md)).
 
@@ -62,7 +62,7 @@ starts a launch in which every human [watches](#spectators) two or more AI, with
 seats [bot modules](#bot-seats), and `bots` lists the
 installation's Bots folder (`file` and `sha256` of each); a build without them lacks both fields
 and refuses `[HouseBots]`.
-The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
+The game folder comes from `VERA.INI` unless `--ra2-dir` names one, the mod from `VERA.INI`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
 labels and `campaigns`'s titles, descriptions and briefings via VERA's language files and mod
@@ -176,7 +176,7 @@ decision.
   again and compare `rules_digest` before starting. On leaving the room, restore the player's
   original file entries and remove keys that were originally absent.
   A new build can expose another key through its own probe. Settings from the game folder
-  (`ares_mix`) or config.toml (`ini_roots_stock` and `resources`) are reported separately.
+  (`ares_mix`) or VERA.INI (`ini_roots_stock` and `resources`) are reported separately.
 - `mod_check`: with a mod that carries a `mod-files.txt`, where its files part from that list
   (`changed`, `missing`, `extra`, at most 20 paths each); otherwise null. It can name a file the
   `mod_files` part leaves out: one that only shows, plays or tells something, such as a `.csf`

@@ -22,7 +22,7 @@ Jede Seite und jedes Menü, die ein Spieler während oder außerhalb eines Spiel
 Launch
 ├─ EA logo / intro movie (only Esc skips them; the intro plays on the first launch only)
 ├─ Startup splash (at least 6 s, no controls)
-├─ Startup failure card (game files not found / menu failed to load / config.toml unreadable / settings folder unusable)
+├─ Startup failure card (game files not found / menu failed to load / VERA.INI unreadable / settings folder unusable)
 │   ├─ Quit
 │   └─ Import Game Files (Android only) → Choose Folder / Cancel / Close
 ├─ Update offer (desktop only, appears once the main menu is idle): Update or Download / Skip Version【[VERA] SkipUpdate】/ Later
@@ -98,7 +98,7 @@ Launch
     │
     ├─ Options (6 pages, see the table below)
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
-    │   ├─ Mods (not in the web build): mod list, Use This Mod【config.toml [paths] mod; restarts】,
+    │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)

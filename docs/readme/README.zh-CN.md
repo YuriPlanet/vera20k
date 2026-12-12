@@ -91,8 +91,8 @@ Windows、macOS 和 Linux 的桌面安装包目前仍在本仓库构建。
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# 运行前，编辑 config.toml，将 ra2_dir 设为你的游戏文件夹：
+cp VERA.INI.example VERA.INI
+# 运行前，编辑 VERA.INI，将 GameDir 设为你的游戏文件夹：
 cargo run --release --bin vera20k
 ```
 

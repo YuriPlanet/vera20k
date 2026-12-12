@@ -868,8 +868,8 @@ fn color_names(
 }
 
 /// Desktop `--probe [--ra2-dir DIR] [--map PATH]`: the game folder comes from
-/// config.toml as for play unless `--ra2-dir` names one, the mod from
-/// config.toml unless `--mod` or `--no-mod` chooses, the Ares setting from
+/// VERA.INI as for play unless `--ra2-dir` names one, the mod from
+/// VERA.INI unless `--mod` or `--no-mod` chooses, the Ares setting from
 /// VERA.INI unless `--ares` names the one spawn.ini will, and the interface
 /// language from VERA.INI or the system locale unless `--lang` names one.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

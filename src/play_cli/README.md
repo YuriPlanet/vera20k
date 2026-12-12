@@ -10,7 +10,7 @@ play_bin=$(python3 -m tools.cargo_run --resolve vera20k-play --profile fast)
 "$play_bin" --map Dustbowl.mmx --opponents 1 --difficulty normal --seed 0x5eed
 ```
 
-Use `--ra2-dir DIR`, `RA2_DIR` or `[paths] ra2_dir` in `config.toml` to select
+Use `--ra2-dir DIR`, `RA2_DIR` or `[Paths] GameDir` in `VERA.INI` to select
 retail files, in that order. `--map` accepts a name in the retail game or a
 loose map from the local filesystem. `--opponents` accepts 0–7, subject to the
 map’s available starts. `--script FILE` streams requests from a file.

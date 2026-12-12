@@ -56,7 +56,7 @@ def _fake_environment(directory: Path) -> EnvironmentInputs:
     retail.mkdir()
     return EnvironmentInputs(
         working_directory=cwd.absolute(),
-        config=_small_snapshot(directory, "config.toml", b"[paths]\n"),
+        config=_small_snapshot(directory, "VERA.INI", b"[paths]\n"),
         executable=_small_snapshot(directory, "vera20k.exe", b"exe"),
         archive=_small_snapshot(directory, "archive.mix", b"archive"),
         font_archive=_small_snapshot(directory, "ra2.mix", b"font archive"),
@@ -1450,7 +1450,7 @@ class OrchestratorTests(unittest.TestCase):
             Path(configured_project).expanduser().absolute()
             if configured_project else repository_root()
         )
-        config = project / "config.toml"
+        config = project / "VERA.INI"
         executable = Path(sys.executable).resolve()
         self.assertTrue(
             config.is_file(),
@@ -1470,7 +1470,7 @@ class OrchestratorTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             working = Path(temporary).resolve()
-            (working / "config.toml").write_bytes(config.read_bytes())
+            (working / "VERA.INI").write_bytes(config.read_bytes())
             (working / "Fight.MAP").write_bytes(b"shadow")
             with self.assertRaisesRegex(ValidationError, "loose map shadow"):
                 validate_environment_inputs(executable, working, self.profile)

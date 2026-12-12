@@ -102,7 +102,7 @@ module (merge timers into one function).
 - Fast client: `python3 -m tools.cargo_run -- build --profile fast -p vera20k --bin
   vera20k --bin asset`, with `CARGO_TARGET_DIR` set to a build directory of your
   choice; the binaries land in `owned-worktrees/<sha256(worktree path)[:16]>/fast/`. Put a
-  `config.toml` beside them (`[paths] ra2_dir = "<retail install>"`), or the client
+  `VERA.INI` beside them (`[Paths] GameDir = "<retail install>"`), or the client
   finds no `ra2md.mix` and the mod fails to start. `cargo_run`'s cache retention
   deletes the namespaces of removed worktrees, binaries included.
 - Mods go in the user data folder (`~/Library/Application Support/VERA20k/Mods/<Name>/`

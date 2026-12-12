@@ -258,7 +258,11 @@ fn split_lines(content: &[u8]) -> Vec<(&[u8], &[u8])> {
 /// The section name inside `[...]`, trimmed, or `None` if `line` is not a clean
 /// section header.
 fn section_header_name(line: &str) -> Option<&str> {
-    let t = line.trim();
+    let t = line
+        .trim_start_matches('\u{feff}')
+        .split(';')
+        .next()?
+        .trim();
     let inner = t.strip_prefix('[')?.strip_suffix(']')?;
     Some(inner.trim())
 }

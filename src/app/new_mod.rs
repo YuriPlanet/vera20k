@@ -170,12 +170,8 @@ mod tests {
             std::env::temp_dir().join(format!("vera-new-mod-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("Mods")).unwrap();
-        let config = format!(
-            "[paths]\nra2_dir = '{}'\nsettings_dir = '{}'\n",
-            root.join("game").display(),
-            root.display()
-        );
-        std::fs::write(root.join("config.toml"), config).unwrap();
+        let config = "[Paths]\nGameDir=game\n";
+        std::fs::write(root.join("VERA.INI"), config).unwrap();
         let paths = crate::util::config::GameConfig::load_from(&root, &root.join("vera20k"))
             .unwrap()
             .paths;

@@ -55,7 +55,7 @@ name: Release
 #
 # Each installer holds the game program, its license (LICENSE-GPL), the
 # third-party notices (THIRD_PARTY_LICENSES.html) and a README.txt made from
-# .github/release/README.txt.in; the Windows one also config.toml.example. Each
+# .github/release/README.txt.in; the Windows one also VERA.INI.example. Each
 # also holds every language but English, and the fonts behind them
 # (.github/release/languages.sh). The installer README credits the app icon
 # (.github/release/icon.png) and the bundled terrain artwork. Players supply
@@ -357,7 +357,7 @@ jobs:
           mkdir -p "dist/$name/Maps" "dist/$name/Terrain"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           # The files the platform's installer takes from this folder.
-          cp "dist/pgo-optimized/${{ matrix.program }}" config.toml.example LICENSE-GPL \
+          cp "dist/pgo-optimized/${{ matrix.program }}" VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html "dist/$name/"
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
@@ -379,7 +379,7 @@ jobs:
           sed -e "s/@VERSION@/${VERSION}/" -e "s/@BUILD@/${STAMP}/" -e "s/@COMMIT@/${SHA7}/" \
             .github/release/README.txt.in > "dist/$name/README.txt"
       # Windows gets an installer of those files: it finds the Yuri's Revenge
-      # folder and writes config.toml (.github/release/windows).
+      # folder and writes VERA.INI (.github/release/windows).
       - name: Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -466,14 +466,14 @@ jobs:
             Copy-Item '.github\release\windows\test-game\*' $Dir -Exclude README.md
             return $Dir
           }
-          function Read-Config { Get-Content (Join-Path $app 'config.toml') -Raw -Encoding utf8 }
-          function Ra2Dir([string]$Dir) { 'ra2_dir = "' + ($Dir -replace '\\', '/') + '"' }
+          function Read-Config { Get-Content (Join-Path $app 'VERA.INI') -Raw -Encoding utf8 }
+          function Ra2Dir([string]$Dir) { 'GameDir=' + $Dir }
           # A setup that found the wrong folder shows where it looked (its log).
           function Assert-Found([string]$Dir) {
             $config = Read-Config
             if (-not $config.Contains((Ra2Dir $Dir))) {
               Get-Content $log -Encoding utf8 | Select-String 'Steam|Yuri'
-              $config -split "`n" | Select-String '^ra2_dir'
+              $config -split "`n" | Select-String '^GameDir'
               throw "setup did not find $Dir"
             }
           }
@@ -500,7 +500,7 @@ jobs:
             throw 'setup did not name the missing required archive'
           }
 
-          # A fresh install writes config.toml from the example.
+          # A fresh install records the game folder for the first run.
           $first = New-Game 'game one'
           $code = Install $first
           if ($code -ne 0) { Get-Content $log; throw "setup failed with exit code $code" }
@@ -508,7 +508,7 @@ jobs:
           if (-not $report.Contains('test-song.wav') -or -not $report.Contains('Optional content')) {
             throw 'setup did not warn about optional music'
           }
-          foreach ($f in 'vera20k.exe', 'config.toml', 'config.toml.example', 'README.txt',
+          foreach ($f in 'vera20k.exe', 'VERA.INI', 'VERA.INI.example', 'README.txt',
                          'LICENSE-GPL', 'THIRD_PARTY_LICENSES.html', 'dxcompiler.dll',
                          'LICENSE-DXC.txt', 'languages\vera20k.vi.ini',
                          'languages\NotoSansThai-VF.ttf') {
@@ -531,8 +531,9 @@ jobs:
             throw 'setup did not install the release skirmish map'
           }
           $config = Read-Config
-          if (-not $config.Contains((Ra2Dir $first))) { throw "config.toml lacks $(Ra2Dir $first)" }
-          if ($config -notmatch '(?m)^settings_dir = "\."\r?$') { throw 'config.toml lacks settings_dir = "."' }
+          if (-not $config.Contains((Ra2Dir $first))) { throw "VERA.INI lacks $(Ra2Dir $first)" }
+          if ($config -notmatch '(?m)^ImportSettings=yes\r?$') { throw 'VERA.INI lacks the first-run import marker' }
+          if (Test-Path (Join-Path $app 'config.toml')) { throw 'installer created the retired config.toml' }
           # The program carries its icon and version details (build.rs).
           $exe = Join-Path $app 'vera20k.exe'
           Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
@@ -545,8 +546,8 @@ jobs:
             throw "vera20k.exe names itself $($details.ProductName) $($details.ProductVersion)"
           }
 
-          # An upgrade moves ra2_dir only, keeping the player's own settings.
-          [IO.File]::AppendAllText((Join-Path $app 'config.toml'),
+          # An upgrade moves GameDir only, keeping the player's own settings.
+          [IO.File]::AppendAllText((Join-Path $app 'VERA.INI'),
             "`n[profile]`nname = `"$commander`"`n", [Text.UTF8Encoding]::new($false))
           $droppedLanguage = Join-Path $app 'languages\vera20k.xx.ini'
           Set-Content $droppedLanguage 'A language a newer release no longer has.'
@@ -563,10 +564,10 @@ jobs:
           if (Test-Path $droppedLanguage) { throw 'upgrade kept a language the release dropped' }
           $config = Read-Config
           if (-not $config.Contains((Ra2Dir $second))) { throw "upgrade did not write $(Ra2Dir $second)" }
-          if ([regex]::Matches($config, '(?m)^ra2_dir =').Count -ne 1) { throw 'config.toml repeats ra2_dir' }
+          if ([regex]::Matches($config, '(?m)^GameDir=').Count -ne 1) { throw 'VERA.INI repeats GameDir' }
           if (-not $config.Contains("name = `"$commander`"")) { throw 'upgrade lost the [profile] name' }
-          if ([IO.File]::ReadAllBytes((Join-Path $app 'config.toml'))[0] -eq 0xEF) {
-            throw 'config.toml starts with a byte order mark'
+          if ([IO.File]::ReadAllBytes((Join-Path $app 'VERA.INI'))[0] -eq 0xEF) {
+            throw 'VERA.INI starts with a byte order mark'
           }
 
           # Uninstalling removes the program and keeps what the player made.
@@ -585,7 +586,7 @@ jobs:
           if ((Get-Content $map) -ne 'player edits') { throw 'uninstall removed an edited map' }
           if (Test-Path (Join-Path $app 'languages')) { throw 'uninstall left the languages behind' }
           if (Test-Path (Join-Path $app 'Terrain')) { throw 'uninstall left the release terrain behind' }
-          if (-not (Test-Path (Join-Path $app 'config.toml'))) { throw 'uninstall removed config.toml' }
+          if (-not (Test-Path (Join-Path $app 'VERA.INI'))) { throw 'uninstall removed VERA.INI' }
 
           # With nothing from before, setup finds the game: in a Steam library
           # before the EA app's default folder. Steam records its folder with

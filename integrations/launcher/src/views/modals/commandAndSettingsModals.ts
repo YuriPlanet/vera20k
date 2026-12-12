@@ -387,7 +387,7 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         fn: () => { closeModal(); openAccountModal('install'); },
       },
       {
-        label: L('Settings: Engine & Graphics (config.toml)', '设置：引擎与画质 (config.toml)', 'Einstellungen: Engine & Grafik (config.toml)', 'ตั้งค่า: เอนจิน & กราฟิก (config.toml)', 'Cài đặt: Engine & Đồ Họa (config.toml)'),
+        label: L('Settings: Engine & Graphics', '设置：引擎与画质', 'Einstellungen: Engine & Grafik', 'ตั้งค่า: เอนจิน & กราฟิก', 'Cài đặt: Engine & Đồ Họa'),
         hint: L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'),
         fn: () => { closeModal(); openAccountModal('engine'); },
       },

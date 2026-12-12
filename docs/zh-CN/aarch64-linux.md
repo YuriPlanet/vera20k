@@ -12,7 +12,7 @@ VERA20K 可在 64 位 ARM Linux 主机上构建和运行，包括使用源自移
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # 运行前设置 ra2_dir
+cp VERA.INI.example VERA.INI    # 运行前设置 GameDir
 cargo build --release --bin vera20k
 ```
 

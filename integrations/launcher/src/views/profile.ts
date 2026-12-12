@@ -254,11 +254,11 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
       : '';
 
   const nameSyncTooltip = L(
-    'Click to rename — synced to config.toml [profile] name and offline skirmish seat',
-    '点击修改昵称 — 同步到 config.toml [profile] name 与单机遭遇战席位',
-    'Zum Umbenennen klicken — wird mit config.toml [profile] name und dem Offline-Gefechtssitz synchronisiert',
-    'คลิกเพื่อเปลี่ยนชื่อ — ซิงก์กับ config.toml [profile] name และที่นั่งศึกประลองออฟไลน์',
-    'Nhấp để đổi tên — đồng bộ với config.toml [profile] name và vị trí Giao tranh ngoại tuyến'
+    'Click to change your offline skirmish name',
+    '点击修改离线遭遇战昵称',
+    'Klicken, um den Namen für Offline-Gefechte zu ändern',
+    'คลิกเพื่อเปลี่ยนชื่อในการต่อสู้ออฟไลน์',
+    'Nhấp để đổi tên trong trận đấu ngoại tuyến'
   );
 
   const nameDisplayWidthCh = (val: string) =>
