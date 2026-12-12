@@ -315,6 +315,7 @@
   .room-player-title { flex-basis:100%; }
 }
 [data-room-verified-count] { color:#b5cce6; font-size:clamp(12px,.68rem,16px); }
+[data-room-odds-reason]:empty, [data-room-odds-reason]:empty + span { display:none; }
 [data-room-verified-count][data-complete=true], [data-room-guest-status][data-readiness=ready] { color:#5ef0a2; }
 [data-room-status-for] {
   font-size:clamp(12px,.66rem,15px); line-height:1.2; font-weight:500;

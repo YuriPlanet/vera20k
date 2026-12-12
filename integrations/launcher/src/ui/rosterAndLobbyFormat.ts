@@ -879,8 +879,10 @@ export function resolveDefaultRoomMapPath(): string | null {
 
 export function computeRoomOdds(): ReturnType<typeof estimateRoomOdds> {
   const estimate = estimateRoomOdds();
-  const { inRoom, rankedByLobby } = state.online.room;
-  if (!isLiveOnline() || !inRoom || rankedByLobby == null) return estimate;
+  const { inRoom, isQuickMatch, rankedByLobby } = state.online.room;
+  if (!isLiveOnline() || !inRoom || isQuickMatch) return estimate;
+  // A local estimate can describe the teams but cannot promise ladder credit.
+  if (rankedByLobby == null) return estimate.ranked ? { ...estimate, ranked: false, reason: '' } : estimate;
   return {
     ...estimate,
     ranked: rankedByLobby,
@@ -899,10 +901,11 @@ function estimateRoomOdds(): {
 } {
   const r = state.activeRoom;
   if (r.teamsCount === 0) {
+    const ranked = r.ranked && !r.seats.some(s => s.isAi);
     return {
       label: tr().room.ffa,
-      ranked: r.ranked && !r.seats.some((s) => s.isAi),
-      reason: r.ranked
+      ranked,
+      reason: ranked
         ? L('Ranked FFA', '排位混战', 'Ranglisten-FFA', 'ตะลุมบอนจัดอันดับ', 'FFA Xếp hạng')
         : L('Unranked', '非排位赛', 'Ungewertet', 'ไม่จัดอันดับ', 'Không xếp hạng'),
     };

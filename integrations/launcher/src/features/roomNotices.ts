@@ -65,6 +65,21 @@ export function createRoomNotices(refresh: () => void, onReady: () => void) {
   // Compare server-confirmed settings. The host can edit the local draft before its echo.
   function settings(value: string) {
     if (!room.inRoom || room.isQuickMatch) return;
+    // The lobby stops posting odds when there is no contest between sides.
+    // Do not carry the previous verdict or its explanation into that setup.
+    const launch = room.hostOptions?.launch as {
+      mode?: { class?: string; allies_allowed?: boolean };
+      humans?: { role?: string; slot?: { team?: { Team?: number } } }[];
+    } | undefined;
+    const players = Array.isArray(launch?.humans) ? launch.humans.filter(h => h.role !== 'Observer') : [];
+    const sides = new Set(players.map(h => h.slot?.team?.Team));
+    if (launch?.mode?.class === 'Cooperative' || players.length < 2 ||
+        (launch?.mode?.allies_allowed && (sides.has(undefined) || sides.size < 2))) {
+      room.rankedByLobby = null;
+      unrankedReason = '';
+      remove(ranking);
+      ranking = undefined;
+    }
     window.clearTimeout(speedTimer);
     if (!speed || speed === value) {
       speed = value;

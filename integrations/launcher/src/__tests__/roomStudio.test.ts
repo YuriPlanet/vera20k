@@ -470,6 +470,29 @@ describe('Room chat notices', () => {
     expect(rankedLabel()).toBe('Ranked');
   });
 
+  it('clears stale ladder verdicts for cooperative play and a single remaining side', async () => {
+    const publish = async (revision: number, mode: string, team: number) => {
+      const humans = ['Host', 'Guest'].map((name, i) => ({ name, slot: { team: { Team: i * team } } }));
+      event('options', { revision, options: { launch: {
+        humans, mode: { class: mode, allies_allowed: true }, options: { teams: 2 },
+      } } });
+      await vi.advanceTimersByTimeAsync(1);
+    };
+    await publish(4, 'Battle', 1);
+    event('chat', { from: service, text: 'Ranked', phrases: [{ key: 'Ranked' }] });
+    await publish(5, 'Battle', 1);
+    expect(app.state.online.room.rankedByLobby).toBe(true);
+    await publish(6, 'Cooperative', 1);
+    expect(app.state.online.room.rankedByLobby).toBeNull();
+    expect(document.querySelector('[data-room-odds-reason]')?.textContent).not.toContain('Ranked');
+    await publish(7, 'Battle', 1);
+    event('chat', { from: service, text: 'Unranked game', phrases: [{ key: 'Unranked' }] });
+    expect(messages()).toHaveLength(1);
+    await publish(8, 'Battle', 0);
+    expect(app.state.online.room.rankedByLobby).toBeNull();
+    expect(messages()).toHaveLength(0);
+  });
+
   it('keeps a speed change only after confirmation and drops pending messages on a room switch', async () => {
     const settings = (revision: number, speed: number) => event('options', {
       revision, options: { launch: { options: { game_speed: speed } } },
