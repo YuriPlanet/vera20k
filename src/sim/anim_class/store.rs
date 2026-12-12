@@ -325,30 +325,66 @@ impl AnimStore {
         self.local.keys().copied().collect()
     }
 
-    /// The id the next local anim will take: a walk that stops before it
-    /// leaves out every local anim made while it runs.
-    pub(crate) fn local_id_end(&self) -> AnimId {
-        self.next_local
-    }
+    /// Update only the private clocks of picture-only effects. No writer
+    /// can append to the list while it is split, so new trailers first run
+    /// next tick. The returned ids are the ordered callback queue. Keep
+    /// owner checks, local orders, starts, sounds and retirement together
+    /// on the caller, including any presentation whose owner has gone.
+    pub(crate) fn advance_local_clocks(
+        &mut self,
+        interner: &crate::sim::intern::StringInterner,
+        rules: &crate::rules::ruleset::RuleSet,
+        binary_frame: u32,
+        has_overlay_registry: bool,
+    ) -> Vec<AnimId> {
+        use super::parallel_anim::{AnimPlan, plan_clock};
+        use smallvec::SmallVec;
 
-    /// The local anims after `after` (from the first with `None`) and before
-    /// `end`, in the local list's order, as many as `ids` holds: the next
-    /// stretch of a walk over the list. Returns how many it wrote. Local ids
-    /// are never given out twice, so the walk meets the anims a copy of the
-    /// list would hold; one removed after its stretch was read is no longer
-    /// stored when the walk asks for it.
-    pub(crate) fn local_ids_after(
-        &self,
-        after: Option<AnimId>,
-        end: AnimId,
-        ids: &mut [AnimId],
-    ) -> usize {
-        let mut count = 0;
-        for (slot, id) in ids.iter_mut().zip(self.local.range_keys_after(after, end)) {
-            *slot = id;
-            count += 1;
+        let defer = |anim: &mut AnimObject| {
+            if !anim.is_presentation() || anim.owner_entity.is_some() {
+                return true;
+            }
+            // Local anims never enter the shared deletion queue.
+            let plan = plan_clock(
+                anim,
+                interner,
+                rules,
+                binary_frame,
+                has_overlay_registry,
+                || false,
+            );
+            if matches!(plan, AnimPlan::Deferred) {
+                return true;
+            }
+            plan.apply_clock(&mut anim.runtime);
+            false
+        };
+
+        // Small populations cost less than a worker wakeup.
+        if self.local.len() < 512 {
+            return self
+                .local
+                .iter_mut()
+                .filter_map(|(&id, anim)| defer(anim).then_some(id))
+                .collect();
         }
-        count
+        let mut runs: Vec<_> = self
+            .local
+            .live_chunks_mut(64)
+            .map(|rows| (rows, SmallVec::<[AnimId; 16]>::new()))
+            .collect();
+        crate::sim::parallel::for_each_mut(&mut runs, |(rows, ids)| {
+            for (id, anim) in rows {
+                if defer(anim) {
+                    ids.push(id);
+                }
+            }
+        });
+        let mut callbacks = Vec::with_capacity(runs.iter().map(|(_, ids)| ids.len()).sum());
+        for (_, ids) in runs {
+            callbacks.extend_from_slice(&ids);
+        }
+        callbacks
     }
 
     /// The local anims and their ids, in the local list's order.

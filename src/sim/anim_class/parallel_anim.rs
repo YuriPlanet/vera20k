@@ -26,7 +26,7 @@ use crate::sim::anim_class::ai::{
     AnimBoundary, advance_runtime_boundary, deals_frame_damage, is_middle_frame,
     trailer_cadence_matches,
 };
-use crate::sim::anim_class::{AnimId, AnimRuntime, AnimStore};
+use crate::sim::anim_class::{AnimId, AnimObject, AnimRuntime, AnimStore};
 use crate::sim::intern::StringInterner;
 use crate::sim::world::DeferredDeleteQueue;
 
@@ -68,18 +68,35 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
     let Some(anim) = view.anims.get(id) else {
         return AnimPlan::NoOp;
     };
-    let Some(config_handle) = view
-        .interner
-        .anim_type_config_handle(anim.type_id, view.rules)
-    else {
+    plan_clock(
+        anim,
+        view.interner,
+        view.rules,
+        view.binary_frame,
+        view.has_overlay_registry,
+        || view.pending_delete.contains_object(&id),
+    )
+}
+
+/// Independent of the store and of world ownership. Pending deletion is
+/// queried only on a due frame, after the first visit and delay gates.
+pub(super) fn plan_clock(
+    anim: &AnimObject,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    binary_frame: u32,
+    has_overlay_registry: bool,
+    pending_delete: impl FnOnce() -> bool,
+) -> AnimPlan {
+    let Some(config_handle) = interner.anim_type_config_handle(anim.type_id, rules) else {
         return AnimPlan::Deferred;
     };
-    let config = view.rules.art().anim_config(config_handle);
-    let ares = view.rules.ares();
+    let config = rules.art().anim_config(config_handle);
+    let ares = rules.ares();
 
     if config.is_flaming_guy
         || (ares && !config.alpha_image.is_empty())
-        || (config.hide_if_no_ore && view.has_overlay_registry)
+        || (config.hide_if_no_ore && has_overlay_registry)
         || config.make_infantry != -1
         || anim.bounce.is_some()
         || anim.runtime.inactive
@@ -88,14 +105,14 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
     }
     if config.trailer_anim.is_some()
         && trailer_cadence_matches(
-            u64::from(view.binary_frame),
+            u64::from(binary_frame),
             config.trailer_seperation,
             ares,
         )
     {
         return AnimPlan::Deferred;
     }
-    if view.interner.is_drop_zone_anim(config_handle, view.rules) {
+    if interner.is_drop_zone_anim(config_handle, rules) {
         return AnimPlan::Deferred;
     }
 
@@ -110,17 +127,17 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
         };
     }
 
-    let current_frame = view.binary_frame as i32;
+    let current_frame = binary_frame as i32;
     let paused = anim.runtime.paused || anim.runtime.temporal_paused;
     let waits =
         paused || anim.runtime.rate_reload == 0 || !anim.runtime.frame_timer.expired(current_frame);
     if waits && !config.is_animated_tiberium {
         return AnimPlan::NoOp;
     }
-    if view.pending_delete.contains_object(&id) {
+    if pending_delete() {
         return AnimPlan::NoOp;
     }
-    if config.is_animated_tiberium {
+    if config.is_animated_tiberium || config.is_veins {
         return AnimPlan::Deferred;
     }
     if waits {
@@ -160,26 +177,30 @@ pub(crate) fn apply_pure_anim_batch(
     let mut deferred = Vec::new();
     for (&id, plan) in anim_ids.iter().zip(plans) {
         match plan {
-            AnimPlan::NoOp => {}
-            AnimPlan::ClearFirstAiGuard => {
-                if let Some(runtime) = anims.runtime_mut(id) {
-                    runtime.first_ai_guard = false;
-                }
-            }
-            AnimPlan::DecrementDelay => {
-                if let Some(runtime) = anims.runtime_mut(id) {
-                    runtime.delay_remaining = runtime.delay_remaining.wrapping_sub(1);
-                }
-            }
-            AnimPlan::UpdateRuntime(updated) => {
-                if let Some(runtime) = anims.runtime_mut(id) {
-                    runtime.clone_from(updated);
-                }
-            }
             AnimPlan::Deferred => deferred.push(id),
+            AnimPlan::NoOp => {}
+            _ => {
+                if let Some(runtime) = anims.runtime_mut(id) {
+                    plan.apply_clock(runtime);
+                }
+            }
         }
     }
     deferred
+}
+
+impl AnimPlan {
+    pub(super) fn apply_clock(&self, runtime: &mut AnimRuntime) {
+        match self {
+            Self::NoOp => {}
+            Self::ClearFirstAiGuard => runtime.first_ai_guard = false,
+            Self::DecrementDelay => {
+                runtime.delay_remaining = runtime.delay_remaining.wrapping_sub(1);
+            }
+            Self::UpdateRuntime(updated) => runtime.clone_from(updated),
+            Self::Deferred => unreachable!("deferred visits run in creation order"),
+        }
+    }
 }
 
 #[cfg(all(test, tests_sim_a_b))]
@@ -207,10 +228,15 @@ mod tests {
         rules
     }
 
-    fn spawn_anim(sim: &mut Simulation, rules: &RuleSet, name: &str, delay: u16) -> AnimId {
+    fn descriptor(
+        sim: &mut Simulation,
+        rules: &RuleSet,
+        name: &str,
+        delay: u16,
+    ) -> AnimClassSpawnDescriptor {
         let type_name = sim.interner.intern(name);
         sim.interner.cover_types(rules);
-        let desc = AnimClassSpawnDescriptor {
+        AnimClassSpawnDescriptor {
             type_name,
             rx: 10,
             ry: 10,
@@ -226,7 +252,11 @@ mod tests {
             terrain_attached: false,
             draw_runtime: Default::default(),
             owner: None,
-        };
+        }
+    }
+
+    fn spawn_anim(sim: &mut Simulation, rules: &RuleSet, name: &str, delay: u16) -> AnimId {
+        let desc = descriptor(sim, rules, name, delay);
         sim.spawn_anim_at_world(
             rules,
             desc,
@@ -237,6 +267,56 @@ mod tests {
             },
         )
         .expect("spawn anim")
+    }
+
+    #[test]
+    fn presentation_clocks_match_ordered_visits_through_expiry_and_compaction() {
+        let rules = anim_rules();
+        let mut batch = rival_arena(&rules, 0x83);
+        let mut ordered = rival_arena(&rules, 0x83);
+        for sim in [&mut batch, &mut ordered] {
+            sim.present_effect_anims();
+            for index in 0..1543 {
+                let name = if index % 3 == 0 { "DONE" } else { "PUFF" };
+                let desc = descriptor(sim, &rules, name, (index % 5) as u16);
+                let id = sim.spawn_effect_anim_object(&rules, desc).unwrap();
+                assert!(sim.substrate.anims.get(id).unwrap().is_presentation());
+            }
+        }
+        let mut skipped = 0;
+        let mut callbacks = 0;
+        for frame in 1..=35 {
+            ordered.session.set_binary_frame_for_test(frame);
+            batch.session.set_binary_frame_for_test(frame);
+            let all = ordered.substrate.anims.local_ids();
+            let pending =
+                batch
+                    .substrate
+                    .anims
+                    .advance_local_clocks(&batch.interner, &rules, frame, false);
+            assert!(pending.windows(2).all(|pair| pair[0] < pair[1]));
+            skipped += all.len() - pending.len();
+            callbacks += pending.len();
+            for (sim, ids) in [(&mut ordered, all), (&mut batch, pending)] {
+                for id in ids {
+                    sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+                        .unwrap();
+                }
+            }
+            assert!(
+                batch
+                    .substrate
+                    .anims
+                    .local_iter()
+                    .eq(ordered.substrate.anims.local_iter())
+            );
+            assert_eq!(
+                batch.substrate.anims.drain_local_deletes(),
+                ordered.substrate.anims.drain_local_deletes()
+            );
+        }
+        assert!(skipped > 1543 && callbacks >= 1543);
+        assert!(batch.substrate.anims.local_ids().is_empty());
     }
 
     #[test]
