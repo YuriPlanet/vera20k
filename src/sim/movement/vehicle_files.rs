@@ -162,8 +162,7 @@ impl Entry {
     /// A partner losing a different lane may release our turn order but
     /// leaves our path usable. Ignore an old assignment after a redirect.
     pub(super) fn reroute_after(&self, actor: &GameEntity, grid: &PathGrid) -> Option<usize> {
-        let (x, y) = self.files.crossing;
-        if grid.is_walkable(x, y) || !self.matches(actor) || actor.active_tube().is_some() {
+        if !self.matches(actor) || actor.active_tube().is_some() || self.files.crossing_open(grid) {
             return None;
         }
         let ahead = -self.distance_past(actor);
@@ -190,7 +189,7 @@ impl Entry {
         let Some(grid) = grid else { return false };
         let (a, b) = (self.files.left, self.files.right);
         self.matches(actor)
-            && grid.is_walkable(self.files.crossing.0, self.files.crossing.1)
+            && self.files.crossing_open(grid)
             // The rest of a broad front can keep its service order
             // when a different lane closes. The two sides of a paired
             // merge depend on each other and must be released together.

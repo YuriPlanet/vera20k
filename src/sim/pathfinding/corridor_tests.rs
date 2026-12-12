@@ -746,6 +746,25 @@ mod bridge {
         assert_eq!((a.left, a.right), ((5, 8), (5, 8)));
         assert_eq!((b.left, b.right), ((12, 10), (12, 9)));
 
+        let mut changed = grid.clone();
+        let (x, y) = a.crossing;
+        changed.set_blocked(x, y, true);
+        assert!(a.crossing_open(&changed), "the ground below is irrelevant");
+        changed.set_cell_for_test(8, y, 4, false, false);
+        assert!(
+            a.crossing_open(&changed),
+            "a level landing connects the spans"
+        );
+        changed.set_cell_for_test(8, y, 0, false, false);
+        assert!(changed.is_walkable(8, y));
+        assert!(
+            !a.crossing_open(&changed),
+            "the lane has lost a middle section"
+        );
+        assert!(b.crossing_open(&changed), "the opposite lane is intact");
+        changed.set_cell_for_test(b.crossing.0, b.crossing.1, 0, false, false);
+        assert!(!b.crossing_open(&changed), "the entrance has collapsed");
+
         let mut beneath = Traffic(vec![((8, 9), MovementLayer::Ground, first)]);
         let split = |t: &Traffic| {
             bridge_route::Span::inspect(&grid, &terrain, (5, 9), last, t)

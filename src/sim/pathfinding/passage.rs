@@ -129,6 +129,9 @@ pub struct FileApproach {
     pub left: Point,
     pub right: Point,
     pub crossing: Point,
+    /// The deck height and distance to the last row, including any
+    /// short, level landings between aligned spans.
+    deck: Option<(u8, u16)>,
     pub direction: (i8, i8),
     pub wave: u8,
     pub spacing: u8,
@@ -136,6 +139,38 @@ pub struct FileApproach {
     pub side: i32,
     pub behind: u8,
     pub approach: Approach,
+}
+
+impl FileApproach {
+    /// A broken bridge can leave perfectly walkable ground beneath it.
+    /// Keep a queued approach only while its lane reaches the far ramp.
+    pub fn crossing_open(&self, grid: &PathGrid) -> bool {
+        let Some((level, last)) = self.deck else {
+            return grid.is_walkable(self.crossing.0, self.crossing.1);
+        };
+        let axis = Axis {
+            origin: self.crossing,
+            dx: i32::from(self.direction.0),
+            dy: i32::from(self.direction.1),
+        };
+        (0..=last).all(|i| {
+            let Some(cell) = axis
+                .cell(i32::from(i), 0)
+                .and_then(|(x, y)| grid.cell(x, y))
+            else {
+                return false;
+            };
+            if cell.has_structural_bridge() {
+                cell.bridge_walkable && cell.bridge_deck_level == level
+            } else {
+                i != 0
+                    && i != last
+                    && cell.ground_walkable
+                    && cell.ground_level == level
+                    && cell.slope_type == 0
+            }
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -305,6 +340,7 @@ impl Formation {
                 left,
                 right,
                 crossing,
+                deck: None,
                 direction: (axis.dx as i8, axis.dy as i8),
                 wave: wave as u8,
                 spacing: spacing as u8,
@@ -421,6 +457,7 @@ impl Passage {
                 // Allow the last driver to clear the merge before the
                 // next file starts. Spread out only beyond the far ramp.
                 files.spacing = files.spacing.saturating_add(1);
+                files.deck = Some((cell.bridge_deck_level, length.try_into().ok()?));
                 let portal = axis.cell(at + length, across)?;
                 return Some(Self {
                     files: Some((files, start)),

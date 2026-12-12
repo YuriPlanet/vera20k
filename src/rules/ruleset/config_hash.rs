@@ -2256,7 +2256,7 @@ impl RuleSet {
         }
         // Routes and the number of re-paths answered in a frame can change.
         if self.general.astar_corridor {
-            b"astar-corridor-v16".hash(&mut hasher);
+            b"astar-corridor-v17".hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.
