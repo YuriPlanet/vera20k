@@ -62,7 +62,7 @@ mod plain_entry_tests;
 /// The +1AC decision reads live simulation state without borrowing the bridge
 /// publisher. Native Map lookups still stamp the canonical shared Dummy through
 /// its existing interior-mutable owner, in the same order as movement/repair.
-struct EntryReadContext<'a> {
+pub(crate) struct EntryReadContext<'a> {
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &'a OccupancyGrid,
@@ -723,80 +723,9 @@ pub fn foot_can_enter(
     args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
     rules: &RuleSet,
 ) -> Result<u8, String> {
-    foot_can_enter_with_facts(
-        playfield_bounds,
-        object_placement_scope_depth,
-        occupancy,
-        raw_occupation,
-        entities, slave_managers,
-        interner,
-        terrain_objects,
-        session,
-        debug_tools,
-        fog,
-        alliances,
-        teams,
-        houses,
-        resolved_terrain,
-        overlays,
-        ares_firestorm,
-        id,
-        cell,
-        args,
-        rules,
-        None,
-    )
-}
-
-/// [`foot_can_enter`] reading kept [`EntryFacts`] when a parallel batch shares
-/// one unchanged world snapshot.
-pub(crate) fn foot_can_enter_with_facts(
-    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
-    object_placement_scope_depth: u32,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    ares_firestorm: &FirestormHouses,
-    id: u64,
-    cell: Cell,
-    args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
-    rules: &RuleSet,
-    facts: Option<&EntryFacts>,
-) -> Result<u8, String> {
-    let Some((slot, e)) = entities.get_in_hot_slot(id).filter(|(_, e)| {
-        matches!(
-            e.category(),
-            EntityCategory::Infantry | EntityCategory::Unit
-        )
-    }) else {
-        return Err("Foot entry requires a live Infantry or Unit receiver".into());
-    };
-    // An installed oracle seam answers before the receiver's type is
-    // resolved, as it did before the search shared this receiver.
-    #[cfg(test)]
-    if let Some(terrain) = resolved_terrain
-        && let Some(code) = crate::sim::movement::fresh_oracle_seam::supplied_can_enter(
-            terrain.native_cell_coord(cell),
-            args.direction,
-            args.height,
-        )
-    {
-        return Ok(code);
-    }
-    if resolved_terrain.is_none() {
-        return Err("Foot entry requires map cells".into());
-    }
+    let (slot, actor) = entities
+        .get_in_hot_slot(id)
+        .ok_or("Foot entry requires a live Infantry or Unit receiver")?;
     let live = EntryReadContext {
         playfield_bounds,
         object_placement_scope_depth,
@@ -815,13 +744,76 @@ pub(crate) fn foot_can_enter_with_facts(
         overlays,
         ares_firestorm,
         rules,
-        facts,
+        facts: None,
     };
-    let obj = interner
-        .object_type_in_category(e.type_ref(), e.category().into(), rules)
-        .ok_or("repair admission missing ObjectType")?;
-    let mover = EntryMover::new(&live, slot, e, obj);
-    classify_foot_entry_step(&live, &mover, cell, args, false)
+    live.admit_step(slot, actor, cell, args)
+}
+
+impl<'a> EntryReadContext<'a> {
+    /// Bind the movement map once for all workers. The reader owns no
+    /// movable state and accepts only slot and actor pairs from this pass.
+    pub(crate) fn for_movement(
+        view: &crate::sim::movement::parallel_pass::ParallelMoveView<'a>,
+    ) -> Self {
+        Self {
+            playfield_bounds: view.playfield_bounds,
+            object_placement_scope_depth: view.object_placement_scope_depth,
+            occupancy: view.occupancy,
+            raw_occupation: view.raw_cell_occupation,
+            entities: view.entities,
+            slave_managers: view.slave_managers,
+            interner: view.interner,
+            terrain_objects: view.terrain_objects,
+            session: view.session,
+            debug_tools: view.debug_tools,
+            fog: view.fog,
+            alliances: view.alliances,
+            teams: view.teams,
+            houses: view.houses,
+            terrain: view.resolved_terrain,
+            overlays: view.overlay_grid,
+            ares_firestorm: view.ares_firestorm,
+            rules: view.rules,
+            facts: view.entry_facts,
+        }
+    }
+
+    pub(crate) fn admit_step(
+        &self,
+        slot: EntitySlot,
+        actor: &GameEntity,
+        cell: Cell,
+        args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
+    ) -> Result<u8, String> {
+        debug_assert_eq!(self.entities.id_at_slot(slot), Some(actor.stable_id()));
+        if !matches!(
+            actor.category(),
+            EntityCategory::Infantry | EntityCategory::Unit
+        ) {
+            return Err("Foot entry requires a live Infantry or Unit receiver".into());
+        }
+        // An installed oracle seam answers before the receiver's type is
+        // resolved, as it did before the search shared this receiver.
+        #[cfg(test)]
+        if let Some(terrain) = self.terrain
+            && let Some(code) = crate::sim::movement::fresh_oracle_seam::supplied_can_enter(
+                terrain.native_cell_coord(cell),
+                args.direction,
+                args.height,
+            )
+        {
+            return Ok(code);
+        }
+        if self.terrain.is_none() {
+            return Err("Foot entry requires map cells".into());
+        }
+        let obj = self
+            .interner
+            .object_type_in_category(actor.type_ref(), actor.category().into(), self.rules)
+            .ok_or("repair admission missing ObjectType")?;
+        let mover = EntryMover::new(self, slot, actor, obj);
+        classify_foot_entry_step(self, &mover, cell, args, false)
+    }
 }
 
 /// `AircraftClass::Can_Enter_Cell` (`0x004196B0`) for a live aircraft,
@@ -1229,7 +1221,8 @@ struct EntryMover<'a> {
     id: u64,
     e: &'a GameEntity,
     obj: &'a ObjectType,
-    weapon0: Option<&'a crate::rules::weapon_type::WeaponType>,
+    rules: &'a RuleSet,
+    weapon0: std::cell::OnceCell<Option<&'a crate::rules::weapon_type::WeaponType>>,
     crusher: bool,
     infantry: bool,
     unrestricted_plain: bool,
@@ -1269,8 +1262,6 @@ impl<'a> EntryMover<'a> {
         obj: &'a ObjectType,
     ) -> Self {
         let id = e.stable_id();
-        let weapon0 = combat_weapon::weapon_for_index(obj, e.veterancy.rank(), 0)
-            .and_then(|record| record.weapon(live.rules));
         let crusher = crate::sim::combat::veterancy::is_crusher(e.veterancy.rank_kind(), obj);
         let infantry = e.category() == EntityCategory::Infantry;
         let (mover_core, mover_mission) = live.entities.entry_columns_at(slot);
@@ -1330,7 +1321,8 @@ impl<'a> EntryMover<'a> {
             id,
             e,
             obj,
-            weapon0,
+            rules: live.rules,
+            weapon0: std::cell::OnceCell::new(),
             crusher,
             infantry,
             unrestricted_plain,
@@ -1366,6 +1358,15 @@ impl<'a> EntryMover<'a> {
     #[inline]
     fn nav_com_is_cell(&self, cell: Cell) -> bool {
         self.nav_com_cell == Some(cell)
+    }
+
+    /// Friendly queues and empty cells need no armament lookup.
+    #[inline]
+    fn primary(&self) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+        *self.weapon0.get_or_init(|| {
+            combat_weapon::weapon_for_index(self.obj, self.e.veterancy.rank(), 0)
+                .and_then(|record| record.weapon(self.rules))
+        })
     }
 
     fn weapon_damage(&self, live: &EntryReadContext<'_>) -> i32 {
@@ -1759,7 +1760,7 @@ fn plain_occupied_entry(
             } else if if mover.infantry {
                 mover.weapon_damage(live) <= 0
             } else {
-                mover.weapon0.is_none() && !mover.obj.is_train
+                mover.primary().is_none() && !mover.obj.is_train
             } {
                 return Some(7);
             } else if mover.infantry {
@@ -1882,7 +1883,6 @@ fn full_foot_entry<'a>(
         id,
         e,
         obj,
-        weapon0,
         crusher,
         infantry,
         has_tubes,
@@ -2094,7 +2094,7 @@ fn full_foot_entry<'a>(
             let allied = live_overlay
                 .wall_owner
                 .is_some_and(|o| mover.allied_with(live, o));
-            let warhead = weapon0.and_then(|w| live.rules.weapon_warhead(w));
+            let warhead = mover.primary().and_then(|w| live.rules.weapon_warhead(w));
             if infantry {
                 //51C1BB..51C223: a wall at damage stage DamageLevels (+0x2A0)
                 //is no wall to Infantry. Otherwise the primary warhead needs
@@ -2462,7 +2462,7 @@ fn full_foot_entry<'a>(
             if if infantry {
                 mover.weapon_damage(live) <= 0
             } else {
-                weapon0.is_none() && !obj.is_train
+                mover.primary().is_none() && !obj.is_train
             } {
                 return Ok(7);
             }
@@ -2729,7 +2729,7 @@ fn unit_post_walk_tail(
         return 5;
     }
     if mover
-        .weapon0
+        .primary()
         .and_then(|w| live.rules.weapon_projectile(w))
         .is_some_and(|p| p.ag)
     {

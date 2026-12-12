@@ -74,7 +74,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::EntryFacts;
 use crate::sim::world::MoveSoundPlan;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::foot_can_enter_with_facts;
+use crate::sim::world::EntryReadContext;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::plan_move_sound_with_facts;
 use crate::util::direction::TUBE_STEP_DIRECTION;
@@ -448,6 +448,7 @@ pub(crate) fn compute_movement_batch(
     view: &ParallelMoveView<'_>,
     candidates: &[MoveCandidate],
 ) -> Vec<MovePlan> {
+    let admission = EntryReadContext::for_movement(view);
     crate::sim::parallel::map_indices_with_worker_init(
         candidates.len(),
         || view.dummy.detach(),
@@ -464,7 +465,8 @@ pub(crate) fn compute_movement_batch(
             {
                 return MovePlan::Deferred;
             }
-            let (plan, stamped) = detached.scope_stamps(|| compute_one_mover(view, candidate));
+            let (plan, stamped) =
+                detached.scope_stamps(|| compute_one_mover(view, &admission, candidate));
             if stamped { MovePlan::Deferred } else { plan }
         },
     )
@@ -702,7 +704,11 @@ pub(crate) fn apply_post_move_batch(
 // Per-entity pure movement classification
 // ---------------------------------------------------------------------------
 
-fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> MovePlan {
+fn compute_one_mover(
+    view: &ParallelMoveView<'_>,
+    admission: &EntryReadContext<'_>,
+    candidate: MoveCandidate,
+) -> MovePlan {
     let id = candidate.id;
     let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, id) else {
         return MovePlan::NotAdmitted;
@@ -774,11 +780,11 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> M
             if loco.piggyback().is_some() {
                 return MovePlan::Deferred;
             }
-            compute_walk(view, id, slot, entity, status)
+            compute_walk(view, admission, id, slot, entity, status)
         }
         LocomotorKind::Drive | LocomotorKind::Ship => {
             let family = TrackFamily::from_kind(kind).expect("Drive/Ship family");
-            compute_track(view, id, slot, entity, status, quiet, family)
+            compute_track(view, admission, id, slot, entity, status, quiet, family)
         }
         _ => MovePlan::Deferred,
     }
@@ -1011,7 +1017,8 @@ fn peek_unredirected_batched_route<'a>(
 /// opening (code 3) nor ally stop/scatter (code 6).
 fn track_ahead_cell_is_noop(
     view: &ParallelMoveView<'_>,
-    id: u64,
+    admission: &EntryReadContext<'_>,
+    slot: EntitySlot,
     entity: &GameEntity,
     on_bridge: bool,
     direction: u8,
@@ -1033,32 +1040,15 @@ fn track_ahead_cell_is_noop(
     let cells = NativeCellQuery::canonical(terrain);
     let height = super::ground_pose::query_object_cell_height(&cells, location, on_bridge);
     let native_cell = terrain.native_cell_identity((next.0 as i16, next.1 as i16));
-    let Ok(code) = foot_can_enter_with_facts(
-        view.playfield_bounds,
-        view.object_placement_scope_depth,
-        view.occupancy,
-        view.raw_cell_occupation,
-        view.entities, view.slave_managers,
-        view.interner,
-        view.terrain_objects,
-        view.session,
-        view.debug_tools,
-        view.fog,
-        view.alliances,
-        view.teams,
-        view.houses,
-        view.resolved_terrain,
-        view.overlay_grid,
-        view.ares_firestorm,
-        id,
+    let Ok(code) = admission.admit_step(
+        slot,
+        entity,
         native_cell,
         InfantryEntryArgs {
             direction: i32::from(direction),
             height,
             previous_cell: None,
         },
-        view.rules,
-        view.entry_facts,
     ) else {
         return false;
     };
@@ -1067,6 +1057,7 @@ fn track_ahead_cell_is_noop(
 
 fn compute_walk(
     view: &ParallelMoveView<'_>,
+    admission: &EntryReadContext<'_>,
     id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -1123,7 +1114,7 @@ fn compute_walk(
             && let Some(&first_dir) = directions.first()
             && (0..8).contains(&first_dir)
         {
-            return compute_walk_admission(view, id, slot, entity, first_dir, true);
+            return compute_walk_admission(view, admission, id, slot, entity, first_dir, true);
         }
         return MovePlan::Deferred;
     }
@@ -1136,7 +1127,7 @@ fn compute_walk(
             .first_direction()
             .map(i32::from)
             .unwrap_or(-1);
-        return compute_walk_admission(view, id, slot, entity, direction, false);
+        return compute_walk_admission(view, admission, id, slot, entity, direction, false);
     }
 
     // Active Walk step (`step_head.is_some()`).
@@ -1245,6 +1236,7 @@ fn compute_walk(
 
 fn compute_walk_admission(
     view: &ParallelMoveView<'_>,
+    admission: &EntryReadContext<'_>,
     id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -1272,32 +1264,15 @@ fn compute_walk_admission(
     let bridge_mismatch = (cells.flags(candidate_cell) & 0x100 != 0) != on_bridge;
     let height = super::ground_pose::query_object_cell_height(&cells, physical, on_bridge);
     let cell = cells.lookup(packed);
-    let Ok(code) = foot_can_enter_with_facts(
-        view.playfield_bounds,
-        view.object_placement_scope_depth,
-        view.occupancy,
-        view.raw_cell_occupation,
-        view.entities, view.slave_managers,
-        view.interner,
-        view.terrain_objects,
-        view.session,
-        view.debug_tools,
-        view.fog,
-        view.alliances,
-        view.teams,
-        view.houses,
-        view.resolved_terrain,
-        view.overlay_grid,
-        view.ares_firestorm,
-        id,
+    let Ok(code) = admission.admit_step(
+        slot,
+        entity,
         cell,
         InfantryEntryArgs {
             direction,
             height,
             previous_cell: None,
         },
-        view.rules,
-        view.entry_facts,
     ) else {
         return MovePlan::Deferred;
     };
@@ -1405,6 +1380,7 @@ fn compute_walk_admission(
 
 fn compute_track(
     view: &ParallelMoveView<'_>,
+    admission: &EntryReadContext<'_>,
     id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -1637,7 +1613,16 @@ fn compute_track(
         let Ok(first_dir) = u8::try_from(first_word) else {
             return MovePlan::Deferred;
         };
-        if first_dir >= 8 || !track_ahead_cell_is_noop(view, id, entity, status.on_bridge(), first_dir) {
+        if first_dir >= 8
+            || !track_ahead_cell_is_noop(
+                view,
+                admission,
+                slot,
+                entity,
+                status.on_bridge(),
+                first_dir,
+            )
+        {
             return MovePlan::Deferred;
         }
         let force_single = matches!(waiting_req, WaitingRequest::StraightReentry { .. });
@@ -1704,34 +1689,28 @@ fn compute_track(
     if coord_cell(current) == cell {
         return MovePlan::Deferred;
     }
-    let Ok(raw_code) = super::track_fresh::track_can_enter_with_facts(
-        view.playfield_bounds,
-        view.object_placement_scope_depth,
+    let Ok(code) = admission.admit_step(
+        slot,
+        entity,
+        terrain.native_cell_identity(cell),
+        InfantryEntryArgs {
+            direction: i32::from(direction),
+            height,
+            previous_cell: None,
+        },
+    ) else {
+        return MovePlan::Deferred;
+    };
+    let raw_code = super::track_fresh::crossing_priority(
         view.occupancy,
-        view.raw_cell_occupation,
-        view.entities, view.slave_managers,
-        view.interner,
-        view.terrain_objects,
-        view.session,
-        view.debug_tools,
-        view.fog,
-        view.alliances,
-        view.teams,
-        view.houses,
-        view.resolved_terrain,
-        view.overlay_grid,
-        view.ares_firestorm,
+        view.entities,
         id,
         view.rules,
         cell,
         direction,
-        height,
-        view.entry_facts,
-    ) else {
-        return MovePlan::Deferred;
-    };
-    let Ok(object) = super::track_fresh::track_object(view.entities, view.interner, id, view.rules)
-    else {
+        code,
+    );
+    let Some(object) = view.interner.object_type(entity.type_ref(), view.rules) else {
         return MovePlan::Deferred;
     };
     let overlay = super::track_fresh::track_overlay(view.resolved_terrain, view.overlay_grid, cell);
@@ -1749,6 +1728,7 @@ fn compute_track(
     match dispatch {
         FreshDispatch::Accept => compute_track_fresh_accept(
             view,
+            admission,
             id,
             slot,
             entity,
@@ -2219,6 +2199,7 @@ fn step_track_same_cell(
 #[allow(clippy::too_many_arguments)]
 fn compute_track_fresh_accept(
     view: &ParallelMoveView<'_>,
+    admission: &EntryReadContext<'_>,
     id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -2395,32 +2376,27 @@ fn compute_track_fresh_accept(
         {
             return MovePlan::Deferred;
         }
-        let Ok(raw_code2) = super::track_fresh::track_can_enter_with_facts(
-            view.playfield_bounds,
-            view.object_placement_scope_depth,
+        let Ok(code) = admission.admit_step(
+            slot,
+            entity,
+            terrain.native_cell_identity(second_cell),
+            InfantryEntryArgs {
+                direction: i32::from(second as u8),
+                height: height2,
+                previous_cell: None,
+            },
+        ) else {
+            return MovePlan::Deferred;
+        };
+        let raw_code2 = super::track_fresh::crossing_priority(
             view.occupancy,
-            view.raw_cell_occupation,
-            view.entities, view.slave_managers,
-            view.interner,
-            view.terrain_objects,
-            view.session,
-            view.debug_tools,
-            view.fog,
-            view.alliances,
-            view.teams,
-            view.houses,
-            view.resolved_terrain,
-            view.overlay_grid,
-            view.ares_firestorm,
+            view.entities,
             id,
             view.rules,
             second_cell,
             second as u8,
-            height2,
-            view.entry_facts,
-        ) else {
-            return MovePlan::Deferred;
-        };
+            code,
+        );
         let overlay2 = super::track_fresh::track_overlay(
             view.resolved_terrain,
             view.overlay_grid,
@@ -2692,7 +2668,8 @@ fn cell_has_gate(view: &ParallelMoveView<'_>, cell: (i16, i16), mover_id: u64) -
         return false;
     };
     occ.iter_layer(MovementLayer::Ground).any(|occupant| {
-        occupant.entity_id != mover_id
+        occupant.is_building
+            && occupant.entity_id != mover_id
             && view
                 .entities
                 .get(occupant.entity_id)

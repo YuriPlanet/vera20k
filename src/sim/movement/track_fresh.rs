@@ -105,7 +105,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
-use crate::sim::world::foot_can_enter_with_facts;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEVELS, GROUND_LEVEL_HEIGHT_LEPTONS};
@@ -1569,62 +1569,9 @@ pub(super) fn track_can_enter(
     direction: u8,
     height: i32,
 ) -> Result<u8, String> {
-    track_can_enter_with_facts(
-        playfield_bounds,
-        object_placement_scope_depth,
-        occupancy,
-        raw_occupation,
-        entities, slave_managers,
-        interner,
-        terrain_objects,
-        session,
-        debug_tools,
-        fog,
-        alliances,
-        teams,
-        houses,
-        resolved_terrain,
-        overlays,
-        ares_firestorm,
-        id,
-        rules,
-        cell,
-        direction,
-        height,
-        None,
-    )
-}
-
-/// [`track_can_enter`] reading shared [`crate::sim::world::EntryFacts`] during
-/// a parallel batch over an unchanged world snapshot.
-pub(super) fn track_can_enter_with_facts(
-    playfield_bounds: Option<PlayfieldBounds>,
-    object_placement_scope_depth: u32,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    ares_firestorm: &FirestormHouses,
-    id: u64,
-    rules: &RuleSet,
-    cell: (i16, i16),
-    direction: u8,
-    height: i32,
-    facts: Option<&crate::sim::world::EntryFacts>,
-) -> Result<u8, String> {
     let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
     let native_cell = terrain.native_cell_identity(cell);
-    let code = foot_can_enter_with_facts(
+    let code = foot_can_enter(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1649,8 +1596,22 @@ pub(super) fn track_can_enter_with_facts(
             previous_cell: None,
         },
         rules,
-        facts,
     )?;
+    Ok(crossing_priority(
+        occupancy, entities, id, rules, cell, direction, code,
+    ))
+}
+
+#[inline]
+pub(super) fn crossing_priority(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    id: u64,
+    rules: &RuleSet,
+    cell: (i16, i16),
+    direction: u8,
+    code: u8,
+) -> u8 {
     // Two diagonals can intersect even if neither destination is
     // occupied. Give the driver already on the crossing priority.
     if code == 0
@@ -1666,9 +1627,9 @@ pub(super) fn track_can_enter_with_facts(
         })
         && crossing_in_use(occupancy, entities, id, cell, direction)
     {
-        return Ok(2);
+        return 2;
     }
-    Ok(code)
+    code
 }
 
 fn crossing_in_use(
