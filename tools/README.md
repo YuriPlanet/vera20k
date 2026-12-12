@@ -406,7 +406,7 @@ worktree, so the runner starts one only when it can matter:
   (`AUTOMATIC_INTERVAL_SECONDS`), or at once when a volume is below the minimum
   or cannot be measured, or when a cache has been abandoned (below) since the
   newest applied pass. Any applied pass counts, including one that ended
-  blocked or partial; a dry run does not. `--trim-cache` always runs one.
+  blocked or partial; a dry run does not. An unconditional `--trim-cache` always runs one.
 - **Skipped** while the newest applied pass found nothing removable, finished
   within that interval and nothing deciding removability has changed since:
   cache directories, registered roots and profiles, protected executables,
@@ -434,13 +434,27 @@ Labelled builds also check the saved-artifact volume. Measurement failure blocks
 the build; it never permits unsafe deletion. This reserve cannot predict the
 peak size of a future build or prevent unrelated applications consuming space.
 
-Before a large build, check the free-space result of `--trim-cache --dry-run`. If
-its minimum free-space target remains unmet, resolve the owned retention pressure before
-starting another large build; preserve required files and report any remaining
-shortfall. The runner enforces the free-space admission check for every Cargo
-invocation using the configured target, including checks and unlabelled builds.
+Before a large build, run the conditional preview.
 
-Preview or trim without starting Cargo:
+```sh
+python -m tools.cargo_run --trim-cache --dry-run --if-low-space
+```
+
+It measures the checkout's target and saved-build store, using the nearest
+existing parent for a new directory. If both meet the reserve, `reserve_met`
+reports the free bytes immediately without joining the build queue, scanning
+cache files or writing a receipt. This check covers free space only. The runner
+still measures space under the lock before admitting Cargo.
+
+If either volume is short, the preview joins the queue and measures again.
+If space is still short, it runs a full dry run. The JSON output includes the
+second measurement in `prebuild_check`, even for a new target volume with no
+registered caches. Resolve any remaining shortfall before a large build.
+Preserve required files and report any space that still needs to be freed.
+Measurement errors stop the check.
+
+For the full file-by-file plan regardless of free space, omit `--if-low-space`.
+Only the second command below applies cleanup. It always makes a fresh plan.
 
 ```sh
 python -m tools.cargo_run --trim-cache --dry-run
@@ -517,6 +531,10 @@ Malformed inputs, links, unknown formats and inspector failures still block dele
 
 Inspection results and preserved SHA checks are reused only while executable
 identity (including inode and ctime), expected checksum and inspector revision match.
+The cache retains the two most recently written inspector revisions for each
+unchanged executable so switching between worktrees can reuse either result.
+Older runners use a separate record. Each full pass computes the directory
+digest from its inventory and checks all candidate paths again before deletion.
 Dependency presence and identity are always checked anew. A pass also stops when the
 registry, a latest record or a label manifest is rewritten under it, but not for a
 ctime change alone: macOS changes theirs some time after each rewrite. Unknown inode identities
@@ -639,7 +657,7 @@ For example, with `TEST_TREE` and `GAME_TREE` set to the absolute paths of
 two worktrees at `d588e6c6a7`, keep the output outside those worktrees.
 
 ```sh
-python -m tools.cargo_run --trim-cache --dry-run
+python -m tools.cargo_run --trim-cache --dry-run --if-low-space
 python -m tools.bench_cargo "$TEST_TREE" "$GAME_TREE" --runner "$TEST_TREE" --rounds 5 > before.jsonl
 python -m tools.bench_cargo "$TEST_TREE" "$GAME_TREE" --rounds 5 > after.jsonl
 ```

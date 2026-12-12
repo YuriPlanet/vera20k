@@ -2247,4 +2247,70 @@ mod tests {
             ));
         }
     }
+
+    fn assert_build_perimeter_layout(layout: &LauncherOptionsLayout) {
+        let perimeter = layout
+            .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
+            .unwrap();
+        let numbers = layout
+            .checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers)
+            .unwrap();
+        let left_layout = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerLayout)
+            .unwrap();
+        let left_scale = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerScale)
+            .unwrap();
+        for (a, b) in [
+            (perimeter, numbers),
+            (perimeter, left_layout),
+            (perimeter, left_scale),
+        ] {
+            assert!(disjoint(a, b), "{a:?} overlaps {b:?}");
+        }
+        assert!(perimeter.y + perimeter.h <= layout.status_help.y);
+
+        let mut dialog = state();
+        dialog.select_category(Category::Experimental);
+        assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::BuildPerimeter));
+        assert!(!dialog.checkbox_enabled(LauncherCheckboxId::BuildPerimeter));
+        dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(dialog.checkbox_enabled(LauncherCheckboxId::BuildPerimeter));
+        dialog.shell_mouse_down(perimeter.x + 5, perimeter.y + perimeter.h / 2, layout);
+        dialog.shell_mouse_up(perimeter.x + 5, perimeter.y + perimeter.h / 2, layout);
+        assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::BuildPerimeter));
+        assert!(
+            dialog
+                .drain_output()
+                .events
+                .contains(&LauncherOptionsEvent::Toggled(
+                    LauncherCheckboxId::BuildPerimeter,
+                    false,
+                ))
+        );
+        assert!(dialog.shell_popup(layout).is_none());
+    }
+
+    #[test]
+    fn build_perimeter_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            assert_build_perimeter_layout(&layout);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    #[test]
+    fn android_build_perimeter_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+        ] {
+            assert_build_perimeter_layout(&layout);
+        }
+    }
 }

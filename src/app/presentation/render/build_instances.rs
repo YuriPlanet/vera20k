@@ -31,6 +31,8 @@ use crate::render::batch::SpriteInstance;
 use crate::render::surface_line::SurfaceStroke;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
+#[path = "build_area_lines.rs"]
+mod build_area_lines;
 #[path = "ferry_lines.rs"]
 mod ferry_lines;
 #[path = "guard_zone_lines.rs"]
@@ -117,6 +119,8 @@ pub(super) struct UiInstances {
     /// Phobos plays.
     pub placement_ghost: Vec<SpriteInstance>,
     pub target_line: Vec<SurfaceStroke>,
+    /// The static perimeter shares the late line pass but needs no redraw clock.
+    pub target_line_animated: bool,
     pub tactical_line_calls: Vec<crate::app::presentation::airstrike_lines::TacticalLineCall>,
     pub factory_rally_first: Vec<SurfaceStroke>,
     pub factory_rally_second: Vec<SurfaceStroke>,
@@ -1533,6 +1537,12 @@ pub(super) fn build_ui_instances(
             tactical_line_calls.push(TacticalLineCall::Designation { id, coords, style });
         }
     };
+    let build_area_line = build_area_lines::build(
+        match_state.as_view(),
+        active_rules,
+        settings.effective_build_perimeter(),
+        view,
+    );
     let mut ground_strokes = ferry_lines::build_rings(match_state.as_view(), view);
     ground_strokes.extend(guard_zone_lines::build_rings(match_state.as_view(), view));
     let (mut target_line, planning_highlights) = planning_lines::build(
@@ -1568,6 +1578,12 @@ pub(super) fn build_ui_instances(
     );
     target_line.extend(action_lines);
     target_line.extend(planning_highlights);
+    let target_line_animated = !target_line.is_empty();
+    // Unlike ground markings, the build-area perimeter must stay readable on
+    // the near/lower side of buildings: those objects draw after ground
+    // strokes and would otherwise cover it. The late tactical line pass draws
+    // after objects, alongside the action lines.
+    target_line.extend(build_area_line);
     let [factory_rally_first, factory_rally_second] =
         crate::app::presentation::target_lines::build_factory_rally_line_strokes(
             match_state
@@ -1595,6 +1611,7 @@ pub(super) fn build_ui_instances(
         placement: placement_preview.cells,
         placement_ghost: placement_preview.ghost,
         target_line,
+        target_line_animated,
         tactical_line_calls,
         factory_rally_first,
         factory_rally_second,

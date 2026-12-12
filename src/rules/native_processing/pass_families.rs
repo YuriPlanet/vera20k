@@ -296,7 +296,7 @@ impl RulesPassProcessor {
                 // authored key can participate without a build feature.
                 let gravity = if self.phobos_art_image_swap {
                     crate::rules::projectile_type::read_phobos_gravity(bullet)
-                        .filter(|bits| bits.is_finite())
+                        .map(crate::rules::projectile_type::runtime_gravity)
                         .map_or(
                             crate::util::native_ballistics::BallisticGravity::Rules(
                                 self.rules_gravity,
