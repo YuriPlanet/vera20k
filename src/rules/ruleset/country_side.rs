@@ -548,6 +548,17 @@ impl RuleSet {
                 .unwrap_or(self.general.infantry_auto_deploy)
     }
 
+    /// Phobos `Ammo.AddOnDeploy`: a Vehicle type's signed rounds on a completed
+    /// simple-deploy deploy or undeploy, effective only while the Phobos switch
+    /// is on. Other TechnoTypes have no UnitTypeExt and answer 0.
+    pub fn ammo_add_on_deploy_for(&self, ty: &ObjectType) -> i32 {
+        if self.phobos() && ty.category == crate::rules::object_type::ObjectCategory::Vehicle {
+            ty.ammo_add_on_deploy
+        } else {
+            0
+        }
+    }
+
     /// Phobos `ApproachTarget.PursuitTarget`: the type's value, effective
     /// only while the Phobos switch is on.
     pub fn approach_target_pursuit_for(&self, ty: &ObjectType) -> bool {

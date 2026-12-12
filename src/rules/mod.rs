@@ -155,6 +155,9 @@ mod phobos_infantry_deploy_tests;
 #[path = "phobos_approach_target_tests.rs"]
 mod phobos_approach_target_tests;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_ammo_add_on_deploy_tests.rs"]
+mod phobos_ammo_add_on_deploy_tests;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
 #[cfg(all(test, tests_rules_o_z))]

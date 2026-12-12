@@ -84,6 +84,21 @@ impl TechnoAmmo {
         self.max = maximum;
     }
 
+    /// Phobos `UnitExt::HandleOnDeployAmmoChange` (`src/Ext/Unit/Body.cpp`):
+    /// add the authored deploy delta, then clamp to `0..=maximum`. The native
+    /// sum is a plain `int`; saturating first keeps external data from wrapping.
+    /// The stored construction maximum is left alone: a `Convert.Deploy`
+    /// destination's `Ammo=` can exceed it, and Ares conversion later calls
+    /// [`Self::change_type_capacity`] only when it succeeds.
+    pub(crate) fn change_for_deploy(&mut self, delta: i32, maximum: i32) -> bool {
+        let changed = self.current.saturating_add(delta).clamp(0, maximum.max(0));
+        if changed == self.current {
+            return false;
+        }
+        self.current = changed;
+        true
+    }
+
     /// `AircraftClass::Drop_Payload @ 0x00415C60`'s Ammo writes: one round
     /// off for each passenger it drops and one back for a refused drop.
     /// Chrono reinforcement65EDC8 also decrements every non-Aircraft member,
