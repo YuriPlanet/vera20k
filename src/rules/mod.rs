@@ -174,6 +174,7 @@ mod phobos_prone_speed_tests;
 mod phobos_wet_secondary_fire_tests;
 pub mod phobos_airburst;
 pub mod phobos_damaged_speed;
+pub mod phobos_firing_force_scatter;
 pub mod phobos_fly_wobble;
 pub mod phobos_globals;
 pub mod phobos_pause_menu;
