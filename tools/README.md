@@ -184,13 +184,14 @@ test module is declared
 every test as before. Only the `test-focus` feature narrows a build, to the groups
 whose features are on.
 
-The runner adds those features itself. When a test run names one crate with `-p`
-and every filter is a module path from the crate root (`sim::combat::`, not
-`gattling_`) that falls inside one or two groups, it builds with `test-focus` and
-those groups and prints `Test groups: sim-combat-d-z of vera20k-core`. Every other
-test run compiles every test: no filter, a bare test name, a filter that spans
-three or more groups, `--workspace`, or `--all-tests` before `--`. A test run in
-which no test matched exits 101, focused or not, so a mistyped filter cannot pass.
+The runner adds those features when every filter names a module path within
+one or two groups of one package selected with `-p`. It reads those prefixes
+from the manifests. The module ownership audit still runs alongside Cargo.
+When the selected groups already cover the crate, the runner uses the normal
+test executable and incremental cache. Libtest still receives every filter.
+Bare test names, filters spanning more than two groups, `--workspace` and
+`--all-tests` before `--` also compile all tests. A filter that matches no tests
+exits 101.
 
 Measured on the same one-value edit with the same command, with every test
 compiled and with one group (November 2026, Cargo time):
@@ -203,8 +204,8 @@ compiled and with one group (November 2026, Cargo time):
 With no test at all the engine crate rebuilds in about 8 s and the client crate in
 about 10 s, and a group adds roughly 0.05 s per 1,000 test lines it compiles: the
 client crate cannot go far below half, and an engine group should stay under about
-65,000 compiled lines. Each group, and each pair of groups a run names, is its
-own build of the crate's tests. Its first build compiles them from nothing, and it
+65,000 compiled lines. Each distinct selection that narrows the
+crate's tests has its own build. Its first build compiles them from nothing, and it
 keeps its own incremental cache (0.5 to 1.3 GiB) and test executable (0.13 to
 0.18 GiB); the build of every test keeps 2.6 GiB and 0.3 GiB for the engine. The
 cache retention below treats them like any other build: its budgets and the
@@ -251,10 +252,10 @@ incrementally, so a play-test, capture or other run after an edit rebuilds in a 
 time. Keep timing and performance numbers on `--release`. The runner records, labels and
 resolves `fast` host executables as it does `release` and `debug` ones.
 
-A timing run needs the same quiet: `tools.scale_bench` takes the shared lock
-for each timed run (`cargo_run.build_lock`), so a cooperating build waits for
-it as it would for another build, and the run starts only once no Cargo or
-rustc is running.
+`tools.scale_bench` takes the repository lock exclusively for every timed
+run. It waits for both Cargo and rustc to leave the machine and for tests
+started by this runner to finish. Waiting for exclusivity blocks new
+admissions once the benchmark holds the queue lock.
 
 `--wait-seconds 60` bounds the wait (default one hour). Ctrl-C interrupts the
 runner. It does not kill other owners. Failed commands retain their exit code,
@@ -262,21 +263,37 @@ produce no label and leave compiler diagnostics visible. Source edits during a
 run fail validation even if Cargo succeeds: labelled builds compare file
 contents, other runs compare sizes and timestamps.
 
-One kernel lock in the shared Git directory serializes cooperating worktrees.
-The runner also waits for any observed `cargo` or `rustc` process on this host.
-Unwrapped Cargo can still start after that observation: all sessions must use the
-runner to eliminate the check/start race. This coordinates one repository's
-worktrees; independent repository clones do not share the lock.
+The repository lock covers all worktrees sharing a Git directory. On POSIX
+hosts two unlabelled native builds can overlap in different worktrees.
 
-`cargo test` holds that lock only while Cargo compiles. Cargo hands each test
-executable to a recorder, and the runner starts them after releasing the lock, with
-the arguments, environment and working directory Cargo gave them. They run at the
-same time (the client suite fills the cores the core suite leaves idle near its
-end); the first streams its output and each later one prints when those before it
-end. Every executable runs to its end, and any failure exits 101. A
-second lock per checkout stays held until the tests finish, so another run from the
-same checkout waits instead of relinking a running test. A runner configured for the
-host target in Cargo configuration takes precedence; the tests then run under the lock.
+- The first build keeps its usual worker count. A focused library test or a
+  single-package `check --lib` can join a debug build, check, Clippy run,
+  test or a `build --profile fast --bin vera20k`. The joining job uses at
+  most two Cargo workers.
+- The fast game can also join a focused test or single-package library
+  check if it has already been built in that checkout. It uses at most
+  four workers. Two fast builds cannot overlap.
+- The joining profile must already have Cargo fingerprints. Both jobs must
+  use the same cache root and policy. Admission requires free space above
+  the reserve equal to the retention headroom, capped at 2 GiB when both
+  profiles are warm. The runner reports the worker limit when it shares.
+- Set `VERA20K_SERIAL_CARGO=1` for exclusive compilation. Explicit Cargo job
+  counts, target overrides, other profiles, labels, maintenance, Windows
+  and older runners retain exclusive compilation.
+
+The runner waits for any other observed Cargo or rustc process on the host.
+Only descendants of a live peer holding a compile slot may overlap. Use the
+runner in every worktree. Independent clones have separate locks and an
+unwrapped process can still start after inspection.
+
+Registry updates and dependency seeding stay serialized. The last compiler
+out checks retention, including on failure. Each checkout holds its own lock
+through testing to prevent relinking a running executable. Cargo hands the
+test recorder each executable's arguments, environment and working directory.
+The runner releases the compile lock before launching the tests in parallel.
+The first streams its output and the others print in order. Every executable
+runs to completion and any failure exits 101. A configured host target runner
+takes precedence and executes tests under the compile lock.
 
 Every run ends with one stderr line saying where its time went, including after a
 failure, for example
