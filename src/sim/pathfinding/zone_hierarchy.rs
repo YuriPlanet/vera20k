@@ -13,7 +13,6 @@ use std::sync::{Arc, PoisonError};
 use crate::util::sync::RwLock;
 
 use super::passability;
-use super::search_table::SearchTable;
 use super::zone_map::{ZONE_INVALID, ZoneId};
 use crate::rules::locomotor_type::MovementZone;
 use crate::util::lookup_hash::LookupMap;
@@ -725,16 +724,21 @@ pub enum ZonePrecheckOutcome {
 struct PrecheckNode {
     parent: Option<usize>,
     zone: ZoneId,
-    cost: NativeF32Bits,
+    #[cfg(any(test, feature = "test-support"))]
     depth: u32,
 }
 
-/// The queue orders nodes by their cost through the shared native heap.
-/// Signed binary32 costs compare through the existing deterministic FP owner;
-/// original ftol's consumed low dword may be negative in raw overflow controls.
-#[inline(always)]
-fn by_cost(nodes: &[PrecheckNode]) -> impl Fn(&usize, &usize) -> bool + '_ {
-    move |a, b| precheck_cost_less(nodes[*a].cost, nodes[*b].cost)
+/// Compare the costs in the heap itself. Fetch the predecessor record only
+/// after removing the winner. Equal costs retain the normal heap order.
+#[derive(Clone, Copy)]
+struct QueuedZone {
+    index: usize,
+    cost: NativeF32Bits,
+}
+
+#[inline]
+fn by_cost(a: &QueuedZone, b: &QueuedZone) -> bool {
+    precheck_cost_less(a.cost, b.cost)
 }
 
 /// Deterministic finite binary32 order for the precheck heap, matching
@@ -1145,15 +1149,15 @@ const PRECHECK_HEAP_SIZE: usize = 0x2710;
 /// outlives one level search.
 struct PrecheckScratch {
     /// The best cost each zone has been reached with in the running search.
-    best: SearchTable<NativeF32Bits>,
+    best: Vec<f32>,
     nodes: Vec<PrecheckNode>,
-    heap: NativeHeap<usize>,
+    heap: NativeHeap<QueuedZone>,
 }
 
 impl Default for PrecheckScratch {
     fn default() -> Self {
         Self {
-            best: SearchTable::default(),
+            best: Vec::new(),
             nodes: Vec::new(),
             heap: NativeHeap::new(PRECHECK_HEAP_SIZE),
         }
@@ -1222,23 +1226,39 @@ fn search_precheck_level_in(
 
     let zone_count = graph.zone_count() as usize;
     let PrecheckScratch { best, nodes, heap } = scratch;
-    best.begin(zone_count + 1, NativeF32Bits::from_bits(0));
-    nodes.clear();
+    // Every assignment to best has a corresponding node, even if a
+    // full heap dropped the insert. Reuse those indices as the list
+    // to clear. The edge loop can then read just one cost per zone.
+    // Infinity compares above every finite path cost and is never
+    // queued or used in arithmetic.
+    for node in nodes.drain(..) {
+        best[node.zone as usize] = f32::INFINITY;
+    }
+    if best.len() <= zone_count {
+        best.resize(zone_count + 1, f32::INFINITY);
+    }
     heap.clear();
     nodes.push(PrecheckNode {
         parent: None,
         zone: start,
-        cost: NativeF32Bits::from_bits(0),
+        #[cfg(any(test, feature = "test-support"))]
         depth: 0,
     });
-    best.set(start as usize, NativeF32Bits::from_bits(0));
-    heap.push(0, by_cost(nodes));
+    best[start as usize] = 0.0;
+    heap.push(
+        QueuedZone {
+            index: 0,
+            cost: NativeF32Bits::from_bits(0),
+        },
+        by_cost,
+    );
     #[cfg(any(test, feature = "test-support"))]
     let mut pops = Vec::new();
 
-    while let Some(index) = heap.pop(by_cost(nodes)) {
-        let node = &nodes[index];
-        let (zone, cost, depth) = (node.zone, node.cost, node.depth);
+    while let Some(QueuedZone { index, cost }) = heap.pop(by_cost) {
+        let zone = nodes[index].zone;
+        #[cfg(any(test, feature = "test-support"))]
+        let depth = nodes[index].depth;
         #[cfg(any(test, feature = "test-support"))]
         pops.push((level, zone, cost.bits(), depth));
         if zone == goal {
@@ -1257,6 +1277,13 @@ fn search_precheck_level_in(
         for edge in graph.edges(zone) {
             let neighbor = edge.neighbor;
             if neighbor as usize > zone_count {
+                continue;
+            }
+            // Without a threat term all edge costs are nonnegative. An
+            // equal or cheaper visit cannot be improved through this node.
+            // A threat lookup can contribute a signed cost and must run.
+            let previous = best[neighbor as usize];
+            if threat.is_none() && f32::from_bits(cost.bits()) >= previous {
                 continue;
             }
             let Some(record) = graph.record(neighbor) else {
@@ -1295,10 +1322,7 @@ fn search_precheck_level_in(
                 continue;
             };
             let new_cost = precheck_edge_cost(cost, base_cost, threat_cost, edge.flag);
-            if best
-                .get(neighbor as usize)
-                .is_some_and(|best| !precheck_cost_less(new_cost, best))
-            {
+            if f32::from_bits(new_cost.bits()) >= previous {
                 continue;
             }
             if threat.is_some() {
@@ -1316,15 +1340,21 @@ fn search_precheck_level_in(
                 }
             }
             {
-                best.set(neighbor as usize, new_cost);
+                best[neighbor as usize] = f32::from_bits(new_cost.bits());
                 let next = nodes.len();
                 nodes.push(PrecheckNode {
                     parent: Some(index),
                     zone: neighbor,
-                    cost: new_cost,
+                    #[cfg(any(test, feature = "test-support"))]
                     depth: depth + 1,
                 });
-                heap.push(next, by_cost(nodes));
+                heap.push(
+                    QueuedZone {
+                        index: next,
+                        cost: new_cost,
+                    },
+                    by_cost,
+                );
             }
         }
     }
