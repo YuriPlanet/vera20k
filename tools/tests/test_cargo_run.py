@@ -81,6 +81,10 @@ class CargoRunTests(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         os.environ.pop('CARGO_TARGET_DIR', None)
+        # Only the custom-runner cases should inherit a target runner.
+        for key in list(os.environ):
+            if key.startswith('CARGO_TARGET_') and key.endswith('_RUNNER'):
+                os.environ.pop(key)
         # Ordinary runner fixtures do not depend on the host disk reserve.
         os.environ['VERA20K_MIN_FREE_GIB'] = '0'
 
