@@ -1133,6 +1133,16 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             house_key,
             difficulty,
         } => {
+            // Check the authority before the replay cut, as the chat path does.
+            if ctx
+                .sim_runtime
+                .runtime()
+                .is_none_or(|rt| !rt.simulation.trainer_available())
+            {
+                ctx.panel
+                    .set_status("Denied: trainer unavailable".to_owned());
+                return;
+            }
             // Picking the difficulty a row already has changes nothing; skip
             // before cutting the replay segment for no reason.
             if ctx

@@ -1469,6 +1469,7 @@ pub(crate) fn harvest_ore_tick_for_test(
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     id: u64,
+    debug_tools: &crate::sim::world::gated::DebugTools,
 ) -> bool {
     let mut snap = build_miner_snapshot(&substrate.entities, &substrate.miners, id)
         .expect("a dispatchable miner");
@@ -1485,7 +1486,7 @@ pub(crate) fn harvest_ore_tick_for_test(
         dirty_cells,
         rules,
         overlay_registry,
-        &crate::sim::world::gated::DebugTools::default(),
+        debug_tools,
         &mut snap,
     );
     // The owner takes the working copy back onto its record.

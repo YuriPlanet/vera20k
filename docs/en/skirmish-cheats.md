@@ -33,8 +33,10 @@ are trainer writes: they need **Allow cheat codes**, close replay recording for
 the match, and never enter a network match. `/money <amount>` stays a recorded
 cheat command that replays like `/spysat`.
 
-`/ai income <pct>` scales only computer deposits; the human house keeps the
-retail payment. `/ai` takes effect on the house's next read: combat multipliers and every
+`/ai income <pct>` scales only computer deposits: the human house, a passive
+house and the Brutal commander playing with player rules keep the retail
+payment. A low percent rounds a dirty deposit half up and still pays at least
+one bale. `/ai` takes effect on the house's next read: combat multipliers and every
 difficulty-indexed AI table change at once, while the current team timer keeps
 its deadline, so the next team can still arrive on the old schedule. Leaving
 Hard drops the Brutal VERA commander, a Hard-only seat; returning to Hard does

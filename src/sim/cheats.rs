@@ -51,8 +51,8 @@ pub struct CheatFlags {
 }
 
 /// Trainer percent range for [`CheatFlags::ai_income_pct`]. The lower bound
-/// keeps a computer able to pay for anything, the upper one keeps deposits
-/// inside an i32 after scaling.
+/// keeps a computer's income meaningful; the upper one keeps deposits inside
+/// an i32 after scaling.
 pub const AI_INCOME_PCT_MIN: u16 = 25;
 pub const AI_INCOME_PCT_MAX: u16 = 400;
 
@@ -60,9 +60,12 @@ impl CheatFlags {
     fn normalized(mut self) -> Self {
         self.money_target = self.money_target.clamp(0, MAX_MONEY_TARGET);
         self.damage_scale = self.damage_scale.min(MAX_DAMAGE_SCALE);
-        if let Some(percent) = self.ai_income_pct {
-            self.ai_income_pct = Some(percent.clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX));
-        }
+        // Zero and 100 both name the retail payment: an explicit client value
+        // of either must not stay as a percent that active() would ignore.
+        self.ai_income_pct = match self.ai_income_pct {
+            None | Some(0) | Some(100) => None,
+            Some(percent) => Some(percent.clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX)),
+        };
         self
     }
 
@@ -142,6 +145,14 @@ pub struct DebugToolsState {
     granted_supers: Vec<TrainerSuperGrant>,
     #[cfg(feature = "debug-tools")]
     logged_entities: Vec<u64>,
+}
+
+impl DebugToolsState {
+    /// Test-only: install trainer flags without the offline admission gate.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cheat_flags_for_test(&mut self, flags: CheatFlags) {
+        self.flags = flags.normalized();
+    }
 }
 
 impl Simulation {
@@ -342,16 +353,26 @@ pub fn scaled_ai_deposit_bales(
     houses: &Houses,
 ) -> i32 {
     let percent = debug_tools.flags.ai_income_percent();
+    let policy = session.rule_policy();
+    let Some(house) = houses.get(&owner) else {
+        return bales;
+    };
+    // A house that is not a computer (a human, a passive neutral, or the Brutal
+    // commander playing with player rules) keeps the retail payment, matching
+    // the other AI-economy rules in the simulation.
     if bales <= 0
         || percent == 100
         || debug_tools.context != DebugSessionContext::Offline
-        || houses
-            .get(&owner)
-            .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
+        || house.is_controlled_by_human(policy)
+        || house.multiplay_passive()
+        || house.commander_uses_player_rules(policy)
     {
         return bales;
     }
-    i32::try_from(i64::from(bales) * i64::from(percent) / 100).unwrap_or(bales)
+    // Whole bales cannot express a fraction; round half up and keep a paid load
+    // worth at least one bale so a low percent cannot swallow a tiny deposit.
+    let scaled = (i64::from(bales) * i64::from(percent) + 50) / 100;
+    i32::try_from(scaled).unwrap_or(bales).max(1)
 }
 
 impl Simulation {
@@ -2114,12 +2135,25 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         rules.general.difficulty_rows[2].repair_delay = 0.40;
         assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Normal);
         let before = sim.state_hash();
+        let timer = |sim: &Simulation| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            sim.houses[&computer]
+                .team_creation()
+                .hash_state(&mut hasher);
+            std::hash::Hasher::finish(&hasher)
+        };
+        let timer_before = timer(&sim);
         let previous = sim
             .trainer_set_ai_difficulty("computer1", HouseDifficulty::Easy, &rules)
             .unwrap();
         assert_eq!(previous, HouseDifficulty::Normal);
         assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Easy);
         assert_eq!(sim.houses[&computer].repair_delay(), 0.40);
+        assert_eq!(
+            timer(&sim),
+            timer_before,
+            "the live switch keeps the team deadline"
+        );
         assert_ne!(sim.state_hash(), before);
         assert!(trainer_modified(&sim.debug_tools));
         // Repeating the same selection is a no-op, not a second write.
@@ -2158,6 +2192,34 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
     }
 
     #[test]
+    fn trainer_ai_difficulty_refuses_passive_and_defeated_houses() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, computer) = with_computer();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        sim.houses
+            .get_mut(&computer)
+            .unwrap()
+            .set_multiplay_passive_for_test(true);
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::NotAiHouse),
+            "a passive house is not an AI the trainer may retune"
+        );
+        sim.houses
+            .get_mut(&computer)
+            .unwrap()
+            .set_multiplay_passive_for_test(false);
+        sim.houses
+            .get_mut(&computer)
+            .unwrap()
+            .set_is_defeated_for_test(true);
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::NotAiHouse)
+        );
+    }
+
+    #[test]
     fn trainer_ai_difficulty_needs_an_admitted_offline_session() {
         use crate::sim::house_state::HouseDifficulty;
         let (mut sim, _owner) = simulation();
@@ -2192,6 +2254,15 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         };
         assert_eq!(scale(&sim, computer), 15);
         assert_eq!(scale(&sim, owner), 10);
+        // A passive house is not a computer the trainer may retune.
+        let passive = sim.interner.intern("Computer2");
+        sim.houses
+            .register(HouseState::new(passive, 1, None, false, 0, 10));
+        sim.houses
+            .get_mut(&passive)
+            .unwrap()
+            .set_multiplay_passive_for_test(true);
+        assert_eq!(scale(&sim, passive), 10);
         // The percent clamps into the trainer range before it scales.
         sim.set_cheat_flags(CheatFlags {
             ai_income_pct: Some(9_999),
@@ -2199,8 +2270,28 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         })
         .unwrap();
         assert_eq!(scale(&sim, computer), 40);
-        // An unset percent keeps the retail payment.
-        sim.set_cheat_flags(CheatFlags::default()).unwrap();
-        assert_eq!(scale(&sim, computer), 10);
+        // Small loads round half up and still pay at least one bale.
+        let scaled = |sim: &Simulation, bales| {
+            scaled_ai_deposit_bales(bales, computer, &sim.debug_tools, &sim.session, &sim.houses)
+        };
+        sim.set_cheat_flags(CheatFlags {
+            ai_income_pct: Some(25),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(scaled(&sim, 1), 1);
+        assert_eq!(scaled(&sim, 3), 1);
+        assert_eq!(scaled(&sim, 10), 3);
+        assert_eq!(scaled(&sim, 40), 10);
+        // Zero and 100 both mean retail, and an unset percent keeps the payment.
+        for percent in [Some(0), Some(100), None] {
+            sim.set_cheat_flags(CheatFlags {
+                ai_income_pct: percent,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(sim.cheat_flags().ai_income_pct, None);
+            assert_eq!(scale(&sim, computer), 10);
+        }
     }
 }

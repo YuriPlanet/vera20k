@@ -1058,6 +1058,8 @@ impl CheatPanelData {
             + usize::from(f.tech_boost)
             + usize::from(f.build_anywhere)
             + usize::from(f.instant_superweapons)
+            + usize::from(f.infinite_ore)
+            + usize::from(f.ai_income_pct.is_some())
     }
 
     pub(super) fn active_spawn_owner(&self) -> Option<&SpawnHouseEntry> {

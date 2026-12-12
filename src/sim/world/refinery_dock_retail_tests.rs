@@ -124,6 +124,7 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
                 &rules,
                 Some(&overlays),
                 miner,
+                &crate::sim::world::gated::DebugTools::default(),
             ));
         }
     }
