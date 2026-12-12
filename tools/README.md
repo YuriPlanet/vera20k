@@ -841,8 +841,11 @@ their predecessors and do not postpone normal Cargo retention.
 When Homebrew's `/opt/homebrew/bin/afsctool` is available, a short reserve
 also enables transparent APFS compression for large, finalized rustc dependency
 graphs and query caches untouched for ten minutes. Debug workspace libraries and metadata with
-matching Cargo units qualify after twenty minutes. Only private, single-link
-files in registered, unlocked host profiles qualify. Shared clones are skipped. The compressor receives a private
+matching Cargo units qualify after twenty minutes. Other host libraries
+require an hour, a matching Cargo library fingerprint and, for `shipping`,
+a Cargo profile lock file. Only private, single-link files in registered,
+unlocked caches qualify. Executables, linked files and shared clones are
+skipped. The compressor receives a private
 clone. The worker checks the memory-mapped contents against SHA-256, preserves
 the exact modification time and rechecks the file and registration before
 atomic replacement. A racing build wins. Compression and verification run

@@ -29,7 +29,7 @@ COMPRESSOR = Path('/opt/homebrew/bin/afsctool')
 SESSION = re.compile('s-[0-9a-z]{10}-[0-9a-z]{7}-[0-9a-z]{25}')
 CRATE = re.compile('[a-zA-Z0-9_]+-[0-9a-z]{13}')
 METADATA = ('dep-graph.bin', 'query-cache.bin')
-LIBRARY = re.compile(r'libvera20k(?:_[a-z0-9_]+)?-[0-9a-f]{16}\.(?:rlib|rmeta)')
+LIBRARY = re.compile(r'lib([A-Za-z0-9_]+)-([0-9a-f]{16})\.(?:rlib|rmeta)')
 # macOS sys/attr.h, ATTR_CMNEXT_PRIVATESIZE. A shared clone can cost
 # more disk space after compression, even with an excellent ratio.
 PRIVATE_SIZE = struct.pack('=HH5I', 5, 0, 0, 0, 0, 0, 8)
@@ -37,6 +37,9 @@ MIN_AGE = 10 * 60
 MIN_BYTES = 8 * 1024**2
 UF_COMPRESSED = 0x20
 STAGING_RESERVE = cache.CachePolicy().min_free_bytes + cache.GIB
+# Do not spend each visit retrying already compressed bitcode or other
+# incompressible data. This can only postpone compression, never authorize it.
+_skipped: dict[Path, tuple] = {}
 
 
 def _private(path: Path, size: int) -> bool:
@@ -49,16 +52,27 @@ def _private(path: Path, size: int) -> bool:
 
 
 def _outputs(profile: Path):
-    # Exclude executables, registry dependencies, debug sidecars and anything
-    # without a corresponding Cargo unit. Only debug builds are considered here.
+    # Match the package directory AND Cargo's completed library fingerprint.
+    # This also recognizes shipping builds, which the host binary resolver
+    # does not register as a profile. No cross-target paths or executables.
     deps = profile / 'deps'
-    if profile.name == 'debug' and deps.is_dir():
+    if deps.is_dir():
         cache._plain(deps)
         for path in deps.iterdir():
-            if LIBRARY.fullmatch(path.name):
-                unit = profile / '.fingerprint' / path.stem[3:].replace('_', '-')
-                if unit.is_dir() and not unit.is_symlink():
-                    yield path, 2 * MIN_AGE
+            match = LIBRARY.fullmatch(path.name)
+            if not match:
+                continue
+            crate, suffix = match.groups()
+            unit = profile / '.fingerprint' / (crate.replace('_', '-') + '-' + suffix)
+            if unit.is_symlink() or not unit.is_dir():
+                continue
+            stamp = unit / ('lib-' + crate)
+            if not stamp.is_file() or stamp.is_symlink() or not stamp.stat().st_size:
+                continue
+            local_debug = profile.name == 'debug' and crate.startswith('vera20k_')
+            yield path, 2 * MIN_AGE if local_debug else cache.ACTIVE_PROFILE_SECONDS
+    if profile.name == 'shipping':
+        return
     base = profile / 'incremental'
     if not base.is_dir():
         return
@@ -92,9 +106,15 @@ def _candidates(root: Path, store: Path, now: float):
                 or not Path(entry['checkout'], '.git').exists()
                 or cache._owned_root(entry['checkout'], target, store, stores) != target):
             continue
-        for profile in cargo_run.HOST_PROFILES:
+        for profile in (*cargo_run.HOST_PROFILES, 'shipping'):
             fingerprints = target / profile / '.fingerprint'
-            if profile not in entry.get('profile_use_unix', {}) or not fingerprints.is_dir():
+            if not fingerprints.is_dir():
+                continue
+            if profile == 'shipping':
+                marker = target / profile / '.cargo-lock'
+                if marker.is_symlink() or not marker.is_file():
+                    continue
+            elif profile not in entry.get('profile_use_unix', {}):
                 continue
             cache._plain(fingerprints)
             for path, age in _outputs(target / profile):
@@ -106,7 +126,8 @@ def _candidates(root: Path, store: Path, now: float):
                         and info.st_uid == os.getuid() and not info.st_flags
                         and MIN_BYTES <= info.st_size <= cache.GIB
                         and info.st_mtime <= now - age and _private(path, info.st_size)):
-                    yield info.st_mtime_ns, path, target, entry
+                    if path not in _skipped or _skipped[path] != cache._identity(path):
+                        yield info.st_mtime_ns, path, target, entry
 
 
 @contextmanager
@@ -159,10 +180,15 @@ def _compress(store: Path, scratch: Path, candidate) -> int:
         os.utime(copy, ns=(before.st_atime_ns, before.st_mtime_ns))
         after = copy.lstat()
         saved = cache._allocated(before) - cache._allocated(after)
-        if (saved <= 0 or after.st_flags != UF_COMPRESSED or after.st_nlink != 1 or
+        if saved <= 0 or not after.st_flags & UF_COMPRESSED:
+            if len(_skipped) >= 512:
+                _skipped.pop(next(iter(_skipped)))
+            _skipped[path] = identity
+            return 0
+        if (after.st_flags != UF_COMPRESSED or after.st_nlink != 1 or
                 any(getattr(before, field) != getattr(after, field) for field in
                     ('st_size', 'st_mtime_ns', 'st_mode', 'st_uid', 'st_gid')) or _digest(copy) != checksum):
-            return 0
+            raise ValueError(f'Compressed cache verification failed for {path.name}')
         verified = cache._identity(copy)
         with _guard(store, target, entry):
             cache._regular(path)

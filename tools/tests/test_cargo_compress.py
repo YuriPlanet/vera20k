@@ -64,13 +64,53 @@ class Graphs(unittest.TestCase):
         lib.write_bytes(data)
         os.utime(lib, (self.old, self.old))
         self.assertEqual(self.visit()['files'], 0)
-        (profile / '.fingerprint/vera20k-rules-0123456789abcdef').mkdir()
+        unit = profile / '.fingerprint/vera20k-rules-0123456789abcdef'
+        unit.mkdir()
+        self.assertEqual(self.visit()['files'], 0)
+        (unit / 'lib-vera20k_rules').write_text('fingerprint')
         copy = self.root / 'clone'
         subprocess.run(['/bin/cp', '-c', lib, copy], check=True)
         self.assertEqual(self.visit()['files'], 0)
         copy.unlink()
         self.assertEqual(self.visit()['files'], 1)
         self.assertEqual(lib.read_bytes(), data)
+
+    def test_older_shipping_library_requires_both_markers_and_never_touches_binary(self):
+        os.utime(self.graph, None)
+        profile = self.target / 'shipping'
+        lib = profile / 'deps/libexample-0123456789abcdef.rmeta'
+        lib.parent.mkdir(parents=True)
+        data = b'rust\x00' + b'xyz' * 3_000_000
+        lib.write_bytes(data)
+        exe = lib.with_suffix('')
+        exe.write_bytes(data)
+        old = self.old - 3600
+        for path in (lib, exe):
+            os.utime(path, (old, old))
+        unit = profile / '.fingerprint/example-0123456789abcdef'
+        unit.mkdir(parents=True)
+        (unit / 'lib-example').write_text('fingerprint')
+        self.assertEqual(self.visit()['files'], 0)
+        (profile / '.cargo-lock').touch()
+        os.utime(lib, (self.old, self.old))
+        self.assertEqual(self.visit()['files'], 0)
+        os.utime(lib, (old, old))
+        self.assertEqual(self.visit()['files'], 1)
+        self.assertEqual(lib.read_bytes(), data)
+        self.assertEqual(exe.stat().st_flags, 0)
+        self.assertEqual(exe.read_bytes(), data)
+
+    def test_incompressible_content_is_skipped_until_changed(self):
+        # A compressor which declines a file leaves its clone untouched.
+        original = subprocess.run
+        def decline(command, **kwargs):
+            if command[0] != comp.COMPRESSOR:
+                return original(command, **kwargs)
+        with patch.object(subprocess, 'run', side_effect=decline):
+            self.assertEqual(self.visit()['files'], 0)
+        self.assertEqual(self.visit()['files'], 0)
+        os.utime(self.graph, (self.old - 1, self.old - 1))
+        self.assertEqual(self.visit()['files'], 1)
 
     def test_busy_or_unrecognized_sessions_are_untouched(self):
         for lock in ('cargo.lock', 'admission.lock', f'checkouts/{self.namespace}.lock'):
@@ -99,6 +139,7 @@ class Graphs(unittest.TestCase):
     def test_corrupted_copy_never_published(self):
         digest = comp._digest(self.graph)
         with patch.object(comp, '_digest', side_effect=[digest, b'corrupt']):
-            self.assertEqual(self.visit()['files'], 0)
+            with self.assertRaisesRegex(ValueError, 'verification failed'):
+                self.visit()
         self.assertEqual(self.graph.stat().st_ino, self.info.st_ino)
         self.assertEqual(comp._digest(self.graph), digest)
