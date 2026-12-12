@@ -253,10 +253,10 @@ impl MatchAtlases {
         self.atlas_check.checked(sim, house_colors);
     }
 
-    pub(crate) fn publish_growth(
+    pub(crate) fn publish_growth<'q>(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: impl FnOnce() -> &'q wgpu::Queue,
         batch: &BatchRenderer,
         wait: bool,
     ) -> bool {

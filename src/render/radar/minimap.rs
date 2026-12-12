@@ -135,7 +135,11 @@ pub fn logic_order_updates<'a>(
         logic_order,
         RadarProjectionScratch::default(),
         |scratch, stable_id| {
-            let entity = frame.object(*stable_id)?;
+            // The outer option is the remaining work. Only a query that
+            // could reach the shared fallback cell needs an ordered read.
+            let Some(entity) = frame.object(*stable_id) else {
+                return Some(None);
+            };
             if !radar_object_update_is_dummy_free(
                 entity,
                 local_owner,
@@ -154,7 +158,7 @@ pub fn logic_order_updates<'a>(
                     crate::map::resolved_terrain::NativeCellQuery::isolated(terrain)
                 })
             });
-            Some(build_radar_object_update(
+            Some(Some(build_radar_object_update(
                 entity,
                 local_owner,
                 fog,
@@ -167,16 +171,16 @@ pub fn logic_order_updates<'a>(
                 playfield_bounds,
                 cells.as_deref(),
                 conceal_unseen,
-            ))
+            )))
         },
     );
     prepared
         .into_iter()
         .zip(logic_order)
         .map(|(prepared, &stable_id)| {
-            let entity = frame.object(stable_id)?;
-            Some(prepared.unwrap_or_else(|| {
-                build_radar_object_update(
+            prepared.unwrap_or_else(|| {
+                let entity = frame.object(stable_id)?;
+                Some(build_radar_object_update(
                     entity,
                     local_owner,
                     fog,
@@ -189,8 +193,8 @@ pub fn logic_order_updates<'a>(
                     playfield_bounds,
                     cells,
                     conceal_unseen,
-                )
-            }))
+                ))
+            })
         })
         .collect()
 }
