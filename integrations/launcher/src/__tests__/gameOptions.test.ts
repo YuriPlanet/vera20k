@@ -151,7 +151,37 @@ describe('Game Options editor', () => {
     ]});
     find('.go-apply').click();
     await flush();
-    expect(call).toHaveBeenLastCalledWith(target,expect.objectContaining({bindings:[{command:'StopObject',key:81}]}));
+    expect(call).toHaveBeenLastCalledWith(target,expect.objectContaining({bindings:[
+      {command:'StopObject',key:0},{command:'StopObject',key:81},
+    ]}));
+  });
+
+  it('reserves Space and drops a rejected modifier when the shortcut is corrected', async () => {
+    await open();
+    const binding = {command:'TypeSelect',label:'Select type',group:'Orders',help:'',key:84,name:'T',defaultKey:84,defaultName:'T'};
+    call.mockResolvedValueOnce({...initial,keyboard:[binding]});
+    page('Keyboard');
+    await flush();
+    const press = (key: string, keyCode: number, shiftKey = false) => {
+      const button = find('.go-key');
+      if (button.getAttribute('aria-pressed') !== 'true') button.click();
+      button.dispatchEvent(new KeyboardEvent('keydown',{key,keyCode,shiftKey}));
+    };
+    press(' ',32);
+    expect(find('.go-apply').disabled).toBe(true);
+    expect(find('.go-status').textContent).toContain('reserves');
+    press('Q',81,true);
+    call.mockRejectedValueOnce('That shortcut conflicts with a game modifier');
+    find('.go-apply').click();
+    await flush();
+    press('q',81);
+    call.mockResolvedValueOnce({...initial,revision:'two',keyboard:[{...binding,key:81,name:'Q'}]});
+    find('.go-apply').click();
+    await flush();
+    expect(call).toHaveBeenLastCalledWith(target, expect.objectContaining({bindings:[
+      {command:'TypeSelect',key:0},{command:'TypeSelect',key:81},
+    ]}));
+    expect(find('.go-apply').disabled).toBe(true);
   });
 
   it('explains how to use older engines without a fallback write', async () => {

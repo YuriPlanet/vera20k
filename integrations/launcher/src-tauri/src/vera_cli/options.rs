@@ -1,6 +1,6 @@
 //! Profile data stays with the installed engine. The launcher supplies monitor
 //! names and sizes and relays the versioned options request over a pipe.
-use super::{config_toml::escape_toml_string, process, RunningEngine};
+use super::{process, RunningEngine};
 use crate::config::{is_macos_app_bundle_exe, vera_data_dir};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -29,8 +29,8 @@ pub(super) fn probe_command(exe: &str) -> Command {
     cmd
 }
 
-/// Per-run configurations must keep a custom profile, including a relative
-/// settings_dir resolved against the original config directory.
+/// Preserve the same INI roots and settings directory as the probe. Resolve
+/// a relative profile against the original configuration before staging it.
 pub(super) fn inherit_profile(exe: &str, generated: &mut String) -> Result<(), String> {
     let root = config_root(exe);
     let source = match std::fs::read_to_string(root.join("config.toml")) {
@@ -41,6 +41,9 @@ pub(super) fn inherit_profile(exe: &str, generated: &mut String) -> Result<(), S
     let doc = source
         .parse::<toml_edit::DocumentMut>()
         .map_err(|_| "Cannot read engine configuration")?;
+    let mut run = generated
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|_| "Cannot read generated launch configuration")?;
     if let Some(dir) = doc
         .get("paths")
         .and_then(|p| p.get("settings_dir"))
@@ -48,15 +51,12 @@ pub(super) fn inherit_profile(exe: &str, generated: &mut String) -> Result<(), S
     {
         let path = root.join(dir);
         let value = path.to_str().ok_or("Unsupported profile path")?;
-        *generated = generated.replacen(
-            "[paths]\n",
-            &format!(
-                "[paths]\nsettings_dir = \"{}\"\n",
-                escape_toml_string(value)
-            ),
-            1,
-        );
+        run["paths"]["settings_dir"] = toml_edit::value(value);
     }
+    if let Some(ini) = doc.get("ini").filter(|item| item.is_table()) {
+        run["ini"] = ini.clone();
+    }
+    *generated = run.to_string();
     Ok(())
 }
 
@@ -197,13 +197,16 @@ mod tests {
         std::fs::create_dir_all(&outer).unwrap();
         std::fs::write(
             outer.join("config.toml"),
-            "[paths]\nsettings_dir='custom profile'\n",
+            "[paths]\nsettings_dir='custom profile'\nra2_dir='previous'\n[ini]\nprofile='ra2'\nrules='custom.ini'\n",
         )
         .unwrap();
         let exe = outer.join("game");
         let mut generated = "[paths]\nra2_dir='game files'\n".to_string();
         inherit_profile(exe.to_str().unwrap(), &mut generated).unwrap();
         let parsed = generated.parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(parsed["paths"]["ra2_dir"].as_str(), Some("game files"));
+        assert_eq!(parsed["ini"]["profile"].as_str(), Some("ra2"));
+        assert_eq!(parsed["ini"]["rules"].as_str(), Some("custom.ini"));
         assert_eq!(
             parsed["paths"]["settings_dir"].as_str(),
             outer.join("custom profile").to_str()

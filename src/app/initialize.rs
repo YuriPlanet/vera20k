@@ -311,6 +311,8 @@ impl App {
         // dimensions instead of ingesting operator argv/profile screen state.
         let mut main_menu_shell_error = None;
         let mut startup_problem = None;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let mut profile_lock = None;
         let game_config = GameConfig::load()
             .and_then(|config| match replay_retail_directory {
                 Some(directory) => config.with_retail_directory(directory.to_owned()),
@@ -325,9 +327,13 @@ impl App {
                     && crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
                 {
                     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-                    crate::app::frontend::desktop_options::hold_game_profile(
-                        config.paths.settings_dir(),
-                    );
+                    {
+                        profile_lock = crate::app::frontend::desktop_options::hold_game_profile(
+                            config.paths.settings_dir(),
+                        )
+                        .inspect_err(|error| log::warn!("Could not reserve the settings profile: {error}"))
+                        .ok();
+                    }
                     let imported =
                         crate::app::persistence::profile_file::import_legacy(&config.paths);
                     if let Err(error) = imported {
@@ -737,6 +743,8 @@ impl App {
                 gpu,
                 platform_window,
                 game_config,
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                profile_lock,
                 main_menu_shell_error,
                 startup_files,
                 personal_rules,
@@ -770,6 +778,8 @@ impl App {
         gpu: GpuContext,
         window: super::state::PlatformWindow,
         game_config: Option<GameConfig>,
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        profile_lock: Option<std::fs::File>,
         mut main_menu_shell_error: Option<String>,
         startup_files: StartupFiles,
         personal_rules: crate::rules::personal_rules::PersonalRules,
@@ -1212,6 +1222,8 @@ impl App {
                         crate::app::persistence::intro_play::consume(config.paths.settings_dir())
                     });
                 let config = crate::app::config::Config::new(game_config);
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                let config = config.with_profile_lock(profile_lock);
                 let high_terrain_lift = config.high_terrain_building_lift();
                 let mut state = AppState {
                     platform: PlatformState::new(

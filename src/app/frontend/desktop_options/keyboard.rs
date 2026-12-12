@@ -49,10 +49,7 @@ pub(super) fn edit(
             .find(|r| catalog[r.command_index].ini_name == assignment.command)
             .context("Unknown or unavailable key binding")?;
         let key = assignment.key;
-        ensure!(
-            key == 0 || (key <= 0x7ff && !matches!(key & 255,0|16..=18|27|91..=93|255)),
-            "Unsupported shortcut"
-        );
+        validate_key(key)?;
         bindings
             .assign(catalog[row.command_index].command, key)
             .map_err(|_| anyhow::anyhow!("That shortcut conflicts with a game modifier"))?;
@@ -69,4 +66,17 @@ pub(super) fn edit(
             "defaultKey":default.unwrap_or(0),"defaultName":default.map(hotkeys::key_name).unwrap_or_default()})
     }).collect();
     Ok(json!(keys))
+}
+
+pub(super) fn validate_key(key: u16) -> Result<()> {
+    // HotkeyBindings::from_ini_bytes always installs these after profile load.
+    ensure!(
+        !matches!(key, 27 | 32 | 46),
+        "The game reserves bare Esc, Space and Delete"
+    );
+    ensure!(
+        key == 0 || (key <= 0x7ff && !matches!(key & 255, 0 | 16..=18 | 91..=93 | 255)),
+        "Unsupported shortcut"
+    );
+    Ok(())
 }

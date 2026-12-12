@@ -63,12 +63,25 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
   let resetKeys = false;
   let savedBindings: GameBinding[] | null = null;
   let bindings: GameBinding[] = [];
-  let assignments: NonNullable<OptionsRequest['bindings']> = [];
+  // Send only the final draft. A rejected shortcut must disappear when the
+  // player corrects it, including after a failed Apply. Free moved keys first
+  // so swaps do not depend on the command list's display order.
+  function assignments(): NonNullable<OptionsRequest['bindings']> {
+    const clear = [];
+    const assign = [];
+    for (const [index, binding] of bindings.entries()) {
+      const original = resetKeys ? binding.defaultKey : savedBindings?.[index]?.key;
+      if (binding.key === original) continue;
+      if (original) clear.push({ command: binding.command, key: 0 });
+      if (binding.key) assign.push({ command: binding.command, key: binding.key });
+    }
+    return [...clear, ...assign];
+  }
   let serial = 0;
   const edits = new Map<string, GameValue>();
   const rows = new Map<string, GameRow>();
   const value = (id: string) => edits.has(id) ? edits.get(id) : rows.get(id)?.value;
-  const dirty = () => edits.size > 0 || assignments.length > 0 || resetKeys;
+  const dirty = () => edits.size > 0 || resetKeys || assignments().length > 0;
   const main = element(host, 'div', 'go-main');
   const nav = element(main, 'nav', 'go-nav');
   nav.setAttribute('aria-label', t('Game Options'));
@@ -95,7 +108,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     main.toggleAttribute('inert', pending);
     for (const b of nav.querySelectorAll<HTMLButtonElement>('button')) {
       const current = b.dataset.page as Page;
-      const changed = current === 'Keyboard' ? resetKeys || assignments.length > 0
+      const changed = current === 'Keyboard' ? resetKeys || assignments().length > 0
         : pageRows(current).some(r => edits.has(r.id));
       b.toggleAttribute('data-edited', changed);
     }
@@ -108,7 +121,6 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
 
   function revert() {
     edits.clear();
-    assignments = [];
     resetKeys = false;
     bindings = (savedBindings ?? []).map(b => ({ ...b }));
   }
@@ -162,7 +174,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     try {
       const result = await gameOptions(ctx.target, {
         revision: snapshot.revision, changes: Object.fromEntries(edits),
-        bindings: assignments, resetKeys,
+        bindings: assignments(), resetKeys,
       });
       // Commit the new revision even if the follow-up rules check fails.
       accept(result);
@@ -334,7 +346,6 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     select.onchange = () => { keyboardGroup = select.value; render(); };
     button(tools,msg('Restore defaults','恢复默认'),() => {
       resetKeys = true;
-      assignments = [];
       for (const b of bindings) { b.key = b.defaultKey; b.name = b.defaultName; }
       render();
     },'go-secondary').disabled = running || stale;
@@ -357,7 +368,8 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
         if (!key.hasAttribute('aria-pressed') || event.key === 'Tab') return;
         event.preventDefault();
         event.stopPropagation();
-        if (event.key === 'Escape') return key.blur();
+        const modified = event.shiftKey || event.ctrlKey || event.altKey || event.metaKey;
+        if (event.key === 'Escape' && !modified) return key.blur();
         if (event.repeat || ['Shift','Control','Meta','Alt'].includes(event.key)) return;
         // The desktop keyboard contract uses a virtual key in the low byte.
         const vk = event.keyCode;
@@ -365,7 +377,12 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
           message(msg('Unsupported key','不支持此按键'),true);
           return;
         }
-        const code = event.key === 'Delete' ? 0
+        if (!modified && (vk === 32 || (event.key === 'Delete' && [27,32,46].includes(binding.key)))) {
+          message(msg('The game reserves Esc, Space and Delete. Choose another key or add a modifier.',
+            '游戏保留 Esc、空格和 Delete。请选择其他按键或使用组合键。'),true);
+          return;
+        }
+        const code = event.key === 'Delete' && !modified ? 0
           : vk | (event.shiftKey ? 256 : 0) | (event.ctrlKey ? 512 : 0) | (event.altKey ? 1024 : 0);
         const owner = bindings.find(b => b !== binding && b.key === code && code);
         if (owner) {
@@ -376,7 +393,6 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
           binding.key = code;
           binding.name = code ? [event.altKey && 'Alt',event.ctrlKey && 'Ctrl',event.shiftKey && 'Shift',
             event.key === ' ' ? 'Space' : event.key.toUpperCase()].filter(Boolean).join('+') : '';
-          assignments.push({command:binding.command,key:code});
         }
         render(contents.scrollTop);
       };

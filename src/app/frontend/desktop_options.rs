@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::OnceLock;
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -91,19 +90,10 @@ fn lock_file(dir: &Path) -> std::io::Result<File> {
 
 /// A game retains its in-memory settings until exit. Multiple game readers are
 /// fine, but an external editor must never commit underneath a running game.
-pub(crate) fn hold_game_profile(dir: &Path) {
-    static SESSION: OnceLock<File> = OnceLock::new();
-    if SESSION.get().is_none() {
-        match lock_file(dir).and_then(|file| {
-            file.lock_shared()?;
-            Ok(file)
-        }) {
-            Ok(file) => {
-                let _ = SESSION.set(file);
-            }
-            Err(error) => log::warn!("Could not reserve the settings profile: {error}"),
-        }
-    }
+pub(crate) fn hold_game_profile(dir: &Path) -> std::io::Result<File> {
+    let file = lock_file(dir)?;
+    file.lock_shared()?;
+    Ok(file)
 }
 
 fn revision(config: &GameConfig, bytes: &[u8]) -> String {
@@ -145,6 +135,19 @@ fn patch_options(
         }
     }
     output
+}
+
+/// A normal probe uses defaults until VERA.INI exists. The first save can
+/// therefore activate legacy rules even when the only edit was a volume.
+fn changes_rules(previous: Option<&RetailOptionsProfile>, after: &RetailOptionsProfile) -> bool {
+    let Some(before) = previous else {
+        return true;
+    };
+    before.personal_rules() != after.personal_rules()
+        || before.ares() != after.ares()
+        || before.kratos() != after.kratos()
+        || before.phobos() != after.phobos()
+        || before.npatch() != after.npatch()
 }
 
 fn write_profile(config: &GameConfig, original: &[u8], output: &[u8]) -> Result<()> {
@@ -198,12 +201,12 @@ pub(super) fn run(
     } else {
         None
     };
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
+    let (bytes, existing) = match fs::read(&path) {
+        Ok(bytes) => (bytes, true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && installed => {
-            profile_file::legacy_snapshot(&config.paths)?
+            (profile_file::legacy_snapshot(&config.paths)?, false)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
         Err(e) => return Err(e).context("Cannot read game options"),
     };
     if let Some(expected) = &request.revision {
@@ -221,22 +224,19 @@ pub(super) fn run(
     let devices =
         controls::Devices::new(&request.displays, window.width as u32, window.height as u32);
     let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
-    let rules_changed = before.personal_rules() != after.personal_rules()
-        || before.ares() != after.ares()
-        || before.kratos() != after.kratos()
-        || before.phobos() != after.phobos()
-        || before.npatch() != after.npatch();
     let mut output = patch_options(&before, &after, &bytes);
     let keyboard = if request.keyboard || request.edits_keys() {
         keyboard::edit(&config, active, &before, &request, &mut output)?
     } else {
         Value::Null
     };
+    let save = request.writing() && output != bytes;
+    let rules_changed = save && changes_rules(existing.then_some(&before), &after);
     let result = serde_json::to_string(&json!({
         "version": 1, "revision":revision(&config,&output), "rows":rows, "keyboard":keyboard,
         "rulesChanged": rules_changed, "installed":installed, "screens":devices.screens,
     }))?;
-    if request.writing() && output != bytes {
+    if save {
         write_profile(&config, &bytes, &output)?;
     }
     Ok(result)

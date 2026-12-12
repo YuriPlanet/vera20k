@@ -17,6 +17,67 @@ fn read(bytes: &[u8]) -> RetailOptionsProfile {
 }
 
 #[test]
+fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let selected = root.join("selected");
+    for (name, value) in [("previous", "no"), ("selected", "yes"), ("custom", "no")] {
+        let directory = root.join(name);
+        fs::create_dir(&directory).unwrap();
+        fs::write(
+            directory.join("RA2MD.INI"),
+            format!("[VERA]\nOriginalAI={value}\n[Audio]\nScoreVolume=0.3\n"),
+        )
+        .unwrap();
+    }
+    let load = |profile: &str| {
+        fs::write(
+            root.join("config.toml"),
+            format!("[paths]\nra2_dir='previous'\n{profile}"),
+        )
+        .unwrap();
+        GameConfig::load_from(root, &root.join("vera20k"))
+            .unwrap()
+            .with_retail_directory(selected.clone())
+            .unwrap()
+    };
+    let config = load("");
+    let legacy = profile_file::legacy_snapshot(&config.paths).unwrap();
+    let profile = read(&legacy);
+    assert!(profile.original_ai());
+    let changes = BTreeMap::from([("Score".into(), json!(60))]);
+    let (after, _) = controls::edit(&profile, &changes, &devices()).unwrap();
+    assert!(changes_rules(None, &after));
+    assert!(!changes_rules(Some(&profile), &after));
+    let imported = read(&patch_options(&profile, &after, &legacy));
+    assert!(imported.original_ai());
+    assert_eq!(imported.score_volume(), 0.6);
+
+    let custom = load("settings_dir='custom'\n");
+    assert_eq!(custom.paths.legacy_settings_dir(), root.join("custom"));
+    assert!(!read(&profile_file::legacy_snapshot(&custom.paths).unwrap()).original_ai());
+}
+
+#[test]
+fn game_lock_ends_with_the_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let lock = hold_game_profile(directory.path()).unwrap();
+    let writer = lock_file(directory.path()).unwrap();
+    assert!(writer.try_lock().is_err());
+    drop(lock);
+    writer.try_lock().unwrap();
+}
+
+#[test]
+fn startup_keys_are_reserved_only_without_modifiers() {
+    for key in [27, 32, 46] {
+        assert!(keyboard::validate_key(key).is_err());
+        assert!(keyboard::validate_key(key | 512).is_ok());
+    }
+    assert!(keyboard::validate_key(0).is_ok());
+}
+
+#[test]
 fn profile_changes_between_read_and_replace_survive() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
