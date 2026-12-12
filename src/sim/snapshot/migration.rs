@@ -363,9 +363,10 @@ const TIMER_BLINK_COLOR_FIVE: &[u8] = &[5, 0, 0, 0];
 const PHOBOS_PRONE_SPEED_AND_LAND_ONLY: u32 = 0xEF9A_0D92;
 const INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY: (&str, &[&str]) =
     ("InfantryArt", &["secondary_fire_sequence_land_only"]);
-/// The merged writer stores main's prone-speed fields and this branch's
-/// keep-target latch; it is the current writer.
-const PHOBOS_PRONE_SPEED_AND_KEEP_TARGET: u32 = 0xC1EC_E1B8;
+// The merged writer stores main's prone-speed fields and this branch's
+// keep-target latch; its test build's added overlay fields give the layout
+// the frozen save check and players on this build name.
+const PHOBOS_PRONE_SPEED_AND_KEEP_TARGET: u32 = 0xA77B_E06C;
 const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
 const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
     "TerrainObjectStore",
