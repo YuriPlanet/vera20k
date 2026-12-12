@@ -93,6 +93,18 @@ impl AnimStore {
         self.anims.get(&id)
     }
 
+    /// Animation timing cannot change the owner or attached projectile.
+    /// Keep frame advances out of the pointer-expiry listener's input.
+    #[inline]
+    pub(super) fn runtime_mut(&mut self, id: AnimId) -> Option<&mut super::AnimRuntime> {
+        let anim = if is_local_anim_id(id) {
+            self.local.get_mut(&id)?
+        } else {
+            self.anims.get_mut(&id)?
+        };
+        Some(&mut anim.runtime)
+    }
+
     pub fn get_mut(&mut self, id: AnimId) -> Option<&mut AnimObject> {
         let stored = self.anims.len();
         let anim = if is_local_anim_id(id) {

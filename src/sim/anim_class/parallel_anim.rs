@@ -23,7 +23,7 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::ai::{
-    AnimBoundary, advance_anim_boundary, deals_frame_damage, reaches_middle,
+    AnimBoundary, advance_runtime_boundary, deals_frame_damage, is_middle_frame,
     trailer_cadence_matches,
 };
 use crate::sim::anim_class::{AnimId, AnimRuntime, AnimStore};
@@ -61,9 +61,7 @@ pub(crate) fn compute_anim_batch(
     view: &ParallelAnimView<'_>,
     anim_ids: &[AnimId],
 ) -> Vec<AnimPlan> {
-    crate::sim::parallel::filter_map_indices(anim_ids.len(), |idx| {
-        Some(compute_anim_one(view, anim_ids[idx]))
-    })
+    crate::sim::parallel::map(anim_ids, |&id| compute_anim_one(view, id))
 }
 
 fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
@@ -129,22 +127,24 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
         return AnimPlan::NoOp;
     }
 
-    let mut local = anim.clone();
-    local
-        .runtime
+    let mut runtime = anim.runtime.clone();
+    runtime
         .frame_timer
-        .start(current_frame, i32::from(local.runtime.rate_reload));
-    local.runtime.current_frame = local
-        .runtime
-        .current_frame
-        .wrapping_add(local.runtime.frame_step);
-    if deals_frame_damage(config, &local) || reaches_middle(config, &local) {
+        .start(current_frame, i32::from(runtime.rate_reload));
+    runtime.current_frame = runtime.current_frame.wrapping_add(runtime.frame_step);
+    // Bounce objects have already been deferred above.
+    if deals_frame_damage(config, anim) || is_middle_frame(config, runtime.current_frame) {
         return AnimPlan::Deferred;
     }
-    match advance_anim_boundary(&mut local, config) {
-        AnimBoundary::Continue | AnimBoundary::Bounce => AnimPlan::UpdateRuntime(local.runtime),
+    match advance_runtime_boundary(
+        &mut runtime,
+        anim.effective_end,
+        anim.effective_loop_end,
+        config,
+    ) {
+        AnimBoundary::Continue | AnimBoundary::Bounce => AnimPlan::UpdateRuntime(runtime),
         AnimBoundary::Loop if config.random_loop_delay.is_none() => {
-            AnimPlan::UpdateRuntime(local.runtime)
+            AnimPlan::UpdateRuntime(runtime)
         }
         AnimBoundary::Loop | AnimBoundary::Complete => AnimPlan::Deferred,
     }
@@ -162,18 +162,18 @@ pub(crate) fn apply_pure_anim_batch(
         match plan {
             AnimPlan::NoOp => {}
             AnimPlan::ClearFirstAiGuard => {
-                if let Some(anim) = anims.get_mut(id) {
-                    anim.runtime.first_ai_guard = false;
+                if let Some(runtime) = anims.runtime_mut(id) {
+                    runtime.first_ai_guard = false;
                 }
             }
             AnimPlan::DecrementDelay => {
-                if let Some(anim) = anims.get_mut(id) {
-                    anim.runtime.delay_remaining = anim.runtime.delay_remaining.wrapping_sub(1);
+                if let Some(runtime) = anims.runtime_mut(id) {
+                    runtime.delay_remaining = runtime.delay_remaining.wrapping_sub(1);
                 }
             }
-            AnimPlan::UpdateRuntime(runtime) => {
-                if let Some(anim) = anims.get_mut(id) {
-                    anim.runtime = runtime.clone();
+            AnimPlan::UpdateRuntime(updated) => {
+                if let Some(runtime) = anims.runtime_mut(id) {
+                    runtime.clone_from(updated);
                 }
             }
             AnimPlan::Deferred => deferred.push(id),
@@ -246,6 +246,11 @@ mod tests {
         let mut sim_ser = rival_arena(&rules, 0x81);
         let id_par = spawn_anim(&mut sim_par, &rules, "PUFF", 3);
         let id_ser = spawn_anim(&mut sim_ser, &rules, "PUFF", 3);
+        use crate::sim::anim_class::AnimTouchReader;
+        use crate::sim::touch_log::Touched;
+
+        let reader = AnimTouchReader::ExpiryListeners;
+        let _ = sim_par.substrate.anims.take_touched(reader);
         assert_eq!(id_par, id_ser);
 
         // Step 1: first_ai_guard clears purely.
@@ -307,6 +312,11 @@ mod tests {
         };
         assert_eq!(plans, vec![AnimPlan::DecrementDelay]);
         assert!(apply_pure_anim_batch(&mut sim_par.substrate.anims, &[id_par], &plans).is_empty());
+
+        assert!(matches!(
+            sim_par.substrate.anims.take_touched(reader),
+            Touched::Ids(ids) if ids.is_empty()
+        ));
 
         let plans_start = {
             let view = ParallelAnimView {
