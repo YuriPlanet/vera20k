@@ -2391,16 +2391,15 @@ impl crate::sim::world::ObjectSubstrate {
     /// Health 0; a death whose `Do_Action` was refused (a sequence with no
     /// frames, `0x0051D70F`) left the previous action, and is raised here.
     pub(crate) fn infantry_health_reset(&mut self, id: u64) {
-        if !self.entities.health(id).is_some_and(|h| h.current() <= 0) {
-            return;
-        }
-        if let Some((actor, mut hot)) = self.entities.hot_slot_mut(id)
-            && actor
-                .mission_leaf
-                .as_infantry()
-                .is_some_and(|leaf| !in_death_sequence(leaf.doing()))
-        {
-            hot.health_mut().set(1);
+        let needs_reset = self.entities.get_with_core(id).is_some_and(|(actor, core)| {
+            core.health().current() <= 0
+                && actor
+                    .mission_leaf
+                    .as_infantry()
+                    .is_some_and(|leaf| !in_death_sequence(leaf.doing()))
+        });
+        if needs_reset && let Some(health) = self.entities.health_mut(id) {
+            health.set(1);
         }
     }
 }

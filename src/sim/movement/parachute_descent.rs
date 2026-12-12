@@ -1119,11 +1119,12 @@ mod canopy_tests {
         // Entity serde is the production snapshot payload. Keep this regression
         // on the new retained field rather than synthetic envelope metadata.
         let bytes = serde_json::to_vec(sim.entities().get(id).unwrap()).unwrap();
+        let hot = sim.entities().hot_of(id).unwrap();
         let expected = sim.state_hash();
         sim.notify_anim_pointer_expired(canopy);
         assert_ne!(sim.state_hash(), expected);
         let restored: GameEntity = serde_json::from_slice(&bytes).unwrap();
-        sim.substrate.entities.insert(restored);
+        sim.substrate.entities.insert_with_hot_for_test(restored, hot);
         assert_eq!(sim.state_hash(), expected);
         assert_eq!(
             sim.entities().get(id).unwrap().parachute_animation(),

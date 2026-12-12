@@ -1216,11 +1216,12 @@ fn unit_fire_tail(
             effects,
         );
     }
-    if let Some(entity) = entities.get(id) {
+    if let Some((slot, entity)) = entities.get_in_hot_slot(id) {
         let binary_frame = session.binary_frame();
         let mut facing = UnitFacingUpdate::from_facing_update(
             id,
-            crate::sim::movement::turret::facing_update(
+            crate::sim::movement::turret::facing_update_at_slot(
+                slot,
                 entity,
                 &*entities,
                 terrain_objects,

@@ -1211,12 +1211,11 @@ impl Simulation {
                 );
             }
         }
-        let Some(status) = self.substrate.entities.status(id) else {
+        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
             return ObjectAiOutcome::default();
         };
-        let Some((entity, quiet)) = self.substrate.entities.get_and_quiet(id) else {
-            return ObjectAiOutcome::default();
-        };
+        let status = self.substrate.entities.status_at(slot);
+        let quiet = self.substrate.entities.is_quiet_at(slot);
         // A member past its UnInit (`+0x90` clear) that Logic still holds: a
         // rider killed inside an open-topped transport stays in the vector
         // until its destructor (`0x005F3D75`). `FootClass::AI @ 0x004DA530`

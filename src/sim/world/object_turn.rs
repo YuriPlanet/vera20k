@@ -3166,13 +3166,10 @@ impl Simulation {
                 let (tube_active_at_entry, was_structure, entered_quiet) = sim
                     .substrate
                     .entities
-                    .get_and_quiet(stable_id)
-                    .map_or((false, false, false), |(entity, quiet)| {
-                        let status = sim
-                            .substrate
-                            .entities
-                            .status(stable_id)
-                            .unwrap_or_default();
+                    .get_in_hot_slot(stable_id)
+                    .map_or((false, false, false), |(slot, entity)| {
+                        let quiet = sim.substrate.entities.is_quiet_at(slot);
+                        let status = sim.substrate.entities.status_at(slot);
                         (
                             !quiet && tube_active(entity, status),
                             entity.category() == EntityCategory::Structure,
@@ -3364,15 +3361,12 @@ impl Simulation {
                     && sim
                         .substrate
                         .entities
-                        .status(stable_id)
-                        .is_none_or(|status| {
+                        .slot_of(stable_id)
+                        .is_none_or(|slot| {
+                            let status = sim.substrate.entities.status_at(slot);
                             status.is_dying()
-                                || (sim
-                                    .substrate
-                                    .entities
-                                    .category_of(stable_id)
-                                    .is_some_and(EntityCategory::is_foot)
-                                    && !status.is_object_alive())
+                                || (!status.is_object_alive()
+                                    && sim.substrate.entities.category_at(slot).is_foot())
                         })
                 {
                     return Ok(outcome);

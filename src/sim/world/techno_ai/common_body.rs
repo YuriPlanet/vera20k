@@ -1581,10 +1581,13 @@ pub(super) fn target_reach_step(
     effects: &mut FrameEffects<'_>,
 ) {
     use crate::sim::combat::TargetKind;
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(slot) = sim.substrate.entities.slot_of(id) else {
         return;
     };
-    let Some(target) = sim.substrate.entities.attack_target_of(id) else {
+    let Some(target) = sim.substrate.entities.attack_target_at(slot).target() else {
+        return;
+    };
+    let Some(entity) = sim.substrate.entities.get_slot(slot) else {
         return;
     };
     if !target_reach_asks(&*sim.team_script_vm, id, entity) {
@@ -1824,7 +1827,13 @@ pub(in crate::sim::world) fn allied_target_drops(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some(slot) = entities.slot_of(id) else {
+        return false;
+    };
+    if entities.attack_target_at(slot).target().is_none() {
+        return false;
+    }
+    let Some(entity) = entities.get_slot(slot) else {
         return false;
     };
     allied_target_drops_entity(
@@ -2010,10 +2019,11 @@ pub(super) fn techno_after_acquisition(
     // A quiet unit carries no bomb and no manager, is at full strength and
     // cannot cloak (`world::quiet_units`); each step below would find so.
     // The mission and scan before may have written it: asked here.
-    let Some((mut entity, quiet)) = sim.substrate.entities.get_and_quiet(id) else {
+    let Some((slot, mut entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return false;
     };
-    let mut status = sim.substrate.entities.status(id).unwrap_or_default();
+    let quiet = sim.substrate.entities.is_quiet_at(slot);
+    let mut status = sim.substrate.entities.status_at(slot);
     // Defense-in-depth: never let `QUIET` skip an attached bomb's fuse step
     // even in release builds where `check_quiet` debug assertions are off.
     if !quiet || sim.bombs.has_bomb(id) {

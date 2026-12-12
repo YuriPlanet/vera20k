@@ -727,8 +727,9 @@ impl Simulation {
         }
 
         // Decide every clear from a read, then hand the listener out mutably
-        // only when one applies (see `drops_contact`).
-        let Some(listener) = self.substrate.entities.get(listener_id) else {
+        // only when one applies (see `drops_contact`). Re-read the hot row so
+        // `mission` reflects any `mission_restore_represented` commit above.
+        let Some((listener, listener_hot)) = self.substrate.entities.get_with_hot(listener_id) else {
             return;
         };
         // `+0x2B8` is cleared on an exact match under `allowClear` alone — the
@@ -783,7 +784,7 @@ impl Simulation {
         let retain_capture_nav = current_nav_matches
             && listener.category() == EntityCategory::Infantry
             && listener.seldom.removal_facts.occupier()
-            && listener_mission.current().known()
+            && listener_hot.mission().current().known()
                 == Some(crate::sim::mission::MissionType::Capture)
             && expired_object_alive
             && expired_health > 0

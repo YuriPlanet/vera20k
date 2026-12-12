@@ -650,15 +650,6 @@ pub(crate) fn open_topped_cargo_range(
     shortest
 }
 
-fn current_weapon_index(obj: &ObjectType, facts: AttackerFacts) -> i32 {
-    // GetCurrentWeapon70E1A0 reads CurrentWeaponNumber only with HasTurrets.
-    if obj.turret_count > 0 {
-        facts.current_weapon_number
-    } else {
-        0
-    }
-}
-
 /// `TechnoClass::GetCurrentWeapon @ 0x0070E1A0` (vt+0x3F4): GetWeapon
 /// (vt+0x3F8, [`get_weapon`]) of the gunner slot of a `TurretCount>0` type,
 /// slot 0 otherwise, so an occupied building answers its firing occupant's
@@ -670,14 +661,11 @@ pub fn current_weapon<'r>(
     rules: &'r RuleSet,
     interner: &StringInterner,
 ) -> Option<&'r WeaponType> {
-    let index = current_weapon_index(
-        obj,
-        attacker_facts(
-            entity,
-            crate::sim::mission::MissionCom::default(),
-            obj,
-        ),
-    );
+    let index = if obj.turret_count > 0 {
+        entity.current_weapon_number()
+    } else {
+        0
+    };
     get_weapon(entity, obj, index, entities, rules, interner)
 }
 
