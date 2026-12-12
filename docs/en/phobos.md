@@ -22,6 +22,7 @@ match reach the same answer from the same rules, mode and map
 - [Target zone scan](phobos-target-zone.md)
 - [Target scan and guard ranges](phobos-guard-range.md)
 - [Team-member considered-as types](phobos-team-member-considered-as.md)
+- [Global default values](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` and `MindControlRingOffset`)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`[General]` and per-type `SubterraneanHeight` / `SubterraneanSpeed`)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
 - [The image swap](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
@@ -108,6 +109,7 @@ Supported extensions:
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lets hunting units and Phobos' attack script actions pick targets outside their movement zone)
 - [Target scan and guard ranges](phobos-guard-range.md) (`AreaGuardRange` replaces `GuardRange` on Area Guard, and `MaxGuardRange` caps the doubled scan range)
 - [Team-member considered-as types](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lets an existing unit fill a listed type's TaskForce slot in AI and `Create Team` recruitment)
+- [Global default values for some vanilla/Ares keys](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` and `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` back up the per-type keys)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`SubterraneanHeight` and `SubterraneanSpeed` globally and per TechnoType)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
@@ -191,6 +193,8 @@ The features ported here originate with:
 - Target scan and guard range customization (`AreaGuardRange`, `MaxGuardRange`) -
   **Starkku**.
 - Team-member considered-as types (`TeamMember.ConsideredAs`) - **NetsuNegi**.
+- Global default values for `PreventScatter`, `LeptonMindControlOffset` and
+  `MindControlRingOffset` - **Noble_Fish**.
 - Unlimited skirmish colours - **Morton**.
 - Superweapon sidebar - **NetsuNegi**, **CrimRecya**.
 - Prone speed customization - **TaranDahl**.
@@ -228,9 +232,9 @@ the merged pull requests that carried each chain:
   `AllowDamageOnSelf`, `DecloakDamagedTargets`, projectile gravity, custom
   explosion behaviour, the airstrike flare colours, AttachEffect with the
   critical-hit chain, the building-provided self-heal chain, the team-member
-  considered-as chain, the target scan/guard range chain, the
-  `DisableOveroptimizationInTargeting` switch, and the `$Include`/`$Inherits`
-  native hooks.
+  considered-as chain, the global default-value chain, the target
+  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, and
+  the `$Include`/`$Inherits` native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
 - **CCDawn** — the Phobos build description drawn at the tactical view's
   top right.

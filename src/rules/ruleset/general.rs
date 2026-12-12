@@ -866,6 +866,20 @@ pub struct GeneralRules {
     /// end depths, which `TechnoClass_DrawAirstrikeFlare_LineColor`
     /// (`0x007058F6`) then gives the whole beam.
     pub airstrike_line_z_adjust: i32,
+    /// Phobos `[AudioVisual] LeptonMindControlOffset=`, a `RulesExt`
+    /// `Valueable<int>` (default 70, `src/Ext/Rules/Body.h:443`/`:963`): what
+    /// `TechnoTypeClass_CTOR` (`DEFINE_HOOK(0x711835, TechnoTypeClass_CTOR,
+    /// 0x5)`, `src/Ext/TechnoType/Body.cpp:1945`) seeds every new type with, so
+    /// a type that writes the key itself overrides it. The capture manager
+    /// adds it to a captured victim's Z before drawing the control line.
+    pub phobos_lepton_mind_control_offset: i32,
+    /// Phobos `[AudioVisual] MindControlRingOffset=`, the same `RulesExt`
+    /// `Valueable<int>` group (default 140, `src/Ext/Rules/Body.h:444`/`:964`)
+    /// the same constructor hook writes. The type's own
+    /// `MindControlRingOffset=` (`TechnoTypeClass+0x60C`, read `0x00714350`,
+    /// constructor default 0x8C) overrides it. The ring's height above a
+    /// captured non-building's coordinate.
+    pub phobos_mind_control_ring_offset: i32,
     /// AudioVisual66B832..66B857, Rules+18A8; constructor6678B0=0. The
     /// Phobos building hook gives an active Iron Curtain this entry's word when
     /// the object is not `ForceShielded`; stock building draws do not read it.
@@ -2453,6 +2467,8 @@ impl Default for GeneralRules {
             color_add_use_8bit_rgb: false,
             airstrike_line_color: [255, 0, 0],
             airstrike_line_z_adjust: 0,
+            phobos_lepton_mind_control_offset: 70,
+            phobos_mind_control_ring_offset: 140,
             iron_curtain_color: 0,
             berserk_color: 0,
             airstrike_abort_sound: None,
@@ -3174,6 +3190,20 @@ impl GeneralRules {
         let airstrike_line_z_adjust = phobos_read(|| {
             audio_visual.read_ares_int("AirstrikeLineZAdjust", defaults.airstrike_line_z_adjust)
         });
+        // Phobos `RulesExt` seeds every TechnoType constructor from these two
+        // `[AudioVisual]` offsets; the per-type Ares reads override them.
+        let phobos_lepton_mind_control_offset = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "LeptonMindControlOffset",
+                defaults.phobos_lepton_mind_control_offset,
+            )
+        });
+        let phobos_mind_control_ring_offset = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "MindControlRingOffset",
+                defaults.phobos_mind_control_ring_offset,
+            )
+        });
         // Phobos PipScale globals are `[AudioVisual]` reads, independent of
         // ReadGeneral, so they bind before the missing-[General] return too.
         let pip_generic_size = phobos_read(|| {
@@ -3273,6 +3303,8 @@ impl GeneralRules {
                 color_add_use_8bit_rgb,
                 airstrike_line_color,
                 airstrike_line_z_adjust,
+                phobos_lepton_mind_control_offset,
+                phobos_mind_control_ring_offset,
                 pip_generic_size,
                 pip_generic_buildings_size,
                 pip_ammo_size,
@@ -4237,6 +4269,8 @@ impl GeneralRules {
             color_add_use_8bit_rgb,
             airstrike_line_color,
             airstrike_line_z_adjust,
+            phobos_lepton_mind_control_offset,
+            phobos_mind_control_ring_offset,
             iron_curtain_color: defaults.iron_curtain_color,
             berserk_color: defaults.berserk_color,
             parachute_max_fall_rate: defaults.parachute_max_fall_rate,

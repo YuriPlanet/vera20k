@@ -89,7 +89,9 @@ impl RuleSet {
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
         rules.clear_npatch_superweapon_actions();
-        if !rules.phobos {
+        if rules.phobos {
+            rules.apply_phobos_global_defaults(processed);
+        } else {
             rules.clear_phobos_locomotor_aliases();
             // Phobos re-enables `[JumpjetControls]` as the TechnoType
             // constructor seed. With the switch off, gamemd keeps its own
@@ -117,6 +119,48 @@ impl RuleSet {
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
+    }
+
+    /// Phobos gives three per-object keys a global fallback. `[AudioVisual]
+    /// LeptonMindControlOffset=`/`MindControlRingOffset=` seed every
+    /// TechnoType constructor (`DEFINE_HOOK(0x711835, TechnoTypeClass_CTOR,
+    /// 0x5)`, `src/Ext/TechnoType/Body.cpp:1945`): the type's own reads
+    /// (`0x00714145` for the Ares key, `0x00714350` for the gamemd ring
+    /// offset) then override them. `[CombatDamage] Warhead.PreventScatter=`
+    /// backs Ares' nullable `[Warhead] PreventScatter=`
+    /// (`AresPreventScatter_Override`, `src/Misc/Hooks.Ares.cpp:417`). The
+    /// type's own read then supplies the value, with whatever its reader
+    /// makes of the text. Only this branch runs, so with the switch off each
+    /// object keeps its constructor/default value (70, 140, false).
+    fn apply_phobos_global_defaults(&mut self, processed: &ProcessedRulesLayers) {
+        let ini = processed.ini();
+        let lepton_offset = self.general.phobos_lepton_mind_control_offset;
+        let ring_offset = self.general.phobos_mind_control_ring_offset;
+        let prevent_scatter = self.combat_damage.phobos_warhead_prevent_scatter;
+        // `LeptonMindControlOffset=` is an Ares type key: only an INI read the
+        // Ares way reaches it, so otherwise the global seed stands for every
+        // type. `MindControlRingOffset=` is a gamemd key (`0x00714350`), read
+        // either way.
+        let ares_read = processed.native_registry_state().reads_ares_way();
+        for object in &mut self.object_list {
+            // Each field is the constructor seed, then the type's own read: an
+            // absent key keeps the seed, while text the reader cannot use is
+            // the reader's own answer (`ReadInt`'s atoi gives zero).
+            let section = ini.section_or_empty(&object.id);
+            object.mind_control_ring_offset =
+                section.read_int("MindControlRingOffset", ring_offset);
+            object.lepton_mind_control_offset = if ares_read {
+                section.read_int("LeptonMindControlOffset", lepton_offset)
+            } else {
+                lepton_offset
+            };
+        }
+        for warhead in &mut self.warhead_types {
+            let section = ini.section_or_empty(&warhead.id);
+            if let Some(ares_rules) = warhead.ares_rules_mut() {
+                ares_rules.seed_prevent_scatter(section, prevent_scatter);
+            }
+        }
     }
 
     /// A Phobos semantic `Locomotor=` alias is parsed in every build so the
@@ -1078,12 +1122,14 @@ impl RuleSet {
         self.general.enter_grinder_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "EnterGrinderSound", None));
-        self.general.psychic_dominator_activate_sound = ini.section("AudioVisual").and_then(
-            |section| sounds.read_rules_reference(section, "PsychicDominatorActivateSound", None),
-        );
-        self.general.genetic_mutator_activate_sound = ini.section("AudioVisual").and_then(
-            |section| sounds.read_rules_reference(section, "GeneticMutatorActivateSound", None),
-        );
+        self.general.psychic_dominator_activate_sound =
+            ini.section("AudioVisual").and_then(|section| {
+                sounds.read_rules_reference(section, "PsychicDominatorActivateSound", None)
+            });
+        self.general.genetic_mutator_activate_sound =
+            ini.section("AudioVisual").and_then(|section| {
+                sounds.read_rules_reference(section, "GeneticMutatorActivateSound", None)
+            });
         self.general.slaves_free_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "SlavesFreeSound", None));
