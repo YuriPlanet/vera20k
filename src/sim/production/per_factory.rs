@@ -45,50 +45,13 @@ fn is_entity_selling(mission: crate::sim::mission::MissionCom) -> bool {
 use super::CancelOutcome;
 use super::can_build::{available_factories, check_build_limit};
 use super::demand::{Demand, normalize_scope};
-use super::factory::{
-    EnqueueOutcome, FactoryHolder, PRODUCTION_STEPS, held_time_to_build_with_speed,
-};
+use super::factory::{EnqueueOutcome, FactoryHolder, held_time_to_build_with_speed};
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, settle_abandoned, start_active_production,
 };
 use super::production_queue::exit_produced_object;
 use super::production_tech::{factory_category_for_building, production_category_for_object};
-use super::production_types::ProductionCategory;
-
-/// Read-only projection of one player factory building's queue slot for the
-/// client's bottom production bar.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlayerFactorySlotView {
-    pub building_id: u64,
-    pub type_id: InternedId,
-    pub display_name: String,
-    /// Native factory category of the building (`Building`, `Infantry`, `Vehicle`, `Aircraft`, `Ship`).
-    pub factory_category: ProductionCategory,
-    /// Queue slot category: identical to `factory_category`, except each
-    /// Construction Yard emits both a `Building` slot and a `Defense` slot.
-    pub queue_category: ProductionCategory,
-    pub is_primary: bool,
-    pub active_type_id: Option<InternedId>,
-    pub active_display_name: Option<String>,
-    pub progress: f32,
-    pub is_ready: bool,
-    pub is_on_hold: bool,
-    /// The product in this slot (if any) plus the waiting orders bound to
-    /// this factory (its scope includes it).
-    pub queued_count: usize,
-    /// The types of the waiting orders bound to this factory, oldest first.
-    pub bound_types: Vec<InternedId>,
-    /// How many of them are bound to this factory alone (a group's orders
-    /// belong to the group).
-    pub own_waiting: usize,
-    pub world_cell: (u16, u16),
-    /// The building is online: not EMPed, powered off or cut from its
-    /// `PoweredBy=` source, so it takes orders.
-    pub online: bool,
-    /// Frames left on a running build: the steps left times the current step
-    /// rate. None when idle, held or finished.
-    pub eta_frames: Option<u32>,
-}
+use super::production_types::{PRODUCTION_STEPS, PlayerFactorySlotView, ProductionCategory};
 
 /// All live owned factory slots for `owner`, in deterministic house building
 /// order. Each Construction Yard emits both a `Building` slot and a `Defense`
@@ -530,6 +493,28 @@ fn any_idle_factory(
     })
 }
 
+/// The lowest-id factory of `available` in `scope` (sorted; empty is ALL)
+/// whose `category` slot holds nothing: where [`pull`] starts an order.
+pub fn next_taker_from_available(
+    production: &super::ProductionState,
+    available: &[u64],
+    scope: &[u64],
+    category: ProductionCategory,
+) -> Option<u64> {
+    debug_assert!(scope.is_sorted(), "per-factory scope must be sorted");
+    available
+        .iter()
+        .copied()
+        .filter(|id| scope.is_empty() || scope.binary_search(id).is_ok())
+        .filter(|&id| {
+            production
+                .factories()
+                .factory(FactoryHolder::PlayerBuilding(id, category))
+                .is_none_or(|factory| factory.object().is_none())
+        })
+        .min()
+}
+
 /// The lowest-id factory of `available` in `scope` (any of them when empty)
 /// whose `category` slot holds nothing: where [`pull`] starts an order.
 fn idle_taker(
@@ -538,11 +523,7 @@ fn idle_taker(
     scope: &[u64],
     category: ProductionCategory,
 ) -> Option<u64> {
-    available
-        .into_iter()
-        .filter(|id| scope.is_empty() || scope.binary_search(id).is_ok())
-        .filter(|&id| factory_idle(sim, id, category))
-        .min()
+    next_taker_from_available(&sim.production, &available, scope, category)
 }
 
 /// The factory an order of `type_id` for `scope` (sorted; empty is ALL)

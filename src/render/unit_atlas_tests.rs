@@ -808,3 +808,19 @@ fn phobos_art_image_swap_names_vehicle_voxel_from_art() {
     let model = UnitModel::load(&assets, "SAPCX", Some(&rules)).expect("SAPC.VXL loads");
     assert_eq!(model.body.unwrap().identity().0, "SAPC");
 }
+
+#[test]
+fn ground_vehicles_get_shadow_models_without_jumpjet_locomotor_warheads() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TNK\n1=SHP\n2=TUN\n\
+         [TNK]\nStrength=100\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [SHP]\nStrength=100\nLocomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n\
+         [TUN]\nStrength=100\nLocomotor={4A582743-9839-11d1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    for id in ["TNK", "SHP", "TUN"] {
+        let shadow = ShadowModel::for_type(&rules, id)
+            .unwrap_or_else(|| panic!("{id} must admit native shadow templates without Magnetron"));
+        assert!(shadow.ground, "{id} should mark ground shadow support");
+    }
+}

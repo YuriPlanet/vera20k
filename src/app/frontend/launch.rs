@@ -13,28 +13,17 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::app::diagnostics::shell_capture::{
     self, AppLaunchMode as ShellAppLaunchMode, ShellCaptureRequest,
 };
-use crate::app::diagnostics::tactical_capture::profile::{
-    CHECKPOINT_RADAR_ONLINE_V2, SealedJsonFile, TacticalCaptureContract, TacticalCaptureProfile,
-    validate_new_output_directory,
+use crate::app::diagnostics::tactical_capture::request::TACTICAL_CAPTURE_FLAG;
+pub use crate::app::diagnostics::tactical_capture::request::{
+    TacticalCaptureCheckpoint, TacticalCaptureRequest,
 };
 use crate::app::frontend::startup_options::{
     RetailStartupOptions, StartupExit, consume_retail_switches,
 };
-use crate::skirmish_launch::SkirmishLaunchSession;
-
-use crate::app::diagnostics::tactical_capture::session::MapCaptureProfile;
-
-const TACTICAL_CAPTURE_FLAG: &str = "--tactical-capture";
-/// Hidden replay-to-video run; its values are sealed from the retail switch
-/// table just like the capture harnesses'. Built only with `--features video`.
 #[cfg(feature = "video")]
-const REPLAY_VIDEO_FLAG: &str = "--replay-video";
+use crate::app::diagnostics::replay_video::REPLAY_VIDEO_FLAG;
 #[cfg(feature = "video")]
-const REPLAY_VIDEO_USAGE: &str = "\
-usage: vera20k --replay-video --replay <replay.json> --ra2-dir <retail-directory> \
---out <new.mp4> [--width <px>] [--height <px>] [--every <ticks>] \
-[--max-ticks <n>] [--ffmpeg <program>] [--full-map] \
-[--hide-ui] [--hide-cursor]";
+pub use crate::app::diagnostics::replay_video::ReplayVideoRequest;
 
 /// Standalone replay verification runs before window, audio, profile or online
 /// service startup. Retail bytes are opened read-only by the existing loader.
@@ -209,6 +198,26 @@ where
     }
     Some((|| {
         let (mod_switch, mut args) = crate::app::mods::take_switch(args)?;
+        // Older engines reject unknown probe switches without launching the GUI.
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if args.first().is_some_and(|flag| flag == "--options") {
+            args.remove(0);
+            let stdin = args.first().is_some_and(|flag| flag == "--stdin");
+            if stdin {
+                args.remove(0);
+            }
+            let options = parse_probe_args(args.into_iter())?;
+            ensure!(
+                options.room.is_none() && options.map.is_none(),
+                "options cannot target a room or map"
+            );
+            return super::desktop_options::run(
+                options.ra2_dir.as_deref(),
+                mod_switch.as_ref(),
+                options.lang.as_deref(),
+                stdin,
+            );
+        }
         let ares = match args.iter().position(|arg| arg == OsStr::new("--ares")) {
             Some(at) => {
                 let setting = args
@@ -419,34 +428,6 @@ pub struct ReplayLaunchRequest {
     pub(crate) video: Option<ReplayVideoRequest>,
 }
 
-/// Sealed options of `--replay-video`. The replay bytes and the map are the
-/// same ones the visible replay launch resolves; only the output differs.
-#[cfg(feature = "video")]
-#[derive(Debug, Clone)]
-pub struct ReplayVideoRequest {
-    pub(crate) replay: std::sync::Arc<crate::sim::replay::ReplayLog>,
-    /// The `--replay` file's name, printed in the watermark. The log itself
-    /// has no path.
-    pub(crate) replay_name: String,
-    pub(crate) retail_dir: PathBuf,
-    pub(crate) map_beside: Option<String>,
-    pub(crate) replay_sha256: String,
-    pub(crate) output: PathBuf,
-    pub(crate) ffmpeg: String,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    /// Recorded ticks between retained frames. The output rate is the
-    /// replay's own tick rate divided by this number.
-    pub(crate) every: u32,
-    pub(crate) max_ticks: Option<u64>,
-    /// Frame the whole playable map instead of following the recorded camera.
-    pub(crate) full_map: bool,
-    /// Omit the sidebar, command bar and other screen-fixed HUD from frames.
-    pub(crate) hide_ui: bool,
-    /// Omit the in-game software cursor from frames.
-    pub(crate) hide_cursor: bool,
-}
-
 /// The replay's own folder, then the one above it. A `-SPAWN` launch keeps
 /// its map beside `spawn.ini` in the folder it runs in (`resolve_client_map`),
 /// and the game writes its replays to `replays/` there.
@@ -539,293 +520,7 @@ fn parse_replay_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
 /// search.
 #[cfg(feature = "video")]
 fn parse_replay_video_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
-    let mut args = args.into_iter();
-    ensure!(
-        args.next().as_deref() == Some(OsStr::new(REPLAY_VIDEO_FLAG)),
-        "--replay-video must be first; {REPLAY_VIDEO_USAGE}"
-    );
-    let mut replay = None;
-    let mut retail_dir = None;
-    let mut output = None;
-    let mut ffmpeg = "ffmpeg".to_owned();
-    let mut width = 1920_u32;
-    let mut height = 1080_u32;
-    let mut every = 3_u32;
-    let mut max_ticks = None;
-    let mut full_map = false;
-    let mut hide_ui = false;
-    let mut hide_cursor = false;
-    let number = |flag: &str, value: OsString| -> Result<u64> {
-        let text = value
-            .to_str()
-            .with_context(|| format!("{flag} must be UTF-8"))?;
-        text.parse()
-            .with_context(|| format!("{flag} must be a number"))
-    };
-    while let Some(flag) = args.next() {
-        match flag.to_str() {
-            Some("--replay") => {
-                let value = PathBuf::from(args.next().context("--replay needs a file")?);
-                ensure!(
-                    replay.replace(value).is_none(),
-                    "duplicate --replay; {REPLAY_VIDEO_USAGE}"
-                );
-            }
-            Some("--ra2-dir") => {
-                let value = PathBuf::from(args.next().context("--ra2-dir needs a directory")?);
-                ensure!(
-                    retail_dir.replace(value).is_none(),
-                    "duplicate --ra2-dir; {REPLAY_VIDEO_USAGE}"
-                );
-            }
-            Some("--out") => {
-                let value = PathBuf::from(args.next().context("--out needs a new .mp4 file")?);
-                ensure!(
-                    output.replace(value).is_none(),
-                    "duplicate --out; {REPLAY_VIDEO_USAGE}"
-                );
-            }
-            Some("--ffmpeg") => {
-                let value = args.next().context("--ffmpeg needs a program name")?;
-                ffmpeg = value.to_str().context("--ffmpeg must be UTF-8")?.to_owned();
-            }
-            Some("--width") => {
-                let value = number("--width", args.next().context("--width needs a number")?)?;
-                width = u32::try_from(value).context("--width is too large")?;
-            }
-            Some("--height") => {
-                let value = number("--height", args.next().context("--height needs a number")?)?;
-                height = u32::try_from(value).context("--height is too large")?;
-            }
-            Some("--every") => {
-                let value = number("--every", args.next().context("--every needs a number")?)?;
-                every = u32::try_from(value).context("--every is too large")?;
-            }
-            Some("--max-ticks") => {
-                let value = number(
-                    "--max-ticks",
-                    args.next().context("--max-ticks needs a number")?,
-                )?;
-                ensure!(
-                    max_ticks.replace(value).is_none(),
-                    "duplicate --max-ticks; {REPLAY_VIDEO_USAGE}"
-                );
-            }
-            Some("--full-map") => {
-                ensure!(!full_map, "duplicate --full-map; {REPLAY_VIDEO_USAGE}");
-                full_map = true;
-            }
-            Some("--hide-ui") => {
-                ensure!(!hide_ui, "duplicate --hide-ui; {REPLAY_VIDEO_USAGE}");
-                hide_ui = true;
-            }
-            Some("--hide-cursor") => {
-                ensure!(
-                    !hide_cursor,
-                    "duplicate --hide-cursor; {REPLAY_VIDEO_USAGE}"
-                );
-                hide_cursor = true;
-            }
-            Some("--help") | Some("-h") => bail!("{REPLAY_VIDEO_USAGE}"),
-            _ => bail!("unexpected replay-video argument {flag:?}; {REPLAY_VIDEO_USAGE}"),
-        }
-    }
-    let path = replay.context(REPLAY_VIDEO_USAGE)?;
-    let retail_dir = retail_dir
-        .context(REPLAY_VIDEO_USAGE)?
-        .canonicalize()
-        .context("replay video retail directory")?;
-    ensure!(
-        retail_dir.is_dir(),
-        "replay video retail path is not a directory"
-    );
-    let output = output.context(REPLAY_VIDEO_USAGE)?;
-    ensure!(
-        output.is_absolute() && output.extension() == Some(OsStr::new("mp4")),
-        "--out must be an absolute .mp4 path; {REPLAY_VIDEO_USAGE}"
-    );
-    let parent = output
-        .parent()
-        .context("video output parent")?
-        .canonicalize()
-        .context("video output parent")?;
-    ensure!(
-        !parent.ancestors().any(|dir| dir.join(".git").exists()),
-        "video output must be outside a source checkout"
-    );
-    ensure!(
-        !output.exists(),
-        "video output already exists: {}",
-        output.display()
-    );
-    ensure!(!ffmpeg.is_empty(), "--ffmpeg needs a program name");
-    ensure!(
-        width > 0 && height > 0 && width <= 8192 && height <= 8192,
-        "video dimensions must be within 1..8192"
-    );
-    ensure!(
-        width % 2 == 0 && height % 2 == 0,
-        "video dimensions must be even for yuv420p"
-    );
-    ensure!(
-        every > 0 && every <= 1000,
-        "--every must be between 1 and 1000"
-    );
-    ensure!(
-        max_ticks.is_none_or(|n| n > 0),
-        "--max-ticks must be positive"
-    );
-    let (replay_log, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(&path)?;
-    let tick_hz = replay_log.header.tick_hz;
-    ensure!(
-        tick_hz > 0 && tick_hz % every == 0,
-        "--every {every} does not divide the replay's {tick_hz} Hz tick rate"
-    );
-    let map_sha256 = replay_log.standalone_startup()?.map_sha256();
-    let map_beside = map_beside_replay(&path, &replay_log.header.map_name, map_sha256)?;
-    let replay_name = path
-        .file_name()
-        .context("--replay must name a file")?
-        .to_string_lossy()
-        .into_owned();
-    Ok(AppLaunchMode::ReplayVideo(ReplayVideoRequest {
-        replay: std::sync::Arc::new(replay_log),
-        replay_name,
-        retail_dir,
-        map_beside,
-        replay_sha256,
-        output: parent.join(output.file_name().context("video output filename")?),
-        ffmpeg,
-        width,
-        height,
-        every,
-        max_ticks,
-        full_map,
-        hide_ui,
-        hide_cursor,
-    }))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TacticalCaptureCheckpoint {
-    RadarOnlineV2,
-    MapObserveV1,
-}
-
-impl TacticalCaptureCheckpoint {
-    fn parse(value: &str) -> Result<Self> {
-        match value {
-            CHECKPOINT_RADAR_ONLINE_V2 => Ok(Self::RadarOnlineV2),
-            "map-observe-v1" => Ok(Self::MapObserveV1),
-            _ => bail!("unsupported tactical-capture checkpoint {value:?}"),
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::RadarOnlineV2 => CHECKPOINT_RADAR_ONLINE_V2,
-            Self::MapObserveV1 => "map-observe-v1",
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-enum CaptureProfile {
-    Radar(Box<SealedJsonFile<TacticalCaptureProfile>>),
-    Map(Box<SealedJsonFile<MapCaptureProfile>>),
-}
-
-#[derive(Debug, Clone)]
-pub struct TacticalCaptureRequest {
-    checkpoint: TacticalCaptureCheckpoint,
-    profile: CaptureProfile,
-    contract: SealedJsonFile<TacticalCaptureContract>,
-    output_dir: PathBuf,
-    /// `--ares`: the Ares setting this start uses, as a `-SPAWN` launch's
-    /// `[Settings] Ares=` gives one; a capture reads no VERA.INI.
-    ares: Option<crate::util::ares_launch::AresSetting>,
-}
-
-impl TacticalCaptureRequest {
-    pub fn checkpoint(&self) -> TacticalCaptureCheckpoint {
-        self.checkpoint
-    }
-
-    pub(crate) fn ares_setting(&self) -> Option<crate::util::ares_launch::AresSetting> {
-        self.ares
-    }
-
-    pub(crate) fn profile(&self) -> Result<&TacticalCaptureProfile> {
-        Ok(&self.sealed_profile()?.value)
-    }
-
-    pub(crate) fn sealed_profile(&self) -> Result<&SealedJsonFile<TacticalCaptureProfile>> {
-        match &self.profile {
-            CaptureProfile::Radar(profile) => Ok(profile),
-            CaptureProfile::Map(_) => bail!("radar profile requested for map observation"),
-        }
-    }
-
-    pub(crate) fn map_profile(&self) -> Option<&SealedJsonFile<MapCaptureProfile>> {
-        match &self.profile {
-            CaptureProfile::Map(profile) => Some(profile),
-            CaptureProfile::Radar(_) => None,
-        }
-    }
-
-    pub(crate) fn seed(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.launch.seed,
-            CaptureProfile::Map(p) => p.value.seed,
-        }
-    }
-
-    pub(crate) fn child_timeout_seconds(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.budgets.child_timeout_seconds,
-            CaptureProfile::Map(p) => p.value.timeout_seconds,
-        }
-    }
-
-    pub(crate) fn post_l0_timeout_seconds(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.budgets.post_l0_timeout_seconds,
-            CaptureProfile::Map(p) => p.value.timeout_seconds,
-        }
-    }
-
-    pub(crate) fn sealed_contract(&self) -> &SealedJsonFile<TacticalCaptureContract> {
-        &self.contract
-    }
-
-    pub fn output_dir(&self) -> &Path {
-        &self.output_dir
-    }
-
-    pub fn width(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.capture.output_width,
-            CaptureProfile::Map(p) => p.value.width,
-        }
-    }
-
-    pub fn height(&self) -> u32 {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.capture.output_height,
-            CaptureProfile::Map(p) => p.value.height,
-        }
-    }
-
-    pub(crate) fn launch_session(&self) -> SkirmishLaunchSession {
-        match &self.profile {
-            CaptureProfile::Radar(p) => p.value.launch_session(),
-            CaptureProfile::Map(p) => p.value.launch.clone(),
-        }
-    }
-
-    pub fn validate_runtime_environment(&self) -> Result<()> {
-        self.contract.value.validate_environment()
-    }
+    ReplayVideoRequest::parse_args(args, map_beside_replay).map(AppLaunchMode::ReplayVideo)
 }
 
 /// Parse the neutral application launch boundary.
@@ -868,7 +563,7 @@ where
             ShellAppLaunchMode::Interactive => {
                 Ok(AppLaunchMode::Interactive(RetailStartupOptions::default()))
             }
-            ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(request)),
+            ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(*request)),
         };
     }
     // This is the only process-argument owner for retail startup decisions.
@@ -892,7 +587,7 @@ where
     }
     match shell_capture::parse_launch_args(args)? {
         ShellAppLaunchMode::Interactive => Ok(AppLaunchMode::Interactive(retail_options)),
-        ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(request)),
+        ShellAppLaunchMode::ShellCapture(request) => Ok(AppLaunchMode::ShellCapture(*request)),
     }
 }
 
@@ -906,110 +601,7 @@ fn is_capture_invocation(args: &[OsString]) -> bool {
 }
 
 fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
-    let mut args = args.into_iter();
-    let first = args.next().context("missing tactical-capture flag")?;
-    ensure!(
-        first == TACTICAL_CAPTURE_FLAG,
-        "internal tactical dispatch mismatch"
-    );
-    let checkpoint_text = next_utf8(&mut args, "checkpoint after --tactical-capture")?;
-    let checkpoint = TacticalCaptureCheckpoint::parse(&checkpoint_text)?;
-    let mut profile_path = None;
-    let mut contract_path = None;
-    let mut output_dir = None;
-    let mut ares = None;
-
-    while let Some(flag) = args.next() {
-        let flag = flag
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("tactical-capture option name is not valid UTF-8"))?;
-        match flag.as_str() {
-            "--profile" => set_once(
-                &mut profile_path,
-                PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing value after --profile"))?,
-                ),
-                "--profile",
-            )?,
-            "--contract" => set_once(
-                &mut contract_path,
-                PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing value after --contract"))?,
-                ),
-                "--contract",
-            )?,
-            "--output" => set_once(
-                &mut output_dir,
-                PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing value after --output"))?,
-                ),
-                "--output",
-            )?,
-            "--ares" => set_once(
-                &mut ares,
-                crate::util::ares_launch::AresSetting::parse(&next_utf8(
-                    &mut args,
-                    "value after --ares",
-                )?)
-                .context("\"--ares\" needs Auto, On or Off")?,
-                "--ares",
-            )?,
-            _ => bail!("unknown tactical-capture option {flag:?}"),
-        }
-    }
-
-    let profile_path = profile_path.context("missing required --profile")?;
-    let contract_path = contract_path.context("missing required --contract")?;
-    let output_dir = output_dir.context("missing required --output")?;
-    let profile = match checkpoint {
-        TacticalCaptureCheckpoint::RadarOnlineV2 => {
-            let profile = TacticalCaptureProfile::load_strict(&profile_path)?;
-            ensure!(
-                profile.value.checkpoint == checkpoint.as_str(),
-                "profile checkpoint differs"
-            );
-            CaptureProfile::Radar(Box::new(profile))
-        }
-        TacticalCaptureCheckpoint::MapObserveV1 => {
-            CaptureProfile::Map(Box::new(MapCaptureProfile::load(&profile_path)?))
-        }
-    };
-    let contract = TacticalCaptureContract::load_external(&contract_path)?;
-    if let CaptureProfile::Radar(profile) = &profile {
-        ensure!(
-            profile.value.budgets.absolute_timeout_max_seconds
-                == contract.value.absolute_max_child_timeout_seconds,
-            "profile and contract absolute timeout maxima differ"
-        );
-    }
-    validate_new_output_directory(&output_dir)?;
-
-    Ok(AppLaunchMode::TacticalCapture(TacticalCaptureRequest {
-        checkpoint,
-        profile,
-        contract,
-        output_dir,
-        ares,
-    }))
-}
-
-fn next_utf8<I>(args: &mut I, what: &str) -> Result<String>
-where
-    I: Iterator<Item = OsString>,
-{
-    args.next()
-        .ok_or_else(|| anyhow::anyhow!("missing {what}"))?
-        .into_string()
-        .map_err(|_| anyhow::anyhow!("{what} is not valid UTF-8"))
-}
-
-fn set_once<T>(slot: &mut Option<T>, value: T, flag: &str) -> Result<()> {
-    ensure!(slot.is_none(), "duplicate tactical-capture option {flag}");
-    *slot = Some(value);
-    Ok(())
+    TacticalCaptureRequest::parse_args(args).map(AppLaunchMode::TacticalCapture)
 }
 
 #[cfg(all(test, tests_app_frontend))]
@@ -1283,7 +875,7 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         vec![
             TACTICAL_CAPTURE_FLAG.into(),
-            CHECKPOINT_RADAR_ONLINE_V2.into(),
+            crate::app::diagnostics::tactical_capture::request::CHECKPOINT_RADAR_ONLINE_V2.into(),
             "--profile".into(),
             root.join("tools/tactical_certification/profiles/soviet-radar-online-v3.json")
                 .into_os_string(),
@@ -1313,8 +905,8 @@ mod tests {
             request.checkpoint(),
             TacticalCaptureCheckpoint::MapObserveV1
         );
-        assert_eq!(request.map_profile().unwrap().value.ticks, 30);
-        assert!(request.profile().is_err());
+        assert_eq!(request.map_ticks(), Some(30));
+        assert!(!request.is_radar_profile());
         assert_eq!(request.ares_setting(), None);
         let mut off = args.clone();
         off.extend(["--ares".into(), "off".into()]);

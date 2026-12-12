@@ -84,6 +84,20 @@ mod tests {
         assert!(object.power_plant_enhancer_enhances("gapowr"));
         assert_eq!(object.power_plant_enhancer_amount(), 10);
 
+        let both = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=ENH\n1=GAPOWR\n2=NAPOWR\n[ENH]\nStrength=100\n\
+             PowerPlantEnhancer.PowerPlants=GAPOWR\n\
+             PowerPlantEnhancer.AffectTypes=NAPOWR\n\
+             PowerPlantEnhancer.Amount=10\n",
+        ))
+        .expect("both enhancer keys");
+        let object = both.object("ENH").expect("ENH type");
+        assert!(object.power_plant_enhancer_enhances("napowr"));
+        assert!(
+            !object.power_plant_enhancer_enhances("gapowr"),
+            "AffectTypes replaces the deprecated PowerPlants list"
+        );
+
         let damage = RuleSet::from_ini(&IniFile::from_str(
             "[BuildingTypes]\n0=GAPOWR\n\
              [GAPOWR]\nStrength=100\nPower=200\nPowerPlant.DamageFactor=0.5\n",

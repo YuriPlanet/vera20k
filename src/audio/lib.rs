@@ -40,10 +40,13 @@ use vera20k_map::rules;
 use vera20k_rules::assets;
 #[cfg(not(test))]
 use vera20k_rules::rules;
-mod sim {
-    pub use vera20k_sim::sim::*;
-    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
-}
+// The simulation's data the audio reads (sound targets, anim and drive
+// coordinates, the saved static sounds) from `vera20k-sim-world`, at the same
+// paths the whole simulation re-exports them, which the tests drive.
+#[cfg(test)]
+use vera20k_sim::sim;
+#[cfg(not(test))]
+use vera20k_sim_world::sim;
 use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.

@@ -833,5 +833,3 @@ mod postmortem_delay_tests {
         assert_eq!(armed_duration("1e39"), 0);
     }
 }
-
-

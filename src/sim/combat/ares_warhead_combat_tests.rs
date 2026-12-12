@@ -25,6 +25,62 @@ fn rules(extra: &str) -> RuleSet {
     rules_with("100%", extra)
 }
 
+/// Phobos' `[CombatDamage] Warhead.PreventScatter=` is the global default
+/// behind Ares' nullable `[Warhead] PreventScatter=`: the type's own key wins,
+/// and the switch off keeps the original `false`.
+#[test]
+fn phobos_global_prevent_scatter_backs_up_the_warhead_key() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = |general: &str, damage: &str, warhead: &str| {
+        let verses = ["100%"; 11].join(",");
+        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [AudioVisual]\nConditionYellow=0.5\nConditionRed=0.25\n\
+             [General]\n{general}\
+             [CombatDamage]\n{damage}\
+             [Warheads]\n0=HIT\n\
+             [HIT]\nVerses={verses}\n{warhead}"
+        )))
+        .expect("warhead fixture rules")
+    };
+    let flag = |rules: &RuleSet| {
+        rules
+            .warhead("HIT")
+            .and_then(|warhead| warhead.ares_combat())
+            .is_some_and(|combat| combat.prevent_scatter())
+    };
+
+    let global_only = rules("Phobos=yes\n", "Warhead.PreventScatter=yes\n", "");
+    assert!(global_only.phobos());
+    assert!(flag(&global_only));
+
+    let type_wins = rules(
+        "Phobos=yes\n",
+        "Warhead.PreventScatter=yes\n",
+        "PreventScatter=no\n",
+    );
+    assert!(!flag(&type_wins));
+
+    // Ares' boolean keeps the seed for a blank value, so the global stands.
+    let blank = rules(
+        "Phobos=yes\n",
+        "Warhead.PreventScatter=yes\n",
+        "PreventScatter=\n",
+    );
+    assert!(flag(&blank));
+
+    // The switch off keeps the original false; Ares' own key still applies.
+    let off = rules("Phobos=no\n", "Warhead.PreventScatter=yes\n", "");
+    assert!(!off.phobos());
+    assert!(!flag(&off));
+    let ares_key = rules(
+        "Phobos=no\n",
+        "Warhead.PreventScatter=yes\n",
+        "PreventScatter=yes\n",
+    );
+    assert!(flag(&ares_key));
+}
+
 /// DamageArea_NullDamage (10053940): only an AllowZeroDamage warhead enters
 /// Apply_area_damage with zero damage; an inert scenario never does.
 #[test]

@@ -46,6 +46,7 @@ mod disk_laser_tests;
 pub mod entry_test_fixture;
 use vera20k_sim_world::sim::world::frame_channel;
 mod frame_effects;
+mod keep_target_on_move;
 pub(crate) mod gated;
 #[cfg(feature = "unit-ai-split")]
 pub mod hash_profile;
@@ -60,6 +61,8 @@ pub(crate) use idle_sleep::infantry_sleep_at_slot;
 pub(crate) use object_turn::ground_building_in_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod idle_sleep_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod keep_target_on_move_tests;
 mod network_commands;
 mod object_entry;
 mod parallel_ai;
@@ -92,9 +95,12 @@ pub use frame_effects::{
 };
 pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
-    NetworkQueuePass,
+    NetworkQueuePass, NetworkQueues,
 };
 pub use type_tech_levels::TypeTechLevels;
+// The sound target the audio reads, kept in `vera20k-sim-world` so the audio
+// does not depend on this crate.
+pub use vera20k_sim_world::sim::world::TriggerSoundTarget;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -768,7 +774,6 @@ pub use sim_events::AresUnitLostLine;
 pub use sim_events::FireOriginSnapshot;
 pub use sim_events::SimFireEvent;
 pub use sim_events::SimSoundEvent;
-pub use sim_events::TriggerSoundTarget;
 pub(crate) use sim_frame_upkeep::announce_super_weapon_building_complete;
 #[cfg(any(test, feature = "test-support"))]
 pub use sim_frame_upkeep::install_fixture_path_grid;
@@ -2258,12 +2263,13 @@ impl Simulation {
 
     /// A house plays a VERA AI commander but no `vera20k-sim-commander`
     /// driver is attached, so the commander never thinks. Every path that
-    /// starts or loads a match attaches the drivers in one place
-    /// (`vera20k_core::attach_sim_drivers`, the headless scenario loader),
-    /// so this is a bug: a debug build stops, a release build logs it once
-    /// per world. Only this crate's own tests, which cannot link the
-    /// commander crate above it, and a test above it that says so
-    /// ([`Self::run_commanders_idle_for_test`]) run commanders idle.
+    /// starts or loads a match attaches the same drivers
+    /// (`vera20k_core::sim_drivers()`, which the client's `SimHost::new` and
+    /// the headless scenario loader take), so this is a bug: a debug build
+    /// stops, a release build logs it once per world. Only this crate's own
+    /// tests, which cannot link the commander crate above it, and a test
+    /// above it that says so ([`Self::run_commanders_idle_for_test`]) run
+    /// commanders idle.
     #[cold]
     fn commanders_without_driver(&mut self) {
         let commanded = self.houses.order().iter().any(|owner| {
@@ -2275,7 +2281,7 @@ impl Simulation {
             return;
         }
         const MISSING: &str = "a house plays a VERA AI commander, but no vera20k-sim-commander \
-                               driver is attached (vera20k_core::attach_sim_drivers): it never \
+                               driver is attached (vera20k_core::sim_drivers): it never \
                                thinks";
         #[cfg(any(test, feature = "test-support"))]
         let stop = !self.commander_driver.idle_on_purpose();

@@ -263,30 +263,19 @@ pub(crate) fn use_software_cursor(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> bool {
-    let in_game_shell = || {
-        crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
-            platform,
-            renderer,
-            shell_art,
-            frontend.chrome.screen(),
-            &match_state.sim_runtime,
-            &match_state.match_presentation,
-            &match_state.menus,
-            rules,
-            settings,
-        )
-    };
-    platform.owns_pointer()
-        && !(*frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
-            && frontend.main_menu.shell_error().is_some())
-        && (match_state.match_presentation.atlases().software_cursor().is_some()
-            || (match_state.match_presentation.atlases().has_ra2_shell_cursor()
-                && (*frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame
-                    || in_game_shell())))
-        && (!match_state.paused()
-            || in_game_shell()
-            || match_state.menus.in_game_menu()
-                .draws_over_battlefield())
+    crate::app::frontend::skirmish_shell_render::software_cursor_active(
+        platform,
+        renderer,
+        shell_art,
+        frontend.chrome.screen(),
+        frontend.main_menu.shell_error().is_some(),
+        &match_state.sim_runtime,
+        &match_state.match_presentation,
+        &match_state.menus,
+        match_state.paused(),
+        rules,
+        settings,
+    )
 }
 
 pub(crate) use crate::app::config::ra2_dir;

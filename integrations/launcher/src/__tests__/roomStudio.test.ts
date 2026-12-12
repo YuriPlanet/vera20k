@@ -35,6 +35,14 @@ describe('Online Room Studio & protocol parity', () => {
     app.openActiveRoom();
     assertNoDuplicateIds('room-studio-team-tools');
 
+    // Start Match, Change Map, and Leave Lobby live in the bottom action bar outside the glass panels
+    const roomFooter = document.getElementById('room-footer-actions')!;
+    expect(roomFooter).not.toBeNull();
+    expect(roomFooter.closest('.floating-glass')).toBeNull();
+    expect(roomFooter.contains(document.getElementById('room-start-btn'))).toBe(true);
+    expect(roomFooter.contains(document.getElementById('room-change-map'))).toBe(true);
+    expect(roomFooter.contains(document.getElementById('room-leave-btn'))).toBe(true);
+
     const initialHumans = app.state.activeRoom.seats.filter((s) => !s.isAi).length;
     expect(app.state.activeRoom.maxUsers).toBeGreaterThan(initialHumans);
 
@@ -165,15 +173,15 @@ describe('Online Room Studio & protocol parity', () => {
     closeMenu.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.closedSeats).toBe(2); // 1 seated + 1 open = 2 unclosed kept
 
-    // 5. Live non-host guest has balance/starts/colors disabled and guarded
+    // 5. Live non-host guest hides host-only team/seat menus and duplicate shortcut buttons are absent
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.online.connected = true;
     app.state.online.room.inRoom = true;
     app.state.online.room.isHost = false;
     app.openActiveRoom();
-    expect(document.querySelector<HTMLButtonElement>('#room-balance-btn')!.disabled).toBe(true);
-    expect(document.querySelector<HTMLButtonElement>('#room-starts-btn')!.disabled).toBe(true);
-    expect(document.querySelector<HTMLButtonElement>('#room-colors-btn')!.disabled).toBe(true);
+    expect(document.querySelector('#room-balance-btn')).toBeNull();
+    expect(document.querySelector('#room-starts-btn')).toBeNull();
+    expect(document.querySelector('#room-colors-btn')).toBeNull();
     expect(document.querySelector('#room-team-menu')).toBeNull();
     expect(document.querySelector('#room-seat-menu')).toBeNull();
     mocks.isTauriRuntime.mockReturnValue(false);
@@ -193,11 +201,13 @@ describe('Online Room Studio & protocol parity', () => {
     skTeamSel.dispatchEvent(new Event('change'));
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(4);
 
-    // 7. Skirmish switching to FFA mode (GameMode=2) clears seat teams to -1
-    const modeSel = document.querySelector<HTMLSelectElement>('#sk-mode-sel')!;
+    // 7. Skirmish switching to FFA mode (GameMode=2) via in-box More Options clears seat teams to -1
+    document.getElementById('sk-more-options-btn')!.click();
+    const modeSel = document.querySelector<HTMLSelectElement>('.recessed-panel #sk-mode-sel')!;
     modeSel.value = '2';
     modeSel.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.every((s) => s.team === -1)).toBe(true);
+    document.getElementById('sk-more-options-back')!.click();
   });
 
   it('omits Open Slot placeholder rows and supports whole-row pointer drag-and-drop team moves in Online Room and Skirmish', () => {
@@ -380,8 +390,13 @@ describe('Online Room Studio & protocol parity', () => {
     expect(app.state.activeRoom.seats.length).toBe(10);
     expect(document.getElementById('main-stage')!.textContent).toContain('Shared bases');
 
-    // Team Starts uses computeSharedTeamStarts on 10 seats / 4 waypoints
-    document.getElementById('room-starts-btn')!.click();
+    // Team Starts uses computeSharedTeamStarts on 10 seats / 4 waypoints via Quick Team Setup
+    expect(document.getElementById('room-balance-btn')).toBeNull();
+    expect(document.getElementById('room-starts-btn')).toBeNull();
+    expect(document.getElementById('room-colors-btn')).toBeNull();
+    const roomTeamMenu = document.querySelector<HTMLSelectElement>('#room-team-menu')!;
+    roomTeamMenu.value = 'starts';
+    roomTeamMenu.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.seats.every((s) => s.start >= 1 && s.start <= 4)).toBe(true);
 
     // Manual #1+ shared human co-control
@@ -399,38 +414,99 @@ describe('Online Room Studio & protocol parity', () => {
     const teamsSel = document.getElementById('room-teams-sel') as HTMLSelectElement;
     expect(Array.from(teamsSel.options).some((o) => o.value === '15')).toBe(true);
 
-    // 3. Bans & Host Rules tab: toggle No France -> resets NordicTank (France) to Random and disables France option
-    document.getElementById('room-tab-rules')!.click();
-    assertNoDuplicateIds('room-rules-tab');
+    // 3. Inline panel hides Match Options header & niche toggles; Bans, Host Rules & Additional Rules live in More Options modal
+    expect(document.getElementById('room-tab-options')).toBeNull();
+    expect(document.getElementById('room-tab-rules')).toBeNull();
+    expect(document.getElementById('room-mode-sel')).toBeNull();
+    expect(document.getElementById('room-tech-sel')).toBeNull();
+    for (const removedOpt of [
+      'bases',
+      'extraUpgradeCrates',
+      'fogOfWar',
+      'multiEngineer',
+      'harvesterTruce',
+      'noHarvesterAutoAttack',
+      'bridgesDestroyable',
+      'allyChangeAllowed',
+    ]) {
+      expect(document.querySelector(`[data-opt-toggle="${removedOpt}"]`)).toBeNull();
+    }
+
+    // Open More Options covering the entire right glass panel (including the map, zero modal popup)
+    app.state.activeRoom.options.terrainDeformation = false;
+    app.state.activeRoom.options.noHarvesterAutoAttack = false;
+    app.state.activeRoom.watching = 'live';
+    app.renderAll();
+    // Stock defaults show zero non-default rule pills until a non-default rule is enabled
+    expect(document.querySelectorAll('[data-room-open-more]').length).toBe(0);
+
+    const moreOptsBtn = document.getElementById('room-more-options-btn')!;
+    expect(moreOptsBtn.closest('#room-footer-actions')).toBeNull();
+    expect(moreOptsBtn.closest('.recessed-panel')).not.toBeNull();
+    moreOptsBtn.click();
+    assertNoDuplicateIds('room-more-options-inline');
+    expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('.map-art-frame')).toBeNull();
     expect(app.state.activeRoom.seats.some((s) => s.country === 'France')).toBe(true);
-    document.querySelector<HTMLElement>('[data-ban-toggle="france"]')!.click();
+    document.querySelector<HTMLElement>('.recessed-panel [data-ban-toggle="france"]')!.click();
     expect(app.state.activeRoom.options.bans.france).toBe(true);
     expect(app.state.activeRoom.seats.some((s) => s.country === 'France')).toBe(false);
     const franceOpt = document.querySelector<HTMLOptionElement>('[data-seat-country] option[value="France"]')!;
     expect(franceOpt.disabled).toBe(true);
 
-    // Set Superweapon Limit = 4, No Spy, Watching = off, and round-trip HostOptions payload
-    document.querySelector<HTMLElement>('[data-ban-toggle="spy"]')!.click();
-    const swSel = document.getElementById('room-sw-limit-sel') as HTMLSelectElement;
+    // Unholy Alliance (id 4, requires_bases) locks Bases ON and suppresses toggling it off
+    const uaModeSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-mode-sel')!;
+    uaModeSel.value = '4';
+    uaModeSel.dispatchEvent(new Event('change'));
+    expect(document.querySelector('.recessed-panel [data-opt-toggle="bases"]')).toBeNull();
+    // Restore Battle (id 1) before continuing
+    const restoreModeSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-mode-sel')!;
+    restoreModeSel.value = '1';
+    restoreModeSel.dispatchEvent(new Event('change'));
+
+    // Set Superweapon Limit = 4, No Spy, Watching = off, Tech Level = 7, Fog of War = true inside full-panel More Options
+    document.querySelector<HTMLElement>('.recessed-panel [data-ban-toggle="spy"]')!.click();
+    const swSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-sw-limit-sel')!;
     swSel.value = '4';
     swSel.dispatchEvent(new Event('change'));
-    const watchSel = document.getElementById('room-watching-sel') as HTMLSelectElement;
+    const watchSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-watching-sel')!;
     watchSel.value = 'off';
     watchSel.dispatchEvent(new Event('change'));
+    const techSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-tech-sel')!;
+    techSel.value = '7';
+    techSel.dispatchEvent(new Event('change'));
+    document.querySelector<HTMLElement>('.recessed-panel [data-opt-toggle="fogOfWar"]')!.click();
+    document.getElementById('room-more-options-back')!.click();
+    expect(document.getElementById('room-tech-sel')).toBeNull();
+    expect(document.querySelector('.map-art-frame')).not.toBeNull();
+    // Active rules/bans surface as compact summary pills in the options box
+    expect(document.querySelectorAll('[data-room-open-more]').length).toBeGreaterThan(0);
 
-    // Switch back to Options tab and set Units = 5, Tech = 7, Fog of War = true
-    document.getElementById('room-tab-options')!.click();
+    // Picking an AI's color from a human seat that was Random (with stale matching colorIdx) reassigns the AI to a distinct free color
+    if (!app.state.activeRoom.seats.some((s) => s.isAi)) {
+      document.querySelector<HTMLButtonElement>('[data-add-ai="0"]')!.click();
+    }
+    const aiSeat = app.state.activeRoom.seats.find((s) => s.isAi)!;
+    const hostSeat = app.state.activeRoom.seats[0];
+    hostSeat.colorRandom = true;
+    hostSeat.colorIdx = aiSeat.colorIdx;
+    const targetAiColor = aiSeat.colorIdx;
+    app.renderAll();
+    document.querySelector<HTMLButtonElement>(`[data-seat-color="${hostSeat.id}"]`)!.click();
+    document.querySelector<HTMLButtonElement>(`#vera-color-menu [data-color-pick="${targetAiColor}"]`)!.click();
+    expect(hostSeat.colorRandom).toBe(false);
+    expect(hostSeat.colorIdx).toBe(targetAiColor);
+    expect(aiSeat.colorIdx).not.toBe(targetAiColor);
+
     const unitsSel = document.getElementById('room-units-sel') as HTMLSelectElement;
     unitsSel.value = '5';
     unitsSel.dispatchEvent(new Event('change'));
-    const techSel = document.getElementById('room-tech-sel') as HTMLSelectElement;
-    techSel.value = '7';
-    techSel.dispatchEvent(new Event('change'));
-    document.querySelector<HTMLElement>('[data-opt-toggle="fogOfWar"]')!.click();
+    document.querySelector<HTMLElement>('[data-opt-toggle="crates"]')!.click();
 
     const payload = app.buildHostOptionsPayload();
     const launchOpts = (payload.launch as Record<string, unknown>).options as Record<string, unknown>;
     expect(launchOpts.unit_count).toBe(5);
+    expect(launchOpts.crates).toBe(true);
     expect(launchOpts.tech_level).toBe(7);
     expect(launchOpts.fog_of_war).toBe(true);
     expect(launchOpts.bans).toEqual({ yuri: false, france: true, spy: true, stolen_tech: false });
@@ -440,11 +516,13 @@ describe('Online Room Studio & protocol parity', () => {
     // Reset and hydrate back
     app.state.activeRoom.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
     app.state.activeRoom.options.superweaponLimit = 0;
+    app.state.activeRoom.options.crates = false;
     app.state.activeRoom.options.fogOfWar = false;
     app.hydrateActiveRoomFromHostOptions(99, payload);
     expect(app.state.activeRoom.options.bans.france).toBe(true);
     expect(app.state.activeRoom.options.bans.spy).toBe(true);
     expect(app.state.activeRoom.options.superweaponLimit).toBe(4);
+    expect(app.state.activeRoom.options.crates).toBe(true);
     expect(app.state.activeRoom.options.fogOfWar).toBe(true);
     expect(app.state.activeRoom.options.unitCount).toBe(5);
     expect(app.state.activeRoom.options.techLevel).toBe(7);
@@ -534,14 +612,15 @@ describe('Online Room Studio & protocol parity', () => {
     expect(() => app.openMapLightbox('heck', true)).not.toThrow();
     app.closeModal();
 
-    // Change mode to Megawealth (5) and SW limit to 4
-    const modeSel = document.getElementById('room-mode-sel') as HTMLSelectElement;
+    // Change mode to Megawealth (5) and SW limit to 4 via in-box More Options
+    document.getElementById('room-more-options-btn')!.click();
+    const modeSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-mode-sel')!;
     modeSel.value = '5';
     modeSel.dispatchEvent(new Event('change'));
-    document.getElementById('room-tab-rules')!.click();
-    const swSel = document.getElementById('room-sw-limit-sel') as HTMLSelectElement;
+    const swSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-sw-limit-sel')!;
     swSel.value = '4';
     swSel.dispatchEvent(new Event('change'));
+    document.getElementById('room-more-options-back')!.click();
     await flushAsync();
 
     const payload = app.buildHostOptionsPayload() as {
@@ -1020,14 +1099,30 @@ describe('Online Room Studio & protocol parity', () => {
       },
     ];
     app.openActiveRoom();
-    const halvorDot = document.querySelector<HTMLButtonElement>('[data-seat-color="human-Halvor"]')!;
-    expect(halvorDot.style.background.toLowerCase()).toMatch(/rgb\(190,\s*182,\s*11\)|#beb60b/);
+    const halvorColorBtn = document.querySelector<HTMLButtonElement>('[data-seat-color="human-Halvor"]')!;
+    const halvorSwatch = halvorColorBtn.querySelector<HTMLElement>('.color-list-swatch')!;
+    expect(halvorSwatch.style.background.toLowerCase()).toMatch(/rgb\(190,\s*182,\s*11\)|#beb60b/);
+    // Clicking the color picker button opens a selectable color list with Random + classic + extended colors
+    halvorColorBtn.click();
+    const roomColorMenu = document.getElementById('vera-color-menu')!;
+    expect(roomColorMenu.classList.contains('hidden')).toBe(false);
+    expect(roomColorMenu.querySelector('[data-color-pick="random"]')).not.toBeNull();
+    roomColorMenu.querySelector<HTMLButtonElement>('[data-color-pick="6"]')!.click();
+    expect(app.state.activeRoom.seats[0].colorIdx).toBe(6);
+    expect(app.state.activeRoom.seats[0].colorRandom).toBe(false);
+    // Picking Random sets colorRandom = true
+    document.querySelector<HTMLButtonElement>('[data-seat-color="human-Halvor"]')!.click();
+    document.querySelector<HTMLButtonElement>('#vera-color-menu [data-color-pick="random"]')!.click();
+    expect(app.state.activeRoom.seats[0].colorRandom).toBe(true);
+    app.state.activeRoom.seats[0].colorIdx = 15;
+    app.state.activeRoom.seats[0].colorRandom = false;
+    app.renderAll();
     // Escaped seat.id attribute does NOT inject an onclick handler
     const injectedBtn = document.querySelector<HTMLButtonElement>('[onclick*="alert"]');
     expect(injectedBtn).toBeNull();
-    const randomDot = document.querySelector<HTMLButtonElement>('.color-dot.is-random')!;
-    expect(randomDot).not.toBeNull();
-    expect(randomDot.textContent?.trim()).toBe('?');
+    const randomSwatch = document.querySelector<HTMLElement>('.color-list-swatch.is-random')!;
+    expect(randomSwatch).not.toBeNull();
+    expect(randomSwatch.textContent?.trim()).toBe('?');
 
     // Skirmish preview also escapes crafted seat.id
     app.state.skirmish.seats.push({
@@ -1046,12 +1141,14 @@ describe('Online Room Studio & protocol parity', () => {
 
     // 2. Non-AI mode (Megawealth id 5) strips AI seats on switch and hides + AI buttons; Cooperative excluded from #room-mode-sel
     app.openActiveRoom();
-    const modeSel = document.getElementById('room-mode-sel') as HTMLSelectElement;
-    expect(Array.from(modeSel.options).some((o) => o.value === '3')).toBe(false);
     document.querySelector<HTMLButtonElement>('[data-add-ai="0"]')!.click();
     expect(app.state.activeRoom.seats.some((s) => s.isAi)).toBe(true);
+    document.getElementById('room-more-options-btn')!.click();
+    const modeSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-mode-sel')!;
+    expect(Array.from(modeSel.options).some((o) => o.value === '3')).toBe(false);
     modeSel.value = '5';
     modeSel.dispatchEvent(new Event('change'));
+    document.getElementById('room-more-options-back')!.click();
     expect(app.state.activeRoom.seats.some((s) => s.isAi)).toBe(false);
     expect(document.querySelector('[data-add-ai]')).toBeNull();
 

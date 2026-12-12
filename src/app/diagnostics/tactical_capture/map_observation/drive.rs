@@ -46,7 +46,7 @@ impl TacticalCaptureSession {
         config: &crate::app::config::Config,
         renderer: &mut RendererState,
         diag: &mut DiagnosticsState,
-        match_state: &mut MatchState,
+        match_state: &mut TacticalMatchMut<'_>,
         options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> Result<()> {
         let profile = &self
@@ -71,7 +71,7 @@ impl TacticalCaptureSession {
             "map observation requires BGRA8 COPY_SRC surface"
         );
         ensure!(
-            match_state.control.configured_input_delay_ticks() == u64::from(profile.input_delay_ticks),
+            match_state.configured_input_delay_ticks == u64::from(profile.input_delay_ticks),
             "configured input delay differs from observation profile"
         );
         config
@@ -99,10 +99,11 @@ impl TacticalCaptureSession {
 
     pub(in crate::app::diagnostics::tactical_capture::session) fn drive_map_observation(
         &mut self,
-        state: &mut AppState,
+        host: &mut impl TacticalCaptureHost,
     ) -> Result<()> {
         if self.map_state()?.initial.is_none() {
             self.failure_stage = "rust-l0".to_owned();
+            let mut state = host.owners_mut();
             let profile = &self
                 .request
                 .map_profile()
@@ -145,13 +146,13 @@ impl TacticalCaptureSession {
             );
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
+                    state.chrome.shell_route(),
+                    state.chrome.screen(),
                 ),
-                &state.shell_rules,
+                state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
-            validate_loaded_resources(&state.match_state, rules, &state.process_assets)?;
+            validate_loaded_resources(&state.match_state.as_view(), rules, state.process_assets)?;
             let sim = &state
                 .match_state
                 .sim_runtime
@@ -207,10 +208,10 @@ impl TacticalCaptureSession {
             // an interner entry or translating a production command.
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
+                    state.chrome.shell_route(),
+                    state.chrome.screen(),
                 ),
-                &state.shell_rules,
+                state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             )
             .context("loaded rules absent")?;
@@ -271,7 +272,7 @@ impl TacticalCaptureSession {
             };
             let source = state
                 .match_state
-                .map_meta.source()
+                .map_source
                 .context("loaded source absent")?;
             ensure!(
                 source.is_authored()
@@ -291,7 +292,7 @@ impl TacticalCaptureSession {
                 state.match_state.input.set_cursor_position(x as f32, y as f32);
             }
             self.map_state_mut()?.initial =
-                Some(self.map_fingerprint(&state.match_state.sim_runtime)?);
+                Some(self.map_fingerprint(state.match_state.sim_runtime)?);
             self.map_state_mut()?.loaded_session = Some(loaded_session);
             self.map_state_mut()?.rule_types = rule_types;
             self.map_state_mut()?.sample_count += keyboard_bindings.len();
@@ -306,37 +307,47 @@ impl TacticalCaptureSession {
                     .observe_pcm(config)
                     .map_err(anyhow::Error::msg)?;
                 self.set_map_audio_context(
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime,
                     state.audio.sfx_player.as_mut(),
                 )?;
             }
             // The wheel's view distance first, so `camera_cell` centres its
             // cell at the zoom every observed frame uses.
             if let Some(presentation) = presentation {
-                presentation.apply_wheel_zoom(state)?;
+                presentation.apply_wheel_zoom(
+                    state.platform,
+                    state.renderer,
+                    state.chrome.screen(),
+                    &mut state.match_state,
+                    state.settings,
+                )?;
             }
             if let Some([rx, ry]) = camera_cell {
                 let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::center_camera_on_cell(
-                    &state.platform,
-                    &state.renderer,
-                    state.frontend.chrome.screen(),
+                    state.platform,
+                    state.renderer,
+                    state.chrome.screen(),
                     input,
                     world,
-                    &state.settings,
+                    state.settings,
                     rx,
                     ry,
                 );
             }
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
+                    state.chrome.shell_route(),
+                    state.chrome.screen(),
                 ),
-                &state.shell_rules,
+                state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
-            self.record_map_frame(&state.match_state, rules, state.audio.sfx_player.as_ref())?;
+            self.record_map_frame(
+                &state.match_state.as_view(),
+                rules,
+                state.audio.sfx_player.as_ref(),
+            )?;
             self.post_l0_started_at = Some(Instant::now());
             self.failure_stage = "exact-steps".to_owned();
         }
@@ -358,34 +369,51 @@ impl TacticalCaptureSession {
             // A sealed profile has two distinct producers: already prepared
             // typed commands first, then ordinary local input gestures. Ties
             // retain order within each list; neither producer runs simulation.
-            self.set_map_audio_context(
-                &state.match_state.sim_runtime,
-                state.audio.sfx_player.as_mut(),
-            )?;
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            self.issue_map_commands(&mut state.match_state, rules_source, &state.shell_rules)?;
-            self.issue_map_gestures(state)?;
-            self.set_map_audio_context(
-                &state.match_state.sim_runtime,
-                state.audio.sfx_player.as_mut(),
-            )?;
-            self.advance_exact_step(state)?;
-            self.set_map_audio_context(
-                &state.match_state.sim_runtime,
-                state.audio.sfx_player.as_mut(),
-            )?;
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            self.record_map_frame(&state.match_state, rules, state.audio.sfx_player.as_ref())?;
+            {
+                let mut state = host.owners_mut();
+                self.set_map_audio_context(
+                    state.match_state.sim_runtime,
+                    state.audio.sfx_player.as_mut(),
+                )?;
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.chrome.shell_route(),
+                    state.chrome.screen(),
+                );
+                self.issue_map_commands(
+                    &mut state.match_state,
+                    rules_source,
+                    state.shell_rules,
+                )?;
+            }
+            self.issue_map_gestures(host)?;
+            {
+                let state = host.owners_mut();
+                self.set_map_audio_context(
+                    state.match_state.sim_runtime,
+                    state.audio.sfx_player.as_mut(),
+                )?;
+            }
+            self.advance_exact_step(host)?;
+            {
+                let state = host.owners_mut();
+                self.set_map_audio_context(
+                    state.match_state.sim_runtime,
+                    state.audio.sfx_player.as_mut(),
+                )?;
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.chrome.shell_route(),
+                        state.chrome.screen(),
+                    ),
+                    state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                self.record_map_frame(
+                    &state.match_state.as_view(),
+                    rules,
+                    state.audio.sfx_player.as_ref(),
+                )?;
+            }
         }
         if self.exact_step_receipts.len() == requested {
             let tail_limit = self
@@ -401,6 +429,7 @@ impl TacticalCaptureSession {
                     .audio_tail_started
                     .get_or_insert_with(Instant::now);
                 let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+                let state = host.owners_mut();
                 let sfx = state
                     .audio
                     .sfx_player
@@ -434,7 +463,7 @@ impl TacticalCaptureSession {
 
     fn issue_map_commands(
         &mut self,
-        match_state: &mut MatchState,
+        match_state: &mut TacticalMatchMut<'_>,
         rules_source: crate::app::shell_rules::RulesSource,
         shell_rules: &crate::app::shell_rules::ShellRules,
     ) -> Result<()> {
@@ -510,7 +539,7 @@ impl TacticalCaptureSession {
         }
     }
 
-    fn issue_map_gestures(&mut self, state: &mut AppState) -> Result<()> {
+    fn issue_map_gestures<H: TacticalCaptureHost>(&mut self, host: &mut H) -> Result<()> {
         use winit::event::{ElementState, MouseButton};
         let completed_steps = self.exact_step_receipts.len() as u64;
         loop {
@@ -529,47 +558,57 @@ impl TacticalCaptureSession {
             let neutral = profile
                 .cursor_position
                 .context("gesture neutral cursor missing")?;
-            ensure!(
-                crate::app::input::camera::camera_input_idle(
-                    &state.renderer,
-                    state.frontend.chrome.screen(),
-                    &state.match_state.input
-                ) && state.match_state.input.hotkey_modifiers().is_empty()
-                    && !state.match_state.input.selection_state().is_band_box_active(),
-                "gesture requires idle ordinary input without modifiers or an active band box"
-            );
-            ensure!(
-                [
-                    state.match_state.input.cursor_x(),
-                    state.match_state.input.cursor_y()
-                ] == neutral.map(|v| v as f32),
-                "gesture did not start at the sealed neutral cursor"
-            );
-            let sim = &state
-                .match_state
-                .sim_runtime
-                .runtime()
-                .context("gesture simulation absent")?
-                .simulation;
-            let issued_simulation_tick = sim.session().tick();
-            let issued_binary_frame = sim.session().binary_frame();
-            let clock_before = MapClock::capture(&state.match_state.sim_runtime)?;
-            let expected_clock = self.map_state()?.expected_clock(completed_steps, true);
-            ensure!(
-                (issued_simulation_tick, issued_binary_frame) == expected_clock,
-                "gesture issue is outside exact-step boundary"
-            );
-            let pending_before = sim.pending_command_snapshot();
             let local_input = profile.observes_local_input();
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            let before = MapInputObservation::capture(&state.match_state, rules, local_input)?;
+            let (issued_simulation_tick, issued_binary_frame, clock_before, pending_before, before) = {
+                let state = host.owners();
+                ensure!(
+                    crate::app::input::camera::camera_input_idle(
+                        state.renderer,
+                        state.frontend.chrome.screen(),
+                        state.match_state.input
+                    ) && state.match_state.input.hotkey_modifiers().is_empty()
+                        && !state.match_state.input.selection_state().is_band_box_active(),
+                    "gesture requires idle ordinary input without modifiers or an active band box"
+                );
+                ensure!(
+                    [
+                        state.match_state.input.cursor_x(),
+                        state.match_state.input.cursor_y()
+                    ] == neutral.map(|v| v as f32),
+                    "gesture did not start at the sealed neutral cursor"
+                );
+                let sim = &state
+                    .match_state
+                    .sim_runtime
+                    .runtime()
+                    .context("gesture simulation absent")?
+                    .simulation;
+                let issued_simulation_tick = sim.session().tick();
+                let issued_binary_frame = sim.session().binary_frame();
+                let clock_before = MapClock::capture(state.match_state.sim_runtime)?;
+                let expected_clock = self.map_state()?.expected_clock(completed_steps, true);
+                ensure!(
+                    (issued_simulation_tick, issued_binary_frame) == expected_clock,
+                    "gesture issue is outside exact-step boundary"
+                );
+                let pending_before = sim.pending_command_snapshot();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let before = MapInputObservation::capture(&state.match_state, rules, local_input)?;
+                (
+                    issued_simulation_tick,
+                    issued_binary_frame,
+                    clock_before,
+                    pending_before,
+                    before,
+                )
+            };
             let right = scheduled.gesture.is_right_button();
             let mut minimap = None;
             let mut held_cursor = None;
@@ -592,7 +631,7 @@ impl TacticalCaptureSession {
                     false,
                     None,
                     Some(MapKeyboardGestureReceipt::dispatch(
-                        state,
+                        host,
                         key,
                         modifiers.as_deref().unwrap_or_default(),
                         *edge,
@@ -600,172 +639,207 @@ impl TacticalCaptureSession {
                     None,
                 )
             } else {
-                let sidebar_before = match &scheduled.gesture {
-                    MapGesture::Sidebar { .. } => Some(MapSidebarObservation::capture(
-                        &state.match_state.match_presentation,
-                    )?),
-                    _ => None,
-                };
-                let mut command_bar = match &scheduled.gesture {
-                    MapGesture::CommandBar { command } => {
-                        // The chrome places its nodes at a pointer message;
-                        // the receipt reads them as they stand now.
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
-                        let frontend_view = state
-                            .frontend
-                            .presentation_view(state.match_state.session_mode());
-                        crate::app::input::chrome_input::refresh(
-                            &state.platform,
-                            &state.renderer,
-                            frontend_view,
-                            &mut state
-                                .match_state
-                                .presentation_mut_for_cursor(&state.renderer, state.frontend.chrome.screen()),
-                            rules_source,
-                            &state.shell_rules,
-                            &state.strings,
-                            &state.settings,
-                        );
-                        let rules = crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        );
-                        Some(MapCommandBarGestureReceipt::capture(
-                            &state.platform,
-                            &state.renderer,
-                            &state.frontend,
-                            &state.match_state,
-                            rules,
-                            &state.settings,
-                            command,
-                        )?)
-                    }
-                    _ => None,
-                };
-                let locked_thumb = command_bar.as_ref().is_some_and(|(receipt, _)| {
-                    receipt
-                        .thumb
-                        .as_ref()
-                        .is_some_and(|thumb| thumb.before.input_locked)
-                });
-                let (from, to, sidebar_slot) = match &scheduled.gesture {
-                    MapGesture::MinimapObject { entity_id } => {
-                        let rules = crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        );
-                        let position = crate::app::presentation::sidebar_render::minimap_object_click_position(
-                            &state.platform,
-                            &state.renderer,
-                            state.frontend.chrome.screen(),
-                            &state.match_state.sim_runtime,
-                            &state.match_state.match_presentation,
-                            rules,
-                            &state.settings,
-                            *entity_id,
-                        )
-                            .context("requested object has no retained clickable radar pixel")?;
-                        (position, position, None)
-                    }
-                    MapGesture::Sidebar { target, .. } => {
-                        let (position, slot) =
-                            sidebar_before.as_ref().expect("sidebar captured").resolve(
-                                target,
-                                [
-                                    state.renderer.render_width(state.frontend.chrome.screen()),
-                                    state.renderer.render_height(state.frontend.chrome.screen()),
-                                ],
-                            )?;
-                        (position, position, Some(slot))
-                    }
-                    MapGesture::CommandBar { .. } => {
-                        let position = command_bar
+                let (sidebar_before, mut command_bar, locked_thumb, from, to, sidebar_slot) = {
+                    let mut state = host.owners_mut();
+                    let sidebar_before = match &scheduled.gesture {
+                        MapGesture::Sidebar { .. } => Some(MapSidebarObservation::capture(
+                            state.match_state.match_presentation,
+                        )?),
+                        _ => None,
+                    };
+                    let command_bar = match &scheduled.gesture {
+                        MapGesture::CommandBar { command } => {
+                            // The chrome places its nodes at a pointer message;
+                            // the receipt reads them as they stand now.
+                            let rules_source = crate::app::shell_rules::RulesSource::of(
+                                state.chrome.shell_route(),
+                                state.chrome.screen(),
+                            );
+                            let frontend_view = presentation_frontend_view(
+                                state.chrome,
+                                state.main_menu,
+                                state.multiplayer_shell_runtime,
+                                state.replays_playing,
+                                state.match_state.session_mode(),
+                            );
+                            crate::app::input::chrome_input::refresh(
+                                state.platform,
+                                state.renderer,
+                                frontend_view,
+                                &mut state
+                                    .match_state
+                                    .presentation_mut_for_cursor(state.renderer, state.chrome.screen()),
+                                rules_source,
+                                state.shell_rules,
+                                state.strings,
+                                state.settings,
+                            );
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.chrome.shell_route(),
+                                    state.chrome.screen(),
+                                ),
+                                state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            );
+                            Some(MapCommandBarGestureReceipt::capture(
+                                state.platform,
+                                state.renderer,
+                                &state.frontend_view(),
+                                &state.match_state.as_view(),
+                                rules,
+                                state.settings,
+                                command,
+                            )?)
+                        }
+                        _ => None,
+                    };
+                    let locked_thumb = command_bar.as_ref().is_some_and(|(receipt, _)| {
+                        receipt
+                            .thumb
                             .as_ref()
-                            .expect("command bar captured")
-                            .0
-                            .resolved_position;
-                        (position, position, None)
-                    }
-                    _ => {
-                        let (from, to) =
-                            scheduled.gesture.points().expect("tactical gesture points");
-                        (from, to, None)
-                    }
+                            .is_some_and(|thumb| thumb.before.input_locked)
+                    });
+                    let (from, to, sidebar_slot) = match &scheduled.gesture {
+                        MapGesture::MinimapObject { entity_id } => {
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.chrome.shell_route(),
+                                    state.chrome.screen(),
+                                ),
+                                state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            );
+                            let position =
+                                crate::app::presentation::sidebar_render::minimap_object_click_position(
+                                    state.platform,
+                                    state.renderer,
+                                    state.chrome.screen(),
+                                    state.match_state.sim_runtime,
+                                    state.match_state.match_presentation,
+                                    rules,
+                                    state.settings,
+                                    *entity_id,
+                                )
+                                .context("requested object has no retained clickable radar pixel")?;
+                            (position, position, None)
+                        }
+                        MapGesture::Sidebar { target, .. } => {
+                            let (position, slot) =
+                                sidebar_before.as_ref().expect("sidebar captured").resolve(
+                                    target,
+                                    [
+                                        state.renderer.render_width(state.chrome.screen()),
+                                        state.renderer.render_height(state.chrome.screen()),
+                                    ],
+                                )?;
+                            (position, position, Some(slot))
+                        }
+                        MapGesture::CommandBar { .. } => {
+                            let position = command_bar
+                                .as_ref()
+                                .expect("command bar captured")
+                                .0
+                                .resolved_position;
+                            (position, position, None)
+                        }
+                        _ => {
+                            let (from, to) =
+                                scheduled.gesture.points().expect("tactical gesture points");
+                            (from, to, None)
+                        }
+                    };
+                    (
+                        sidebar_before,
+                        command_bar,
+                        locked_thumb,
+                        from,
+                        to,
+                        sidebar_slot,
+                    )
                 };
-                let move_cursor = |state: &mut AppState, [x, y]: [u32; 2]| {
-                    // Profile coordinates are render-target pixels already. The
-                    // OS window/upscale conversion is not a second input source.
-                    state.match_state.input.set_cursor_position(x as f32, y as f32);
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    );
-                    let frontend_view = state
-                        .frontend
-                        .presentation_view(state.match_state.session_mode());
-                    crate::app::input::tooltips::on_mouse_move(
-                        &state.platform,
-                        &state.config,
-                        &state.renderer,
-                        &state.diag,
-                        frontend_view,
-                        &mut state.match_state.presentation_mut(),
-                        rules_source,
-                        &state.shell_rules,
-                        &state.strings,
-                        &state.settings,
-                    );
-                    crate::app::input_driver::handle_cursor_moved_in_game(state);
+                let move_cursor = |host: &mut H, [x, y]: [u32; 2]| -> Result<()> {
+                    {
+                        let mut state = host.owners_mut();
+                        // Profile coordinates are render-target pixels already. The
+                        // OS window/upscale conversion is not a second input source.
+                        state.match_state.input.set_cursor_position(x as f32, y as f32);
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.chrome.shell_route(),
+                            state.chrome.screen(),
+                        );
+                        let frontend_view = presentation_frontend_view(
+                            state.chrome,
+                            state.main_menu,
+                            state.multiplayer_shell_runtime,
+                            state.replays_playing,
+                            state.match_state.session_mode(),
+                        );
+                        crate::app::input::tooltips::on_mouse_move(
+                            state.platform,
+                            state.config,
+                            state.renderer,
+                            state.diag,
+                            frontend_view,
+                            &mut state.match_state.presentation_mut(),
+                            rules_source,
+                            state.shell_rules,
+                            state.strings,
+                            state.settings,
+                        );
+                    }
+                    host.dispatch(TacticalCaptureCommand::CursorMovedInGame)?;
+                    Ok(())
                 };
                 let mouse_button = if right {
                     MouseButton::Right
                 } else {
                     MouseButton::Left
                 };
-                let button = |state: &mut AppState, edge| {
-                    crate::app::input::tooltips::on_button_event(
-                        &state.diag,
-                        &mut state.match_state.presentation_mut(),
-                    );
-                    crate::app::input_driver::handle_mouse_input(state, mouse_button, edge);
+                let button = |host: &mut H, edge| -> Result<()> {
+                    {
+                        let mut state = host.owners_mut();
+                        crate::app::input::tooltips::on_button_event(
+                            state.diag,
+                            &mut state.match_state.presentation_mut(),
+                        );
+                    }
+                    host.dispatch(TacticalCaptureCommand::MouseInput {
+                        button: mouse_button,
+                        state: edge,
+                    })?;
+                    Ok(())
                 };
                 let modifier_keys = literal_modifiers(scheduled.gesture.modifiers())?;
-                literal_modifier_edges(
-                    &mut state.platform,
-                    &mut state.match_state.input,
-                    &modifier_keys,
-                    true,
-                );
-                move_cursor(state, from);
+                {
+                    let state = host.owners_mut();
+                    literal_modifier_edges(
+                        state.platform,
+                        state.match_state.input,
+                        &modifier_keys,
+                        true,
+                    );
+                }
+                move_cursor(host, from)?;
                 if scheduled.gesture.is_minimap() {
+                    let state = host.owners();
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
                             state.frontend.chrome.shell_route(),
                             state.frontend.chrome.screen(),
                         ),
-                        &state.shell_rules,
+                        state.shell_rules,
                         state.match_state.sim_runtime.rules(),
                     );
                     let target = crate::app::presentation::sidebar_render::minimap_camera_target(
-                        &state.platform,
-                        &state.renderer,
+                        state.platform,
+                        state.renderer,
                         state.frontend.chrome.screen(),
-                        &state.match_state.sim_runtime,
-                        &state.match_state.input,
-                        &state.match_state.match_presentation,
+                        state.match_state.sim_runtime,
+                        state.match_state.input,
+                        state.match_state.match_presentation,
                         rules,
-                        &state.settings,
+                        state.settings,
                     )
                     .context("minimap point has no current native camera target")?;
                     if let MapGesture::MinimapObject { entity_id } = scheduled.gesture {
@@ -785,139 +859,161 @@ impl TacticalCaptureSession {
                         ],
                     });
                 }
-                button(state, ElementState::Pressed);
-                if let Some((receipt, handle)) = &mut command_bar
-                    && let Some(thumb) = &mut receipt.thumb
-                {
-                    thumb.press = Some(MapCommandBarThumbEdge::capture(
-                        &state.match_state,
-                        *handle,
-                    )?);
-                }
-                let mouse = state.match_state.input.tactical_mouse();
-                let chrome =
-                    crate::app::input::chrome_input::chrome(&state.match_state.match_presentation)
-                        .map(|(_, nodes)| nodes);
-                // What the press reached: the node it fired, pressed or
-                // passed on, else the holder.
-                let routed = state.match_state.match_presentation.sidebar().in_game_chrome().last_route;
-                // A consumed chrome press still reaches the shared physical
-                // button owner; only tactical capture depends on its route.
-                let physical_press_observed =
-                    mouse.left_held() == !right && mouse.right_held() == right;
-                let press_captured = !locked_thumb
-                    && physical_press_observed
-                    && if matches!(
-                        scheduled.gesture,
-                        MapGesture::Sidebar { .. } | MapGesture::CommandBar { .. }
-                    ) {
-                        let expected = if let MapGesture::Sidebar { target, .. } =
-                            &scheduled.gesture
-                        {
-                            let slot = sidebar_slot.expect("resolved sidebar slot");
-                            chrome.and_then(|nodes| match target {
-                                MapSidebarTarget::Tab { .. } => nodes.tabs.get(slot).copied(),
-                                MapSidebarTarget::Cameo { .. } => nodes.cameos.get(slot).copied(),
-                                MapSidebarTarget::ScrollUp {} => Some(nodes.scroll_up),
-                                MapSidebarTarget::ScrollDown {} => Some(nodes.scroll_down),
-                                MapSidebarTarget::Repair {} => Some(nodes.repair),
-                                MapSidebarTarget::Sell {} => Some(nodes.sell),
-                            })
+                button(host, ElementState::Pressed)?;
+                let press_captured = {
+                    let state = host.owners();
+                    if let Some((receipt, handle)) = &mut command_bar
+                        && let Some(thumb) = &mut receipt.thumb
+                    {
+                        thumb.press = Some(MapCommandBarThumbEdge::capture(
+                            &state.match_state,
+                            *handle,
+                        )?);
+                    }
+                    let mouse = state.match_state.input.tactical_mouse();
+                    let chrome =
+                        crate::app::input::chrome_input::chrome(state.match_state.match_presentation)
+                            .map(|(_, nodes)| nodes);
+                    // What the press reached: the node it fired, pressed or
+                    // passed on, else the holder.
+                    let routed = state
+                        .match_state
+                        .match_presentation
+                        .sidebar()
+                        .in_game_chrome()
+                        .last_route;
+                    // A consumed chrome press still reaches the shared physical
+                    // button owner; only tactical capture depends on its route.
+                    let physical_press_observed =
+                        mouse.left_held() == !right && mouse.right_held() == right;
+                    !locked_thumb
+                        && physical_press_observed
+                        && if matches!(
+                            scheduled.gesture,
+                            MapGesture::Sidebar { .. } | MapGesture::CommandBar { .. }
+                        ) {
+                            let expected = if let MapGesture::Sidebar { target, .. } =
+                                &scheduled.gesture
+                            {
+                                let slot = sidebar_slot.expect("resolved sidebar slot");
+                                chrome.and_then(|nodes| match target {
+                                    MapSidebarTarget::Tab { .. } => nodes.tabs.get(slot).copied(),
+                                    MapSidebarTarget::Cameo { .. } => {
+                                        nodes.cameos.get(slot).copied()
+                                    }
+                                    MapSidebarTarget::ScrollUp {} => Some(nodes.scroll_up),
+                                    MapSidebarTarget::ScrollDown {} => Some(nodes.scroll_down),
+                                    MapSidebarTarget::Repair {} => Some(nodes.repair),
+                                    MapSidebarTarget::Sell {} => Some(nodes.sell),
+                                })
+                            } else {
+                                command_bar.as_ref().map(|(_, handle)| *handle)
+                            };
+                            expected.is_some() && routed == expected && !mouse.is_captured()
+                        } else if scheduled.gesture.is_minimap() {
+                            state.match_state.input.minimap_press_active() && !mouse.is_captured()
                         } else {
-                            command_bar.as_ref().map(|(_, handle)| *handle)
-                        };
-                        expected.is_some() && routed == expected && !mouse.is_captured()
-                    } else if scheduled.gesture.is_minimap() {
-                        state.match_state.input.minimap_press_active() && !mouse.is_captured()
-                    } else {
-                        // A plain click lands on the battlefield, or on a
-                        // button the side's layout added.
-                        mouse.is_captured()
-                            || routed.is_some_and(|node| {
-                                crate::app::input::chrome_input::is_layout_button(
-                                    &state.match_state.match_presentation,
-                                    node,
-                                )
-                            })
-                    };
+                            // A plain click lands on the battlefield, or on a
+                            // button the side's layout added.
+                            mouse.is_captured()
+                                || routed.is_some_and(|node| {
+                                    crate::app::input::chrome_input::is_layout_button(
+                                        state.match_state.match_presentation,
+                                        node,
+                                    )
+                                })
+                        }
+                };
                 if matches!(scheduled.gesture, MapGesture::Drag { .. }) {
-                    let shown = |state: &mut AppState| {
+                    let shown = |host: &mut H| {
+                        let mut state = host.owners_mut();
                         let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
+                            state.chrome.shell_route(),
+                            state.chrome.screen(),
                         );
                         crate::app::presentation::ui_overlays::shown_cursor_id(
-                            &state.platform,
-                            &state.config,
-                            &state.renderer,
-                            state.frontend.chrome.screen(),
+                            state.platform,
+                            state.config,
+                            state.renderer,
+                            state.chrome.screen(),
                             &mut state
                                 .match_state
-                                .presentation_mut_for_cursor(&state.renderer, state.frontend.chrome.screen()),
+                                .presentation_mut_for_cursor(state.renderer, state.chrome.screen()),
                             rules_source,
-                            &state.shell_rules,
-                            &state.settings,
+                            state.shell_rules,
+                            state.settings,
                         )
                         .map(|id| format!("{id:?}"))
                     };
-                    let press = shown(state);
-                    move_cursor(state, to);
+                    let press = shown(host);
+                    move_cursor(host, to)?;
                     held_cursor = Some(MapHeldCursorReceipt {
                         press,
-                        before_release: shown(state),
+                        before_release: shown(host),
                     });
                 }
-                let band_box_before_release =
-                    state.match_state.input.selection_state().is_band_box_active();
-                button(state, ElementState::Released);
-                literal_modifier_edges(
-                    &mut state.platform,
-                    &mut state.match_state.input,
-                    &modifier_keys,
-                    false,
-                );
-                if let Some((receipt, handle)) = &mut command_bar
-                    && let Some(thumb) = &mut receipt.thumb
+                let band_box_before_release = host
+                    .owners()
+                    .match_state
+                    .input
+                    .selection_state()
+                    .is_band_box_active();
+                button(host, ElementState::Released)?;
                 {
-                    thumb.release = Some(MapCommandBarThumbEdge::capture(
-                        &state.match_state,
-                        *handle,
-                    )?);
+                    let state = host.owners_mut();
+                    literal_modifier_edges(
+                        state.platform,
+                        state.match_state.input,
+                        &modifier_keys,
+                        false,
+                    );
+                    if let Some((receipt, handle)) = &mut command_bar
+                        && let Some(thumb) = &mut receipt.thumb
+                    {
+                        thumb.release = Some(MapCommandBarThumbEdge::capture(
+                            &state.match_state.as_view(),
+                            *handle,
+                        )?);
+                    }
                 }
-                move_cursor(state, neutral);
-                if let Some((receipt, handle)) = &mut command_bar
-                    && let Some(thumb) = &mut receipt.thumb
-                {
-                    thumb.after = Some(MapCommandBarThumbState::capture(
-                        &state.match_state,
-                        *handle,
-                    )?);
-                }
-                ensure!(
-                    press_captured || locked_thumb,
-                    "gesture mouse press did not reach its retained input target"
-                );
-                let sidebar = sidebar_before
-                    .map(|before| -> Result<_> {
-                        let after =
-                            MapSidebarObservation::capture(&state.match_state.match_presentation)?;
-                        let toggle = match &scheduled.gesture {
-                            MapGesture::Sidebar { target, .. } => {
-                                before.toggle(target).map(|toggle| MapSidebarToggleReceipt {
-                                    before: toggle.clone(),
-                                    after: after.toggle(target).expect("same target").clone(),
-                                })
-                            }
-                            _ => None,
-                        };
-                        Ok(MapSidebarGestureReceipt {
-                            resolved_position: from,
-                            before,
-                            after,
-                            toggle,
+                move_cursor(host, neutral)?;
+                let sidebar = {
+                    let state = host.owners();
+                    if let Some((receipt, handle)) = &mut command_bar
+                        && let Some(thumb) = &mut receipt.thumb
+                    {
+                        thumb.after = Some(MapCommandBarThumbState::capture(
+                            &state.match_state,
+                            *handle,
+                        )?);
+                    }
+                    ensure!(
+                        press_captured || locked_thumb,
+                        "gesture mouse press did not reach its retained input target"
+                    );
+                    sidebar_before
+                        .map(|before| -> Result<_> {
+                            let after = MapSidebarObservation::capture(
+                                state.match_state.match_presentation,
+                            )?;
+                            let toggle = match &scheduled.gesture {
+                                MapGesture::Sidebar { target, .. } => {
+                                    before.toggle(target).map(|toggle| MapSidebarToggleReceipt {
+                                        before: toggle.clone(),
+                                        after: after.toggle(target).expect("same target").clone(),
+                                    })
+                                }
+                                _ => None,
+                            };
+                            Ok(MapSidebarGestureReceipt {
+                                resolved_position: from,
+                                before,
+                                after,
+                                toggle,
+                            })
                         })
-                    })
-                    .transpose()?;
+                        .transpose()?
+                };
                 (
                     !right && press_captured,
                     right.then_some(press_captured),
@@ -932,66 +1028,115 @@ impl TacticalCaptureSession {
                 // gesture must finish its loading frame and restoration before
                 // recording the rewound clock, without advancing simulation.
                 ensure!(
-                    crate::app::persistence::commands::pump_saved_game_load(state) == Some(true),
+                    matches!(
+                        host.dispatch(TacticalCaptureCommand::PumpSavedGameLoad)?,
+                        TacticalCaptureReply::SavedGameLoad(Some(true))
+                    ),
                     "literal quickload did not present its loading frame"
                 );
                 ensure!(
-                    crate::app::persistence::commands::pump_saved_game_load(state) == Some(false),
+                    matches!(
+                        host.dispatch(TacticalCaptureCommand::PumpSavedGameLoad)?,
+                        TacticalCaptureReply::SavedGameLoad(Some(false))
+                    ),
                     "literal quickload did not finish its queued restoration"
                 );
             }
-            let neutral_input_restored = crate::app::input::camera::camera_input_idle(
-                &state.renderer,
-                state.frontend.chrome.screen(),
-                &state.match_state.input,
-            ) && state.match_state.input.hotkey_modifiers().is_empty()
-                && !state.match_state.input.selection_state().is_band_box_active()
-                && [
-                    state.match_state.input.cursor_x(),
-                    state.match_state.input.cursor_y(),
-                ] == neutral.map(|value| value as f32);
-            ensure!(
-                band_box_before_release == matches!(scheduled.gesture, MapGesture::Drag { .. }),
-                "gesture did not produce its requested click/band-drag input state"
-            );
-            ensure!(
-                neutral_input_restored,
-                "gesture left retained input active after release"
-            );
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
+            let (neutral_input_restored, after, clock_after, restored_audio_state, queued_commands) = {
+                let state = host.owners();
+                let neutral_input_restored = crate::app::input::camera::camera_input_idle(
+                    state.renderer,
                     state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            let after = MapInputObservation::capture(&state.match_state, rules, local_input)?;
-            let clock_after = MapClock::capture(&state.match_state.sim_runtime)?;
-            if scheduled.gesture.is_quickload() {
+                    state.match_state.input,
+                ) && state.match_state.input.hotkey_modifiers().is_empty()
+                    && !state.match_state.input.selection_state().is_band_box_active()
+                    && [
+                        state.match_state.input.cursor_x(),
+                        state.match_state.input.cursor_y(),
+                    ] == neutral.map(|value| value as f32);
                 ensure!(
-                    self.map_state()?.allow_load_segments
-                        && self.map_state()?.load_segments.len() < 16,
-                    "quickload segment is not admitted or exceeds its 16-transition bound"
+                    band_box_before_release == matches!(scheduled.gesture, MapGesture::Drag { .. }),
+                    "gesture did not produce its requested click/band-drag input state"
                 );
                 ensure!(
-                    clock_after.simulation_tick < clock_before.simulation_tick
-                        && clock_after.binary_frame < clock_before.binary_frame
-                        && clock_after.total_simulation_ms < clock_before.total_simulation_ms,
-                    "literal quickload did not restore an earlier simulation clock"
+                    neutral_input_restored,
+                    "gesture left retained input active after release"
                 );
-                let restored_audio_state = self
-                    .request
-                    .map_profile()
-                    .filter(|profile| profile.value.observe_audio.is_some())
-                    .map(|profile| {
-                        sound_state(
-                            &state.match_state.sim_runtime,
-                            state.audio.sfx_player.as_ref(),
-                            &profile.value,
-                        )
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let after = MapInputObservation::capture(&state.match_state, rules, local_input)?;
+                let clock_after = MapClock::capture(state.match_state.sim_runtime)?;
+                let restored_audio_state = if scheduled.gesture.is_quickload() {
+                    ensure!(
+                        self.map_state()?.allow_load_segments
+                            && self.map_state()?.load_segments.len() < 16,
+                        "quickload segment is not admitted or exceeds its 16-transition bound"
+                    );
+                    ensure!(
+                        clock_after.simulation_tick < clock_before.simulation_tick
+                            && clock_after.binary_frame < clock_before.binary_frame
+                            && clock_after.total_simulation_ms < clock_before.total_simulation_ms,
+                        "literal quickload did not restore an earlier simulation clock"
+                    );
+                    self.request
+                        .map_profile()
+                        .filter(|profile| profile.value.observe_audio.is_some())
+                        .map(|profile| {
+                            sound_state(
+                                state.match_state.sim_runtime,
+                                state.audio.sfx_player.as_ref(),
+                                &profile.value,
+                            )
+                        })
+                        .transpose()?
+                } else {
+                    None
+                };
+                let sim = &state
+                    .match_state
+                    .sim_runtime
+                    .runtime()
+                    .context("gesture simulation disappeared")?
+                    .simulation;
+                ensure!(
+                    scheduled.gesture.is_quickload()
+                        || (sim.session().tick() == issued_simulation_tick
+                            && sim.session().binary_frame() == issued_binary_frame),
+                    "gesture advanced simulation outside the exact-step owner"
+                );
+                let pending_after = sim.pending_command_snapshot();
+                ensure!(
+                    scheduled.gesture.is_quickload() || pending_after.starts_with(&pending_before),
+                    "gesture changed previously queued commands"
+                );
+                let queued_commands: Vec<_> = pending_after
+                    .into_iter()
+                    .skip(if scheduled.gesture.is_quickload() {
+                        usize::MAX
+                    } else {
+                        pending_before.len()
                     })
-                    .transpose()?;
+                    .map(|envelope| MapGestureCommandReceipt {
+                        owner: sim.interner().resolve(envelope.owner).to_owned(),
+                        execute_tick: envelope.execute_tick,
+                        payload: envelope.payload,
+                    })
+                    .collect();
+                (
+                    neutral_input_restored,
+                    after,
+                    clock_after,
+                    restored_audio_state,
+                    queued_commands,
+                )
+            };
+            if scheduled.gesture.is_quickload() {
                 let map = self.map_state_mut()?;
                 map.observe_load_segment(MapLoadSegment {
                     after_step: completed_steps,
@@ -1001,36 +1146,6 @@ impl TacticalCaptureSession {
                     restored_audio_state,
                 })?;
             }
-            let sim = &state
-                .match_state
-                .sim_runtime
-                .runtime()
-                .context("gesture simulation disappeared")?
-                .simulation;
-            ensure!(
-                scheduled.gesture.is_quickload()
-                    || (sim.session().tick() == issued_simulation_tick
-                        && sim.session().binary_frame() == issued_binary_frame),
-                "gesture advanced simulation outside the exact-step owner"
-            );
-            let pending_after = sim.pending_command_snapshot();
-            ensure!(
-                scheduled.gesture.is_quickload() || pending_after.starts_with(&pending_before),
-                "gesture changed previously queued commands"
-            );
-            let queued_commands: Vec<_> = pending_after
-                .into_iter()
-                .skip(if scheduled.gesture.is_quickload() {
-                    usize::MAX
-                } else {
-                    pending_before.len()
-                })
-                .map(|envelope| MapGestureCommandReceipt {
-                    owner: sim.interner().resolve(envelope.owner).to_owned(),
-                    execute_tick: envelope.execute_tick,
-                    payload: envelope.payload,
-                })
-                .collect();
             let map = self.map_state_mut()?;
             let sample_count = map
                 .sample_count

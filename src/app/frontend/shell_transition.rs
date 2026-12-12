@@ -17,29 +17,46 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::quit_cascade::QuitCascade;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
-use crate::audio::sfx::SfxPlayer;
-use crate::util::time::{Duration, Instant};
-
-use crate::app::AppState;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::frontend_owners::{CampaignShellOwner, MainMenuOwner, ScorePagesOwner};
 use crate::app::maps::Maps;
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::recent_replays::ReplayPage;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::shell_wol::WolVisit;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
+use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
-use crate::ui::shell::controller::DialogController;
-pub(crate) use crate::app::frontend::shell_chrome::ShellSlideKind;
-pub(crate) use crate::ui::shell::slide::{ColumnDraw, PanelArt, ShellFrameWave, WaveDirection};
+use crate::ui::skirmish_shell::SkirmishShellState;
+use crate::util::time::{Duration, Instant};
+pub use crate::app::frontend::shell_chrome::ShellSlideKind;
+pub use crate::ui::shell::slide::{ColumnDraw, PanelArt, ShellFrameWave, WaveDirection};
+
+/// Read-only view of the frontend owners that determine which shell dialog is
+/// currently showing and whether shell transitions block input.
+pub struct ShellSlideContext<'a> {
+    pub chrome: &'a ShellChromeOwner,
+    pub main_menu: &'a MainMenuOwner,
+    pub skirmish_shell_state: &'a SkirmishShellState,
+    pub scores: &'a ScorePagesOwner,
+    pub campaign_shell: &'a CampaignShellOwner,
+    pub replays: &'a ReplayPage,
+    pub updater_holds_main_menu: bool,
+    pub quit_cascade: Option<&'a QuitCascade>,
+    pub wol: Option<&'a WolVisit>,
+    pub network_setup_protocol: Option<&'a NetworkSetupProtocol>,
+    pub shell_exit_active: bool,
+}
 
 /// A new wave of `kind` in `direction`, on the right-panel tile rows of the
 /// current surface (`[0x00B0FA20]`).
 fn new_wave(
     gpu: &GpuContext,
-    frontend: &FrontendState,
+    ctx: &ShellSlideContext<'_>,
     kind: ShellSlideKind,
     direction: WaveDirection,
 ) -> ShellFrameWave {
@@ -69,10 +86,10 @@ fn new_wave(
     let page = match kind {
         // Ares's campaign list shows Load, which the column counts
         // (`0x0060A180` counts the visible buttons).
-        ShellSlideKind::Campaign => (frontend.campaign_shell.state())
+        ShellSlideKind::Campaign => (ctx.campaign_shell.state())
             .and_then(|campaign| campaign.menu().list())
             .map(|_| &crate::ui::campaign_shell::ares_list::PAGE),
-        _ => frontend.wol.as_ref().and_then(|visit| match kind {
+        _ => ctx.wol.and_then(|visit| match kind {
             ShellSlideKind::WolWelcome => Some(&crate::ui::wol_shell::WOL_WELCOME_PAGE),
             ShellSlideKind::WolLogin => Some(visit.login()?.policy.page_spec()),
             ShellSlideKind::WolLobby => Some(visit.lobby()?.ui.page_spec()),
@@ -80,15 +97,15 @@ fn new_wave(
         }),
     };
     let mut column = kind.column(rows, page);
-    if kind == ShellSlideKind::Score && frontend.replays.result().is_some() {
+    if kind == ShellSlideKind::Score && ctx.replays.result().is_some() {
         column.top_buttons += 1;
     }
     // VERA's wide page has Switch Layout under Setups.
-    if kind == ShellSlideKind::Skirmish && frontend.skirmish_shell_state.is_wide() {
+    if kind == ShellSlideKind::Skirmish && ctx.skirmish_shell_state.is_wide() {
         column.top_buttons += 1;
     }
     if kind == ShellSlideKind::Options
-        && let Some(dialog) = frontend.main_menu.options_dialog()
+        && let Some(dialog) = ctx.main_menu.options_dialog()
         && let Some((top_buttons, button_above_back)) =
             crate::ui::main_menu_dialogs::options::shell::launcher_slide_column(dialog.category())
     {
@@ -98,26 +115,22 @@ fn new_wave(
     ShellFrameWave::new(column, direction, Instant::now())
 }
 
-/// What a family dialog's teardown leads to once its slide-out has run: the
-/// dialog proc's result, dispatched to the state that owns it.
-pub(crate) type ShellExitThen = Box<dyn FnOnce(&mut AppState)>;
-
-/// A shown family dialog's teardown slide (`0x00622720 -> 0x00608070`): the
-/// buttons ramp out on the entry schedule while input is blocked, then the
-/// dialog is destroyed and `then` runs.
-pub(crate) struct ShellExit {
+/// A shown family dialog's teardown slide: the buttons ramp out on the entry
+/// schedule while input is blocked, then the dialog is destroyed and `then`
+/// runs.
+pub struct ShellExit<T> {
     wave: ShellFrameWave,
     /// The dialog whose result this is.
     kind: ShellSlideKind,
     /// The result is an agreed network start (the only one that commits while
     /// the room is covered).
     network_start: bool,
-    then: ShellExitThen,
+    then: T,
     /// When the last tick had been shown.
     completed_at: Option<Instant>,
 }
 
-impl std::fmt::Debug for ShellExit {
+impl<T> std::fmt::Debug for ShellExit<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ShellExit")
             .field("kind", &self.kind)
@@ -126,17 +139,17 @@ impl std::fmt::Debug for ShellExit {
     }
 }
 
-/// After tearing `0x94` down, state 8 waits while the campaign voice still
-/// plays, at most this long (`0x0052E036..0x0052E089`, `0xBB8` ms).
+/// After tearing down the campaign dialog, wait while the campaign voice still
+/// plays, at most 3000 ms.
 const CAMPAIGN_VOICE_WAIT: Duration = Duration::from_millis(3000);
 
 /// How a request to leave a family dialog starts.
-pub(crate) enum ShellExitStart {
+pub enum ShellExitStart<T> {
     /// The teardown slide runs; the result follows when it ends.
     Sliding,
-    /// The dialog is not showing steady, so `0x00608070` returns without a
-    /// slide: the returned result runs at once.
-    Immediate(ShellExitThen),
+    /// The dialog is not showing steady, so return without a slide and run
+    /// the returned result at once.
+    Immediate(T),
     /// The dialog is already sliding out with a result; this one is dropped.
     AlreadyLeaving,
 }
@@ -144,36 +157,39 @@ pub(crate) enum ShellExitStart {
 /// Begin the teardown slide of dialog `kind`, which produced `then`. Only the
 /// steadily shown dialog slides out: one still sliding in, or one that is not
 /// the showing dialog, returns its result at once.
-pub(crate) fn begin_shell_exit<R>(
-    renderer: &RendererState,
+pub fn begin_shell_exit<R, T>(
+    gpu: &GpuContext,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
+    ctx: &ShellSlideContext<'_>,
+    shell_exit: &mut Option<ShellExit<T>>,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
-    match_state: &MatchState,
+    session: &MatchSession,
+    session_mode: SessionMode,
     kind: ShellSlideKind,
     network_start: bool,
-    then: ShellExitThen,
-) -> ShellExitStart {
-    if frontend.shell_exit.is_some() {
+    then: T,
+) -> ShellExitStart<T> {
+    if shell_exit.is_some() {
         return ShellExitStart::AlreadyLeaving;
     }
     if current_shell_slide_target(
         shell_art,
-        frontend,
-        movie_player,
+        ctx,
+        movie_player.is_playing(),
         movies,
         shell_layout,
-        match_state,
+        session,
+        session_mode,
     ) != Some(kind)
-        || frontend.chrome.slide_active_shell() != Some(kind)
-        || frontend.chrome.first_paint_slide().is_some()
+        || ctx.chrome.slide_active_shell() != Some(kind)
+        || ctx.chrome.first_paint_slide().is_some()
     {
         return ShellExitStart::Immediate(then);
     }
-    frontend.shell_exit = Some(ShellExit {
-        wave: new_wave(&renderer.gpu, frontend, kind, WaveDirection::SlideOut),
+    *shell_exit = Some(ShellExit {
+        wave: new_wave(gpu, ctx, kind, WaveDirection::SlideOut),
         kind,
         network_start,
         then,
@@ -182,9 +198,8 @@ pub(crate) fn begin_shell_exit<R>(
     ShellExitStart::Sliding
 }
 
-impl ShellExit {
-    /// Advance one 30 ms tick when due; true once every tick has been shown
-    /// (`0x006071E0` draws ticks `0..bound`, then the teardown continues).
+impl<T> ShellExit<T> {
+    /// Advance one 30 ms tick when due; true once every tick has been shown.
     fn advance(&mut self, now: Instant, hidden_online_start: bool) -> bool {
         if hidden_online_start {
             // The background admission loop only commits an agreed network
@@ -200,33 +215,34 @@ impl ShellExit {
 /// has been shown. A dialog that stopped showing while it slid out (another
 /// route replaced it, such as a game loaded from an overlay panel) takes its
 /// result with it.
-pub(crate) fn advance_shell_exit<R>(
-    platform: &PlatformState,
+pub fn advance_shell_exit<R, T>(
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
+    ctx: &ShellSlideContext<'_>,
+    shell_exit: &mut Option<ShellExit<T>>,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
-    match_state: &MatchState,
+    session: &MatchSession,
+    session_mode: SessionMode,
     sfx_player: &mut Option<SfxPlayer>,
+    hidden_online_start: bool,
     now: Instant,
-) -> Option<ShellExitThen> {
-    let kind = frontend.shell_exit.as_ref()?.kind;
+) -> Option<T> {
+    let kind = shell_exit.as_ref()?.kind;
     if current_shell_slide_target(
         shell_art,
-        frontend,
-        movie_player,
+        ctx,
+        movie_player.is_playing(),
         movies,
         shell_layout,
-        match_state,
+        session,
+        session_mode,
     ) != Some(kind)
     {
-        frontend.shell_exit = None;
+        *shell_exit = None;
         return None;
     }
-    let hidden_online_start =
-        crate::app::App::online_start_runs_while_hidden(platform, match_state);
-    let exit = frontend.shell_exit.as_mut()?;
+    let exit = shell_exit.as_mut()?;
     if !exit.advance(now, hidden_online_start) {
         return None;
     }
@@ -239,12 +255,28 @@ pub(crate) fn advance_shell_exit<R>(
             return None;
         }
     }
-    frontend.shell_exit.take().map(|exit| exit.then)
+    shell_exit.take().map(|exit| exit.then)
+}
+
+/// The active teardown slide's dialog id and wave, if any dialog is sliding out.
+pub fn shell_exit_dialog_wave<T>(
+    shell_exit: &Option<ShellExit<T>>,
+) -> Option<(crate::ui::shell::descriptor::DialogResourceId, &ShellFrameWave)> {
+    shell_exit
+        .as_ref()
+        .map(|exit| (exit.kind.dialog_id(), &exit.wave))
+}
+
+/// The active teardown slide's kind and wave, if any dialog is sliding out.
+pub fn shell_exit_kind_wave<T>(
+    shell_exit: &Option<ShellExit<T>>,
+) -> Option<(ShellSlideKind, &ShellFrameWave)> {
+    shell_exit.as_ref().map(|exit| (exit.kind, &exit.wave))
 }
 
 /// The teardown slide of `kind` while it runs.
-pub(crate) fn shell_exit_wave(
-    shell_exit: &Option<crate::app::frontend::shell_transition::ShellExit>,
+pub fn shell_exit_wave<T>(
+    shell_exit: &Option<ShellExit<T>>,
     kind: ShellSlideKind,
 ) -> Option<&ShellFrameWave> {
     shell_exit
@@ -254,35 +286,20 @@ pub(crate) fn shell_exit_wave(
 }
 
 /// Shell capture only: keep the running teardown slide at its current tick.
-pub(crate) fn hold_shell_exit_for_capture(
-    shell_exit: &mut Option<crate::app::frontend::shell_transition::ShellExit>,
-) {
+pub fn hold_shell_exit_for_capture<T>(shell_exit: &mut Option<ShellExit<T>>) {
     if let Some(exit) = shell_exit.as_mut() {
         exit.wave.hold_for_capture();
     }
 }
 
 /// Either slide of the showing family dialog runs: the slide engine draws
-/// only the button frames (no captions), the RA2TS static shows no movie and
-/// no static timer is delivered (`0x006071E0` sleeps without dispatching).
-/// Both slides belong to the showing dialog: an entry slide is armed for the
-/// current target and an exit is dropped once its dialog stops showing.
-pub(crate) fn shell_slide_running(frontend: &FrontendState) -> bool {
-    frontend.chrome.first_paint_slide().is_some() || frontend.shell_exit.is_some()
-}
-
-/// Forget the destroyed/recreated 0xE2 dialog instance at an actual route
-/// boundary, even when the destination never reaches a paint, so a collapsed
-/// 0xE2 -> 0x100 -> Back round trip makes a fresh 0xE2 entry edge (new
-/// statics, new slide) instead of inheriting the old terminal title.
-pub(crate) fn invalidate_main_menu_dialog_instance(
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-) {
-    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(
-        &mut frontend.chrome,
-        dialogs,
-    );
+/// only the button frames (no captions), the monitor shows no movie and
+/// no static timer is delivered.
+pub fn shell_slide_running<T>(
+    chrome: &ShellChromeOwner,
+    shell_exit: &Option<ShellExit<T>>,
+) -> bool {
+    chrome.first_paint_slide().is_some() || shell_exit.is_some()
 }
 
 /// Drive the entry slide before the frame is drawn: a newly showing dialog
@@ -290,16 +307,26 @@ pub(crate) fn invalidate_main_menu_dialog_instance(
 /// advances one 30 ms tick when due; once every tick has been shown the
 /// dialog's SHOW completion runs, so this frame already paints the steady
 /// dialog. Returns the dialog whose slide-in completed.
-pub(crate) fn drive_shell_entry<R>(
-    renderer: &RendererState,
+pub fn drive_shell_entry<R>(
+    gpu: &GpuContext,
     shell_art: &ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &DialogController,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &MainMenuOwner,
+    skirmish_shell_state: &mut SkirmishShellState,
+    scores: &mut ScorePagesOwner,
+    campaign_shell: &CampaignShellOwner,
+    replays: &ReplayPage,
+    updater_holds_main_menu: bool,
+    quit_cascade: Option<&QuitCascade>,
+    wol: Option<&WolVisit>,
+    network_setup_protocol: Option<&NetworkSetupProtocol>,
+    shell_exit_active: bool,
     shell_layout: &ShellLayout,
     maps: &Maps,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
-    match_state: &MatchState,
+    session: &MatchSession,
+    session_mode: SessionMode,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -307,30 +334,55 @@ pub(crate) fn drive_shell_entry<R>(
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     now: Instant,
 ) -> Option<ShellSlideKind> {
-    let target = current_shell_slide_target(
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        shell_layout,
-        match_state,
-    );
-    let previous = frontend.chrome.slide_active_shell();
+    let target = {
+        let ctx = ShellSlideContext {
+            chrome,
+            main_menu,
+            skirmish_shell_state,
+            scores,
+            campaign_shell,
+            replays,
+            updater_holds_main_menu,
+            quit_cascade,
+            wol,
+            network_setup_protocol,
+            shell_exit_active,
+        };
+        current_shell_slide_target(
+            shell_art,
+            &ctx,
+            movie_player.is_playing(),
+            movies,
+            shell_layout,
+            session,
+            session_mode,
+        )
+    };
+    let previous = chrome.slide_active_shell();
     if target != previous {
-        frontend.chrome.set_slide_active_shell(target);
-        frontend.chrome.set_first_paint_slide(None);
+        chrome.set_slide_active_shell(target);
+        chrome.set_first_paint_slide(None);
         if let Some(kind) = target {
-            // A new dialog instance creates new statics: 0x71C at frame 0
-            // with its timer unarmed (0x0060A982), hidden 0x694 and 0x695.
-            frontend.chrome.reset_monitor();
-            frontend.chrome.page_title_mut().reset();
-            frontend.chrome.status_line_mut().reset();
-            let wave = new_wave(&renderer.gpu, frontend, kind, WaveDirection::SlideIn);
-            frontend.chrome.set_first_paint_slide(Some(wave));
-            // The first-paint slide-in cue ([AudioVisual] GUIMoveInSound,
-            // stock `MenuSlideIn`), once at the start of each allow-listed
-            // shell dialog's controls-reveal slide; silent while the key is
-            // empty or unset.
+            chrome.reset_monitor();
+            chrome.page_title_mut().reset();
+            chrome.status_line_mut().reset();
+            let wave = {
+                let ctx = ShellSlideContext {
+                    chrome,
+                    main_menu,
+                    skirmish_shell_state,
+                    scores,
+                    campaign_shell,
+                    replays,
+                    updater_holds_main_menu,
+                    quit_cascade,
+                    wol,
+                    network_setup_protocol,
+                    shell_exit_active,
+                };
+                new_wave(gpu, &ctx, kind, WaveDirection::SlideIn)
+            };
+            chrome.set_first_paint_slide(Some(wave));
             play_ui_sounds(
                 rules,
                 process_assets.audio_catalog(),
@@ -340,17 +392,12 @@ pub(crate) fn drive_shell_entry<R>(
         }
     }
     let kind = target?;
-    let wave = frontend.chrome.first_paint_slide_mut()?;
+    let wave = chrome.first_paint_slide_mut()?;
     wave.advance(now);
     if !wave.is_complete() {
         return None;
     }
-    frontend.chrome.set_first_paint_slide(None);
-    // The slide-in's end cue precedes its SHOW completion (`0x00607F59`):
-    // `ShellButtonSlideSound`, which the slide engine `0x006071E0` plays as
-    // a slide-in ends, before the dialog's SHOW completion `0x4EC`
-    // (`0x00607F46..0x00607F9B`); a slide-out ends with `0x4ED` and no
-    // sound. Stock rules leave the key empty, so this is silent there.
+    chrome.set_first_paint_slide(None);
     play_ui_sounds(
         rules,
         process_assets.audio_catalog(),
@@ -358,12 +405,12 @@ pub(crate) fn drive_shell_entry<R>(
         UiSound::ShellButtonSlide.into(),
     );
     show_completion(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
+        chrome,
+        main_menu,
+        skirmish_shell_state,
+        scores,
+        wol,
         maps,
-        match_state,
         rules,
         saved_games,
         process_assets,
@@ -375,15 +422,16 @@ pub(crate) fn drive_shell_entry<R>(
     Some(kind)
 }
 
-/// The dialog's SHOW completion (`0x4EC -> 0x0060AA60`): its kind-1 statics
-/// start (or repaint, for a dialog shown again).
+/// The dialog's SHOW completion: its reveal statics start (or repaint, for a
+/// dialog shown again). Network setup statics are shown by the caller when
+/// `drive_shell_entry` returns `Some(ShellSlideKind::NetworkSetup(_))`.
 fn show_completion(
-    renderer: &RendererState,
-    frontend: &mut FrontendState,
-    dialogs: &DialogController,
-    shell_layout: &ShellLayout,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &MainMenuOwner,
+    skirmish_shell_state: &mut SkirmishShellState,
+    scores: &mut ScorePagesOwner,
+    wol: Option<&WolVisit>,
     maps: &Maps,
-    match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -394,52 +442,30 @@ fn show_completion(
 ) {
     use crate::app::frontend::menu_page_render::active_page_title_text;
     let heading = match kind {
-        // `0x102`'s own statics start, or repaint when the dialog shows again
-        // after Choose Map.
-        ShellSlideKind::NetworkSetup(_) => {
-            return crate::app::shell_network_setup::show_statics(
-                renderer,
-                frontend,
-                dialogs,
-                shell_layout,
-                maps,
-                match_state,
-                rules,
-                process_assets,
-                strings,
-            );
-        }
+        ShellSlideKind::NetworkSetup(_) => return,
         ShellSlideKind::Skirmish => {
             let (title, game_type, map_label) =
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
-                    &frontend.skirmish_shell_state,
+                    skirmish_shell_state,
                     maps,
                     strings,
                 );
-            let statics = frontend.skirmish_shell_state.statics_mut();
+            let statics = skirmish_shell_state.statics_mut();
             return statics.show(&title, &game_type, &map_label, now);
         }
-        // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
-        // `0x105`, whose statics outlive the seed browser.
         ShellSlideKind::ChooseMap | ShellSlideKind::RandomMap => {
-            let wol_policy = frontend
-                .wol
-                .as_ref()
-                .and_then(|visit| visit.login())
-                .map(|login| login.policy);
-            let options_title = frontend
-                .main_menu
+            let wol_policy = wol.and_then(|visit| visit.login()).map(|login| login.policy);
+            let options_title = main_menu
                 .options_dialog()
                 .map(|dialog| dialog.shell_title_text());
             let title =
                 active_page_title_text(wol_policy, options_title, saved_games, strings, kind);
-            let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
-                shell
+                skirmish_shell_state
                     .choose_map_modal_mut()
                     .map(|modal| &mut modal.statics)
             } else {
-                shell
+                skirmish_shell_state
                     .random_map_setup_modal_mut()
                     .map(|setup| &mut setup.statics)
             };
@@ -448,19 +474,16 @@ fn show_completion(
             }
             return;
         }
-        // 0x103's SHOW completion (`0x4EC` on the dialog) starts every kind-1
-        // static and, after playing ScoreAnimSound, the 0x72B kind-4 timer.
-        // 0xBC7's (`0x00470D30`) plays no sound.
         ShellSlideKind::CampaignScore | ShellSlideKind::CampaignEnd => {
-            let frames = frontend
-                .scores.campaign_score_art()
+            let frames = scores
+                .campaign_score_art()
                 .and_then(|art| art.scra.as_ref())
                 .map_or(0, |strip| strip.frames.len());
             let sound = rules
                 .filter(|_| kind == ShellSlideKind::CampaignScore)
                 .and_then(|rules| rules.general.score_anim_sound())
                 .map(str::to_owned);
-            if let Some(page) = frontend.scores.campaign_score_page_mut() {
+            if let Some(page) = scores.campaign_score_page_mut() {
                 page.start_presentation(frames, now);
             }
             if let Some(sound) = sound {
@@ -472,14 +495,12 @@ fn show_completion(
             }
             return;
         }
-        // 0x108's SHOW completion starts every kind-1 static at once: the
-        // heading, the status line and the 47 table texts.
         ShellSlideKind::Score => {
-            if let Some(page) = frontend.scores.score_page_mut() {
+            if let Some(page) = scores.score_page_mut() {
                 page.statics.start(now);
             }
             crate::app::frontend::score_shell_render::score_title_text(
-                frontend.scores.score_page(),
+                scores.score_page(),
                 strings,
             )
         }
@@ -487,67 +508,64 @@ fn show_completion(
             crate::app::frontend::main_menu_shell_render::main_menu_title_text(strings).into_owned()
         }
         _ => {
-            let wol_policy = frontend
-                .wol
-                .as_ref()
-                .and_then(|visit| visit.login())
-                .map(|login| login.policy);
-            let options_title = frontend
-                .main_menu
+            let wol_policy = wol.and_then(|visit| visit.login()).map(|login| login.policy);
+            let options_title = main_menu
                 .options_dialog()
                 .map(|dialog| dialog.shell_title_text());
             active_page_title_text(wol_policy, options_title, saved_games, strings, kind)
         }
     };
-    // The family pages' heading 0x694 and status line 0x695.
-    frontend.chrome.page_title_mut().set_text(&heading, now);
-    frontend.chrome.page_title_mut().start(now);
-    frontend.chrome.status_line_mut().start(now);
+    chrome.page_title_mut().set_text(&heading, now);
+    chrome.page_title_mut().start(now);
+    chrome.status_line_mut().start(now);
 }
 
-pub(crate) fn blocks_shell_input(
-    frontend: &FrontendState,
+pub fn blocks_shell_input(
+    ctx: &ShellSlideContext<'_>,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> bool {
-    // The graceful quit cascade also freezes shell input (the original processes
-    // no input during its blocking teardown), so a stray click can't re-enter the
-    // menu mid-fade.
     if exit.browser_exit_pending() {
         return true;
     }
-    frontend.quit_cascade.is_some()
-        || shell_slide_running(frontend)
-        || external_waits_at_main_menu(frontend)
-        || update_check_holds_main_menu(frontend)
+    ctx.quit_cascade.is_some()
+        || ctx.chrome.first_paint_slide().is_some()
+        || ctx.shell_exit_active
+        || external_waits_at_main_menu(ctx.chrome, ctx.wol, ctx.network_setup_protocol)
+        || update_check_holds_main_menu(ctx.chrome, ctx.updater_holds_main_menu)
 }
 
 /// VERA: the main menu's first entry waits for the startup update check
-/// (`updater::Updater::holds_main_menu`), over the empty backdrop and taking
-/// no shell input, so a newer release is offered before the menu slides in.
-pub(crate) fn update_check_holds_main_menu(frontend: &FrontendState) -> bool {
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let held = frontend.updater.holds_main_menu();
-    // The browser build has no updater.
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    let held = false;
-    held && *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
-        && frontend.chrome.shell_route() == crate::app::shell_route::ShellRoute::MainMenu
+/// over the empty backdrop and taking no shell input, so a newer release is
+/// offered before the menu slides in.
+pub fn update_check_holds_main_menu(
+    chrome: &ShellChromeOwner,
+    updater_holds_main_menu: bool,
+) -> bool {
+    updater_holds_main_menu
+        && *chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
+        && chrome.shell_route() == crate::app::shell_route::ShellRoute::MainMenu
 }
 
-pub(crate) use crate::app::frontend::shell_chrome::ExternalMenuWait;
+pub use crate::app::frontend::shell_chrome::ExternalMenuWait;
 
 /// An external network launch is at the main menu ([`ExternalMenuWait`]).
-fn external_waits_at_main_menu(frontend: &FrontendState) -> bool {
-    *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
-        && (crate::app::shell_wol::spawned_visit(frontend.wol.as_ref())
-            || crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref()))
+fn external_waits_at_main_menu(
+    chrome: &ShellChromeOwner,
+    wol: Option<&WolVisit>,
+    network_setup_protocol: Option<&NetworkSetupProtocol>,
+) -> bool {
+    *chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu
+        && (crate::app::shell_wol::spawned_visit(wol)
+            || crate::app::shell_network_setup::external(network_setup_protocol))
 }
 
-pub(crate) fn external_menu_wait(
-    frontend: &FrontendState,
+pub fn external_menu_wait(
+    chrome: &ShellChromeOwner,
+    wol: Option<&WolVisit>,
+    network_setup_protocol: Option<&NetworkSetupProtocol>,
     external_launch: &crate::app::external_launch::ExternalLaunch,
 ) -> Option<ExternalMenuWait> {
-    external_waits_at_main_menu(frontend).then(|| {
+    external_waits_at_main_menu(chrome, wol, network_setup_protocol).then(|| {
         if external_launch.progress().match_started.is_none() {
             ExternalMenuWait::Joining
         } else {
@@ -561,83 +579,71 @@ pub(crate) fn external_menu_wait(
 /// Utility-card / skirmish-setup paths are not native shell dialogs and do not
 /// slide. Returns the score dialog on the result screen and `None` off the
 /// shell screens.
-pub(crate) fn current_shell_slide_target<R>(
+pub fn current_shell_slide_target(
     shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
+    ctx: &ShellSlideContext<'_>,
+    movie_playing: bool,
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
-    match_state: &MatchState,
+    session: &MatchSession,
+    session_mode: SessionMode,
 ) -> Option<ShellSlideKind> {
     use crate::ui::game_screen::GameScreen;
-    // The score dialog runs after the game, before the shell resumes.
-    if matches!(frontend.chrome.screen(), GameScreen::MissionResult { .. }) {
-        if crate::app::shell_main_menu::score_shell_active(
-            shell_art,
-            &frontend.chrome,
-            &frontend.scores,
-        ) {
+    if matches!(ctx.chrome.screen(), GameScreen::MissionResult { .. }) {
+        if crate::app::shell_main_menu::score_shell_active(shell_art, ctx.chrome, ctx.scores) {
             return Some(ShellSlideKind::Score);
         }
         if crate::app::shell_main_menu::campaign_score_shell_active(
             shell_art,
-            &frontend.chrome,
-            &frontend.scores,
+            ctx.chrome,
+            ctx.scores,
         ) {
             return Some(ShellSlideKind::campaign_score(
-                frontend
-                    .scores.campaign_score_page()
+                ctx.scores
+                    .campaign_score_page()
                     .map_or_else(Default::default, |page| page.dialog),
             ));
         }
         return None;
     }
-    if *frontend.chrome.screen() != GameScreen::MainMenu {
+    if *ctx.chrome.screen() != GameScreen::MainMenu {
         return None;
     }
-    // Play_Movie and Show_Credits run after their source dialog is destroyed
-    // and before the next one exists: no shell dialog is showing.
-    if movie_player.is_playing() || movies.credits_rolling() {
+    if movie_playing || movies.credits_rolling() {
         return None;
     }
-    // Options `0xD5` runs after `0xE2` is destroyed (state 5,
-    // `0x0052DDAB`); state 0x12 builds a new `0xE2` when it closes. Its
-    // Keyboard page `0xA3` runs after `0xD5` is destroyed (`0x0055FD06`) and
-    // slides like it. The Exit confirmation (state 6) and the quit after it
-    // (state 7) run without a family dialog. VERA's Esc menu asks over the
-    // showing dialog, which stays the target.
-    if let Some(dialog) = frontend.main_menu.keyboard_dialog() {
+    if let Some(dialog) = ctx.main_menu.keyboard_dialog() {
         return (dialog.parent == crate::ui::shell::keyboard::KeyboardParent::Launcher)
             .then_some(ShellSlideKind::Keyboard);
     }
-    if frontend
-        .main_menu.shell_message_box()
+    if ctx
+        .main_menu
+        .shell_message_box()
         .is_some_and(|message_box| !message_box.keeps_page())
-        || frontend.quit_cascade.is_some()
+        || ctx.quit_cascade.is_some()
     {
         return None;
     }
-    // Only the native page slides; the assetless fallback does not.
-    if frontend.main_menu.options_dialog().is_some() {
+    if ctx.main_menu.options_dialog().is_some() {
         return crate::app::shell_main_menu::native_launcher_options_active(
             shell_art,
-            &frontend.chrome,
-            &frontend.main_menu,
+            ctx.chrome,
+            ctx.main_menu,
         )
-            .then_some(ShellSlideKind::Options);
+        .then_some(ShellSlideKind::Options);
     }
     use crate::app::shell_route::ShellRoute;
     use crate::app::shell_wol::WolPage;
-    let shell = &frontend.skirmish_shell_state;
-    let wol_page = frontend.wol.as_ref().map(|visit| &visit.page);
-    Some(match frontend.chrome.shell_route() {
+    let shell = ctx.skirmish_shell_state;
+    let wol_page = ctx.wol.map(|visit| visit.page());
+    Some(match ctx.chrome.shell_route() {
         ShellRoute::Skirmish => skirmish_slide_target(shell)?,
         ShellRoute::LanLobby => ShellSlideKind::LanLobby,
         ShellRoute::NetworkSetup if shell.choose_map_modal().is_some() => {
             skirmish_slide_target(shell)?
         }
         ShellRoute::NetworkSetup => ShellSlideKind::NetworkSetup(
-            crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state),
+            crate::app::shell_network_setup::dialog(ctx.wol, shell_layout, session, session_mode),
         ),
         ShellRoute::SinglePlayer => ShellSlideKind::SinglePlayer,
         ShellRoute::MoviesAndCredits => ShellSlideKind::MoviesAndCredits,
@@ -646,8 +652,6 @@ pub(crate) fn current_shell_slide_target<R>(
         ShellRoute::Mods => ShellSlideKind::Mods,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
         ShellRoute::LoadSavedGame => ShellSlideKind::LoadSavedGame,
-        // The waits and boxes run after a WOL dialog is destroyed, over the
-        // empty backdrop.
         ShellRoute::Wol => match wol_page? {
             WolPage::Welcome => ShellSlideKind::WolWelcome,
             WolPage::Login(_) => ShellSlideKind::WolLogin,
@@ -659,14 +663,11 @@ pub(crate) fn current_shell_slide_target<R>(
             WolPage::AddBuddyQuery(_) => ShellSlideKind::WolAddBuddyQuery,
             _ => return None,
         },
-        // 0x2BC and its 0xD6 run over the hidden lobby.
         ShellRoute::WolLobby => match wol_page {
             Some(WolPage::Options(page)) if page.sound.is_some() => ShellSlideKind::WolSoundOptions,
             Some(WolPage::Options(_)) => ShellSlideKind::WolOptions,
-            // 0x113 is created hidden and hidden again for a game join.
-            _ if !frontend
+            _ if !ctx
                 .wol
-                .as_ref()
                 .and_then(|visit| visit.lobby())
                 .is_some_and(|lobby| lobby.shown) =>
             {
@@ -675,8 +676,8 @@ pub(crate) fn current_shell_slide_target<R>(
             _ => ShellSlideKind::WolLobby,
         },
         ShellRoute::MainMenu
-            if frontend.main_menu.shell_error().is_none()
-                && !update_check_holds_main_menu(frontend) =>
+            if ctx.main_menu.shell_error().is_none()
+                && !update_check_holds_main_menu(ctx.chrome, ctx.updater_holds_main_menu) =>
         {
             ShellSlideKind::MainMenu
         }
@@ -686,7 +687,7 @@ pub(crate) fn current_shell_slide_target<R>(
 
 /// The shown dialog of the Skirmish stack. `0x105` stays shown under the
 /// seed browser, so closing the browser uncovers it without an entry slide.
-pub(crate) fn skirmish_slide_target(
+pub fn skirmish_slide_target(
     shell: &crate::ui::skirmish_shell::SkirmishShellState,
 ) -> Option<ShellSlideKind> {
     use crate::ui::skirmish_shell::SkirmishShellDialog;
@@ -700,7 +701,7 @@ pub(crate) fn skirmish_slide_target(
     })
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::ui::shell::descriptor::DialogResourceId;
@@ -805,7 +806,7 @@ mod tests {
             ),
             kind: ShellSlideKind::NetworkSetup(dialog),
             network_start: true,
-            then: Box::new(|_| {}),
+            then: (),
             completed_at: None,
         };
         assert!(!exit.advance(now, false));
@@ -826,7 +827,7 @@ mod tests {
             ),
             kind: ShellSlideKind::MovieList,
             network_start: false,
-            then: Box::new(|_| {}),
+            then: (),
             completed_at: None,
         };
         for tick in 1..=17u64 {

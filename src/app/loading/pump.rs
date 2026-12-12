@@ -1067,24 +1067,15 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
     // The failure has reopened the lobby. Native returns without a word;
     // VERA's lobbies say why the load stopped.
     if !state.shell_layout.native_controls() && !state.external_launch.is_external() {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
         crate::app::shell_lan::append_chat(
             &state.renderer,
-            &mut state.frontend,
+            &mut targets,
             &mut state.dialogs,
             &state.shell_layout,
-            &state.maps,
-            &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
+            &state.match_state.session,
+            session_mode,
             crate::ui::lan_shell::LanChatLine {
                 text: text.encode_utf16().collect(),
                 color: u32::MAX,
@@ -3342,10 +3333,7 @@ fn fail_loading_with(
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
     if state.frontend.replays.playing() {
-        crate::app::App::apply_step(
-            state,
-            crate::app::online_steps::ClientStep::ReturnToReplays,
-        );
+        crate::app::App::return_to_replays(state);
         if notify {
             crate::app::shell_movies_credits::replay_error(
                 &state.platform,

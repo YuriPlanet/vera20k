@@ -1377,6 +1377,7 @@ mod tests {
 
     /// The install's +214 clear (`0x00459315`) also drops a network game's
     /// local group slot, as it overwrites the key's value natively.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn install_clears_a_network_group_slot() {
         let mut sim = Simulation::new();
@@ -1425,6 +1426,7 @@ mod tests {
     /// rows, under Unicorn): `Bunkerable=` (a vehicle's default), `Turret=`,
     /// a current weapon, a SpeedType other than Hover and no parasite, each
     /// refusing alone. An infantryman is not `Bunkerable=` by default.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn can_auto_deploy_here_admits_as_native() {
         let oracle: serde_json::Value =
@@ -1489,6 +1491,7 @@ mod tests {
         ));
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn install_writes_both_sides_deselects_without_limbo_and_emits_up_sound() {
         let mut sim = Simulation::new();
@@ -1600,6 +1603,7 @@ mod tests {
         );
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn break_clears_both_sides_and_returns_unit() {
         let mut sim = Simulation::new();
@@ -1700,6 +1704,7 @@ mod tests {
     /// nullified. The bunker's record then kills the building, whose NowDead
     /// releases the tank (`0x004424A2..0x004424EA` → `0x004593A0`) before its
     /// C4 loop.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn a_splash_killing_the_bunker_leaves_the_installed_tank_alive() {
         use crate::sim::combat::{combat_aoe, world_receiver};
@@ -1809,6 +1814,7 @@ mod tests {
     /// record. The live gate (`0x00701BB6..0x00701BF3`) nullifies the V3-class splash;
     /// the bunker's records then kill the building, whose NowDead releases
     /// the tank (`0x004424A2..0x004424EA` → `0x004593A0`) before its C4 loop.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn retail_bunker_splash_at_the_target_coord_leaves_the_installed_tank_alive() {
         use crate::sim::combat::{combat_aoe, world_receiver};
@@ -1965,6 +1971,7 @@ mod tests {
     /// (`0x00737D97` → `ClearBunker @ 0x00459470`) empties the building's
     /// occupant before the bunker's record reads it live (`0x00701900`): an
     /// empty bunker is an ordinary receiver and takes the same splash.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn a_penetrating_splash_kills_the_installed_tank_then_the_bunker() {
         use crate::sim::combat::{combat_aoe, world_receiver};
@@ -2065,6 +2072,7 @@ mod tests {
     /// bunkered tank becomes its bunker for an airstrike owner or an
     /// IsLocomotor weapon 0, not for an ordinary gun; the receiver itself
     /// becomes the Cell under it (`0x006FCEB8`).
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn assign_target_redirects_a_bunkered_tank_to_its_bunker() {
         use crate::sim::combat::TargetKind;
@@ -2152,6 +2160,7 @@ mod tests {
         assert_eq!(stored(&sim, 3, &rules), tank);
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn uninit_bunker_clears_occupant_back_link() {
         // The despawn safety net runs inside uninit.
@@ -2163,6 +2172,7 @@ mod tests {
         );
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn release_sell_destroy_emits_no_anim_event() {
         let mut sim = installed_sim();

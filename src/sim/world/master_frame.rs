@@ -319,6 +319,16 @@ impl Simulation {
         .map(|_| ())
     }
 
+    /// A frame's Dummy stamps are simulation state, so no frame may run on
+    /// a thread that holds a detached run of its Dummy, where they would
+    /// stamp a private word (the game draw holds one while it draws).
+    fn debug_assert_dummy_attached(&self) {
+        debug_assert!(
+            !self.effective_shared_cell_dummy().detached_on_this_thread(),
+            "a simulation frame ran inside a detached run of its Dummy"
+        );
+    }
+
     /// Advance exactly one authoritative simulation frame.
     ///
     /// This is the sole Main_Tick-shaped entry point, reached in production
@@ -338,6 +348,7 @@ impl Simulation {
         poll_triggers: bool,
         effects: &mut FrameEffects<'_>,
     ) -> Result<MasterFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if self.frame_continuation.is_some() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -1563,6 +1574,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if !self.trigger_movie_waiting() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -1700,6 +1712,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if pending_outcome_wait(&self.frame_continuation).is_none() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -1818,6 +1831,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         self.resume_failed_network_frame(rules, Some(rules.overlay_registry()), effects)
     }
 
@@ -1918,6 +1932,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if !pending_network_wait(&self.frame_continuation) {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),

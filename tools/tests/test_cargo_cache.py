@@ -387,6 +387,28 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(set(result['removed_files']), set(map(str, sessions['older'])), result)
         self.assertTrue(all(path.exists() for path in sessions['newer'] + sessions['current']))
 
+    def test_near_the_headroom_target_preserve_the_next_active_working_set(self):
+        older = self.sessions(self.target, 'debug')
+        recent = self.sessions(self.target, 'fast')
+        self.used('debug', 120)
+        self.used('fast', 30)
+        size = cache._allocated(older[0].stat())
+        # Free space starts half a session below the floor. Evicting debug
+        # recovers that plus exactly three quarters of the requested headroom.
+        policy = cache.CachePolicy(0, 0, 100 + size // 2, 2 * size)
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)):
+            plan = self.trim(policy, dry_run=True)
+            below = self.trim(cache.CachePolicy(0, 0, policy.min_free_bytes + 1, 2 * size), dry_run=True)
+        self.assertEqual(set(plan['selected_files']), set(map(str, older)))
+        self.assertEqual(set(below['selected_files']), set(map(str, older + recent)))
+        with patch.object(cache.shutil, 'disk_usage',
+                          side_effect=lambda _: SimpleNamespace(
+                              free=100 + sum(size for path in older if not path.exists()))):
+            result = self.trim(policy)
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(set(result['removed_files']), set(map(str, older)))
+        self.assertTrue(all(path.exists() for path in recent))
+
     def test_short_reserve_evicts_whole_profiles_least_recently_used_first(self):
         sessions = {profile: self.sessions(self.target, profile) for profile in ('fast', 'debug')}
         self.used('fast', 120)

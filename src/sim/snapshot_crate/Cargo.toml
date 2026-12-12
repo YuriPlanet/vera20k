@@ -34,7 +34,7 @@ wasm = [
     "vera20k-sim-bridge/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim-world/wasm",
-    "vera20k-sim/wasm",
+    "vera20k-sim-runtime/wasm",
 ]
 wasm-threads = [
     "wasm",
@@ -43,21 +43,21 @@ wasm-threads = [
     "vera20k-sim-pathfinding/wasm-threads",
     "vera20k-sim-bridge/wasm-threads",
     "vera20k-sim-world/wasm-threads",
-    "vera20k-sim/wasm-threads",
+    "vera20k-sim-runtime/wasm-threads",
 ]
-dev-overlays = ["vera20k-sim/dev-overlays"]
-phobos = ["vera20k-sim/phobos"]
-verax = ["vera20k-sim/verax"]
+dev-overlays = ["vera20k-sim-runtime/dev-overlays"]
+phobos = ["vera20k-sim-runtime/phobos"]
+verax = ["vera20k-sim-runtime/verax"]
 telemetry = [
     "vera20k-util/telemetry",
     "vera20k-sim-base/telemetry",
     "vera20k-sim-pathfinding/telemetry",
     "vera20k-sim-bridge/telemetry",
     "vera20k-sim-world/telemetry",
-    "vera20k-sim/telemetry",
+    "vera20k-sim-runtime/telemetry",
 ]
-unit-ai-split = ["telemetry", "vera20k-sim/unit-ai-split"]
-debug-tools = ["telemetry", "vera20k-sim/debug-tools"]
+unit-ai-split = ["telemetry", "vera20k-sim-runtime/unit-ai-split"]
+debug-tools = ["telemetry", "vera20k-sim-runtime/debug-tools"]
 test-support = [
     "vera20k-util/test-support",
     "vera20k-assets/test-support",
@@ -68,7 +68,7 @@ test-support = [
     "vera20k-sim-bridge/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim-world/test-support",
-    "vera20k-sim/test-support",
+    "vera20k-sim-runtime/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -86,7 +86,7 @@ vera20k-sim-pathfinding = { path = "../pathfinding" }
 vera20k-sim-bridge = { path = "../bridge_state" }
 vera20k-skirmish-launch = { path = "../../skirmish_launch" }
 vera20k-sim-world = { path = "../ecs_world" }
-vera20k-sim = { path = ".." }
+vera20k-sim-runtime = { path = "../runtime_crate" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
@@ -107,7 +107,7 @@ vera20k-sim-pathfinding = { path = "../pathfinding", features = ["test-support"]
 vera20k-sim-bridge = { path = "../bridge_state", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../../skirmish_launch", features = ["test-support"] }
 vera20k-sim-world = { path = "../ecs_world", features = ["test-support"] }
-vera20k-sim = { path = "..", features = ["dev-overlays", "test-support"] }
+vera20k-sim-runtime = { path = "../runtime_crate", features = ["dev-overlays", "test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]

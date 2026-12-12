@@ -45,6 +45,7 @@ import { createUpdatesController } from './controllers/updatesController';
 import { initSpinningEarth, type EarthController } from './earth/spinningEarth';
 import { clampAudioVolume } from './features/audioCues';
 import { normalizeAvatarId, saveLocalPreviewAvatarId } from './features/avatars';
+import { closeColorPickerMenuIfDetached } from './features/colorPicker';
 import { closeCustomSelectMenuIfDetached, installCustomSelects } from './features/customSelect';
 import { saveLocalRecentMaps } from './features/mapLibraryTools';
 import { DEFAULT_MENU_MUSIC_VOLUME, clampMenuMusicVolume } from './features/menuMusic';
@@ -67,8 +68,10 @@ import {
   normalizeBackdropMode,
   normalizePathForCompare,
   preserveFocusedInputSelection,
+  restoreScrollPositions,
   setStageDelegation,
   showToast,
+  snapshotScrollPositions,
 } from './ui/dom';
 import {
   cleanupActiveTeamDrag,
@@ -606,6 +609,7 @@ const mapModals = createMapModals({
 });
 
 const commandModals = createCommandAndSettingsModals({
+  refreshGameRules: () => engineCtrl.ensureSkirmishRulesReady(true),
   renderAll: () => renderAll(),
   setTopSection,
   openActiveRoom,
@@ -882,10 +886,13 @@ function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
 // Main Render Cycle & Bootstrap
 // =========================================================================
 
+let lastRenderedViewKey = '';
+
 function renderAll(): void {
   preserveFocusedInputSelection(() => {
     cleanupActiveTeamDrag();
     closeCustomSelectMenuIfDetached();
+    closeColorPickerMenuIfDetached();
     if (state.subTab !== 'maps') {
       cleanupMapLibraryObservers();
     }
@@ -897,6 +904,10 @@ function renderAll(): void {
     }
     renderChrome();
     const stage = document.getElementById('main-stage');
+    const nextViewKey = `${state.topSection}:${state.subTab}:${state.subTab === 'maps' ? state.mapLibView : ''}`;
+    const sameView = Boolean(stage && lastRenderedViewKey === nextViewKey);
+    const savedScroll = stage && sameView ? snapshotScrollPositions(stage) : null;
+    lastRenderedViewKey = nextViewKey;
     if (stage) {
       setStageDelegation(stage, {});
       clearTeamDragOnContainer(stage);
@@ -945,9 +956,6 @@ function renderAll(): void {
           openMapPickerModal: () => mapModals.openMapPickerModal(),
           openPlayerCard: (name) => authModals.openPlayerCard(name),
           leaveActiveRoom: () => roomActions.leaveActiveRoom(),
-          balanceTeamsByOs: () => roomActions.balanceTeamsByOs(),
-          applyTeamStarts: () => roomActions.applyTeamStarts(),
-          applyTeamColors: () => roomActions.applyTeamColors(),
           applyRoomTeamTool: (tool) => engineCtrl.applyRoomTeamTool(tool),
           applyRoomSeatAction: (action) => engineCtrl.applyRoomSeatAction(action),
           promoteRoomQueue: () => roomActions.promoteRoomQueue(),
@@ -1076,6 +1084,14 @@ function renderAll(): void {
           triggerRealSkirmishLaunch: () => engineCtrl.triggerRealSkirmishLaunch(),
         });
       }
+      if (savedScroll) {
+        restoreScrollPositions(stage, savedScroll);
+      } else {
+        stage.scrollTop = 0;
+        stage.scrollLeft = 0;
+      }
+      closeCustomSelectMenuIfDetached();
+      closeColorPickerMenuIfDetached();
     }
 
     renderChatDrawer();
@@ -1444,6 +1460,7 @@ async function boot(): Promise<void> {
   });
   await onEngineExited((exitEvent) => {
     engineCtrl.handleEngineExit(exitEvent);
+    document.querySelector('[data-game-options]')?.dispatchEvent(new Event('engine-exit'));
   });
   if (typeof onNativeDragDropEvent === 'function') {
     await onNativeDragDropEvent((ev) => {

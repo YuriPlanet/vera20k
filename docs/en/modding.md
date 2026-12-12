@@ -304,6 +304,7 @@ Key things VERA20k adds for rules and AI modders:
   - `[AIPersonalities]` and `[CommanderFeedback]` — reweight or deny AI triggers per commander
     and attach radar video clips + subtitles for match events ([ini-commander-personalities.md](ini-commander-personalities.md)).
 - **VERA-only rules keys:**
+  - [Corridor A*](../../src/sim/pathfinding/README.md#corridor-a) for moving groups through narrow passages. Enable it with `[General] AStarCorridor=yes` in the map or rules INI.
   - Concurrent Lightning Storms: `[General] LightningStormMaxConcurrent=` ([lightning-storm-concurrency.md](lightning-storm-concurrency.md))
   - Per-building superweapons: `SuperWeaponPerBuilding=yes` ([superweapon-limit.md](superweapon-limit.md#rules-keys))
   - Jumpjet landing & facing: `[JumpjetControls] LandNearby=` ([jumpjet-land-nearby.md](jumpjet-land-nearby.md)) and `SmoothFacing=yes` ([jumpjet-smooth-facing.md](jumpjet-smooth-facing.md))

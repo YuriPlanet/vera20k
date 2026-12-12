@@ -146,10 +146,16 @@ fn native_candidate(in: VertexOutput) -> i32 {
     // supplied from the actual scissor. Zero retains the whole viewport for
     // offscreen callers. Do not bake the sidebar/footer size into this
     // shader or infer it from atlas storage padding.
+    // A sinking unit intersects its clip rectangle with the retained waterline
+    // before the destination blit seeds the bottom-seeded vertical gradient.
     let view_top: f32 = camera.camera_pos.y + camera.native_z_origin_y;
+    var clip_rows: vec2i = view_rows(view_top, in.fx_params.w, camera.screen_size.y / camera.zoom);
+    if ((in.fx_flags & 128u) != 0u) {
+        clip_rows.y = min(clip_rows.y, i32(round(in.sinking_row)));
+    }
     let candidate: vec2i = unit_composite_candidate(in.rect_top_height, in.world_pos.y,
         in.z_gradient, in.z_adjust,
-        view_rows(view_top, in.fx_params.w, camera.screen_size.y / camera.zoom),
+        clip_rows,
         native_z_origin_row(view_top, camera.native_z_pan));
     if (candidate.y == 0) {
         discard;
@@ -230,10 +236,10 @@ fn voxel_byte(in: VertexOutput) -> u32 {
 // through the signed manual compare (`voxel_needs_manual_depth`).
 @fragment
 fn fs_main(in: VertexOutput) -> FragOutput {
-    // Unit73BEA4..73BF7B intersects the caller clip with the retained +3CA
-    // waterline. Keep full geometry/UV/depth inputs: only fragment admission
-    // changes. Discard suppresses both color and depth output (WGSL9.4.11:
-    // https://www.w3.org/TR/WGSL/#discard-statement).
+    // Sinking naval units intersect their clip rectangle with the retained
+    // waterline before blitting. Discard pixels at or below the waterline here
+    // and clamp the bottom clip row inside native_candidate so bottom-seeded
+    // depth stays anchored at the waterline.
     if ((in.fx_flags & 128u) != 0u && in.world_pos.y >= in.sinking_row) {
         discard;
     }

@@ -212,9 +212,13 @@ jobs:
     container:
       image: ${{ matrix.container }}
       env:
-        # setup-python's own folder for Python: the runner lends a container
-        # its host's tool cache, whose Pythons need the host's newer glibc.
-        AGENT_TOOLSDIRECTORY: /opt/hostedtoolcache
+        # setup-python's own folder for Python inside the container: the runner
+        # mounts the host's /opt/hostedtoolcache at /__t and rewrites step
+        # environment variables (such as LD_LIBRARY_PATH from setup-python)
+        # under /opt/hostedtoolcache to /__t, which would load the host
+        # Ubuntu 24.04 libpython (GLIBC_2.38). Keep this path distinct from
+        # /opt/hostedtoolcache so the container's Ubuntu 22.04 Python stays self-contained.
+        AGENT_TOOLSDIRECTORY: /opt/container-toolcache
     # Two full shipping passes and the gameplay that trains this native target.
     timeout-minutes: 240
     strategy:
@@ -259,12 +263,15 @@ jobs:
             program: vera20k
             lto: fat
           # Intel Macs, built and started on GitHub's last Intel image, which
-          # it supports until about August 2027.
+          # it supports until about August 2027. Use thin LTO (with
+          # codegen-units = 1 and full PGO, matching linux-arm64) so the three
+          # PGO links parallelize instead of pushing the build to ~3 hours on
+          # the slower Intel hosted runner.
           - os: macos-15-intel
             target: macos-x64
             rust-target: x86_64-apple-darwin
             program: vera20k
-            lto: fat
+            lto: thin
     steps:
       # The container holds little more than apt, so it gets what the build
       # used from the 22.04 runner: Git, without which the checkout fetches

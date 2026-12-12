@@ -2,11 +2,17 @@
 layout: default
 title: "超级武器科技门槛"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
 ---
 
 # 超级武器科技门槛
 
 Phobos 为每个 `[SuperWeaponTypes]` 条目新增三个可用性键。它们决定一个阵营能否拥有该超级武器——侧边栏授予、充能、命令与 AI 的使用——而不影响它发射后的效果。
+
+VERA20K 尚未移植这条链：代码仍在 `cfg(feature = "phobos")` 之后，而它不是 Cargo feature，因此没有任何构建会编译它。
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -30,7 +36,7 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 → AuxBuilding → Aux/NegBuildings → Aux/NegTechnos
 ```
 
-Phobos 把它装在 Ares 的 `SuperWeaponTypeClass::IsAvailable`（`src/Misc/Hooks.Ares.cpp`）之上，因此 Ares 的门槛原位保留，Phobos 的门槛把它们包住。科技对象列表是 `ValueableVector<TechnoTypeClass*>`：每个词条在所有科技对象族中解析（`TechnoTypeClass::Find`），未知名字跳过；读到列表就替换原有列表，键缺失则保留原列表。上文提到的建筑门槛——原版 `AuxBuilding=` 与 Ares 的 `SW.AuxBuildings`/`SW.NegBuildings`——仍归各自的所有者。
+Phobos 将 Ares 的 `SWTypeExt::IsAvailable`（`src/Misc/Hooks.Ares.cpp`，Ares 基址 `+0x32BE0` 与 `+0x335E0`）补丁为调用自己的实现，因此 Ares 的门槛原位保留，Phobos 的门槛把它们包住。科技对象列表是 `ValueableVector<TechnoTypeClass*>`：每个词条在所有科技对象族中解析（`TechnoTypeClass::Find`），未知名字跳过；读到列表就替换原有列表，键缺失则保留原列表。上文提到的建筑门槛——原版 `AuxBuilding=` 与 Ares 的 `SW.AuxBuildings`/`SW.NegBuildings`——仍归各自的所有者。
 
 ## VERA20K 的归属
 

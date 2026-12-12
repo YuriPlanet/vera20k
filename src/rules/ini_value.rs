@@ -1546,6 +1546,34 @@ impl IniSection {
         })
     }
 
+    /// Phobos `INIParser::ReadSpeed`: `ReadDouble` rather than `ReadInt`, so a
+    /// fractional `SubterraneanSpeed=7.5` becomes the native 19 whole
+    /// leptons/frame. A negative/absent read keeps `current`; otherwise the
+    /// value is clamped to 100, converted by `(v * 256) / 100`, truncated and
+    /// capped at 255 (`src/Utilities/INIParser.h`).
+    pub fn read_speed_double(&self, key: &str, current: i32) -> i32 {
+        self.read_double_with(key, current, |current, parsed| {
+            if parsed >= 0.0 {
+                phobos_speed_from_double(parsed)
+            } else {
+                current
+            }
+        })
+    }
+
+    /// [`Self::read_speed_double`] for a `Nullable<int>` per-type speed: an
+    /// absent key and a negative read both keep `current`; a present zero is
+    /// `Some(0)`.
+    pub fn read_nullable_speed_double(&self, key: &str, current: Option<i32>) -> Option<i32> {
+        self.read_double_with(key, current, |current, parsed| {
+            if parsed >= 0.0 {
+                Some(phobos_speed_from_double(parsed))
+            } else {
+                current
+            }
+        })
+    }
+
     /// TechnoType ReadINI71464A..71469F reads Speed through ReadInt(-1).
     /// Each -1 keeps the prior rules-pass value; other values are signed
     /// clamped to0..100. Retain that canonical percent representation here;
@@ -1821,6 +1849,13 @@ pub(crate) fn parse_read_double(raw: &str) -> f64 {
     }
     // `fld qword; fmul qword [0x007E3808]; fstp qword` (`0x0052857A..0x00528584`).
     scale_percent(widened)
+}
+
+/// Phobos `ReadSpeed`'s conversion after its `ReadDouble`: clamp to 100,
+/// `(v * 256) / 100`, C++ `F2I` truncation and the 255 lepton/frame cap.
+fn phobos_speed_from_double(parsed: f64) -> i32 {
+    let scaled = (parsed.min(100.0) * 256.0) / 100.0;
+    (scaled as i32).min(255)
 }
 
 /// A double times [`PERCENT_SCALE`] under the game's control word 0x0E7F,
@@ -2547,6 +2582,42 @@ mod tests {
                 section.read_techno_speed("Speed", 7),
             ),
             row["output"]["types"]["MTNK"]["speed"].as_i64().unwrap() as i32,
+        );
+    }
+    /// Phobos `INIParser::ReadSpeed` (`ReadDouble`, then `min(v,100)*256/100`
+    /// truncated and capped at 255). `SubterraneanSpeed=7.5` is the native
+    /// 19 whole leptons/frame; negative and absent keep the current value.
+    #[test]
+    fn read_speed_double_quantizes_like_phobos_read_speed() {
+        let rows = [
+            ("7.5", 19, Some(19)),
+            ("5", 12, Some(12)),
+            ("10", 25, Some(25)),
+            ("100", 255, Some(255)),
+            ("101", 255, Some(255)),
+            ("0", 0, Some(0)),
+            ("-1", 19, None),
+        ];
+        for (raw, expected, nullable) in rows {
+            let ini = sec(&format!("[S]\nSubterraneanSpeed={raw}\n"));
+            let section = ini.section("S").unwrap();
+            assert_eq!(
+                section.read_speed_double("SubterraneanSpeed", 19),
+                expected,
+                "raw {raw:?}"
+            );
+            assert_eq!(
+                section.read_nullable_speed_double("SubterraneanSpeed", None),
+                nullable,
+                "nullable raw {raw:?}"
+            );
+        }
+        let ini = sec("[S]\nOther=1\n");
+        let section = ini.section("S").unwrap();
+        assert_eq!(section.read_speed_double("SubterraneanSpeed", 19), 19);
+        assert_eq!(
+            section.read_nullable_speed_double("SubterraneanSpeed", Some(7)),
+            Some(7)
         );
     }
 }

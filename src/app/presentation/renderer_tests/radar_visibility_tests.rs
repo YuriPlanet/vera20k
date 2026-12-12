@@ -47,6 +47,7 @@ fn radar_visibility_fresh_mode_one_ignores_stale_stored_membership() {
         off_108: 8,
     };
     let terrain = flat_terrain(32);
+    let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
     let mut entity = crate::sim::game_entity::GameEntity::test_default(1, "DOT", "Enemy", 12, 10);
     let mut status = crate::sim::entity_store::HotStatus::default();
     status.set_in_playfield_for_test(false);
@@ -59,7 +60,7 @@ fn radar_visibility_fresh_mode_one_ignores_stale_stored_membership() {
             RuleSet::empty_for_test(),
         ),
         Some(bounds),
-        Some(&terrain),
+        Some(&cells),
     ));
     status.set_in_playfield_for_test(true);
     entity.position.set_rx_for_test(2);
@@ -73,7 +74,7 @@ fn radar_visibility_fresh_mode_one_ignores_stale_stored_membership() {
             RuleSet::empty_for_test(),
         ),
         Some(bounds),
-        Some(&terrain),
+        Some(&cells),
     ));
     assert!(!radar_fresh_mode_one_membership(
         &crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(

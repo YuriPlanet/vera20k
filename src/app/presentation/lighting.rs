@@ -726,26 +726,24 @@ pub(crate) fn techno_effect_light_without_tint(
     )
 }
 
-/// The Unit whose `DeployAnim` is `anim`, when Phobos' `AnimClass_Draw_TintColor`
-/// (`0x423420`) would take its Unit branch. `pUnit->DeployAnim == pThis` is
-/// the identity check; a Unit's ordinary owned anim is not enough.
+/// The Unit whose retained deployment animation is `anim`, when Phobos
+/// applies vehicle tinting and deployment lighting to the animation instead
+/// of ordinary animation lighting. An ordinary owned animation on the same
+/// vehicle does not qualify.
 pub(crate) fn phobos_deploying_anim_unit<'a>(
     anim: &crate::sim::anim_class::AnimObject,
     frame: &'a crate::app::presentation::frame::PresentationFrame,
-    sim: &Simulation,
     rules: &RuleSet,
 ) -> Option<&'a crate::app::presentation::frame::ObjectRecord> {
     if !rules.phobos() {
         return None;
     }
     let owner = anim.owner_entity()?;
-    let unit = sim.entities().get(owner)?;
-    if unit.category() != crate::map::entities::EntityCategory::Unit
-        || unit.deploy_anim() != Some(anim.stable_id())
-    {
+    if frame.deploy_animation(owner) != Some(anim.stable_id()) {
         return None;
     }
-    frame.object(owner)
+    let unit = frame.object(owner)?;
+    (unit.category() == crate::map::entities::EntityCategory::Unit).then_some(unit)
 }
 
 /// `GetDeployingAnimIntensity` (`Hooks.Tint.cpp`): a deployment animation

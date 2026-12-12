@@ -53,6 +53,10 @@ pub(crate) struct SceneFrame {
     /// The planning graph the current house draws, without a hovered or
     /// highlighted node (`render::planning_lines`).
     pub(crate) planning: Option<PlanningGraph>,
+    /// The alpha-image light glows drawn into the tactical shroud plane,
+    /// resolved against live objects at capture so lent-tick draws never
+    /// read the detached entity store.
+    pub(crate) alpha_shapes: Vec<crate::render::shroud_buffer::AlphaShapeDraw>,
 }
 
 /// `Simulation::planning_draw_graph` for `viewer`, with no hovered or
@@ -70,15 +74,33 @@ impl SceneFrame {
             spotlights: spotlights(at),
             psi_warnings_detected: psi_warnings_detected(at),
             planning: at
-                .sim
-                .session()
-                .current_house()
+                .capture_planning
+                .then(|| at.sim.session().current_house())
+                .flatten()
                 .map(|viewer| PlanningGraph {
                     viewer,
                     graph: at.sim.planning_draw_graph(viewer, None, None),
                 }),
+            alpha_shapes: alpha_shapes(at),
         }
     }
+}
+
+/// The alpha-image glows drawn into the tactical shroud plane, resolved
+/// against the live objects at capture (including Ares visibility filtering
+/// and facing-frame selection).
+fn alpha_shapes(at: &Capture<'_>) -> Vec<crate::render::shroud_buffer::AlphaShapeDraw> {
+    let rules = at.rules();
+    at.sim
+        .alpha_shape_draws(rules)
+        .filter_map(|shape| {
+            Some(crate::render::shroud_buffer::AlphaShapeDraw {
+                origin: shape.origin,
+                image: rules.alpha_image(shape.image)?.clone(),
+                frame: shape.frame,
+            })
+        })
+        .collect()
 }
 
 /// The spotlights among the Display members, with what drawing reads of

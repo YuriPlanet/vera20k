@@ -19,7 +19,6 @@
 use super::*;
 use crate::app::diagnostics::shell_capture::movies::abort_return::{AbortGoal, AbortReturnInput};
 use crate::app::maps::Maps;
-use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
@@ -115,7 +114,7 @@ impl CooperativeRun {
 
     fn setup_settled(
         &self,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         host: bool,
     ) -> bool {
@@ -130,52 +129,60 @@ impl CooperativeRun {
     /// once BC shows the campaign's first map.
     pub(super) fn prepare_host(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         rendered: PresentedShell,
         route: &mut Vec<Value>,
         frame: u32,
     ) -> Result<bool> {
         match self.phase {
             CoopPhase::OpenChooser
-                if rendered == PresentedShell::NetworkSetup
-                    && self.setup_settled(&state.frontend, &state.shell_layout, true) =>
+                if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    self.setup_settled(&owners.frontend, owners.shell_layout, true)
+                } =>
             {
-                setup_button(state, crate::ui::multiplayer_setup::CHOOSE_MAP)?;
+                setup_button(host, crate::ui::multiplayer_setup::CHOOSE_MAP)?;
                 self.phase = CoopPhase::Chooser;
             }
             CoopPhase::Chooser
-                if rendered == PresentedShell::NetworkSetup
-                    && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::ChooseMap)
-                    && state
-                        .frontend
-                        .skirmish_shell_state
-                        .choose_map_modal()
-                        .as_ref()
-                        .is_some_and(|modal| modal.statics.is_terminal()) =>
+                if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    MoviesCapture::slide_settled(&owners.frontend, ShellSlideKind::ChooseMap)
+                        && owners
+                            .frontend
+                            .skirmish_shell_state
+                            .choose_map_modal()
+                            .as_ref()
+                            .is_some_and(|modal| modal.statics.is_terminal())
+                } =>
             {
-                let labels = click_cooperative_mode(state)?;
+                let labels = click_cooperative_mode(host)?;
                 if self.saved {
-                    let label = state
+                    let label = host
+                        .owners()
                         .strings
                         .label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE");
                     let row = labels
                         .iter()
                         .position(|row| *row == label)
                         .context("the saved-campaign row")?;
-                    use_chooser_row(state, row)?;
+                    use_chooser_row(host, row)?;
                 } else {
-                    use_soviet_campaign_row(state, &labels)?;
+                    use_soviet_campaign_row(host, &labels)?;
                 }
                 route.push(json!({"render_frame":frame,"action":"co-op campaign row used","saved":self.saved,"rows":labels}));
                 self.phase = CoopPhase::ChooserReturn;
             }
             CoopPhase::ChooserReturn
-                if rendered == PresentedShell::NetworkSetup
-                    && self.setup_settled(&state.frontend, &state.shell_layout, true) =>
+                if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    self.setup_settled(&owners.frontend, owners.shell_layout, true)
+                } =>
             {
-                let launch = state.match_state.session.network_setup().context("BC")?;
+                let owners = host.owners();
+                let launch = owners.match_state.session.network_setup().context("BC")?;
                 ensure!(
-                    launch.mode.id == cooperative_mode(state.maps.modes())?.id,
+                    launch.mode.id == cooperative_mode(owners.maps.modes())?.id,
                     "Use Map left Cooperative"
                 );
                 self.first_map = launch.selected_map_file.clone();
@@ -216,7 +223,7 @@ impl CooperativeRun {
     /// partner's return must not print `+0x94`'s saved-campaign notice.
     pub(super) fn room_returned(
         &mut self,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         maps: &Maps,
         session: &MatchSession,
@@ -264,37 +271,40 @@ impl CooperativeRun {
     /// Everything after the first mission loaded.
     pub(super) fn step(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         route: &mut Vec<Value>,
         frame: u32,
     ) -> Result<()> {
         match self.phase {
             CoopPhase::Playing => {
-                if committed_frame(&state.match_state.sim_runtime)? < OBSERVE_FRAME {
-                    return Ok(());
-                }
-                ensure!(
-                    state
-                        .match_state
-                        .session
-                        .network_setup()
-                        .is_some_and(|launch| launch.mode.class
-                            == crate::skirmish_modes::MpModeClass::Cooperative),
-                    "the live match is not Cooperative"
-                );
-                if self.flags_win() {
-                    let committed = committed_frame(&state.match_state.sim_runtime)?;
+                {
+                    let owners = host.owners_mut();
+                    if committed_frame(owners.match_state.sim_runtime)? < OBSERVE_FRAME {
+                        return Ok(());
+                    }
                     ensure!(
-                        committed == OBSERVE_FRAME,
-                        "the win frame was overshot: {committed}"
+                        owners
+                            .match_state
+                            .session
+                            .network_setup()
+                            .is_some_and(|launch| launch.mode.class
+                                == crate::skirmish_modes::MpModeClass::Cooperative),
+                        "the live match is not Cooperative"
                     );
-                    flag_humans_won(&mut state.match_state.sim_runtime)?;
-                    route.push(json!({"render_frame":frame,"action":"every human House flagged to win","native_frame":committed}));
-                    self.phase = CoopPhase::AwaitResult;
-                    return Ok(());
+                    if self.flags_win() {
+                        let committed = committed_frame(owners.match_state.sim_runtime)?;
+                        ensure!(
+                            committed == OBSERVE_FRAME,
+                            "the win frame was overshot: {committed}"
+                        );
+                        flag_humans_won(owners.match_state.sim_runtime)?;
+                        route.push(json!({"render_frame":frame,"action":"every human House flagged to win","native_frame":committed}));
+                        self.phase = CoopPhase::AwaitResult;
+                        return Ok(());
+                    }
                 }
                 self.abort = Some(AbortReturnInput::begin(
-                    state,
+                    host,
                     route,
                     frame,
                     AbortGoal::Choose(Some(crate::ui::shell::abort::AbortButton::Secondary)),
@@ -307,79 +317,93 @@ impl CooperativeRun {
                     .abort
                     .as_mut()
                     .context("Observe input")?
-                    .after_present(state, route, frame)?
+                    .after_present(host, route, frame)?
                 {
                     route.push(json!({"render_frame":frame,"action":"Observe selected through B6; real DESTRUCT queued"}));
                     self.phase = CoopPhase::AwaitResult;
                 }
             }
             CoopPhase::AwaitResult => {
-                if !crate::app::input::coop_score::active(&state.frontend) {
-                    return Ok(());
-                }
-                let opened = *self.result_frame.get_or_insert(frame);
-                if frame < opened + CONTINUE_DELAY {
-                    return Ok(());
-                }
-                // Online, the relay transport ends with the mission.
-                ensure!(
-                    state.match_state.live_network.is_none()
-                        && (self.online || state.match_state.lan_service.is_some()),
-                    "BC6 kept the match's private channels"
-                );
-                let page = state
-                    .frontend
-                    .scores.coop_score_page()
-                    .context("BC6 page")?;
-                let rows = page
-                    .model
-                    .rows
-                    .iter()
-                    .map(|row| row.name.clone())
-                    .collect::<Vec<_>>();
+                let (victory, can_continue, has_campaign_end, rows, next) = {
+                    let owners = host.owners();
+                    if !crate::app::input::coop_score::active(
+                        owners.frontend.chrome,
+                        owners.frontend.scores,
+                    ) {
+                        return Ok(());
+                    }
+                    let opened = *self.result_frame.get_or_insert(frame);
+                    if frame < opened + CONTINUE_DELAY {
+                        return Ok(());
+                    }
+                    // Online, the relay transport ends with the mission.
+                    ensure!(
+                        owners.match_state.live_network.is_none()
+                            && (self.online || owners.match_state.lan_service.is_some()),
+                        "BC6 kept the match's private channels"
+                    );
+                    let page = owners
+                        .frontend
+                        .scores
+                        .coop_score_page()
+                        .context("BC6 page")?;
+                    let rows = page
+                        .model
+                        .rows
+                        .iter()
+                        .map(|row| row.name.clone())
+                        .collect::<Vec<_>>();
+                    let next = owners
+                        .match_state
+                        .session
+                        .network_setup()
+                        .and_then(|launch| launch.selected_map_file.clone());
+                    (
+                        page.victory,
+                        page.model.can_continue,
+                        page.campaign_end.is_some(),
+                        rows,
+                        next,
+                    )
+                };
                 match self.ending {
                     CoopEnding::CampaignEnd { .. } => {
                         ensure!(
-                            page.victory && !page.model.can_continue && page.campaign_end.is_some(),
+                            victory && !can_continue && has_campaign_end,
                             "the last stage's win must offer only Quit and the campaign end"
                         );
                         self.result =
-                            Some(json!({"render_frame":frame,"victory":page.victory,"rows":rows}));
-                        press_score_button(state, crate::ui::coop_score_shell::QUIT)?;
+                            Some(json!({"render_frame":frame,"victory":victory,"rows":rows}));
+                        press_score_button(host, crate::ui::coop_score_shell::QUIT)?;
                         route.push(json!({"render_frame":frame,"action":"BC6 opened after the last stage; Quit clicked"}));
                         self.phase = CoopPhase::AwaitCampaignEnd;
                     }
                     CoopEnding::Advance => {
                         ensure!(
-                            page.victory && page.model.can_continue && page.campaign_end.is_none(),
+                            victory && can_continue && !has_campaign_end,
                             "a won stage with stages left must offer Continue"
                         );
                         self.result =
-                            Some(json!({"render_frame":frame,"victory":page.victory,"rows":rows}));
-                        press_score_button(state, crate::ui::coop_score_shell::CONTINUE)?;
+                            Some(json!({"render_frame":frame,"victory":victory,"rows":rows}));
+                        press_score_button(host, crate::ui::coop_score_shell::CONTINUE)?;
                         route.push(json!({"render_frame":frame,"action":"BC6 opened after the won stage; Continue clicked"}));
                         self.phase = CoopPhase::AwaitRoom;
                     }
                     CoopEnding::Retry => {
                         ensure!(
-                            !page.victory && page.model.can_continue,
+                            !victory && can_continue,
                             "both humans observing loses a mission that can be retried"
                         );
-                        let next = state
-                            .match_state
-                            .session
-                            .network_setup()
-                            .and_then(|launch| launch.selected_map_file.clone());
                         ensure!(
                             next.is_some() && next == self.first_map,
                             "a defeat keeps the mission: {:?} -> {next:?}",
                             self.first_map
                         );
-                        self.result = Some(json!({"render_frame":frame,"victory":page.victory,
+                        self.result = Some(json!({"render_frame":frame,"victory":victory,
                             "rows":rows,"next_map":next}));
-                        press_score_button(state, crate::ui::coop_score_shell::CONTINUE)?;
+                        press_score_button(host, crate::ui::coop_score_shell::CONTINUE)?;
                         ensure!(
-                            state
+                            host.owners()
                                 .match_state
                                 .session
                                 .cooperative_round()
@@ -394,16 +418,17 @@ impl CooperativeRun {
                 }
             }
             CoopPhase::AwaitNext => {
-                if *state.frontend.chrome.screen() != GameScreen::InGame {
+                let owners = host.owners();
+                if *owners.frontend.chrome.screen() != GameScreen::InGame {
                     return Ok(());
                 }
                 ensure!(
-                    state.match_state.live_network.is_some(),
+                    owners.match_state.live_network.is_some(),
                     "the mission after BC6 has no real command transport"
                 );
                 let advance = self.ending == CoopEnding::Advance;
                 if advance {
-                    let loaded = state
+                    let loaded = owners
                         .match_state
                         .session
                         .network_setup()
@@ -414,8 +439,8 @@ impl CooperativeRun {
                         self.next_map
                     );
                 }
-                self.next_startup = Some(startup_receipt(&state.frontend.wol, &state.match_state)?);
-                self.next_first_frame = committed_frame(&state.match_state.sim_runtime)?;
+                self.next_startup = Some(startup_receipt(owners.frontend.wol, &owners.match_state)?);
+                self.next_first_frame = committed_frame(owners.match_state.sim_runtime)?;
                 route.push(json!({"render_frame":frame,"action":if advance {
                     "the kept room's next stage loaded over the relay"
                 } else {
@@ -425,72 +450,83 @@ impl CooperativeRun {
             }
             CoopPhase::AwaitCampaignEnd => {
                 use crate::ui::campaign_score_shell::{CAMPAIGN_END_NAME, CampaignScoreDialog};
-                let Some(page) = state.frontend.scores.campaign_score_page() else {
-                    return Ok(());
+                let continue_button = {
+                    let owners = host.owners();
+                    let Some(page) = owners.frontend.scores.campaign_score_page() else {
+                        return Ok(());
+                    };
+                    ensure!(
+                        page.dialog == CampaignScoreDialog::CampaignEnd,
+                        "BC6 Quit opened another campaign score dialog"
+                    );
+                    if !MoviesCapture::slide_settled(&owners.frontend, ShellSlideKind::CampaignEnd)
+                        || !page.statics.is_terminal()
+                    {
+                        return Ok(());
+                    }
+                    ensure!(
+                        owners.match_state.live_network.is_none()
+                            && owners.frontend.scores.coop_score_page().is_none(),
+                        "0xBC7 opened while BC6 or the match was still open"
+                    );
+                    self.campaign_end = Some(json!({"render_frame":frame,
+                        "campaign":page.statics.text(CAMPAIGN_END_NAME),
+                        "statics":page.statics.0.iter().map(|text| json!({"id":format!("{:#x}",text.id),"text":text.text(),"rgb":text.rgb})).collect::<Vec<_>>(),
+                        "cells":page.cells().iter().map(|cell| json!({"id":format!("{:#x}",cell.id),"text":cell.text,"rgb":cell.rgb})).collect::<Vec<_>>()}));
+                    if self.ending
+                        != (CoopEnding::CampaignEnd {
+                            continue_to_shell: true,
+                        })
+                    {
+                        route.push(json!({"render_frame":frame,"action":"0xBC7 settled"}));
+                        self.phase = CoopPhase::Done;
+                        return Ok(());
+                    }
+                    let page_layout = {
+                        let (width, height) = crate::app::frontend::shell_layout::shell_screen_size(
+                            &owners.renderer.gpu,
+                        );
+                        let fills =
+                            crate::app::frontend::shell_layout::fills_window(&owners.renderer.gpu);
+                        page.layout(width, height, fills, owners.shell_layout.wide())
+                    };
+                    page_layout.control_rect(page.dialog.continue_button())
                 };
-                ensure!(
-                    page.dialog == CampaignScoreDialog::CampaignEnd,
-                    "BC6 Quit opened another campaign score dialog"
-                );
-                if !MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::CampaignEnd)
-                    || !page.statics.is_terminal()
                 {
-                    return Ok(());
+                    let owners = host.owners_mut();
+                    set_window_pointer_to_rect_center(
+                        owners.renderer,
+                        owners.frontend.chrome.screen(),
+                        owners.match_state.input,
+                        continue_button.unwrap_or_default(),
+                    );
                 }
-                ensure!(
-                    state.match_state.live_network.is_none()
-                        && state.frontend.scores.coop_score_page().is_none(),
-                    "0xBC7 opened while BC6 or the match was still open"
-                );
-                self.campaign_end = Some(json!({"render_frame":frame,
-                    "campaign":page.statics.text(CAMPAIGN_END_NAME),
-                    "statics":page.statics.0.iter().map(|text| json!({"id":format!("{:#x}",text.id),"text":text.text(),"rgb":text.rgb})).collect::<Vec<_>>(),
-                    "cells":page.cells().iter().map(|cell| json!({"id":format!("{:#x}",cell.id),"text":cell.text,"rgb":cell.rgb})).collect::<Vec<_>>()}));
-                if self.ending
-                    != (CoopEnding::CampaignEnd {
-                        continue_to_shell: true,
-                    })
+                entry::handle_campaign_score_mouse(host, None);
+                entry::handle_campaign_score_mouse(host, Some(true));
+                entry::handle_campaign_score_mouse(host, Some(false));
                 {
-                    route.push(json!({"render_frame":frame,"action":"0xBC7 settled"}));
-                    self.phase = CoopPhase::Done;
-                    return Ok(());
+                    let owners = host.owners_mut();
+                    MoviesCapture::restore_neutral_pointer(
+                        &owners.renderer.gpu,
+                        owners.match_state.input,
+                    );
+                    ensure!(
+                        owners
+                            .frontend
+                            .shell_exit
+                            .wave(ShellSlideKind::CampaignEnd)
+                            .is_some(),
+                        "0xBC7 Continue did not start its teardown slide"
+                    );
                 }
-                let page_layout = {
-                    let (width, height) =
-                        crate::app::frontend::shell_layout::shell_screen_size(&state.renderer.gpu);
-                    let fills =
-                        crate::app::frontend::shell_layout::fills_window(&state.renderer.gpu);
-                    page.layout(width, height, fills, state.shell_layout.wide())
-                };
-                let continue_button = page_layout.control_rect(page.dialog.continue_button());
-                set_window_pointer_to_rect_center(
-                    &state.renderer,
-                    state.frontend.chrome.screen(),
-                    &mut state.match_state.input,
-                    continue_button.unwrap_or_default(),
-                );
-                App::handle_campaign_score_mouse(state, None);
-                App::handle_campaign_score_mouse(state, Some(true));
-                App::handle_campaign_score_mouse(state, Some(false));
-                MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
-                );
-                ensure!(
-                    crate::app::frontend::shell_transition::shell_exit_wave(
-                        &state.frontend.shell_exit,
-                        ShellSlideKind::CampaignEnd,
-                    )
-                    .is_some(),
-                    "0xBC7 Continue did not start its teardown slide"
-                );
                 route
                     .push(json!({"render_frame":frame,"action":"0xBC7 settled; Continue clicked"}));
                 self.phase = CoopPhase::AwaitShell;
             }
             CoopPhase::AwaitShell => {
-                if *state.frontend.chrome.screen() != GameScreen::MainMenu
-                    || state.frontend.scores.campaign_score_page().is_some()
+                let owners = host.owners();
+                if *owners.frontend.chrome.screen() != GameScreen::MainMenu
+                    || owners.frontend.scores.campaign_score_page().is_some()
                 {
                     return Ok(());
                 }
@@ -498,11 +534,12 @@ impl CooperativeRun {
                 self.phase = CoopPhase::Done;
             }
             CoopPhase::Retry => {
+                let owners = host.owners();
                 ensure!(
-                    *state.frontend.chrome.screen() == GameScreen::InGame,
+                    *owners.frontend.chrome.screen() == GameScreen::InGame,
                     "the mission after BC6 left gameplay"
                 );
-                if committed_frame(&state.match_state.sim_runtime)?
+                if committed_frame(owners.match_state.sim_runtime)?
                     >= self.next_first_frame + RETRY_FRAMES
                 {
                     route.push(json!({"render_frame":frame,"action":
@@ -541,52 +578,54 @@ impl CooperativeRun {
 }
 
 /// Clicks one of BC6's buttons through its ordinary mouse input.
-fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
-    let rect =
-        crate::app::input::coop_score::layout(&state.renderer.gpu, state.shell_layout.wide())
-            .control_rect(control)
-            .with_context(|| format!("BC6 control {control:#06x}"))?;
-    set_window_pointer_to_rect_center(
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &mut state.match_state.input,
-        rect,
-    );
-    let mut sounds = UiSounds::default();
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
-    crate::app::input::coop_score::cursor_moved(
-        &state.renderer,
-        &state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &state.match_state,
-        rules,
-        &state.strings,
-        &mut sounds,
-    );
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(
+fn press_score_button(host: &mut dyn ShellCaptureHost, control: u16) -> Result<()> {
+    {
+        let owners = host.owners_mut();
+        let rect =
+            crate::app::input::coop_score::layout(&owners.renderer.gpu, owners.shell_layout.wide())
+                .control_rect(control)
+                .with_context(|| format!("BC6 control {control:#06x}"))?;
+        set_window_pointer_to_rect_center(
+            owners.renderer,
+            owners.frontend.chrome.screen(),
+            owners.match_state.input,
+            rect,
+        );
+        let mut sounds = UiSounds::default();
+        let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
+                owners.frontend.chrome.shell_route(),
+                owners.frontend.chrome.screen(),
             ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        ),
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sounds,
-    );
-    crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
-    crate::app::input::coop_score::mouse(state, MouseButton::Left, false);
-    MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
+            owners.shell_rules,
+            owners.match_state.sim_runtime.rules(),
+        );
+        crate::app::input::coop_score::cursor_moved(
+            owners.renderer,
+            owners.frontend.scores,
+            owners.frontend.multiplayer_shell_runtime,
+            owners.dialogs,
+            owners.shell_layout,
+            owners.match_state.session,
+            owners.match_state.sim_runtime,
+            owners.match_state.input,
+            rules,
+            owners.strings,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            rules,
+            owners.process_assets.audio_catalog(),
+            &mut owners.audio.sfx_player,
+            sounds,
+        );
+    }
+    entry::coop_score_mouse(host, MouseButton::Left, true);
+    entry::coop_score_mouse(host, MouseButton::Left, false);
+    {
+        let owners = host.owners_mut();
+        MoviesCapture::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+    }
     Ok(())
 }
 

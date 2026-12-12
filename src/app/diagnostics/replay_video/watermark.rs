@@ -20,7 +20,7 @@ pub(crate) struct ReplayWatermark {
 }
 
 impl ReplayWatermark {
-    pub(crate) fn new(replay_name: &str, height: u32) -> Result<Self> {
+    pub(crate) fn new(client_version: &str, replay_name: &str, height: u32) -> Result<Self> {
         let fonts = crate::render::text_engine::fonts::bundled();
         // Noto Sans covers the labels; the CJK face also covers a replay file
         // named with Chinese, Japanese or Korean characters.
@@ -43,7 +43,7 @@ impl ReplayWatermark {
         ));
         fs::create_dir(&folder)
             .with_context(|| format!("create watermark folder {}", folder.display()))?;
-        match Self::write_files(&folder, face, replay_name, height) {
+        match Self::write_files(&folder, face, client_version, replay_name, height) {
             Ok(filter) => Ok(Self { folder, filter }),
             Err(error) => {
                 let _ = fs::remove_dir_all(&folder);
@@ -52,16 +52,19 @@ impl ReplayWatermark {
         }
     }
 
-    fn write_files(folder: &Path, face: &[u8], replay_name: &str, height: u32) -> Result<String> {
+    fn write_files(
+        folder: &Path,
+        face: &[u8],
+        client_version: &str,
+        replay_name: &str,
+        height: u32,
+    ) -> Result<String> {
         let font = folder.join("watermark.ttf");
         let text = folder.join("watermark.txt");
         fs::write(&font, face).context("write watermark font")?;
         // drawtext's default expansion interprets % and { in a text file;
         // a replay file name is data, never a filter directive.
-        let body = format!(
-            "VERA20K v{} | {REPOSITORY}\nreplay: {replay_name}",
-            env!("CARGO_PKG_VERSION")
-        );
+        let body = format!("VERA20K v{client_version} | {REPOSITORY}\nreplay: {replay_name}");
         fs::write(&text, body).context("write watermark text")?;
         Ok(filter(&font, &text, height))
     }
@@ -113,7 +116,7 @@ fn filter(font: &Path, text: &Path, height: u32) -> String {
     )
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_replay_video, tests_app_tactical_capture)))]
 mod tests {
     use super::*;
 
@@ -121,5 +124,14 @@ mod tests {
     fn windows_paths_are_escaped_for_the_filter_graph() {
         let escaped = filter_path(Path::new(r"C:\Fonts\Temp\a,b'c.ttf"));
         assert_eq!(escaped, r"C\:/Fonts/Temp/a\,b\'c.ttf");
+    }
+
+    #[test]
+    fn watermark_first_line_uses_passed_client_version() {
+        let watermark = ReplayWatermark::new("0.4.9", "match.json", 1080).unwrap();
+        let text = fs::read_to_string(watermark.folder.join("watermark.txt")).unwrap();
+        let first_line = text.lines().next().unwrap();
+        assert_eq!(first_line, format!("VERA20K v0.4.9 | {REPOSITORY}"));
+        assert_eq!(text.lines().nth(1), Some("replay: match.json"));
     }
 }

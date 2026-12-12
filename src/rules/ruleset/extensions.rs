@@ -18,6 +18,37 @@ impl RuleSet {
         type_id
     }
 
+    /// Phobos `TechnoTypeExt::GetGunnerID`: the extra type-select group a
+    /// `Gunner` vehicle contributes for its current weapon mode. `None` for
+    /// non-Gunners, outside Ares, and when the Phobos switch is off.
+    ///
+    /// An authored `WeaponGroupAsN` wins even when the two switches are off.
+    /// Otherwise the mode number (1-based) is the group when both
+    /// `[General] TypeSelectUseIFVMode` and the player's
+    /// `[Phobos] TypeSelectUseIFVMode` are on; every mode shares `0` when
+    /// either is off.
+    pub fn ifv_selection_group(
+        &self,
+        category: ObjectCategory,
+        type_id: &str,
+        weapon_number: i32,
+        client_switch: bool,
+    ) -> Option<std::borrow::Cow<'_, str>> {
+        if !self.ares || !self.phobos {
+            return None;
+        }
+        let object = self.object_in_category(category, type_id)?;
+        if !object.gunner_turrets.is_gunner() {
+            return None;
+        }
+        let enabled = self.phobos_globals.type_select_use_ifv_mode && client_switch;
+        Some(
+            object
+                .gunner_turrets
+                .selection_group(weapon_number, enabled),
+        )
+    }
+
     /// CollectSelectedIDs732D47 -> Ares10041990/10041A3F gates the
     /// DeploysInto/UndeploysInto seeds. A stock game keeps retail behavior.
     ///

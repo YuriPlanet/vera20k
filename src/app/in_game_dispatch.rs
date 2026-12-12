@@ -1011,6 +1011,10 @@ fn tactical_left_up(
                                 match_state.sim_runtime.rules(),
                             ),
                             Some(sim.interner()),
+                            match_state
+                                .match_presentation
+                                .toggles()
+                                .type_select_use_ifv_mode(),
                             sim.playfield_bounds().is_some(),
                         ))
                     } else {
@@ -1111,6 +1115,10 @@ fn tactical_left_up(
                             match_state.sim_runtime.rules(),
                         ),
                         Some(sim.interner()),
+                        match_state
+                            .match_presentation
+                            .toggles()
+                            .type_select_use_ifv_mode(),
                         sim.playfield_bounds().is_some(),
                     ));
                     held_type_select_batch = true;
@@ -1262,6 +1270,10 @@ fn double_click_type_select(
         world_y,
         rules,
         Some(sim.interner()),
+        match_state
+            .match_presentation
+            .toggles()
+            .type_select_use_ifv_mode(),
         sim.playfield_bounds().is_some(),
         sim.resolved_terrain(),
     )
@@ -1307,6 +1319,7 @@ fn cancel_armed_pointer_mode(
             gadgets,
             sounds,
             crate::app::input::beacon::BeaconModeRequest::Off,
+            None,
         );
         return true;
     }

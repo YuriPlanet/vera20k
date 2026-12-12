@@ -27,7 +27,9 @@ app-presentation-render = ["app::presentation::render"]
 
 [features]
 wasm = [
-    "vera20k-core/wasm",
+    "vera20k-sim/wasm",
+    "vera20k-net/wasm",
+    "vera20k-sim-ext/wasm",
     "vera20k-i18n/wasm",
     "vera20k-ui/wasm",
     "vera20k-audio/wasm",
@@ -38,14 +40,15 @@ wasm = [
 ]
 wasm-threads = [
     "wasm",
-    "vera20k-core/wasm-threads",
+    "vera20k-sim/wasm-threads",
+    "vera20k-sim-ext/wasm-threads",
     "vera20k-render/wasm-threads",
     "vera20k-app-leaf/wasm-threads",
     "vera20k-app-match/wasm-threads",
     "vera20k-app-input/wasm-threads",
 ]
 dev-overlays = [
-    "vera20k-core/dev-overlays",
+    "vera20k-sim/dev-overlays",
     "vera20k-app-leaf/dev-overlays",
     "vera20k-app-match/dev-overlays",
     "vera20k-app-input/dev-overlays",
@@ -56,7 +59,8 @@ video = [
     "vera20k-app-input/video",
 ]
 telemetry-dashboard = [
-    "vera20k-core/telemetry",
+    "vera20k-sim/telemetry",
+    "vera20k-sim-ext/telemetry",
     "vera20k-app-leaf/telemetry-dashboard",
     "vera20k-app-match/telemetry-dashboard",
     "vera20k-app-input/telemetry-dashboard",
@@ -64,13 +68,14 @@ telemetry-dashboard = [
 debug-tools = [
     "telemetry-dashboard",
     "dev-overlays",
-    "vera20k-core/debug-tools",
+    "vera20k-sim/debug-tools",
     "vera20k-app-leaf/debug-tools",
     "vera20k-app-match/debug-tools",
     "vera20k-app-input/debug-tools",
 ]
 perf = [
-    "vera20k-core/telemetry",
+    "vera20k-sim/telemetry",
+    "vera20k-sim-ext/telemetry",
     "vera20k-render/perf",
     "vera20k-app-leaf/perf",
     "vera20k-app-match/perf",
@@ -78,7 +83,9 @@ perf = [
 ]
 # Test helpers higher client crates' tests use; their dev-dependencies enable it.
 test-support = [
-    "vera20k-core/test-support",
+    "vera20k-sim/test-support",
+    "vera20k-net/test-support",
+    "vera20k-sim-ext/test-support",
     "vera20k-i18n/test-support",
     "vera20k-ui/test-support",
     "vera20k-audio/test-support",
@@ -95,7 +102,19 @@ tests-app-presentation-instances = []
 tests-app-presentation-render = []
 
 [dependencies]
-vera20k-core = { path = "../.." }
+# The engine crates the layer names, rather than `vera20k-core`, which also
+# carries the crates above the simulation (VERA AI, the team scripts, the
+# module host, the headless loader, play-cli): an edit to one of them rebuilds
+# only the crates that name it. The client crate plugs their drivers into each
+# match (`SimHost::new`).
+vera20k-util = { path = "../../util" }
+vera20k-rules = { path = "../../rules" }
+vera20k-map = { path = "../../map" }
+vera20k-skirmish-launch = { path = "../../skirmish_launch" }
+vera20k-sim = { path = "../../sim" }
+vera20k-net = { path = "../../net" }
+# The module host's client reads (`sim::ext_modules`) for `ui_modules`.
+vera20k-sim-ext = { path = "../../sim/ext_modules" }
 vera20k-gui = { path = "../../../crates/gui" }
 vera20k-wasm-ext = { path = "../../../crates/wasm-ext" }
 vera20k-i18n = { path = "../../i18n" }
@@ -124,7 +143,9 @@ wgpu = { workspace = true, features = ["webgl"] }
 winit = { workspace = true, features = ["android-game-activity"] }
 
 [dev-dependencies]
-vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
+vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
+vera20k-net = { path = "../../net", features = ["test-support"] }
+vera20k-headless = { path = "../../headless_scenario", features = ["dev-overlays", "test-support"] }
 vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
 vera20k-ui = { path = "../../ui", features = ["test-support"] }
 vera20k-audio = { path = "../../audio", features = ["test-support"] }
@@ -132,6 +153,9 @@ vera20k-render = { path = "../../render", features = ["test-support"] }
 vera20k-app-leaf = { path = "../leaf", features = ["test-support"] }
 vera20k-app-match = { path = "../match_layer", features = ["test-support"] }
 vera20k-app-input = { path = "../input_layer", features = ["test-support"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+vera20k-headless = { path = "../../headless_scenario", features = ["dev-overlays", "test-support", "wasm"] }
 
 [lints]
 workspace = true

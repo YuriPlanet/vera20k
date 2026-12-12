@@ -13,10 +13,8 @@ use crate::app::lan_service::{
     active_game_name, chat_line, closed_visit, decode_campaign_control, direct, endpoint_id,
     service_transport,
 };
-use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::online_steps::{ClientStep, ServiceStep};
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
 use crate::net::lan_messages::{
@@ -44,36 +42,23 @@ pub(super) fn local_name(
     )
 }
 
-/// Say why in the dialog's chat; the returned step fails the GO handoff.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn reject_setup_compatibility(
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    dialogs: &mut crate::ui::shell::controller::DialogController,
-    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    maps: &Maps,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    strings: &crate::app::strings::Strings,
-    message: &str,
-) -> ClientStep {
+/// Say why in the dialog's chat and fail the GO handoff.
+pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
+    let session_mode = state.match_state.session_mode();
+    let mut targets = state.frontend.chat_targets();
     crate::app::shell_lan::append_chat(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        rules,
-        process_assets,
-        strings,
+        &state.renderer,
+        &mut targets,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.match_state.session,
+        session_mode,
         crate::ui::lan_shell::LanChatLine {
             text: message.encode_utf16().collect(),
             color: u32::MAX,
         },
     );
-    ClientStep::Now(Box::new(crate::app::shell_network_setup::fail_go_handoff))
+    crate::app::online_driver::setup::fail_go_handoff(state);
 }
 
 /// Recheck after a received map/seed closure is installed, before status1,
@@ -99,27 +84,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
     ) {
         Ok(actual) => actual,
         Err(error) => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            let step = reject_setup_compatibility(
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &crate::i18n::tr("VERA:LanRulesUnavailable"),
-            );
-            App::apply_step(state, step);
+            reject_setup_compatibility(state, &crate::i18n::tr("VERA:LanRulesUnavailable"));
             return Err(error);
         }
     };
@@ -130,27 +95,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
             &state.frontend.mods,
             &state.process_assets,
         );
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let step = reject_setup_compatibility(
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
-            &message,
-        );
-        App::apply_step(state, step);
+        reject_setup_compatibility(state, &message);
         anyhow::bail!("LAN selected-mode agreement mismatch");
     }
     Ok(())
@@ -170,17 +115,13 @@ pub(super) fn local_control_proof(state: &mut AppState) -> anyhow::Result<LanSes
 /// process is bound to now, then show the emptied game and player lists. A
 /// failed open reports the ports as unavailable, as entering the lobby does.
 #[cfg(target_os = "android")]
-#[allow(clippy::too_many_arguments)]
 fn reopen_lobby_on_new_network(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
@@ -192,17 +133,17 @@ fn reopen_lobby_on_new_network(
         &match_state.session,
         &fallback_name,
     );
+    let session_mode = match_state.session_mode();
+    let mut targets = frontend.chat_targets();
     crate::app::shell_lan::open_lan_service(
         platform,
         renderer,
-        frontend,
+        &mut targets,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
+        &mut match_state.lan_service,
+        &match_state.session,
+        session_mode,
         strings,
         sounds,
     );
@@ -212,10 +153,7 @@ fn reopen_lobby_on_new_network(
             frontend,
             dialogs,
             shell_layout,
-            maps,
             match_state,
-            rules_source,
-            shell_rules,
             process_assets,
             strings,
             sounds,
@@ -225,10 +163,7 @@ fn reopen_lobby_on_new_network(
             frontend,
             dialogs,
             shell_layout,
-            maps,
             match_state,
-            rules_source,
-            shell_rules,
             process_assets,
             strings,
             sounds,
@@ -267,20 +202,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         && crate::util::lan_network::take_changed()
     {
         let mut sounds = UiSounds::default();
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
         reopen_lobby_on_new_network(
             &state.platform,
             &state.renderer,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
-            &state.maps,
             &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut sounds,
@@ -372,19 +300,12 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     // that existing request FIFO before ingress can complete the same attempt;
     // the endpoint/challenge must survive until its cleanup receipt/drain.
     let mut sounds = UiSounds::default();
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
     lobby::drain_requests(
         &state.renderer,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
-        &state.maps,
         &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut sounds,
@@ -403,23 +324,16 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         &mut state.audio.sfx_player,
         sounds,
     );
-    // A departure that holds the pass ends it once its steps have run where
-    // it returned them; only a kick's cleanup can fail.
+    // A departure that holds the pass ends it once its outcome has run; only
+    // a kick's cleanup can fail.
     let departed = move |state: &mut AppState, service_ok: bool| {
         let mut sounds = UiSounds::default();
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
-        let steps = advance_departure(
+        let outcome = advance_departure(
             &state.renderer,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
-            &state.maps,
             &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut sounds,
@@ -439,11 +353,20 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             &mut state.audio.sfx_player,
             sounds,
         );
-        let Some(steps) = steps else {
+        let Some(outcome) = outcome else {
             return false;
         };
-        if let Err(error) = App::apply_service_steps(state, steps) {
-            log::error!("LAN kick cleanup failed: {error:#}");
+        match outcome {
+            DepartureOutcome::Hold => {}
+            DepartureOutcome::LeaveSetup(dialog) => App::leave_network_setup_dialog(state, dialog),
+            DepartureOutcome::Kicked => {
+                if let Err(error) = crate::app::online_driver::setup::service_event(
+                    state,
+                    crate::app::shell_network_setup::NetworkSetupEvent::Kicked,
+                ) {
+                    log::error!("LAN kick cleanup failed: {error:#}");
+                }
+            }
         }
         true
     };
@@ -533,14 +456,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();
     }
-    let step = online::poll_direct_start(
+    if online::poll_direct_start(
         &mut state.frontend,
         &state.shell_layout,
         state.external_launch.error().is_some(),
         &mut state.match_state,
-    );
-    if let Some(step) = step {
-        App::apply_step(state, step);
+    ) {
+        App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
     }
     setup_room::drain_setup_requests(state, now);
     drain_match_requests(state);
@@ -563,7 +485,7 @@ fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
     {
         // A retired failed send is not proof that its final fragment or GO
         // arrived. Fail through the existing setup owner instead of loading.
-        App::apply_step(state, crate::app::shell_network_setup::fail_go_delivery());
+        crate::app::online_driver::setup::fail_go_delivery(state);
         return;
     }
     let queued = observation.queued;
@@ -589,7 +511,7 @@ fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
     service.apply_start_timing(host, true);
     let result = (|| -> anyhow::Result<()> {
         if !state.match_state.session.host() {
-            crate::app::shell_network_setup::service_event(
+            crate::app::online_driver::setup::service_event(
                 state,
                 crate::app::shell_network_setup::NetworkSetupEvent::Timing {
                     protocol: 2,
@@ -597,7 +519,7 @@ fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
                 },
             )?;
         }
-        crate::app::shell_network_setup::service_event(
+        crate::app::online_driver::setup::service_event(
             state,
             crate::app::shell_network_setup::NetworkSetupEvent::GoCompleted,
         )
@@ -607,26 +529,28 @@ fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
     }
 }
 
+enum DepartureOutcome {
+    Hold,
+    LeaveSetup(crate::ui::multiplayer_setup::SetupDialog),
+    Kicked,
+}
+
 /// `None` while no departure holds the pass. Otherwise the poll ends its pass
-/// once it has applied the returned steps: Back's leave or a kick's cleanup;
+/// once it has applied the returned outcome: Back's leave or a kick's cleanup;
 /// a join's cancel takes none.
 #[must_use]
-#[allow(clippy::too_many_arguments)]
 fn advance_departure(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
     now: u32,
     service_ok: bool,
-) -> Option<Vec<ServiceStep>> {
+) -> Option<DepartureOutcome> {
     let service = match_state.lan_service.as_mut()?;
     let wait_reason = service.departure_reason()?;
     let canceling = matches!(wait_reason, DepartureReason::CancelJoin { .. });
@@ -634,40 +558,49 @@ fn advance_departure(
     let Some(reason) = service.departure_ready(now, service_ok) else {
         // A Back or kick that still waits holds the pass; a join's cancel
         // does not.
-        return if canceling { None } else { Some(Vec::new()) };
+        return (!canceling).then_some(DepartureOutcome::Hold);
     };
-    let step = match reason {
+    let outcome = match reason {
         DepartureReason::CancelJoin { game_id } => {
             service.clear_setup();
+            let session_mode = match_state.session_mode();
+            let route = frontend.chrome.shell_route();
+            let screen = frontend.chrome.screen().clone();
+            let mut targets = crate::app::shell_lan::ChatTargets {
+                route,
+                lan: Some(&mut frontend.lan),
+                multiplayer_setup: &mut frontend.multiplayer_setup,
+                wol: &mut frontend.wol,
+            };
             crate::app::shell_lan::service_event(
                 renderer,
-                frontend,
+                &screen,
+                &mut targets,
+                &frontend.multiplayer_shell_runtime,
+                &frontend.mods,
                 dialogs,
                 shell_layout,
-                maps,
-                match_state,
-                rules_source,
-                shell_rules,
+                &mut match_state.session,
+                session_mode,
                 process_assets,
                 strings,
                 sounds,
                 crate::app::shell_lan::LanServiceEvent::JoinCanceled { game_id },
             );
-            None
+            DepartureOutcome::Hold
         }
         DepartureReason::Back => {
-            let dialog =
-                crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state);
-            Some(ServiceStep::Client(ClientStep::Leave(
-                crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
-                Box::new(crate::app::shell_network_setup::commit_back),
-            )))
+            let dialog = crate::app::shell_network_setup::dialog(
+                frontend.wol.as_ref(),
+                shell_layout,
+                &match_state.session,
+                match_state.session_mode(),
+            );
+            DepartureOutcome::LeaveSetup(dialog)
         }
-        DepartureReason::Kicked => Some(ServiceStep::Setup(
-            crate::app::shell_network_setup::NetworkSetupEvent::Kicked,
-        )),
+        DepartureReason::Kicked => DepartureOutcome::Kicked,
     };
-    Some(step.into_iter().collect())
+    Some(outcome)
 }
 
 #[derive(Default)]
@@ -944,24 +877,15 @@ fn receive(
             &message,
             &chat,
         ) {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
+            let session_mode = state.match_state.session_mode();
+            let mut targets = state.frontend.chat_targets();
             crate::app::shell_lan::append_chat(
                 &state.renderer,
-                &mut state.frontend,
+                &mut targets,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
+                &state.match_state.session,
+                session_mode,
                 line,
             );
             play_ui_sounds(
@@ -1066,7 +990,7 @@ fn receive(
                             status: u8::try_from(value)?,
                         }
                     };
-                    crate::app::shell_network_setup::service_event(state, event)?;
+                    crate::app::online_driver::setup::service_event(state, event)?;
                 } else if text.starts_with(b"C0") {
                     // 0x005E43CE: the host's campaign text. Like player
                     // choices it names the session, not one options revision.
@@ -1087,7 +1011,7 @@ fn receive(
                         return Ok(());
                     }
                     let text = crate::util::native_string::widen_bytes(text);
-                    crate::app::shell_network_setup::service_event(
+                    crate::app::online_driver::setup::service_event(
                         state,
                         crate::app::shell_network_setup::NetworkSetupEvent::CooperativeCampaign(
                             text,
@@ -1134,7 +1058,7 @@ fn receive(
                     &text[1..],
                     &launch.humans[source].slot,
                 )?;
-                crate::app::shell_network_setup::service_event(
+                crate::app::online_driver::setup::service_event(
                     state,
                     crate::app::shell_network_setup::NetworkSetupEvent::PlayerChoices {
                         index: source,
@@ -1170,7 +1094,7 @@ fn receive(
                 .network_endpoint_source(incoming.source)
                 && state.frontend.network_setup_protocol.is_some()
             {
-                crate::app::shell_network_setup::service_event(
+                crate::app::online_driver::setup::service_event(
                     state,
                     crate::app::shell_network_setup::NetworkSetupEvent::GoAcknowledged {
                         source_index,
@@ -1196,7 +1120,7 @@ fn receive(
                 {
                     return Ok(());
                 }
-                crate::app::shell_network_setup::service_event(
+                crate::app::online_driver::setup::service_event(
                     state,
                     crate::app::shell_network_setup::NetworkSetupEvent::StartPrompt,
                 )?;
@@ -1234,7 +1158,7 @@ fn receive(
                     .session
                     .network_start_seed()
                     .ok_or_else(|| anyhow::anyhow!("GO before host options"))?;
-                crate::app::shell_network_setup::service_event(
+                crate::app::online_driver::setup::service_event(
                     state,
                     crate::app::shell_network_setup::NetworkSetupEvent::HostGo {
                         agreed_seed: seed,
@@ -1257,19 +1181,12 @@ fn receive(
             let open = flags & 1 != 0;
             service.record_advertised_game(incoming.source, name, open, now);
             let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
             lobby::project_games(
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.maps,
                 &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut sounds,
@@ -1374,7 +1291,7 @@ fn receive(
         LanPayload::JoinConfirmed(fields) => {
             // A VERA room's observer may sit on any row.
             let several_observers = crate::app::shell_network_setup::setup_dialog(
-                &state.frontend,
+                state.frontend.wol.as_ref(),
                 &state.shell_layout,
                 false,
                 crate::ui::multiplayer_setup::SetupFlavor::Lan,
@@ -1419,7 +1336,8 @@ fn receive(
                 .ok_or_else(closed_visit)?;
             service.accept_join_confirmed(proof.scope, incoming.source, host_name);
             let step = crate::app::shell_lan::join_accepted(
-                &mut state.frontend,
+                state.frontend.chrome.shell_route(),
+                &mut state.frontend.lan,
                 crate::app::shell_lan::LanJoinAcceptance {
                     game_id: endpoint_id(incoming.source),
                     local,
@@ -1430,7 +1348,7 @@ fn receive(
                 },
             );
             if let Some(step) = step {
-                App::apply_step(state, step);
+                crate::app::online_driver::lan::apply_step(state, step);
             }
         }
         LanPayload::ParticipantDetails(fields) => {
@@ -1438,19 +1356,12 @@ fn receive(
                 lobby::accept_participant(state, incoming.source, &message, fields)?;
             } else {
                 let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
                 setup_room::observe_participant(
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
                     &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut sounds,
@@ -1475,19 +1386,12 @@ fn receive(
         }
         LanPayload::Presence { .. } => {
             let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
             setup_room::observe_participant(
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.maps,
                 &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut sounds,
@@ -1582,12 +1486,12 @@ fn receive(
                         .is_some_and(|(_, endpoint)| endpoint == incoming.source)
                 };
                 if host_left {
-                    crate::app::shell_network_setup::service_event(
+                    crate::app::online_driver::setup::service_event(
                         state,
                         crate::app::shell_network_setup::NetworkSetupEvent::HostLeft,
                     )?;
                 } else {
-                    crate::app::shell_network_setup::service_event(
+                    crate::app::online_driver::setup::service_event(
                         state,
                         crate::app::shell_network_setup::NetworkSetupEvent::ParticipantLeft {
                             index: source,
@@ -1613,19 +1517,25 @@ fn receive(
                 }
                 let game_id = endpoint_id(incoming.source);
                 let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let session_mode = state.match_state.session_mode();
+                let route = state.frontend.chrome.shell_route();
+                let screen = state.frontend.chrome.screen().clone();
+                let mut targets = crate::app::shell_lan::ChatTargets {
+                    route,
+                    lan: Some(&mut state.frontend.lan),
+                    multiplayer_setup: &mut state.frontend.multiplayer_setup,
+                    wol: &mut state.frontend.wol,
+                };
                 crate::app::shell_lan::service_event(
                     &state.renderer,
-                    &mut state.frontend,
+                    &screen,
+                    &mut targets,
+                    &state.frontend.multiplayer_shell_runtime,
+                    &state.frontend.mods,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
+                    &mut state.match_state.session,
+                    session_mode,
                     &state.process_assets,
                     &state.strings,
                     &mut sounds,
@@ -1733,7 +1643,9 @@ fn receive_campaign_control(
                 && matches!(record.signal, Signal::StageBegun(_)))
             .then_some(incoming);
             crate::app::match_runtime::stage_result::receive(
-                match_state,
+                match_state.lan_service.as_ref(),
+                match_state.live_network.as_ref(),
+                &mut match_state.session,
                 source,
                 record.signal,
                 receipt,

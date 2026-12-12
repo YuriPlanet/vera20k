@@ -1270,7 +1270,11 @@ impl App {
             .runtime()
             .is_some_and(|runtime| !runtime.simulation.session().uses_campaign_world())
             && match_state.live_network.is_none()
-            && !crate::app::cooperative_round::applies(match_state)
+            && !crate::app::cooperative_round::applies(
+                &match_state.session,
+                match_state.session_mode(),
+                &match_state.sim_runtime,
+            )
             && !match_state.map_meta.basic().skip_score.unwrap_or(false);
         if !eligible {
             return None;
@@ -1504,10 +1508,10 @@ impl App {
             }
             ScenarioExitDestination::CampaignDefeat => Self::begin_campaign_defeat(state),
             ScenarioExitDestination::CooperativeResult { victory } => {
-                crate::app::cooperative_round::open_result(state, victory)
+                crate::app::online_driver::coop_open_result(state, victory)
             }
             ScenarioExitDestination::AuthoredCampaignResult(outcome) => {
-                crate::app::match_runtime::stage_result::open(state, outcome)
+                crate::app::online_driver::stage_result_open(state, outcome)
             }
             ScenarioExitDestination::MainMenu => {
                 Self::return_to_main_menu(state);

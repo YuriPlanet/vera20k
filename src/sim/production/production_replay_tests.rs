@@ -317,7 +317,7 @@ fn retail_builds_step_at_the_native_frames() {
             if progress != before {
                 step_frames.push(frame);
             }
-            if progress == super::factory::PRODUCTION_STEPS {
+            if progress == super::PRODUCTION_STEPS {
                 // The original cadence oracle stops at Factory completion.
                 // Keep the same limbo head here; Strip's later PLACE requires
                 // terrain/admission priors this timer fixture does not supply.

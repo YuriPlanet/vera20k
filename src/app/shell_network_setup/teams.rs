@@ -10,12 +10,13 @@
 //! and answers a balance with each one's team (`wol::balance_teams`).
 
 use super::*;
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{MatchSession, SeatPick};
-use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::shell_wol::WolVisit;
 use crate::skirmish_launch::{
     LaunchStartPosition, LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession,
 };
@@ -33,26 +34,22 @@ pub(super) fn set_teams(
 }
 
 /// Only a lobby known to predate watching may need a room rule omitted.
-pub(crate) fn lobby_refused_option(
-    frontend: &mut FrontendState,
+pub fn lobby_refused_option(
+    wol: Option<&WolVisit>,
+    multiplayer_shell_runtime: &MultiplayerShellRuntime,
+    protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
 ) -> Option<&'static str> {
-    let lobby_watches = frontend
-        .wol
-        .as_ref()
-        .and_then(|visit| visit.lobby_watches());
+    let lobby_watches = wol.and_then(|visit| visit.lobby_watches());
     if lobby_watches == Some(false)
         && super::maps::generated_selection(session)
-        && frontend.multiplayer_shell_runtime.start_staging().count
+        && multiplayer_shell_runtime.start_staging().count
             > crate::map::preview::NATIVE_START_STAGING_SLOTS as i32
     {
         return Some("VERA:BigRandomMapNotTaken");
     }
     let line = refused_room_rule(session, lobby_watches)?;
-    actions::queue(
-        &mut frontend.network_setup_protocol,
-        NetworkSetupRequest::PublishOptions,
-    );
+    actions::queue(protocol, NetworkSetupRequest::PublishOptions);
     Some(line)
 }
 
@@ -61,7 +58,7 @@ pub(crate) fn lobby_refused_option(
 /// options that carry them, whether or not it lists matches: the host turns
 /// the newest it sends off, in that order, and sends its options again.
 /// `None` when the refused options carried none, so the refusal stands.
-pub(crate) fn lobby_refused_newest_option(
+pub fn lobby_refused_newest_option(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
 ) -> Option<&'static str> {
@@ -140,7 +137,8 @@ pub(super) fn balance(protocol: &mut Option<NetworkSetupProtocol>) {
 /// ([`fit_picks`]). Returns whether it gave any out.
 pub(super) fn team_starts(
     game_config: Option<&GameConfig>,
-    frontend: &FrontendState,
+    protocol: Option<&NetworkSetupProtocol>,
+    skirmish_aux: &SkirmishAuxOwner,
     maps: &Maps,
     session: &mut MatchSession,
     process_assets: &mut ProcessAssets,
@@ -149,10 +147,10 @@ pub(super) fn team_starts(
     if session.network_teams().is_none() {
         return Ok(false);
     }
-    let Some(map) = view::local_map_index(frontend, maps, session) else {
+    let Some(map) = view::local_map_index(protocol, maps, session) else {
         return Ok(false);
     };
-    let starts = crate::app::shell_skirmish::map_start_cells(&frontend.skirmish_aux, maps, map);
+    let starts = crate::app::shell_skirmish::map_start_cells(skirmish_aux, maps, map);
     if starts.len() < 2 {
         return Ok(false);
     }
@@ -453,7 +451,7 @@ fn fit_picks(
     }
 }
 
-pub(crate) use crate::app::match_protocol::network_setup::starts_needed;
+pub use crate::app::match_protocol::network_setup::starts_needed;
 
 /// The rows that play, in row order, with their teams and starts: the
 /// seated people and the AI.
@@ -481,21 +479,17 @@ pub(super) fn seats(launch: &SkirmishLaunchSession) -> Vec<(u8, LaunchTeam, Laun
 /// list and the loaded rules' `[Colors]`. Players can still change theirs.
 /// Returns whether it gave any out.
 pub(super) fn team_colors(
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> anyhow::Result<bool> {
-    let Some(count) = match_state.session.network_teams() else {
+    let Some(count) = session.network_teams() else {
         return Ok(false);
     };
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = rules else {
         return Ok(false);
     };
     let listed = crate::ui::team_tools::listed_hues(rules);
-    let launch = match_state
-        .session
+    let launch = session
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     // Every seated player is on one of the room's teams.
@@ -517,11 +511,11 @@ pub(super) fn team_colors(
     if picks.is_empty() {
         return Ok(false);
     }
-    match_state.session.set_network_seat_picks(&picks)?;
+    session.set_network_seat_picks(&picks)?;
     Ok(true)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

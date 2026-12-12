@@ -1,11 +1,8 @@
 //! Direct-spawn setup driver (`Layer::Entry`).
 
-use crate::app::App;
-use crate::app::AppState;
 use crate::app::lan_service::LanService;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use crate::app::lan_service::DirectAdmission;
-use crate::app::online_steps::ClientStep;
 
 /// Enter a direct multiplayer spawn (docs/en/spawn.md): the launcher's session
 /// as a LAN setup without a dialog, every endpoint bound from the launch
@@ -41,9 +38,10 @@ pub(crate) fn begin_direct_spawn(
         .collect();
     crate::app::shell_network_setup::install_external_setup(
         game_config,
-        frontend,
+        frontend.wol.as_ref(),
+        &mut frontend.network_setup_protocol,
         shell_layout,
-        match_state,
+        &mut match_state.session,
         process_assets,
         launch,
         crate::app::match_runtime::session::NetworkReturnContext::LanLobby,
@@ -75,15 +73,15 @@ pub(crate) fn begin_direct_spawn(
 
 /// The direct spawn host starts the ordinary LAN GO once every guest is up.
 /// A failed launch (`launch_failed`) never does: the participant that ended
-/// it is retired, so the rest may all have answered. A GO that cannot start
-/// returns the step that fails the launch.
+/// it is retired, so the rest may all have answered. Returns true when GO
+/// failed and the caller must fail the external launch.
 #[must_use]
 pub(super) fn poll_direct_start(
     frontend: &mut crate::app::frontend::state::FrontendState,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     launch_failed: bool,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-) -> Option<ClientStep> {
+) -> bool {
     if !match_state.session.host()
         || launch_failed
         || !crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref())
@@ -96,17 +94,19 @@ pub(super) fn poll_direct_start(
             .as_ref()
             .is_some_and(LanService::direct_peers_heard)
     {
-        return None;
+        return false;
     }
+    let session_mode = match_state.session_mode();
     if let Err(error) = crate::app::shell_network_setup::begin_external_lan_go(
-        frontend,
+        frontend.wol.as_ref(),
+        &mut frontend.network_setup_protocol,
         shell_layout,
-        match_state,
+        &mut match_state.lan_service,
+        &mut match_state.session,
+        session_mode,
     ) {
         log::warn!("Direct LAN start failed: {error:#}");
-        return Some(ClientStep::Now(Box::new(|state: &mut AppState| {
-            App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"))
-        })));
+        return true;
     }
-    None
+    false
 }

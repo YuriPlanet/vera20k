@@ -7,64 +7,59 @@ use super::*;
 impl WolCapture {
     pub(in crate::app::diagnostics::shell_capture::movies) fn after_present(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         rendered: PresentedShell,
         frame: u32,
     ) -> Result<()> {
         ensure!(
-            state.frontend.main_menu.shell_error().is_none(),
+            host.owners().frontend.main_menu.shell_error().is_none(),
             "WOL capture encountered the shell fallback"
         );
         if self.target.in_match()
             && self.phase == WolPhase::Loading
-            && *state.frontend.chrome.screen() == GameScreen::Loading
+            && *host.owners().frontend.chrome.screen() == GameScreen::Loading
         {
-            self.complete_peer_loading(&mut state.loading, &mut state.match_state.session, frame)?;
+            self.complete_peer_loading(host, frame)?;
         }
         match self.phase {
             WolPhase::Main
-                if rendered == PresentedShell::MainMenu
-                    && steady_main_menu_capture_ready_for(
+                if rendered == PresentedShell::MainMenu && {
+                    let owners = host.owners();
+                    steady_main_menu_capture_ready_for(
                         MainMenuCaptureSnapshot::from_state(
-                            &state.platform,
-                            &state.renderer,
-                            &state.shell_art,
-                            &state.frontend,
-                            &state.match_state,
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen(),
-                                ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules(),
-                            ),
-                            &state.settings,
+                            owners.platform,
+                            owners.renderer,
+                            owners.shell_art,
+                            &owners.frontend,
+                            &owners.match_state,
+                            active_rules(&owners),
+                            owners.settings,
                         )
                         .scaled_as_reference(),
                         // The narrow summary capture uses the 640 shell movie.
                         matches!(self.target, WolTarget::ModernLobbySummary { .. }),
-                    )? =>
+                    )?
+                } =>
             {
                 if self.target == WolTarget::BuddyFromMyInfo {
-                    state.frontend.wol_test_credentials = vec![WolCredential {
-                        slot: 1,
-                        nickname: NICKNAME.into(),
-                        password: PASSWORD.into(),
-                    }];
+                    entry::set_wol_test_credentials(
+                        host,
+                        vec![WolCredential {
+                            slot: 1,
+                            nickname: NICKNAME.into(),
+                            password: PASSWORD.into(),
+                        }],
+                    );
                 }
                 if !self.target.online_login() {
-                    write_wolinfo(state.config.game_config(), self.target)?;
+                    write_wolinfo(host.owners().config.game_config(), self.target)?;
                 }
-                App::leave_shell_dialog(
-                    state,
-                    crate::app::frontend::shell_transition::ShellSlideKind::MainMenu,
-                    move |state| {
-                        crate::app::App::handle_main_menu_shell_action(
-                            state,
-                            crate::ui::main_menu_shell::MainMenuShellAction::WwOnline,
-                        )
-                    },
+                entry::leave_shell_dialog(
+                    host,
+                    ShellSlideKind::MainMenu,
+                    LeaveShellThen::MainMenuAction(
+                        crate::ui::main_menu_shell::MainMenuShellAction::WwOnline,
+                    ),
                 );
                 self.event(frame, "0xE2 Internet");
                 // Internet opens VERA Online sign-in directly.
@@ -87,10 +82,10 @@ impl WolCapture {
             }
             WolPhase::Welcome
                 if rendered == PresentedShell::WolWelcome
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolWelcome) =>
             {
                 if self.target == WolTarget::WelcomeProfile {
-                    let texts = &App::wol_welcome_texts(&state.dialogs);
+                    let texts = crate::app::shell_wol::wol_welcome_texts(host.owners().dialogs);
                     let text = |id: u16| {
                         texts
                             .iter()
@@ -105,18 +100,19 @@ impl WolCapture {
                         "LastValid's persona did not fill 0x10E: {texts:?}"
                     );
                     self.event(frame, json!({"0x10E profile": texts}));
-                    self.hover_settle(state);
+                    self.hover_settle(host);
                     return Ok(());
                 }
                 if self.target.my_info() {
-                    let rect =
-                        crate::app::frontend::shell_layout::wol_welcome_layout(&state.renderer.gpu)
-                            .page
-                            .button_rect(crate::ui::wol_shell::MY_INFORMATION)
-                            .context("My Information")?;
-                    welcome_click(state, rect);
+                    let rect = crate::app::frontend::shell_layout::wol_welcome_layout(
+                        &host.owners().renderer.gpu,
+                    )
+                    .page
+                    .button_rect(crate::ui::wol_shell::MY_INFORMATION)
+                    .context("My Information")?;
+                    welcome_click(host, rect);
                     ensure!(
-                        state.frontend.shell_exit.is_some(),
+                        host.owners().frontend.shell_exit.is_some(),
                         "My Information did not tear 0x10E down"
                     );
                     self.event(frame, "0x10E My Information (controlled service)");
@@ -129,12 +125,13 @@ impl WolCapture {
                     } else {
                         (crate::ui::wol_shell::PLAY_BUDDY, WolPhase::ServiceLogin)
                     };
-                    let rect =
-                        crate::app::frontend::shell_layout::wol_welcome_layout(&state.renderer.gpu)
-                            .page
-                            .button_rect(id)
-                            .context("welcome button")?;
-                    welcome_click(state, rect);
+                    let rect = crate::app::frontend::shell_layout::wol_welcome_layout(
+                        &host.owners().renderer.gpu,
+                    )
+                    .page
+                    .button_rect(id)
+                    .context("welcome button")?;
+                    welcome_click(host, rect);
                     self.event(frame, json!({"0x10E button (test service)": id}));
                     self.phase = next;
                     return Ok(());
@@ -147,31 +144,33 @@ impl WolCapture {
                     (crate::ui::wol_shell::CUSTOM_MATCH, "Custom Match")
                 };
                 if self.target.test_service() {
-                    let rect =
-                        crate::app::frontend::shell_layout::wol_welcome_layout(&state.renderer.gpu)
-                            .page
-                            .button_rect(mode_button)
-                            .context("mode button")?;
-                    welcome_click(state, rect);
+                    let rect = crate::app::frontend::shell_layout::wol_welcome_layout(
+                        &host.owners().renderer.gpu,
+                    )
+                    .page
+                    .button_rect(mode_button)
+                    .context("mode button")?;
+                    welcome_click(host, rect);
                     self.event(frame, format!("0x10E {mode_name} (test service)"));
                     self.phase = WolPhase::ServiceLogin;
                     return Ok(());
                 }
-                let rect =
-                    crate::app::frontend::shell_layout::wol_welcome_layout(&state.renderer.gpu)
-                        .page
-                        .button_rect(mode_button)
-                        .context("mode button")?;
-                welcome_click(state, rect);
+                let rect = crate::app::frontend::shell_layout::wol_welcome_layout(
+                    &host.owners().renderer.gpu,
+                )
+                .page
+                .button_rect(mode_button)
+                .context("mode button")?;
+                welcome_click(host, rect);
                 ensure!(
-                    state.frontend.shell_exit.is_some(),
+                    host.owners().frontend.shell_exit.is_some(),
                     "{mode_name} did not tear 0x10E down"
                 );
                 self.event(frame, format!("0x10E {mode_name} (controlled service)"));
                 self.phase = WolPhase::Custom;
             }
-            WolPhase::Custom if state.frontend.shell_exit.is_none() => {
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
+            WolPhase::Custom if host.owners().frontend.shell_exit.is_none() => {
+                let requests = self.requests(host, frame)?;
                 // After a match WOL_Main applies [WOnline] twice (0x0077B31D,
                 // 0x0077B402) before the runner logs in again.
                 let applies = if self.exit_consumed { 4 } else { 0 };
@@ -193,12 +192,12 @@ impl WolCapture {
                     crate::ui::wol_shell::WolMode::CustomMatch
                 };
                 ensure!(
-                    state.frontend.wol.as_ref().and_then(|visit| visit.mode()) == Some(mode),
+                    host.owners().frontend.wol.and_then(|visit| visit.mode()) == Some(mode),
                     "the welcome did not write mode {}",
                     mode.native()
                 );
-                service_event(state, WolServiceEvent::Api(WolApiStatus::Available));
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
+                entry::wol_service_event(host, WolServiceEvent::Api(WolApiStatus::Available));
+                let requests = self.requests(host, frame)?;
                 ensure!(
                     requests
                         == [
@@ -207,40 +206,47 @@ impl WolCapture {
                         ],
                     "the server list was not requested"
                 );
-                let wait = state
-                    .frontend
-                    .wol
-                    .as_ref()
-                    .and_then(|visit| visit.wait_box())
-                    .context("no 0xC4 wait box")?;
-                ensure!(!wait.shown, "0xC4 must be created hidden");
+                {
+                    let owners = host.owners();
+                    let wait = owners
+                        .frontend
+                        .wol
+                        .and_then(|visit| visit.wait_box())
+                        .context("no 0xC4 wait box")?;
+                    ensure!(!wait.shown, "0xC4 must be created hidden");
+                }
                 self.event(frame, "controlled WOLAPI available");
                 match self.target {
                     WolTarget::ServerListWait | WolTarget::ServerListDisconnect => {
                         self.phase = WolPhase::Servers;
                     }
                     WolTarget::ServerListFailure => {
-                        service_event(state, WolServiceEvent::ServerList(Err(())));
+                        entry::wol_service_event(host, WolServiceEvent::ServerList(Err(())));
                         self.event(frame, "controlled server list failure");
                         self.phase = WolPhase::MainReturn;
                     }
                     target if target.auto_login() => {
-                        service_event(
-                            state,
+                        entry::wol_service_event(
+                            host,
                             WolServiceEvent::Credentials(vec![WolCredential {
                                 slot: 1,
                                 nickname: NICKNAME.into(),
                                 password: PASSWORD.into(),
                             }]),
                         );
-                        service_event(state, WolServiceEvent::NetStatus(SERVER_STATUS_READY));
-                        service_event(state, WolServiceEvent::ServerList(Ok(server_list())));
-                        let requests = self.requests(&mut state.frontend.wol, frame)?;
+                        entry::wol_service_event(
+                            host,
+                            WolServiceEvent::NetStatus(SERVER_STATUS_READY),
+                        );
+                        entry::wol_service_event(
+                            host,
+                            WolServiceEvent::ServerList(Ok(server_list())),
+                        );
+                        let requests = self.requests(host, frame)?;
                         ensure!(
-                            state
+                            host.owners()
                                 .frontend
                                 .wol
-                                .as_ref()
                                 .is_some_and(|visit| visit.login().is_none())
                                 && requests
                                     == [WolServiceRequest::Connect {
@@ -255,8 +261,8 @@ impl WolCapture {
                         );
                         self.event(frame, "AutoLogin: stored account, persona server Westwood");
                         if target == WolTarget::AutoLoginSilent {
-                            service_event(
-                                state,
+                            entry::wol_service_event(
+                                host,
                                 WolServiceEvent::Login(Ok(WolLoginAccepted {
                                     motd: "Controlled message of the day".into(),
                                     lobby_visits: true,
@@ -265,22 +271,27 @@ impl WolCapture {
                                 })),
                             );
                             self.event(frame, "controlled login accepted");
-                            self.after_login(state, frame)?;
+                            self.after_login(host, frame)?;
                         } else {
-                            service_event(state, WolServiceEvent::Login(Err(BAD_PASSWORD)));
+                            entry::wol_service_event(host, WolServiceEvent::Login(Err(BAD_PASSWORD)));
                             self.event(frame, "controlled login rejected 0x80040065");
                             self.phase = WolPhase::AutoLoginBox;
                         }
                     }
                     _ => {
-                        service_event(state, WolServiceEvent::Credentials(Vec::new()));
-                        service_event(state, WolServiceEvent::NetStatus(SERVER_STATUS_READY));
-                        service_event(state, WolServiceEvent::ServerList(Ok(server_list())));
+                        entry::wol_service_event(host, WolServiceEvent::Credentials(Vec::new()));
+                        entry::wol_service_event(
+                            host,
+                            WolServiceEvent::NetStatus(SERVER_STATUS_READY),
+                        );
+                        entry::wol_service_event(
+                            host,
+                            WolServiceEvent::ServerList(Ok(server_list())),
+                        );
                         ensure!(
-                            state
+                            host.owners()
                                 .frontend
                                 .wol
-                                .as_ref()
                                 .is_some_and(|visit| visit.login().is_some()),
                             "the server list did not open 0x10F"
                         );
@@ -290,91 +301,97 @@ impl WolCapture {
                 }
             }
             WolPhase::Servers => {
-                let wait = state
-                    .frontend
-                    .wol
-                    .as_ref()
-                    .and_then(|visit| visit.wait_box())
-                    .context("the wait box closed")?;
-                if !wait.shown {
-                    return Ok(());
-                }
-                let shown_after = wait.opened_at.elapsed().as_millis() as u64;
+                let shown_after = {
+                    let owners = host.owners();
+                    let wait = owners
+                        .frontend
+                        .wol
+                        .and_then(|visit| visit.wait_box())
+                        .context("the wait box closed")?;
+                    if !wait.shown {
+                        return Ok(());
+                    }
+                    wait.opened_at.elapsed().as_millis() as u64
+                };
                 self.route
                     .push(json!({"frame": frame, "action": "0xC4 shown",
                     "after_ms": shown_after}));
                 if self.target == WolTarget::ServerListWait {
-                    MoviesCapture::restore_neutral_pointer(
-                        &state.renderer.gpu,
-                        &mut state.match_state.input,
-                    );
+                    restore_neutral_pointer(host);
                     self.settle();
                     return Ok(());
                 }
-                let layout = crate::ui::shell::modal::template_on(
-                    crate::ui::shell::modal::WAIT_TEMPLATE,
-                    state.renderer.gpu.config().width as i32,
-                    state.renderer.gpu.config().height as i32,
-                    crate::ui::shell::geom::RETAIL_SCALE,
+                let button_rect = {
+                    let owners = host.owners();
+                    crate::ui::shell::modal::template_on(
+                        crate::ui::shell::modal::WAIT_TEMPLATE,
+                        owners.renderer.gpu.config().width as i32,
+                        owners.renderer.gpu.config().height as i32,
+                        crate::ui::shell::geom::RETAIL_SCALE,
+                    )
+                    .button(0)
+                };
+                welcome_click(host, button_rect);
+                ensure!(
+                    host.owners().frontend.wol.is_none(),
+                    "Disconnect did not leave WOL"
                 );
-                welcome_click(state, layout.button(0));
-                ensure!(state.frontend.wol.is_none(), "Disconnect did not leave WOL");
                 self.event(frame, "0xC4 Disconnect");
                 self.phase = WolPhase::MainReturn;
             }
             WolPhase::Login
                 if rendered == PresentedShell::WolLogin
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolLogin) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolLogin) =>
             {
-                let layout = crate::app::shell_wol::login_layout(
-                    state.frontend.wol.as_ref(),
-                    &state.renderer.gpu,
-                );
+                let layout = {
+                    let owners = host.owners();
+                    crate::app::shell_wol::login_layout(owners.frontend.wol, &owners.renderer.gpu)
+                };
                 match self.target {
                     target if target.online_login() => {
-                        // Captures read nothing: the page shows fixed counts.
-                        state.frontend.login_info.set(Some(
-                            crate::app::shell_wol::login_info::LobbyStats {
-                                online: 12,
-                                games_24h: 30,
-                            },
-                        ));
-                        ensure!(
-                            login_mut(&mut state.frontend, &mut state.dialogs)?
-                                .0
-                                .form
-                                .is_some(),
-                            "the sign-in form did not open"
-                        );
+                        {
+                            let owners = host.owners_mut();
+                            // Captures read nothing: the page shows fixed counts.
+                            owners.frontend.login_info.set(Some(
+                                crate::app::shell_wol::login_info::LobbyStats {
+                                    online: 12,
+                                    games_24h: 30,
+                                },
+                            ));
+                            ensure!(
+                                login_mut(owners.frontend.wol, owners.dialogs)?
+                                    .0
+                                    .form
+                                    .is_some(),
+                                "the sign-in form did not open"
+                            );
+                        }
                         self.event(frame, "the online sign-in form");
                         if matches!(
                             target,
                             WolTarget::ModernLoginBack | WolTarget::ModernLoginEscape
                         ) {
                             if target == WolTarget::ModernLoginEscape {
-                                App::handle_wol_key(
-                                    state,
+                                entry::handle_wol_key(
+                                    host,
                                     Some(winit::keyboard::KeyCode::Escape),
                                     true,
                                     None,
                                 );
                                 self.event(frame, "the online sign-in Escape");
                             } else {
-                                welcome_click(state, button(&layout, crate::ui::wol_login::BACK)?);
+                                welcome_click(host, button(&layout, crate::ui::wol_login::BACK)?);
                                 self.event(frame, "the online sign-in Back");
                             }
                             ensure!(
-                                state.frontend.shell_exit.is_some(),
+                                host.owners().frontend.shell_exit.is_some(),
                                 "sign-in exit did not start the slide-out"
                             );
                             self.phase = WolPhase::MainReturn;
                             return Ok(());
                         }
                         if target == WolTarget::ModernLoginPage {
-                            MoviesCapture::restore_neutral_pointer(
-                                &state.renderer.gpu,
-                                &mut state.match_state.input,
-                            );
+                            restore_neutral_pointer(host);
                             self.settle();
                             return Ok(());
                         }
@@ -386,14 +403,14 @@ impl WolCapture {
                             );
                             let dialog = message.dialog;
                             let then = WolBoxThen::Login;
-                            (state.frontend.wol.as_mut()).context("visit")?.page =
-                                WolPage::Message { message, then };
-                            state.dialogs.reset_to(dialog);
+                            {
+                                let owners = host.owners_mut();
+                                *(owners.frontend.wol.as_mut()).context("visit")?.page_mut() =
+                                    WolPage::Message { message, then };
+                                owners.dialogs.reset_to(dialog);
+                            }
                             self.event(frame, "a box over the online backdrop");
-                            MoviesCapture::restore_neutral_pointer(
-                                &state.renderer.gpu,
-                                &mut state.match_state.input,
-                            );
+                            restore_neutral_pointer(host);
                             self.settle();
                             return Ok(());
                         }
@@ -406,76 +423,72 @@ impl WolCapture {
                             } else {
                                 &["Player"]
                             };
-                            account_type(state, typed);
+                            account_type(host, typed);
                             if target == WolTarget::ModernLogin {
                                 welcome_click(
-                                    state,
+                                    host,
                                     crate::ui::skirmish_shell::checkbox_icon_rect(
                                         remember,
                                         layout.page.scale,
                                     ),
                                 );
                             }
-                            let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
-                            ensure!(
-                                login.online_name(ui) == "Player"
-                                    && login.button_enabled(ui, crate::ui::wol_login::PLAY)
-                                        == (target == WolTarget::ModernLogin)
-                                    && login.form.as_ref().and_then(|form| form.remember(ui))
-                                        == Some(target == WolTarget::ModernLogin),
-                                "the sign-in form has the wrong submit or remember state"
-                            );
+                            {
+                                let owners = host.owners_mut();
+                                let (login, ui) = login_mut(owners.frontend.wol, owners.dialogs)?;
+                                ensure!(
+                                    login.online_name(ui) == "Player"
+                                        && login.button_enabled(ui, crate::ui::wol_login::PLAY)
+                                            == (target == WolTarget::ModernLogin)
+                                        && login.form.as_ref().and_then(|form| form.remember(ui))
+                                            == Some(target == WolTarget::ModernLogin),
+                                    "the sign-in form has the wrong submit or remember state"
+                                );
+                            }
                             self.event(frame, "the sign-in form filled in");
                         } else {
-                            self.account_popup(state, frame, target, &layout)?;
+                            self.account_popup(host, frame, target, &layout)?;
                         }
-                        MoviesCapture::restore_neutral_pointer(
-                            &state.renderer.gpu,
-                            &mut state.match_state.input,
-                        );
+                        restore_neutral_pointer(host);
                         self.settle();
                         return Ok(());
                     }
                     WolTarget::LoginSteady => {
-                        MoviesCapture::restore_neutral_pointer(
-                            &state.renderer.gpu,
-                            &mut state.match_state.input,
-                        );
-                        App::handle_wol_mouse_move(state);
+                        restore_neutral_pointer(host);
+                        entry::handle_wol_mouse_move(host);
                         self.settle();
                         return Ok(());
                     }
                     // The post-match re-login's 0x10F.
                     WolTarget::AbortRelogin if self.exit_consumed => {
-                        MoviesCapture::restore_neutral_pointer(
-                            &state.renderer.gpu,
-                            &mut state.match_state.input,
-                        );
-                        App::handle_wol_mouse_move(state);
+                        restore_neutral_pointer(host);
+                        entry::handle_wol_mouse_move(host);
                         self.settle();
                         return Ok(());
                     }
                     WolTarget::LoginLastValid | WolTarget::AutoLoginFailed => {
-                        login_mut(&mut state.frontend, &mut state.dialogs)?;
-                        let ui = &state.dialogs;
-                        ensure!(
-                            ui.text(LOGIN_DIALOG, crate::ui::wol_login::NICKNAME) == NICKNAME
-                                && info_file(state.config.game_config())?
-                                    .auto_login()
-                                    .is_empty(),
-                            "0x10F did not take the persona nickname with AutoLogin cleared"
-                        );
+                        {
+                            let owners = host.owners_mut();
+                            login_mut(owners.frontend.wol, owners.dialogs)?;
+                            ensure!(
+                                owners
+                                    .dialogs
+                                    .text(LOGIN_DIALOG, crate::ui::wol_login::NICKNAME)
+                                    == NICKNAME
+                                    && info_file(owners.config.game_config())?
+                                        .auto_login()
+                                        .is_empty(),
+                                "0x10F did not take the persona nickname with AutoLogin cleared"
+                            );
+                        }
                         self.event(frame, "0x10F settled with the persona nickname");
-                        MoviesCapture::restore_neutral_pointer(
-                            &state.renderer.gpu,
-                            &mut state.match_state.input,
-                        );
-                        App::handle_wol_mouse_move(state);
+                        restore_neutral_pointer(host);
+                        entry::handle_wol_mouse_move(host);
                         self.settle();
                         return Ok(());
                     }
                     WolTarget::LoginBack => {
-                        login_click(state, button(&layout, BACK)?);
+                        login_click(host, button(&layout, BACK)?);
                         self.event(frame, "0x10F Back");
                         self.phase = WolPhase::LoginClosing;
                         return Ok(());
@@ -483,47 +496,47 @@ impl WolCapture {
                     _ => {}
                 }
                 login_click(
-                    state,
+                    host,
                     layout
                         .rect_of(crate::ui::wol_login::NICKNAME_DROP)
                         .unwrap_or_default(),
                 );
-                App::handle_wol_key(state, None, true, Some(NICKNAME));
+                entry::handle_wol_key(host, None, true, Some(NICKNAME));
                 login_click(
-                    state,
+                    host,
                     layout
                         .rect_of(crate::ui::wol_login::PASSWORD)
                         .unwrap_or_default(),
                 );
-                App::handle_wol_key(state, None, true, Some(PASSWORD));
-                login_mut(&mut state.frontend, &mut state.dialogs)?;
-                let enabled = |id| state.dialogs.flag(LOGIN_DIALOG, id, Prop::Enabled, true);
-                ensure!(
-                    enabled(LOGIN)
-                        && enabled(crate::ui::wol_login::REMEMBER)
-                        && !enabled(crate::ui::wol_login::FORGET),
-                    "typed account did not enable Login and Remember"
-                );
+                entry::handle_wol_key(host, None, true, Some(PASSWORD));
+                {
+                    let owners = host.owners_mut();
+                    login_mut(owners.frontend.wol, owners.dialogs)?;
+                    let enabled = |id| owners.dialogs.flag(LOGIN_DIALOG, id, Prop::Enabled, true);
+                    ensure!(
+                        enabled(LOGIN)
+                            && enabled(crate::ui::wol_login::REMEMBER)
+                            && !enabled(crate::ui::wol_login::FORGET),
+                        "typed account did not enable Login and Remember"
+                    );
+                }
                 self.event(frame, "typed nickname and password");
                 if self.target == WolTarget::LoginTyped {
-                    MoviesCapture::restore_neutral_pointer(
-                        &state.renderer.gpu,
-                        &mut state.match_state.input,
-                    );
-                    App::handle_wol_mouse_move(state);
+                    restore_neutral_pointer(host);
+                    entry::handle_wol_mouse_move(host);
                     self.settle();
                     return Ok(());
                 }
-                login_click(state, button(&layout, LOGIN)?);
+                login_click(host, button(&layout, LOGIN)?);
                 self.event(frame, "0x10F Login");
                 self.phase = WolPhase::LoginClosing;
             }
-            WolPhase::LoginClosing if state.frontend.shell_exit.is_none() => {
+            WolPhase::LoginClosing if host.owners().frontend.shell_exit.is_none() => {
                 if self.target == WolTarget::LoginBack {
                     self.phase = WolPhase::WelcomeAgain;
                     return Ok(());
                 }
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
+                let requests = self.requests(host, frame)?;
                 ensure!(
                     requests
                         == [WolServiceRequest::Connect {
@@ -537,8 +550,8 @@ impl WolCapture {
                     "Login did not connect to the selected record"
                 );
                 if self.target.lobby() {
-                    service_event(
-                        state,
+                    entry::wol_service_event(
+                        host,
                         WolServiceEvent::Login(Ok(WolLoginAccepted {
                             motd: "Controlled message of the day".into(),
                             lobby_visits: true,
@@ -547,167 +560,177 @@ impl WolCapture {
                         })),
                     );
                     self.event(frame, "controlled login accepted");
-                    self.after_login(state, frame)?;
+                    self.after_login(host, frame)?;
                 } else {
-                    service_event(state, WolServiceEvent::Login(Err(BAD_PASSWORD)));
+                    entry::wol_service_event(host, WolServiceEvent::Login(Err(BAD_PASSWORD)));
                     self.event(frame, "controlled login rejected 0x80040065");
                     self.phase = WolPhase::Rejected;
                 }
             }
             WolPhase::Rejected => {
-                let expected = state.strings.label("TXT_BADPASS", "TXT_BADPASS");
-                ensure!(
-                    state
-                        .frontend
-                        .wol
-                        .as_ref()
-                        .and_then(|visit| visit.message())
-                        .is_some_and(|message| message.body == expected),
-                    "TXT_BADPASS did not show"
-                );
-                MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
-                );
+                {
+                    let owners = host.owners();
+                    let expected = owners.strings.label("TXT_BADPASS", "TXT_BADPASS");
+                    ensure!(
+                        owners
+                            .frontend
+                            .wol
+                            .and_then(|visit| visit.message())
+                            .is_some_and(|message| message.body == expected),
+                        "TXT_BADPASS did not show"
+                    );
+                }
+                restore_neutral_pointer(host);
                 if self.target == WolTarget::LoginRejected {
-                    App::handle_wol_mouse_move(state);
+                    entry::handle_wol_mouse_move(host);
                     self.settle();
                     return Ok(());
                 }
-                let ok = crate::ui::shell::modal::menu_message_box(
-                    1,
-                    state.renderer.gpu.config().width as i32,
-                    state.renderer.gpu.config().height as i32,
-                )
-                .button(0);
-                welcome_click(state, ok);
+                let ok = {
+                    let owners = host.owners();
+                    crate::ui::shell::modal::menu_message_box(
+                        1,
+                        owners.renderer.gpu.config().width as i32,
+                        owners.renderer.gpu.config().height as i32,
+                    )
+                    .button(0)
+                };
+                welcome_click(host, ok);
                 self.event(frame, "0xD0 OK");
                 self.phase = WolPhase::WelcomeAgain;
             }
             WolPhase::WelcomeAgain
                 if rendered == PresentedShell::WolWelcome
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolWelcome) =>
             {
                 ensure!(
-                    state
+                    host.owners()
                         .frontend
                         .wol
-                        .as_ref()
                         .and_then(|visit| visit.mode())
                         .is_none(),
                     "the login flow did not return mode 0"
                 );
-                MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
-                );
-                App::handle_wol_mouse_move(state);
+                restore_neutral_pointer(host);
+                entry::handle_wol_mouse_move(host);
                 self.event(frame, "fresh 0x10E settled");
                 self.settle();
             }
             WolPhase::MainReturn
-                if rendered == PresentedShell::MainMenu
-                    && steady_main_menu_capture_ready(
+                if rendered == PresentedShell::MainMenu && {
+                    let owners = host.owners();
+                    steady_main_menu_capture_ready(
                         MainMenuCaptureSnapshot::from_state(
-                            &state.platform,
-                            &state.renderer,
-                            &state.shell_art,
-                            &state.frontend,
-                            &state.match_state,
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen(),
-                                ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules(),
-                            ),
-                            &state.settings,
+                            owners.platform,
+                            owners.renderer,
+                            owners.shell_art,
+                            &owners.frontend,
+                            &owners.match_state,
+                            active_rules(&owners),
+                            owners.settings,
                         )
                         .scaled_as_reference(),
-                    )? =>
+                    )?
+                } =>
             {
-                ensure!(state.frontend.wol.is_none(), "the WOL visit survived");
+                ensure!(
+                    host.owners().frontend.wol.is_none(),
+                    "the WOL visit survived"
+                );
                 self.event(frame, "new 0xE2 settled");
                 self.settle();
             }
             WolPhase::AutoLoginBox => {
-                let expected = state.strings.label("TXT_BADPASS", "TXT_BADPASS");
-                ensure!(
-                    state
-                        .frontend
-                        .wol
-                        .as_ref()
-                        .and_then(|visit| visit.message())
-                        .is_some_and(|message| message.body == expected),
-                    "the silent connect's failure box did not show TXT_BADPASS"
-                );
-                let ok = crate::ui::shell::modal::menu_message_box(
-                    1,
-                    state.renderer.gpu.config().width as i32,
-                    state.renderer.gpu.config().height as i32,
-                )
-                .button(0);
-                welcome_click(state, ok);
+                let ok = {
+                    let owners = host.owners();
+                    let expected = owners.strings.label("TXT_BADPASS", "TXT_BADPASS");
+                    ensure!(
+                        owners
+                            .frontend
+                            .wol
+                            .and_then(|visit| visit.message())
+                            .is_some_and(|message| message.body == expected),
+                        "the silent connect's failure box did not show TXT_BADPASS"
+                    );
+                    crate::ui::shell::modal::menu_message_box(
+                        1,
+                        owners.renderer.gpu.config().width as i32,
+                        owners.renderer.gpu.config().height as i32,
+                    )
+                    .button(0)
+                };
+                welcome_click(host, ok);
                 self.event(frame, "0xD0 OK");
                 self.phase = WolPhase::Login;
             }
             WolPhase::PersonaPage
                 if (rendered == PresentedShell::WolAutoLoginQuery
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolAutoLoginQuery))
+                    && Self::page_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::WolAutoLoginQuery,
+                    ))
                     || (rendered == PresentedShell::WolLocale
-                        && Self::page_settled(&state.frontend, ShellSlideKind::WolLocale)) =>
+                        && Self::page_settled(
+                            &host.owners().frontend,
+                            ShellSlideKind::WolLocale,
+                        )) =>
             {
-                self.persona_page(state, frame)?;
+                self.persona_page(host, frame)?;
             }
-            WolPhase::PersonaClosing if state.frontend.shell_exit.is_none() => {
-                let file = info_file(state.config.game_config())?;
-                if let Some(locale) = self.chosen_locale {
-                    let persona = file.load_persona(NICKNAME, &|key| state.strings.label(key, key));
-                    ensure!(
-                        (persona.locale, persona.locale_verified) == (locale, false),
-                        "0xFE OK did not save the persona's locale: {persona:?}"
-                    );
-                } else {
-                    ensure!(
-                        !file.ask_auto_login(),
-                        "Don't Ask and No did not write [Ask] AutoLogin=no"
-                    );
+            WolPhase::PersonaClosing if host.owners().frontend.shell_exit.is_none() => {
+                {
+                    let owners = host.owners();
+                    let file = info_file(owners.config.game_config())?;
+                    if let Some(locale) = self.chosen_locale {
+                        let persona =
+                            file.load_persona(NICKNAME, &|key| owners.strings.label(key, key));
+                        ensure!(
+                            (persona.locale, persona.locale_verified) == (locale, false),
+                            "0xFE OK did not save the persona's locale: {persona:?}"
+                        );
+                    } else {
+                        ensure!(
+                            !file.ask_auto_login(),
+                            "Don't Ask and No did not write [Ask] AutoLogin=no"
+                        );
+                    }
                 }
                 self.event(frame, "persona page closed; wolinfoMD.ini written");
                 self.phase = WolPhase::Lobby;
-                self.lobby_entry(state, frame)?;
+                self.lobby_entry(host, frame)?;
             }
-            WolPhase::PageAnswers => self.page_answers(state, frame)?,
+            WolPhase::PageAnswers => self.page_answers(host, frame)?,
             WolPhase::PageWelcome
                 if rendered == PresentedShell::WolWelcome
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolWelcome) =>
             {
                 // A current client's page on the welcome: no 0x53F anywhere.
-                service_event(
-                    state,
+                entry::wol_service_event(
+                    host,
                     WolServiceEvent::Page {
                         from: member("Tanya", 0, ""),
                         text: "Are you coming back?".encode_utf16().collect(),
                         ansi: false,
                     },
                 );
-                let received =
-                    crate::app::shell_wol::page::page_received(state.frontend.wol.as_ref())
+                let layout = {
+                    let owners = host.owners();
+                    let received = crate::app::shell_wol::page::page_received(owners.frontend.wol)
                         .context("0x11E did not open")?;
-                ensure!(
-                    received.reply_to == "Tanya" && received.lines.len() == 1,
-                    "0x11E did not take the page: {:?}",
-                    received.reply_to
-                );
+                    ensure!(
+                        received.reply_to == "Tanya" && received.lines.len() == 1,
+                        "0x11E did not take the page: {:?}",
+                        received.reply_to
+                    );
+                    crate::app::shell_wol::page::received_layout(owners.renderer)
+                };
                 self.event(frame, "page on 0x10E: 0x11E opened");
-                let layout = crate::app::shell_wol::page::received_layout(&state.renderer);
                 match self.target {
                     WolTarget::PageReceivedReply => {
-                        welcome_click(state, layout.rect_of(0x540).unwrap_or_default());
-                        App::handle_wol_key(state, None, true, Some("On my way"));
-                        App::handle_wol_key(
-                            state,
+                        welcome_click(host, layout.rect_of(0x540).unwrap_or_default());
+                        entry::handle_wol_key(host, None, true, Some("On my way"));
+                        entry::handle_wol_key(
+                            host,
                             Some(winit::keyboard::KeyCode::Enter),
                             true,
                             None,
@@ -716,40 +739,47 @@ impl WolCapture {
                         self.phase = WolPhase::PageReceivedAnswers;
                     }
                     WolTarget::PageReceivedBack => {
-                        welcome_click(state, layout.rect_of(0x686).unwrap_or_default());
+                        welcome_click(host, layout.rect_of(0x686).unwrap_or_default());
                         ensure!(
-                            crate::app::shell_wol::page::page_received(state.frontend.wol.as_ref())
+                            crate::app::shell_wol::page::page_received(host.owners().frontend.wol)
                                 .is_none(),
                             "Back did not close 0x11E"
                         );
                         self.event(frame, "0x11E Back");
-                        self.hover_settle(state);
+                        self.hover_settle(host);
                     }
-                    _ => self.hover_settle(state),
+                    _ => self.hover_settle(host),
                 }
             }
             WolPhase::PageReceivedAnswers => {
-                let received =
-                    crate::app::shell_wol::page::page_received(state.frontend.wol.as_ref())
+                let done_texts = {
+                    let owners = host.owners();
+                    let received = crate::app::shell_wol::page::page_received(owners.frontend.wol)
                         .context("0x11E closed")?;
-                let texts: Vec<String> = received
-                    .lines
-                    .iter()
-                    .map(|line| String::from_utf16_lossy(&line.text))
-                    .collect();
-                if texts.contains(&test_page_back("Tanya")) {
-                    ensure!(
-                        texts.contains(&format!("[{NICKNAME}] On my way"))
-                            && received.lines.iter().any(|line| line.color == 0xF0F0),
-                        "0x11E did not echo the reply: {texts:?}"
-                    );
+                    let texts: Vec<String> = received
+                        .lines
+                        .iter()
+                        .map(|line| String::from_utf16_lossy(&line.text))
+                        .collect();
+                    if texts.contains(&test_page_back("Tanya")) {
+                        ensure!(
+                            texts.contains(&format!("[{NICKNAME}] On my way"))
+                                && received.lines.iter().any(|line| line.color == 0xF0F0),
+                            "0x11E did not echo the reply: {texts:?}"
+                        );
+                        Some(texts)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(texts) = done_texts {
                     self.event(frame, json!({"0x11E lines": texts}));
-                    self.hover_settle(state);
+                    self.hover_settle(host);
                 }
             }
-            WolPhase::Lobby => self.lobby_entry(state, frame)?,
+            WolPhase::Lobby => self.lobby_entry(host, frame)?,
             WolPhase::Leaving => {
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
+                let requests = self.requests(host, frame)?;
                 if requests.is_empty() {
                     return Ok(());
                 }
@@ -760,14 +790,15 @@ impl WolCapture {
                     requests == vec![WolServiceRequest::LeaveChannel; leaves],
                     "Join/Create did not leave the chat lobby first: {requests:?}"
                 );
-                service_event(state, WolServiceEvent::ChannelLeft);
+                entry::wol_service_event(host, WolServiceEvent::ChannelLeft);
                 self.event(frame, "controlled channel left");
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
+                let requests = self.requests(host, frame)?;
                 if self.target.guest() {
+                    let owners = host.owners();
                     ensure!(
                         requests
                             == [WolServiceRequest::JoinChannel {
-                                channel: local_games(state.maps.catalog(), &state.process_assets)
+                                channel: local_games(owners.maps.catalog(), owners.process_assets)
                                     [0]
                                 .clone(),
                                 key: String::new(),
@@ -775,7 +806,7 @@ impl WolCapture {
                         "the open game was not joined"
                     );
                     ensure!(
-                        state.frontend.shell_exit.is_some(),
+                        owners.frontend.shell_exit.is_some(),
                         "the join did not slide 0x113 out"
                     );
                     self.phase = WolPhase::Joining;
@@ -795,7 +826,8 @@ impl WolCapture {
                     );
                     // 0x0077E7A0 at Create: the local hash and the slots
                     // WOL entry left (0x005E8B60): no AI, no observer slot.
-                    let hash = crate::app::shell_wol::lobby::local_ini_hash(&state.process_assets);
+                    let hash =
+                        crate::app::shell_wol::lobby::local_ini_hash(host.owners().process_assets);
                     ensure!(
                         hash.is_some()
                             && channel
@@ -807,13 +839,15 @@ impl WolCapture {
                     self.phase = WolPhase::Creating;
                 }
             }
-            WolPhase::Joining if state.frontend.shell_exit.is_none() => {
+            WolPhase::Joining if host.owners().frontend.shell_exit.is_none() => {
                 // The result arrives once 0x113 is hidden.
-                let mut channel =
-                    local_games(state.maps.catalog(), &state.process_assets)[0].clone();
+                let mut channel = {
+                    let owners = host.owners();
+                    local_games(owners.maps.catalog(), owners.process_assets)[0].clone()
+                };
                 channel.users += 1;
-                service_event(
-                    state,
+                entry::wol_service_event(
+                    host,
                     WolServiceEvent::Joined(Ok(WolJoined {
                         channel,
                         members: vec![
@@ -825,7 +859,7 @@ impl WolCapture {
                 // The joined channel's user list asks the unranked users'
                 // ladder and high scores (0x007A7110, 0x007A77CB).
                 let listed: Vec<String> = vec!["alpha".into(), NICKNAME.to_ascii_lowercase()];
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
+                let requests = self.requests(host, frame)?;
                 ensure!(
                     requests
                         == [
@@ -855,8 +889,8 @@ impl WolCapture {
                     .iter()
                     .map(|member| member.name.to_ascii_lowercase())
                     .collect();
-                service_event(state, WolServiceEvent::Created(Ok(members)));
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
+                entry::wol_service_event(host, WolServiceEvent::Created(Ok(members)));
+                let requests = self.requests(host, frame)?;
                 ensure!(
                     requests
                         == [
@@ -866,27 +900,33 @@ impl WolCapture {
                     "the created channel's users were not looked up: {requests:?}"
                 );
                 ensure!(
-                    state.frontend.shell_exit.is_some(),
+                    host.owners().frontend.shell_exit.is_some(),
                     "the create did not slide 0x113 out"
                 );
                 self.event(frame, "controlled create accepted");
                 self.phase = WolPhase::Setup;
             }
             WolPhase::Setup => {
-                let host = !self.target.guest();
-                if !(rendered == PresentedShell::NetworkSetup
-                    && wol_setup_settled(&state.frontend, &state.shell_layout, host))
-                {
+                let is_host = !self.target.guest();
+                let settled = {
+                    let owners = host.owners();
+                    rendered == PresentedShell::NetworkSetup
+                        && wol_setup_settled(&owners.frontend, owners.shell_layout, is_host)
+                };
+                if !settled {
                     return Ok(());
                 }
-                self.event(frame, if host { "C2 settled" } else { "C9 settled" });
-                self.setup_settled(state, frame)?;
+                self.event(frame, if is_host { "C2 settled" } else { "C9 settled" });
+                self.setup_settled(host, frame)?;
             }
             WolPhase::Rejoin
-                if state.frontend.shell_exit.is_none()
-                    && state.frontend.chrome.shell_route() == ShellRoute::WolLobby =>
+                if {
+                    let owners = host.owners();
+                    owners.frontend.shell_exit.is_none()
+                        && owners.frontend.chrome.shell_route() == ShellRoute::WolLobby
+                } =>
             {
-                let mut requests = self.requests(&mut state.frontend.wol, frame)?;
+                let mut requests = self.requests(host, frame)?;
                 if requests.is_empty() {
                     return Ok(());
                 }
@@ -903,22 +943,26 @@ impl WolCapture {
                         "C2 Back did not leave the game channel first: {requests:?}"
                     );
                     let game =
-                        crate::app::shell_wol::lobby::current_channel(state.frontend.wol.as_ref())
+                        crate::app::shell_wol::lobby::current_channel(host.owners().frontend.wol)
                             .context("the game channel stays until its leave")?;
-                    service_event(state, WolServiceEvent::ChannelLeft);
-                    let left = crate::assets::csf_file::format_csf(
-                        &state.strings.label("TXT_YOULEFT", "TXT_YOULEFT"),
-                        &[crate::assets::csf_file::CsfArg::Str(&game.name)],
-                    );
-                    let shown = Self::lobby(&state.frontend.wol)?
-                        .ui
-                        .chat
-                        .lines
-                        .iter()
-                        .any(|line| String::from_utf16_lossy(&line.text) == left);
-                    ensure!(shown, "C2 Back's leave did not say {left:?} in 0x113");
+                    entry::wol_service_event(host, WolServiceEvent::ChannelLeft);
+                    let left = {
+                        let owners = host.owners();
+                        let left = crate::assets::csf_file::format_csf(
+                            &owners.strings.label("TXT_YOULEFT", "TXT_YOULEFT"),
+                            &[crate::assets::csf_file::CsfArg::Str(&game.name)],
+                        );
+                        let shown = Self::lobby(owners.frontend.wol)?
+                            .ui
+                            .chat
+                            .lines
+                            .iter()
+                            .any(|line| String::from_utf16_lossy(&line.text) == left);
+                        ensure!(shown, "C2 Back's leave did not say {left:?} in 0x113");
+                        left
+                    };
                     self.event(frame, json!({"C2 Back left": left}));
-                    requests = self.requests(&mut state.frontend.wol, frame)?;
+                    requests = self.requests(host, frame)?;
                 }
                 ensure!(
                     requests
@@ -928,44 +972,47 @@ impl WolCapture {
                         }],
                     "setup Back did not rejoin the chat lobby: {requests:?}"
                 );
-                join_lobby(state);
+                join_lobby(host);
                 self.rejoined = true;
                 self.event(frame, "controlled chat lobby rejoined");
                 self.phase = WolPhase::LobbyShown;
             }
             WolPhase::LobbyShown
                 if rendered == PresentedShell::WolLobby
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolLobby) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolLobby) =>
             {
-                self.lobby_settled(state, frame)?;
+                self.lobby_settled(host, frame)?;
             }
             WolPhase::Loading
-                if self.target.in_match() && *state.frontend.chrome.screen() == GameScreen::InGame =>
+                if self.target.in_match()
+                    && *host.owners().frontend.chrome.screen() == GameScreen::InGame =>
             {
-                let sim = &state
-                    .match_state
-                    .sim_runtime
-                    .runtime()
-                    .context("installed WOL runtime")?
-                    .simulation;
-                ensure!(
-                    state.match_state.session_mode() == SessionMode::Wol
-                        && sim.session().started()
-                        && sim.session().game_mode_nonzero(),
-                    "the WOL runtime was not admitted"
-                );
+                {
+                    let owners = host.owners();
+                    let sim = &owners
+                        .match_state
+                        .sim_runtime
+                        .runtime()
+                        .context("installed WOL runtime")?
+                        .simulation;
+                    ensure!(
+                        owners.match_state.session_mode() == SessionMode::Wol
+                            && sim.session().started()
+                            && sim.session().game_mode_nonzero(),
+                        "the WOL runtime was not admitted"
+                    );
+                }
                 // [0xB77DC1]: a line received during the match shows nowhere.
-                let lines = |state: &AppState| {
-                    state
+                let lines = |host: &dyn ShellCaptureHost| {
+                    host.owners()
                         .frontend
                         .wol
-                        .as_ref()
                         .and_then(|visit| visit.lobby())
                         .map(|lobby| lobby.ui.chat.lines.len())
                 };
-                let before = lines(state);
-                service_event(
-                    state,
+                let before = lines(host);
+                entry::wol_service_event(
+                    host,
                     WolServiceEvent::Message {
                         from: member("Hotel", MEMBER_OPERATOR, ""),
                         text: "mid-match".encode_utf16().collect(),
@@ -979,15 +1026,15 @@ impl WolCapture {
                     },
                 );
                 ensure!(
-                    lines(state) == before,
+                    lines(host) == before,
                     "a line received during the match was shown"
                 );
                 self.event(frame, "WOL match installed");
                 if self.target.clan_match() {
-                    return self.clan_match(state, frame);
+                    return self.clan_match(host, frame);
                 }
                 if self.target == WolTarget::IngamePage {
-                    self.ingame_page(state, frame)?;
+                    self.ingame_page(host, frame)?;
                     return Ok(());
                 }
                 if matches!(
@@ -995,28 +1042,31 @@ impl WolCapture {
                     WolTarget::IngameConnectionLost | WolTarget::AbortRelogin
                 ) {
                     // NetStatus 0x4012F twice: [0xB77DC2] lets one row through.
-                    let rows = |state: &AppState| {
-                        state
+                    let rows = |host: &dyn ShellCaptureHost| {
+                        host.owners()
                             .match_state
                             .messages
                             .list()
                             .messages()
                             .len()
                     };
-                    let before = rows(state);
+                    let before = rows(host);
                     for _ in 0..2 {
-                        service_event(
-                            state,
+                        entry::wol_service_event(
+                            host,
                             WolServiceEvent::NetStatus(crate::app::shell_wol::NET_STATUS_LOST),
                         );
                     }
-                    let lost = state.strings.label("TXT_WOL_CONNLOST", "TXT_WOL_CONNLOST");
-                    let messages = state.match_state.messages.list().messages();
-                    ensure!(
-                        rows(state) == before + 1
-                            && messages.last().is_some_and(|row| row.text.contains(&lost)),
-                        "the lost connection did not post one TXT_WOL_CONNLOST row"
-                    );
+                    {
+                        let owners = host.owners();
+                        let lost = owners.strings.label("TXT_WOL_CONNLOST", "TXT_WOL_CONNLOST");
+                        let messages = owners.match_state.messages.list().messages();
+                        ensure!(
+                            messages.len() == before + 1
+                                && messages.last().is_some_and(|row| row.text.contains(&lost)),
+                            "the lost connection did not post one TXT_WOL_CONNLOST row"
+                        );
+                    }
                     self.event(frame, "NetStatus 0x4012F twice in the match");
                     if self.target == WolTarget::IngameConnectionLost {
                         self.phase = WolPhase::Settle(2);
@@ -1025,7 +1075,7 @@ impl WolCapture {
                 }
                 self.abort_input = Some(match self.target {
                     WolTarget::InternetMenu => abort_return::AbortReturnInput::begin(
-                        state,
+                        host,
                         &mut self.route,
                         frame,
                         abort_return::AbortGoal::Menu,
@@ -1035,7 +1085,7 @@ impl WolCapture {
                     // Abort opens the Surrender box, whose OK leaves.
                     WolTarget::QmPostmatch | WolTarget::QmPostmatchYes => {
                         abort_return::AbortReturnInput::begin(
-                            state,
+                            host,
                             &mut self.route,
                             frame,
                             abort_return::AbortGoal::Surrender { press_ok: true },
@@ -1043,7 +1093,7 @@ impl WolCapture {
                         )?
                     }
                     _ => abort_return::AbortReturnInput::begin(
-                        state,
+                        host,
                         &mut self.route,
                         frame,
                         abort_return::AbortGoal::Choose(Some(
@@ -1055,13 +1105,14 @@ impl WolCapture {
                 self.phase = WolPhase::AbortInput;
             }
             WolPhase::ClanLeaving { tick } => {
-                let sim = &state
+                let owners = host.owners();
+                let sim = &owners
                     .match_state
                     .sim_runtime
                     .runtime()
                     .context("the clan peer's EXIT lost the runtime")?
                     .simulation;
-                let peer = clan_peer_house(&state.match_state)?;
+                let peer = clan_peer_house(&owners.match_state)?;
                 // Flag_To_Die's zero allow-win timer (0x004FC980) blows the
                 // House up on its next update; the defeat follows once its
                 // objects are gone.
@@ -1070,8 +1121,8 @@ impl WolCapture {
                 if !house.left_game() || (!house.is_defeated() && waited < 300) {
                     return Ok(());
                 }
-                let left = state.strings.label("TXT_LEFT_GAME", "TXT_LEFT_GAME");
-                let posted = state
+                let left = owners.strings.label("TXT_LEFT_GAME", "TXT_LEFT_GAME");
+                let posted = owners
                     .match_state
                     .messages
                     .list()
@@ -1086,7 +1137,7 @@ impl WolCapture {
                     house.has_won(),
                     house.has_lost(),
                     sim.session().wol_tournament_game(),
-                    state
+                    owners
                         .match_state
                         .messages
                         .list()
@@ -1103,14 +1154,14 @@ impl WolCapture {
                     .abort_input
                     .as_mut()
                     .context("WOL abort input")?
-                    .after_present(state, &mut self.route, frame)?
+                    .after_present(host, &mut self.route, frame)?
                 {
                     self.phase = if self.target == WolTarget::ClanSurrender {
                         WolPhase::Settle(2)
                     } else if matches!(self.target, WolTarget::InternetMenu) {
                         ensure!(
                             crate::app::input::pause_menu::current_template(
-                                &state.match_state.menus,
+                                host.owners().match_state.menus,
                             ) == crate::ui::shell::pause_menu::PauseMenuTemplate::Internet,
                             "a WOL match did not open FF"
                         );
@@ -1121,8 +1172,9 @@ impl WolCapture {
                 }
             }
             WolPhase::MatchLeaving => {
-                if state.match_state.scenario_exit.is_some() && !self.exit_consumed {
-                    let sim = &state
+                let owners = host.owners();
+                if owners.match_state.scenario_exit.is_some() && !self.exit_consumed {
+                    let sim = &owners
                         .match_state
                         .sim_runtime
                         .runtime()
@@ -1139,15 +1191,14 @@ impl WolCapture {
                     return Ok(());
                 }
                 if self.target == WolTarget::AbortRelogin
-                    && state.frontend.chrome.shell_route() == ShellRoute::Wol
-                    && state.frontend.shell_exit.is_none()
+                    && owners.frontend.chrome.shell_route() == ShellRoute::Wol
+                    && owners.frontend.shell_exit.is_none()
                 {
                     ensure!(
                         self.exit_consumed
-                            && state
+                            && owners
                                 .frontend
                                 .wol
-                                .as_ref()
                                 .is_some_and(|visit| visit.lobby().is_none()),
                         "the post-match runner did not log in again first"
                     );
@@ -1155,16 +1206,16 @@ impl WolCapture {
                     self.phase = WolPhase::Custom;
                     return Ok(());
                 }
-                if state.frontend.chrome.shell_route() == ShellRoute::WolLobby
-                    && state.frontend.shell_exit.is_none()
+                if owners.frontend.chrome.shell_route() == ShellRoute::WolLobby
+                    && owners.frontend.shell_exit.is_none()
                 {
                     ensure!(
                         self.exit_consumed
-                            && state.match_state.session_mode() == SessionMode::Wol
-                            && !state.loading.is_loading()
-                            && state.match_state.scenario_exit.is_none()
-                            && state.frontend.multiplayer_setup.is_none()
-                            && state.frontend.network_setup_protocol.is_none(),
+                            && owners.match_state.session_mode() == SessionMode::Wol
+                            && !owners.loading.is_loading()
+                            && owners.match_state.scenario_exit.is_none()
+                            && owners.frontend.multiplayer_setup.is_none()
+                            && owners.frontend.network_setup_protocol.is_none(),
                         "the WOL match return cleanup is incomplete"
                     );
                     // A fresh runner, not the resumed one: lobby_entry
@@ -1176,32 +1227,36 @@ impl WolCapture {
             }
             WolPhase::ServiceLogin
                 if rendered == PresentedShell::WolLogin
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolLogin) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolLogin) =>
             {
-                let layout = crate::app::shell_wol::login_layout(
-                    state.frontend.wol.as_ref(),
-                    &state.renderer.gpu,
-                );
-                // A stored account selected by LastValid is ready as it is.
-                let ready = login_mut(&mut state.frontend, &mut state.dialogs).is_ok()
-                    && state.dialogs.flag(LOGIN_DIALOG, LOGIN, Prop::Enabled, true);
+                let (layout, ready) = {
+                    let owners = host.owners_mut();
+                    let layout = crate::app::shell_wol::login_layout(
+                        owners.frontend.wol.as_ref(),
+                        &owners.renderer.gpu,
+                    );
+                    // A stored account selected by LastValid is ready as it is.
+                    let open = login_mut(owners.frontend.wol, owners.dialogs).is_ok();
+                    let ready = open && owners.dialogs.flag(LOGIN_DIALOG, LOGIN, Prop::Enabled, true);
+                    (layout, ready)
+                };
                 if !ready {
                     login_click(
-                        state,
+                        host,
                         layout
                             .rect_of(crate::ui::wol_login::NICKNAME_DROP)
                             .unwrap_or_default(),
                     );
-                    App::handle_wol_key(state, None, true, Some(NICKNAME));
+                    entry::handle_wol_key(host, None, true, Some(NICKNAME));
                     login_click(
-                        state,
+                        host,
                         layout
                             .rect_of(crate::ui::wol_login::PASSWORD)
                             .unwrap_or_default(),
                     );
-                    App::handle_wol_key(state, None, true, Some(PASSWORD));
+                    entry::handle_wol_key(host, None, true, Some(PASSWORD));
                 }
-                login_click(state, button(&layout, LOGIN)?);
+                login_click(host, button(&layout, LOGIN)?);
                 self.event(frame, "0x10F Login (test service)");
                 self.phase = if self.target.buddy() && self.target != WolTarget::BuddyFromLobby {
                     WolPhase::BuddyShown
@@ -1215,92 +1270,96 @@ impl WolCapture {
             }
             WolPhase::ServiceLobby
                 if rendered == PresentedShell::WolLobby
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolLobby) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolLobby) =>
             {
-                let lobby = Self::lobby(&state.frontend.wol)?;
-                ensure!(
-                    lobby.shown
-                        && lobby.ui.lobby_rows.len()
-                            == if matches!(
-                                self.target,
-                                WolTarget::ModernLobby
-                                    | WolTarget::ModernLobbySummary { .. }
-                                    | WolTarget::ModernCreate
-                                    | WolTarget::ModernPlayerCard
-                                    | WolTarget::ModernChangeCountry
-                                    | WolTarget::ModernRoomOptions
-                                    | WolTarget::LobbyVisit
-                                    | WolTarget::ModernTeams
-                                    | WolTarget::ModernSpectators
-                                    | WolTarget::ModernOptions
-                                    | WolTarget::ModernOptionsTranslation
-                                    | WolTarget::ModernOptionsTranslationList
-                            ) {
-                                1
-                            } else {
-                                3
-                            }
-                        && lobby.ui.game_rows.len() == 4
-                        && lobby.ui.player_rows.iter().any(|row| row.name == NICKNAME),
-                    "the test service did not fill 0x113"
-                );
-                self.event(frame, "0x113 settled from the test service");
-                if lobby.ui.is_modern() {
-                    // The one chat lobby is named nowhere: no list, no join line
-                    // (rows start with their time).
-                    let joined = crate::assets::csf_file::format_csf(
-                        &state.strings.label("TXT_JOINED_S", "TXT_JOINED_S"),
-                        &[crate::assets::csf_file::CsfArg::Str("")],
-                    );
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
+                {
+                    let owners = host.owners();
+                    let lobby = Self::lobby(owners.frontend.wol)?;
                     ensure!(
-                        layout.control_rect(lobby_ui::LOBBIES).is_none()
-                            && !lobby.ui.enabled(lobby_ui::LOBBIES)
-                            && !lobby.ui.chat.lines.iter().any(|line| {
-                                String::from_utf16_lossy(&line.text).contains(&joined)
-                            }),
-                        "the modern 0x113 names its chat lobby"
+                        lobby.shown
+                            && lobby.ui.lobby_rows.len()
+                                == if matches!(
+                                    self.target,
+                                    WolTarget::ModernLobby
+                                        | WolTarget::ModernLobbySummary { .. }
+                                        | WolTarget::ModernCreate
+                                        | WolTarget::ModernPlayerCard
+                                        | WolTarget::ModernChangeCountry
+                                        | WolTarget::ModernRoomOptions
+                                        | WolTarget::LobbyVisit
+                                        | WolTarget::ModernTeams
+                                        | WolTarget::ModernSpectators
+                                        | WolTarget::ModernOptions
+                                        | WolTarget::ModernOptionsTranslation
+                                        | WolTarget::ModernOptionsTranslationList
+                                ) {
+                                    1
+                                } else {
+                                    3
+                                }
+                            && lobby.ui.game_rows.len() == 4
+                            && lobby.ui.player_rows.iter().any(|row| row.name == NICKNAME),
+                        "the test service did not fill 0x113"
                     );
+                    if lobby.ui.is_modern() {
+                        // The one chat lobby is named nowhere: no list, no join line
+                        // (rows start with their time).
+                        let joined = crate::assets::csf_file::format_csf(
+                            &owners.strings.label("TXT_JOINED_S", "TXT_JOINED_S"),
+                            &[crate::assets::csf_file::CsfArg::Str("")],
+                        );
+                        let layout = crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        );
+                        ensure!(
+                            layout.control_rect(lobby_ui::LOBBIES).is_none()
+                                && !lobby.ui.enabled(lobby_ui::LOBBIES)
+                                && !lobby.ui.chat.lines.iter().any(|line| {
+                                    String::from_utf16_lossy(&line.text).contains(&joined)
+                                }),
+                            "the modern 0x113 names its chat lobby"
+                        );
+                    }
                 }
+                self.event(frame, "0x113 settled from the test service");
                 if self.target == WolTarget::ModernCreate {
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    lobby_button(state, &layout, lobby_ui::CREATE)?;
-                    ensure!(
-                        Self::lobby(&state.frontend.wol)?
-                            .ui
-                            .popup
-                            .as_ref()
-                            .map(|popup| popup.dialog())
-                            == Some(lobby_ui::CREATE_DIALOG),
-                        "Create did not open 0xC3"
-                    );
-                    // VERA's Create Game offers its room's limits, from 30
-                    // people with spectators.
-                    ensure!(
-                        Self::lobby(&state.frontend.wol)?.ui.room_limits()
-                            == Some(crate::ui::room_limits::RoomLimits::default()),
-                        "the modern 0xC3 has no Max players or Allow spectators"
-                    );
+                    let layout = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
+                    lobby_button(host, &layout, lobby_ui::CREATE)?;
+                    let create = {
+                        let owners = host.owners();
+                        ensure!(
+                            Self::lobby(owners.frontend.wol)?
+                                .ui
+                                .popup
+                                .as_ref()
+                                .map(|popup| popup.dialog())
+                                == Some(lobby_ui::CREATE_DIALOG),
+                            "Create did not open 0xC3"
+                        );
+                        // VERA's Create Game offers its room's limits, from 30
+                        // people with spectators.
+                        ensure!(
+                            Self::lobby(owners.frontend.wol)?.ui.room_limits()
+                                == Some(crate::ui::room_limits::RoomLimits::default()),
+                            "the modern 0xC3 has no Max players or Allow spectators"
+                        );
+                        crate::app::shell_wol::lobby::create_layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
                     self.event(frame, "0xC3 opened (modern)");
-                    let create = crate::app::shell_wol::lobby::create_layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        create.setting_label(create.limit),
-                    );
-                    App::handle_wol_mouse_move(state);
+                    set_pointer_to_rect(host, create.setting_label(create.limit));
+                    entry::handle_wol_mouse_move(host);
                     ensure!(
-                        Self::lobby(&state.frontend.wol)?
+                        Self::lobby(host.owners().frontend.wol)?
                             .ui
                             .hovered()
                             .map(|id| id & !lobby_ui::LABEL)
@@ -1308,21 +1367,12 @@ impl WolCapture {
                         "Limit Screen Resolution has no help"
                     );
                     // Ranked game says when the lobby ranks the room's games.
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        create.ranked.context("Ranked game")?,
-                    );
-                    App::handle_wol_mouse_move(state);
-                    let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state.input,
-                        &state.strings,
-                    );
+                    set_pointer_to_rect(host, create.ranked.context("Ranked game")?);
+                    entry::handle_wol_mouse_move(host);
+                    let help = lobby_status_help(host);
                     ensure!(
-                        help == state
+                        help == host
+                            .owners()
                             .strings
                             .label("VERA:RankedGameHelp", "VERA:RankedGameHelp"),
                         "Ranked game's help read {help:?}"
@@ -1332,39 +1382,34 @@ impl WolCapture {
                     return Ok(());
                 }
                 if let WolTarget::ModernLobbySummary { watch_teams } = self.target {
-                    self.lobby_summary(state, frame, watch_teams)?;
+                    self.lobby_summary(host, frame, watch_teams)?;
                     return Ok(());
                 }
                 if self.target == WolTarget::ModernLobby {
                     // Tanya's row names her badge, rank and OS. The players
                     // show in the chat view.
-                    show_lobby_chat(state)?;
-                    let row =
-                        player_row_rect(&state.renderer.gpu, state.frontend.wol.as_ref(), "Tanya")?;
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        row,
-                    );
-                    App::handle_wol_mouse_move(state);
-                    let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state.input,
-                        &state.strings,
-                    );
-                    let label = |key: &str| state.strings.label(key, key);
-                    let expected = crate::i18n::fill(
-                        &label("VERA:PlayerHelp"),
-                        &[
-                            ("name", &"Tanya"),
-                            ("badge", &label("VERA:LobbyBadgeCommanderInChief")),
-                            ("rank", &1),
-                            ("os", &"48.51"),
-                        ],
-                    );
-                    ensure!(help == expected, "Tanya's row help read {help:?}");
+                    show_lobby_chat(host)?;
+                    let row = {
+                        let owners = host.owners();
+                        player_row_rect(&owners.renderer.gpu, owners.frontend.wol, "Tanya")?
+                    };
+                    set_pointer_to_rect(host, row);
+                    entry::handle_wol_mouse_move(host);
+                    let help = lobby_status_help(host);
+                    {
+                        let owners = host.owners();
+                        let label = |key: &str| owners.strings.label(key, key);
+                        let expected = crate::i18n::fill(
+                            &label("VERA:PlayerHelp"),
+                            &[
+                                ("name", &"Tanya"),
+                                ("badge", &label("VERA:LobbyBadgeCommanderInChief")),
+                                ("rank", &1),
+                                ("os", &"48.51"),
+                            ],
+                        );
+                        ensure!(help == expected, "Tanya's row help read {help:?}");
+                    }
                     self.event(frame, json!({"hovered player help": help}));
                     self.settle();
                     return Ok(());
@@ -1372,79 +1417,68 @@ impl WolCapture {
                 if self.target == WolTarget::ModernPlayerCard {
                     // The test service has sent Tanya's badge, country and
                     // season record.
-                    player_row_click(state, "Tanya")?;
-                    ensure!(
-                        Self::lobby(&state.frontend.wol)?
-                            .ui
-                            .card
-                            .as_ref()
-                            .is_some_and(|card| card.name == "Tanya"),
-                        "a click on Tanya did not open her card"
-                    );
+                    player_row_click(host, "Tanya")?;
+                    let card = {
+                        let owners = host.owners();
+                        ensure!(
+                            Self::lobby(owners.frontend.wol)?
+                                .ui
+                                .card
+                                .as_ref()
+                                .is_some_and(|card| card.name == "Tanya"),
+                            "a click on Tanya did not open her card"
+                        );
+                        crate::app::shell_wol::player_card::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
                     self.event(frame, "player card opened");
                     // Message's help in the box's status line.
-                    let card = crate::app::shell_wol::player_card::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        card.message,
-                    );
-                    App::handle_wol_mouse_move(state);
-                    let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state.input,
-                        &state.strings,
-                    );
-                    let expected = crate::i18n::fill(
-                        &state.strings.label("VERA:MessageHelp", "VERA:MessageHelp"),
-                        &[("name", &"Tanya")],
-                    );
-                    ensure!(help == expected, "Message's help read {help:?}");
-                    // The season row: her OS to the hundredth, and what OS
-                    // is under the pointer.
-                    let label = |key: &str| state.strings.label(key, key);
-                    let rows = crate::app::shell_wol::player_card::view(
-                        &state.frontend,
-                        &state.strings,
-                        &state.renderer.gpu,
-                    )
-                    .context("Tanya's card")?
-                    .rows;
-                    let season = rows
-                        .iter()
-                        .position(|(caption, _)| *caption == label("VERA:Season"))
-                        .context("the season row")?;
-                    let shown = crate::i18n::fill(
-                        &label("VERA:SeasonRank"),
-                        &[("rank", &1), ("os", &"48.51")],
-                    );
-                    ensure!(rows[season].1 == shown, "the card shows {rows:?}");
-                    let explained = label("VERA:SeasonHelp");
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        card.rows[season].1,
-                    );
-                    App::handle_wol_mouse_move(state);
-                    let help = crate::app::shell_wol::lobby::status_help(
-                        &state.frontend,
-                        &state.maps,
-                        &state.match_state.input,
-                        &state.strings,
-                    );
+                    set_pointer_to_rect(host, card.message);
+                    entry::handle_wol_mouse_move(host);
+                    let help = lobby_status_help(host);
+                    let (season, explained) = {
+                        let owners = host.owners();
+                        let expected = crate::i18n::fill(
+                            &owners.strings.label("VERA:MessageHelp", "VERA:MessageHelp"),
+                            &[("name", &"Tanya")],
+                        );
+                        ensure!(help == expected, "Message's help read {help:?}");
+                        // The season row: her OS to the hundredth, and what OS
+                        // is under the pointer.
+                        let label = |key: &str| owners.strings.label(key, key);
+                        let rows = crate::app::shell_wol::player_card::view(
+                            owners.frontend.wol,
+                            owners.frontend.wol_account,
+                            owners.frontend.wol_buddies,
+                            owners.frontend.wol_lobby_globals,
+                            owners.strings,
+                            &owners.renderer.gpu,
+                        )
+                        .context("Tanya's card")?
+                        .rows;
+                        let season = rows
+                            .iter()
+                            .position(|(caption, _)| *caption == label("VERA:Season"))
+                            .context("the season row")?;
+                        let shown = crate::i18n::fill(
+                            &label("VERA:SeasonRank"),
+                            &[("rank", &1), ("os", &"48.51")],
+                        );
+                        ensure!(rows[season].1 == shown, "the card shows {rows:?}");
+                        (season, label("VERA:SeasonHelp"))
+                    };
+                    set_pointer_to_rect(host, card.rows[season].1);
+                    entry::handle_wol_mouse_move(host);
+                    let help = lobby_status_help(host);
                     ensure!(help == explained, "the season row's help read {help:?}");
                     self.event(frame, json!({"season row help": help}));
                     self.settle();
                     return Ok(());
                 }
                 if self.target == WolTarget::ModernChangeCountry {
-                    self.change_country(state, frame)?;
+                    self.change_country(host, frame)?;
                     self.settle();
                     return Ok(());
                 }
@@ -1454,13 +1488,16 @@ impl WolCapture {
                         | WolTarget::ModernOptionsTranslation
                         | WolTarget::ModernOptionsTranslationList
                 ) {
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    lobby_button(state, &layout, lobby_ui::OPTIONS)?;
+                    let layout = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
+                    lobby_button(host, &layout, lobby_ui::OPTIONS)?;
                     ensure!(
-                        state.frontend.shell_exit.is_some(),
+                        host.owners().frontend.shell_exit.is_some(),
                         "Options did not slide 0x113 out"
                     );
                     self.event(frame, "0x113 Options");
@@ -1468,11 +1505,14 @@ impl WolCapture {
                     return Ok(());
                 }
                 if self.target == WolTarget::BuddyFromLobby && !self.rejoined {
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    lobby_button(state, &layout, lobby_ui::BUDDY)?;
+                    let layout = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
+                    lobby_button(host, &layout, lobby_ui::BUDDY)?;
                     self.event(frame, "0x113 Buddy List");
                     self.phase = WolPhase::BuddyShown;
                     return Ok(());
@@ -1494,26 +1534,31 @@ impl WolCapture {
                         | WolTarget::ClanNoStart
                         | WolTarget::ClanChooseMap
                 ) {
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    lobby_button(state, &layout, lobby_ui::CREATE)?;
+                    let layout = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
+                    lobby_button(host, &layout, lobby_ui::CREATE)?;
                     // VERA's online box puts OK a row lower, and grows with
                     // the lobby in a scaled window.
-                    let create = crate::app::shell_wol::lobby::create_layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
+                    let create = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::create_layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
                     if self.target.clan() {
                         // 0x78DF35: the clan box is enabled by the squad id.
                         ensure!(
-                            crate::app::shell_wol::lobby::squad_id(state.frontend.wol.as_ref())
-                                == 7,
+                            crate::app::shell_wol::lobby::squad_id(host.owners().frontend.wol) == 7,
                             "the stand-in squad did not reach [0xB77DE4]"
                         );
                         welcome_click(
-                            state,
+                            host,
                             crate::ui::skirmish_shell::checkbox_icon_rect(
                                 create.clan.context("0xC3 clan box")?,
                                 crate::ui::shell::geom::RETAIL_SCALE,
@@ -1521,7 +1566,7 @@ impl WolCapture {
                         );
                         self.event(frame, "0xC3 clan box (squad 7)");
                     }
-                    welcome_click(state, create.ok);
+                    welcome_click(host, create.ok);
                     self.event(frame, "0xC3 OK (test service)");
                     self.phase = WolPhase::ServiceSetup;
                     return Ok(());
@@ -1530,20 +1575,26 @@ impl WolCapture {
                     self.target,
                     WolTarget::PageDialog | WolTarget::PageFindStatus | WolTarget::PageUserGone
                 ) {
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    lobby_button(state, &layout, lobby_ui::PAGE_BUTTON)?;
-                    self.page_input(state, frame, false)?;
+                    let layout = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
+                    lobby_button(host, &layout, lobby_ui::PAGE_BUTTON)?;
+                    self.page_input(host, frame, false)?;
                     return Ok(());
                 }
                 if self.target.page_received() {
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    lobby_button(state, &layout, lobby_ui::BACK)?;
+                    let layout = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
+                    lobby_button(host, &layout, lobby_ui::BACK)?;
                     self.event(frame, "0x113 Back");
                     self.phase = WolPhase::PageWelcome;
                     return Ok(());
@@ -1551,63 +1602,72 @@ impl WolCapture {
                 if self.target == WolTarget::TestServiceJoin || self.target.guest_service() {
                     if self.rejoined {
                         self.event(frame, "0x113 settled after C9 closed");
-                        let lobby = Self::lobby(&state.frontend.wol)?;
-                        let lines: Vec<String> = lobby
-                            .ui
-                            .chat
-                            .lines
-                            .iter()
-                            .map(|line| String::from_utf16_lossy(&line.text))
-                            .collect();
-                        if self.target == WolTarget::GuestKicked {
-                            let kicked =
-                                state.strings.label("TXT_YOURE_KICKED", "TXT_YOURE_KICKED");
-                            let expected = crate::assets::csf_file::format_csf(
-                                &kicked,
-                                &[
-                                    crate::assets::csf_file::CsfArg::Str("Tanya's_game"),
-                                    crate::assets::csf_file::CsfArg::Str("Tanya"),
-                                ],
-                            );
-                            ensure!(
-                                lines.contains(&expected),
-                                "the kick line did not reach 0x113: {lines:?}"
-                            );
-                        }
-                        ensure!(lobby.message().is_none(), "C9's close showed a box");
+                        let lines = {
+                            let owners = host.owners();
+                            let lobby = Self::lobby(owners.frontend.wol)?;
+                            let lines: Vec<String> = lobby
+                                .ui
+                                .chat
+                                .lines
+                                .iter()
+                                .map(|line| String::from_utf16_lossy(&line.text))
+                                .collect();
+                            if self.target == WolTarget::GuestKicked {
+                                let kicked =
+                                    owners.strings.label("TXT_YOURE_KICKED", "TXT_YOURE_KICKED");
+                                let expected = crate::assets::csf_file::format_csf(
+                                    &kicked,
+                                    &[
+                                        crate::assets::csf_file::CsfArg::Str("Tanya's_game"),
+                                        crate::assets::csf_file::CsfArg::Str("Tanya"),
+                                    ],
+                                );
+                                ensure!(
+                                    lines.contains(&expected),
+                                    "the kick line did not reach 0x113: {lines:?}"
+                                );
+                            }
+                            ensure!(lobby.message().is_none(), "C9's close showed a box");
+                            lines
+                        };
                         self.event(frame, json!({"0x113 transcript": lines}));
-                        self.hover_settle(state);
+                        self.hover_settle(host);
                         return Ok(());
                     }
-                    let host = self.target.guest_host();
-                    let row = Self::lobby(&state.frontend.wol)?
+                    let guest_host = self.target.guest_host();
+                    let row = Self::lobby(host.owners().frontend.wol)?
                         .ui
                         .game_rows
                         .iter()
-                        .position(|row| row.name == format!("{host}'s_game"))
+                        .position(|row| row.name == format!("{guest_host}'s_game"))
                         .context("the stand-in host's game")?;
-                    game_row_click(state, row)?;
-                    let layout = crate::app::shell_wol::lobby::layout(
-                        state.frontend.wol.as_ref(),
-                        &state.renderer.gpu,
-                    );
-                    lobby_button(state, &layout, lobby_ui::JOIN)?;
-                    self.event(frame, format!("Join on {host}'s_game (test service)"));
+                    game_row_click(host, row)?;
+                    let layout = {
+                        let owners = host.owners();
+                        crate::app::shell_wol::lobby::layout(
+                            owners.frontend.wol,
+                            &owners.renderer.gpu,
+                        )
+                    };
+                    lobby_button(host, &layout, lobby_ui::JOIN)?;
+                    self.event(frame, format!("Join on {guest_host}'s_game (test service)"));
                     self.phase = WolPhase::ServiceSetup;
                     return Ok(());
                 }
-                self.hover_settle(state);
+                self.hover_settle(host);
             }
             WolPhase::ServiceSetup
-                if rendered == PresentedShell::NetworkSetup
-                    && wol_setup_settled(
-                        &state.frontend,
-                        &state.shell_layout,
+                if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    wol_setup_settled(
+                        &owners.frontend,
+                        owners.shell_layout,
                         self.target != WolTarget::TestServiceJoin && !self.target.guest_service(),
-                    ) =>
+                    )
+                } =>
             {
                 ensure!(
-                    state
+                    host.owners()
                         .match_state
                         .session
                         .network_setup()
@@ -1616,11 +1676,11 @@ impl WolCapture {
                 );
                 self.event(frame, "C2/C9 settled from the test service");
                 if self.target.guest_service() {
-                    return self.guest_options(state, frame);
+                    return self.guest_options(host, frame);
                 }
                 if self.target == WolTarget::SetupPage {
-                    setup_button(state, crate::ui::multiplayer_setup::PAGE)?;
-                    self.page_input(state, frame, true)?;
+                    setup_button(host, crate::ui::multiplayer_setup::PAGE)?;
+                    self.page_input(host, frame, true)?;
                     return Ok(());
                 }
                 if matches!(
@@ -1635,98 +1695,44 @@ impl WolCapture {
                         | WolTarget::ClanNoStart
                         | WolTarget::ClanChooseMap
                 ) {
-                    return self.service_host(state, frame);
+                    return self.service_host(host, frame);
                 }
                 if self.target == WolTarget::LobbyVisit {
-                    self.lobby_visit(state, frame)?;
+                    self.lobby_visit(host, frame)?;
                 }
                 if self.target == WolTarget::ModernRoomOptions {
                     use crate::ui::multiplayer_setup::GAME_OPTIONS;
-                    setup_button(state, GAME_OPTIONS)?;
-                    let crates = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?
-                    .checks[2];
+                    setup_button(host, GAME_OPTIONS)?;
+                    let crates = setup_view(host)?.checks[2];
                     ensure!(
-                        state
+                        host.owners()
                             .frontend
                             .multiplayer_setup
                             .as_ref()
                             .is_some_and(|ui| ui.game_options),
                         "Game Options did not open"
                     );
-                    let layout = crate::app::input::multiplayer_setup::layout(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    );
+                    let layout = setup_layout(host);
                     setup_click(
-                        state,
+                        host,
                         crate::ui::skirmish_shell::checkbox_icon_rect(
                             layout.checkboxes[2],
                             layout.page.scale,
                         ),
                     );
                     ensure!(
-                        setup_view(
-                            &state.renderer,
-                            &state.frontend,
-                            &state.dialogs,
-                            &state.shell_layout,
-                            &state.maps,
-                            &state.match_state,
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen()
-                                ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules()
-                            ),
-                            &state.process_assets,
-                            &state.strings,
-                        )?
-                        .checks[2]
-                            != crates,
+                        setup_view(host)?.checks[2] != crates,
                         "Crates did not toggle in Game Options"
                     );
                     self.event(frame, "C2 Game Options: Crates toggled");
                     setup_click(
-                        state,
+                        host,
                         layout
                             .control_rect(crate::ui::multiplayer_setup::GAME_OPTIONS_PAGE)
                             .context("Game Options page button")?,
                     );
                     ensure!(
-                        state
+                        host.owners()
                             .frontend
                             .multiplayer_setup
                             .as_ref()
@@ -1739,62 +1745,20 @@ impl WolCapture {
                         .position(|id| *id == crate::ui::multiplayer_setup::NO_FRANCE)
                         .expect("No France is a room checkbox");
                     setup_click(
-                        state,
+                        host,
                         crate::ui::skirmish_shell::checkbox_icon_rect(
                             layout.room_checkboxes[no_france],
                             layout.page.scale,
                         ),
                     );
                     ensure!(
-                        setup_view(
-                            &state.renderer,
-                            &state.frontend,
-                            &state.dialogs,
-                            &state.shell_layout,
-                            &state.maps,
-                            &state.match_state,
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen()
-                                ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules()
-                            ),
-                            &state.process_assets,
-                            &state.strings,
-                        )?
-                        .room_checks[no_france],
+                        setup_view(host)?.room_checks[no_france],
                         "No France did not toggle in Game Options"
                     );
-                    let french = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    )
-                    .and_then(|rules| rules.trigger_house_type_index("French"))
-                    .map(|index| i32::from(index.0));
-                    let view = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
+                    let french = active_rules(&host.owners())
+                        .and_then(|rules| rules.trigger_house_type_index("French"))
+                        .map(|index| i32::from(index.0));
+                    let view = setup_view(host)?;
                     ensure!(
                         row_combo(&view, crate::ui::multiplayer_setup::SetupColumn::Country, 0)
                             .is_some_and(|(_, combo)| {
@@ -1807,13 +1771,13 @@ impl WolCapture {
                     // Back to the first page, with Tech Level and the
                     // session checkboxes.
                     setup_click(
-                        state,
+                        host,
                         layout
                             .control_rect(crate::ui::multiplayer_setup::GAME_OPTIONS_PAGE)
                             .context("Game Options page button")?,
                     );
                     ensure!(
-                        state
+                        host.owners()
                             .frontend
                             .multiplayer_setup
                             .as_ref()
@@ -1829,9 +1793,9 @@ impl WolCapture {
                     };
                     use crate::ui::team_tools::TeamTool;
                     // The host's pick from its Quick Team Setup list.
-                    let team_tool = |state: &mut AppState, tool: TeamTool| {
-                        crate::app::shell_network_setup::apply_action(
-                            state,
+                    let team_tool = |host: &mut dyn ShellCaptureHost, tool: TeamTool| {
+                        entry::setup_apply_action(
+                            host,
                             SetupAction::Select {
                                 control: TEAM_MENU,
                                 value: tool.code(),
@@ -1840,7 +1804,8 @@ impl WolCapture {
                     };
                     // With Teams Off the room is free-for-all and seats the
                     // guest as it comes in; the guest then picks Team B.
-                    let natasha = state
+                    let natasha = host
+                        .owners()
                         .match_state
                         .session
                         .network_setup()
@@ -1852,47 +1817,33 @@ impl WolCapture {
                     ensure!(!natasha.is_observer(), "Natasha came in watching");
                     let mut slot = natasha.slot;
                     slot.team = crate::skirmish_launch::LaunchTeam::Team(1);
-                    crate::app::shell_wol::service_event(
-                        state,
+                    entry::wol_service_event(
+                        host,
                         WolServiceEvent::PlayerChoices {
                             from: "Natasha".into(),
                             slot,
                             observer: false,
                         },
                     );
-                    crate::app::shell_network_setup::apply_action(
-                        state,
+                    entry::setup_apply_action(
+                        host,
                         SetupAction::Trackbar {
                             control: TEAM_COUNT,
                             value: 2,
                         },
                     );
-                    let session = &state.match_state.session;
-                    ensure!(
-                        session.network_teams() == Some(2)
-                            && (0..2).all(|team| session.network_team_players(team) == 1),
-                        "Teams did not seat the two players on two teams"
-                    );
+                    {
+                        let owners = host.owners();
+                        let session = owners.match_state.session;
+                        ensure!(
+                            session.network_teams() == Some(2)
+                                && (0..2).all(|team| session.network_team_players(team) == 1),
+                            "Teams did not seat the two players on two teams"
+                        );
+                    }
                     // Online, Teams offers Balance and leaves the Team lists
                     // open: nothing balances the room by itself.
-                    let view = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
+                    let view = setup_view(host)?;
                     let team_list = row_combo(&view, SetupColumn::Team, 0)
                         .is_some_and(|(_, combo)| combo.enabled);
                     let balance = view.combo(TEAM_MENU).is_some_and(|menu| {
@@ -1912,8 +1863,9 @@ impl WolCapture {
                         .collect();
                     // Team Colors gives the host on Team A YR's Orange and
                     // the guest on Team B its Blue: warm against cool.
-                    team_tool(state, TeamTool::Colors);
-                    let colors: Vec<(String, Option<u8>)> = state
+                    team_tool(host, TeamTool::Colors);
+                    let colors: Vec<(String, Option<u8>)> = host
+                        .owners()
                         .match_state
                         .session
                         .network_setup()
@@ -1935,7 +1887,7 @@ impl WolCapture {
                     let joined =
                         crate::i18n::tr_fill("VERA:PlayerJoinedRoom", &[("name", &"Natasha")]);
                     ensure!(
-                        state.frontend.multiplayer_setup.as_ref().is_some_and(|ui| {
+                        host.owners().frontend.multiplayer_setup.as_ref().is_some_and(|ui| {
                             ui.chat
                                 .lines
                                 .iter()
@@ -1943,8 +1895,8 @@ impl WolCapture {
                         }),
                         "the room did not tell {joined:?}"
                     );
-                    let guest_row = |state: &AppState| {
-                        state
+                    let guest_row = |host: &dyn ShellCaptureHost| {
+                        host.owners()
                             .match_state
                             .session
                             .network_setup()
@@ -1956,25 +1908,8 @@ impl WolCapture {
                                     .cloned()
                             })
                     };
-                    let natasha = guest_row(state).context("Natasha")?;
-                    let view = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
+                    let natasha = guest_row(host).context("Natasha")?;
+                    let view = setup_view(host)?;
                     let (_, side) = row_combo(
                         &view,
                         SetupColumn::Country,
@@ -1986,18 +1921,17 @@ impl WolCapture {
                         .choices
                         .iter()
                         .map(|item| item.value)
-                        .filter(|value| *value >= 0 && Some(*value) != current)
-                        .last()
+                        .rfind(|value| *value >= 0 && Some(*value) != current)
                         .context("another side")?;
                     ensure!(side.enabled, "the host cannot set the guest's side");
-                    crate::app::shell_network_setup::apply_action(
-                        state,
+                    entry::setup_apply_action(
+                        host,
                         SetupAction::Select {
                             control: side.id,
                             value,
                         },
                     );
-                    let slot = guest_row(state).context("Natasha")?.slot;
+                    let slot = guest_row(host).context("Natasha")?.slot;
                     ensure!(
                         !slot.country_random
                             && slot.country
@@ -2008,42 +1942,8 @@ impl WolCapture {
                     );
                     // The host drags the guest's name onto Team A's box: the
                     // list the press opened closes, and the guest moves.
-                    let view = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
-                    let layout = crate::app::input::multiplayer_setup::layout(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    );
+                    let view = setup_view(host)?;
+                    let layout = setup_layout(host);
                     let (_, name) = row_combo(
                         &view,
                         SetupColumn::Player,
@@ -2063,91 +1963,67 @@ impl WolCapture {
                         })
                         .and_then(|row| layout.group_boxes[row])
                         .context("Team A's box")?;
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        from,
-                    );
-                    crate::app::input::multiplayer_setup::cursor_moved(state);
-                    crate::app::input::multiplayer_setup::mouse(
-                        state,
-                        winit::event::MouseButton::Left,
-                        true,
-                    );
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        team_a,
-                    );
-                    crate::app::input::multiplayer_setup::cursor_moved(state);
-                    crate::app::input::multiplayer_setup::mouse(
-                        state,
-                        winit::event::MouseButton::Left,
-                        false,
-                    );
-                    let moved = guest_row(state).context("Natasha")?;
-                    ensure!(
-                        !moved.is_observer()
-                            && moved.slot.team == crate::skirmish_launch::LaunchTeam::Team(0)
-                            && crate::app::input::multiplayer_setup::open_list(
-                                &state.frontend,
-                                &state.dialogs,
-                                &state.shell_layout,
-                                &state.match_state
-                            )
-                            .is_none()
-                            && state.frontend.multiplayer_setup.is_some()
-                            && state.dialogs.gui().drag().is_none(),
-                        "dragging Natasha onto Team A gave {:?}",
-                        moved.slot.team
-                    );
+                    set_pointer_to_rect(host, from);
+                    entry::setup_cursor_moved(host);
+                    entry::setup_mouse(host, winit::event::MouseButton::Left, true);
+                    set_pointer_to_rect(host, team_a);
+                    entry::setup_cursor_moved(host);
+                    entry::setup_mouse(host, winit::event::MouseButton::Left, false);
+                    let moved = guest_row(host).context("Natasha")?;
+                    {
+                        let owners = host.owners();
+                        ensure!(
+                            !moved.is_observer()
+                                && moved.slot.team == crate::skirmish_launch::LaunchTeam::Team(0)
+                                && room_input::open_list(
+                                    crate::app::shell_network_setup::dialog(
+                                        owners.frontend.wol,
+                                        owners.shell_layout,
+                                        owners.match_state.session,
+                                        owners.match_state.session_mode(),
+                                    ),
+                                    owners.dialogs,
+                                )
+                                .is_none()
+                                && owners.frontend.multiplayer_setup.is_some()
+                                && owners.dialogs.gui().drag().is_none(),
+                            "dragging Natasha onto Team A gave {:?}",
+                            moved.slot.team
+                        );
+                    }
                     // The room tells who left too; the guest then comes back.
-                    crate::app::shell_network_setup::user_left(state, "Natasha", false)?;
+                    entry::setup_wol_user_left(host, "Natasha", false)?;
                     let left = crate::i18n::tr_fill("VERA:PlayerLeftRoom", &[("name", &"Natasha")]);
                     ensure!(
-                        guest_row(state).is_none()
-                            && state.frontend.multiplayer_setup.as_ref().is_some_and(|ui| {
-                                ui.chat.lines.last().is_some_and(|line| {
-                                    String::from_utf16_lossy(&line.text) == left
-                                })
-                            }),
+                        guest_row(host).is_none()
+                            && host
+                                .owners()
+                                .frontend
+                                .multiplayer_setup
+                                .as_ref()
+                                .is_some_and(|ui| {
+                                    ui.chat.lines.last().is_some_and(|line| {
+                                        String::from_utf16_lossy(&line.text) == left
+                                    })
+                                }),
                         "the room did not tell {left:?}"
                     );
-                    crate::app::shell_network_setup::user_joined(state, "Natasha".into())?;
+                    entry::setup_wol_user_joined(host, "Natasha".into())?;
                     ensure!(
-                        guest_row(state).is_some_and(|human| human.is_observer()),
+                        guest_row(host).is_some_and(|human| human.is_observer()),
                         "Natasha did not come back watching"
                     );
                     // Teams goes up to 15: the Team list then runs from A
                     // to O, and the headers name the teams past D too, down
                     // the roster's scroll, each box five lines high.
-                    crate::app::shell_network_setup::apply_action(
-                        state,
+                    entry::setup_apply_action(
+                        host,
                         SetupAction::Trackbar {
                             control: TEAM_COUNT,
                             value: 15,
                         },
                     );
-                    let wide = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
+                    let wide = setup_view(host)?;
                     let letters: Vec<&str> = row_combo(&wide, SetupColumn::Team, 0)
                         .map(|(_, combo)| {
                             combo
@@ -2157,148 +2033,90 @@ impl WolCapture {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    let layout = crate::app::input::multiplayer_setup::layout(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    );
+                    let layout = setup_layout(host);
                     let roster = layout.roster_scroll(&wide).context("the roster's scroll")?;
                     // Release the roster thumb, then use the host's colour list.
-                    setup_click(state, roster.thumb.context("roster thumb")?);
+                    setup_click(host, roster.thumb.context("roster thumb")?);
                     let (_, color) =
                         row_combo(&wide, SetupColumn::Color, 0).context("host colour")?;
                     let face = layout.control_rect(color.id).context("colour cell")?;
-                    setup_click(state, face);
-                    let popup = room_input::open_list(
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.match_state,
-                    )
-                    .context("open colour list after releasing the roster thumb")?
-                    .1
-                    .popup;
-                    let thumb = popup.thumb().context("colour list thumb")?;
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        thumb,
-                    );
-                    room_input::cursor_moved(state);
-                    room_input::mouse(state, winit::event::MouseButton::Left, true);
-                    set_window_pointer_to_rect_center(
-                        &state.renderer,
-                        state.frontend.chrome.screen(),
-                        &mut state.match_state.input,
-                        popup.content(),
-                    );
-                    room_input::cursor_moved(state);
-                    room_input::mouse(state, winit::event::MouseButton::Left, false);
-                    ensure!(
+                    setup_click(host, face);
+                    let popup = {
+                        let owners = host.owners();
                         room_input::open_list(
-                            &state.frontend,
-                            &state.dialogs,
-                            &state.shell_layout,
-                            &state.match_state
+                            crate::app::shell_network_setup::dialog(
+                                owners.frontend.wol,
+                                owners.shell_layout,
+                                owners.match_state.session,
+                                owners.match_state.session_mode(),
+                            ),
+                            owners.dialogs,
                         )
-                        .is_some_and(|(id, list)| id == color.id && list.popup.first > 0)
-                            && setup_view(
-                                &state.renderer,
-                                &state.frontend,
-                                &state.dialogs,
-                                &state.shell_layout,
-                                &state.maps,
-                                &state.match_state,
-                                crate::app::shell_rules::active_rules(
-                                    crate::app::shell_rules::RulesSource::of(
-                                        state.frontend.chrome.shell_route(),
-                                        state.frontend.chrome.screen()
-                                    ),
-                                    &state.shell_rules,
-                                    state.match_state.sim_runtime.rules()
+                        .context("open colour list after releasing the roster thumb")?
+                        .1
+                        .popup
+                    };
+                    let thumb = popup.thumb().context("colour list thumb")?;
+                    set_pointer_to_rect(host, thumb);
+                    entry::setup_cursor_moved(host);
+                    entry::setup_mouse(host, winit::event::MouseButton::Left, true);
+                    set_pointer_to_rect(host, popup.content());
+                    entry::setup_cursor_moved(host);
+                    entry::setup_mouse(host, winit::event::MouseButton::Left, false);
+                    {
+                        let scrolled = {
+                            let owners = host.owners();
+                            room_input::open_list(
+                                crate::app::shell_network_setup::dialog(
+                                    owners.frontend.wol,
+                                    owners.shell_layout,
+                                    owners.match_state.session,
+                                    owners.match_state.session_mode(),
                                 ),
-                                &state.process_assets,
-                                &state.strings,
-                            )?
-                            .first_row
-                                == wide.first_row,
-                        "the colour thumb drag failed to scroll just the list"
-                    );
+                                owners.dialogs,
+                            )
+                            .is_some_and(|(id, list)| id == color.id && list.popup.first > 0)
+                        };
+                        ensure!(
+                            scrolled && setup_view(host)?.first_row == wide.first_row,
+                            "the colour thumb drag failed to scroll just the list"
+                        );
+                    }
                     // Reach the end, then scroll farther with a fractional trackpad delta.
                     ensure!(
-                        room_input::wheel(state, -30.0) && room_input::wheel(state, -0.25),
+                        entry::setup_wheel(host, -30.0) && entry::setup_wheel(host, -0.25),
                         "the colour list did not take the wheel at its limit"
                     );
-                    ensure!(
-                        room_input::open_list(
-                            &state.frontend,
-                            &state.dialogs,
-                            &state.shell_layout,
-                            &state.match_state
-                        )
-                        .is_some_and(|(id, list)| {
-                            id == color.id && list.popup.first == popup.total - popup.visible_rows
-                        }) && setup_view(
-                            &state.renderer,
-                            &state.frontend,
-                            &state.dialogs,
-                            &state.shell_layout,
-                            &state.maps,
-                            &state.match_state,
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen()
+                    {
+                        let at_end = {
+                            let owners = host.owners();
+                            room_input::open_list(
+                                crate::app::shell_network_setup::dialog(
+                                    owners.frontend.wol,
+                                    owners.shell_layout,
+                                    owners.match_state.session,
+                                    owners.match_state.session_mode(),
                                 ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules()
-                            ),
-                            &state.process_assets,
-                            &state.strings,
-                        )?
-                        .first_row
-                            == wide.first_row,
-                        "wheeling to the end of the colour list moved the roster or closed the list"
-                    );
-                    setup_click(state, face);
+                                owners.dialogs,
+                            )
+                            .is_some_and(|(id, list)| {
+                                id == color.id
+                                    && list.popup.first == popup.total - popup.visible_rows
+                            })
+                        };
+                        ensure!(
+                            at_end && setup_view(host)?.first_row == wide.first_row,
+                            "wheeling to the end of the colour list moved the roster or closed the list"
+                        );
+                    }
+                    setup_click(host, face);
                     // A notch moves at most 30 places: four reach the foot.
                     for _ in 0..4 {
-                        room_input::wheel(state, -100.0);
+                        entry::setup_wheel(host, -100.0);
                     }
-                    let foot = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
+                    let foot = setup_view(host)?;
                     for _ in 0..4 {
-                        room_input::wheel(state, 100.0);
+                        entry::setup_wheel(host, 100.0);
                     }
                     let wide_captions: Vec<&str> = wide
                         .headers
@@ -2308,7 +2126,7 @@ impl WolCapture {
                         .map(|header| header.caption.as_str())
                         .collect();
                     ensure!(
-                        state.match_state.session.network_teams() == Some(15)
+                        host.owners().match_state.session.network_teams() == Some(15)
                             && letters.len() == 15
                             && letters.first() == Some(&"A")
                             && letters.last() == Some(&"O")
@@ -2327,49 +2145,64 @@ impl WolCapture {
                     // With Teams set the map does not limit who plays: on a
                     // two-player map six people play on two teams, and Team
                     // Starts gives each team one start its people share.
-                    crate::app::shell_network_setup::apply_action(
-                        state,
+                    entry::setup_apply_action(
+                        host,
                         SetupAction::Trackbar {
                             control: TEAM_COUNT,
                             value: 2,
                         },
                     );
-                    let mode_id = state
-                        .match_state
-                        .session
-                        .network_setup()
-                        .context("room setup")?
-                        .mode
-                        .id;
-                    let mode = crate::skirmish_modes::mode_by_id(state.maps.modes(), mode_id)
-                        .context("the room's mode")?;
-                    let two = state
-                        .maps
-                        .catalog()
-                        .records()
-                        .iter()
-                        .position(|map| {
-                            map.kind
-                                == crate::map::skirmish_scenarios::SkirmishScenarioKind::ConcreteMap
-                                && map.player_capacity == 2
-                                && crate::map::skirmish_scenarios::is_valid_map(map, mode, false)
-                        })
-                        .context("a two-player map")?;
-                    crate::app::shell_network_setup::commit_map_selection(
-                        state.config.game_config(),
-                        &mut state.shell_art,
-                        &mut state.frontend,
-                        &state.shell_layout,
-                        &state.maps,
-                        &mut state.match_state,
-                        &state.process_assets,
-                        mode_id,
-                        two,
-                        None,
-                    )?;
+                    let (mode_id, two) = {
+                        let owners = host.owners();
+                        let mode_id = owners
+                            .match_state
+                            .session
+                            .network_setup()
+                            .context("room setup")?
+                            .mode
+                            .id;
+                        let mode = crate::skirmish_modes::mode_by_id(owners.maps.modes(), mode_id)
+                            .context("the room's mode")?;
+                        let two = owners
+                            .maps
+                            .catalog()
+                            .records()
+                            .iter()
+                            .position(|map| {
+                                map.kind
+                                    == crate::map::skirmish_scenarios::SkirmishScenarioKind::ConcreteMap
+                                    && map.player_capacity == 2
+                                    && crate::map::skirmish_scenarios::is_valid_map(
+                                        map, mode, false,
+                                    )
+                            })
+                            .context("a two-player map")?;
+                        (mode_id, two)
+                    };
+                    {
+                        let owners = host.owners_mut();
+                        let session_mode = owners.match_state.session_mode();
+                        crate::app::shell_network_setup::commit_map_selection(
+                            owners.config.game_config(),
+                            owners.shell_art,
+                            owners.frontend.wol.as_ref(),
+                            owners.frontend.skirmish_shell_state,
+                            owners.frontend.skirmish_aux,
+                            owners.frontend.multiplayer_shell_runtime,
+                            owners.frontend.network_setup_protocol,
+                            owners.shell_layout,
+                            owners.maps,
+                            owners.match_state.session,
+                            session_mode,
+                            owners.process_assets,
+                            mode_id,
+                            two,
+                            None,
+                        )
+                    }?;
                     for name in ["Boris", "Ivan", "Sofia", "Lena"] {
-                        crate::app::shell_wol::service_event(
-                            state,
+                        entry::wol_service_event(
+                            host,
                             WolServiceEvent::UserJoined(member(name, 0, "")),
                         );
                     }
@@ -2381,22 +2214,24 @@ impl WolCapture {
                         ("Lena", 1, None),
                     ];
                     for (name, team, color) in picks {
-                        let human = state
+                        let mut slot = host
+                            .owners()
                             .match_state
                             .session
                             .network_setup()
                             .and_then(|launch| {
                                 launch.humans.iter().find(|human| human.name == name)
                             })
-                            .context("a guest")?;
-                        let mut slot = human.slot.clone();
+                            .context("a guest")?
+                            .slot
+                            .clone();
                         slot.team = crate::skirmish_launch::LaunchTeam::Team(team);
                         if let Some(color) = color {
                             slot.color_random = false;
                             slot.color_index = color;
                         }
-                        crate::app::shell_wol::service_event(
-                            state,
+                        entry::wol_service_event(
+                            host,
                             WolServiceEvent::PlayerChoices {
                                 from: name.into(),
                                 slot,
@@ -2404,74 +2239,61 @@ impl WolCapture {
                             },
                         );
                     }
-                    team_tool(state, TeamTool::Starts);
-                    let session = &state.match_state.session;
-                    let players: Vec<(String, u8, String)> = session
-                        .network_setup()
-                        .context("room setup")?
-                        .humans
-                        .iter()
-                        .filter(|human| !human.is_observer())
-                        .map(|human| {
-                            let team = match human.slot.team {
-                                crate::skirmish_launch::LaunchTeam::Team(team) => team,
-                                crate::skirmish_launch::LaunchTeam::None => u8::MAX,
-                            };
-                            let start = format!("{:?}", human.slot.start_position);
-                            (human.name.clone(), team, start)
-                        })
-                        .collect();
-                    let start_of = |team: u8| {
-                        let starts: std::collections::BTreeSet<&String> = players
-                            .iter()
-                            .filter(|(_, on, _)| *on == team)
-                            .map(|(.., start)| start)
-                            .collect();
-                        (starts.len() == 1)
-                            .then(|| starts.into_iter().next())
-                            .flatten()
-                    };
-                    ensure!(
-                        session.network_setup_capacity() == Some(2)
-                            && players.len() == 6
-                            && (0..2).all(|team| session.network_team_players(team) == 3)
-                            && start_of(0).is_some()
-                            && start_of(1).is_some()
-                            && start_of(0) != start_of(1)
-                            && !start_of(0).is_some_and(|start| start.contains("Auto")),
-                        "six players on a two-player map gave {players:?}; everyone: {:?}",
-                        session.network_setup().map(|launch| launch
+                    team_tool(host, TeamTool::Starts);
+                    let players: Vec<(String, u8, String)> = {
+                        let owners = host.owners();
+                        let session = owners.match_state.session;
+                        let players: Vec<(String, u8, String)> = session
+                            .network_setup()
+                            .context("room setup")?
                             .humans
                             .iter()
-                            .map(|human| (
-                                human.name.clone(),
-                                human.is_observer(),
-                                human.raw_slot_index
-                            ))
-                            .collect::<Vec<_>>())
-                    );
+                            .filter(|human| !human.is_observer())
+                            .map(|human| {
+                                let team = match human.slot.team {
+                                    crate::skirmish_launch::LaunchTeam::Team(team) => team,
+                                    crate::skirmish_launch::LaunchTeam::None => u8::MAX,
+                                };
+                                let start = format!("{:?}", human.slot.start_position);
+                                (human.name.clone(), team, start)
+                            })
+                            .collect();
+                        let start_of = |team: u8| {
+                            let starts: std::collections::BTreeSet<&String> = players
+                                .iter()
+                                .filter(|(_, on, _)| *on == team)
+                                .map(|(.., start)| start)
+                                .collect();
+                            (starts.len() == 1)
+                                .then(|| starts.into_iter().next())
+                                .flatten()
+                        };
+                        ensure!(
+                            session.network_setup_capacity() == Some(2)
+                                && players.len() == 6
+                                && (0..2).all(|team| session.network_team_players(team) == 3)
+                                && start_of(0).is_some()
+                                && start_of(1).is_some()
+                                && start_of(0) != start_of(1)
+                                && !start_of(0).is_some_and(|start| start.contains("Auto")),
+                            "six players on a two-player map gave {players:?}; everyone: {:?}",
+                            session.network_setup().map(|launch| launch
+                                .humans
+                                .iter()
+                                .map(|human| (
+                                    human.name.clone(),
+                                    human.is_observer(),
+                                    human.raw_slot_index
+                                ))
+                                .collect::<Vec<_>>())
+                        );
+                        players
+                    };
                     self.event(frame, json!({"Two-player map": players}));
                     // The host adds an AI to Team B past the map's seats too,
                     // and Team Starts starts it on Team B's start, beside
                     // its people.
-                    let view = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
+                    let view = setup_view(host)?;
                     let team_b = view
                         .headers
                         .iter()
@@ -2481,118 +2303,87 @@ impl WolCapture {
                             })
                         })
                         .context("Team B's header")?;
-                    crate::app::shell_network_setup::apply_action(
-                        state,
+                    entry::setup_apply_action(
+                        host,
                         SetupAction::Select {
                             control: crate::ui::multiplayer_setup::team_add_ai(team_b),
                             value: 4,
                         },
                     );
-                    team_tool(state, TeamTool::Starts);
+                    team_tool(host, TeamTool::Starts);
                     // People may still watch with an AI playing: the
                     // Spectators box stays, with its open seat.
-                    let watched = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
-                    ensure!(
-                        watched.headers.iter().flatten().any(|header| {
-                            header.group == crate::ui::multiplayer_setup::SetupGroup::Spectators
-                        }) && state.match_state.session.network_free_row(true).is_some(),
-                        "the AI closed the room to spectators"
-                    );
-                    let launch = state
-                        .match_state
-                        .session
-                        .network_setup()
-                        .context("room setup")?;
-                    let ai = launch.opponents.first().context("Team B's AI")?;
-                    let lena = launch
-                        .humans
-                        .iter()
-                        .find(|human| human.name == "Lena")
-                        .context("Lena")?;
-                    ensure!(
-                        launch.opponents.len() == 1
-                            && ai.raw_slot_index >= 2
-                            && ai.team == crate::skirmish_launch::LaunchTeam::Team(1)
-                            && ai.start_position == lena.slot.start_position
-                            && matches!(
-                                ai.start_position,
-                                crate::skirmish_launch::LaunchStartPosition::Position(_)
-                            ),
-                        "the AI added to Team B gave row {} {:?} {:?}",
-                        ai.raw_slot_index,
-                        ai.team,
-                        ai.start_position
-                    );
-                    self.event(
-                        frame,
-                        json!({"AI on Team B": format!("row {} {:?}", ai.raw_slot_index, ai.start_position)}),
-                    );
+                    let watched = setup_view(host)?;
+                    let ai_event = {
+                        let owners = host.owners();
+                        ensure!(
+                            watched.headers.iter().flatten().any(|header| {
+                                header.group
+                                    == crate::ui::multiplayer_setup::SetupGroup::Spectators
+                            }) && owners.match_state.session.network_free_row(true).is_some(),
+                            "the AI closed the room to spectators"
+                        );
+                        let launch = owners
+                            .match_state
+                            .session
+                            .network_setup()
+                            .context("room setup")?;
+                        let ai = launch.opponents.first().context("Team B's AI")?;
+                        let lena = launch
+                            .humans
+                            .iter()
+                            .find(|human| human.name == "Lena")
+                            .context("Lena")?;
+                        ensure!(
+                            launch.opponents.len() == 1
+                                && ai.raw_slot_index >= 2
+                                && ai.team == crate::skirmish_launch::LaunchTeam::Team(1)
+                                && ai.start_position == lena.slot.start_position
+                                && matches!(
+                                    ai.start_position,
+                                    crate::skirmish_launch::LaunchStartPosition::Position(_)
+                                ),
+                            "the AI added to Team B gave row {} {:?} {:?}",
+                            ai.raw_slot_index,
+                            ai.team,
+                            ai.start_position
+                        );
+                        format!("row {} {:?}", ai.raw_slot_index, ai.start_position)
+                    };
+                    self.event(frame, json!({"AI on Team B": ai_event}));
                     // The host watches with the Spectators' Watch, plays
                     // again with Team A's Join, and watches again.
-                    let host = |state: &AppState| {
-                        state.match_state.session.network_setup().map(|launch| {
+                    let host_state = |host: &dyn ShellCaptureHost| {
+                        host.owners().match_state.session.network_setup().map(|launch| {
                             (
                                 launch.local_player().is_observer(),
                                 launch.local_player().slot.team,
                             )
                         })
                     };
-                    press_header(state, crate::ui::multiplayer_setup::SetupGroup::Spectators)?;
+                    press_header(host, crate::ui::multiplayer_setup::SetupGroup::Spectators)?;
                     ensure!(
-                        host(state).is_some_and(|(watching, _)| watching),
+                        host_state(host).is_some_and(|(watching, _)| watching),
                         "the host's Watch gave {:?}",
-                        host(state)
+                        host_state(host)
                     );
-                    press_header(state, crate::ui::multiplayer_setup::SetupGroup::Team(0))?;
+                    press_header(host, crate::ui::multiplayer_setup::SetupGroup::Team(0))?;
                     ensure!(
-                        host(state) == Some((false, crate::skirmish_launch::LaunchTeam::Team(0))),
+                        host_state(host)
+                            == Some((false, crate::skirmish_launch::LaunchTeam::Team(0))),
                         "the host's Join gave {:?}",
-                        host(state)
+                        host_state(host)
                     );
-                    press_header(state, crate::ui::multiplayer_setup::SetupGroup::Spectators)?;
+                    press_header(host, crate::ui::multiplayer_setup::SetupGroup::Spectators)?;
                     ensure!(
-                        host(state).is_some_and(|(watching, _)| watching),
+                        host_state(host).is_some_and(|(watching, _)| watching),
                         "the host's second Watch gave {:?}",
-                        host(state)
+                        host_state(host)
                     );
                     self.event(frame, json!({"Host": "watches, plays and watches again"}));
                     // The watching host's orange and the random seats no
                     // longer vote. Boris supplies A's blue, Ivan B's red.
-                    let view = setup_view(
-                        &state.renderer,
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.match_state,
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        &state.process_assets,
-                        &state.strings,
-                    )?;
+                    let view = setup_view(host)?;
                     for (team, color) in [(0, 2), (1, 1)] {
                         ensure!(
                             view.headers.iter().flatten().any(|header| header.group
@@ -2602,256 +2393,289 @@ impl WolCapture {
                         );
                     }
                 }
-                MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
-                );
-                crate::app::input::multiplayer_setup::cursor_moved(state);
+                restore_neutral_pointer(host);
+                entry::setup_cursor_moved(host);
                 self.settle();
             }
             WolPhase::OptionsOpening
                 if rendered == PresentedShell::WolOptions
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolOptions) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolOptions) =>
             {
-                self.options_settled(state, frame)?;
+                self.options_settled(host, frame)?;
             }
             WolPhase::TranslationReturn
                 if rendered == PresentedShell::WolLobby
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolLobby) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolLobby) =>
             {
-                self.translation_saved(state, frame)?;
+                self.translation_saved(host, frame)?;
             }
             WolPhase::TranslationReopened
                 if rendered == PresentedShell::WolOptions
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolOptions) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolOptions) =>
             {
-                self.translation_reopened(state, frame)?;
+                self.translation_reopened(host, frame)?;
             }
             WolPhase::OptionsReturn
                 if rendered == PresentedShell::WolLobby
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolLobby) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolLobby) =>
             {
-                self.options_returned(state, frame)?;
+                self.options_returned(host, frame)?;
             }
             WolPhase::OptionsReopened
                 if rendered == PresentedShell::WolOptions
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolOptions) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolOptions) =>
             {
-                let checked =
-                    crate::app::shell_wol::options::shown(&state.frontend, &state.dialogs)
-                        .map(|(preferences, _)| preferences.checks());
-                ensure!(
-                    checked == Some([false, true, true, true, true, true, true, true, false]),
-                    "the reopened 0x2BC does not show the saved values: {checked:?}"
-                );
+                let checked = {
+                    let owners = host.owners();
+                    let checked = crate::app::shell_wol::options::shown(
+                        owners.frontend.wol,
+                        owners.dialogs,
+                    )
+                    .map(|(preferences, _)| preferences.checks());
+                    ensure!(
+                        checked == Some([false, true, true, true, true, true, true, true, false]),
+                        "the reopened 0x2BC does not show the saved values: {checked:?}"
+                    );
+                    // The capture's isolated profile goes back as it was.
+                    let (bytes, _) = self.options_before.clone().context("saved VERA.INI")?;
+                    restore_settings(owners.config.game_config(), bytes)?;
+                    checked
+                };
                 self.event(frame, json!({"0x2BC reopened": checked}));
-                // The capture's isolated profile goes back as it was.
-                let (bytes, _) = self.options_before.clone().context("saved VERA.INI")?;
-                restore_settings(state.config.game_config(), bytes)?;
-                self.hover_settle(state);
+                self.hover_settle(host);
             }
             WolPhase::SoundOpening
                 if rendered == PresentedShell::WolSoundOptions
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolSoundOptions) =>
+                    && Self::page_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::WolSoundOptions,
+                    ) =>
             {
-                self.sound_settled(state, frame)?;
+                self.sound_settled(host, frame)?;
             }
             WolPhase::SoundReturn
                 if rendered == PresentedShell::WolOptions
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolOptions) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolOptions) =>
             {
                 ensure!(
-                    Self::options_page(&state.frontend.wol)?.sound.is_none(),
+                    Self::options_page(host.owners().frontend.wol)?.sound.is_none(),
                     "0xD6 survived its Back"
                 );
                 self.event(frame, "0x2BC settled after 0xD6 Back");
-                self.hover_settle(state);
+                self.hover_settle(host);
             }
             WolPhase::BuddyMyInfo
                 if rendered == PresentedShell::WolMyInformation
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolMyInformation) =>
+                    && Self::page_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::WolMyInformation,
+                    ) =>
             {
-                self.buddy_my_info(state, frame)?;
+                self.buddy_my_info(host, frame)?;
             }
             WolPhase::BuddyShown
                 if rendered == PresentedShell::WolBuddyList
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolBuddyList) =>
+                    && Self::page_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::WolBuddyList,
+                    ) =>
             {
-                self.buddy_shown(state, frame)?;
+                self.buddy_shown(host, frame)?;
             }
             WolPhase::Mismatch => {
-                let Some(verify) = crate::app::shell_network_setup::verify(
-                    state.frontend.network_setup_protocol.as_ref(),
-                ) else {
-                    return Ok(());
-                };
-                let Some(message) = &verify.mismatch else {
-                    return Ok(());
-                };
-                let expected = state
-                    .strings
-                    .label("TXT_SCENARIOS_DO_NOT_MATCH", "TXT_SCENARIOS_DO_NOT_MATCH");
-                ensure!(
-                    message.body == expected
-                        && verify.names == [NICKNAME.to_owned(), SERVICE_GUEST.to_owned()]
-                        && verify.checked()[..2] == [true, true],
-                    "the mismatch box over 0x130: {verify:?}"
-                );
-                self.event(frame, json!({"0x130": verify.names, "box": message.body}));
-                if self.target.quick_match() {
+                let (width, height) = {
+                    let owners = host.owners();
+                    let Some(verify) = crate::app::shell_network_setup::verify(
+                        owners.frontend.network_setup_protocol,
+                    ) else {
+                        return Ok(());
+                    };
+                    let Some(message) = &verify.mismatch else {
+                        return Ok(());
+                    };
+                    let expected = owners
+                        .strings
+                        .label("TXT_SCENARIOS_DO_NOT_MATCH", "TXT_SCENARIOS_DO_NOT_MATCH");
                     ensure!(
-                        crate::app::shell_wol::quick_match::dialog(state.frontend.wol.as_ref())
-                            .is_none()
-                            && state
-                                .match_state
-                                .session
-                                .network_setup()
-                                .is_some_and(|launch| launch.humans.len() == 2
-                                    && launch.local_player_index == 0),
-                        "the Quick Match start did not close 0x117 with the user hosting"
+                        message.body == expected
+                            && verify.names == [NICKNAME.to_owned(), SERVICE_GUEST.to_owned()]
+                            && verify.checked()[..2] == [true, true],
+                        "the mismatch box over 0x130: {verify:?}"
                     );
-                }
+                    self.event(frame, json!({"0x130": verify.names, "box": message.body}));
+                    if self.target.quick_match() {
+                        ensure!(
+                            crate::app::shell_wol::quick_match::dialog(owners.frontend.wol)
+                                .is_none()
+                                && owners
+                                    .match_state
+                                    .session
+                                    .network_setup()
+                                    .is_some_and(|launch| launch.humans.len() == 2
+                                        && launch.local_player_index == 0),
+                            "the Quick Match start did not close 0x117 with the user hosting"
+                        );
+                    }
+                    (
+                        owners.renderer.gpu.config().width as i32,
+                        owners.renderer.gpu.config().height as i32,
+                    )
+                };
                 if matches!(
                     self.target,
                     WolTarget::MismatchOk | WolTarget::QmTestServiceOk
                 ) {
-                    let (width, height) = (
-                        state.renderer.gpu.config().width as i32,
-                        state.renderer.gpu.config().height as i32,
-                    );
                     let ok = crate::ui::shell::modal::menu_message_box(1, width, height).button(0);
                     if self.target.quick_match() {
                         // No setup dialog: 0x130 takes the WOL input routes.
-                        welcome_click(state, ok);
+                        welcome_click(host, ok);
                     } else {
-                        setup_click(state, ok);
+                        setup_click(host, ok);
                     }
                     self.event(frame, "mismatch box OK");
                     self.phase = WolPhase::MismatchClosed;
                     return Ok(());
                 }
                 if self.target.quick_match() {
-                    self.hover_settle(state);
+                    self.hover_settle(host);
                     return Ok(());
                 }
-                MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
-                );
-                crate::app::input::multiplayer_setup::cursor_moved(state);
+                restore_neutral_pointer(host);
+                entry::setup_cursor_moved(host);
                 self.settle();
             }
             WolPhase::MismatchClosed
                 if rendered == PresentedShell::WolWelcome
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolWelcome) =>
             {
-                let visit = state.frontend.wol.as_ref().context("WOL visit")?;
-                ensure!(
-                    !visit.authenticated()
-                        && visit.lobby().is_none()
-                        && state.match_state.session.network_setup().is_none(),
-                    "the abort did not log out and close the runner"
-                );
+                {
+                    let owners = host.owners();
+                    let visit = owners.frontend.wol.context("WOL visit")?;
+                    ensure!(
+                        !visit.authenticated()
+                            && visit.lobby().is_none()
+                            && owners.match_state.session.network_setup().is_none(),
+                        "the abort did not log out and close the runner"
+                    );
+                }
                 self.event(frame, "0x10E settled after the abort, logged out");
-                self.hover_settle(state);
+                self.hover_settle(host);
             }
             WolPhase::GuestKicked => {
-                let gone = state
-                    .match_state
-                    .session
-                    .network_setup()
-                    .is_some_and(|launch| {
-                        !launch
-                            .humans
-                            .iter()
-                            .any(|human| human.name == SERVICE_GUEST)
-                    });
-                if !gone {
-                    return Ok(());
-                }
-                let channel =
-                    crate::app::shell_wol::lobby::current_channel(state.frontend.wol.as_ref())
+                let line = {
+                    let owners = host.owners();
+                    let gone = owners
+                        .match_state
+                        .session
+                        .network_setup()
+                        .is_some_and(|launch| {
+                            !launch
+                                .humans
+                                .iter()
+                                .any(|human| human.name == SERVICE_GUEST)
+                        });
+                    if !gone {
+                        return Ok(());
+                    }
+                    let channel = crate::app::shell_wol::lobby::current_channel(owners.frontend.wol)
                         .context("C2's game channel")?;
-                let line = crate::assets::csf_file::format_csf(
-                    &state.strings.label("TXT_USER_KICKED", "TXT_USER_KICKED"),
-                    &[
-                        crate::assets::csf_file::CsfArg::Str(SERVICE_GUEST),
-                        crate::assets::csf_file::CsfArg::Str(&channel.name),
-                        crate::assets::csf_file::CsfArg::Str(NICKNAME),
-                    ],
-                );
-                ensure!(
-                    setup_chat_has(&state.frontend.multiplayer_setup, &line)?,
-                    "the kick echo did not say {line:?} in C2"
-                );
+                    let line = crate::assets::csf_file::format_csf(
+                        &owners.strings.label("TXT_USER_KICKED", "TXT_USER_KICKED"),
+                        &[
+                            crate::assets::csf_file::CsfArg::Str(SERVICE_GUEST),
+                            crate::assets::csf_file::CsfArg::Str(&channel.name),
+                            crate::assets::csf_file::CsfArg::Str(NICKNAME),
+                        ],
+                    );
+                    ensure!(
+                        setup_chat_has(owners.frontend.multiplayer_setup, &line)?,
+                        "the kick echo did not say {line:?} in C2"
+                    );
+                    line
+                };
                 self.event(frame, json!({"kick echo": line}));
-                MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
-                );
-                crate::app::input::multiplayer_setup::cursor_moved(state);
+                restore_neutral_pointer(host);
+                entry::setup_cursor_moved(host);
                 self.settle();
             }
             WolPhase::BuddyStored => {
-                let listed = |name: &str| {
-                    state
-                        .frontend
-                        .wol_test_buddies
-                        .iter()
-                        .any(|known| known == name)
+                let done_event = {
+                    let owners = host.owners();
+                    let listed = |name: &str| {
+                        owners
+                            .frontend
+                            .wol_test_buddies
+                            .iter()
+                            .any(|known| known == name)
+                    };
+                    let done = if self.target == WolTarget::BuddyAdded {
+                        listed("Natasha") && owners.frontend.wol_buddies.status("Natasha") == Some(4)
+                    } else {
+                        !listed("Ghost")
+                    };
+                    if done {
+                        let rows = Self::buddy_rows(&owners.frontend)?;
+                        Some(json!({
+                            "service buddy list": owners.frontend.wol_test_buddies,
+                            "rows": rows,
+                        }))
+                    } else {
+                        None
+                    }
                 };
-                let done = if self.target == WolTarget::BuddyAdded {
-                    listed("Natasha") && state.frontend.wol_buddies.status("Natasha") == Some(4)
-                } else {
-                    !listed("Ghost")
-                };
-                if done {
-                    let rows = Self::buddy_rows(&state.frontend)?;
-                    self.event(frame, json!({"service buddy list": state.frontend.wol_test_buddies, "rows": rows}));
-                    self.hover_settle(state);
+                if let Some(event) = done_event {
+                    self.event(frame, event);
+                    self.hover_settle(host);
                 }
             }
             WolPhase::BuddyCreatePopup
-                if state.frontend.shell_exit.is_none()
-                    && Self::lobby(&state.frontend.wol)
-                        .is_ok_and(|lobby| lobby.ui.popup.is_some()) =>
+                if {
+                    let owners = host.owners();
+                    owners.frontend.shell_exit.is_none()
+                        && Self::lobby(owners.frontend.wol)
+                            .is_ok_and(|lobby| lobby.ui.popup.is_some())
+                } =>
             {
-                let (width, height) = (
-                    state.renderer.gpu.config().width as i32,
-                    state.renderer.gpu.config().height as i32,
-                );
-                let ok = crate::ui::shell::modal::wol_create_game_layout(width, height, false).ok;
-                welcome_click(state, ok);
+                let ok = {
+                    let owners = host.owners();
+                    let (width, height) = (
+                        owners.renderer.gpu.config().width as i32,
+                        owners.renderer.gpu.config().height as i32,
+                    );
+                    crate::ui::shell::modal::wol_create_game_layout(width, height, false).ok
+                };
+                welcome_click(host, ok);
                 self.event(frame, "0xC3 OK over the backdrop");
                 self.phase = WolPhase::BuddySetup;
             }
             WolPhase::BuddySetup
-                if rendered == PresentedShell::NetworkSetup
-                    && wol_setup_settled(
-                        &state.frontend,
-                        &state.shell_layout,
-                        self.buddy_hosts(),
-                    ) =>
+                if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    wol_setup_settled(&owners.frontend, owners.shell_layout, self.buddy_hosts())
+                } =>
             {
-                self.buddy_setup(state, frame)?;
+                self.buddy_setup(host, frame)?;
             }
-            WolPhase::BuddyReturn if self.buddy_returned(&state.frontend, rendered) => {
-                self.buddy_return(state, frame)?;
+            WolPhase::BuddyReturn if self.buddy_returned(&host.owners().frontend, rendered) => {
+                self.buddy_return(host, frame)?;
             }
-            WolPhase::MyInfoOpening if state.frontend.shell_exit.is_none() => {
-                self.my_info_open(state, frame)?;
+            WolPhase::MyInfoOpening if host.owners().frontend.shell_exit.is_none() => {
+                self.my_info_open(host, frame)?;
             }
             WolPhase::MyInfoShown
                 if rendered == PresentedShell::WolMyInformation
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolMyInformation) =>
+                    && Self::page_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::WolMyInformation,
+                    ) =>
             {
-                self.my_info_act(state, frame)?;
+                self.my_info_act(host, frame)?;
             }
             WolPhase::MyInfoBack
                 if rendered == PresentedShell::WolWelcome
-                    && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
+                    && Self::page_settled(&host.owners().frontend, ShellSlideKind::WolWelcome) =>
             {
-                let texts = &App::wol_welcome_texts(&state.dialogs);
+                let texts = crate::app::shell_wol::wol_welcome_texts(host.owners().dialogs);
                 ensure!(
                     texts
                         .iter()
@@ -2859,9 +2683,9 @@ impl WolCapture {
                     "0x10E did not show the nickname 0x114 selected: {texts:?}"
                 );
                 self.event(frame, json!({"0x10E profile": texts}));
-                self.hover_settle(state);
+                self.hover_settle(host);
             }
-            WolPhase::Qm(phase) => self.qm_after_present(state, rendered, frame, phase)?,
+            WolPhase::Qm(phase) => self.qm_after_present(host, rendered, frame, phase)?,
             WolPhase::Settle(remaining) if remaining > 0 => {
                 self.phase = WolPhase::Settle(remaining - 1);
             }

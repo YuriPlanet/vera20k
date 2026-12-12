@@ -25,25 +25,25 @@ use crate::util::time::Instant;
 const WAIT_CEILING_MS: u64 = 0xBB8 * 16; // 48_000 ms
 
 #[derive(Debug, Clone)]
-pub(crate) struct QuitCascade {
+pub struct QuitCascade {
     started_at: Instant,
 }
 
 impl QuitCascade {
     /// Begin the wait once Theme's `Stop(1)` fade has been requested.
-    pub(crate) fn start(now: Instant) -> Self {
+    pub fn start(now: Instant) -> Self {
         Self { started_at: now }
     }
 
     /// Whether the wait is over. `waiting` is its loop condition: Theme
     /// `Still_Playing` and `VoxClass::PumpAndCheckActive` both hold.
-    pub(crate) fn finished(&self, now: Instant, waiting: bool) -> bool {
+    pub fn finished(&self, now: Instant, waiting: bool) -> bool {
         let elapsed_ms = now.duration_since(self.started_at).as_millis() as u64;
         !waiting || elapsed_ms >= WAIT_CEILING_MS
     }
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use std::time::Duration;

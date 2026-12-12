@@ -297,7 +297,6 @@ impl ProcessedRulesLayers {
 
     /// Phobos `[AudioVisual] TimerBlinkColorScheme=`, the runtime ColorScheme
     /// index the ordered passes resolved.
-    #[cfg(feature = "phobos")]
     pub fn timer_blink_color_scheme(&self) -> i32 {
         self.native_type_construction_trace
             .registry_state()

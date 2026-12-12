@@ -10,7 +10,6 @@ use crate::app::lan_service::{
     closed_visit, compatibility, confirmed_join_message, direct, fresh_nonce, join_denial,
     send_join_denial,
 };
-use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -24,16 +23,12 @@ use crate::ui::shell::controller::DialogController;
 
 use super::{local_name, options, setup_room};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn project_games(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -42,15 +37,25 @@ pub(super) fn project_games(
         return;
     };
     let games = service.game_rows();
+    let session_mode = match_state.session_mode();
+    let route = frontend.chrome.shell_route();
+    let screen = frontend.chrome.screen().clone();
+    let mut targets = crate::app::shell_lan::ChatTargets {
+        route,
+        lan: Some(&mut frontend.lan),
+        multiplayer_setup: &mut frontend.multiplayer_setup,
+        wol: &mut frontend.wol,
+    };
     crate::app::shell_lan::service_event(
         renderer,
-        frontend,
+        &screen,
+        &mut targets,
+        &frontend.multiplayer_shell_runtime,
+        &frontend.mods,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules_source,
-        shell_rules,
+        &mut match_state.session,
+        session_mode,
         process_assets,
         strings,
         sounds,
@@ -58,16 +63,12 @@ pub(super) fn project_games(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn drain_requests(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -84,10 +85,7 @@ pub(super) fn drain_requests(
             frontend,
             dialogs,
             shell_layout,
-            maps,
             match_state,
-            rules_source,
-            shell_rules,
             process_assets,
             strings,
             sounds,
@@ -106,10 +104,7 @@ pub(super) fn drain_requests(
             frontend,
             dialogs,
             shell_layout,
-            maps,
             match_state,
-            rules_source,
-            shell_rules,
             process_assets,
             strings,
             sounds,
@@ -121,10 +116,7 @@ pub(super) fn drain_requests(
             frontend,
             dialogs,
             shell_layout,
-            maps,
             match_state,
-            rules_source,
-            shell_rules,
             process_assets,
             strings,
             sounds,
@@ -132,16 +124,12 @@ pub(super) fn drain_requests(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lobby_request(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
     match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -165,10 +153,7 @@ fn lobby_request(
                 frontend,
                 dialogs,
                 shell_layout,
-                maps,
                 match_state,
-                rules_source,
-                shell_rules,
                 process_assets,
                 strings,
                 sounds,
@@ -223,15 +208,25 @@ fn lobby_request(
                     now,
                 )?;
             } else {
+                let session_mode = match_state.session_mode();
+                let route = frontend.chrome.shell_route();
+                let screen = frontend.chrome.screen().clone();
+                let mut targets = crate::app::shell_lan::ChatTargets {
+                    route,
+                    lan: Some(&mut frontend.lan),
+                    multiplayer_setup: &mut frontend.multiplayer_setup,
+                    wol: &mut frontend.wol,
+                };
                 crate::app::shell_lan::service_event(
                     renderer,
-                    frontend,
+                    &screen,
+                    &mut targets,
+                    &frontend.multiplayer_shell_runtime,
+                    &frontend.mods,
                     dialogs,
                     shell_layout,
-                    maps,
-                    match_state,
-                    rules_source,
-                    shell_rules,
+                    &mut match_state.session,
+                    session_mode,
                     process_assets,
                     strings,
                     sounds,
@@ -321,7 +316,7 @@ pub(super) fn accept_participant(
         ),
         role: crate::skirmish_launch::LaunchHumanRole::from_observer(fields.field_0x57 != 0),
     };
-    crate::app::shell_network_setup::service_event(
+    crate::app::online_driver::setup::service_event(
         state,
         crate::app::shell_network_setup::NetworkSetupEvent::ParticipantJoined(human),
     )?;
@@ -449,7 +444,7 @@ pub(super) fn confirm_join(
                 human.slot.country_random = true;
                 human.slot.color_random = true;
             }
-            crate::app::shell_network_setup::service_event(
+            crate::app::online_driver::setup::service_event(
                 state,
                 crate::app::shell_network_setup::NetworkSetupEvent::ParticipantJoined(human),
             )?;
@@ -542,7 +537,7 @@ pub(super) fn cancel_join(
     let remove = editable && service.cancel_peer_admission(endpoint, &proof);
     if remove {
         if let Some(index) = state.match_state.session.network_endpoint_source(endpoint) {
-            crate::app::shell_network_setup::service_event(
+            crate::app::online_driver::setup::service_event(
                 state,
                 crate::app::shell_network_setup::NetworkSetupEvent::ParticipantLeft { index },
             )?;

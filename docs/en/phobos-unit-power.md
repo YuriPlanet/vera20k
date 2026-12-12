@@ -31,6 +31,26 @@ Buildings keep their existing path and are not counted twice. The extension
 uses the native `Power=` field that buildings already read; no additional
 `[BuildingType]` key is involved.
 
+## Power plant enhancers on units
+
+`PowerPlantEnhancer.AffectTypes` works on units too. When an active enhancer
+owned by the same house names a present Infantry, Unit or Aircraft type, each
+live instance of that type replaces its counted base contribution with
+`BuildingTypeExt::GetUnitPower`:
+
+- only positive supply is enhanced: `max(Power, 0)` is scaled by every matching
+  enhancer's `Factor`, each `Amount` is added, and the result is clamped at 0;
+- drain stays `max(-Power, 0)` and is never changed by an enhancer;
+- `PowerPlantEnhancer.Range` is measured from the unit, and `MaxCount` limits
+  how many enhancers of one type apply to that instance;
+- `PowerPlantEnhancer.PowerPlants` is the deprecated spelling. `AffectTypes`
+  is read after it and replaces the list when present.
+
+If any active enhancer with a positive `Range` names a non-building type, VERA
+dirties the house's power every tick, matching `HouseExt::RecheckUnitPower`:
+moving a unit in or out of the ring can change the total without an add, remove
+or owner change.
+
 Source: `HouseExt::UpdateUnitPower` in `src/Ext/House/Power.cpp`; the
 `HouseClass_UpdatePower_AfterBuildings` hook at `0x00508D8D`
 (`src/Ext/House/Hooks.cpp`) runs after the native building count. Phobos marks
@@ -44,23 +64,30 @@ instead.
 - `rules/ruleset/general.rs` — the `[General] UnitPowerDrain` read and default.
 - `rules/ruleset/config_hash.rs` — its configuration hash inside the Phobos
   block.
-- `rules/object_type.rs` — the shared signed `Power=` value read for units.
+- `rules/object_type.rs` — the shared signed `Power=` value read for units, and
+  the `PowerPlantEnhancer.*` fields.
+- `rules/object_type/reader.rs` — `PowerPlantEnhancer.PowerPlants` followed by
+  `AffectTypes`, the latter replacing the former.
 - `sim/house_tracking.rs` — `HouseTracking::active_type_counts`, the
   authoritative on-map per-type counters.
-- `sim/power_system.rs` — `unit_power_totals_for_house` and the addition after
-  the building total.
+- `sim/power_system.rs` — `unit_power_totals_for_house` for the counted base,
+  `unit_power_totals_for_owner` for the per-instance enhancer replacement, and
+  `unit_power_requires_recheck` for the moving-unit dirty case.
 - `sim/world/sim_house_ownership.rs` — power invalidation for a counted unit's
-  add, remove and owner change, including a limbo transfer.
+  add, remove and owner change, including a limbo transfer, and the per-tick
+  enhancer recheck.
 
 ## Residuals
 
-- Phobos combines building and unit contributions in `i64` before clamping
-  each final total to `i32`. VERA clamps each unit subtotal to `i32` and then
-  adds it to the already-32-bit building totals. Only an abnormal total outside
-  `i32` reaches this difference.
 - `Power=` is read with VERA's shared techno-type reader for every category;
   only present Infantry, Unit and Aircraft counts consume it here. On a
   non-building category outside those three it is stored but has no power
   effect; buildings keep their native path.
-- Phobos' `PowerPlantEnhancer.AffectTypes` corrections and `AI.Power` are not
-  ported; totals use each type's base `Power` only.
+- When the native per-type counter exceeds the live instances of that type (a
+  removal not yet reflected), Phobos and VERA both enhance only the first
+  `count` instances; Phobos takes them in global array order, VERA in
+  entity-store order. With a positive `Range` the enhanced units can differ,
+  which shifts power only while the counter is stale.
+- Phobos' optional `AI.Power` and `AI.Power.AffectedByEnhancers` are not
+  ported. They feed the AI's `PowerSurplus`, not the house output/drain totals
+  described on this page; the unit enhancer corrections above are ported.

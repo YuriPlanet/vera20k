@@ -9,20 +9,19 @@ use crate::app::AppState;
 use crate::app::lan_service::LanService;
 use crate::app::lan_service::maps::{MapPumpAction, Transfers};
 use crate::app::match_protocol::maps::GeneratedMapManifest;
-use crate::app::online_steps::ClientStep;
 use crate::app::shell_network_setup as setup;
 use crate::app::shell_network_setup::maps as shared;
 use crate::map::source::TransferResource;
 use crate::net::lan_messages::SessionScope;
 
-fn fail_transfer(
-    maps: &mut Transfers,
-    network_setup_protocol: &mut Option<setup::NetworkSetupProtocol>,
-    session: &crate::app::match_runtime::session::MatchSession,
-) -> ClientStep {
+fn fail_transfer(maps: &mut Transfers, state: &mut AppState) {
     maps.fail();
-    setup::set_network_map_progress(network_setup_protocol, session, None);
-    ClientStep::Now(Box::new(setup::fail_go_handoff))
+    setup::set_network_map_progress(
+        &mut state.frontend.network_setup_protocol,
+        &state.match_state.session,
+        None,
+    );
+    crate::app::online_driver::setup::fail_go_handoff(state);
 }
 
 pub(super) fn received_options(
@@ -51,14 +50,7 @@ pub(super) fn received_options(
             );
         }
         Ok(None) => {}
-        Err(_) => {
-            let step = fail_transfer(
-                &mut maps,
-                &mut state.frontend.network_setup_protocol,
-                &state.match_state.session,
-            );
-            App::apply_step(state, step);
-        }
+        Err(_) => fail_transfer(&mut maps, state),
     }
     // The step above runs with the whole app state and can close the visit;
     // the transfer state then ends with the service it belonged to.
@@ -87,7 +79,7 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
     while let Some(current) = pending.take() {
         match current {
             MapPumpAction::RoomNotice(key) => {
-                App::apply_step(state, ClientStep::RoomNotice(key));
+                App::show_network_room_notice(state, key);
             }
             MapPumpAction::Progress(progress) => {
                 setup::set_network_map_progress(
@@ -99,7 +91,7 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
             MapPumpAction::NeedLocalSource { resource } => {
                 let local = shared::local_transfer_source(
                     state.config.game_config(),
-                    &mut state.frontend,
+                    &mut state.frontend.network_setup_protocol,
                     &state.maps,
                     &state.match_state.session,
                     &state.process_assets,
@@ -119,7 +111,7 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
             MapPumpAction::NeedHostPreview { bytes } => {
                 let source = shared::local_transfer_source(
                     state.config.game_config(),
-                    &mut state.frontend,
+                    &mut state.frontend.network_setup_protocol,
                     &state.maps,
                     &state.match_state.session,
                     &state.process_assets,
@@ -138,7 +130,11 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
                     &state.config,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    state.frontend.scores.coop_score_page_mut(),
+                    &mut state.frontend.network_setup_protocol,
                     &mut state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
@@ -158,20 +154,19 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
                 // A downloaded seed can change selected-mode/RMG rules. Recompute
                 // through ProcessAssets before K1/Ready acknowledges the host identity.
                 super::verify_setup_agreement(state)?;
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
                 setup::accept_network_map_source(
                     &state.renderer,
-                    &mut state.frontend,
+                    route,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
+                    &mut state.match_state.session,
+                    session_mode,
                     &state.strings,
                     source,
                     effective,
@@ -273,14 +268,9 @@ pub(super) fn poll(state: &mut AppState) {
     if let Err(error) = result {
         log::warn!("LAN room file transfer failed: {error:#}");
         if maps.current_resource_is_rules() {
-            App::apply_step(state, ClientStep::RoomNotice("VERA:RoomInisUnavailable"));
+            App::show_network_room_notice(state, "VERA:RoomInisUnavailable");
         }
-        let step = fail_transfer(
-            &mut maps,
-            &mut state.frontend.network_setup_protocol,
-            &state.match_state.session,
-        );
-        App::apply_step(state, step);
+        fail_transfer(&mut maps, state);
     }
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.put_maps(maps);

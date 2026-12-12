@@ -15,7 +15,7 @@ use crate::ui::wol_quick_match::{
     CAPTION, DIALOG, TRANSCRIPT, WolQuickMatchLayout, WolQuickMatchPage,
 };
 
-pub(crate) fn paint_wol_quick_match_children(
+pub fn paint_wol_quick_match_children(
     ime: &ImeState,
     bit_font: &BitFont,
     shell_art: &ShellArt,

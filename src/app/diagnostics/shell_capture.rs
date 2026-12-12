@@ -5,10 +5,8 @@
 //! shell in a second renderer. It waits for the production main-menu dispatcher
 //! to reach one ordinary steady frame, then records the final swapchain bytes.
 
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::shell_driver::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 use std::ffi::OsString;
@@ -19,7 +17,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
-use crate::app::AppState;
+use self::host::{
+    CaptureLoadingFrame, LeaveShellThen, ShellCaptureHost, ShellFrontendMut, ShellFrontendView,
+    ShellLoadingView, ShellMatchMut, ShellMatchView, ShellMoviePlayerView, entry,
+};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -27,15 +28,12 @@ use crate::app::frontend::main_menu_shell_render::Ra2tsDialogOwner;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellFrameWave;
 use crate::app::frontend::shell_transition::ShellSlideKind;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
-use crate::app::loading::pump::LoadingScreen;
 use crate::app::maps::Maps;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_diagnostics::MatchDiagnosticsState;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::SaveRepository;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -55,17 +53,17 @@ use crate::skirmish_modes::SkirmishGameMode;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_dialogs::options::Category;
 use crate::ui::main_menu_shell::MainMenuMovieBase;
-use crate::ui::multiplayer_setup::MultiplayerSetupState;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 
+pub mod host;
 mod movies;
 mod score;
 mod skirmish;
-pub(crate) use skirmish::PresentedShell;
+pub use skirmish::PresentedShell;
 
-pub(crate) const CAPTURE_FLAG: &str = "--shell-capture";
+pub const CAPTURE_FLAG: &str = "--shell-capture";
 const CHECKPOINT_MAIN_MENU_0XE2_STEADY: &str = "main-menu-0xe2-steady";
 const CHECKPOINT_MAIN_MENU_0XE2_ENTRY_SEQUENCE: &str = "main-menu-0xe2-entry-sequence";
 const CHECKPOINT_SKIRMISH_0X102_STEADY: &str = "skirmish-0x102-steady";
@@ -280,7 +278,7 @@ const ENTRY_SEQUENCE_BYTE_LENGTH: u64 = FRAME_BYTE_LENGTH * ENTRY_SEQUENCE_FRAME
 #[derive(Debug)]
 pub enum AppLaunchMode {
     Interactive,
-    ShellCapture(ShellCaptureRequest),
+    ShellCapture(Box<ShellCaptureRequest>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2266,7 +2264,7 @@ where
         None
     };
 
-    Ok(AppLaunchMode::ShellCapture(ShellCaptureRequest {
+    Ok(AppLaunchMode::ShellCapture(Box::new(ShellCaptureRequest {
         checkpoint,
         width,
         height,
@@ -2286,7 +2284,7 @@ where
             hold_tick: score_hold_tick,
             emblem_frame: score_emblem.map(|frame| frame as usize),
         },
-    }))
+    })))
 }
 
 fn next_utf8<I>(args: &mut I, what: &str) -> Result<String>
@@ -2385,8 +2383,8 @@ impl MainMenuCaptureSnapshot {
         platform: &PlatformState,
         renderer: &RendererState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &ShellFrontendView<'_>,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Self {
@@ -2421,12 +2419,11 @@ impl MainMenuCaptureSnapshot {
                     .movie_base
             }),
             chrome_loaded: shell_art.main_menu_chrome().is_some(),
-            software_cursor_active: crate::app::state::use_software_cursor(
+            software_cursor_active: match_state.software_cursor_active(
                 platform,
                 renderer,
                 shell_art,
                 frontend,
-                match_state,
                 rules,
                 settings,
             ),
@@ -2519,7 +2516,7 @@ fn main_menu_capture_ready(
 
 /// The entry tick one retained readback shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EntrySequenceFrameIdentity {
+pub struct EntrySequenceFrameIdentity {
     tick: u8,
 }
 
@@ -2573,7 +2570,7 @@ impl EntrySequenceState {
     }
 }
 
-pub(crate) struct ShellCaptureSession {
+pub struct ShellCaptureSession {
     request: ShellCaptureRequest,
     started_at: Option<Instant>,
     frames_seen: u32,
@@ -2587,7 +2584,7 @@ pub(crate) struct ShellCaptureSession {
 }
 
 impl ShellCaptureSession {
-    pub(crate) fn new(request: ShellCaptureRequest) -> Self {
+    pub fn new(request: ShellCaptureRequest) -> Self {
         let entry_sequence = (request.checkpoint
             == ShellCaptureCheckpoint::MainMenu0xE2EntrySequence)
             .then(EntrySequenceState::default);
@@ -2746,25 +2743,25 @@ impl ShellCaptureSession {
         }
     }
 
-    pub(crate) fn request(&self) -> &ShellCaptureRequest {
+    pub fn request(&self) -> &ShellCaptureRequest {
         &self.request
     }
 
-    pub(crate) fn is_entry_sequence(&self) -> bool {
+    pub fn is_entry_sequence(&self) -> bool {
         self.entry_sequence.is_some()
     }
 
     /// A capture frame completes the command only when this state is terminal.
     /// Ordinary stills become terminal after their first readback; the campaign
     /// animation sequence retains the event loop between its three samples.
-    pub(crate) fn is_terminal(&self) -> bool {
+    pub fn is_terminal(&self) -> bool {
         self.outcome.is_some()
     }
 
     /// First-live observes tick zero; opening captures drive exact steps through
     /// the same production runtime. Abort-return releases this ownership after
     /// its first draw so the ordinary modal/EXIT owners govern remaining frames.
-    pub(crate) fn owns_simulation_steps(&self, screen: &GameScreen, sim_runtime: &SimHost) -> bool {
+    pub fn owns_simulation_steps(&self, screen: &GameScreen, sim_runtime: &SimHost) -> bool {
         self.movies
             .as_ref()
             .is_some_and(|capture| capture.owns_simulation_steps(screen, sim_runtime))
@@ -2772,27 +2769,28 @@ impl ShellCaptureSession {
 
     /// The live LAN and online battle observers check every committed frame,
     /// so the runtime runs one frame per render for them.
-    pub(crate) fn observes_every_frame(&self) -> bool {
+    pub fn observes_every_frame(&self) -> bool {
         self.movies
             .as_ref()
             .is_some_and(|capture| capture.observes_every_frame())
     }
 
-    pub(crate) fn prepare_state(
-        &mut self,
-        frontend: &mut FrontendState,
-        shell_layout: &mut ShellLayout,
-        maps: &mut Maps,
-        match_state: &mut MatchState,
-        rules_source: crate::app::shell_rules::RulesSource,
-        shell_rules: &crate::app::shell_rules::ShellRules,
-        strings: &mut Strings,
-        settings: &mut RetailOptionsProfile,
-    ) {
-        settings.apply_capture_layout(self.request.wide_main_menu, self.request.skirmish_panel_map);
-        match_state.input.set_cursor_position(self.request.cursor_x as f32, self.request.cursor_y as f32);
-        shell_layout.use_native_controls(self.request.native_shell_ui());
-        frontend.wol_capture_provider = self.request.wol_welcome_provider();
+    pub fn prepare_state(&mut self, host: &mut dyn ShellCaptureHost) {
+        {
+            let owners = host.owners_mut();
+            owners.settings.apply_capture_layout(
+                self.request.wide_main_menu,
+                self.request.skirmish_panel_map,
+            );
+            owners
+                .match_state
+                .input
+                .set_cursor_position(self.request.cursor_x as f32, self.request.cursor_y as f32);
+            owners
+                .shell_layout
+                .use_native_controls(self.request.native_shell_ui());
+        }
+        entry::set_wol_capture_provider(host, self.request.wol_welcome_provider());
         // As the Language list applies a pick; a language no file provides
         // fails the capture instead of drawing English under its name.
         let language = self
@@ -2800,15 +2798,7 @@ impl ShellCaptureSession {
             .language
             .clone()
             .unwrap_or_else(|| crate::i18n::DEFAULT_LANGUAGE.to_owned());
-        if !crate::app::shell_driver::use_language(
-            frontend,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &language,
-        ) {
+        if !entry::use_language(host, &language) {
             self.fail(format!(
                 "--language {language}: no language file provides it"
             ));
@@ -2887,14 +2877,14 @@ impl ShellCaptureSession {
         platform: &PlatformState,
         renderer: &RendererState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
-        loading: &LoadingScreen,
+        loading: &ShellLoadingView<'_>,
         maps: &Maps,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: ShellMoviePlayerView,
         movies: &MoviesPage,
-        match_state: &MatchState,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -2959,48 +2949,50 @@ impl ShellCaptureSession {
         }
     }
 
-    pub(crate) fn after_present(
+    pub fn after_present(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         rendered: PresentedShell,
     ) -> Result<()> {
         if self.is_online_latency() {
+            let (width, height) = {
+                let owners = host.owners();
+                let config = owners.renderer.gpu.config();
+                (config.width, config.height)
+            };
             ensure!(
-                (
-                    state.renderer.gpu.config().width,
-                    state.renderer.gpu.config().height
-                ) == (self.request.width, self.request.height),
+                (width, height) == (self.request.width, self.request.height),
                 "latency capture surface changed from the requested dimensions"
             );
         }
         if let Some(capture) = &mut self.skirmish {
-            capture.after_present(state, rendered, self.frames_seen)?;
+            capture.after_present(host, rendered, self.frames_seen)?;
         }
         if let Some(capture) = &mut self.movies {
-            capture.after_present(state, rendered, self.frames_seen)?;
+            capture.after_present(host, rendered, self.frames_seen)?;
         }
         if let Some(capture) = &mut self.score {
-            capture.after_present(state, rendered, self.frames_seen)?;
+            capture.after_present(host, rendered, self.frames_seen)?;
         }
         if let Some(capture) = &mut self.campaign_score {
-            capture.after_present(state, rendered, self.frames_seen)?;
+            capture.after_present(host, rendered, self.frames_seen)?;
         }
         Ok(())
     }
 
-    pub(crate) fn should_capture_current_frame(
+    pub fn should_capture_current_frame(
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
-        loading: &LoadingScreen,
+        loading: &ShellLoadingView<'_>,
         maps: &Maps,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: ShellMoviePlayerView,
         movies: &MoviesPage,
-        match_state: &MatchState,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -3060,11 +3052,11 @@ impl ShellCaptureSession {
     /// still) are selected after the production renderer has polled and drawn
     /// its page-local SCRA frame, so the index checked matches the final
     /// swapchain bytes submitted for readback.
-    pub(crate) fn should_capture_after_render(
+    pub fn should_capture_after_render(
         &mut self,
         gpu: &GpuContext,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
         rendered: PresentedShell,
@@ -3094,13 +3086,13 @@ impl ShellCaptureSession {
 
     /// The entry tick this frame shows when it is the next one to retain; a
     /// frame drawn again within the same 30 ms tick is not retained twice.
-    pub(crate) fn observe_entry_sequence_after_render(
+    pub fn observe_entry_sequence_after_render(
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &ShellFrontendView<'_>,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Result<Option<EntrySequenceFrameIdentity>> {
@@ -3179,7 +3171,7 @@ impl ShellCaptureSession {
         Ok(Some(identity))
     }
 
-    pub(crate) fn record_entry_sequence_submission(
+    pub fn record_entry_sequence_submission(
         &mut self,
         identity: EntrySequenceFrameIdentity,
         readback: PendingTextureReadback,
@@ -3191,7 +3183,7 @@ impl ShellCaptureSession {
             .record(identity, readback, submission)
     }
 
-    pub(crate) fn readback_timeout(&self) -> Result<Duration> {
+    pub fn readback_timeout(&self) -> Result<Duration> {
         let started_at = self
             .started_at
             .context("shell capture was not initialized")?;
@@ -3206,11 +3198,11 @@ impl ShellCaptureSession {
         Ok(remaining)
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
+    pub fn is_finished(&self) -> bool {
         self.outcome.is_some()
     }
 
-    pub(crate) fn next_wake_deadline(&self) -> Instant {
+    pub fn next_wake_deadline(&self) -> Instant {
         self.next_wake_deadline_at(Instant::now())
     }
 
@@ -3222,20 +3214,20 @@ impl ShellCaptureSession {
         }
     }
 
-    pub(crate) fn complete(
+    pub fn complete(
         &mut self,
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
         shell_art: &ShellArt,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
-        loading: &LoadingScreen,
+        loading: &ShellLoadingView<'_>,
         maps: &Maps,
         movies: &MoviesPage,
-        movie_player: &MoviePlayer<MovieReturn>,
-        match_state: &MatchState,
+        movie_player: ShellMoviePlayerView,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -3437,7 +3429,7 @@ impl ShellCaptureSession {
         Ok(())
     }
 
-    pub(crate) fn complete_entry_sequence_after_wave(
+    pub fn complete_entry_sequence_after_wave(
         &mut self,
         gpu: &GpuContext,
         shell_first_paint_slide: Option<&ShellFrameWave>,
@@ -3536,13 +3528,13 @@ impl ShellCaptureSession {
         Ok(())
     }
 
-    pub(crate) fn fail(&mut self, error: impl std::fmt::Display) {
+    pub fn fail(&mut self, error: impl std::fmt::Display) {
         if self.outcome.is_none() {
             self.outcome = Some(Err(error.to_string()));
         }
     }
 
-    pub(crate) fn take_outcome(&mut self) -> Result<()> {
+    pub fn take_outcome(&mut self) -> Result<()> {
         match self.outcome.take() {
             Some(Ok(())) => Ok(()),
             Some(Err(error)) => bail!("{error}"),
@@ -3738,5 +3730,5 @@ struct EntrySequenceFrameManifest {
     byte_length: u64,
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_shell_capture))]
 mod tests;

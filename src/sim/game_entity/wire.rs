@@ -54,6 +54,7 @@ pub struct GameEntityWireRef<'a> {
     foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable,
     lift: &'a Sparse<crate::sim::locomotor_lift::LocomotorLift>,
     attack_target: TarCom,
+    keep_target_on_move: bool,
     barrel_facing: &'a Option<crate::sim::movement::FacingClass>,
     turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
     last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
@@ -101,11 +102,7 @@ pub struct GameEntityWireRef<'a> {
 }
 
 impl<'a> GameEntityWireRef<'a> {
-    pub fn from_parts(
-        entity: &'a GameEntity,
-        hot: HotRow,
-        owed_visits: u32,
-    ) -> Self {
+    pub fn from_parts(entity: &'a GameEntity, hot: HotRow, owed_visits: u32) -> Self {
         let mut mission = hot.mission();
         if owed_visits != 0 {
             mission.add_owed_ai_visits(owed_visits);
@@ -144,6 +141,7 @@ impl<'a> GameEntityWireRef<'a> {
             foot_occupation_enabled: hot.foot_occupation_enabled(),
             lift: &entity.lift,
             attack_target: hot.attack_target(),
+            keep_target_on_move: entity.keep_target_on_move,
             barrel_facing: &entity.barrel_facing,
             turret_rotation_latch: hot.turret_rotation_latch(),
             last_fire_frame: hot.last_fire_frame(),
@@ -240,6 +238,8 @@ pub struct GameEntityWire {
     #[serde(default)]
     lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
     attack_target: TarCom,
+    #[serde(default)]
+    keep_target_on_move: bool,
     barrel_facing: Option<crate::sim::movement::FacingClass>,
     #[serde(default)]
     turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
@@ -383,6 +383,7 @@ impl GameEntityWire {
             foot_speed: self.foot_speed,
             flight_attitude: self.flight_attitude,
             lift: self.lift,
+            keep_target_on_move: self.keep_target_on_move,
             barrel_facing: self.barrel_facing,
             gattling: self.gattling,
             voxel_recoil: self.voxel_recoil,

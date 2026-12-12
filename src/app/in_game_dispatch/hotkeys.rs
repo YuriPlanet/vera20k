@@ -164,6 +164,10 @@ pub(crate) fn execute_type_select_tap(
                 match_state.sim_runtime.rules(),
             ),
             Some(sim.interner()),
+            match_state
+                .match_presentation
+                .toggles()
+                .type_select_use_ifv_mode(),
             match_state.input.type_select().across_map(),
             sim.playfield_bounds().is_some(),
         )
@@ -1031,8 +1035,7 @@ pub(crate) fn dispatch_retail_hotkey(
             );
         }
         HotkeyCommand::PlaceBeacon => {
-            let mode = match_state.session_mode();
-            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+            let (mut ctx, gadgets, session, mode) = match_state.beacon_place_ctx(
                 platform,
                 renderer,
                 diag,
@@ -1041,7 +1044,14 @@ pub(crate) fn dispatch_retail_hotkey(
                 shell_rules,
                 settings,
             );
-            crate::app::input::beacon::execute_command(&mut ctx, gadgets, mode, &mut sounds);
+            let effects = crate::app::input::beacon::execute_command(
+                &mut ctx,
+                gadgets,
+                session,
+                mode,
+                &mut sounds,
+            );
+            match_state.apply_beacon_minimap_effects(effects);
         }
         HotkeyCommand::FireTacticalSw(index) => {
             if crate::app::shell_rules::active_rules(
@@ -1557,7 +1567,7 @@ pub(crate) fn dispatch_command_bar(
         // directly, without the key's GameMode gate.
         7 => {
             let mut sounds = UiSounds::default();
-            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+            let (mut ctx, gadgets, session, mode) = match_state.beacon_place_ctx(
                 platform,
                 renderer,
                 diag,
@@ -1566,7 +1576,14 @@ pub(crate) fn dispatch_command_bar(
                 shell_rules,
                 settings,
             );
-            crate::app::input::beacon::enter_placement_mode(&mut ctx, gadgets, &mut sounds);
+            let effects = crate::app::input::beacon::enter_placement_mode(
+                &mut ctx,
+                gadgets,
+                session,
+                mode,
+                &mut sounds,
+            );
+            match_state.apply_beacon_minimap_effects(effects);
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     rules_source,

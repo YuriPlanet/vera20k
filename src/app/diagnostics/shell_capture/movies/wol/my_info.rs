@@ -6,20 +6,24 @@ use super::*;
 /// My Information `0x114`: the driver's requests, the page's init and one
 /// control per target, each checked against the model and `wolinfoMD.ini`.
 impl WolCapture {
-    pub(super) fn my_info_open(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
+    pub(super) fn my_info_open(
+        &mut self,
+        host: &mut dyn ShellCaptureHost,
+        frame: u32,
+    ) -> Result<()> {
         use crate::ui::wol_shell::WolMode;
-        let requests = self.requests(&mut state.frontend.wol, frame)?;
+        let requests = self.requests(host, frame)?;
         ensure!(
             requests == [WolServiceRequest::EnsureApi],
             "0x799D30 did not start with the WOLAPI object: {requests:?}"
         );
         ensure!(
-            state.frontend.wol.as_ref().and_then(|visit| visit.mode())
+            host.owners().frontend.wol.and_then(|visit| visit.mode())
                 == Some(WolMode::MyInformation),
             "My Information did not write mode 6"
         );
-        service_event(state, WolServiceEvent::Api(WolApiStatus::Available));
-        let requests = self.requests(&mut state.frontend.wol, frame)?;
+        entry::wol_service_event(host, WolServiceEvent::Api(WolApiStatus::Available));
+        let requests = self.requests(host, frame)?;
         ensure!(
             requests
                 == [
@@ -28,8 +32,8 @@ impl WolCapture {
                 ],
             "0x799D30 did not wait for the server list: {requests:?}"
         );
-        service_event(
-            state,
+        entry::wol_service_event(
+            host,
             WolServiceEvent::Credentials(vec![
                 WolCredential {
                     slot: 1,
@@ -43,23 +47,23 @@ impl WolCapture {
                 },
             ]),
         );
-        service_event(state, WolServiceEvent::NetStatus(SERVER_STATUS_READY));
-        service_event(state, WolServiceEvent::ServerList(Ok(server_list())));
+        entry::wol_service_event(host, WolServiceEvent::NetStatus(SERVER_STATUS_READY));
+        entry::wol_service_event(host, WolServiceEvent::ServerList(Ok(server_list())));
         ensure!(
-            crate::app::shell_wol::my_info::page(state.frontend.wol.as_ref()).is_some(),
+            crate::app::shell_wol::my_info::page(host.owners().frontend.wol).is_some(),
             "the server list did not open 0x114"
         );
-        let requests = self.requests(&mut state.frontend.wol, frame)?;
+        let requests = self.requests(host, frame)?;
         ensure!(
             requests == [WolServiceRequest::LocaleCount],
             "0x114's locale combo did not ask for the count: {requests:?}"
         );
-        service_event(state, WolServiceEvent::LocaleCount(38));
+        entry::wol_service_event(host, WolServiceEvent::LocaleCount(38));
         ensure!(
-            !state
+            !host
+                .owners()
                 .frontend
                 .wol
-                .as_ref()
                 .is_some_and(|visit| visit.authenticated()),
             "My Information must not log in"
         );
@@ -71,12 +75,22 @@ impl WolCapture {
         Ok(())
     }
 
-    pub(super) fn my_info_act(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
+    pub(super) fn my_info_act(
+        &mut self,
+        host: &mut dyn ShellCaptureHost,
+        frame: u32,
+    ) -> Result<()> {
         use crate::ui::wol_my_info::{
             AUTO_LOGIN, BACK, COUNTRY, FORGET, HEADING, LOCALE, NICKNAME as NICKNAME_COMBO, SERVER,
             WINS,
         };
-        let page = my_info_shown(&state.frontend, &state.dialogs)?;
+        let (page, file) = {
+            let owners = host.owners();
+            (
+                my_info_shown(&owners.frontend, owners.dialogs)?,
+                info_file(owners.config.game_config())?,
+            )
+        };
         let data = page.data.clone();
         let snapshot = json!({
             "selected_data": data,
@@ -121,24 +135,23 @@ impl WolCapture {
             );
         }
         self.event(frame, json!({"0x114 init": snapshot}));
-        let file = info_file(state.config.game_config())?;
-        let persona = |_: &AppState| file.load_persona(NICKNAME, &|key| key.to_owned());
+        let persona = || file.load_persona(NICKNAME, &|key| key.to_owned());
         match self.target {
             WolTarget::MyInfoServer => {
-                let row = self.my_info_pick(state, SERVER, |row| row.text == "Europe")?;
-                let saved = persona(state).server;
+                let row = self.my_info_pick(host, SERVER, |row| row.text == "Europe")?;
+                let saved = persona().server;
                 ensure!(saved == "Europe", "the server was not saved: {saved}");
                 self.event(frame, json!({"0x629 row": row, "Server": saved}));
             }
             WolTarget::MyInfoCountry => {
-                let row = self.my_info_pick(state, COUNTRY, |row| row.data == 5)?;
-                let saved = persona(state).country;
+                let row = self.my_info_pick(host, COUNTRY, |row| row.data == 5)?;
+                let saved = persona().country;
                 ensure!(saved == 5, "the country was not saved: {saved}");
                 self.event(frame, json!({"0x6A1 row": row, "Country": saved}));
             }
             WolTarget::MyInfoLocale => {
-                let row = self.my_info_pick(state, LOCALE, |row| row.data == 5)?;
-                let saved = persona(state);
+                let row = self.my_info_pick(host, LOCALE, |row| row.data == 5)?;
+                let saved = persona();
                 ensure!(
                     saved.locale == 5 && !saved.locale_verified,
                     "the locale was not saved unverified: {saved:?}"
@@ -151,7 +164,7 @@ impl WolCapture {
             WolTarget::MyInfoAutoLogin => {
                 let mut seen = Vec::new();
                 for _ in 0..3 {
-                    self.my_info_check(state, AUTO_LOGIN)?;
+                    self.my_info_check(host, AUTO_LOGIN)?;
                     seen.push(file.auto_login());
                 }
                 let seen: Vec<&str> = seen.iter().map(String::as_str).collect();
@@ -162,35 +175,39 @@ impl WolCapture {
                 self.event(frame, json!({"0x6FF AutoLogin": seen}));
             }
             WolTarget::MyInfoForget => {
-                let rect = layout_button(&state.renderer.gpu, FORGET)?;
-                welcome_click(state, rect);
-                let requests = self.requests(&mut state.frontend.wol, frame)?;
-                let page = my_info_shown(&state.frontend, &state.dialogs)?;
-                let names: Vec<&str> = page.nicknames.iter().map(String::as_str).collect();
-                ensure!(
-                    requests == [WolServiceRequest::ForgetCredential { slot: 1 }]
-                        && names.len() == 2
-                        && names[1] == PEER
-                        && page.slot == -1
-                        && !page.forget_enabled
-                        && page.play_buddy_enabled
-                        && !page.auto_login_enabled
-                        && file.last_valid().is_empty()
-                        && state.frontend.wol_account.nickname == NICKNAME,
-                    "Forget did not follow 0x799692: {names:?} {requests:?}"
-                );
+                let rect = layout_button(&host.owners().renderer.gpu, FORGET)?;
+                welcome_click(host, rect);
+                let requests = self.requests(host, frame)?;
+                let names = {
+                    let owners = host.owners();
+                    let page = my_info_shown(&owners.frontend, owners.dialogs)?;
+                    let names: Vec<String> = page.nicknames.clone();
+                    ensure!(
+                        requests == [WolServiceRequest::ForgetCredential { slot: 1 }]
+                            && names.len() == 2
+                            && names[1] == PEER
+                            && page.slot == -1
+                            && !page.forget_enabled
+                            && page.play_buddy_enabled
+                            && !page.auto_login_enabled
+                            && file.last_valid().is_empty()
+                            && owners.frontend.wol_account.nickname() == NICKNAME,
+                        "Forget did not follow 0x799692: {names:?} {requests:?}"
+                    );
+                    names
+                };
                 self.event(frame, json!({"0x6EB Forget": names, "LastValid": ""}));
             }
             WolTarget::MyInfoBack => {
-                self.my_info_pick(state, NICKNAME_COMBO, |row| row.text == PEER)?;
+                self.my_info_pick(host, NICKNAME_COMBO, |row| row.text == PEER)?;
                 ensure!(
-                    state.frontend.wol_account.nickname == PEER,
+                    host.owners().frontend.wol_account.nickname() == PEER,
                     "the nickname combo did not set [0xB73E40]"
                 );
-                let rect = layout_button(&state.renderer.gpu, BACK)?;
-                welcome_click(state, rect);
+                let rect = layout_button(&host.owners().renderer.gpu, BACK)?;
+                welcome_click(host, rect);
                 ensure!(
-                    state.frontend.shell_exit.is_some(),
+                    host.owners().frontend.shell_exit.is_some(),
                     "Back did not tear 0x114 down"
                 );
                 self.event(frame, "0x628 Alpha, then 0x114 Back");
@@ -199,7 +216,7 @@ impl WolCapture {
             }
             _ => {}
         }
-        self.hover_settle(state);
+        self.hover_settle(host);
         Ok(())
     }
 
@@ -207,45 +224,59 @@ impl WolCapture {
     /// `matches`; returns that row.
     fn my_info_pick(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         control: u16,
         matches: impl Fn(&crate::ui::wol_my_info::MyInfoRow) -> bool,
     ) -> Result<usize> {
         use crate::app::shell_wol::my_info;
-        let layout = my_info::layout(&state.renderer.gpu);
-        let face = layout.rect_of(control).context("combo face")?;
-        let arrow = crate::ui::skirmish_shell::combo_arrow_hit_rect(face, layout.page.scale);
-        welcome_click(state, arrow);
-        let page = my_info::page(state.frontend.wol.as_ref()).context("0x114")?;
-        let index = crate::ui::wol_my_info::COMBOS
-            .iter()
-            .position(|id| *id == control);
-        let row = index
-            .and_then(|index| page.combos[index].iter().position(&matches))
-            .context("no matching row")?;
-        let popup = my_info::drop_down(&state.dialogs, control)
-            .context("the drop list did not open")?
-            .popup;
+        let arrow = {
+            let owners = host.owners();
+            let layout = my_info::layout(&owners.renderer.gpu);
+            let face = layout.rect_of(control).context("combo face")?;
+            crate::ui::skirmish_shell::combo_arrow_hit_rect(face, layout.page.scale)
+        };
+        welcome_click(host, arrow);
+        let (row, popup) = {
+            let owners = host.owners();
+            let page = my_info::page(owners.frontend.wol).context("0x114")?;
+            let index = crate::ui::wol_my_info::COMBOS
+                .iter()
+                .position(|id| *id == control);
+            let row = index
+                .and_then(|index| page.combos[index].iter().position(&matches))
+                .context("no matching row")?;
+            let popup = my_info::drop_down(owners.dialogs, control)
+                .context("the drop list did not open")?
+                .popup;
+            (row, popup)
+        };
         // A row below the first page: step the bar's down arrow there.
         for _ in 0..(row + 1).saturating_sub(popup.visible_rows) {
             let bar = popup.scrollbar().context("drop list scrollbar")?;
-            welcome_click(state, RectPx::new(bar.x, bar.y + bar.h - 3, bar.w, 2));
+            welcome_click(host, RectPx::new(bar.x, bar.y + bar.h - 3, bar.w, 2));
         }
-        let popup = my_info::drop_down(&state.dialogs, control)
-            .context("drop list")?
-            .popup;
-        let rect = popup.row_rect(row).context("row rect")?;
-        welcome_click(state, rect);
+        let rect = {
+            let owners = host.owners();
+            my_info::drop_down(owners.dialogs, control)
+                .context("drop list")?
+                .popup
+                .row_rect(row)
+                .context("row rect")?
+        };
+        welcome_click(host, rect);
         Ok(row)
     }
 
     /// A click on a checkbox's icon.
-    fn my_info_check(&mut self, state: &mut AppState, control: u16) -> Result<()> {
-        let layout = crate::app::shell_wol::my_info::layout(&state.renderer.gpu);
-        let rect = layout.rect_of(control).context("checkbox")?;
+    fn my_info_check(&mut self, host: &mut dyn ShellCaptureHost, control: u16) -> Result<()> {
+        let (rect, scale) = {
+            let owners = host.owners();
+            let layout = crate::app::shell_wol::my_info::layout(&owners.renderer.gpu);
+            (layout.rect_of(control).context("checkbox")?, layout.page.scale)
+        };
         welcome_click(
-            state,
-            crate::ui::skirmish_shell::checkbox_icon_rect(rect, layout.page.scale),
+            host,
+            crate::ui::skirmish_shell::checkbox_icon_rect(rect, scale),
         );
         Ok(())
     }

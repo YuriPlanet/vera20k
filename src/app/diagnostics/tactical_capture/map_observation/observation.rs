@@ -122,7 +122,7 @@ pub(super) struct MapDrawTime {
 
 /// Read the actual post-render service and its existing coordinate/fog owners.
 /// No hit-test, tooltip update, canonical Dummy stamp or presentation mutation.
-pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
+pub(super) fn capture_tooltip(match_state: &TacticalMatchView<'_>) -> Result<Value> {
     let view = match_state
         .sim_view()
         .context("tooltip observation lost simulation")?;
@@ -133,9 +133,9 @@ pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
         .session()
         .current_house()
         .context("tooltip observation lost current House")?;
-    let input = &match_state.input;
+    let input = match_state.input;
     let world = crate::app::input::camera::screen_point_to_world(
-        &match_state.input,
+        input,
         input.cursor_x(),
         input.cursor_y(),
     );

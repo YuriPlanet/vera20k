@@ -4,8 +4,9 @@
 
 //! VERA20k multiplayer lockstep transport (`vera20k-net`).
 //!
-//! Sits above `vera20k-sim`, `vera20k-skirmish-launch`, `vera20k-util`, and
-//! `vera20k-relay-protocol`.
+//! Sits above `vera20k-sim-world`, `vera20k-skirmish-launch`, `vera20k-util`, and
+//! `vera20k-relay-protocol`; its tests drive the whole simulation
+//! (`vera20k-sim-runtime`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -27,7 +28,13 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
 
-use vera20k_sim::sim;
+// The world's command vocabulary and the queues' trait from
+// `vera20k-sim-world`, at the same paths the simulation runtime re-exports
+// them, which the tests drive.
+#[cfg(test)]
+use vera20k_sim_runtime::sim;
+#[cfg(not(test))]
+use vera20k_sim_world::sim;
 use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 

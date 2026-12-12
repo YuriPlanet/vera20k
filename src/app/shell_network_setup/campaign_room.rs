@@ -7,19 +7,20 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::app::frontend::online_owners::MultiplayerSetupOwner;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::maps::Maps;
+use crate::app::lan_service::LanService;
 use crate::app::match_bootstrap::PreparedCampaignStart;
-pub(crate) use crate::app::match_protocol::campaign_room::{
+pub use crate::app::match_protocol::campaign_room::{
     CampaignRoom, PlayingSource, stage_player_limit,
 };
-use crate::app::match_runtime::session::MatchSession;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::shell_route::ShellRoute;
+use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::map::campaign_manifest::{CampaignManifest, CampaignStage};
 use crate::map::houses::HouseRoster;
@@ -137,7 +138,7 @@ fn checked_manifest(
     Ok((path, manifest))
 }
 
-pub(crate) fn load_manifest(
+pub fn load_manifest(
     game_config: Option<&GameConfig>,
     room: &CampaignRoom,
 ) -> Result<CampaignManifest> {
@@ -233,7 +234,7 @@ fn verified_map(
     Ok((manifest, index, map))
 }
 
-pub(crate) fn verify_current(
+pub fn verify_current(
     game_config: Option<&GameConfig>,
     process_assets: &ProcessAssets,
     room: &CampaignRoom,
@@ -241,7 +242,7 @@ pub(crate) fn verify_current(
     verified_map(game_config, process_assets, room).map(|_| ())
 }
 
-pub(crate) fn prepare_current(
+pub fn prepare_current(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -281,7 +282,7 @@ pub(crate) fn prepare_current(
     })
 }
 
-pub(crate) fn prepared_start(
+pub fn prepared_start(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -347,7 +348,7 @@ fn selected_room(
     Ok(room)
 }
 
-pub(crate) fn prepare_stage(
+pub fn prepare_stage(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -368,7 +369,7 @@ pub(crate) fn prepare_stage(
 
 /// Publication rebinds names against the current admitted participants after
 /// joins or leaves. Source IDs are assigned from this canonical projection.
-pub(crate) fn publication(
+pub fn publication(
     game_config: Option<&GameConfig>,
     session: &MatchSession,
 ) -> Result<Option<CampaignRoom>> {
@@ -386,27 +387,26 @@ pub(crate) fn publication(
     Ok(Some(room))
 }
 
-pub(crate) fn report_local_files(
+pub fn report_local_files(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     strings: &Strings,
     verified: bool,
 ) -> Result<()> {
-    let session = &mut match_state.session;
     let local = session
         .network_setup()
         .context("campaign has no network setup")?
         .local_player_index;
     let status = u8::from(verified);
     session.set_network_map_status(local, status)?;
-    if let Some(protocol) = &mut frontend.network_setup_protocol {
+    if let Some(protocol) = protocol.as_mut() {
         protocol.accept_eligible = verified;
         if !session.host() && !protocol.external {
             protocol.report_map_status(status);
@@ -415,17 +415,13 @@ pub(crate) fn report_local_files(
     if !verified {
         super::chat_notice(
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-            process_assets,
+            session,
+            session_mode,
             strings,
             "VERA:CampaignRoomUnavailable",
             &[],
@@ -434,7 +430,7 @@ pub(crate) fn report_local_files(
     Ok(())
 }
 
-pub(crate) fn online_map_metadata(
+pub fn online_map_metadata(
     game_config: Option<&GameConfig>,
     process_assets: &ProcessAssets,
     room: &CampaignRoom,
@@ -473,75 +469,68 @@ pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
 
 fn committed_room(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     strings: &Strings,
     room: Option<CampaignRoom>,
 ) -> Result<()> {
-    let speed = speed_and_options(&match_state.session)?;
+    let speed = speed_and_options(session)?;
     let campaign = room.is_some();
-    match_state.session.accept_campaign_room(room, speed)?;
-    super::invalidate_network_agreement(
-        &mut frontend.network_setup_protocol,
-        &mut match_state.session,
-    )?;
+    session.accept_campaign_room(room, speed)?;
+    super::invalidate_network_agreement(protocol, session)?;
     if campaign {
         report_local_files(
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
+            session,
+            session_mode,
             strings,
             true,
         )?;
     }
-    super::actions::queue(
-        &mut frontend.network_setup_protocol,
-        super::NetworkSetupRequest::PublishOptions,
-    );
+    super::actions::queue(protocol, super::NetworkSetupRequest::PublishOptions);
     Ok(())
 }
 
 pub(super) fn set_difficulty(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     strings: &Strings,
     difficulty: i32,
 ) -> Result<()> {
-    let mut room = match_state
-        .session
+    let mut room = session
         .campaign_room()
         .context("no selected campaign")?
         .clone();
     if room.set_difficulty(difficulty) {
         committed_room(
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
+            session,
+            session_mode,
             strings,
             Some(room),
         )?;
@@ -549,17 +538,19 @@ pub(super) fn set_difficulty(
     Ok(())
 }
 
-pub(crate) fn resume_after_wol_result<'a>(
+pub fn resume_after_wol_result<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    lan_service: &mut Option<LanService>,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
     room: CampaignRoom,
@@ -567,21 +558,21 @@ pub(crate) fn resume_after_wol_result<'a>(
 ) -> Result<()> {
     verify_current(game_config, process_assets, &room)?;
     let auto_start = same_players(&room, reopened_players)
-        && match_state.session.network_setup().is_some_and(|launch| {
+        && session.network_setup().is_some_and(|launch| {
             same_players(&room, launch.humans.iter().map(|human| human.name.as_str()))
         });
     // Keep the selected stage and carry-over in the reopened room even
     // when a missing player means the host must start it again manually.
     committed_room(
         renderer,
-        frontend,
+        route,
+        multiplayer_setup,
+        protocol,
+        wol,
         dialogs,
         shell_layout,
-        maps,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
+        session,
+        session_mode,
         strings,
         Some(room),
     )?;
@@ -590,13 +581,15 @@ pub(crate) fn resume_after_wol_result<'a>(
             game_config,
             renderer,
             shell_art,
-            frontend,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
+            lan_service,
+            session,
+            session_mode,
             process_assets,
             strings,
         )?;
@@ -801,13 +794,14 @@ fn stage_role_choices(
 pub(super) fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
@@ -816,41 +810,34 @@ pub(super) fn select(
 ) -> Result<()> {
     use crate::ui::multiplayer_setup::{CAMPAIGN_SERIES, CAMPAIGN_STAGE};
 
-    ensure!(
-        match_state.session.host(),
-        "only the host assigns campaign roles"
-    );
+    ensure!(session.host(), "only the host assigns campaign roles");
     if control == CAMPAIGN_SERIES && value == 0 {
         return committed_room(
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
+            session,
+            session_mode,
             strings,
             None,
         );
     }
-    if super::dialog(frontend, shell_layout, match_state).wol()
-        && !crate::app::shell_wol::lobby_campaign_rooms(frontend.wol.as_ref())
+    if super::dialog(wol.as_ref(), shell_layout, session, session_mode).wol()
+        && !crate::app::shell_wol::lobby_campaign_rooms(wol.as_ref())
     {
         super::chat_notice(
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-            process_assets,
+            session,
+            session_mode,
             strings,
             "VERA:CampaignRoomOnlineUnsupported",
             &[],
@@ -858,11 +845,7 @@ pub(super) fn select(
         return Ok(());
     }
     let next = (|| -> Result<Option<CampaignRoom>> {
-        let entries = &frontend
-            .network_setup_protocol
-            .as_ref()
-            .context("no setup")?
-            .campaign_catalog;
+        let entries = &protocol.as_ref().context("no setup")?.campaign_catalog;
         if control == CAMPAIGN_SERIES {
             let entry = entries
                 .get(usize::try_from(value - 1)?)
@@ -874,7 +857,7 @@ pub(super) fn select(
                 .context("campaign has no stages")?;
             return selected_room(
                 game_config,
-                &match_state.session,
+                session,
                 process_assets,
                 &entry.id,
                 &first.id,
@@ -883,17 +866,14 @@ pub(super) fn select(
             )
             .map(Some);
         }
-        let room = match_state
-            .session
-            .campaign_room()
-            .context("no selected campaign")?;
+        let room = session.campaign_room().context("no selected campaign")?;
         let entry = selected_series(entries, room).context("campaign manifest unavailable")?;
         let index = usize::try_from(value)?;
         if control == CAMPAIGN_STAGE {
             let stage = entry.manifest.stages.get(index).context("unknown stage")?;
             return selected_room(
                 game_config,
-                &match_state.session,
+                session,
                 process_assets,
                 &entry.id,
                 &stage.id,
@@ -907,8 +887,7 @@ pub(super) fn select(
             .manifest
             .stage(room.stage())
             .context("unknown campaign stage")?;
-        let roster = match_state
-            .session
+        let roster = session
             .network_setup()
             .context("no admitted campaign setup")?;
         let player = roster
@@ -928,14 +907,14 @@ pub(super) fn select(
     match next {
         Ok(room) => committed_room(
             renderer,
-            frontend,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
             dialogs,
             shell_layout,
-            maps,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
+            session,
+            session_mode,
             strings,
             room,
         ),
@@ -943,17 +922,13 @@ pub(super) fn select(
             log::warn!("Campaign setup edit refused: {error:#}");
             super::chat_notice(
                 renderer,
-                frontend,
+                route,
+                multiplayer_setup,
+                wol,
                 dialogs,
                 shell_layout,
-                maps,
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets,
+                session,
+                session_mode,
                 strings,
                 "VERA:CampaignRoomUnavailable",
                 &[],
@@ -963,7 +938,7 @@ pub(super) fn select(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
     use crate::skirmish_launch::SkirmishLaunchSession;

@@ -5,7 +5,7 @@
 //! VERA20k simulation snapshot, save migration, replay, and driverless headless
 //! scenario loader (`vera20k-sim-snapshot`).
 //!
-//! Lives above `vera20k-sim` so `vera20k-sim` builds without save-layout
+//! Lives above `vera20k-sim-runtime` so `vera20k-sim-runtime` builds without save-layout
 //! tracing, `VERA20K_SNAPSHOT_LAYOUT`, migration tables, gzip/zlib storage, or
 //! frozen release-save tests.
 
@@ -41,7 +41,7 @@ use vera20k_rules::test_fixture;
 
 #[path = ".."]
 pub mod sim {
-    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_runtime::sim::*;
 
     pub mod headless_scenario;
     pub mod replay;

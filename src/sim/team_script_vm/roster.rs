@@ -69,22 +69,18 @@ impl TeamView for TeamScriptState {
         Box::new(Self::members(self))
     }
 
-    #[cfg(feature = "telemetry")]
     fn task_force_id(&self) -> Option<InternedId> {
         Self::task_force_id(self)
     }
 
-    #[cfg(feature = "telemetry")]
     fn formed(&self) -> bool {
         Self::formed(self)
     }
 
-    #[cfg(feature = "telemetry")]
     fn under_strength(&self) -> bool {
         Self::under_strength(self)
     }
 
-    #[cfg(feature = "telemetry")]
     fn is_suspended(&self) -> bool {
         Self::is_suspended(self)
     }

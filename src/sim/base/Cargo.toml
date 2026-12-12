@@ -3,7 +3,7 @@ name = "vera20k-sim-base"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Cycle-free simulation substrates: RNG, interner, timers, parallel pool, game options and value primitives"
+description = "Cycle-free simulation substrates: RNG, interner, timers, parallel pool, game options, value primitives and the views the interface reads"
 publish = false
 # The manifest sits in `src/sim/base/` and declares each leaf module at its
 # original `src/sim/<name>.rs` path inside `pub mod sim`, so backtraces, RNG
@@ -39,6 +39,7 @@ vera20k-map = { path = "../../map" }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 rayon = "1.11"

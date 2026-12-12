@@ -9,7 +9,7 @@ use crate::sim::intern::InternedId;
 use crate::util::lookup_hash::{LookupMap, LookupSet};
 use std::collections::{BTreeMap, HashMap};
 
-pub use crate::sim::snapshot::SavedCameoId as CameoId;
+pub use crate::sim::saved_local_view::SavedCameoId as CameoId;
 
 use super::SidebarTab;
 
@@ -999,9 +999,9 @@ impl CameoStrips {
     /// database or claim to exercise admission/comparison.
     #[cfg(any(test, feature = "test-support"))]
     pub fn layout_fixture(
-        options: &[crate::sim::production::BuildOption],
-        ready: &[crate::sim::production::ReadyBuildingView],
-        supers: &[crate::sim::superweapon::SuperWeaponView],
+        options: &[crate::sim::production_types::BuildOption],
+        ready: &[crate::sim::production_types::ReadyBuildingView],
+        supers: &[crate::sim::superweapon_view::SuperWeaponView],
     ) -> Self {
         let mut result = Self::default();
         result.strips[SidebarTab::Defense.tab_index()].extend(supers.iter().map(|item| Cameo {

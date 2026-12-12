@@ -1843,7 +1843,7 @@ fn placement_budget_stage(role: StructureRole) -> BudgetStage {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 mod script_tests {
     use super::*;
 

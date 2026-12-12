@@ -843,16 +843,11 @@ pub(super) fn build_world_instances(
     ) {
         let sim = &rt.simulation;
         if let Some(viewer) = instances::translucent_fog_viewer(config, match_state.as_view(), sim) {
+            debug_assert_eq!(Some(viewer), sim.session().current_house());
             let rules = &rt.resources.rules;
             let fog_of_war = sim.effective_fog_of_war(Some(viewer));
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                instances::translucent_fog_conceals(
-                    sim,
-                    viewer,
-                    entity.stable_id(),
-                    &entity.position,
-                    entity.owner(),
-                )
+                entity.seen.translucent_fog_concealed
             };
             let members = frame.display_members(sim);
             let trace = match_state

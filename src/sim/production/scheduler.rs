@@ -104,8 +104,7 @@ struct ActiveProposal {
 pub struct ProductionFrameSweep<'a> {
     production: &'a mut ProductionState,
     frame: u32,
-    order: Vec<FactoryHolder>,
-    instant_requests: Vec<InstantBuildRequest>,
+    instant_requests: &'a [InstantBuildRequest],
     stage: SweepStage,
     pending: Option<ActiveProposal>,
     summary: ProductionSweepSummary,
@@ -115,14 +114,9 @@ impl<'a> ProductionFrameSweep<'a> {
     pub(crate) fn new(
         production: &'a mut ProductionState,
         frame: u32,
-        instant_requests: &[InstantBuildRequest],
+        instant_requests: &'a [InstantBuildRequest],
     ) -> Self {
-        let order: Vec<FactoryHolder> = production
-            .factories()
-            .holders_insertion_ordered()
-            .map(|(holder, _)| holder)
-            .collect();
-        let stage = if order.is_empty() {
+        let stage = if production.factories().is_empty() {
             SweepStage::Done
         } else {
             SweepStage::Cadence { order_idx: 0 }
@@ -130,8 +124,7 @@ impl<'a> ProductionFrameSweep<'a> {
         Self {
             production,
             frame,
-            order,
-            instant_requests: instant_requests.to_vec(),
+            instant_requests,
             stage,
             pending: None,
             summary: ProductionSweepSummary::default(),
@@ -148,7 +141,9 @@ impl<'a> ProductionFrameSweep<'a> {
         loop {
             match self.stage {
                 SweepStage::Cadence { order_idx } => {
-                    if order_idx >= self.order.len() {
+                    let Some((holder, factory)) =
+                        self.production.factories().factory_in_order(order_idx)
+                    else {
                         self.stage = if self.instant_requests.is_empty() {
                             SweepStage::Done
                         } else {
@@ -159,13 +154,9 @@ impl<'a> ProductionFrameSweep<'a> {
                             }
                         };
                         continue;
-                    }
-                    let holder = self.order[order_idx];
+                    };
                     self.stage = SweepStage::Cadence {
                         order_idx: order_idx + 1,
-                    };
-                    let Some(factory) = self.production.factories().factory(holder) else {
-                        continue;
                     };
                     let Some(charge) = factory.due_cadence_charge(self.frame) else {
                         continue;
@@ -194,24 +185,17 @@ impl<'a> ProductionFrameSweep<'a> {
                         self.stage = SweepStage::Done;
                         continue;
                     }
-                    if order_idx >= self.order.len() {
+                    let Some((holder, factory)) =
+                        self.production.factories().factory_in_order(order_idx)
+                    else {
                         self.stage = SweepStage::Immediate {
                             req_idx: req_idx + 1,
                             order_idx: 0,
                             steps_taken: 0,
                         };
                         continue;
-                    }
-                    let request = self.instant_requests[req_idx];
-                    let holder = self.order[order_idx];
-                    let Some(factory) = self.production.factories().factory(holder) else {
-                        self.stage = SweepStage::Immediate {
-                            req_idx,
-                            order_idx: order_idx + 1,
-                            steps_taken: 0,
-                        };
-                        continue;
                     };
+                    let request = self.instant_requests[req_idx];
                     if factory.owner() != request.owner
                         || factory.object().is_none()
                         || factory.suspended()
@@ -529,11 +513,11 @@ pub fn compute_time_to_build(
 impl ProductionState {
     /// Start one deterministic frame sweep across all factories in construction
     /// order, followed by `instant_requests`.
-    pub fn begin_frame_sweep(
-        &mut self,
+    pub fn begin_frame_sweep<'a>(
+        &'a mut self,
         frame: u32,
-        instant_requests: &[InstantBuildRequest],
-    ) -> ProductionFrameSweep<'_> {
+        instant_requests: &'a [InstantBuildRequest],
+    ) -> ProductionFrameSweep<'a> {
         ProductionFrameSweep::new(self, frame, instant_requests)
     }
 

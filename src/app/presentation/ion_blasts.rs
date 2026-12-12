@@ -64,7 +64,10 @@ pub(super) fn ion_blast_draws(
                 ],
                 clip,
                 frame: frame as u32,
-                z_seed: seed.wrapping_sub(crate::util::native_x87::adjust_for_z_standard(z)) as u16,
+                z_seed: seed
+                    .wrapping_add(origin[1] as i32)
+                    .wrapping_sub(crate::util::native_x87::adjust_for_z_standard(z))
+                    as u16,
             })
         })
         .collect()

@@ -245,7 +245,6 @@ pub struct NativeRulesRegistryState {
     pub(super) rules_ion_cannon_warhead: String,
     /// Phobos `RulesExt::TimerBlinkColorScheme`: the runtime ColorScheme the
     /// blinking timer prints in, `[Colors]` entry `R / 2`, or -1 for `none`.
-    #[cfg(feature = "phobos")]
     pub(super) rules_timer_blink_color_scheme: i32,
     /// Phobos `RulesExt::MissingCameo`: the file a type with no cameo art and
     /// a superweapon with no icon take in place of the stock `XXICON.SHP`
@@ -372,7 +371,6 @@ impl NativeRulesRegistryState {
             rules_ion_cannon_warhead: String::new(),
             // RulesExt::ExtData constructor `TimerBlinkColorScheme { 5 }`, the
             // scheme the game blinks in.
-            #[cfg(feature = "phobos")]
             rules_timer_blink_color_scheme: 5,
             rules_missing_cameo: crate::rules::ruleset::DEFAULT_MISSING_CAMEO.to_owned(),
             // MindControlAttackLineFrames, Rules+310: constructor 0x00665ABE.
@@ -775,7 +773,6 @@ impl NativeRulesRegistryState {
             //686D35 precedes this TypeReset6876AC and its flags/phase survive.
             ares_global_controls: self.ares_global_controls,
             // Phobos allocates RulesExt only with RulesClass (0x667A1D).
-            #[cfg(feature = "phobos")]
             rules_timer_blink_color_scheme: self.rules_timer_blink_color_scheme,
             rules_missing_cameo: self.rules_missing_cameo,
             rules_color_add: self.rules_color_add,

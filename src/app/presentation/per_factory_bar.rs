@@ -421,6 +421,100 @@ fn hovered_cameo_type(presentation: &MatchPresentationState) -> Option<String> {
     (!item.is_superweapon).then(|| item.type_id.clone())
 }
 
+struct QueueMarkers {
+    shared_types: Vec<InternedId>,
+    group_types: Vec<InternedId>,
+    next_taker: Option<u64>,
+    next_free: Option<u64>,
+}
+
+/// Resolve the bottom bar's waiting-demand lists, hovered-cameo next-taker
+/// marker, and `NEXT FREE` group badge from preserved production state and the
+/// presentation frame's captured factory-availability map, without touching
+/// detached entities or trigger state.
+#[allow(clippy::too_many_arguments)]
+fn queue_markers(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    frame: Option<&crate::app::presentation::frame::PresentationFrame>,
+    slots: &[PlayerFactorySlotView],
+    tab_slots: &[&PlayerFactorySlotView],
+    selected: &[u64],
+    scope: &[u64],
+    tab_categories: &[ProductionCategory],
+    hovered_type: Option<&str>,
+) -> QueueMarkers {
+    let mut shared_types = Vec::new();
+    let mut group_types = Vec::new();
+    let mut next_taker = None;
+    let mut next_free = None;
+    let Some(owner_id) = sim.session().current_house() else {
+        return QueueMarkers {
+            shared_types,
+            group_types,
+            next_taker,
+            next_free,
+        };
+    };
+    let able_for = |type_id: InternedId| -> &[u64] {
+        frame
+            .and_then(|frame| frame.scene.ui.sidebar())
+            .and_then(|sidebar| sidebar.factories_able_to_take.get(&type_id))
+            .map_or(&[], Vec::as_slice)
+    };
+    for demand in sim.production().demands().iter().filter(|demand| {
+        demand.owner() == owner_id && tab_categories.contains(&demand.category())
+    }) {
+        if demand.scope().is_empty() {
+            shared_types.push(demand.type_id());
+        } else if scope.len() > 1
+            && demand
+                .scope()
+                .iter()
+                .all(|id| scope.binary_search(id).is_ok())
+        {
+            group_types.push(demand.type_id());
+        }
+    }
+    // The hovered cameo's marker: the factory its order would start at,
+    // by the pull's own rule.
+    if let Some(type_id_name) = hovered_type
+        && let Some(category) = rules
+            .object(type_id_name)
+            .map(production::category_for_object)
+        && tab_categories.contains(&category)
+        && let Some(type_id) = sim.interner().get(type_id_name)
+    {
+        let order_scope = category_scope(slots, selected, category);
+        next_taker = production::next_taker_from_available(
+            sim.production(),
+            able_for(type_id),
+            &order_scope,
+            category,
+        );
+    }
+    // NEXT FREE only where every factory of the group can build every
+    // waiting order; else the next order may go elsewhere.
+    let uniform = group_types.iter().all(|&type_id| {
+        let able = able_for(type_id);
+        scope.iter().all(|id| able.binary_search(id).is_ok())
+    });
+    if scope.len() > 1 && !group_types.is_empty() && uniform {
+        next_free = tab_slots
+            .iter()
+            .filter(|slot| scope.binary_search(&slot.building_id).is_ok())
+            .filter_map(|slot| slot.eta_frames.map(|eta| (eta, slot.building_id)))
+            .min()
+            .map(|(_, building)| building);
+    }
+    QueueMarkers {
+        shared_types,
+        group_types,
+        next_taker,
+        next_free,
+    }
+}
+
 /// Recompute the bar from the live factories, tab and selection, and publish
 /// the per-category scope the sidebar's cameos draw from.
 fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
@@ -437,13 +531,9 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
         return;
     }
     parts.presentation.ensure_frame(parts.sim);
-    let lent_frame = parts
-        .sim
-        .is_lent()
-        .then(|| parts.presentation.frame(parts.sim))
-        .flatten();
+    let frame = parts.presentation.frame(parts.sim);
     let selected_order = per_factory::selected_ids_with_live(parts.sim, parts.input, |id| {
-        lent_frame
+        frame
             .as_deref()
             .is_none_or(|frame| frame.object(id).is_some())
     });
@@ -475,59 +565,32 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
     let scope = selected_scope(&tab_slots, &selected);
     let tab_categories = tab_queue_categories(tab, six_tabs);
     let hovered_type = hovered_cameo_type(parts.presentation);
-    let mut shared_types = Vec::new();
-    let mut group_types = Vec::new();
-    let mut next_taker = None;
-    let mut next_free = None;
-    if let Some(rt) = parts.sim.presentation()
-        && let Some(owner_id) = rt.simulation.session().current_house()
-    {
-        let sim = &rt.simulation;
-        let rules = &rt.resources.rules;
-        let owner = sim.interner().resolve(owner_id);
-        for demand in sim.production().demands().iter().filter(|demand| {
-            demand.owner() == owner_id && tab_categories.contains(&demand.category())
-        }) {
-            if demand.scope().is_empty() {
-                shared_types.push(demand.type_id());
-            } else if scope.len() > 1
-                && demand
-                    .scope()
-                    .iter()
-                    .all(|id| scope.binary_search(id).is_ok())
-            {
-                group_types.push(demand.type_id());
-            }
-        }
-        // The hovered cameo's marker: the factory its order would start at,
-        // by the pull's own rule.
-        if let Some(type_id) = hovered_type.as_deref()
-            && let Some(category) = rules.object(type_id).map(production::category_for_object)
-            && tab_categories.contains(&category)
-        {
-            let order_scope = category_scope(&slots, &selected, category);
-            next_taker = production::next_taker(sim, rules, owner, type_id, &order_scope);
-        }
-        // NEXT FREE only where every factory of the group can build every
-        // waiting order; else the next order may go elsewhere.
-        let uniform = group_types.iter().all(|&type_id| {
-            let able = production::factories_able_to_take(
-                sim,
-                rules,
-                owner,
-                sim.interner().resolve(type_id),
-            );
-            scope.iter().all(|id| able.binary_search(id).is_ok())
-        });
-        if scope.len() > 1 && !group_types.is_empty() && uniform {
-            next_free = tab_slots
-                .iter()
-                .filter(|slot| scope.binary_search(&slot.building_id).is_ok())
-                .filter_map(|slot| slot.eta_frames.map(|eta| (eta, slot.building_id)))
-                .min()
-                .map(|(_, building)| building);
-        }
-    }
+    let QueueMarkers {
+        shared_types,
+        group_types,
+        next_taker,
+        next_free,
+    } = parts.sim.presentation().map_or_else(
+        || QueueMarkers {
+            shared_types: Vec::new(),
+            group_types: Vec::new(),
+            next_taker: None,
+            next_free: None,
+        },
+        |rt| {
+            queue_markers(
+                &rt.simulation,
+                &rt.resources.rules,
+                frame.as_deref(),
+                &slots,
+                &tab_slots,
+                &selected,
+                &scope,
+                tab_categories,
+                hovered_type.as_deref(),
+            )
+        },
+    );
     let shared_places = queue_places(&shared_types, DOCK_PLACES);
     let group_places = queue_places(&group_types, DOCK_PLACES);
     let (placement, above, scale) = placement(parts);
@@ -2596,5 +2659,154 @@ mod tests {
         assert_eq!(click(5_000), Some(BarAction::SelectOnly(7)));
         assert_eq!(click(9_000), Some(BarAction::SelectOnly(9)));
         assert_eq!(click(13_000), Some(BarAction::SelectOnly(4)), "round again");
+    }
+
+    /// Under `PerFactoryQueues=yes`, resolving the hover `next_taker` marker
+    /// and the multi-factory `NEXT FREE` badge against a `presentation_copy`
+    /// reads the frame's captured factory-availability map without touching
+    /// detached entities or trigger state.
+    #[test]
+    fn queue_markers_read_presentation_frame_on_presentation_copy() {
+        use crate::app::presentation::frame_cache::PresentationFrameCache;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::{FrameEffects, Simulation};
+        use std::sync::Arc;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPerFactoryQueues=yes\nBuildSpeed=0.5\nMultipleFactory=0.5\n\
+             MaximumQueuedObjects=10\n\
+             [Countries]\n0=Americans\n\
+             [Americans]\nName=Americans\nSide=GDI\n\
+             [Sides]\nGDI=Americans\n\
+             [BuildingTypes]\n0=GACNST\n1=GAWEAP\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [GACNST]\nName=ConYard\nOwner=Americans\nFactory=BuildingType\nBaseNormal=yes\n\
+             Cost=3000\nStrength=1000\nTechLevel=1\nAdjacent=8\n\
+             [GAWEAP]\nName=WarFactory\nOwner=Americans\nFactory=UnitType\nWeaponsFactory=yes\n\
+             Cost=2000\nStrength=1000\nTechLevel=1\nPrerequisite=GACNST\n\
+             [MTNK]\nName=Grizzly\nOwner=Americans\nCost=700\nStrength=300\nTechLevel=1\n\
+             Prerequisite=GAWEAP\nSpeed=6\n\
+             [Clear]\nBuildable=yes\n",
+        ))
+        .unwrap();
+        assert!(rules.general.per_factory_queues);
+
+        let mut sim = Simulation::with_seed(7);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.intern("Americans");
+        sim.session_mut_for_test().set_current_house_for_test(Some(owner));
+        let mut house = HouseState::new(owner, 0, None, true, 50_000, 10);
+        house.set_country_for_test(Some(owner));
+        sim.houses_mut_for_test().register(house);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+
+        let _yard = sim
+            .spawn_object("GACNST", "Americans", 6, 6, 0, &rules)
+            .expect("spawn conyard");
+        let wf1 = sim
+            .spawn_object("GAWEAP", "Americans", 10, 10, 0, &rules)
+            .expect("spawn wf1");
+        let wf2 = sim
+            .spawn_object("GAWEAP", "Americans", 16, 10, 0, &rules)
+            .expect("spawn wf2");
+
+        let mut host = SimHost::without_drivers_for_test();
+        let mut cache = PresentationFrameCache::default();
+        let asked = crate::app::sidebar_projection::SidebarTypes::every_rules_type(&sim, &rules);
+        host.install(Some(SimRuntime {
+            simulation: sim,
+            resources: Arc::new(SimResources::new(rules.clone())),
+        }));
+        cache.ask_sidebar_types(&host, &asked);
+
+        let eval = |host: &mut SimHost,
+                    cache: &mut PresentationFrameCache,
+                    selected: &[u64],
+                    hovered: Option<&str>| {
+            let slots = per_factory::factory_slots(host);
+            cache.ensure_frame(host);
+            host.ensure_presentation_copy();
+            let frame = cache.frame(host).expect("captured frame");
+            let presentation = host.presentation().expect("presentation copy");
+            let tab_slots = slots_for_tab(&slots, SidebarTab::Vehicle, true);
+            let scope = selected_scope(&tab_slots, selected);
+            queue_markers(
+                &presentation.simulation,
+                &presentation.resources.rules,
+                Some(&frame),
+                &slots,
+                &tab_slots,
+                selected,
+                &scope,
+                tab_queue_categories(SidebarTab::Vehicle, true),
+                hovered,
+            )
+        };
+
+        // Both war factories idle: hover marker picks lowest-id idle taker in scope,
+        // even when available IDs are unsorted.
+        let m = eval(&mut host, &mut cache, &[], Some("MTNK"));
+        assert_eq!(m.next_taker, Some(wf1));
+        assert_eq!(m.next_free, None);
+        assert_eq!(
+            production::next_taker_from_available(
+                host.presentation().unwrap().simulation.production(),
+                &[wf2, wf1],
+                &[],
+                ProductionCategory::Vehicle,
+            ),
+            Some(wf1)
+        );
+        let m = eval(&mut host, &mut cache, &[wf2], Some("MTNK"));
+        assert_eq!(m.next_taker, Some(wf2));
+
+        // Fill both war factories and queue one scoped waiting demand for [wf1, wf2].
+        {
+            let rt = host
+                .write_sim(crate::app::match_runtime::sim_host::SimWrite::Command)
+                .expect("home runtime");
+            for _ in 0..3 {
+                production::queue_demand(
+                    &mut rt.simulation,
+                    &rules,
+                    owner,
+                    "MTNK",
+                    &[wf1, wf2],
+                    false,
+                    &mut FrameEffects::default(),
+                )
+                .expect("queue tank");
+            }
+        }
+        // Even with empty SidebarTypes, waiting demands are captured so NEXT FREE resolves.
+        let mut demand_only_cache = PresentationFrameCache::default();
+        let m = eval(&mut host, &mut demand_only_cache, &[wf1, wf2], Some("MTNK"));
+        assert_eq!(m.next_taker, None, "both factories are busy");
+        assert_eq!(m.group_types.len(), 1, "third order waits in group demand queue");
+        assert!(
+            m.next_free == Some(wf1) || m.next_free == Some(wf2),
+            "uniform group shows NEXT FREE on a presentation copy even without SidebarTypes"
+        );
+
+        // Taking wf2 offline removes it from factories_able_to_take, so NEXT FREE clears.
+        {
+            let rt = host
+                .write_sim(crate::app::match_runtime::sim_host::SimWrite::Command)
+                .expect("home runtime");
+            rt.simulation
+                .entities_mut_for_test()
+                .get_mut_for_test(wf2)
+                .unwrap()
+                .set_building_online_for_test(false);
+        }
+        let m = eval(&mut host, &mut cache, &[wf1, wf2], Some("MTNK"));
+        assert_eq!(
+            m.next_free, None,
+            "offline factory breaks group uniformity on a presentation copy"
+        );
     }
 }

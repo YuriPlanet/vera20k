@@ -4,7 +4,6 @@ use std::net::SocketAddrV4;
 
 use anyhow::{Result, anyhow, ensure};
 
-use crate::app::App;
 use crate::app::AppState;
 use crate::app::lan_service::options::{
     ExtendedOptions, ReceivedOptions, TaggedOptionsBody, accepts_guest_setup, admit_host_room,
@@ -142,20 +141,18 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     .session
                     .accept_campaign_room(Some(room), game_speed)?;
                 super::maps::clear_campaign_transfer(&mut state.frontend, &mut state.match_state);
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let route = state.frontend.chrome.shell_route();
+                let session_mode = state.match_state.session_mode();
                 campaign_room::report_local_files(
                     &state.renderer,
-                    &mut state.frontend,
+                    route,
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.frontend.wol,
                     &mut state.dialogs,
                     &state.shell_layout,
-                    &state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
+                    &mut state.match_state.session,
+                    session_mode,
                     &state.strings,
                     true,
                 )?;
@@ -201,7 +198,7 @@ fn apply_host_room(
                 .match_state
                 .session
                 .accept_campaign_room(None, envelope.game_speed)?;
-            crate::app::shell_network_setup::service_event(
+            crate::app::online_driver::setup::service_event(
                 state,
                 NetworkSetupEvent::HostSetup(options),
             )?;
@@ -224,20 +221,18 @@ fn apply_host_room(
             if let Err(error) = &verified {
                 log::info!("Campaign room files refused: {error:#}");
             }
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
+            let route = state.frontend.chrome.shell_route();
+            let session_mode = state.match_state.session_mode();
             campaign_room::report_local_files(
                 &state.renderer,
-                &mut state.frontend,
+                route,
+                &mut state.frontend.multiplayer_setup,
+                &mut state.frontend.network_setup_protocol,
+                &mut state.frontend.wol,
                 &mut state.dialogs,
                 &state.shell_layout,
-                &state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
+                &mut state.match_state.session,
+                session_mode,
                 &state.strings,
                 verified.is_ok(),
             )?;
@@ -313,27 +308,7 @@ pub(super) fn receive_extended(
                 .map_err(anyhow::Error::from)
                 .and_then(|options| receive_host_options(state, scope, options, host));
             if result.is_err() {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                );
-                let step = super::reject_setup_compatibility(
-                    &state.renderer,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &crate::i18n::tr("VERA:LanOptionsInvalid"),
-                );
-                App::apply_step(state, step);
+                super::reject_setup_compatibility(state, &crate::i18n::tr("VERA:LanOptionsInvalid"));
             }
             result
         }
@@ -369,7 +344,7 @@ fn receive_host_options(
     // This covers a lost departure followed by a new proof for that endpoint.
     for endpoint in departed {
         if let Some(index) = state.match_state.session.network_endpoint_source(endpoint) {
-            crate::app::shell_network_setup::service_event(
+            crate::app::online_driver::setup::service_event(
                 state,
                 NetworkSetupEvent::ParticipantLeft { index },
             )?;

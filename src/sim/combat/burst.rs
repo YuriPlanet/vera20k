@@ -125,4 +125,3 @@ pub fn npatch_burst_slots(
 ) -> i32 {
     burst_slots_for_shot(burst, category, npatch_fixes, false)
 }
-

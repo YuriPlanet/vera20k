@@ -35,52 +35,56 @@ impl ProfileCheck {
     }
     pub(super) fn step(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         rendered: PresentedShell,
         online: bool,
         frame: u32,
     ) -> Result<ProfileStep> {
-        let lobby = if online {
-            rendered == PresentedShell::WolLobby && online::online_lobby_settled(&state.frontend)
-        } else {
-            rendered == PresentedShell::LanLobby && lobby_settled(&state.frontend)
-        };
-        if self.backed && lobby {
-            self.backed = false;
-            if self.restored.is_some() {
-                return Ok(ProfileStep::Exit);
-            }
-            self.reconstructing = true;
-            return Ok(ProfileStep::Recreate);
-        }
-        if rendered != PresentedShell::NetworkSetup
-            || !(if online {
-                online::online_setup_settled(&state.frontend, &state.shell_layout, true)
-            } else {
-                setup_settled(&state.frontend, &state.shell_layout, true)
-            })
         {
-            return Ok(if self.backed {
-                ProfileStep::Waiting
+            let owners = host.owners();
+            let lobby = if online {
+                rendered == PresentedShell::WolLobby
+                    && online::online_lobby_settled(&owners.frontend)
             } else {
-                ProfileStep::Ordinary
-            });
-        }
-        ensure!(
-            state
-                .match_state
-                .session
-                .network_setup()
-                .is_some_and(|launch| launch.humans.len() == 1)
-                && state
+                rendered == PresentedShell::LanLobby && lobby_settled(&owners.frontend)
+            };
+            if self.backed && lobby {
+                self.backed = false;
+                if self.restored.is_some() {
+                    return Ok(ProfileStep::Exit);
+                }
+                self.reconstructing = true;
+                return Ok(ProfileStep::Recreate);
+            }
+            if rendered != PresentedShell::NetworkSetup
+                || !(if online {
+                    online::online_setup_settled(&owners.frontend, owners.shell_layout, true)
+                } else {
+                    setup_settled(&owners.frontend, owners.shell_layout, true)
+                })
+            {
+                return Ok(if self.backed {
+                    ProfileStep::Waiting
+                } else {
+                    ProfileStep::Ordinary
+                });
+            }
+            ensure!(
+                owners
                     .match_state
                     .session
-                    .network_map_metadata()
-                    .is_some_and(|meta| meta.player_capacity >= 30),
-            "profile check needs the host alone on an admitted30-capable map"
-        );
+                    .network_setup()
+                    .is_some_and(|launch| launch.humans.len() == 1)
+                    && owners
+                        .match_state
+                        .session
+                        .network_map_metadata()
+                        .is_some_and(|meta| meta.player_capacity >= 30),
+                "profile check needs the host alone on an admitted30-capable map"
+            );
+        }
         if self.reconstructing {
-            let restored = snapshot(&state.match_state.session, frame)?;
+            let restored = snapshot(host.owners().match_state.session, frame)?;
             let before = self.before.as_ref().context("remembered profile")?;
             ensure!(
                 restored["map"] == before["map"]
@@ -92,7 +96,7 @@ impl ProfileCheck {
                 "Back/Create lost extended or native setup choices"
             );
             self.restored = Some(restored);
-            setup_button(state, crate::ui::multiplayer_setup::BACK)?;
+            setup_button(host, crate::ui::multiplayer_setup::BACK)?;
             self.backed = true;
             self.reconstructing = false;
             return Ok(ProfileStep::Waiting);
@@ -108,23 +112,26 @@ impl ProfileCheck {
             (SetupColumn::Color, 1, 1),
         ];
         if let Some(&(column, row, value)) = choices.get(self.choice) {
-            if self.popup.select(state, column, row, value)? {
+            if self.popup.select(host, column, row, value)? {
                 self.choice += 1;
             }
             return Ok(ProfileStep::Waiting);
         }
-        let session = &state.match_state.session;
-        ensure!(
-            session.network_display_ai(1) == Some(crate::skirmish_launch::AiDifficulty::Hard)
-                && session
-                    .network_row_choices(1)
-                    .is_some_and(|slot| !slot.country_random
-                        && !slot.color_random
-                        && slot.color_index == 1),
-            "actual combo choices were not applied"
-        );
-        self.before = Some(snapshot(&state.match_state.session, frame)?);
-        setup_button(state, crate::ui::multiplayer_setup::BACK)?;
+        {
+            let owners = host.owners();
+            let session = owners.match_state.session;
+            ensure!(
+                session.network_display_ai(1) == Some(crate::skirmish_launch::AiDifficulty::Hard)
+                    && session
+                        .network_row_choices(1)
+                        .is_some_and(|slot| !slot.country_random
+                            && !slot.color_random
+                            && slot.color_index == 1),
+                "actual combo choices were not applied"
+            );
+            self.before = Some(snapshot(session, frame)?);
+        }
+        setup_button(host, crate::ui::multiplayer_setup::BACK)?;
         self.backed = true;
         Ok(ProfileStep::Waiting)
     }
@@ -144,51 +151,58 @@ impl SetupComboInput {
     /// Returns true only after the requested row was clicked on a presented popup.
     pub(super) fn select(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         column: SetupColumn,
         row: usize,
         value: i32,
     ) -> Result<bool> {
         if let Some((control, index, expected)) = self.popup.take() {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            let view = setup::view(
-                &state.renderer,
-                &state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-            )
-            .context("presented setup combo")?;
-            let open = setup_input::open_list(
-                &state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.match_state,
-            );
-            ensure!(
-                expected == value
-                    && open.map(|(id, _)| id) == Some(control)
-                    && view
-                        .combo(control)
-                        .is_some_and(|combo| combo.row as usize == row
-                            && combo
-                                .choices
-                                .get(index)
-                                .is_some_and(|choice| choice.value == value)),
-                "setup popup changed before its rendered choice click"
-            );
-            let popup = open.context("presented setup popup geometry")?.1.popup;
+            let popup = {
+                let owners = host.owners();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        owners.frontend.chrome.shell_route(),
+                        owners.frontend.chrome.screen(),
+                    ),
+                    owners.shell_rules,
+                    owners.match_state.sim_runtime.rules(),
+                );
+                let ctx = owners.frontend.setup_view_ctx(
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                );
+                let view = setup::view(
+                    owners.renderer,
+                    &ctx,
+                    owners.dialogs,
+                    owners.shell_layout,
+                    owners.maps,
+                    rules,
+                    owners.process_assets,
+                    owners.strings,
+                )
+                .context("presented setup combo")?;
+                let dialog = setup::dialog(
+                    owners.frontend.wol,
+                    owners.shell_layout,
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                );
+                let open = setup_input::open_list(dialog, owners.dialogs);
+                ensure!(
+                    expected == value
+                        && open.map(|(id, _)| id) == Some(control)
+                        && view
+                            .combo(control)
+                            .is_some_and(|combo| combo.row as usize == row
+                                && combo
+                                    .choices
+                                    .get(index)
+                                    .is_some_and(|choice| choice.value == value)),
+                    "setup popup changed before its rendered choice click"
+                );
+                open.context("presented setup popup geometry")?.1.popup
+            };
             let Some(rect) = popup.row_rect(index) else {
                 // Player shows only three rows. Scroll the retained item through
                 // normal input, then require another presentation before clicking.
@@ -200,17 +214,18 @@ impl SetupComboInput {
                     geometry.metrics.arrow_h,
                 )[usize::from(down)];
                 setup_click(
-                    state,
+                    host,
                     RectPx::new(x, y, bar.w - 2, geometry.metrics.arrow_h),
                 );
+                let owners = host.owners();
+                let dialog = setup::dialog(
+                    owners.frontend.wol,
+                    owners.shell_layout,
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                );
                 ensure!(
-                    setup_input::open_list(
-                        &state.frontend,
-                        &state.dialogs,
-                        &state.shell_layout,
-                        &state.match_state
-                    )
-                    .is_some_and(|(id, list)| {
+                    setup_input::open_list(dialog, owners.dialogs).is_some_and(|(id, list)| {
                         id == control
                             && if down {
                                 list.popup.first > popup.first
@@ -223,83 +238,82 @@ impl SetupComboInput {
                 self.popup = Some((control, index, value));
                 return Ok(false);
             };
-            setup_click(state, rect);
+            setup_click(host, rect);
+            let owners = host.owners();
+            let dialog = setup::dialog(
+                owners.frontend.wol,
+                owners.shell_layout,
+                owners.match_state.session,
+                owners.match_state.session_mode(),
+            );
             ensure!(
-                setup_input::open_list(
-                    &state.frontend,
-                    &state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state
-                )
-                .is_none(),
+                setup_input::open_list(dialog, owners.dialogs).is_none(),
                 "setup combo input did not close popup"
             );
             return Ok(true);
         }
-        let control = setup_control_at_row(state, column, row)?.context("visible setup raw row")?;
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let view = setup::view(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
-        )
-        .context("setup combo view")?;
-        let combo = view.combo(control).context("setup combo")?;
-        ensure!(
-            combo.enabled && combo.visible,
-            "setup combo is not interactive"
-        );
-        let index = combo
-            .choices
-            .iter()
-            .position(|choice| choice.value == value)
-            .context("legal setup item")?;
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let layout = setup_input::layout(
-            &state.renderer,
-            &state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.match_state,
-            rules,
-            &state.process_assets,
-            &state.strings,
-        );
-        let face = layout.control_rect(control).context("setup combo face")?;
-        setup_click(
-            state,
-            crate::ui::skirmish_shell::combo_arrow_hit_rect(face, layout.page.scale),
-        );
-        ensure!(
-            setup_input::open_list(
-                &state.frontend,
-                &state.dialogs,
-                &state.shell_layout,
-                &state.match_state
+        let control = setup_control_at_row(host, column, row)?.context("visible setup raw row")?;
+        let (index, arrow_rect) = {
+            let owners = host.owners();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
+                ),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
+            );
+            let ctx = owners.frontend.setup_view_ctx(
+                owners.match_state.session,
+                owners.match_state.session_mode(),
+            );
+            let view = setup::view(
+                owners.renderer,
+                &ctx,
+                owners.dialogs,
+                owners.shell_layout,
+                owners.maps,
+                rules,
+                owners.process_assets,
+                owners.strings,
             )
-            .map(|(id, _)| id)
-                == Some(control),
+            .context("setup combo view")?;
+            let combo = view.combo(control).context("setup combo")?;
+            ensure!(
+                combo.enabled && combo.visible,
+                "setup combo is not interactive"
+            );
+            let index = combo
+                .choices
+                .iter()
+                .position(|choice| choice.value == value)
+                .context("legal setup item")?;
+            let layout = setup_input::layout(
+                owners.renderer,
+                &ctx,
+                owners.dialogs,
+                owners.shell_layout,
+                owners.maps,
+                rules,
+                owners.process_assets,
+                owners.strings,
+            );
+            let face = layout.control_rect(control).context("setup combo face")?;
+            (
+                index,
+                crate::ui::skirmish_shell::combo_arrow_hit_rect(face, layout.page.scale),
+            )
+        };
+        setup_click(host, arrow_rect);
+        let owners = host.owners();
+        let dialog = setup::dialog(
+            owners.frontend.wol,
+            owners.shell_layout,
+            owners.match_state.session,
+            owners.match_state.session_mode(),
+        );
+        ensure!(
+            setup_input::open_list(dialog, owners.dialogs).map(|(id, _)| id) == Some(control),
             "actual setup combo arrow did not open"
         );
         self.popup = Some((control, index, value));

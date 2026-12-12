@@ -817,17 +817,21 @@ impl Simulation {
         let Some(target_type) = self.object_type(target.type_ref(), rules) else {
             return;
         };
+        let source_house = source.owner();
+        let target_house = target.owner();
+        let target_is_unit = target.category() == crate::map::entities::EntityCategory::Unit;
+        let target_strength = target_type.strength;
         let source_cost = cost_of(
             &self.interner,
             &self.houses,
-            source.owner(),
+            source_house,
             source_type,
             rules,
         );
         let target_cost = cost_of(
             &self.interner,
             &self.houses,
-            target.owner(),
+            target_house,
             target_type,
             rules,
         );
@@ -837,7 +841,7 @@ impl Simulation {
         let gains = !rules.ares()
             || !self
                 .house_alliances
-                .is_allied(&self.interner, target.owner(), source.owner());
+                .is_allied(&self.interner, target_house, source_house);
         if gains && source_type.trainable {
             self.substrate
                 .entities
@@ -852,19 +856,56 @@ impl Simulation {
                     rules.general.veteran_cap,
                 );
         }
+        let sink_directly = if target_is_unit && rules.phobos() {
+            target_type
+                .sinkable_squid_grab()
+                .unwrap_or(rules.general.sinkable_squid_grab)
+        } else {
+            // Phobos `Sinkable_SquidGrab` belongs to UnitTypeExt; a non-Unit
+            // victim, or a game with Phobos off, keeps the stock
+            // `IsSinking=1` / Destroyed / Stun block.
+            true
+        };
+        let c4_warhead = rules.bridge_warheads.c4_name.clone();
         self.parasite_exit_unit(owner, rules, effects);
-        begin_living_ship_sinking(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
-            victim,
-            crate::sim::world::LivingSinkTrigger::ParasiteCull,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, effects);
+        if sink_directly {
+            begin_living_ship_sinking(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &mut self.interner,
+                &self.session,
+                &mut self.sound_events,
+                &self.houses,
+                victim,
+                crate::sim::world::LivingSinkTrigger::ParasiteCull,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+        } else {
+            // Phobos `0x629C67`: `ReceiveDamage(&Strength, 0,
+            // C4Warhead, pOwner, true, false, pOwner->Owner)`. The ordinary
+            // death receiver then applies `UnitTypeExt::Sinkable` and the
+            // Water/warp checks instead of forcing the living sink here.
+            let warhead = self.interner.intern(&c4_warhead);
+            let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                victim,
+                target_strength,
+                0,
+                owner,
+                Some(source_house),
+                warhead,
+                crate::sim::combat::ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: false,
+                },
+            );
+            self.commit_direct_damage_receiver(
+                rules,
+                Some(rules.overlay_registry()),
+                event,
+                effects,
+            );
+        }
         reset_parasite_grapple(
             self.object_placement_scope_depth(),
             &mut self.substrate,

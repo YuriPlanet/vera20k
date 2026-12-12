@@ -1,4 +1,5 @@
 import { stopRunningEngine } from '../../backend/tauriBridge';
+import { closeColorPickerMenu } from '../../features/colorPicker';
 import { closeCustomSelectMenu } from '../../features/customSelect';
 import { L, state, tr } from '../../state/store';
 import { previewRuntime } from '../../ui/mapPreviews';
@@ -56,6 +57,8 @@ export function createModalSession(): {
 
 export function openModal(html: string): HTMLElement {
   closeLangMenu();
+  closeColorPickerMenu();
+  closeCustomSelectMenu();
   modalHooks.onCloseCreditsIfOpen();
   activeModalCleanup?.();
   activeModalCleanup = null;
@@ -72,6 +75,7 @@ export function openModal(html: string): HTMLElement {
 
 export function closeModal(): void {
   closeLangMenu();
+  closeColorPickerMenu();
   closeCustomSelectMenu();
   activeModalCleanup?.();
   activeModalCleanup = null;

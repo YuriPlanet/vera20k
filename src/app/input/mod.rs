@@ -28,13 +28,12 @@ pub(crate) use vera20k_app_presentation::app::input::{
 
 // Menus-layer input modules (re-exported from `vera20k-app-menus`)
 pub(crate) use vera20k_app_menus::app::input::{
-    abort, connection, dialog_page, diplomacy, in_game_options, in_game_shell_layout, keyboard,
-    menus_state, pause_menu, restate, sound, surrender,
+    abort, connection, diplomacy, in_game_options, in_game_shell_layout, keyboard, menus_state,
+    pause_menu, restate, sound, surrender,
 };
 
-// Pages-layer input modules
-pub(crate) mod coop_score;
-pub(crate) mod multiplayer_setup;
+// Pages-layer input modules (re-exported from `vera20k-app-online`)
+pub(crate) use vera20k_app_online::app::input::{coop_score, multiplayer_setup};
 
 // Entry-layer input modules
 pub(crate) mod ime;

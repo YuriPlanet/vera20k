@@ -1176,6 +1176,10 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
         .unwrap();
     sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, rules)
         .unwrap();
+    // This fixture queries range before the first normal house update.
+    sim.assess_power_for_test(rules);
+    assert_eq!(sim.building_operational_state(cannon, rules), Some(true));
+
     // Ground tank at 7 cells: past AGGattling Range=6 (1536 leptons).
     let tank = sim
         .spawn_object("MTNK", "Russians", 19, 12, 0, rules)
@@ -1223,10 +1227,23 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
         "YAGGUN AA weapon (AAGattCann, Range=12) must reject airborne target beyond 3072 leptons 3D"
     );
 
-    // Same 3072-lepton 3D boundary for an Aircraft (ORCA) at altitude ~520 leptons.
-    let aircraft = sim
-        .spawn_object_at_height("ORCA", "Russians", 22, 12, 0, 5, rules)
-        .unwrap();
+    // Spawn level describes the cell. The flight query reads exact height.
+    let aircraft = sim.spawn_object("ORCA", "Russians", 22, 12, 0, rules).unwrap();
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .get_mut(aircraft)
+        .unwrap()
+        .position
+        .set_height(false, 520, terrain.as_ref(), None);
+    assert_eq!(
+        crate::sim::movement::air_movement::current_fly_height(
+            sim.entities().get(aircraft).unwrap(),
+            sim.entities().on_bridge(aircraft),
+            terrain.as_ref(),
+        ),
+        520
+    );
     let air_in_err =
         sim.selected_weapon_fire_error(rules, cannon, TargetKind::Entity(aircraft), true);
     assert!(

@@ -24,7 +24,8 @@ app-menus = ["app"]
 
 [features]
 wasm = [
-    "vera20k-core/wasm",
+    "vera20k-sim/wasm",
+    "vera20k-net/wasm",
     "vera20k-i18n/wasm",
     "vera20k-ui/wasm",
     "vera20k-audio/wasm",
@@ -36,7 +37,7 @@ wasm = [
 ]
 wasm-threads = [
     "wasm",
-    "vera20k-core/wasm-threads",
+    "vera20k-sim/wasm-threads",
     "vera20k-render/wasm-threads",
     "vera20k-app-leaf/wasm-threads",
     "vera20k-app-match/wasm-threads",
@@ -44,7 +45,7 @@ wasm-threads = [
     "vera20k-app-presentation/wasm-threads",
 ]
 dev-overlays = [
-    "vera20k-core/dev-overlays",
+    "vera20k-sim/dev-overlays",
     "vera20k-app-leaf/dev-overlays",
     "vera20k-app-match/dev-overlays",
     "vera20k-app-input/dev-overlays",
@@ -57,7 +58,7 @@ video = [
     "vera20k-app-presentation/video",
 ]
 telemetry-dashboard = [
-    "vera20k-core/telemetry",
+    "vera20k-sim/telemetry",
     "vera20k-app-leaf/telemetry-dashboard",
     "vera20k-app-match/telemetry-dashboard",
     "vera20k-app-input/telemetry-dashboard",
@@ -66,14 +67,14 @@ telemetry-dashboard = [
 debug-tools = [
     "telemetry-dashboard",
     "dev-overlays",
-    "vera20k-core/debug-tools",
+    "vera20k-sim/debug-tools",
     "vera20k-app-leaf/debug-tools",
     "vera20k-app-match/debug-tools",
     "vera20k-app-input/debug-tools",
     "vera20k-app-presentation/debug-tools",
 ]
 perf = [
-    "vera20k-core/telemetry",
+    "vera20k-sim/telemetry",
     "vera20k-render/perf",
     "vera20k-app-leaf/perf",
     "vera20k-app-match/perf",
@@ -82,7 +83,8 @@ perf = [
 ]
 # Test helpers higher client crates' tests use; their dev-dependencies enable it.
 test-support = [
-    "vera20k-core/test-support",
+    "vera20k-sim/test-support",
+    "vera20k-net/test-support",
     "vera20k-i18n/test-support",
     "vera20k-ui/test-support",
     "vera20k-audio/test-support",
@@ -97,7 +99,16 @@ test-focus = []
 tests-app-menus = []
 
 [dependencies]
-vera20k-core = { path = "../.." }
+# The engine crates the layer names, rather than `vera20k-core`, which also
+# carries the crates above the simulation (VERA AI, the team scripts, the
+# module host, the headless loader, play-cli): an edit to one of them rebuilds
+# only the crates that name it. The client crate plugs their drivers into each
+# match (`SimHost::new`).
+vera20k-util = { path = "../../util" }
+vera20k-rules = { path = "../../rules" }
+vera20k-map = { path = "../../map" }
+vera20k-sim = { path = "../../sim" }
+vera20k-net = { path = "../../net" }
 vera20k-gui = { path = "../../../crates/gui" }
 vera20k-i18n = { path = "../../i18n" }
 vera20k-ui = { path = "../../ui" }
@@ -115,7 +126,8 @@ winit = { workspace = true }
 winit = { workspace = true, features = ["android-game-activity"] }
 
 [dev-dependencies]
-vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
+vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
+vera20k-net = { path = "../../net", features = ["test-support"] }
 vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
 vera20k-ui = { path = "../../ui", features = ["test-support"] }
 vera20k-audio = { path = "../../audio", features = ["test-support"] }

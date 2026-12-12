@@ -16,7 +16,7 @@ mod layout_spec;
 pub mod power_bar_anim;
 mod sidebar_view;
 
-use crate::sim::production::ProductionCategory;
+use crate::sim::production_types::ProductionCategory;
 
 pub use frame::{BOTTOM_STRIP_HEIGHT_PX, Edge, PanelPlaces, SidebarFrame};
 pub use layout_spec::{
@@ -254,7 +254,7 @@ pub struct SidebarItem {
     /// (SidebarImage), but section names are unique.
     pub super_weapon_section: Option<String>,
     /// Derived native Super display; factories keep their own status owner.
-    pub super_weapon_display: Option<crate::sim::superweapon::SuperWeaponDisplay>,
+    pub super_weapon_display: Option<crate::sim::superweapon_view::SuperWeaponDisplay>,
 }
 
 impl SidebarItem {

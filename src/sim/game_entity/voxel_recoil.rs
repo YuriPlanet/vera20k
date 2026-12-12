@@ -101,6 +101,18 @@ impl GameEntity {
         }
     }
 
+    /// Phobos `UnitExt::RecordRecoilData` (`Ext/Unit/Body.cpp:423-460`):
+    /// a Unit's shot zeroes both parts' travel before arming them. The
+    /// native arm preserves displacement; this helper is the Phobos arm.
+    pub(crate) fn record_phobos_voxel_recoil(&mut self, has_turret: bool) {
+        if has_turret && let Some(recoil) = self.voxel_recoil.as_mut() {
+            for part in &mut recoil.parts {
+                part.travel = 0.0;
+                part.fire();
+            }
+        }
+    }
+
     /// Whether [`Self::update_voxel_recoil`] moves a part: one is recoiling.
     /// A part at rest (state 0) keeps its values.
     pub(crate) fn voxel_recoil_moves(&self) -> bool {

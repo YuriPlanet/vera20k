@@ -42,15 +42,12 @@ pub mod sim_worker;
 use vera20k_i18n::i18n;
 use vera20k_map::{map, rules};
 use vera20k_rules::assets;
-mod sim {
-    pub use vera20k_sim::sim::*;
-    pub use vera20k_sim_snapshot::sim::{headless_scenario, replay, snapshot};
-}
+use vera20k_sim::sim;
 use vera20k_ui::ui;
 use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use vera20k_headless::headless_scenario;
 #[cfg(any(test, feature = "test-support"))]
 use vera20k_rules::test_fixture;

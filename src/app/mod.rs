@@ -49,8 +49,8 @@ mod browser_lifecycle;
 pub(crate) mod campaign_defeat;
 pub(crate) mod campaign_victory;
 pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
-pub(crate) mod cheat_panel;
-pub(crate) mod cheat_panel_runtime;
+pub(crate) use vera20k_app_leaf::app::cheat_panel;
+pub(crate) use vera20k_app_input::app::cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
 mod cncnet;
 #[cfg(any(
@@ -62,7 +62,7 @@ pub(crate) use vera20k_app_presentation::app::mobile_hud;
 pub(crate) use external_launch::SpawnAction;
 pub(crate) use vera20k_app_presentation::app::commander_feedback;
 pub(crate) use vera20k_app_leaf::app::config;
-mod cooperative_round;
+pub(crate) use vera20k_app_online::app::cooperative_round;
 #[cfg(feature = "debug-tools")]
 pub(crate) use vera20k_app_input::app::debug_tools;
 mod device_loss;
@@ -133,7 +133,7 @@ pub(crate) use vera20k_app_leaf::app::movie_subtitles;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod network_goodbye;
 pub(crate) use vera20k_app_frontend::app::new_mod;
-pub(crate) mod online_steps;
+pub(crate) mod online_driver;
 pub(crate) use vera20k_app_leaf::app::outcome_banner_art;
 pub(crate) mod persistence;
 pub(crate) use vera20k_app_leaf::app::phobos_version;
@@ -144,7 +144,7 @@ pub(crate) use vera20k_app_leaf::app::session_types;
 pub(crate) use vera20k_app_leaf::app::process_assets;
 #[cfg(all(test, tests_app_leaf_host))]
 mod process_assets_session_tests;
-use vera20k_app_leaf::app::process_exit;
+pub(crate) use vera20k_app_leaf::app::process_exit;
 use vera20k_app_leaf::app::process_random;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) use vera20k_app_leaf::app::process_stats;
@@ -164,9 +164,10 @@ use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
 pub(crate) use vera20k_app_services::app::services_protocol;
 pub(crate) use vera20k_app_frontend::app::shell_campaign;
+pub(crate) mod shell_capture_driver;
 pub(crate) mod shell_cursor_context;
 pub(crate) mod shell_driver;
-pub(crate) mod shell_lan;
+pub(crate) use vera20k_app_online::app::shell_lan;
 pub(crate) use vera20k_app_frontend::app::shell_load_saved_game;
 pub(crate) use vera20k_app_frontend::app::shell_main_menu;
 pub(crate) use vera20k_app_frontend::app::shell_maps;
@@ -180,7 +181,7 @@ pub(crate) use vera20k_app_frontend::app::shell_menu;
 pub(crate) use vera20k_app_frontend::app::shell_mod_import;
 pub(crate) use vera20k_app_frontend::app::shell_mods;
 pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
-pub(crate) mod shell_network_setup;
+pub(crate) use vera20k_app_online::app::shell_network_setup;
 pub(crate) use vera20k_app_frontend::app::shell_random_map;
 pub(crate) use vera20k_app_leaf::app::shell_route;
 pub(crate) use vera20k_app_leaf::app::shell_rules;
@@ -189,7 +190,7 @@ pub(crate) use vera20k_app_frontend::app::shell_saved_seeds;
 pub(crate) use vera20k_app_frontend::app::shell_skirmish;
 pub(crate) use vera20k_app_frontend::app::shell_skirmish_setups;
 pub(crate) use vera20k_app_frontend::app::shell_skirmish_team_menus;
-pub(crate) mod shell_wol;
+pub(crate) use vera20k_app_online::app::shell_wol;
 pub(crate) mod shell_wol_driver;
 pub(crate) use vera20k_app_presentation::app::sidebar_projection;
 pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
@@ -509,11 +510,11 @@ impl App {
 
         let mut app = Self::default();
         app.replay_request = Some(ReplayLaunchRequest {
-            replay: std::sync::Arc::clone(&request.replay),
-            retail_dir: request.retail_dir.clone(),
+            replay: std::sync::Arc::clone(request.replay()),
+            retail_dir: request.retail_dir().to_path_buf(),
             capture_output: None,
-            replay_sha256: request.replay_sha256.clone(),
-            map_beside: request.map_beside.clone(),
+            replay_sha256: request.replay_sha256().to_owned(),
+            map_beside: request.map_beside().map(str::to_owned),
             video: Some(request.clone()),
         });
         app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(Box::new(

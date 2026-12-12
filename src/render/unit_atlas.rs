@@ -1407,17 +1407,19 @@ impl ShadowModel {
                 || rules.warheads_iter().any(|warhead| {
                     warhead.is_locomotor && warhead.locomotor == LocomotorKind::Jumpjet
                 }));
-        (aircraft
-            || own_jumpjet
-            || lifted
-            || (object.locomotor == LocomotorKind::Drive && !object.considered_aircraft))
-            .then_some(Self {
-                index: object.voxel_shadow_index(),
-                considered_aircraft: object.considered_aircraft,
-                aircraft,
-                jumpjet: own_jumpjet || lifted,
-                ground: vehicle && !own_jumpjet,
-            })
+        let ground_vehicle = vehicle
+            && !own_jumpjet
+            && matches!(
+                object.locomotor,
+                LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Tunnel
+            );
+        (aircraft || own_jumpjet || lifted || ground_vehicle).then_some(Self {
+            index: object.voxel_shadow_index(),
+            considered_aircraft: object.considered_aircraft,
+            aircraft,
+            jumpjet: own_jumpjet || lifted,
+            ground: vehicle && !own_jumpjet,
+        })
     }
 }
 
@@ -1598,6 +1600,7 @@ impl UnitModel {
             && let Some(shadow) = self.shadow
             && (shadow.aircraft
                 || shadow.jumpjet
+                || shadow.ground
                 || (params.slope_type == 0 && key.frame == GROUNDED_SHADOW_FRAME_FLAG))
             && let Some(body) = &self.body
         {
@@ -2324,6 +2327,37 @@ impl UnitAtlas {
             atlas.place_test_sprite(sprite);
         }
         atlas
+    }
+
+    /// An atlas populated with centered indexed pixel sprites for cross-crate
+    /// shadow-masking unit tests.
+    pub fn from_test_pixel_sprites(sprites: Vec<(UnitSpriteKey, Vec<u8>, u32, u32)>) -> Self {
+        Self::from_test_sprites(
+            sprites
+                .into_iter()
+                .map(|(key, pixels, width, height)| {
+                    let offset_x = -(width as f32) / 2.0;
+                    let offset_y = -(height as f32) / 2.0;
+                    CachedUnitSprite {
+                        key,
+                        pixels,
+                        width,
+                        height,
+                        offset_x,
+                        offset_y,
+                        native_draw_bounds: Some([
+                            offset_x as i32,
+                            offset_y as i32,
+                            width as i32,
+                            height as i32,
+                        ]),
+                        shadow_center: None,
+                        pool_bytes: 0,
+                        hd: None,
+                    }
+                })
+                .collect(),
+        )
     }
 
     /// Place `sprite` as a first-use draw does.

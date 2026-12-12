@@ -2,7 +2,7 @@
 use super::*;
 use crate::rules::object_type::ObjectCategory;
 use crate::sim::intern::StringInterner;
-use crate::sim::production::BuildOption;
+use crate::sim::production_types::BuildOption;
 use serde::Deserialize;
 
 #[derive(Deserialize)]

@@ -6,10 +6,10 @@
 //! online HTTPS/relay live service, lobby phrase localization, services
 //! protocol vocabulary, and external spawn room / CnCNet spawn request codecs.
 //!
-//! Sits strictly above `vera20k-app-match` and `vera20k-app-leaf` (and
-//! `render`/`ui`/`audio`/`i18n`/`core`), and strictly below every higher
-//! client layer (`Messages`, `Input`, `Presentation`, `Menus`, `Pages`,
-//! `Navigation`, `Entry`).
+//! Sits strictly above `vera20k-app-match` and `vera20k-app-leaf` (`render`/
+//! `ui`/`audio`/`i18n` and the engine crates up to `vera20k-sim` and
+//! `vera20k-net`), and strictly below every higher client layer (`Messages`,
+//! `Input`, `Presentation`, `Menus`, `Pages`, `Navigation`, `Entry`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -32,12 +32,16 @@
 compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths services-layer modules expect.
-use vera20k_core::{map, net, rules, sim, skirmish_launch, skirmish_modes, util};
 use vera20k_i18n::i18n;
+use vera20k_map::{map, rules, skirmish_modes};
+use vera20k_net::net;
+use vera20k_sim::sim;
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_ui::ui;
+use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]
-use vera20k_core::{assets, test_fixture};
+use vera20k_rules::{assets, test_fixture};
 
 #[path = ".."]
 pub mod app {

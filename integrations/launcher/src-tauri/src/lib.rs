@@ -214,6 +214,7 @@ pub fn run() {
             commands::system::detect_install,
             commands::engine::vera_version,
             commands::engine::vera_probe,
+            vera_cli::options::vera_game_options,
             commands::engine::vera_generate_map,
             commands::catalog::list_local_maps,
             commands::catalog::list_local_mods,

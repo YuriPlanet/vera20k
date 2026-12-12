@@ -1,5 +1,5 @@
 import type { BackdropMode } from '../earth/spinningEarth';
-import type { AudioCueEvents, DiscordRpcStatus, EngineSettings, RetailArchiveStatus } from '../backend/tauriBridge';
+import type { AudioCueEvents, DiscordRpcStatus, EngineRunningState, EngineSettings, RetailArchiveStatus } from '../backend/tauriBridge';
 import { UI_LANG_OPTIONS, pickLang, type UiLang } from '../i18n/translations';
 import { renderFlagSvg, uiLangFlagCode } from './flags';
 import {
@@ -17,10 +17,15 @@ import {
   type MenuMusicTrack,
 } from './menuMusic';
 
-export type SettingsTab = 'install' | 'engine' | 'launcher';
+import { mountGameOptions } from './gameOptions';
+import { gameText } from './gameOptionsText';
+
+export type SettingsTab = 'install' | 'game' | 'engine' | 'launcher';
 
 export interface SettingsModalContext {
   lang: UiLang;
+  activeMod: string | null;
+  refreshGameRules: () => Promise<boolean>;
   online: {
     lobbyUrl: string;
   };
@@ -50,6 +55,7 @@ export interface SettingsModalContext {
     menuMusicExtraTracks: boolean;
     retailArchives: RetailArchiveStatus[];
     engineSettings: EngineSettings;
+    running?: EngineRunningState | null;
   };
   updateSummary: string;
   hasPendingUpdate: boolean;
@@ -440,17 +446,6 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
       </div>
 
-      <div class="text-[11px] text-[#7ea4cc] px-1">
-        ${esc(
-          L(
-            'Note: Fullscreen, zoom, 4:3 aspect ratio, and VSync are stored in VERA.INI via the in-game Options menu.',
-            '提示：全屏模式、画面缩放、4:3 比例与垂直同步 (VSync) 保存在 VERA.INI 中，可在游戏内“选项”界面调整。',
-            'Hinweis: Vollbild, Zoom, 4:3-Seitenverhältnis und VSync werden über das Optionen-Menü im Spiel in VERA.INI gespeichert.',
-            'หมายเหตุ: โหมดเต็มจอ ซูม สัดส่วน 4:3 และ VSync จะถูกบันทึกไว้ใน VERA.INI ผ่านเมนูตัวเลือกภายในเกม',
-            'Lưu ý: Toàn màn hình, thu phóng, tỉ lệ 4:3 và VSync được lưu trong VERA.INI qua menu Tùy Chọn trong game.'
-          )
-        )}
-      </div>
     `;
 
     const currentLangOpt = UI_LANG_OPTIONS.find((o) => o.code === ctx.lang) ?? UI_LANG_OPTIONS[0];
@@ -850,13 +845,15 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
             )}</h2>
             <button id="acc-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
           </div>
-          <div class="flex items-center gap-1 -mx-1">
+          <div class="control-center-tabs flex items-center gap-1 -mx-1 flex-wrap">
+            ${tabBtn('game', gameText(ctx.lang, 'Game Options'))}
             ${tabBtn('install', L('Install & Paths', '安装与路径', 'Installation & Pfade', 'การติดตั้ง & โฟลเดอร์', 'Cài Đặt & Đường Dẫn'))}
             ${tabBtn('engine', L('Engine & Graphics', '引擎与画质', 'Engine & Grafik', 'เอนจิน & กราฟิก', 'Engine & Đồ Họa'))}
             ${tabBtn('launcher', L('Launcher & Performance', '启动器与性能', 'Launcher & Leistung', 'ลอนเชอร์ & ประสิทธิภาพ', 'Trình Khởi Chạy & Hiệu Năng'))}
           </div>
         </div>
 
+        ${activeTab === 'game' ? '<div data-game-options></div>' : `
         <div class="p-5 space-y-3.5 text-xs overflow-y-auto flex-1 min-h-0">
           ${activeTab === 'install' ? installTabHtml : activeTab === 'engine' ? engineTabHtml : launcherTabHtml}
         </div>
@@ -868,9 +865,33 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <button id="acc-save-close" class="btn-cobalt h-8 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
             L('Save & Close', '保存并关闭', 'Speichern & Schließen', 'บันทึก & ปิด', 'Lưu & Đóng')
           )}</button>
-        </div>
+        </div>`}
       </div>
     `);
+
+    const gameHost = root.querySelector<HTMLElement>('[data-game-options]');
+    const openInstall = () => { activeTab = 'install'; render(); };
+    const game = gameHost && ctx.isTauri && ctx.engine.veraBin && ctx.engine.ra2Dir
+      ? mountGameOptions(gameHost, {
+          target: { veraBin: ctx.engine.veraBin, ra2Dir: ctx.engine.ra2Dir, modFolder: ctx.activeMod, lang: ctx.lang },
+          running: Boolean(ctx.engine.running),
+          refreshRules: ctx.refreshGameRules,
+          onSetup: openInstall,
+        })
+      : null;
+    if (gameHost && !game) {
+      const setup = document.createElement('button');
+      setup.className = 'btn-cobalt p-3 m-5 cursor-pointer';
+      setup.textContent = L('Choose a game installation', '选择游戏安装路径', 'Spielinstallation wählen');
+      setup.onclick = openInstall;
+      gameHost.append(setup);
+    }
+    if (game) {
+      const dismiss = root.onclick;
+      root.onclick = e => {
+        if (e.target === root && game.canLeave()) dismiss?.call(root, e);
+      };
+    }
 
     const syncInstallInputs = () => {
       const binEl = root.querySelector('#acc-vera-bin') as HTMLInputElement | null;
@@ -901,6 +922,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
 
     root.querySelectorAll<HTMLButtonElement>('[data-settings-tab]').forEach((btn) => {
       btn.onclick = () => {
+        if (game && !game.canLeave()) return;
         if (activeTab === 'install') syncInstallInputs();
         else if (activeTab === 'launcher') void syncLauncherDiscordInputs();
         activeTab = btn.dataset.settingsTab as SettingsTab;
@@ -909,6 +931,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     });
 
     root.querySelector('#acc-close')?.addEventListener('click', () => {
+      if (game && !game.canLeave()) return;
       closed = true;
       ctx.closeModal();
     });

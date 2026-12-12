@@ -87,6 +87,6 @@ use world::{cloak_runtime_observation, diplomacy_row, disguise_inputs, fire_obse
 use world::{prism_observation, retask_observation, spawn_observation, spawn_sample_count};
 use world::{super_weapon_rows, temporal_observation, temporal_sample_count};
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_tactical_capture))]
 #[path = "map_observation/tests.rs"]
 mod tests;

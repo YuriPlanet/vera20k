@@ -675,4 +675,50 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
       app.state.online.lobbyUrl = prevUrl;
     }
   });
+
+  it('preserves scroll positions across same-view renderAll updates and resets scroll when switching views', () => {
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.openActiveRoom();
+    const stage = document.getElementById('main-stage')!;
+    const roster = stage.querySelector<HTMLElement>('[data-scroll-key="room-roster-scroll"]')!;
+    const options = stage.querySelector<HTMLElement>('[data-scroll-key="room-options-scroll"]')!;
+    stage.scrollTop = 64;
+    roster.scrollTop = 240;
+    options.scrollTop = 140;
+
+    // Background same-view re-render preserves scroll positions instead of jumping to top
+    app.renderAll();
+    expect(stage.scrollTop).toBe(64);
+    expect(stage.querySelector<HTMLElement>('[data-scroll-key="room-roster-scroll"]')!.scrollTop).toBe(240);
+    expect(stage.querySelector<HTMLElement>('[data-scroll-key="room-options-scroll"]')!.scrollTop).toBe(140);
+
+    // Swapping keyed right-panel panes (`More Options` <-> core view) does NOT leak scrollTop across different scroll keys
+    document.getElementById('room-more-options-btn')!.click();
+    const moreScroll = stage.querySelector<HTMLElement>('[data-scroll-key="room-more-options-scroll"]')!;
+    expect(moreScroll.scrollTop).toBe(0);
+    moreScroll.scrollTop = 110;
+    document.getElementById('room-more-options-back')!.click();
+    expect(stage.querySelector<HTMLElement>('[data-scroll-key="room-options-scroll"]')!.scrollTop).toBe(0);
+
+    // Color picker stays open on unrelated container scroll, closes on ancestor scroll, and supports keyboard selection
+    const colorBtn = stage.querySelector<HTMLButtonElement>('[data-seat-color]')!;
+    colorBtn.click();
+    const colorMenu = document.getElementById('vera-color-menu')!;
+    expect(colorMenu.classList.contains('hidden')).toBe(false);
+    const chatBox = document.getElementById('chat-messages')!;
+    chatBox.dispatchEvent(new Event('scroll', { bubbles: false }));
+    expect(colorMenu.classList.contains('hidden')).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(colorMenu.classList.contains('hidden')).toBe(true);
+    colorBtn.click();
+    expect(colorMenu.classList.contains('hidden')).toBe(false);
+    stage.querySelector<HTMLElement>('[data-scroll-key="room-roster-scroll"]')!.dispatchEvent(new Event('scroll', { bubbles: false }));
+    expect(colorMenu.classList.contains('hidden')).toBe(true);
+
+    // Switching to another view resets stage scroll to the top
+    app.setTopSection('skirmish', 'skirmish');
+    expect(stage.scrollTop).toBe(0);
+    expect(stage.querySelector<HTMLElement>('[data-scroll-key="sk-roster-scroll"]')!.scrollTop).toBe(0);
+  });
 });

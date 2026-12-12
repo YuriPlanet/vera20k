@@ -44,7 +44,7 @@ fn replay_flush_drains_and_records_a_lent_frame() {
     let runtime = SimRuntime::from_simulation(sim);
     let mut diagnostics = MatchDiagnosticsState::default();
     let replay = diagnostics.get_or_begin_replay(&runtime).unwrap();
-    let mut host = SimHost::default();
+    let mut host = SimHost::new(vera20k_core::sim_drivers());
     host.install(Some(runtime));
     lend_plain_frame(&mut host);
 

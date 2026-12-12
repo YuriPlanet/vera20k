@@ -18,9 +18,13 @@ pub mod migration;
 pub mod player_restore;
 pub mod repository;
 use vera20k_sim_world::sim::snapshot::saved_ids;
+pub use vera20k_sim_world::sim::snapshot::static_sound;
 pub use saved_ids::SavedIdError;
-#[path = "snapshot/saved_local_view.rs"]
-pub mod saved_local_view;
+// The local view's saved records and the sidebar's cameo identity, compiled in
+// `vera20k-sim-base` so the client's interface reads them without depending on
+// this crate.
+pub use vera20k_sim_base::sim::saved_local_view;
+pub use vera20k_sim_base::sim::saved_local_view::SavedCameoId;
 #[path = "snapshot/scenario_resources.rs"]
 pub mod scenario_resources;
 pub mod storage;
@@ -97,14 +101,6 @@ pub fn traced_snapshot_layout() -> u32 {
 const SNAPSHOT_PRODUCT_MAGIC: [u8; 8] = *b"VERA20K\0";
 /// Milestone 2 save-format epoch (clean SoA entity layout, no pre-M2 migrations).
 const SNAPSHOT_ENVELOPE_VERSION: u32 = 3;
-
-/// Neutral type identity shared by the retained sidebar and its save envelope.
-/// The kind matters: a SuperWeapon and an object never share a cameo entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SavedCameoId {
-    Object(InternedId),
-    SuperWeapon(InternedId),
-}
 
 /// Identity/order survive save/load; comparison keys are projections of
 /// the restored simulation, canonical rules and current process string table.
@@ -710,7 +706,7 @@ impl GameSnapshot {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn load_unchecked(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         let _ = Self::read_header(bytes)?;
-        let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        let mut snapshot = Self::decode_world(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
     }
@@ -794,8 +790,17 @@ impl GameSnapshot {
         Ok(resources)
     }
 
+    /// Called only after checking the product, envelope and capability.
+    fn decode_world(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
+        if Self::read_preamble(bytes)?.layout == migration::INITIAL_EPOCH_3 {
+            migration::decode_initial_epoch_3(bytes)
+        } else {
+            Ok(save_codec::deserialize(bytes)?)
+        }
+    }
+
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
-        let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        let mut snapshot = Self::decode_world(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -837,13 +842,13 @@ impl GameSnapshot {
         Ok(())
     }
 
-    /// Admit a current-layout header without deserializing Simulation. The
+    /// Admit a supported epoch-3 header without deserializing Simulation. The
     /// fixed preamble rejects other layouts before any variable-length header
     /// fields; browser metadata has a separate compatibility policy.
     pub fn read_header(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
         let preamble = Self::read_preamble(bytes)?;
         Self::validate_version(preamble.envelope_version)?;
-        if preamble.layout != snapshot_layout() {
+        if preamble.layout != snapshot_layout() && preamble.layout != migration::INITIAL_EPOCH_3 {
             return Err(SnapshotError::LayoutMismatch {
                 expected: snapshot_layout(),
                 found: preamble.layout,
@@ -865,7 +870,7 @@ impl GameSnapshot {
 
     /// SaveInfo681840/559ED0 reads metadata even when its internal version is
     /// incompatible. Browser5596A0 sorts those rows before5599DF hides them;
-    /// full load still requires the strict current-layout header above.
+    /// full load still requires an admitted epoch-3 header.
     pub fn read_metadata(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
         let preamble = Self::read_preamble(bytes)?;
         // Versions 1 and 2 (pre-Milestone-2) keep a readable metadata prefix
@@ -925,7 +930,7 @@ impl GameSnapshotHeader {
 
     pub fn is_compatible(&self) -> bool {
         self.envelope_version == SNAPSHOT_ENVELOPE_VERSION
-            && self.layout == snapshot_layout()
+            && (self.layout == snapshot_layout() || self.layout == migration::INITIAL_EPOCH_3)
             && self.compatibility.matches_build()
     }
 }

@@ -937,6 +937,64 @@ fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
 }
 
 #[test]
+fn phobos_squid_grab_replaces_the_living_sink_with_fatal_c4_damage() {
+    let Some(mut scene) = Encounter::retail(false) else {
+        return;
+    };
+    {
+        let dest = scene
+            .rules
+            .object_mut_for_test("DEST")
+            .expect("retail DEST type");
+        dest.set_phobos_sinking_for_test(Some(false), None, Some(false));
+    }
+    scene.rules.set_phobos_for_test(true);
+    scene
+        .sim
+        .substrate
+        .entities
+        .health_mut_for_test(scene.ship)
+        .unwrap()
+        .set_for_test(150);
+    scene.attach_after_actual_shot();
+    let victim = scene
+        .sim
+        .substrate
+        .entities
+        .get(scene.ship)
+        .unwrap()
+        .owner();
+    let attacker = scene
+        .sim
+        .substrate
+        .entities
+        .get(scene.squid)
+        .unwrap()
+        .owner();
+    let losses = scene.sim.houses[&victim].stats().losses();
+    let kills = scene.sim.houses[&attacker].stats().kills();
+    for _ in 0..180 {
+        scene.step();
+        // An ordinary frame may drain the dead ship before returning. A
+        // living sink would retain a hull and a removal alone scores no kill.
+        if let Some((target, core)) = scene.sim.substrate.entities.get_with_core(scene.ship) {
+            assert!(
+                !target.sinking.is_active(),
+                "fatal C4 follows Sinkable=no instead of forcing the living sink"
+            );
+            if core.health().current() > 0 {
+                continue;
+            }
+            assert_eq!(core.health().current(), 0);
+        }
+        assert_eq!(scene.sim.houses[&victim].stats().losses(), losses + 1);
+        assert_eq!(scene.sim.houses[&attacker].stats().kills(), kills + 1);
+        return;
+    }
+    panic!("Sinkable.SquidGrab=no must let the cull's fatal C4 damage kill the ship");
+}
+
+#[test]
 fn stock_squid_paralysis_refuses_an_ordinary_ship_move_command() {
     let Some(mut scene) = Encounter::retail(false) else {
         return;

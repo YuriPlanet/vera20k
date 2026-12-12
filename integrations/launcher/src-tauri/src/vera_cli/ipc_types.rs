@@ -78,6 +78,8 @@ pub struct ProbeGameMode {
     #[serde(default)]
     pub rules_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_rules_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules_parts: Option<ProbeRulesParts>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,

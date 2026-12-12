@@ -11,23 +11,22 @@
 
 use crate::util::time::{Duration, Instant};
 
-use super::{WolBoxThen, WolPage, WolVisit};
-use crate::app::frontend::state::FrontendState;
+use super::{WolBoxThen, WolEffects, WolPage, WolRuntime, WolShellOwners, WolVisit};
+use crate::app::frontend::online_owners::WolAccountOwner;
 use crate::app::persistence::wol_profile::{WolInfoFile, WolPersona};
+use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
-use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-use crate::app::{App, AppState};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::ShellBox;
 use crate::ui::wol_shell::{WolMode, WolWaitBox};
 use crate::util::config::GameConfig;
 
-pub(crate) use crate::app::match_protocol::wol::{
+pub use crate::app::match_protocol::wol::{
     NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
     WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList,
 };
 
-pub(crate) use crate::app::services_protocol::{Awaiting, WolServiceEvent, WolServiceRequest};
+pub use crate::app::services_protocol::{Awaiting, WolServiceEvent, WolServiceRequest};
 
 /// The connect and locale waits' silent limit (`MOV EDI,0x7530`).
 const WAIT_LIMIT: Duration = Duration::from_millis(30_000);
@@ -343,8 +342,12 @@ impl WolVisit {
 /// [`WolProvider::Unavailable`]'s synchronous answer, called where the
 /// WOLAPI object is asked for: no request reaches a service, and the only
 /// answer is that WOLAPI is missing (`0x00786390` -> `0x00785711`).
-fn answer_unavailable(state: &mut AppState) {
-    let Some(visit) = state.frontend.wol.as_mut() else {
+fn answer_unavailable(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    let Some(visit) = owners.wol.as_mut() else {
         return;
     };
     if visit.provider != WolProvider::Unavailable {
@@ -352,32 +355,46 @@ fn answer_unavailable(state: &mut AppState) {
     }
     for request in visit.take_service_requests() {
         if request == WolServiceRequest::EnsureApi {
-            service_event(state, WolServiceEvent::Api(WolApiStatus::Missing));
+            service_event(
+                owners,
+                rt,
+                effects,
+                false,
+                WolServiceEvent::Api(WolApiStatus::Missing),
+            );
         }
     }
 }
 
 /// The login flow `0x00787010` starts by creating the WOLAPI object.
-pub(super) fn begin_flow(state: &mut AppState) {
-    let Some(visit) = state.frontend.wol.as_mut() else {
+pub(super) fn begin_flow(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    let Some(visit) = owners.wol.as_mut() else {
         return;
     };
     visit.begin_login();
-    answer_unavailable(state);
+    answer_unavailable(owners, rt, effects);
 }
 
 /// My Information's driver `0x00799D30` starts by creating the WOLAPI
 /// object; unlike the login flow it leaves `[0xB77DF8]` alone.
-pub(super) fn begin_my_information(state: &mut AppState) {
-    let Some(visit) = state.frontend.wol.as_mut() else {
+pub(super) fn begin_my_information(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    let Some(visit) = owners.wol.as_mut() else {
         return;
     };
     visit.ensure_api();
-    answer_unavailable(state);
+    answer_unavailable(owners, rt, effects);
 }
 
 /// Queue a request for the visit's service.
-pub(crate) fn request(wol: Option<&mut WolVisit>, request: WolServiceRequest) {
+pub fn request(wol: Option<&mut WolVisit>, request: WolServiceRequest) {
     if let Some(visit) = wol {
         visit.requests.push(request);
     }
@@ -386,23 +403,23 @@ pub(crate) fn request(wol: Option<&mut WolVisit>, request: WolServiceRequest) {
 /// `0x007864C0` with `server`: the nickname and password go into the
 /// record (+0xE4/+0xEE) and the connect waits behind `0xC4`.
 fn connect(
-    frontend: &mut FrontendState,
+    wol: &mut Option<WolVisit>,
+    wol_account: &WolAccountOwner,
     server: WolServer,
     auto: bool,
     remember_locale: i32,
 ) -> WolStep {
-    let online = frontend
-        .wol
+    let online = wol
         .as_ref()
         .is_some_and(|visit| visit.provider == WolProvider::Online);
-    let globals = &frontend.wol_account;
+    let globals = wol_account.globals();
     let (nickname, password, changed, remember) = (
         globals.nickname.clone(),
         globals.password.clone(),
         globals.changed && !online,
         globals.remember && online,
     );
-    let visit = frontend.wol.as_mut().expect("WOL visit");
+    let visit = wol.as_mut().expect("WOL visit");
     visit.requests.push(WolServiceRequest::Connect {
         server: server.clone(),
         nickname,
@@ -425,9 +442,12 @@ fn connect(
 
 /// `0x00787010` past the server list (`0x007870F5..0x00787359`): with
 /// `[DefaultPersona] AutoLogin` naming a stored account, connect silently.
-fn after_server_list(state: &mut AppState) {
-    if state
-        .frontend
+fn after_server_list(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    if owners
         .wol
         .as_ref()
         .is_some_and(|visit| visit.provider == WolProvider::Online)
@@ -435,38 +455,39 @@ fn after_server_list(state: &mut AppState) {
         // The launcher signed the player in. Its name goes straight
         // to the lobby; a sign-in that did not work says so over the form.
         match super::live_service::launcher_offer(
-            state
-                .frontend
+            owners
                 .wol
                 .as_ref()
                 .and_then(|visit| visit.live_service.as_ref()),
-            &state.frontend.launcher_sign_in,
+            owners.launcher_sign_in,
         ) {
             super::live_service::LauncherOffer::Auto(name) => {
-                let globals = &mut state.frontend.wol_account;
+                let globals = owners.wol_account.globals_mut();
                 globals.nickname = name;
                 globals.password.clear();
                 globals.remember = false;
                 globals.generated_guest = false;
-                let visit = state.frontend.wol.as_mut().expect("WOL visit");
-                let step = match visit.dialog_server("") {
-                    Some(server) => connect(&mut state.frontend, server, true, 0),
+                let server = owners.wol.as_mut().expect("WOL visit").dialog_server("");
+                let step = match server {
+                    Some(server) => connect(owners.wol, owners.wol_account, server, true, 0),
                     None => WolStep::AutoLoginFailed,
                 };
-                apply(state, step);
+                apply(owners, rt, effects, step);
                 return;
             }
             super::live_service::LauncherOffer::Pending => {
-                let visit = state.frontend.wol.as_mut().expect("WOL visit");
+                let visit = owners.wol.as_mut().expect("WOL visit");
                 visit.awaiting = Awaiting::LauncherExchange {
                     deadline: Instant::now() + super::live_service::LAUNCHER_VISIT_WAIT,
                 };
-                apply(state, WolStep::Wait("TXT_CONNECTING_SERVER"));
+                apply(owners, rt, effects, WolStep::Wait("TXT_CONNECTING_SERVER"));
                 return;
             }
             super::live_service::LauncherOffer::Failed => {
                 apply(
-                    state,
+                    owners,
+                    rt,
+                    effects,
                     WolStep::Message {
                         key: "TXT_CANT_CONNECT",
                         yes_no: false,
@@ -474,8 +495,8 @@ fn after_server_list(state: &mut AppState) {
                     },
                 );
                 replace_open_box_body(
-                    state.frontend.wol.as_mut(),
-                    &state.platform.window,
+                    owners.wol.as_mut(),
+                    &rt.platform.window,
                     &super::live_service::launcher_failed_note(),
                 );
                 return;
@@ -483,31 +504,33 @@ fn after_server_list(state: &mut AppState) {
             super::live_service::LauncherOffer::None => {}
         }
         super::login::open(
-            &mut state.shell_art,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            state.config.game_config(),
-            &state.process_assets,
-            &state.renderer,
-            &state.settings,
+            rt.shell_art,
+            owners.wol.as_mut(),
+            owners.wol_account,
+            owners.wol_art,
+            owners.login_info,
+            owners.launcher_sign_in,
+            rt.dialogs,
+            rt.shell_layout,
+            rt.config.game_config(),
+            rt.process_assets,
+            rt.renderer,
+            rt.settings,
         );
         return;
     }
-    let auto_name =
-        super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config())
-            .map(|file| file.auto_login())
-            .unwrap_or_default();
+    let auto_name = super::persona::info_file(owners.wol.as_ref(), rt.config.game_config())
+        .map(|file| file.auto_login())
+        .unwrap_or_default();
     if !auto_name.is_empty() {
         // 0x00787125..0x00787191: the password clears, then slots 1..32 are
         // searched with _stricmp.
-        let stored = state
-            .frontend
+        let stored = owners
             .wol
             .as_ref()
             .and_then(|visit| crate::ui::wol_login::lookup(&visit.credentials, &auto_name))
             .cloned();
-        let globals = &mut state.frontend.wol_account;
+        let globals = owners.wol_account.globals_mut();
         globals.password.clear();
         match stored {
             None => globals.nickname.clear(),
@@ -516,12 +539,12 @@ fn after_server_list(state: &mut AppState) {
                 globals.password = stored.password;
                 globals.changed = false;
                 let persona = super::persona::load(
-                    state.frontend.wol.as_ref(),
-                    state.config.game_config(),
-                    &state.strings,
+                    owners.wol.as_ref(),
+                    rt.config.game_config(),
+                    rt.strings,
                     &auto_name,
                 );
-                let visit = state.frontend.wol.as_mut().expect("WOL visit");
+                let visit = owners.wol.as_mut().expect("WOL visit");
                 let index = visit.auto_login_server(&persona.server);
                 if index != -1 {
                     visit.selected_server = index;
@@ -530,37 +553,49 @@ fn after_server_list(state: &mut AppState) {
                         .filter(|index| *index >= 1)
                         .and_then(|index| visit.servers.get(index).cloned());
                     let step = match server {
-                        Some(server) => connect(&mut state.frontend, server, true, 0),
+                        Some(server) => connect(owners.wol, owners.wol_account, server, true, 0),
                         // 0x00787350: out of range, the box and its flag.
                         None => WolStep::AutoLoginFailed,
                     };
-                    apply(state, step);
+                    apply(owners, rt, effects, step);
                     return;
                 }
             }
         }
     }
-    prepare_login_dialog(&mut state.frontend, state.config.game_config());
+    prepare_login_dialog(
+        owners.wol.as_ref(),
+        owners.wol_account,
+        rt.config.game_config(),
+    );
     super::login::open(
-        &mut state.shell_art,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        state.config.game_config(),
-        &state.process_assets,
-        &state.renderer,
-        &state.settings,
+        rt.shell_art,
+        owners.wol.as_mut(),
+        owners.wol_account,
+        owners.wol_art,
+        owners.login_info,
+        owners.launcher_sign_in,
+        rt.dialogs,
+        rt.shell_layout,
+        rt.config.game_config(),
+        rt.process_assets,
+        rt.renderer,
+        rt.settings,
     );
 }
 
 /// `0x00787362..0x007873AC`: an empty nickname takes LastValid, then
 /// AutoLogin is cleared whatever happened, which creates the file.
-fn prepare_login_dialog(frontend: &mut FrontendState, game_config: Option<&GameConfig>) {
-    let Some(file) = super::persona::info_file(frontend.wol.as_ref(), game_config) else {
+fn prepare_login_dialog(
+    wol: Option<&WolVisit>,
+    wol_account: &mut WolAccountOwner,
+    game_config: Option<&GameConfig>,
+) {
+    let Some(file) = super::persona::info_file(wol, game_config) else {
         return;
     };
-    if frontend.wol_account.nickname.is_empty() {
-        frontend.wol_account.nickname = file.last_valid();
+    if wol_account.nickname().is_empty() {
+        wol_account.set_nickname(file.last_valid());
     }
     file.set_auto_login("");
 }
@@ -568,9 +603,17 @@ fn prepare_login_dialog(frontend: &mut FrontendState, game_config: Option<&GameC
 /// The silent connect failed: `0x00786EF0` shows `[0xB77AD0]` and its flag
 /// is set only for the Yes/No results, which return 0; otherwise `0x10F`
 /// opens after the LastValid and AutoLogin steps.
-fn auto_login_failed(state: &mut AppState) {
-    prepare_login_dialog(&mut state.frontend, state.config.game_config());
-    let visit = state.frontend.wol.as_mut().expect("WOL visit");
+fn auto_login_failed(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    prepare_login_dialog(
+        owners.wol.as_ref(),
+        owners.wol_account,
+        rt.config.game_config(),
+    );
+    let visit = owners.wol.as_mut().expect("WOL visit");
     let step = match visit.last_error {
         Some(key) => {
             let yes_no = visit.last_login_result.is_some_and(login_error_asks);
@@ -586,15 +629,18 @@ fn auto_login_failed(state: &mut AppState) {
         }
         None => WolStep::OpenLogin,
     };
-    apply(state, step);
+    apply(owners, rt, effects, step);
 }
 
 /// Start the connect after `0x10F` closed with Login (`0x007874E2..`):
 /// the persona's preferred server picks the record.
-pub(super) fn begin_connect(state: &mut AppState) {
-    let nickname = state.frontend.wol_account.nickname.clone();
-    let online = state
-        .frontend
+pub(super) fn begin_connect(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    let nickname = owners.wol_account.nickname().to_owned();
+    let online = owners
         .wol
         .as_ref()
         .is_some_and(|visit| visit.provider == WolProvider::Online);
@@ -602,121 +648,64 @@ pub(super) fn begin_connect(state: &mut AppState) {
         WolPersona::default()
     } else {
         super::persona::load(
-            state.frontend.wol.as_ref(),
-            state.config.game_config(),
-            &state.strings,
+            owners.wol.as_ref(),
+            rt.config.game_config(),
+            rt.strings,
             &nickname,
         )
     };
-    let Some(visit) = state.frontend.wol.as_mut() else {
+    let Some(visit) = owners.wol.as_mut() else {
         return;
     };
-    let step = match visit.dialog_server(&persona.server) {
-        Some(server) => connect(&mut state.frontend, server, false, persona.locale),
+    let server = visit.dialog_server(&persona.server);
+    let step = match server {
+        Some(server) => connect(
+            owners.wol,
+            owners.wol_account,
+            server,
+            false,
+            persona.locale,
+        ),
         None => {
+            let visit = owners.wol.as_mut().expect("WOL visit");
             visit.flow = None;
             visit.connect_failed()
         }
     };
-    apply(state, step);
+    apply(owners, rt, effects, step);
 }
 
 /// Deliver one service event to the visit. Only declared events move the
 /// flow; a stale one changes nothing.
-pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
-    if state.frontend.wol.is_none() {
+pub fn service_event(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+    wol_page_takes_input: bool,
+    event: WolServiceEvent,
+) {
+    if owners.wol.is_none() {
         return;
     }
     let event = match event {
         WolServiceEvent::Account(result) => {
-            let step = super::login::account_answered(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.renderer,
-                state.config.game_config(),
+            super::login::account_answered(
+                owners.wol.as_mut(),
+                owners.wol_account,
+                rt.dialogs,
+                rt.renderer,
+                rt.config.game_config(),
                 result,
+                effects,
             );
-            if let Some(step) = step {
-                App::apply_step(state, step);
-            }
             return;
         }
         WolServiceEvent::Page { from, text, ansi } => {
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            super::lobby::page_received(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &state.diag,
-                &mut sounds,
-                &state.settings,
-                from,
-                text,
-                ansi,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
+            super::lobby::page_received(owners, rt, effects, from, text, ansi);
             return;
         }
         WolServiceEvent::PageResult(result) => {
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            super::lobby::page_result(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &state.diag,
-                &mut sounds,
-                &state.settings,
-                result,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
+            super::lobby::page_result(owners, rt, effects, result);
             return;
         }
         WolServiceEvent::Message {
@@ -730,26 +719,9 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             options,
             sent_at,
         } => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             super::lobby::message_received(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                state.config.game_config(),
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &state.settings,
+                owners,
+                rt,
                 super::lobby::ReceivedMessage {
                     from,
                     text,
@@ -773,26 +745,9 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             action,
             sent_at,
         } => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
             super::lobby::message_received(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                state.config.game_config(),
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &state.settings,
+                owners,
+                rt,
                 super::lobby::ReceivedMessage {
                     from,
                     text,
@@ -809,106 +764,64 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             return;
         }
         WolServiceEvent::Located(result) => {
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            super::lobby::located(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &state.diag,
-                &mut sounds,
-                &state.settings,
-                result,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
+            super::lobby::located(owners, rt, effects, result);
             return;
         }
         WolServiceEvent::NetStatus(status)
             if !matches!(
-                state.frontend.wol.as_ref().expect("checked").awaiting,
+                owners.wol.as_ref().expect("checked").awaiting,
                 Awaiting::Servers { .. }
             ) =>
         {
-            super::lobby::net_status(state, status);
+            super::lobby::net_status(owners, rt, effects, status);
             return;
         }
         WolServiceEvent::Kicked { channel, user, by } => {
-            super::lobby::kicked(state, channel, user, by);
+            super::lobby::kicked(owners, rt, effects, channel, user, by);
             return;
         }
         WolServiceEvent::ChannelBan { name, banned } => {
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            super::lobby::channel_ban(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.match_state,
-                rules,
-                &state.process_assets,
-                &state.strings,
-                &state.renderer,
-                &name,
-                banned,
-            );
+            super::lobby::channel_ban(owners, rt, &name, banned);
             return;
         }
         WolServiceEvent::LadderSeason(season) => {
-            super::lobby::ladder_season(&mut state.frontend, season);
+            super::lobby::ladder_season(
+                owners.wol.as_mut(),
+                owners.wol_lobby_globals,
+                owners.multiplayer_shell_runtime,
+                season,
+            );
             return;
         }
         WolServiceEvent::Ladder(records) => {
             super::buddies::ladder_received(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.platform.window,
-                &state.strings,
-                &state.renderer,
+                owners.wol.as_mut(),
+                owners.wol_buddies,
+                owners.wol_lobby_globals,
+                owners.multiplayer_shell_runtime,
+                rt.dialogs,
+                &rt.platform.window,
+                rt.strings,
+                rt.renderer,
                 records,
             );
             return;
         }
         WolServiceEvent::HighScores(result) => {
-            super::lobby::high_scores_received(&mut state.frontend.wol_lobby_globals, result);
+            super::lobby::high_scores_received(owners.wol_lobby_globals, result);
             return;
         }
         WolServiceEvent::Buddies(result) => {
             super::buddies::buddy_list_received(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.platform.window,
-                &state.strings,
-                &state.renderer,
+                owners.wol.as_mut(),
+                owners.wol_buddies,
+                owners.wol_account,
+                owners.wol_lobby_globals,
+                owners.multiplayer_shell_runtime,
+                rt.dialogs,
+                &rt.platform.window,
+                rt.strings,
+                rt.renderer,
                 result,
             );
             return;
@@ -916,43 +829,51 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::UserLocales(result) => {
             // Event 14 ends the locale wait (0x00786AB2).
             if super::persona::user_locales(
-                &mut state.frontend,
-                state.config.game_config(),
-                &state.strings,
+                owners.wol.as_mut(),
+                owners.wol_account,
+                rt.config.game_config(),
+                rt.strings,
                 result,
             ) {
-                let visit = state.frontend.wol.as_mut().expect("checked");
+                let visit = owners.wol.as_mut().expect("checked");
                 if matches!(visit.awaiting, Awaiting::Locale { .. }) {
                     visit.awaiting = Awaiting::Nothing;
-                    apply(state, WolStep::LocaleDecided);
+                    apply(owners, rt, effects, WolStep::LocaleDecided);
                 }
             }
-            state.platform.window.request_redraw();
+            rt.platform.window.request_redraw();
             return;
         }
         WolServiceEvent::LocaleCount(count) => {
-            if super::my_info::page_open(state.frontend.wol.as_ref()) {
+            if super::my_info::page_open(owners.wol.as_ref()) {
                 super::my_info::locale_count(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    state.config.game_config(),
-                    &state.strings,
-                    &state.renderer,
+                    owners.wol.as_mut(),
+                    owners.wol_account,
+                    rt.dialogs,
+                    rt.config.game_config(),
+                    rt.strings,
+                    rt.renderer,
                     count,
                 );
             } else {
                 super::persona::locale_count(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.strings,
-                    &state.renderer,
+                    owners.wol.as_mut(),
+                    rt.dialogs,
+                    rt.strings,
+                    rt.renderer,
                     count,
                 );
             }
             return;
         }
         WolServiceEvent::Squad { id, squad } => {
-            super::lobby::squad(&mut state.frontend, id, squad);
+            super::lobby::squad(
+                owners.wol.as_mut(),
+                owners.wol_lobby_globals,
+                owners.multiplayer_shell_runtime,
+                id,
+                squad,
+            );
             return;
         }
         event @ (WolServiceEvent::Channels { .. }
@@ -971,15 +892,15 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         | WolServiceEvent::Created(_)
         | WolServiceEvent::Matches(_)
         | WolServiceEvent::WatchRefused(_)) => {
-            super::lobby::service_event(state, event);
+            super::lobby::service_event(owners, rt, effects, wol_page_takes_input, event);
             return;
         }
         event => event,
     };
-    let visit = state.frontend.wol.as_mut().expect("checked");
+    let visit = owners.wol.as_mut().expect("checked");
     let step = visit.reduce(event);
-    apply(state, step);
-    state.platform.window.request_redraw();
+    apply(owners, rt, effects, step);
+    rt.platform.window.request_redraw();
 }
 
 pub(super) fn wait_box(strings: &Strings, key: &str) -> WolWaitBox {
@@ -1002,19 +923,20 @@ pub(super) fn message_box(strings: &Strings, body: String, yes_no: bool) -> Shel
 
 /// A VERA-specific box over the current WOL page, whose OK returns to the
 /// welcome (the online visit's sign-in). False outside WOL.
-pub(crate) fn show_text_box(
-    frontend: &mut FrontendState,
+pub fn show_text_box(
+    route: ShellRoute,
+    wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     body: &str,
 ) -> bool {
-    if frontend.chrome.shell_route() != crate::app::shell_route::ShellRoute::Wol {
+    if route != ShellRoute::Wol {
         return false;
     }
     let message = message_box(strings, body.to_owned(), false);
     let dialog = message.dialog;
-    let Some(visit) = frontend.wol.as_mut() else {
+    let Some(visit) = wol else {
         return false;
     };
     visit.page = WolPage::Message {
@@ -1028,7 +950,7 @@ pub(crate) fn show_text_box(
 
 /// A live-service refusal whose reason no CSF label carries: the box its
 /// failure opened shows `body` instead. False when no box is open.
-pub(crate) fn replace_open_box_body(
+pub fn replace_open_box_body(
     wol: Option<&mut WolVisit>,
     window: &crate::app::state::PlatformWindow,
     body: &str,
@@ -1043,25 +965,30 @@ pub(crate) fn replace_open_box_body(
     }
 }
 
-fn apply(state: &mut AppState, step: WolStep) {
+fn apply(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+    step: WolStep,
+) {
     match step {
         WolStep::Stay => {}
         WolStep::Wait(key) => {
             // 0x00792BE0 with an open box only replaces its text.
-            let wait = wait_box(&state.strings, key);
-            let visit = state.frontend.wol.as_mut().expect("WOL visit");
+            let wait = wait_box(rt.strings, key);
+            let visit = owners.wol.as_mut().expect("WOL visit");
             match &mut visit.page {
                 WolPage::Backdrop { wait: Some(open) } => open.shell_box.body = wait.shell_box.body,
                 page => *page = WolPage::Backdrop { wait: Some(wait) },
             }
-            state.dialogs.reset_to(crate::ui::wol_shell::WAIT_DIALOG);
+            rt.dialogs.reset_to(crate::ui::wol_shell::WAIT_DIALOG);
         }
         WolStep::Message { key, yes_no, then } => {
-            let message = message_box(&state.strings, state.strings.text(key), yes_no);
+            let message = message_box(rt.strings, rt.strings.text(key), yes_no);
             let dialog = message.dialog;
-            let visit = state.frontend.wol.as_mut().expect("WOL visit");
+            let visit = owners.wol.as_mut().expect("WOL visit");
             visit.page = WolPage::Message { message, then };
-            state.dialogs.reset_to(dialog);
+            rt.dialogs.reset_to(dialog);
         }
         WolStep::Leave(result) => {
             // -1 (the patch download) takes PrepareSession's 0x0052E817
@@ -1069,51 +996,57 @@ fn apply(state: &mut AppState, step: WolStep) {
             if result == -1 {
                 log::warn!("WOL_Main returned -1; its PrepareSession branch is not ported");
             }
-            App::return_from_wol(state);
+            effects.return_from_wol = true;
         }
-        WolStep::Welcome => App::reopen_wol_welcome(state),
+        WolStep::Welcome => super::reopen_wol_welcome(owners, rt, effects),
         WolStep::ServersReady => {
-            let visit = state.frontend.wol.as_mut().expect("WOL visit");
+            let visit = owners.wol.as_mut().expect("WOL visit");
             if visit.mode == Some(WolMode::MyInformation) {
                 // 0x797640 closed 0xC4 itself.
                 visit.page = WolPage::Backdrop { wait: None };
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
+                        owners.chrome.shell_route(),
+                        owners.chrome.screen(),
                     ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
+                    rt.shell_rules,
+                    rt.sim_runtime.rules(),
                 );
                 super::my_info::open(
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    state.config.game_config(),
+                    rt.shell_art,
+                    owners.wol.as_mut(),
+                    owners.wol_account,
+                    owners.wol_art,
+                    rt.dialogs,
+                    rt.shell_layout,
+                    rt.config.game_config(),
                     rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.renderer,
-                    &state.settings,
+                    rt.process_assets,
+                    rt.strings,
+                    rt.renderer,
+                    rt.settings,
                 );
             } else {
-                after_server_list(state);
+                after_server_list(owners, rt, effects);
             }
         }
         WolStep::OpenLogin => super::login::open(
-            &mut state.shell_art,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            state.config.game_config(),
-            &state.process_assets,
-            &state.renderer,
-            &state.settings,
+            rt.shell_art,
+            owners.wol.as_mut(),
+            owners.wol_account,
+            owners.wol_art,
+            owners.login_info,
+            owners.launcher_sign_in,
+            rt.dialogs,
+            rt.shell_layout,
+            rt.config.game_config(),
+            rt.process_assets,
+            rt.renderer,
+            rt.settings,
         ),
-        WolStep::Accepted => connect_succeeded(state),
-        WolStep::AutoLoginFailed => auto_login_failed(state),
-        WolStep::LocaleDecided => locale_decided(state),
+        WolStep::Accepted => connect_succeeded(owners, rt, effects),
+        WolStep::AutoLoginFailed => auto_login_failed(owners, rt, effects),
+        WolStep::LocaleDecided => locale_decided(owners, rt, effects),
     }
 }
 
@@ -1139,56 +1072,62 @@ fn connected_persona(
 
 /// `0x007864C0`'s success continuation (`0x00786795..0x00786A48`), up to
 /// the locale wait.
-fn connect_succeeded(state: &mut AppState) {
+fn connect_succeeded(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
     crate::util::android_autofill::commit();
     // 0xC4 closes. API+0xD4(0x10010) has no service request.
-    if let Some(visit) = state.frontend.wol.as_mut() {
+    if let Some(visit) = owners.wol.as_mut() {
         visit.page = WolPage::Backdrop { wait: None };
     }
     // ReadMultiPlayerSettings 0x006980C0.
     if !crate::app::shell_main_menu::prepare_multiplayer_settings(
-        &mut state.frontend.main_menu,
-        &mut state.frontend.skirmish_shell_state,
-        &mut state.frontend.multiplayer_shell_runtime,
-        &mut state.match_state.session,
-        &mut state.match_state.sim_runtime,
-        &mut state.shell_rules,
-        &mut state.process_assets,
-        &state.random,
+        owners.main_menu,
+        owners.skirmish_shell_state,
+        owners.multiplayer_shell_runtime,
+        rt.session,
+        rt.sim_runtime,
+        rt.shell_rules,
+        rt.process_assets,
+        rt.random,
         crate::app::match_runtime::session::SessionMode::Wol,
     ) {
         return;
     }
-    let nickname = state.frontend.wol_account.nickname.clone();
-    let visit = state.frontend.wol.as_ref().expect("WOL visit");
+    let nickname = owners.wol_account.nickname().to_owned();
+    let visit = owners.wol.as_ref().expect("WOL visit");
     let online = visit.provider == WolProvider::Online;
     let server = visit
         .flow
         .as_ref()
         .filter(|_| matches!(visit.mode.map(WolMode::native), Some(4 | 5)))
         .map(|flow| flow.server.clone());
-    let file = super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config());
+    let file = super::persona::info_file(owners.wol.as_ref(), rt.config.game_config());
     let persona = connected_persona(
         file.as_ref(),
         &nickname,
         server.as_ref().map(WolServer::persona_server),
-        &|key| state.strings.text(key),
+        &|key| rt.strings.text(key),
     );
     // The nickname becomes the session handle [0xA8B380], the persona's
     // Country and Color the MultiPlayer picks, and WriteMultiPlayerSettings
     // 0x006990A0 saves them. An online name is the handle owner's to admit.
-    let runtime = &mut state.frontend.multiplayer_shell_runtime;
+    let runtime = &mut *owners.multiplayer_shell_runtime;
     if !online {
         runtime.set_handle(&nickname);
         runtime.set_side_and_color(persona.country, persona.color);
     } else if runtime.accept_online_handle(&nickname).is_err() {
-        if let Some(visit) = state.frontend.wol.as_mut() {
+        if let Some(visit) = owners.wol.as_mut() {
             visit.authenticated = false;
             visit.connected = false;
             visit.requests.push(WolServiceRequest::Logout);
         }
         apply(
-            state,
+            owners,
+            rt,
+            effects,
             WolStep::Message {
                 key: "TXT_CANT_CONNECT",
                 yes_no: false,
@@ -1202,19 +1141,19 @@ fn connect_succeeded(state: &mut AppState) {
         file.set_last_valid(&nickname);
     }
     if online {
-        state.frontend.wol.as_mut().expect("WOL visit").flow = None;
+        owners.wol.as_mut().expect("WOL visit").flow = None;
         // VERA: the lobby forgets a locale at sign-out, so the country the
         // player chose on their card goes again after each sign-in.
-        let locale = state.settings.online_locale();
+        let locale = rt.settings.online_locale();
         if locale != 0 {
-            send_locale(&mut state.frontend, locale);
+            send_locale(owners.wol.as_mut(), owners.wol_account.nickname(), locale);
         }
-        finish_login(state);
+        finish_login(owners, rt, effects);
         return;
     }
     // 0x00786964..0x007869E3: the ladder requests need the ladder service
     // ([0xAC1170]); none is modelled, so none is sent.
-    let visit = state.frontend.wol.as_mut().expect("WOL visit");
+    let visit = owners.wol.as_mut().expect("WOL visit");
     visit.requests.push(WolServiceRequest::RequestLocales {
         names: vec![nickname],
     });
@@ -1224,15 +1163,19 @@ fn connect_succeeded(state: &mut AppState) {
     if let Some(flow) = visit.flow.as_mut() {
         flow.persona = Some(persona);
     }
-    state.platform.window.request_redraw();
+    rt.platform.window.request_redraw();
 }
 
 /// `0x00786B87..0x00786D7D`: the table's locale for this user (zero counts
 /// as unknown) against the persona's decides what is sent; with neither,
 /// `0xFE` asks.
-fn locale_decided(state: &mut AppState) {
-    let nickname = state.frontend.wol_account.nickname.clone();
-    let Some(visit) = state.frontend.wol.as_mut() else {
+fn locale_decided(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    let nickname = owners.wol_account.nickname().to_owned();
+    let Some(visit) = owners.wol.as_mut() else {
         return;
     };
     let known = visit
@@ -1250,36 +1193,38 @@ fn locale_decided(state: &mut AppState) {
             if persona.locale == 0 {
                 persona.set_locale(locale, 2);
                 super::persona::save(
-                    state.frontend.wol.as_ref(),
-                    state.config.game_config(),
-                    &state.strings,
+                    owners.wol.as_ref(),
+                    rt.config.game_config(),
+                    rt.strings,
                     &mut persona,
                     &nickname,
                 );
             }
-            send_locale(&mut state.frontend, persona.locale);
+            send_locale(owners.wol.as_mut(), &nickname, persona.locale);
         }
-        None if persona.locale != 0 => send_locale(&mut state.frontend, persona.locale),
+        None if persona.locale != 0 => {
+            send_locale(owners.wol.as_mut(), &nickname, persona.locale);
+        }
         None => {
             flow.persona = Some(persona);
-            super::persona::open_locale_page(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.renderer,
-            );
+            super::persona::open_locale_page(owners.wol.as_mut(), rt.dialogs, rt.renderer);
             return;
         }
     }
-    connect_returned(state);
+    connect_returned(owners, rt, effects);
 }
 
 /// `0xFE` closed with `locale` (0 for Cancel; a negative result counts as
 /// 0, `0x00786C10`): the persona takes it with priority 3 and is saved, and
 /// a nonzero one is sent (`0x00786CEF..0x00786D5E`).
-pub(super) fn locale_chosen(state: &mut AppState, locale: i32) {
-    let nickname = state.frontend.wol_account.nickname.clone();
-    let mut persona = state
-        .frontend
+pub(super) fn locale_chosen(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+    locale: i32,
+) {
+    let nickname = owners.wol_account.nickname().to_owned();
+    let mut persona = owners
         .wol
         .as_mut()
         .and_then(|visit| visit.flow.as_mut())
@@ -1287,29 +1232,28 @@ pub(super) fn locale_chosen(state: &mut AppState, locale: i32) {
         .unwrap_or_default();
     persona.set_locale(locale, 3);
     super::persona::save(
-        state.frontend.wol.as_ref(),
-        state.config.game_config(),
-        &state.strings,
+        owners.wol.as_ref(),
+        rt.config.game_config(),
+        rt.strings,
         &mut persona,
         &nickname,
     );
     if locale != 0 {
-        send_locale(&mut state.frontend, locale);
+        send_locale(owners.wol.as_mut(), &nickname, locale);
     }
-    connect_returned(state);
+    connect_returned(owners, rt, effects);
 }
 
 /// API+0xB8, the locale request again, and the table entry: `0x007AE1F0`
 /// removes it and only a removed one is inserted again (`0x007ACBE0`).
-pub(super) fn send_locale(frontend: &mut FrontendState, locale: i32) {
-    let nickname = frontend.wol_account.nickname.clone();
-    let Some(visit) = frontend.wol.as_mut() else {
+pub(super) fn send_locale(wol: Option<&mut WolVisit>, nickname: &str, locale: i32) {
+    let Some(visit) = wol else {
         return;
     };
     let key = nickname.to_ascii_lowercase();
     visit.requests.push(WolServiceRequest::SetLocale(locale));
     visit.requests.push(WolServiceRequest::RequestLocales {
-        names: vec![nickname],
+        names: vec![nickname.to_owned()],
     });
     if visit.locales.remove(&key).is_some() {
         visit.locales.insert(key, locale);
@@ -1319,22 +1263,21 @@ pub(super) fn send_locale(frontend: &mut FrontendState, locale: i32) {
 /// `0x007864C0` returned 1: the silent path returns at once (`0x0078733A`);
 /// the dialog path stores a remembered account and asks `0x112`
 /// (`0x00787619..0x007876E4`).
-fn connect_returned(state: &mut AppState) {
-    let Some(flow) = state
-        .frontend
-        .wol
-        .as_mut()
-        .and_then(|visit| visit.flow.take())
-    else {
+fn connect_returned(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    let Some(flow) = owners.wol.as_mut().and_then(|visit| visit.flow.take()) else {
         return;
     };
     if !flow.auto {
         // Remember with registry bit 1 clear: 0x00789500 stores the account
         // and the settings are written again (0x00787621..0x0078766A).
-        let globals = state.frontend.wol_account.clone();
+        let globals = owners.wol_account.clone_globals();
         if globals.remember {
             request(
-                state.frontend.wol.as_mut(),
+                owners.wol.as_mut(),
                 WolServiceRequest::StoreCredential {
                     nickname: globals.nickname,
                     password: globals.password,
@@ -1342,57 +1285,57 @@ fn connect_returned(state: &mut AppState) {
                     locale: flow.remember_locale,
                 },
             );
-            state
-                .frontend
-                .multiplayer_shell_runtime
-                .persist_local_preferences();
+            owners.multiplayer_shell_runtime.persist_local_preferences();
         }
-        if super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config())
+        if super::persona::info_file(owners.wol.as_ref(), rt.config.game_config())
             .is_some_and(|file| file.ask_auto_login())
         {
             super::persona::open_auto_login_query(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.process_assets,
-                &state.renderer,
+                owners.wol.as_mut(),
+                owners.wol_art,
+                rt.dialogs,
+                rt.shell_layout,
+                rt.process_assets,
+                rt.renderer,
             );
             return;
         }
     }
-    finish_login(state);
+    finish_login(owners, rt, effects);
 }
 
 /// The login flow returned 1. A re-login on runner entry (`0x007879B6`)
 /// continues that runner; otherwise `WOL_Main`'s mode-loop pass applies
 /// before the runner.
-pub(super) fn finish_login(state: &mut AppState) {
-    match state
-        .frontend
-        .wol
-        .as_mut()
-        .and_then(|visit| visit.relogin.take())
-    {
-        Some(postmatch) => super::open_lobby(state, postmatch),
+pub(super) fn finish_login(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    match owners.wol.as_mut().and_then(|visit| visit.relogin.take()) {
+        Some(postmatch) => super::open_lobby(owners, rt, effects, postmatch),
         None => {
-            super::apply_wol_preferences(&mut state.frontend, &mut state.audio);
-            super::open_lobby(state, false);
+            super::apply_wol_preferences(owners.wol.as_mut(), owners.wol_preferences, rt.audio);
+            super::open_lobby(owners, rt, effects, false);
         }
     }
 }
 
 /// A box or wait-box button released: its answer (OK or Yes 0, No 1; the
 /// wait box's Disconnect 0, WOL Check Status 1).
-pub(super) fn box_command(state: &mut AppState, answer: usize) {
-    let Some(visit) = state.frontend.wol.as_mut() else {
+pub(super) fn box_command(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+    answer: usize,
+) {
+    let Some(visit) = owners.wol.as_mut() else {
         return;
     };
     let step = match &visit.page {
         WolPage::Lobby | WolPage::QuickMatch(_) => {
-            if let Some(step) = super::lobby::box_command(state, answer) {
-                App::apply_step(state, step);
-            }
-            state.platform.window.request_redraw();
+            super::lobby::box_command(owners, rt, effects, answer);
+            rt.platform.window.request_redraw();
             return;
         }
         WolPage::Message { message, then } => {
@@ -1415,44 +1358,46 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) {
         }
         _ => WolStep::Stay,
     };
-    apply(state, step);
-    state.platform.window.request_redraw();
+    apply(owners, rt, effects, step);
+    rt.platform.window.request_redraw();
 }
 
 /// The connect and locale waits' silent limit; returns its deadline while
 /// one runs.
-fn poll_deadline(state: &mut AppState) -> Option<Instant> {
-    let awaiting = state.frontend.wol.as_ref()?.awaiting.clone();
+fn poll_deadline(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) -> Option<Instant> {
+    let awaiting = owners.wol.as_ref()?.awaiting.clone();
     if let Awaiting::LauncherExchange { deadline } = awaiting {
         let now = Instant::now();
         if super::live_service::launcher_pending(
-            state
-                .frontend
+            owners
                 .wol
                 .as_ref()
                 .and_then(|visit| visit.live_service.as_ref()),
-            &state.frontend.launcher_sign_in,
+            owners.launcher_sign_in,
         ) {
             if now < deadline {
                 return Some((now + Duration::from_millis(50)).min(deadline));
             }
             super::live_service::expire_launcher_exchange(
-                state
-                    .frontend
+                owners
                     .wol
                     .as_ref()
                     .and_then(|visit| visit.live_service.as_ref()),
-                &state.frontend.launcher_sign_in,
+                owners.launcher_sign_in,
             );
         }
-        if let Some(visit) = state.frontend.wol.as_mut() {
+        if let Some(visit) = owners.wol.as_mut() {
             visit.awaiting = Awaiting::Nothing;
         }
-        after_server_list(state);
-        state.platform.window.request_redraw();
+        after_server_list(owners, rt, effects);
+        rt.platform.window.request_redraw();
         return None;
     }
-    let visit = state.frontend.wol.as_mut()?;
+    let visit = owners.wol.as_mut()?;
     let deadline = match visit.awaiting {
         Awaiting::Connect { deadline } | Awaiting::Locale { deadline } => deadline,
         _ => return None,
@@ -1461,22 +1406,27 @@ fn poll_deadline(state: &mut AppState) -> Option<Instant> {
         return Some(deadline);
     }
     let step = visit.expire_wait();
-    apply(state, step);
-    state.platform.window.request_redraw();
+    apply(owners, rt, effects, step);
+    rt.platform.window.request_redraw();
     None
 }
 
 /// The wait box's reveal timer and the waits' limits; returns the earliest
 /// deadline while one runs.
-pub(super) fn poll_wait(state: &mut AppState) -> Option<Instant> {
-    let limit = poll_deadline(state);
+pub(super) fn poll_wait(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+    _wol_page_takes_input: bool,
+) -> Option<Instant> {
+    let limit = poll_deadline(owners, rt, effects);
     let reveal = (|| {
-        let visit = state.frontend.wol.as_mut()?;
+        let visit = owners.wol.as_mut()?;
         let WolPage::Backdrop { wait: Some(wait) } = &mut visit.page else {
             return None;
         };
         if wait.poll(Instant::now()) {
-            state.platform.window.request_redraw();
+            rt.platform.window.request_redraw();
             return None;
         }
         (!wait.shown).then(|| wait.reveal_at())
@@ -1484,7 +1434,7 @@ pub(super) fn poll_wait(state: &mut AppState) -> Option<Instant> {
     [limit, reveal].into_iter().flatten().min()
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online_wol))]
 mod tests {
     use super::*;
 

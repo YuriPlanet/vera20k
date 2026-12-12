@@ -9,6 +9,75 @@ use super::{
     GameSnapshot, GameSnapshotHeader, SnapshotError, save_codec, snapshot_layout,
 };
 
+/// The first epoch-3 writer. It stored the same dense entity state, but
+/// predates corridor orders and several optional Phobos fields. A native
+/// read can supply their defaults without rewriting the user's save.
+pub(super) const INITIAL_EPOCH_3: u32 = 0xeb08_c6fb;
+
+pub(super) fn decode_initial_epoch_3(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
+    let layout = save_codec::PreviousLayout {
+        absent_fields: &[
+            (
+                "NativeRulesRegistryState",
+                &["rules_timer_blink_color_scheme"],
+            ),
+            ("InfantryArt", &["secondary_fire_sequence_land_only"]),
+            ("GameEntity", &["keep_target_on_move"]),
+            (
+                "TechnoTypeReferences",
+                &[
+                    "destroy_anim_random",
+                    "deploying_anims",
+                    "deploying_anim_keep_unit_visible",
+                    "deploying_anim_reverse_for_undeploy",
+                    "deploying_anim_use_unit_drawer",
+                    "deploying_anim_allow_any_direction",
+                    "deploy_dir",
+                    "is_simple_deployer_consider_pathfinding",
+                    "is_simple_deployer_disallowed_land_types",
+                ],
+            ),
+            ("PathBatch", &["arrivals", "files"]),
+        ],
+        common_absent_fields: &[],
+        absent_fills: &[
+            (
+                "NativeRulesRegistryState",
+                "rules_timer_blink_color_scheme",
+                &[5, 0, 0, 0],
+            ),
+            ("PathBatch", "arrivals", &[0; 8]),
+            ("PathBatch", "files", &[0; 8]),
+            (
+                "TechnoTypeReferences",
+                "deploying_anim_reverse_for_undeploy",
+                &[1],
+            ),
+            (
+                "TechnoTypeReferences",
+                "deploying_anim_use_unit_drawer",
+                &[1],
+            ),
+        ],
+        removed_fields: &[],
+        absent_variants: &[],
+    };
+    let (mut snapshot, rest): (GameSnapshot, _) = save_codec::deserialize_previous_with_removals(
+        bytes,
+        layout,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )?;
+    if !rest.is_empty() {
+        return Err(save_codec::Error::Custom("trailing bytes in epoch-3 save".into()).into());
+    }
+    snapshot.layout = snapshot_layout();
+    // Newly defaulted type fields enter the processed rules digest. Use
+    // the converted-save policy only after decoding the audited layout.
+    snapshot.rules_hash = CONVERTED_RULES_HASH;
+    Ok(snapshot)
+}
+
 /// Sentinel rules digest for a converted save: the loader uses the game's
 /// active rules rather than demanding an older writer's digest.
 pub const CONVERTED_RULES_HASH: u64 = 0;

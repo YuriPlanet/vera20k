@@ -390,7 +390,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
           <div class="col-span-1 text-right">${esc(t.colPing)}</div>
         </div>
 
-        <div class="flex-1 min-h-0 overflow-y-auto">
+        <div data-scroll-key="lobbies-list-scroll" class="flex-1 min-h-0 overflow-y-auto">
           ${
             rows.length === 0
               ? `<div class="py-12 text-center text-xs text-[#7da2cc]">${esc(t.noMatch)}</div>`
@@ -446,7 +446,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         </div>
       </div>
 
-      <div class="lg:col-span-5 floating-glass rounded-[4px] flex flex-col min-h-0 p-3.5 gap-3 overflow-y-auto">
+      <div data-scroll-key="lobbies-inspector-scroll" class="lg:col-span-5 floating-glass rounded-[4px] flex flex-col min-h-0 p-3.5 gap-3 overflow-y-auto">
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-start">
           <div class="sm:col-span-6 space-y-2 min-w-0">
             <div class="grid grid-cols-2 gap-1">

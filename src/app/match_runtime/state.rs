@@ -537,18 +537,6 @@ impl MatchState {
         )
     }
 
-    /// Read-only view for camera queries, scrolling, and clamping (`Layer::Input`).
-    pub(crate) fn camera_world(&self) -> crate::app::input::camera::CameraWorld<'_> {
-        crate::app::input::camera::CameraWorld {
-            sim_runtime: &self.sim_runtime,
-            sidebar_layout_spec: self.match_presentation.sidebar_layout_spec(),
-            terrain_rect: self.match_presentation.map_view().terrain_rect(),
-            scroll_rate: self.match_presentation.in_game_options().scroll_rate,
-            is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
-        }
-    }
-
     /// Split-borrow `&mut MatchInputState` alongside [`CameraWorld`] for camera
     /// mutations (`Layer::Input`).
     pub(crate) fn camera_mut(
@@ -716,43 +704,6 @@ impl MatchState {
             input,
         );
         cancel_cheat_panel_gesture_on_lock(&mut self.cheat_panel, lock_acquired);
-    }
-
-    /// Narrow borrowed command-scheduling bus (`Layer::Input`) built from
-    /// disjoint fields of this match state.
-    pub(crate) fn command_bus<'a>(
-        &'a mut self,
-        platform: &crate::app::PlatformState,
-        renderer: &'a crate::app::renderer_state::RendererState,
-        diag: &crate::app::diagnostics::state::DiagnosticsState,
-        frontend: &crate::app::frontend::state::FrontendState,
-        rules_source: crate::app::shell_rules::RulesSource,
-        shell_rules: &'a crate::app::shell_rules::ShellRules,
-        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    ) -> crate::app::input::commands::CommandBus<'a> {
-        let mode = self.session_mode();
-        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
-        let message_env = crate::app::input::messages::MessageEnv::from_parts(
-            platform,
-            renderer,
-            diag,
-            frontend.chrome.screen(),
-            scroll_text,
-            self.match_presentation.sidebar_layout_spec(),
-            &self.match_diagnostics,
-            &self.sim_runtime,
-            self.match_presentation.house_color_map(),
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        crate::app::input::commands::CommandBus {
-            sim_runtime: &mut self.sim_runtime,
-            match_diagnostics: &self.match_diagnostics,
-            live_network: self.live_network.as_ref(),
-            messages: &mut self.messages,
-            message_env,
-        }
     }
 
     /// Split-borrow `&mut MatchInputState`, `&mut MatchAudioState`, and
@@ -983,34 +934,6 @@ impl MatchState {
             owner,
             payload,
         )
-    }
-
-    /// Queue one ordinary deterministic command, posting backpressure HUD
-    /// feedback if the local command queue is full.
-    #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
-    pub(crate) fn schedule_command(
-        &mut self,
-        platform: &crate::app::PlatformState,
-        renderer: &crate::app::renderer_state::RendererState,
-        diag: &crate::app::diagnostics::state::DiagnosticsState,
-        frontend: &crate::app::frontend::state::FrontendState,
-        rules_source: crate::app::shell_rules::RulesSource,
-        shell_rules: &crate::app::shell_rules::ShellRules,
-        sounds: &mut crate::app::ui_sound::UiSounds,
-        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-        owner: &str,
-        payload: crate::sim::command::Command,
-    ) {
-        let mut bus = self.command_bus(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        bus.schedule(sounds, owner, payload);
     }
 
     /// Split-borrow `&mut MatchInputState`, [`CommandBus`], `&mut MatchAudioState`,
@@ -1501,6 +1424,7 @@ impl MatchState {
 
     /// Current terrain authority, replaced together with the running world on
     /// map load and restore. No presentation height projection is retained.
+    #[cfg(feature = "telemetry-dashboard")]
     pub(crate) fn resolved_terrain(
         &self,
     ) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
@@ -1726,7 +1650,7 @@ mod tests {
     /// rather than `cfg(test)`).
     #[test]
     fn root_tests_keep_sim_host_inline_tick_policy() {
-        let host = super::super::sim_host::SimHost::new();
+        let host = super::super::sim_host::SimHost::new(vera20k_core::sim_drivers());
         assert!(!host.thread_enabled());
         assert!(!super::super::sim_host::sim_thread_always());
     }

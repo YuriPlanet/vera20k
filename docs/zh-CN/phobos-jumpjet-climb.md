@@ -32,7 +32,7 @@ JumpjetClimbIgnoreBuilding=        ; 布尔值，默认继承 [General]
 JumpjetRotateOnCrash=true          ; 坠毁下落时旋转
 JumpjetAllowLayerDeviation=        ; 布尔值，默认继承 [JumpjetControls]
 CrashROT=-1                        ; 坠毁转向速率，-1 保持原版 0x2D00
-NoTurret.TrackTarget=              ; 布尔值，默认继承 [General]
+NoTurret.TrackTarget=              ; 布尔值，载具类型默认继承 [General]
 
 [JumpjetControls]                  ; rulesmd.ini，仅 Phobos 开启时
 TurnRate=4                         ; JumpjetTurnRate 默认值

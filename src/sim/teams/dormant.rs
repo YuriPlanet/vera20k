@@ -86,19 +86,19 @@ impl DormantTeams {
 
     /// Team work came up and no team scripts hold this world's teams, so no
     /// team runs, forms or arrives. Every path that starts or loads a match
-    /// attaches the drivers in one place (`vera20k_core::attach_sim_drivers`,
-    /// the headless scenario loader), so this is a bug: a debug build stops,
-    /// a release build logs it once per world. Only this crate's own tests,
-    /// which cannot link a crate above it, and a test of this stand-in that
-    /// says so ([`Self::run_without_scripts_for_test`]) run a world without
-    /// its teams.
+    /// attaches the same drivers (`vera20k_core::sim_drivers()`, which the
+    /// client's `SimHost::new` and the headless scenario loader take), so this
+    /// is a bug: a debug build stops, a release build logs it once per world.
+    /// Only this crate's own tests, which cannot link a crate above it, and a
+    /// test of this stand-in that says so
+    /// ([`Self::run_without_scripts_for_test`]) run a world without its teams.
     #[cold]
     fn work_without_scripts(&mut self, what: &str) {
         if std::mem::replace(&mut self.reported, true) {
             return;
         }
         const MISSING: &str = "but no team scripts hold this world's teams \
-                               (vera20k_core::attach_sim_drivers): no team runs, forms or arrives";
+                               (vera20k_core::sim_drivers): no team runs, forms or arrives";
         #[cfg(any(test, feature = "test-support"))]
         let stop = !self.on_purpose;
         #[cfg(not(any(test, feature = "test-support")))]

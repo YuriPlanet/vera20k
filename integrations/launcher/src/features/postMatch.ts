@@ -1,5 +1,5 @@
-import type { EngineExitEvent, LocalReplayEntry, ProbeResult } from '../backend/tauriBridge';
-import { pickLang, type UiLang } from '../i18n/translations';
+import type { EngineExitEvent, LocalReplayEntry } from '../backend/tauriBridge';
+import { I18N, pickLang, type UiLang } from '../i18n/translations';
 import {
   achievementName,
   achievementTierLabel,
@@ -9,6 +9,7 @@ import {
 
 export interface LastLaunchMeta {
   mode: 'skirmish' | 'campaign';
+  expectedRulesDigest?: string | null;
   mapPath?: string;
   mapName?: string;
   modFolder: string | null;
@@ -26,7 +27,7 @@ export interface PostMatchContext {
   veraBin: string | null;
   veraDataDir: string | null;
   versionStr: string | null;
-  probeJson: ProbeResult | null;
+  rulesDigest: string | null;
   openModal: (html: string) => HTMLElement;
   closeModal: () => void;
   showToast: (msg: string, tone?: 'info' | 'success' | 'warning') => void;
@@ -224,7 +225,14 @@ export function openPostMatchModal(
   });
 }
 
-export function openEnhancedExitDiagModal(ev: EngineExitEvent, ctx: PostMatchContext): void {
+export function openEnhancedExitDiagModal(
+  ev: EngineExitEvent,
+  ctx: PostMatchContext,
+  skirmishRefresh?: Promise<boolean>
+): void {
+  const eu = I18N[ctx.lang].engineUi;
+  const exitLabel = skirmishRefresh ? ev.label
+    : `${ev.label} · exit ${ev.exitCode}${ev.failure ? ` · ${ev.failure}` : ''}`;
   const L = <T>(en: T, zhStr: T, de: T, th?: T, vi?: T): T => pickLang(ctx.lang, en, zhStr, de, th, vi);
   const changedFiles = ev.rulesParts?.files?.filter((f) => f.changed) || [];
 
@@ -233,7 +241,7 @@ export function openEnhancedExitDiagModal(ev: EngineExitEvent, ctx: PostMatchCon
     `Label: ${ev.label}`,
     `Mode: ${ev.mode} | Exit Code: ${ev.exitCode} | Result: ${ev.result}${ev.failure ? ` (${ev.failure})` : ''}`,
     `Engine Version: ${ctx.versionStr || 'unknown'}`,
-    `Rules Digest: ${ctx.probeJson?.rules_digest || 'unknown'}`,
+    `Rules Digest: ${ctx.rulesDigest || 'unknown'}`,
     `Run Dir: ${ev.runDir}`,
     `Reason: ${ev.reason || `Process exited with code ${ev.exitCode}`}`,
     changedFiles.length > 0
@@ -249,15 +257,17 @@ export function openEnhancedExitDiagModal(ev: EngineExitEvent, ctx: PostMatchCon
       <div class="px-5 py-3.5 border-b border-[#f87171]/35 bg-[#1a0a10]/85 flex items-center justify-between">
         <div>
           <h2 class="font-bold text-sm uppercase tracking-wider text-[#fecaca]">${esc(
-            L('VERA20k Run Diagnostics', 'VERA20k 运行诊断信息', 'VERA20k-Laufdiagnose', 'ข้อมูลวินิจฉัยการทำงาน VERA20k', 'Chẩn Đoán Chạy VERA20k')
+            skirmishRefresh ? eu.skirmishRulesMismatch : eu.exitDiagTitle
           )}</h2>
-          <p class="text-xs font-mono text-[#fca5a5] mt-0.5">${esc(ev.label)} · exit ${ev.exitCode}${
-            ev.failure ? ` · ${esc(ev.failure)}` : ''
-          }</p>
+          <p class="text-xs font-mono text-[#fca5a5] mt-0.5">${esc(exitLabel)}</p>
         </div>
         <button id="diag-close" class="text-[#fca5a5] hover:text-white cursor-pointer">✕</button>
       </div>
       <div class="p-5 space-y-3.5 overflow-y-auto text-xs">
+        ${skirmishRefresh ? `
+          <p id="diag-rules-status" role="status" class="text-sm text-white">${esc(eu.skirmishRulesRefreshing)}</p>
+          <details class="space-y-3.5">
+            <summary class="cursor-pointer text-[#94bce6]">${esc(eu.exitDiagTitle)}</summary>` : ''}
         <div class="recessed-panel rounded-[2px] p-3">
           <div class="text-[#94bce6] uppercase font-semibold mb-1">${esc(L('Engine Exit Reason', '引擎返回原因', 'Engine-Beendigungsgrund', 'สาเหตุการปิดของเอนจิน', 'Nguyên nhân thoát Engine'))}</div>
           <div class="font-mono text-white break-words">${esc(ev.reason || `Process exited with code ${ev.exitCode}`)}</div>
@@ -285,6 +295,7 @@ export function openEnhancedExitDiagModal(ev: EngineExitEvent, ctx: PostMatchCon
               </div>`
             : ''
         }
+        ${skirmishRefresh ? '</details>' : ''}
         <div id="diag-export-result" class="hidden recessed-panel rounded-[2px] px-3 py-2 text-[11px] text-[#6ee7b7] flex items-center justify-between gap-2"></div>
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#52a0f2]/25">
           <div class="flex flex-wrap items-center gap-2">
@@ -314,6 +325,12 @@ export function openEnhancedExitDiagModal(ev: EngineExitEvent, ctx: PostMatchCon
     </div>
   `);
 
+  const status = root.querySelector('#diag-rules-status');
+  if (status && skirmishRefresh) {
+    void skirmishRefresh.then((ready) => {
+      status.textContent = ready ? eu.skirmishRulesRefreshed : eu.skirmishRulesRefreshFailed;
+    });
+  }
   root.querySelector('#diag-close')?.addEventListener('click', ctx.closeModal);
   root.querySelector('#diag-ok')?.addEventListener('click', ctx.closeModal);
 

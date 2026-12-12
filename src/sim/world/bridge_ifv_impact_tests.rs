@@ -145,6 +145,7 @@ fn assert_cells(world: &Simulation, rows: &Value, label: &str) {
     }
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
     let native: Value = serde_json::from_str(crate::test_fixture::text(

@@ -44,7 +44,7 @@ pub use self::demand::{Demand, DemandQueue};
 pub use self::factory::ALL_FACTORY_KINDS;
 pub(crate) use self::factory::AbandonedObject;
 pub use self::factory::{
-    CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PRODUCTION_STEPS,
+    CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView,
     PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
     time_to_build, type_base_build_time, type_build_time,
 };
@@ -69,7 +69,7 @@ pub(crate) use self::factory_lifecycle::{
 pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub use self::per_factory::{
-    PlayerFactorySlotView, cancel_demand, factories_able_to_take, next_taker,
+    cancel_demand, factories_able_to_take, next_taker, next_taker_from_available,
     player_factory_slots_for_owner, queue_demand,
 };
 pub(crate) use self::per_factory::{
@@ -116,7 +116,7 @@ pub use self::production_sell::sell_back;
 pub(crate) use self::production_sell::leave_sell_back;
 pub(crate) use self::production_spawn::is_weapons_factory;
 pub use self::production_tech::{
-    CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,
+    all_build_options_for_owner, build_options_for_types, cameo_draw_state,
     construction_options_for_owner, initial_construction_options,
 };
 pub use self::production_tech::{

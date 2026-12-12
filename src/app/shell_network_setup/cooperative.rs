@@ -8,26 +8,27 @@
 //! scenario, the `C0` text).
 
 use super::NetworkSetupRequest;
+use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
+use crate::app::frontend::online_owners::MultiplayerSetupOwner;
+use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::skirmish_session::cooperative::{
     CooperativeCampaignText, CooperativeSlotContext, SavedCampaignJoin, SavedCampaignLeave,
 };
-use crate::skirmish_launch::SkirmishLaunchMode;
-use crate::skirmish_modes::MpModeClass;
-
-use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
-use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::session::CooperativeResume;
-use crate::app::match_runtime::session::MatchSession;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::session::{CooperativeResume, MatchSession, SessionMode};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::scenario_catalog::ScenarioCatalog;
+use crate::app::shell_lan::ChatTargets;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::shell_route::ShellRoute;
+use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
-use crate::skirmish_modes::SkirmishGameMode;
+use crate::skirmish_launch::SkirmishLaunchMode;
+use crate::skirmish_modes::{MpModeClass, SkirmishGameMode};
 use crate::ui::shell::controller::DialogController;
+use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 /// What the slots read from the session: the scenario file names in catalog
 /// order (`[0xA8B8CC]`), the nodes' names local first (`0xA8DA78`), the
@@ -40,7 +41,12 @@ struct SlotInputs {
 }
 
 impl SlotInputs {
-    fn read(frontend: &FrontendState, maps: &Maps, session: &MatchSession) -> Self {
+    fn read(
+        skirmish_shell_state: &SkirmishShellState,
+        multiplayer_shell_runtime: &MultiplayerShellRuntime,
+        maps: &Maps,
+        session: &MatchSession,
+    ) -> Self {
         let records = maps.catalog().records();
         let launch = session.network_setup();
         let mut nodes: Vec<String> = Vec::new();
@@ -62,8 +68,8 @@ impl SlotInputs {
                 .map(|record| record.file_name.clone())
                 .collect(),
             nodes,
-            current: frontend.multiplayer_shell_runtime.scenario_index(),
-            chooser_on_top: frontend.skirmish_shell_state.choose_map_modal().is_some(),
+            current: multiplayer_shell_runtime.scenario_index(),
+            chooser_on_top: skirmish_shell_state.choose_map_modal().is_some(),
         }
     }
 
@@ -87,7 +93,7 @@ fn is_cooperative(modes: &[SkirmishGameMode], mode_id: i32) -> bool {
 }
 
 /// The current mode (`[0xA8B23C]`) is Cooperative.
-pub(crate) fn current(session: &MatchSession) -> bool {
+pub fn current(session: &MatchSession) -> bool {
     session
         .network_setup()
         .is_some_and(|launch| launch.mode.class == MpModeClass::Cooperative)
@@ -134,7 +140,8 @@ fn refresh_rows(
 /// A guest never sends one (its LAN 0x17 goes to nodes 1..N-1, which it
 /// has none of in its own node list).
 fn publish(
-    frontend: &mut FrontendState,
+    multiplayer_shell_runtime: &MultiplayerShellRuntime,
+    protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
     published: Option<(bool, Option<String>)>,
 ) -> anyhow::Result<()> {
@@ -142,11 +149,11 @@ fn publish(
         return Ok(());
     };
     if refresh {
-        refresh_countries(&frontend.multiplayer_shell_runtime, session)?;
+        refresh_countries(multiplayer_shell_runtime, session)?;
     }
     if let Some(text) = text.filter(|_| session.host()) {
         super::actions::queue(
-            &mut frontend.network_setup_protocol,
+            protocol,
             NetworkSetupRequest::PublishCooperativeCampaign(text),
         );
     }
@@ -159,7 +166,10 @@ fn publish(
 /// reads a dead list), then `+0x7C`, which only repaints.
 pub(super) fn host_opened(
     game_config: Option<&GameConfig>,
-    frontend: &mut FrontendState,
+    skirmish_shell_state: &SkirmishShellState,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: Option<&NetworkSetupProtocol>,
     maps: &Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
@@ -167,11 +177,11 @@ pub(super) fn host_opened(
     if !current(session) {
         return Ok(());
     }
-    let inputs = SlotInputs::read(frontend, maps, session);
+    let inputs = SlotInputs::read(skirmish_shell_state, multiplayer_shell_runtime, maps, session);
     let current = inputs.current;
-    let host_setup = host_setup_open(frontend.network_setup_protocol.as_ref(), session);
+    let host_setup = host_setup_open(protocol, session);
     let selected = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         inputs.with(|context, _| {
             parts
                 .progress
@@ -186,7 +196,8 @@ pub(super) fn host_opened(
             .clone();
         select_scenario(
             game_config,
-            frontend,
+            skirmish_aux,
+            multiplayer_shell_runtime,
             maps,
             session,
             process_assets,
@@ -194,11 +205,11 @@ pub(super) fn host_opened(
             Some(mode),
         )?;
     }
-    refresh_rows(&frontend.multiplayer_shell_runtime, session, false)?;
-    let inputs = SlotInputs::read(frontend, maps, session);
-    let save = frontend.multiplayer_shell_runtime.cooperative_save();
+    refresh_rows(multiplayer_shell_runtime, session, false)?;
+    let inputs = SlotInputs::read(skirmish_shell_state, multiplayer_shell_runtime, maps, session);
+    let save = multiplayer_shell_runtime.cooperative_save();
     let refresh = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         parts.progress.request_refresh();
         inputs.with(|context, _| {
             parts.progress.accept_chooser_row(
@@ -214,7 +225,7 @@ pub(super) fn host_opened(
         })
     };
     if refresh {
-        refresh_rows(&frontend.multiplayer_shell_runtime, session, false)?;
+        refresh_rows(multiplayer_shell_runtime, session, false)?;
     }
     Ok(())
 }
@@ -228,17 +239,18 @@ pub(super) fn host_opened(
 /// C2's opening publish, still queued, carries them, and the partner's
 /// join (`+0x94`) names both players again. That join skips `+0x94`'s
 /// saved-campaign tail ([`guest_joined`]): `+0xAC` seats both without one.
-pub(crate) fn resume(
+pub fn resume(
     game_config: Option<&GameConfig>,
-    frontend: &mut FrontendState,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: &mut Option<NetworkSetupProtocol>,
     maps: &Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
     resume: CooperativeResume,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        frontend
-            .multiplayer_shell_runtime
+        multiplayer_shell_runtime
             .cooperative_next_scenario_token()
             .is_some(),
         "no campaign stage to continue"
@@ -249,7 +261,8 @@ pub(crate) fn resume(
         .ok_or_else(|| anyhow::anyhow!("no Cooperative mode {}", resume.mode_id))?;
     select_scenario(
         game_config,
-        frontend,
+        skirmish_aux,
+        multiplayer_shell_runtime,
         maps,
         session,
         process_assets,
@@ -257,13 +270,13 @@ pub(crate) fn resume(
         Some(mode),
     )?;
     anyhow::ensure!(current(session), "the next mission has no loadable map");
-    let setup = setup_open(frontend.network_setup_protocol.as_ref());
+    let setup = setup_open(protocol.as_ref());
     let published = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         parts.progress.request_refresh();
         parts.progress.publish(parts.registry, setup)
     };
-    publish(frontend, session, published)?;
+    publish(multiplayer_shell_runtime, protocol, session, published)?;
     session.await_cooperative_rematch_seat();
     Ok(())
 }
@@ -279,7 +292,8 @@ pub(crate) fn resume(
 /// defaults then.
 fn select_scenario(
     game_config: Option<&GameConfig>,
-    frontend: &mut FrontendState,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
     maps: &Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
@@ -312,10 +326,10 @@ fn select_scenario(
         None => session.select_network_scenario(file.clone(), capacity)?,
     }
     // +0x20 writes [0xA8B254] before the selection.
-    frontend.multiplayer_shell_runtime.set_scenario_index(index);
+    multiplayer_shell_runtime.set_scenario_index(index);
     let metadata = super::local_map_metadata(game_config, maps.catalog(), process_assets, &file)?;
     session.accept_network_map_metadata(metadata, None, true)?;
-    frontend.skirmish_aux.random_map_retention_mut().select_map(&file);
+    skirmish_aux.random_map_retention_mut().select_map(&file);
     Ok(())
 }
 
@@ -338,7 +352,9 @@ fn scenario_files(scenario_catalog: &ScenarioCatalog) -> Vec<(usize, String)> {
 /// Map's own, `0x005E7371`), then `+0x24`, `+0x18` for the chosen row with
 /// the chooser still on top, `+0x7C` and `+0x60`.
 pub(super) fn map_used(
-    frontend: &mut FrontendState,
+    skirmish_shell_state: &SkirmishShellState,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: &mut Option<NetworkSetupProtocol>,
     maps: &Maps,
     session: &mut MatchSession,
     mode_changed: bool,
@@ -347,13 +363,13 @@ pub(super) fn map_used(
     if !current(session) {
         return Ok(());
     }
-    let inputs = SlotInputs::read(frontend, maps, session);
+    let inputs = SlotInputs::read(skirmish_shell_state, multiplayer_shell_runtime, maps, session);
     let current = inputs.current;
-    let host_setup = host_setup_open(frontend.network_setup_protocol.as_ref(), session);
-    let setup = setup_open(frontend.network_setup_protocol.as_ref());
-    let save = frontend.multiplayer_shell_runtime.cooperative_save();
+    let host_setup = host_setup_open(protocol.as_ref(), session);
+    let setup = setup_open(protocol.as_ref());
+    let save = multiplayer_shell_runtime.cooperative_save();
     let refresh = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         inputs.with(|context, _| {
             if mode_changed {
                 parts
@@ -371,13 +387,13 @@ pub(super) fn map_used(
         })
     };
     if mode_changed || refresh {
-        refresh_countries(&frontend.multiplayer_shell_runtime, session)?;
+        refresh_countries(multiplayer_shell_runtime, session)?;
     }
     let published = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         parts.progress.publish(parts.registry, setup)
     };
-    publish(frontend, session, published)
+    publish(multiplayer_shell_runtime, protocol, session, published)
 }
 
 /// The host's join accept (LAN `0x005E1BF2`, WOL `0x007A6E5A`) →
@@ -393,37 +409,39 @@ pub(super) fn map_used(
 /// `0x00685670`, on LAN and WOL alike), so no join and no tail run there.
 pub(super) fn guest_joined(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    route: ShellRoute,
+    skirmish_shell_state: &mut SkirmishShellState,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     strings: &Strings,
 ) -> anyhow::Result<()> {
-    if !peer_mode_cooperative(frontend, maps, &match_state.session) {
+    if !peer_mode_cooperative(skirmish_shell_state, maps, session) {
         return Ok(());
     }
-    let inputs = SlotInputs::read(frontend, maps, &match_state.session);
-    let setup = setup_open(frontend.network_setup_protocol.as_ref());
+    let inputs = SlotInputs::read(skirmish_shell_state, multiplayer_shell_runtime, maps, session);
+    let setup = setup_open(protocol.as_ref());
     let published = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         inputs.with(|_, nodes| parts.progress.join(parts.registry, parts.rng, nodes, setup))
     };
-    publish(frontend, &mut match_state.session, published)?;
-    if match_state.session.take_cooperative_rematch_seat() {
+    publish(multiplayer_shell_runtime, protocol, session, published)?;
+    if session.take_cooperative_rematch_seat() {
         return Ok(());
     }
-    let save = frontend.multiplayer_shell_runtime.cooperative_save();
+    let save = multiplayer_shell_runtime.cooperative_save();
     let files = scenario_files(maps.catalog());
     let files: Vec<(usize, &str)> = files
         .iter()
         .map(|(index, file)| (*index, file.as_str()))
         .collect();
-    let tail = frontend
-        .multiplayer_shell_runtime
+    let tail = multiplayer_shell_runtime
         .cooperative_parts()
         .progress
         .saved_join(save.as_ref(), inputs.chooser_on_top, &files);
@@ -431,20 +449,19 @@ pub(super) fn guest_joined(
         SavedCampaignJoin::Nothing => {}
         SavedCampaignJoin::Notice => {
             let text = strings.label("TXT_SAVE_CAMP_AVAILABLE", "TXT_SAVE_CAMP_AVAILABLE");
+            let mut targets = ChatTargets {
+                route,
+                lan: None,
+                multiplayer_setup,
+                wol,
+            };
             crate::app::shell_lan::append_room_chat(
                 renderer,
-                frontend,
+                &mut targets,
                 dialogs,
                 shell_layout,
-                maps,
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets,
-                strings,
+                session,
+                session_mode,
                 crate::ui::lan_shell::LanChatLine {
                     text: text.encode_utf16().collect(),
                     color: u32::MAX,
@@ -453,7 +470,7 @@ pub(super) fn guest_joined(
         }
         SavedCampaignJoin::Row(record) => {
             let label = saved_row_label(strings);
-            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
+            if let Some(modal) = skirmish_shell_state.choose_map_modal_mut() {
                 modal.push_row(record, label);
             }
         }
@@ -463,8 +480,12 @@ pub(super) fn guest_joined(
 
 /// The mode a join or departure calls (`0x005E2FA0`, `0x005E11DC`): Choose
 /// Map's selected game type while it is on top, else the current mode.
-fn peer_mode_cooperative(frontend: &FrontendState, maps: &Maps, session: &MatchSession) -> bool {
-    let mode_id = match frontend.skirmish_shell_state.choose_map_modal() {
+fn peer_mode_cooperative(
+    skirmish_shell_state: &SkirmishShellState,
+    maps: &Maps,
+    session: &MatchSession,
+) -> bool {
+    let mode_id = match skirmish_shell_state.choose_map_modal() {
         Some(modal) => modal.selected_mode.id,
         None => match session.network_setup() {
             Some(launch) => launch.mode.id,
@@ -484,17 +505,20 @@ fn peer_mode_cooperative(frontend: &FrontendState, maps: &Maps, session: &MatchS
 /// found map is selected and published.
 pub(super) fn guest_left(
     game_config: Option<&GameConfig>,
-    frontend: &mut FrontendState,
+    skirmish_shell_state: &mut SkirmishShellState,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: &mut Option<NetworkSetupProtocol>,
     maps: &Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
 ) -> anyhow::Result<()> {
-    if !peer_mode_cooperative(frontend, maps, session) {
+    if !peer_mode_cooperative(skirmish_shell_state, maps, session) {
         return Ok(());
     }
-    let chooser_on_top = frontend.skirmish_shell_state.choose_map_modal().is_some();
+    let chooser_on_top = skirmish_shell_state.choose_map_modal().is_some();
     let leave = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         parts
             .progress
             .guest_left(parts.registry, parts.rng, chooser_on_top)
@@ -502,7 +526,7 @@ pub(super) fn guest_left(
     match leave {
         SavedCampaignLeave::Nothing => {}
         SavedCampaignLeave::RemoveRow => {
-            if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
+            if let Some(modal) = skirmish_shell_state.choose_map_modal_mut() {
                 modal.pop_row();
             }
         }
@@ -517,17 +541,15 @@ pub(super) fn guest_left(
             if let Some(index) = index {
                 select_scenario(
                     game_config,
-                    frontend,
+                    skirmish_aux,
+                    multiplayer_shell_runtime,
                     maps,
                     session,
                     process_assets,
                     index,
                     None,
                 )?;
-                super::actions::queue(
-                    &mut frontend.network_setup_protocol,
-                    NetworkSetupRequest::PublishOptions,
-                );
+                super::actions::queue(protocol, NetworkSetupRequest::PublishOptions);
             }
         }
     }
@@ -552,7 +574,9 @@ pub(super) fn admit_join_country(
 /// countries while a setup dialog is open. A text missing a field calls no
 /// mode.
 pub(super) fn campaign_received(
-    frontend: &mut FrontendState,
+    skirmish_shell_state: &SkirmishShellState,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: Option<&NetworkSetupProtocol>,
     maps: &Maps,
     session: &mut MatchSession,
     text: &str,
@@ -560,10 +584,10 @@ pub(super) fn campaign_received(
     let Some(text) = CooperativeCampaignText::parse(text) else {
         return Ok(());
     };
-    let inputs = SlotInputs::read(frontend, maps, session);
-    let setup = setup_open(frontend.network_setup_protocol.as_ref());
+    let inputs = SlotInputs::read(skirmish_shell_state, multiplayer_shell_runtime, maps, session);
+    let setup = setup_open(protocol);
     let refresh = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         inputs.with(|_, nodes| {
             parts
                 .progress
@@ -572,7 +596,7 @@ pub(super) fn campaign_received(
         parts.progress.receive_stage(&text, setup)
     };
     if refresh {
-        refresh_countries(&frontend.multiplayer_shell_runtime, session)?;
+        refresh_countries(multiplayer_shell_runtime, session)?;
     }
     Ok(())
 }
@@ -587,7 +611,10 @@ pub(super) fn campaign_received(
 /// selects again. The countries refresh only with a setup dialog.
 pub(super) fn mode_entered(
     game_config: Option<&GameConfig>,
-    frontend: &mut FrontendState,
+    skirmish_shell_state: &SkirmishShellState,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    protocol: Option<&NetworkSetupProtocol>,
     maps: &Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
@@ -595,11 +622,11 @@ pub(super) fn mode_entered(
     if !current(session) {
         return Ok(());
     }
-    let inputs = SlotInputs::read(frontend, maps, session);
+    let inputs = SlotInputs::read(skirmish_shell_state, multiplayer_shell_runtime, maps, session);
     let current = inputs.current;
-    let host_setup = host_setup_open(frontend.network_setup_protocol.as_ref(), session);
+    let host_setup = host_setup_open(protocol, session);
     let selected = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
+        let parts = multiplayer_shell_runtime.cooperative_parts();
         inputs.with(|context, _| {
             parts
                 .progress
@@ -613,7 +640,8 @@ pub(super) fn mode_entered(
     {
         select_scenario(
             game_config,
-            frontend,
+            skirmish_aux,
+            multiplayer_shell_runtime,
             maps,
             session,
             process_assets,
@@ -621,8 +649,8 @@ pub(super) fn mode_entered(
             None,
         )?;
     }
-    if setup_open(frontend.network_setup_protocol.as_ref()) {
-        refresh_countries(&frontend.multiplayer_shell_runtime, session)?;
+    if setup_open(protocol) {
+        refresh_countries(multiplayer_shell_runtime, session)?;
     }
     Ok(())
 }

@@ -23,7 +23,8 @@ pub use vera20k_sim_world::sim::combat::veterancy_state::{
     LEVEL_ELITE, LEVEL_ROOKIE, LEVEL_UNSAMPLED, LEVEL_VETERAN, Promotion, RANK_ELITE_U16,
     RANK_ROOKIE_U16, RANK_VETERAN_U16, Veterancy, VeterancyRank, accumulate, current_type_speed,
     ftol_scale, has_weapon_ability, holds_c4, is_crusher, kill_award_points,
-    locomotor_consults_current_speed, mover_speed_leptons_per_second, rank_from_u16, rank_of,
+    locomotor_consults_current_speed, mover_speed_leptons_per_second,
+    mover_speed_leptons_per_second_from_type_leptons, rank_from_u16, rank_of,
     rank_u16, raw_for_rank, raw_from_percent, raw_is_elite, raw_is_negative, raw_is_rookie,
     raw_is_veteran, self_heal_interval_frames, veterancy_level, veteran_sight_cells,
 };
@@ -98,7 +99,26 @@ pub fn entity_mover_speed_leptons_per_second(
     )
 }
 
-
+/// [`entity_mover_speed_leptons_per_second`] for a native whole-lepton type
+/// speed, such as Phobos' `SubterraneanSpeed`.
+pub fn entity_mover_speed_leptons_per_second_from_type_leptons(
+    entity: &GameEntity,
+    object: Option<&ObjectType>,
+    type_speed_leptons: i32,
+    veteran_speed: f64,
+    house_bonus: crate::util::native_x87::NativeF32Bits,
+) -> SimFixed {
+    mover_speed_leptons_per_second_from_type_leptons(
+        type_speed_leptons,
+        entity.locomotor.as_ref().map(|loco| loco.active_kind()),
+        entity.veterancy.rank_kind(),
+        object,
+        veteran_speed,
+        house_bonus,
+        entity.speed_multiplier(),
+        |type_speed| crate::sim::limpet::max_speed(entity, type_speed),
+    )
+}
 
 /// Step 1 of [`self_heal_eligible`], the virtual's ability gate:
 /// `Type->SelfHealing` (`+0xD14`), or a rank that holds `SELF_HEAL`.

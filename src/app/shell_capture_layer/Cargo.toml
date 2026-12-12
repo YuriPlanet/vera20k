@@ -1,0 +1,201 @@
+[package]
+name = "vera20k-app-shell-capture"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k client shell-capture layer: hidden shell, campaign, LAN and WOL capture harnesses"
+publish = false
+# The manifest sits in `src/app/shell_capture_layer/` and declares each
+# capture module at its original `src/app/diagnostics/...` path so rustc names
+# every file and test identically to when they lived in `vera20k`.
+build = "../../app_shell_capture_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+app-shell-capture = ["app::diagnostics::shell_capture"]
+
+[features]
+wasm = [
+    "vera20k-sim/wasm",
+    "vera20k-net/wasm",
+    "vera20k-i18n/wasm",
+    "vera20k-ui/wasm",
+    "vera20k-audio/wasm",
+    "vera20k-render/wasm",
+    "vera20k-app-leaf/wasm",
+    "vera20k-app-match/wasm",
+    "vera20k-app-services/wasm",
+    "vera20k-app-input/wasm",
+    "vera20k-app-presentation/wasm",
+    "vera20k-app-menus/wasm",
+    "vera20k-app-frontend/wasm",
+    "vera20k-app-online/wasm",
+]
+wasm-net = [
+    "wasm",
+    "vera20k-net/wasm-net",
+    "vera20k-app-services/wasm-net",
+    "vera20k-app-online/wasm-net",
+]
+wasm-lan = [
+    "wasm-net",
+    "vera20k-net/wasm-lan",
+    "vera20k-app-services/wasm-lan",
+    "vera20k-app-online/wasm-lan",
+]
+wasm-threads = [
+    "wasm",
+    "vera20k-sim/wasm-threads",
+    "vera20k-render/wasm-threads",
+    "vera20k-app-leaf/wasm-threads",
+    "vera20k-app-match/wasm-threads",
+    "vera20k-app-services/wasm-threads",
+    "vera20k-app-input/wasm-threads",
+    "vera20k-app-presentation/wasm-threads",
+    "vera20k-app-menus/wasm-threads",
+    "vera20k-app-frontend/wasm-threads",
+    "vera20k-app-online/wasm-threads",
+]
+dev-overlays = [
+    "vera20k-sim/dev-overlays",
+    "vera20k-app-leaf/dev-overlays",
+    "vera20k-app-match/dev-overlays",
+    "vera20k-app-services/dev-overlays",
+    "vera20k-app-input/dev-overlays",
+    "vera20k-app-presentation/dev-overlays",
+    "vera20k-app-menus/dev-overlays",
+    "vera20k-app-frontend/dev-overlays",
+    "vera20k-app-online/dev-overlays",
+]
+video = [
+    "vera20k-audio/video",
+    "vera20k-app-leaf/video",
+    "vera20k-app-input/video",
+    "vera20k-app-presentation/video",
+    "vera20k-app-menus/video",
+    "vera20k-app-frontend/video",
+    "vera20k-app-online/video",
+]
+telemetry-dashboard = [
+    "vera20k-sim/telemetry",
+    "vera20k-app-leaf/telemetry-dashboard",
+    "vera20k-app-match/telemetry-dashboard",
+    "vera20k-app-services/telemetry-dashboard",
+    "vera20k-app-input/telemetry-dashboard",
+    "vera20k-app-presentation/telemetry-dashboard",
+    "vera20k-app-menus/telemetry-dashboard",
+    "vera20k-app-frontend/telemetry-dashboard",
+    "vera20k-app-online/telemetry-dashboard",
+]
+debug-tools = [
+    "telemetry-dashboard",
+    "dev-overlays",
+    "vera20k-sim/debug-tools",
+    "vera20k-app-leaf/debug-tools",
+    "vera20k-app-match/debug-tools",
+    "vera20k-app-services/debug-tools",
+    "vera20k-app-input/debug-tools",
+    "vera20k-app-presentation/debug-tools",
+    "vera20k-app-menus/debug-tools",
+    "vera20k-app-frontend/debug-tools",
+    "vera20k-app-online/debug-tools",
+]
+perf = [
+    "vera20k-sim/telemetry",
+    "vera20k-render/perf",
+    "vera20k-app-leaf/perf",
+    "vera20k-app-match/perf",
+    "vera20k-app-services/perf",
+    "vera20k-app-input/perf",
+    "vera20k-app-presentation/perf",
+    "vera20k-app-menus/perf",
+    "vera20k-app-frontend/perf",
+    "vera20k-app-online/perf",
+]
+# Test helpers higher client crates' tests use; their dev-dependencies enable it.
+test-support = [
+    "vera20k-rules/test-support",
+    "vera20k-sim/test-support",
+    "vera20k-net/test-support",
+    "vera20k-i18n/test-support",
+    "vera20k-ui/test-support",
+    "vera20k-audio/test-support",
+    "vera20k-render/test-support",
+    "vera20k-app-leaf/test-support",
+    "vera20k-app-match/test-support",
+    "vera20k-app-services/test-support",
+    "vera20k-app-input/test-support",
+    "vera20k-app-presentation/test-support",
+    "vera20k-app-menus/test-support",
+    "vera20k-app-frontend/test-support",
+    "vera20k-app-online/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-app-shell-capture = []
+
+[dependencies]
+# Direct engine crates only (never `vera20k-core` or
+# `vera20k-app-tactical-capture`): edits to headless/commander or
+# tactical-capture never rebuild this crate.
+vera20k-util = { path = "../../util" }
+vera20k-rules = { path = "../../rules" }
+vera20k-map = { path = "../../map" }
+vera20k-skirmish-launch = { path = "../../skirmish_launch" }
+vera20k-sim = { path = "../../sim" }
+vera20k-net = { path = "../../net" }
+vera20k-gui = { path = "../../../crates/gui" }
+vera20k-i18n = { path = "../../i18n" }
+vera20k-ui = { path = "../../ui" }
+vera20k-audio = { path = "../../audio" }
+vera20k-render = { path = "../../render" }
+vera20k-app-leaf = { path = "../leaf" }
+vera20k-app-match = { path = "../match_layer" }
+vera20k-app-services = { path = "../services_layer" }
+vera20k-app-input = { path = "../input_layer" }
+vera20k-app-presentation = { path = "../presentation_layer" }
+vera20k-app-menus = { path = "../menus_layer" }
+vera20k-app-frontend = { path = "../frontend_layer" }
+vera20k-app-online = { path = "../online_layer" }
+
+anyhow = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wgpu = { workspace = true, features = ["webgl"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-game-activity"] }
+
+[dev-dependencies]
+vera20k-rules = { path = "../../rules", features = ["test-support"] }
+vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
+vera20k-net = { path = "../../net", features = ["test-support"] }
+vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
+vera20k-ui = { path = "../../ui", features = ["test-support"] }
+vera20k-audio = { path = "../../audio", features = ["test-support"] }
+vera20k-render = { path = "../../render", features = ["test-support"] }
+vera20k-app-leaf = { path = "../leaf", features = ["test-support"] }
+vera20k-app-match = { path = "../match_layer", features = ["test-support"] }
+vera20k-app-services = { path = "../services_layer", features = ["test-support"] }
+vera20k-app-input = { path = "../input_layer", features = ["test-support"] }
+vera20k-app-presentation = { path = "../presentation_layer", features = ["test-support"] }
+vera20k-app-menus = { path = "../menus_layer", features = ["test-support"] }
+vera20k-app-frontend = { path = "../frontend_layer", features = ["test-support"] }
+vera20k-app-online = { path = "../online_layer", features = ["test-support"] }
+
+[lints]
+workspace = true

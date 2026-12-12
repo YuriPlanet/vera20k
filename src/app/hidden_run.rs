@@ -12,6 +12,10 @@ use winit::dpi::PhysicalSize;
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::diagnostics::tactical_capture::host::{
+    TacticalCaptureCommand, TacticalCaptureHost, TacticalCaptureOwners, TacticalCaptureOwnersMut,
+    TacticalCaptureReply, TacticalFrontendView, TacticalMatchMut, TacticalMatchView,
+};
 use crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
@@ -101,7 +105,7 @@ impl HiddenRun {
 
     pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
         match self {
-            Self::Capture(session) => session.prepare_state(state),
+            Self::Capture(session) => session.prepare_state(&mut EntryTacticalCaptureHost(state)),
             Self::Picture(session) => {
                 let request = session.prepare(
                     &mut state.platform,
@@ -114,15 +118,67 @@ impl HiddenRun {
                 Ok(())
             }
             #[cfg(feature = "video")]
-            Self::ReplayVideo(session) => session.prepare_state(state),
+            Self::ReplayVideo(session) => {
+                let loading = {
+                    let prepared =
+                        session.validate_and_startup(&state.platform, &state.renderer)?;
+                    crate::app::loading::pump::LoadingRequest::replay(
+                        prepared.startup,
+                        prepared.map_beside,
+                    )?
+                };
+                session.begin_playback(&mut state.match_state.match_diagnostics);
+                crate::app::loading::pump::begin_loading(state, loading);
+                session.start_capture(
+                    &state.platform,
+                    &mut state.renderer,
+                    &mut state.audio,
+                    &mut state.match_state.input,
+                )?;
+                Ok(())
+            }
         }
     }
 
     pub(crate) fn drive_before_render(&mut self, state: &mut AppState) -> Result<()> {
         match self {
-            Self::Capture(session) => session.drive_before_render(state),
+            Self::Capture(session) => {
+                session.drive_before_render(&mut EntryTacticalCaptureHost(state))
+            }
             #[cfg(feature = "video")]
-            Self::ReplayVideo(session) => session.drive_before_render(state),
+            Self::ReplayVideo(session) => {
+                let world = crate::app::input::camera::CameraWorld {
+                    sim_runtime: &state.match_state.sim_runtime,
+                    sidebar_layout_spec: state.match_state.match_presentation.sidebar_layout_spec(),
+                    terrain_rect: state
+                        .match_state
+                        .match_presentation
+                        .map_view()
+                        .terrain_rect(),
+                    scroll_rate: state
+                        .match_state
+                        .match_presentation
+                        .in_game_options()
+                        .scroll_rate,
+                    is_replay: state.match_state.match_diagnostics.is_replay_playback(),
+                    cheat_panel_dragging: state.match_state.cheat_panel.is_dragging(),
+                };
+                if let Some(clock_ms) = session.begin_render_step(
+                    &state.platform,
+                    &mut state.renderer,
+                    state.frontend.chrome.screen(),
+                    &mut state.match_state.input,
+                    world,
+                    &state.match_state.match_diagnostics,
+                    &state.settings,
+                )? {
+                    crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime(
+                        state, clock_ms, false,
+                    );
+                    session.finish_render_step(state.match_state.match_diagnostics.playback_failure())?;
+                }
+                Ok(())
+            }
             Self::Picture(session) => session.drive_before_render(
                 &state.platform,
                 &state.renderer,
@@ -150,31 +206,26 @@ impl HiddenRun {
         output: &GameRenderOutput,
     ) -> Result<bool> {
         match self {
-            Self::Capture(session) => session.observe_after_render(
-                platform,
-                config,
-                renderer,
-                diag,
-                shell_art,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                process_assets,
-                settings,
-                output,
-            ),
+            Self::Capture(session) => {
+                let frontend_view = tactical_frontend_view(frontend);
+                let mut match_mut = tactical_match_mut(match_state);
+                session.observe_after_render(
+                    platform,
+                    config,
+                    renderer,
+                    diag,
+                    shell_art,
+                    &frontend_view,
+                    &mut match_mut,
+                    rules_source,
+                    shell_rules,
+                    process_assets,
+                    settings,
+                    output,
+                )
+            }
             #[cfg(feature = "video")]
-            Self::ReplayVideo(session) => session.observe_after_render(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                process_assets,
-                settings,
-                output,
-            ),
+            Self::ReplayVideo(session) => session.observe_after_render(),
             Self::Picture(session) => session.observe_after_render(frontend, match_state, output),
         }
     }
@@ -204,21 +255,25 @@ impl HiddenRun {
         pixels: &[u8],
     ) -> Result<bool> {
         match self {
-            Self::Capture(session) => session
-                .complete_after_readback(
-                    platform,
-                    config,
-                    renderer,
-                    frontend,
-                    match_state,
-                    rules,
-                    overlay_registry,
-                    process_assets,
-                    settings,
-                    format,
-                    pixels,
-                )
-                .map(|()| true),
+            Self::Capture(session) => {
+                let frontend_view = tactical_frontend_view(frontend);
+                let match_view = tactical_match_view(match_state);
+                session
+                    .complete_after_readback(
+                        platform,
+                        config,
+                        renderer,
+                        &frontend_view,
+                        &match_view,
+                        rules,
+                        overlay_registry,
+                        process_assets,
+                        settings,
+                        format,
+                        pixels,
+                    )
+                    .map(|()| true)
+            }
             Self::Picture(session) => session.complete_after_readback(
                 renderer,
                 match_state,
@@ -230,13 +285,8 @@ impl HiddenRun {
             #[cfg(feature = "video")]
             Self::ReplayVideo(session) => {
                 session.complete_after_readback(
-                    platform,
-                    renderer,
-                    frontend,
-                    match_state,
-                    process_assets,
-                    settings,
-                    format,
+                    &match_state.sim_runtime,
+                    &match_state.match_diagnostics,
                     pixels,
                 )?;
                 Ok(session.is_finished())
@@ -336,6 +386,178 @@ impl HiddenRun {
             Self::Picture(_) => false,
             #[cfg(feature = "video")]
             Self::ReplayVideo(_) => false,
+        }
+    }
+}
+
+fn tactical_frontend_view(frontend: &FrontendState) -> TacticalFrontendView<'_> {
+    TacticalFrontendView {
+        chrome: &frontend.chrome,
+        main_menu: &frontend.main_menu,
+        multiplayer_shell_runtime: &frontend.multiplayer_shell_runtime,
+        main_menu_dialog_open: frontend.main_menu_dialog_open(),
+        replays_playing: frontend.replays.playing(),
+    }
+}
+
+fn tactical_match_view(match_state: &MatchState) -> TacticalMatchView<'_> {
+    TacticalMatchView {
+        startup: &match_state.startup,
+        session: &match_state.session,
+        session_mode: match_state.session_mode(),
+        sim_runtime: &match_state.sim_runtime,
+        input: &match_state.input,
+        messages: &match_state.messages,
+        match_presentation: &match_state.match_presentation,
+        match_audio: &match_state.match_audio,
+        match_diagnostics: &match_state.match_diagnostics,
+        menus: &match_state.menus,
+        live_network: match_state.live_network.as_ref(),
+        ui_modules: match_state.ui_modules.as_ref(),
+        cheat_panel: &match_state.cheat_panel,
+        map_source: match_state.map_meta.source(),
+        paused: match_state.paused(),
+        configured_input_delay_ticks: match_state.control.configured_input_delay_ticks(),
+        presentation_flags: match_state.presentation_flags(),
+    }
+}
+
+fn tactical_match_mut(match_state: &mut MatchState) -> TacticalMatchMut<'_> {
+    let session_mode = match_state.session_mode();
+    let paused = match_state.paused();
+    let configured_input_delay_ticks = match_state.control.configured_input_delay_ticks();
+    let presentation_flags = match_state.presentation_flags();
+    TacticalMatchMut {
+        startup: &match_state.startup,
+        session: &mut match_state.session,
+        session_mode,
+        sim_runtime: &mut match_state.sim_runtime,
+        input: &mut match_state.input,
+        messages: &mut match_state.messages,
+        match_presentation: &mut match_state.match_presentation,
+        match_audio: &mut match_state.match_audio,
+        match_diagnostics: &mut match_state.match_diagnostics,
+        menus: &match_state.menus,
+        live_network: match_state.live_network.as_ref(),
+        ui_modules: &mut match_state.ui_modules,
+        scenario_elapsed_clock: &mut match_state.scenario_elapsed_clock,
+        cheat_panel: &match_state.cheat_panel,
+        map_source: match_state.map_meta.source(),
+        paused,
+        configured_input_delay_ticks,
+        presentation_flags,
+    }
+}
+
+struct EntryTacticalCaptureHost<'a>(&'a mut AppState);
+
+impl TacticalCaptureHost for EntryTacticalCaptureHost<'_> {
+    fn owners(&self) -> TacticalCaptureOwners<'_> {
+        let state = &*self.0;
+        TacticalCaptureOwners {
+            platform: &state.platform,
+            renderer: &state.renderer,
+            frontend: tactical_frontend_view(&state.frontend),
+            skirmish_shell_state: &state.frontend.skirmish_shell_state,
+            skirmish_aux: &state.frontend.skirmish_aux,
+            shell_rules: &state.shell_rules,
+            process_assets: &state.process_assets,
+            settings: &state.settings,
+            audio: &state.audio,
+            match_state: tactical_match_view(&state.match_state),
+        }
+    }
+
+    fn owners_mut(&mut self) -> TacticalCaptureOwnersMut<'_> {
+        let state = &mut *self.0;
+        let main_menu_dialog_open = state.frontend.main_menu_dialog_open();
+        let replays_playing = state.frontend.replays.playing();
+        TacticalCaptureOwnersMut {
+            platform: &mut state.platform,
+            config: &state.config,
+            renderer: &mut state.renderer,
+            diag: &mut state.diag,
+            shell_art: &mut state.shell_art,
+            chrome: &mut state.frontend.chrome,
+            main_menu: &state.frontend.main_menu,
+            skirmish_shell_state: &mut state.frontend.skirmish_shell_state,
+            skirmish_aux: &mut state.frontend.skirmish_aux,
+            multiplayer_shell_runtime: &mut state.frontend.multiplayer_shell_runtime,
+            main_menu_dialog_open,
+            replays_playing,
+            maps: &state.maps,
+            shell_rules: &state.shell_rules,
+            process_assets: &mut state.process_assets,
+            strings: &state.strings,
+            settings: &state.settings,
+            audio: &mut state.audio,
+            random: &state.random,
+            match_state: tactical_match_mut(&mut state.match_state),
+        }
+    }
+
+    fn dispatch(&mut self, command: TacticalCaptureCommand) -> Result<TacticalCaptureReply> {
+        let state = &mut *self.0;
+        match command {
+            TacticalCaptureCommand::BeginAcceptedSkirmishLoading {
+                startup,
+                accepted_random_map,
+            } => {
+                let request =
+                    crate::app::loading::pump::LoadingRequest::accepted_skirmish(*startup)
+                        .with_accepted_random_map(accepted_random_map.map(|map| *map));
+                crate::app::loading::pump::begin_loading(state, request);
+                Ok(TacticalCaptureReply::Done)
+            }
+            TacticalCaptureCommand::PollRandomMapGeneration => {
+                let _ = crate::app::App::poll_random_map_generation(state);
+                Ok(TacticalCaptureReply::Done)
+            }
+            TacticalCaptureCommand::AcceptRandomMapSetup => {
+                crate::app::App::accept_random_map_setup(state);
+                Ok(TacticalCaptureReply::Done)
+            }
+            TacticalCaptureCommand::AdvanceExactStep => {
+                let receipt =
+                    crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(
+                        state,
+                    )?;
+                Ok(TacticalCaptureReply::ExactStep(receipt))
+            }
+            TacticalCaptureCommand::CursorMovedInGame => {
+                crate::app::input_driver::handle_cursor_moved_in_game(state);
+                Ok(TacticalCaptureReply::Done)
+            }
+            TacticalCaptureCommand::MouseInput { button, state: btn } => {
+                crate::app::input_driver::handle_mouse_input(state, button, btn);
+                Ok(TacticalCaptureReply::Done)
+            }
+            TacticalCaptureCommand::InGameKeyEdge {
+                physical,
+                logical,
+                location,
+                state: edge_state,
+                repeat,
+            } => {
+                crate::app::input_driver::in_game_key_edge(
+                    state,
+                    crate::app::types::InGameKeyEdge {
+                        physical,
+                        logical: &logical,
+                        unmodified: &logical,
+                        location,
+                        state: edge_state,
+                        repeat,
+                        text: None,
+                    },
+                    false,
+                );
+                Ok(TacticalCaptureReply::Done)
+            }
+            TacticalCaptureCommand::PumpSavedGameLoad => {
+                let result = crate::app::persistence::commands::pump_saved_game_load(state);
+                Ok(TacticalCaptureReply::SavedGameLoad(result))
+            }
         }
     }
 }

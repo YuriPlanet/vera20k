@@ -10,22 +10,31 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::app::replay_audio::{CHANNELS, ReplayAudioCapture, SAMPLE_RATE};
+use crate::app::PlatformState;
+use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::diagnostics::replay_video::ReplayVideoRequest;
 use crate::app::diagnostics::replay_video::encoder::{ReplayVideoEncoder, output_fps};
 use crate::app::diagnostics::replay_video::watermark::ReplayWatermark;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::launch::ReplayVideoRequest;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::camera::CameraWorld;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_diagnostics::MatchDiagnosticsState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::render::GameRenderOutput;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::{AppState, PlatformState};
+use crate::app::replay_audio::{CHANNELS, ReplayAudioCapture, SAMPLE_RATE};
+use crate::sim::replay::ReplayStartup;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
 
-pub(crate) struct ReplayVideoSession {
+/// Borrowed startup data returned by [`ReplayVideoSession::validate_and_startup`]
+/// so the Entry shell can begin replay loading without cloning or coupling this
+/// session to `AppState`.
+pub struct ReplayVideoStartup<'a> {
+    pub startup: &'a ReplayStartup,
+    pub map_beside: Option<&'a str>,
+}
+
+pub struct ReplayVideoSession {
     request: ReplayVideoRequest,
     encoder: Option<ReplayVideoEncoder>,
     outcome: Option<Result<()>>,
@@ -50,7 +59,7 @@ pub(crate) struct ReplayVideoSession {
 }
 
 impl ReplayVideoSession {
-    pub(crate) fn new(request: ReplayVideoRequest) -> Self {
+    pub fn new(request: ReplayVideoRequest) -> Self {
         Self {
             request,
             encoder: None,
@@ -69,16 +78,20 @@ impl ReplayVideoSession {
         }
     }
 
-    pub(crate) fn size(&self) -> (u32, u32) {
+    pub fn size(&self) -> (u32, u32) {
         (self.request.width, self.request.height)
     }
 
-    pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
+    pub fn validate_and_startup(
+        &mut self,
+        platform: &PlatformState,
+        renderer: &RendererState,
+    ) -> Result<ReplayVideoStartup<'_>> {
         ensure!(
-            state.platform.window.is_visible() == Some(false),
+            platform.window.is_visible() == Some(false),
             "replay video window is not observably hidden"
         );
-        let output = state.renderer.gpu.config();
+        let output = renderer.gpu.config();
         ensure!(
             output.width == self.request.width && output.height == self.request.height,
             "video surface is {}x{}, expected {}x{}",
@@ -101,23 +114,37 @@ impl ReplayVideoSession {
         self.fps = output_fps(hz, self.every)?;
 
         let startup = self.request.replay.standalone_startup()?;
-        let loading = crate::app::loading::pump::LoadingRequest::replay(
+        Ok(ReplayVideoStartup {
             startup,
-            self.request.map_beside.as_deref(),
-        )?;
-        state.match_state.match_diagnostics.begin_playback(
+            map_beside: self.request.map_beside.as_deref(),
+        })
+    }
+
+    pub fn begin_playback(&self, match_diagnostics: &mut MatchDiagnosticsState) {
+        match_diagnostics.begin_playback(
             Arc::clone(&self.request.replay),
             None,
             self.request.replay_sha256.clone(),
         );
-        crate::app::loading::pump::begin_loading(state, loading);
-        state.match_state.input.set_zoom_immediate(1.0);
-        state
-            .renderer
+    }
+
+    pub fn start_capture(
+        &mut self,
+        platform: &PlatformState,
+        renderer: &mut RendererState,
+        audio: &mut AppAudioRuntime,
+        input: &mut MatchInputState,
+    ) -> Result<()> {
+        input.set_zoom_immediate(1.0);
+        renderer
             .video
             .hide(self.request.hide_ui, self.request.hide_cursor);
 
-        let watermark = ReplayWatermark::new(&self.request.replay_name, self.request.height)?;
+        let watermark = ReplayWatermark::new(
+            platform.client_version(),
+            &self.request.replay_name,
+            self.request.height,
+        )?;
         self.encoder = Some(ReplayVideoEncoder::start(
             &self.request.output,
             &self.request.ffmpeg,
@@ -132,7 +159,7 @@ impl ReplayVideoSession {
         // clock, so the PCM pulled below shares the video's timeline.
         let channels = NonZero::new(CHANNELS).context("audio capture channels")?;
         let rate = NonZero::new(SAMPLE_RATE).context("audio capture sample rate")?;
-        self.audio = state.audio.capture_for_video(channels, rate);
+        self.audio = audio.capture_for_video(channels, rate);
         if self.audio.is_some() {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -158,16 +185,25 @@ impl ReplayVideoSession {
         Ok(())
     }
 
-    /// Advance one recorded tick for each rendered frame. The loading screen
-    /// is pumped by the ordinary presented-frame boundary, as it is for a
-    /// visible replay.
-    pub(crate) fn drive_before_render(&mut self, state: &mut AppState) -> Result<()> {
+    /// Prepare one recorded frame before render. Returns `Some(clock_ms)` when
+    /// the Entry shell must advance one runtime tick at `clock_ms` and then
+    /// call [`Self::finish_render_step`].
+    pub fn begin_render_step(
+        &mut self,
+        platform: &PlatformState,
+        renderer: &mut RendererState,
+        screen: &GameScreen,
+        input: &mut MatchInputState,
+        world: CameraWorld<'_>,
+        match_diagnostics: &MatchDiagnosticsState,
+        settings: &RetailOptionsProfile,
+    ) -> Result<Option<u64>> {
         ensure!(
             self.outcome.is_none(),
             "replay video drove after its outcome"
         );
-        match state.frontend.chrome.screen() {
-            GameScreen::Loading => return Ok(()),
+        match screen {
+            GameScreen::Loading => return Ok(None),
             GameScreen::InGame => {}
             GameScreen::MissionResult { title, detail } => {
                 bail!("replay ended on {title}: {detail}")
@@ -177,92 +213,73 @@ impl ReplayVideoSession {
         self.capture_due = false;
         if self.request.full_map && !self.full_map_framed {
             // The playfield authority exists only once the map is installed.
-            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::frame_whole_tactical_view(
-                &state.platform,
-                &state.renderer,
-                state.frontend.chrome.screen(),
-                input,
-                world,
-                &state.settings,
+                platform, renderer, screen, input, world, settings,
             )
             .context("frame the whole map for the replay video")?;
             self.full_map_framed = true;
         }
-        let replay_done = self.replay_done(&state.match_state);
+        let replay_done = self.replay_done(match_diagnostics);
         if !replay_done {
             // The ordinary audio pump reads a wall clock. A replay video runs
             // on its recorded tick clock instead; publish it before the pump
             // so event admission and PCM capture share one timeline.
-            state.renderer.video.run_audio_at(self.clock_ms);
-            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime(
-                state,
-                self.clock_ms,
-                false,
-            );
-            self.advanced += 1;
-            // Derive the virtual clock from the exact tick count. Adding a
-            // truncated whole-millisecond period per tick would drift away
-            // from the encoder's timestamps by over a second per match.
-            self.clock_ms = self.advanced * 1000 / u64::from(self.tick_hz);
-            if let Some(audio) = self.audio.as_mut() {
-                audio.pump(self.tick_hz);
-            }
-            if let Some(error) = state.match_state.match_diagnostics.playback_failure() {
-                bail!("replay video playback failed: {error}");
-            }
-            if self.advanced % u64::from(self.every) == 0 {
-                self.capture_due = true;
-            }
+            renderer.video.run_audio_at(self.clock_ms);
+            return Ok(Some(self.clock_ms));
         } else if !self.final_queued {
             // The last recorded tick may not fall on a sampling boundary.
             // Keep its picture so the video ends on the final game frame.
             self.capture_due = true;
             self.final_queued = true;
         }
+        Ok(None)
+    }
+
+    /// Complete the tick started by [`Self::begin_render_step`] after the
+    /// Entry shell advanced the runtime.
+    pub fn finish_render_step(&mut self, playback_failure: Option<&str>) -> Result<()> {
+        self.advanced += 1;
+        // Derive the virtual clock from the exact tick count. Adding a
+        // truncated whole-millisecond period per tick would drift away
+        // from the encoder's timestamps by over a second per match.
+        self.clock_ms = self.advanced * 1000 / u64::from(self.tick_hz);
+        if let Some(audio) = self.audio.as_mut() {
+            audio.pump(self.tick_hz);
+        }
+        if let Some(error) = playback_failure {
+            bail!("replay video playback failed: {error}");
+        }
+        if self.advanced.is_multiple_of(u64::from(self.every)) {
+            self.capture_due = true;
+        }
         Ok(())
     }
 
-    fn replay_done(&self, match_state: &MatchState) -> bool {
-        if match_state.match_diagnostics.playback_failure().is_some() {
+    fn replay_done(&self, match_diagnostics: &MatchDiagnosticsState) -> bool {
+        if match_diagnostics.playback_failure().is_some() {
             return true;
         }
         let limit = self
             .request
             .max_ticks
             .is_some_and(|limit| self.advanced >= limit);
-        limit || !match_state.match_diagnostics.playback_can_advance()
+        limit || !match_diagnostics.playback_can_advance()
     }
 
-    pub(crate) fn observe_after_render(
-        &mut self,
-        _platform: &PlatformState,
-        _renderer: &RendererState,
-        _diag: &DiagnosticsState,
-        _frontend: &FrontendState,
-        _match_state: &mut MatchState,
-        _process_assets: &ProcessAssets,
-        _settings: &RetailOptionsProfile,
-        _output: &GameRenderOutput,
-    ) -> Result<bool> {
+    pub fn observe_after_render(&mut self) -> Result<bool> {
         let due = self.capture_due;
         self.capture_due = false;
         Ok(due)
     }
 
-    pub(crate) fn readback_timeout(&self) -> Result<Duration> {
+    pub fn readback_timeout(&self) -> Result<Duration> {
         Ok(crate::render::screenshot::READBACK_TIMEOUT)
     }
 
-    pub(crate) fn complete_after_readback(
+    pub fn complete_after_readback(
         &mut self,
-        _platform: &PlatformState,
-        _renderer: &RendererState,
-        _frontend: &FrontendState,
-        match_state: &MatchState,
-        _process_assets: &ProcessAssets,
-        _settings: &RetailOptionsProfile,
-        _format: wgpu::TextureFormat,
+        sim_runtime: &SimHost,
+        match_diagnostics: &MatchDiagnosticsState,
         pixels: &[u8],
     ) -> Result<()> {
         let encoder = self
@@ -271,14 +288,11 @@ impl ReplayVideoSession {
             .context("replay video encoder is missing")?;
         encoder.push_frame(pixels)?;
         self.encoded += 1;
-        if self.replay_done(match_state) && self.final_queued {
-            let runtime = match_state
-                .sim_runtime
+        if self.replay_done(match_diagnostics) && self.final_queued {
+            let runtime = sim_runtime
                 .runtime()
                 .context("replay video finished without a live runtime")?;
-            let verification = match_state
-                .match_diagnostics
-                .playback_verification(runtime)?;
+            let verification = match_diagnostics.playback_verification(runtime)?;
             if let Some(verified) = &verification {
                 log::info!(
                     "Replay video verified {} checkpoints through tick {}, final state {:016x}",
@@ -313,15 +327,15 @@ impl ReplayVideoSession {
         Ok(())
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
+    pub fn is_finished(&self) -> bool {
         self.outcome.is_some()
     }
 
-    pub(crate) fn next_wake_deadline(&self) -> Instant {
+    pub fn next_wake_deadline(&self) -> Instant {
         Instant::now()
     }
 
-    pub(crate) fn fail(&mut self, error: impl Display) {
+    pub fn fail(&mut self, error: impl Display) {
         if self.outcome.is_some() {
             return;
         }
@@ -334,11 +348,11 @@ impl ReplayVideoSession {
         self.outcome = Some(Err(anyhow::anyhow!("{error}")));
     }
 
-    pub(crate) fn take_outcome(&mut self) -> Result<()> {
+    pub fn take_outcome(&mut self) -> Result<()> {
         self.outcome.take().unwrap_or(Ok(()))
     }
 
-    pub(crate) fn close_requested(&mut self) {
+    pub fn close_requested(&mut self) {
         self.fail("replay video window closed before encoding finished");
     }
 }

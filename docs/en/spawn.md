@@ -79,6 +79,13 @@ Skirmish mode. For a launch selecting another `GameMode`, use that row's digest 
 `game_modes`. Custom ids are reported too; if the catalog has no mode 1, the launcher must name
 its chosen id explicitly in `spawn.ini`.
 
+For offline Skirmish (one human and no `[Relay]`), set `ExpectedRulesDigest` to
+the selected `game_modes` row's `offline_rules_digest`. It includes the player's
+own settings, including per-factory queues, Building Production Queue, Original
+AI and individual superweapon limits. If an older engine omits the field, omit
+`ExpectedRulesDigest` for offline Skirmish. Network launches keep using
+`rules_digest` from the selected mode or the room agreement.
+
 For a client folder with no usable Skirmish mode, `game_modes` is empty.
 The top-level digest then covers the selected base rules with no mode
 override. A launcher can still offer the enabled missions in `campaigns`.

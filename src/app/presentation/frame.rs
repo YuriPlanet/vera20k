@@ -37,6 +37,9 @@ pub(crate) struct Capture<'a> {
     /// The local player drawing reads the frame for, by name and id.
     pub(crate) observer: Option<&'a str>,
     pub(crate) observer_id: Option<InternedId>,
+    /// `Simulation::effective_fog_of_war` for `observer_id`, hoisted once per
+    /// frame capture.
+    pub(crate) observer_fog_of_war: bool,
     /// The object types the local sidebar asks
     /// ([`crate::app::sidebar_projection::SidebarTypes`]).
     pub(crate) sidebar_types: &'a crate::app::sidebar_projection::SidebarTypes,
@@ -49,6 +52,9 @@ pub(crate) struct Capture<'a> {
     /// Whether the match has status templates, which read the amounts
     /// ([`StatusFacts`]).
     pub(crate) status_amounts: bool,
+    /// Whether Planning Mode is active, so [`SceneFrame`] captures the local
+    /// player's planning draw graph (`render::planning_lines`).
+    pub(crate) capture_planning: bool,
     /// Where buildings on high terrain are placed
     /// ([`PresentationFrame::high_terrain_lift`]).
     pub(crate) high_terrain: HighTerrainLift,
@@ -281,6 +287,7 @@ impl StatusFacts {
 struct Answers {
     is_fully_deployed: bool,
     unit_deploying: bool,
+    deploy_anim: Option<crate::sim::anim_class::AnimId>,
     current_turret_index: i32,
     is_falling_down: bool,
     is_warped_out: bool,
@@ -321,6 +328,7 @@ impl Answers {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
+            deploy_anim: entity.deploy_anim(),
             current_turret_index: entity.current_turret_index(),
             is_falling_down: entity.is_falling_down(),
             is_warped_out: status.is_warped_out(),
@@ -737,6 +745,10 @@ pub struct Seen {
     pub(crate) disguised_to_observer: bool,
     /// `GameEntity::disguise_hides_house_from` the local player.
     pub(crate) disguise_hides_house: bool,
+    /// Whether VERA's translucent fog conceals this object from the local
+    /// player, captured against live building foundations so rendering beside
+    /// a presentation copy never reads the detached entity store.
+    pub(crate) translucent_fog_concealed: bool,
 }
 
 impl Seen {
@@ -779,11 +791,21 @@ impl Seen {
                 sim.interner(),
             )
         };
+        let translucent_fog_concealed = !observer.owner_is_allied
+            && at.observer_id.is_some_and(|viewer| {
+                crate::app::match_runtime::tactical_queries::translucent_fog_conceals_hostile_entity(
+                    sim,
+                    viewer,
+                    entity,
+                    at.observer_fog_of_war,
+                )
+            });
         Self {
             observer,
             visual_character,
             disguised_to_observer: at.observer_id.is_some_and(disguised_to),
             disguise_hides_house: at.observer_id.is_some_and(hides_house),
+            translucent_fog_concealed,
         }
     }
 }
@@ -1007,6 +1029,10 @@ impl ObjectRecord {
 
     pub(crate) fn unit_deploying(&self) -> bool {
         self.answers.unit_deploying
+    }
+
+    pub(crate) fn deploy_anim(&self) -> Option<crate::sim::anim_class::AnimId> {
+        self.answers.deploy_anim
     }
 
     pub(crate) fn current_turret_index(&self) -> i32 {
@@ -1569,6 +1595,9 @@ pub struct PresentationFrame {
     /// Object+88's held canopy identities, copied from GameEntity at capture.
     /// The frame rebuilds this sparse lookup each time; ordinary objects add no entry.
     parachute_animations: crate::util::lookup_hash::LookupMap<u64, u64>,
+    /// Retained vehicle deployment animation ids, copied sparsely at capture
+    /// so animation tinting and lighting never read the detached entity store.
+    deploy_animations: crate::util::lookup_hash::LookupMap<u64, crate::sim::anim_class::AnimId>,
     /// Each control group's members, with the queued assignments
     /// (`Simulation::projected_control_groups`), for the group digits
     /// (`ui_overlays`).
@@ -1608,6 +1637,7 @@ impl PresentationFrame {
             status_rows,
             &LocalLooks::new(),
             false,
+            true,
             HighTerrainLift::Native,
         )
     }
@@ -1622,21 +1652,26 @@ impl PresentationFrame {
         status_rows: bool,
         local_looks: &LocalLooks,
         status_amounts: bool,
+        capture_planning: bool,
         high_terrain: HighTerrainLift,
     ) -> Self {
         let sim = &runtime.simulation;
         let observer_id = sim.session().current_house();
         let observer = observer_id.map(|id| sim.interner().resolve(id));
+        let observer_fog_of_war =
+            observer_id.is_some_and(|viewer| sim.effective_fog_of_war(Some(viewer)));
         let at = Capture {
             runtime,
             sim,
             binary_frame: sim.session().binary_frame(),
             observer,
             observer_id,
+            observer_fog_of_war,
             sidebar_types,
             status_rows,
             local_looks,
             status_amounts,
+            capture_planning,
             high_terrain,
             cells: sim
                 .resolved_terrain()
@@ -1654,22 +1689,26 @@ impl PresentationFrame {
         // captured here.
         let mut display_order = None;
         let mut anim_coords = Default::default();
-        let mut parachute_animations = Default::default();
+        let mut parachute_animations = crate::util::lookup_hash::LookupMap::default();
+        let mut deploy_animations = crate::util::lookup_hash::LookupMap::default();
         let mut control_groups = Default::default();
         let mut records = None;
         let mut scene = None;
         let sort = || display_order = Some(NativeDisplayOrder::from_world(sim, Some(at.rules())));
+        let phobos = at.rules().phobos();
         let gather = || {
             anim_coords = sim.anim_absolute_coords().collect();
-            parachute_animations = sim
-                .entities()
-                .values()
-                .filter_map(|entity| {
-                    entity
-                        .parachute_animation()
-                        .map(|animation| (entity.stable_id(), animation))
-                })
-                .collect();
+            for entity in sim.entities().values() {
+                if let Some(animation) = entity.parachute_animation() {
+                    parachute_animations.insert(entity.stable_id(), animation);
+                }
+                if phobos
+                    && entity.category() == EntityCategory::Unit
+                    && let Some(animation) = entity.deploy_anim()
+                {
+                    deploy_animations.insert(entity.stable_id(), animation);
+                }
+            }
             control_groups = sim.projected_control_groups();
         };
         let record = || {
@@ -1713,6 +1752,7 @@ impl PresentationFrame {
             display_order,
             anim_coords,
             parachute_animations,
+            deploy_animations,
             control_groups,
             scene,
             psychic_detection,
@@ -1772,6 +1812,11 @@ impl PresentationFrame {
     /// `GameEntity::parachute_animation` of object `id` at capture.
     pub(crate) fn parachute_animation(&self, id: u64) -> Option<u64> {
         self.parachute_animations.get(&id).copied()
+    }
+
+    /// Retained deployment animation of object `id` at capture.
+    pub(crate) fn deploy_animation(&self, id: u64) -> Option<crate::sim::anim_class::AnimId> {
+        self.deploy_animations.get(&id).copied()
     }
 
     /// Each control group's members at capture, with the queued assignments

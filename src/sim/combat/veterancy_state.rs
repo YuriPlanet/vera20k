@@ -387,6 +387,32 @@ pub fn mover_speed_leptons_per_second(
     max_speed: impl FnOnce(i32) -> i32,
 ) -> SimFixed {
     let type_speed = crate::util::fixed_math::ra2_speed_to_leptons_per_frame(raw_type_speed);
+    mover_speed_leptons_per_second_from_type_leptons(
+        type_speed,
+        loco_kind,
+        rank,
+        object,
+        veteran_speed,
+        house_bonus,
+        speed_multiplier,
+        max_speed,
+    )
+}
+
+/// [`mover_speed_leptons_per_second`] when the caller already holds the native
+/// whole-lepton Type+678 speed. Phobos' Tunnel speed hook writes
+/// `SubterraneanSpeed` there and calls `GetCurrentSpeed`, so it must not run
+/// through the percent conversion again.
+pub fn mover_speed_leptons_per_second_from_type_leptons(
+    type_speed: i32,
+    loco_kind: Option<LocomotorKind>,
+    rank: VeterancyRank,
+    object: Option<&ObjectType>,
+    veteran_speed: f64,
+    house_bonus: crate::util::native_x87::NativeF32Bits,
+    speed_multiplier: crate::util::native_x87::NativeF64Bits,
+    max_speed: impl FnOnce(i32) -> i32,
+) -> SimFixed {
     let speed = match object {
         Some(object) if locomotor_consults_current_speed(loco_kind) => current_type_speed(
             max_speed(type_speed),
@@ -396,6 +422,8 @@ pub fn mover_speed_leptons_per_second(
         ),
         _ => type_speed,
     };
+    // Leptons/second saturates where native's integer has no ceiling; only a
+    // factor product past 2184 leptons per frame reaches it.
     SimFixed::saturating_from_num(i64::from(speed) * 15)
 }
 

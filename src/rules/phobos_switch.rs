@@ -24,7 +24,11 @@
 //! considered-as list (a TechnoType's `TeamMember.ConsideredAs`), the fly
 //! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
-//! image swap (`[General] ArtImageSwap`), the airstrike flare colours
+//! aircraft attack scatter switch (`[General] AircraftFiringForceScatter` and
+//! an AircraftType's `FiringForceScatter`), the
+//! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
+//! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
+//! airstrike flare colours
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
@@ -51,10 +55,14 @@
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
 //! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), and the optional
-//! superweapon sidebar
-//! (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
-//! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
+//! switch (`[General] DisableOveroptimizationInTargeting`), the repair step
+//! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
+//! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
+//! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
+//! `DestroyAnim.Random`), the optional
+//! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
+//! a SuperWeaponType's sidebar keys), the timer blink colour (`[AudioVisual]
+//! TimerBlinkColorScheme`), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]
 //! DisguiseBlinkingVisibility` globals, a country/house type's
 //! `DisguiseBlinkingVisibility`, and a TechnoType's `InsigniaFrames`,
@@ -67,12 +75,28 @@
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
-//! overrides), the per-projectile gravity (a
+//! overrides), the ApproachTarget pursuit and in-range stop (`[General]
+//! ApproachTarget.StopWhenInRange` and a TechnoType's
+//! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
+//! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,
+//! `KeepTargetOnMove.Weapon`, `KeepTargetOnMove.NoMorePursuit` and
+//! `KeepTargetOnMove.ExtraDistance`), the simple-deploy ammo change (a
+//! VehicleType's `Ammo.AddOnDeploy`), the weapon recoil suppression (a
+//! WeaponType's `TurretRecoil.Suppress`), the
+//! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
-//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), and
-//! the power plant enhancers (a
-//! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
+//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
+//! parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
+//! TechnoType's same key), the crush tilt and slowdown keys (`[General]
+//! CrushSlowdownMultiplier`/`SkipCrushSlowdown` and a VehicleType's
+//! `TiltsWhenCrushes.Vehicles`/`TiltsWhenCrushes.Overlays`,
+//! `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`,
+//! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
+//! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
+//! `WeaponGroupAsN`), and the power plant
+//! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
+//! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
@@ -83,14 +107,21 @@
 //! `*LocomotorMakesWake` switches and a TechnoType's
 //! `MakesWake`/`Wake`/`Wake.Grapple`/`Wake.Sinking`), the infantry auto-deploy
 //! key (`[General] InfantryAutoDeploy` and an InfantryType's
-//! `InfantryAutoDeploy`), and the warhead animation enhancements (a
+//! `InfantryAutoDeploy`), the prone speed keys (`[General] ProneSpeed.Crawls`
+//! and `ProneSpeed.NoCrawls`, and an InfantryType's `ProneSpeed`), the land-only
+//! secondary-fire sequences (`[General] SecondaryFireSequenceLandOnly` and an
+//! infantry Image section's key of the same name), and the warhead animation
+//! enhancements (a
 //! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
 //! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
 //! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,
 //! `Conventional.IgnoreUnits`, `PlayAnimAboveSurface`, `PlayAnimUnderground`
 //! and `AnimZAdjust`, with the `[General]`
 //! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
-//! `WarheadAnimZAdjust` fallbacks).
+//! `WarheadAnimZAdjust` fallbacks), the powered spawner blackout (a
+//! BuildingType's `Powered.KillSpawns`) and the missile target cell
+//! (`[CombatDamage] MissileSpawnAttackCell`), and the beacon placement options
+//! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

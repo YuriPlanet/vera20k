@@ -19,7 +19,8 @@ placing a plant.
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType
-PowerPlantEnhancer.PowerPlants=    ; BuildingTypes this building enhances
+PowerPlantEnhancer.AffectTypes=    ; TechnoTypes this building enhances
+PowerPlantEnhancer.PowerPlants=    ; deprecated alias; AffectTypes replaces it when present
 PowerPlantEnhancer.Range=0         ; cells, 0 for any distance
 PowerPlantEnhancer.Amount=0        ; added to each enhanced plant
 PowerPlantEnhancer.Factor=1.0      ; multiplies each enhanced plant
@@ -46,6 +47,11 @@ A building is an enhancer when its list is non-empty and `Amount` is not 0 or
 - the factored output is rounded, scaled by health through `DamageFactor`, and
   the amounts are added after the health scaling.
 
+The same `AffectTypes` list also enhances present Infantry, Unit and Aircraft
+types when `[General] UnitPowerDrain=yes`: each live instance's positive supply
+is replaced through `BuildingTypeExt::GetUnitPower`, while its drain is kept.
+See [unit power](phobos-unit-power.md#power-plant-enhancers-on-units).
+
 While a building is being placed, each of the current player's active
 enhancers that names the placing type and has a range draws its range ring,
 when both switches are on and the enhancer is within 1.5 ranges of the
@@ -58,9 +64,10 @@ foundation centre (`TacticalClass_DrawRadialIndicator_Building_Extras`,
   (`Valueable<Leptons>` through `ReadDouble`, `Nullable<float>` for `Factor`,
   whose `<default>` and `none` reset it to 0).
 - `rules/phobos_power_plant_enhancer.rs`: the `[AudioVisual]` switch.
-- `sim/power_system.rs`: `enhanced_power` and `scaled_power_plant_output` in
-  the House power assessment; `util/native_x87.rs`'s `object_planar_distance`
-  is the shared `0x5F6440` arithmetic.
+- `sim/power_system.rs`: `enhanced_power`, `enhanced_unit_power` and
+  `scaled_power_plant_output` in the House power assessment;
+  `util/native_x87.rs`'s `object_planar_distance` is the shared `0x5F6440`
+  arithmetic.
 - `app/presentation/radial_indicators.rs`: the placement rings;
   `app/persistence/phobos_settings.rs` reads the client switch.
 

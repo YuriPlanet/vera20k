@@ -2,16 +2,16 @@
 //!5EA180/5E9E70 gate their siblings. MatchSession is the sole setup authority.
 
 use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::skirmish_shell_render::{
     combo_item_label, flag_pcx_for_side_item_data, side_item_data_for_country,
 };
-use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::session::{MatchSession, NetworkVacancy};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::session::{MatchSession, NetworkVacancy, SessionMode};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::shell_wol::WolVisit;
 use crate::app::shell_wol::lobby::{WolLobbyGlobals, player_badge};
 use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
@@ -20,14 +20,34 @@ use crate::skirmish_modes::mode_by_id;
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::{
-    self, SkirmishComboItem, SkirmishCountryChoice, SkirmishTrackbarId,
+    self, SkirmishComboItem, SkirmishCountryChoice, SkirmishShellState, SkirmishTrackbarId,
 };
 use vera20k_gui::shell::trackbar::TrackbarRange;
+
+/// Read-only narrow sub-owner projection for building [`SetupView`] and its
+/// room listing without borrowing `FrontendState` or `MatchState`.
+#[derive(Clone, Copy)]
+pub struct SetupViewContext<'a> {
+    pub wol: Option<&'a WolVisit>,
+    pub wol_lobby_globals: &'a WolLobbyGlobals,
+    pub protocol: Option<&'a NetworkSetupProtocol>,
+    pub multiplayer_setup: Option<&'a MultiplayerSetupState>,
+    pub multiplayer_shell_runtime: &'a MultiplayerShellRuntime,
+    pub skirmish_shell_state: &'a SkirmishShellState,
+    pub session: &'a MatchSession,
+    pub session_mode: SessionMode,
+}
+
+impl SetupViewContext<'_> {
+    pub fn dialog(&self, shell_layout: &ShellLayout) -> SetupDialog {
+        super::dialog(self.wol, shell_layout, self.session, self.session_mode)
+    }
+}
 
 fn label(strings: &Strings, key: &str) -> String {
     strings.label(key, key)
 }
-pub(crate) fn choice(
+pub fn choice(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     item: SkirmishComboItem,
@@ -86,7 +106,7 @@ const TEAM_BOX_ROWS: usize = 5;
 /// VERA's online room: the help under the pointer on the name or badge of
 /// a player with a badge, as the lobby's player list gives it
 /// ([`crate::app::shell_wol::lobby::badge_help`]).
-pub(crate) fn player_help(
+pub fn player_help(
     lobby_globals: &WolLobbyGlobals,
     session: &MatchSession,
     strings: &Strings,
@@ -107,15 +127,16 @@ pub(crate) fn player_help(
 }
 
 /// Whether the local player could press Accept (`SetupView::accept_enabled`).
-pub(super) fn accept_enabled(frontend: &FrontendState, session: &MatchSession) -> bool {
-    frontend
-        .network_setup_protocol
-        .as_ref()
-        .is_some_and(|protocol| protocol.accept_eligible)
+pub(super) fn accept_enabled(
+    wol: Option<&WolVisit>,
+    protocol: Option<&NetworkSetupProtocol>,
+    session: &MatchSession,
+) -> bool {
+    protocol.is_some_and(|protocol| protocol.accept_eligible)
         && session
             .network_setup()
             .is_some_and(|launch| !session.network_player_ready(launch.local_player_index))
-        && crate::app::shell_wol::local_options_ready(frontend.wol.as_ref(), session)
+        && crate::app::shell_wol::local_options_ready(wol, session)
 }
 
 /// The room's map in the scenario catalog, when this player shows its own
@@ -123,11 +144,11 @@ pub(super) fn accept_enabled(frontend: &FrontendState, session: &MatchSession) -
 /// on WOL only from a mixfile (0x005E74E0); otherwise its preview is the
 /// host's Preview.bin.
 pub(super) fn local_map_index(
-    frontend: &FrontendState,
+    protocol: Option<&NetworkSetupProtocol>,
     maps: &Maps,
     session: &MatchSession,
 ) -> Option<usize> {
-    let protocol = frontend.network_setup_protocol.as_ref()?;
+    let protocol = protocol?;
     if !session.host() && !protocol.local_preview() {
         return None;
     }
@@ -140,13 +161,13 @@ pub(super) fn local_map_index(
 
 /// The room's rows and the page of them showing: what [`view`] fills in
 /// and [`crate::app::input::multiplayer_setup::layout`] places.
-pub(crate) struct RoomListing {
+pub struct RoomListing {
     capacity: usize,
     observer_row: Option<usize>,
     visible_limit: usize,
     several: bool,
     add_slot: Option<u8>,
-    pub(crate) grouped: bool,
+    pub grouped: bool,
     listed: Vec<Listed>,
     row_count: usize,
     /// The first row of each page.
@@ -155,7 +176,7 @@ pub(crate) struct RoomListing {
     /// The rows (headers too) on the page showing.
     page_len: usize,
     /// In VERA's room, where each of them stands ([`roster_page`]).
-    pub(crate) places: Vec<RosterPlace>,
+    pub places: Vec<RosterPlace>,
     /// In VERA's room, how many places it scrolls through and the last.
     roster_scroll: (usize, usize),
 }
@@ -181,7 +202,7 @@ impl RoomListing {
 /// Whether the host of a VERA room has the team bar's Room size: its Max
 /// players, people who play and watch together. Quick Match's matchbot game
 /// has none.
-pub(crate) fn room_size_shown(
+pub fn room_size_shown(
     protocol: Option<&NetworkSetupProtocol>,
     session: &MatchSession,
 ) -> bool {
@@ -195,15 +216,14 @@ fn visible_rows(session: &MatchSession) -> usize {
     usize::from(session.network_player_row_limit())
 }
 
-pub(crate) fn room_listing(
+pub fn room_listing(
     gpu: &GpuContext,
-    frontend: &FrontendState,
+    ctx: &SetupViewContext<'_>,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &MatchState,
 ) -> Option<RoomListing> {
-    let session = &match_state.session;
+    let session = ctx.session;
     let launch = session.network_setup()?;
     mode_by_id(maps.modes(), launch.mode.id)?;
     let capacity = session
@@ -260,8 +280,8 @@ pub(crate) fn room_listing(
         places: Vec::new(),
         roster_scroll: (0, 0),
     };
-    let dialog = super::dialog(frontend, shell_layout, match_state);
-    let ui = frontend.multiplayer_setup.as_ref();
+    let dialog = ctx.dialog(shell_layout);
+    let ui = ctx.multiplayer_setup;
     if dialog.modern {
         let items: Vec<RosterItem> = (0..row_count)
             .map(|position| match listing.row_at(position) {
@@ -273,14 +293,9 @@ pub(crate) fn room_listing(
         // bar under the roster.
         let frame = crate::app::input::multiplayer_setup::roster_frame(
             gpu,
-            frontend,
-            shell_layout,
-            match_state,
+            dialog,
             grouped,
-            room_size_shown(
-                frontend.network_setup_protocol.as_ref(),
-                &match_state.session,
-            ),
+            room_size_shown(ctx.protocol, session),
         );
         let scroll = roster_scroll(&items, frame);
         // Its scrollbar node keeps the place (none before the room's dialog
@@ -306,41 +321,33 @@ pub(crate) fn room_listing(
     Some(listing)
 }
 
-pub(crate) fn view(
+pub fn view(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    ctx: &SetupViewContext<'_>,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
-    match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Option<SetupView> {
-    let session = &match_state.session;
+    let session = ctx.session;
     let launch = session.network_setup()?;
-    let protocol = frontend.network_setup_protocol.as_ref()?;
+    let protocol = ctx.protocol?;
     let mode = mode_by_id(maps.modes(), launch.mode.id)?;
     let host = session.host();
     let host_name = protocol.wol_host.as_deref();
     let local = launch.humans.get(launch.local_player_index)?;
     let room = session.network_room();
-    let dialog = super::dialog(frontend, shell_layout, match_state);
+    let dialog = ctx.dialog(shell_layout);
     let campaign = session.campaign_room().is_some();
     // 0x4E5C5B..0x4E5C90, 0x4E5FD5..0x4E6004: a WOL clan room hides every
     // team combo and the team header 0x794.
     let clan_room = dialog.wol() && room.clan;
     let map_index = (!campaign)
-        .then(|| local_map_index(frontend, maps, &match_state.session))
+        .then(|| local_map_index(ctx.protocol, maps, session))
         .flatten();
-    let listing = room_listing(
-        &renderer.gpu,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-    )?;
+    let listing = room_listing(&renderer.gpu, ctx, dialogs, shell_layout, maps)?;
     let RoomListing {
         capacity,
         observer_row,
@@ -353,7 +360,7 @@ pub(crate) fn view(
         ..
     } = listing;
     let cooperative = !campaign && mode.class.uses_cooperative_setup();
-    let coop = cooperative.then(|| frontend.multiplayer_shell_runtime.cooperative_setup_view());
+    let coop = cooperative.then(|| ctx.multiplayer_shell_runtime.cooperative_setup_view());
     let seats = 0..visible_limit.min(crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT) as u8;
     let removed = |row: &u8| session.network_vacancy(*row) == Some(NetworkVacancy::Closed);
     let may_remove = seats.filter(|row| !removed(row)).count() > super::team_menus::KEPT_SEATS;
@@ -367,7 +374,7 @@ pub(crate) fn view(
     // The local player's Join and Watch on the headers: a seated player
     // joins another team, a guest watching takes a free seat on any, or
     // with none free joins the queue for the next.
-    let starting = super::start_phase(frontend.network_setup_protocol.as_ref()).in_progress();
+    let starting = super::start_phase(ctx.protocol).in_progress();
     let placed = local.raw_slot_index.is_some();
     let seated = placed && !local.is_observer();
     let seat_free = !session.network_no_open_player_row();
@@ -685,11 +692,8 @@ pub(crate) fn view(
         });
         if campaign {
             if let Some((_, human)) = human.filter(|(_, human)| !human.is_observer()) {
-                let (choices, selected) = super::campaign_room::role_choices(
-                    frontend.network_setup_protocol.as_ref(),
-                    &match_state.session,
-                    &human.name,
-                );
+                let (choices, selected) =
+                    super::campaign_room::role_choices(ctx.protocol, session, &human.name);
                 combos.push(SetupCombo {
                     id: SetupColumn::Country.control(visible_row),
                     row,
@@ -703,7 +707,7 @@ pub(crate) fn view(
             continue;
         }
         // VERA's room bans leave their countries off the list.
-        let banned = super::bans::banned_countries(match_state, rules, launch.options.bans);
+        let banned = super::bans::banned_countries(session, rules, launch.options.bans);
         let mut countries: Vec<_> = rules
             .map(skirmish_shell::country_choices)
             .unwrap_or_default()
@@ -725,7 +729,7 @@ pub(crate) fn view(
                     greyed: false,
                 });
             }
-            for country in frontend
+            for country in ctx
                 .multiplayer_shell_runtime
                 .cooperative_player_countries()
                 .unwrap_or_default()
@@ -884,12 +888,12 @@ pub(crate) fn view(
                 // lobby's player list does.
                 badge: human
                     .filter(|_| dialog.modern && dialog.wol())
-                    .and_then(|(_, human)| player_badge(&frontend.wol_lobby_globals, &human.name)),
+                    .and_then(|(_, human)| player_badge(ctx.wol_lobby_globals, &human.name)),
                 local: is_local,
             });
         }
     }
-    let bounds = frontend.skirmish_shell_state.trackbar_bounds();
+    let bounds = ctx.skirmish_shell_state.trackbar_bounds();
     let options = &launch.options;
     let trackbars = vec![
         SetupTrackbar {
@@ -916,7 +920,7 @@ pub(crate) fn view(
         },
         SetupTrackbar {
             id: DIFFICULTY,
-            value: super::campaign_room::difficulty(&match_state.session)
+            value: super::campaign_room::difficulty(session)
                 .unwrap_or_else(|| coop.as_ref().map_or(0, |coop| coop.difficulty)),
             range: TrackbarRange::new(0, 2, 1),
             enabled: host,
@@ -938,11 +942,7 @@ pub(crate) fn view(
                 .map_or(crate::ui::room_limits::PLAYERS.max, i32::from),
             range: crate::ui::room_limits::PLAYERS,
             enabled: host,
-            visible: dialog.modern
-                && room_size_shown(
-                    frontend.network_setup_protocol.as_ref(),
-                    &match_state.session,
-                ),
+            visible: dialog.modern && room_size_shown(ctx.protocol, session),
         },
         // The Superweapon Limit, in VERA's Game Options: 1 is Off.
         SetupTrackbar {
@@ -999,10 +999,9 @@ pub(crate) fn view(
         })
         .collect();
     combos.extend(super::team_menus::combos(
-        frontend,
+        ctx,
         shell_layout,
         maps,
-        match_state,
         grouped,
         ai_allowed,
         starting,
@@ -1028,9 +1027,9 @@ pub(crate) fn view(
         // and Bases checked and disabled in a tournament or clan room.
         short_game_locked: host && dialog.wol() && room.tournament_or_clan(),
         team_header: !no_team_lists,
-        accept_enabled: accept_enabled(frontend, &match_state.session),
+        accept_enabled: accept_enabled(ctx.wol, ctx.protocol, session),
         start_rules_ready: crate::app::shell_wol::host_start_rules_ready(
-            frontend.wol.as_ref(),
+            ctx.wol,
             session,
             process_assets,
         ),
@@ -1065,19 +1064,15 @@ pub(crate) fn view(
         ],
         row_icons,
         headers,
-        lobby_enabled: dialog.wol() && crate::app::shell_wol::lobby_visits(frontend.wol.as_ref()),
+        lobby_enabled: dialog.wol() && crate::app::shell_wol::lobby_visits(ctx.wol),
         drag_rows,
         mode_label: if launch.selected_map_file.is_none() {
             label(strings, "GUI:None")
         } else {
             stock_mode_label
         },
-        map_label: super::campaign_room::stage_label(
-            frontend.network_setup_protocol.as_ref(),
-            &match_state.session,
-        )
-        .unwrap_or_else(|| {
-            super::map_display_name(maps.catalog(), &match_state.session)
+        map_label: super::campaign_room::stage_label(ctx.protocol, session).unwrap_or_else(|| {
+            super::map_display_name(maps.catalog(), session)
                 .map_or_else(|| label(strings, "GUI:None"), str::to_owned)
         }),
         selected_map_index: map_index,
@@ -1210,7 +1205,7 @@ fn listed_rows(
     listed
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 

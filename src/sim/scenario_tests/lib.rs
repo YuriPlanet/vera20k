@@ -5,7 +5,7 @@
 //! Heavy retail scenario and cross-system simulation integration test crate
 //! (`vera20k-sim-scenario-tests`).
 //!
-//! Lives above `vera20k-sim` so edits inside `vera20k-sim` do not recompile
+//! Lives above `vera20k-sim-runtime` so edits inside `vera20k-sim-runtime` do not recompile
 //! the scenario, pathfinding/bridge integration, and cross-system suites.
 
 #![cfg_attr(
@@ -43,7 +43,7 @@ use sim::headless_scenario::driverless as headless_scenario;
 #[path = "."]
 pub mod sim {
     #[cfg(test)]
-    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_runtime::sim::*;
     #[cfg(test)]
     pub use vera20k_sim_base::sim::estimated_health;
     #[cfg(test)]

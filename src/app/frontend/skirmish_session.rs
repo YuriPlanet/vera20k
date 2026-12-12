@@ -3140,7 +3140,7 @@ WOLTaunts=junk
             0x89ab,
         );
         let mut shell = SkirmishShellState::default();
-        shell.player_name = player_name_from_profile("\u{20ac}");
+        shell.set_player_name(player_name_from_profile("\u{20ac}"));
 
         active_runtime
             .close_shell_transaction(&shell, &[map()], &[mode()], &random_session())
@@ -3160,7 +3160,7 @@ WOLTaunts=junk
 
         let mut reopened_shell = SkirmishShellState::default();
         reopened.hydrate_shell(&mut reopened_shell, &[map()], &[mode()]);
-        assert_eq!(reopened_shell.player_name, "\u{20ac}");
+        assert_eq!(reopened_shell.player_name(), "\u{20ac}");
     }
 
     #[test]

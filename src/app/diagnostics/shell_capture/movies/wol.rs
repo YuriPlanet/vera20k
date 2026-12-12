@@ -6,7 +6,10 @@
 //! use an isolated RA2_DIR.
 
 use super::*;
-use crate::app::maps::Maps;
+use crate::app::diagnostics::shell_capture::host::{
+    CaptureLoadingFrame, LeaveShellThen, ShellCaptureHost, ShellCaptureOwners, ShellFrontendView,
+    ShellLoadingView, ShellMatchView, entry,
+};
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::persistence::wol_profile::{WOLINFO_INI, WolInfoFile};
 use crate::app::shell_network_setup::{
@@ -16,9 +19,8 @@ use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::lobby::WolJoined;
 use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolProvider, WolServer, WolServerList,
-    WolServiceEvent, WolServiceRequest, service_event,
+    WolServiceEvent, WolServiceRequest,
 };
-use crate::app::strings::Strings;
 use crate::ui::chat_translation::{ChatLanguage, ChatTranslation};
 use crate::ui::shell::geom::RectPx;
 use crate::ui::wol_chat::WolChatLine;
@@ -1028,26 +1030,38 @@ impl WolCapture {
     /// Your own card's Change Country: the list opens at the login's United
     /// States (2), a pick of another shown country is kept and sent, and the
     /// list then opens again at that row.
-    fn change_country(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
+    fn change_country(&mut self, host: &mut dyn ShellCaptureHost, frame: u32) -> Result<()> {
         use crate::app::shell_wol::player_card;
         use crate::ui::wol_lobby::CARD_COUNTRY_ROWS;
-        player_row_click(state, NICKNAME)?;
-        ensure!(
-            Self::lobby(&state.frontend.wol)?
-                .ui
-                .card
-                .as_ref()
-                .is_some_and(|card| card.name == NICKNAME),
-            "a click on your own name did not open your card"
-        );
-        let message = player_card::layout(state.frontend.wol.as_ref(), &state.renderer.gpu).message;
-        let countries = |state: &AppState| {
-            player_card::view(&state.frontend, &state.strings, &state.renderer.gpu)
-                .and_then(|view| view.countries.map(|list| (view.rows, list)))
+        player_row_click(host, NICKNAME)?;
+        let message = {
+            let owners = host.owners();
+            ensure!(
+                Self::lobby(owners.frontend.wol)?
+                    .ui
+                    .card
+                    .as_ref()
+                    .is_some_and(|card| card.name == NICKNAME),
+                "a click on your own name did not open your card"
+            );
+            player_card::layout(owners.frontend.wol, &owners.renderer.gpu).message
+        };
+        let countries = |host: &dyn ShellCaptureHost| {
+            let owners = host.owners();
+            player_card::view(
+                owners.frontend.wol,
+                owners.frontend.wol_account,
+                owners.frontend.wol_buddies,
+                owners.frontend.wol_lobby_globals,
+                owners.strings,
+                &owners.renderer.gpu,
+            )
+            .and_then(|view| view.countries.map(|list| (view.rows, list)))
         };
         // The open list's row for `locale` and the top row it should open at.
-        let opens_at = |state: &AppState, locale: i32| -> Result<(usize, usize)> {
-            let rows = &Self::lobby(&state.frontend.wol)?
+        let opens_at = |host: &dyn ShellCaptureHost, locale: i32| -> Result<(usize, usize)> {
+            let owners = host.owners();
+            let rows = &Self::lobby(owners.frontend.wol)?
                 .ui
                 .card
                 .as_ref()
@@ -1059,9 +1073,9 @@ impl WolCapture {
                 .context("the country's row")?;
             Ok((row, row.min(rows.len().saturating_sub(CARD_COUNTRY_ROWS))))
         };
-        welcome_click(state, message);
-        let (_, list) = countries(state).context("Change Country did not drop the country list")?;
-        let (lit, top) = opens_at(state, 2)?;
+        welcome_click(host, message);
+        let (_, list) = countries(host).context("Change Country did not drop the country list")?;
+        let (lit, top) = opens_at(host, 2)?;
         ensure!(
             list.hot_row == Some(lit) && list.popup.first == top,
             "the list opened at row {:?}, top {}, not at the United States",
@@ -1071,7 +1085,8 @@ impl WolCapture {
         // The first shown row of another country: where the United States
         // sits depends on the language's names.
         let (row, locale) = {
-            let card = Self::lobby(&state.frontend.wol)?
+            let owners = host.owners();
+            let card = Self::lobby(owners.frontend.wol)?
                 .ui
                 .card
                 .as_ref()
@@ -1081,28 +1096,29 @@ impl WolCapture {
                 .find(|&(_, locale)| locale != 2)
                 .context("every shown row is the United States")?
         };
-        welcome_click(state, list.popup.row_rect(row).context("the picked row")?);
-        ensure!(countries(state).is_none(), "the pick left the list open");
+        welcome_click(host, list.popup.row_rect(row).context("the picked row")?);
+        ensure!(countries(host).is_none(), "the pick left the list open");
         ensure!(
-            state.settings.online_locale() == locale,
+            host.owners().settings.online_locale() == locale,
             "VERA.INI did not keep {locale}"
         );
-        let requests = self.requests(&mut state.frontend.wol, frame)?;
+        let requests = self.requests(host, frame)?;
         ensure!(
             requests.contains(&WolServiceRequest::SetLocale(locale)),
             "the pick sent {requests:?}"
         );
         self.event(frame, json!({"country kept and sent": locale}));
-        welcome_click(state, message);
-        let (rows, list) = countries(state).context("Change Country did not open again")?;
-        let (lit, top) = opens_at(state, locale)?;
+        welcome_click(host, message);
+        let (rows, list) = countries(host).context("Change Country did not open again")?;
+        let (lit, top) = opens_at(host, locale)?;
         ensure!(
             lit == row && list.hot_row == Some(row) && list.popup.first == top,
             "the list opened again at row {:?}, top {}",
             list.hot_row,
             list.popup.first
         );
-        let card = Self::lobby(&state.frontend.wol)?
+        let owners = host.owners();
+        let card = Self::lobby(owners.frontend.wol)?
             .ui
             .card
             .as_ref()
@@ -1117,16 +1133,22 @@ impl WolCapture {
 
     fn requests(
         &mut self,
-        wol: &mut Option<WolVisit>,
+        host: &mut dyn ShellCaptureHost,
         frame: u32,
     ) -> Result<Vec<WolServiceRequest>> {
-        let requests = wol.as_mut().context("WOL visit")?.take_service_requests();
+        let requests = host
+            .owners_mut()
+            .frontend
+            .wol
+            .as_mut()
+            .context("WOL visit")?
+            .take_service_requests();
         self.route.push(json!({"frame": frame,
             "requests": requests.iter().map(|r| format!("{r:?}")).collect::<Vec<_>>()}));
         Ok(requests)
     }
 
-    fn page_settled(frontend: &FrontendState, kind: ShellSlideKind) -> bool {
+    fn page_settled(frontend: &ShellFrontendView<'_>, kind: ShellSlideKind) -> bool {
         MoviesCapture::slide_settled(frontend, kind)
             && frontend.shell_exit.is_none()
             && frontend.chrome.page_title().is_terminal()
@@ -1138,9 +1160,9 @@ impl WolCapture {
 
     pub(super) fn ready(
         &self,
-        frontend: &FrontendState,
-        loading: &LoadingScreen,
-        match_state: &MatchState,
+        frontend: &ShellFrontendView<'_>,
+        loading: &ShellLoadingView<'_>,
+        match_state: &ShellMatchView<'_>,
     ) -> Result<bool> {
         if self.phase == WolPhase::Loading {
             if self.target.in_match() {
@@ -1151,25 +1173,22 @@ impl WolCapture {
                 "the WOL handoff became offline"
             );
             return Ok(*frontend.chrome.screen() == GameScreen::Loading
-                && crate::app::loading::pump::next_native_loading_frame(loading)
-                    == Some(crate::app::loading::pump::NextLoadingFrame::First));
+                && loading.next_native_frame() == Some(CaptureLoadingFrame::First));
         }
         // Behind a box `0x10E`/`0x10F` is gone, and with it the status line;
         // a hidden or covered `0x113` paints none either, nor does C2/C9's
         // family line belong to this check.
         // The Quick Match runner's lobby is never shown, but `0x117` over
         // it paints the status line unless a box or the wait covers it.
-        let quick_match_page = crate::app::shell_wol::quick_match::dialog(frontend.wol.as_ref())
-            .is_some()
+        let quick_match_page = crate::app::shell_wol::quick_match::dialog(frontend.wol).is_some()
             && frontend
                 .wol
-                .as_ref()
                 .and_then(|visit| visit.lobby())
                 .is_some_and(|lobby| lobby.message().is_none() && lobby.wait.is_none());
         let backdrop = !quick_match_page
-            && frontend.wol.as_ref().is_some_and(|visit| {
+            && frontend.wol.is_some_and(|visit| {
                 matches!(
-                    visit.page,
+                    visit.page(),
                     crate::app::shell_wol::WolPage::Backdrop { .. }
                         | crate::app::shell_wol::WolPage::Message { .. }
                 ) || visit
@@ -1230,10 +1249,10 @@ impl WolCapture {
     pub(super) fn receipt(
         &self,
         game_config: Option<&GameConfig>,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         dialogs: &crate::ui::shell::controller::DialogController,
     ) -> Value {
-        let visit = frontend.wol.as_ref();
+        let visit = frontend.wol;
         json!({
             "target": format!("{:?}", self.target),
             "route": self.route,
@@ -1267,7 +1286,7 @@ impl WolCapture {
 }
 
 /// The controlled guest's House.
-fn clan_peer_house(match_state: &MatchState) -> Result<crate::sim::intern::InternedId> {
+fn clan_peer_house(match_state: &ShellMatchView<'_>) -> Result<crate::sim::intern::InternedId> {
     let sim = &match_state
         .sim_runtime
         .runtime()
@@ -1377,9 +1396,9 @@ fn first_record(scenario_catalog: &ScenarioCatalog) -> (String, String) {
 }
 
 /// The chat sink's OnJoin for `Lob_41_0` with its users.
-fn join_lobby(state: &mut AppState) {
-    service_event(
-        state,
+fn join_lobby(host: &mut dyn ShellCaptureHost) {
+    entry::wol_service_event(
+        host,
         WolServiceEvent::Joined(Ok(WolJoined {
             channel: lobbies()[0].clone(),
             members: vec![
@@ -1393,14 +1412,14 @@ fn join_lobby(state: &mut AppState) {
 }
 
 fn wol_setup_settled(
-    frontend: &FrontendState,
+    frontend: &ShellFrontendView<'_>,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     host: bool,
 ) -> bool {
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
-            frontend,
+            frontend.wol,
             shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,
@@ -1412,21 +1431,32 @@ fn wol_setup_settled(
 }
 
 /// A press on one `0x2BC` checkbox's 18x18 icon.
-fn options_checkbox(state: &mut AppState, id: u16) -> Result<()> {
-    let layout =
-        crate::app::shell_wol::options::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
-    let rect = layout.checkbox_rect(id).context("0x2BC checkbox")?;
+fn options_checkbox(host: &mut dyn ShellCaptureHost, id: u16) -> Result<()> {
+    let (rect, scale) = {
+        let owners = host.owners();
+        let layout =
+            crate::app::shell_wol::options::layout(owners.frontend.wol, &owners.renderer.gpu);
+        (
+            layout.checkbox_rect(id).context("0x2BC checkbox")?,
+            layout.page.scale,
+        )
+    };
     welcome_click(
-        state,
-        crate::ui::skirmish_shell::checkbox_icon_rect(rect, layout.page.scale),
+        host,
+        crate::ui::skirmish_shell::checkbox_icon_rect(rect, scale),
     );
     Ok(())
 }
 
-fn options_button(state: &mut AppState, id: u16) -> Result<()> {
-    let layout =
-        crate::app::shell_wol::options::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
-    welcome_click(state, layout.page.button_rect(id).context("0x2BC button")?);
+fn options_button(host: &mut dyn ShellCaptureHost, id: u16) -> Result<()> {
+    let rect = {
+        let owners = host.owners();
+        crate::app::shell_wol::options::layout(owners.frontend.wol, &owners.renderer.gpu)
+            .page
+            .button_rect(id)
+            .context("0x2BC button")?
+    };
+    welcome_click(host, rect);
     Ok(())
 }
 
@@ -1471,59 +1501,69 @@ fn translated_lobby_only() -> ChatTranslation {
     }
 }
 
-fn lobby_button(state: &mut AppState, layout: &lobby_ui::WolLobbyLayout, id: u16) -> Result<()> {
-    welcome_click(state, layout.page.button_rect(id).context("0x113 button")?);
+fn lobby_button(
+    host: &mut dyn ShellCaptureHost,
+    layout: &lobby_ui::WolLobbyLayout,
+    id: u16,
+) -> Result<()> {
+    welcome_click(host, layout.page.button_rect(id).context("0x113 button")?);
     Ok(())
 }
 
 /// The online page's chat view through its view button, so the chat and the
 /// player list show.
-fn show_lobby_chat(state: &mut AppState) -> Result<()> {
-    let shows_chat = |state: &AppState| {
-        state
+fn show_lobby_chat(host: &mut dyn ShellCaptureHost) -> Result<()> {
+    let shows_chat = |host: &dyn ShellCaptureHost| {
+        host.owners()
             .frontend
             .wol
-            .as_ref()
             .and_then(|visit| visit.lobby())
             .is_some_and(|lobby| lobby.ui.shows_chat())
     };
-    if !shows_chat(state) {
-        let layout =
-            crate::app::shell_wol::lobby::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
-        lobby_button(state, &layout, lobby_ui::VIEW)?;
+    if !shows_chat(host) {
+        let layout = {
+            let owners = host.owners();
+            crate::app::shell_wol::lobby::layout(owners.frontend.wol, &owners.renderer.gpu)
+        };
+        lobby_button(host, &layout, lobby_ui::VIEW)?;
     }
-    ensure!(shows_chat(state), "the view button did not show the chat");
+    ensure!(shows_chat(host), "the view button did not show the chat");
     Ok(())
 }
 
 /// A click on one visible game row.
-fn game_row_click(state: &mut AppState, row: usize) -> Result<()> {
-    let layout =
-        crate::app::shell_wol::lobby::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
-    let lobby = state
-        .frontend
-        .wol
-        .as_ref()
-        .and_then(|visit| visit.lobby())
-        .context("the lobby runner")?;
-    let geometry = lobby.ui.shown_geometry(
-        crate::ui::wol_lobby::GAMES,
-        layout
-            .control_rect(crate::ui::wol_lobby::GAMES)
-            .unwrap_or_default(),
-        lobby.ui.game_rows.len(),
-        layout.page.scale,
-    );
-    let rect = geometry.row(row - lobby.ui.list_top(crate::ui::wol_lobby::GAMES));
-    welcome_click(state, rect);
+fn game_row_click(host: &mut dyn ShellCaptureHost, row: usize) -> Result<()> {
+    let rect = {
+        let owners = host.owners();
+        let layout =
+            crate::app::shell_wol::lobby::layout(owners.frontend.wol, &owners.renderer.gpu);
+        let lobby = owners
+            .frontend
+            .wol
+            .and_then(|visit| visit.lobby())
+            .context("the lobby runner")?;
+        let geometry = lobby.ui.shown_geometry(
+            crate::ui::wol_lobby::GAMES,
+            layout
+                .control_rect(crate::ui::wol_lobby::GAMES)
+                .unwrap_or_default(),
+            lobby.ui.game_rows.len(),
+            layout.page.scale,
+        );
+        geometry.row(row - lobby.ui.list_top(crate::ui::wol_lobby::GAMES))
+    };
+    welcome_click(host, rect);
     Ok(())
 }
 
 /// A click on the player list's row of `name`, in the chat view.
-fn player_row_click(state: &mut AppState, name: &str) -> Result<()> {
-    show_lobby_chat(state)?;
-    let rect = player_row_rect(&state.renderer.gpu, state.frontend.wol.as_ref(), name)?;
-    welcome_click(state, rect);
+fn player_row_click(host: &mut dyn ShellCaptureHost, name: &str) -> Result<()> {
+    show_lobby_chat(host)?;
+    let rect = {
+        let owners = host.owners();
+        player_row_rect(&owners.renderer.gpu, owners.frontend.wol, name)?
+    };
+    welcome_click(host, rect);
     Ok(())
 }
 
@@ -1585,74 +1625,121 @@ fn test_page_back(name: &str) -> String {
     format!("({name}) {}", crate::i18n::tr("VERA:TestPageReply"))
 }
 
-/// A press and release through the window handlers' WOL routing; like the
-/// native helper, the pointer then returns to the neutral point.
-fn welcome_click(state: &mut AppState, rect: RectPx) {
+fn active_rules<'a>(
+    owners: &'a ShellCaptureOwners<'_>,
+) -> Option<&'a crate::rules::ruleset::RuleSet> {
+    crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            owners.frontend.chrome.shell_route(),
+            owners.frontend.chrome.screen(),
+        ),
+        owners.shell_rules,
+        owners.match_state.sim_runtime.rules(),
+    )
+}
+
+fn lobby_status_help(host: &dyn ShellCaptureHost) -> String {
+    let owners = host.owners();
+    crate::app::shell_wol::lobby::status_help(
+        owners.frontend.wol,
+        owners.frontend.wol_lobby_globals,
+        owners.frontend.wol_buddies,
+        owners.frontend.wol_account,
+        owners.frontend.multiplayer_shell_runtime,
+        owners.maps,
+        owners.match_state.input,
+        owners.strings,
+    )
+}
+
+fn set_pointer_to_rect(host: &mut dyn ShellCaptureHost, rect: RectPx) {
+    let owners = host.owners_mut();
     set_window_pointer_to_rect_center(
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &mut state.match_state.input,
+        owners.renderer,
+        owners.frontend.chrome.screen(),
+        owners.match_state.input,
         rect,
     );
-    App::handle_wol_mouse_move(state);
-    App::handle_wol_mouse_down(state);
-    App::handle_wol_mouse_up(state);
-    MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
+}
+
+fn restore_neutral_pointer(host: &mut dyn ShellCaptureHost) {
+    let owners = host.owners_mut();
+    MoviesCapture::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+}
+
+/// A press and release through the window handlers' WOL routing; like the
+/// native helper, the pointer then returns to the neutral point.
+fn welcome_click(host: &mut dyn ShellCaptureHost, rect: RectPx) {
+    set_pointer_to_rect(host, rect);
+    entry::handle_wol_mouse_move(host);
+    entry::handle_wol_mouse_down(host);
+    entry::handle_wol_mouse_up(host);
+    restore_neutral_pointer(host);
 }
 
 /// The open `0x10F` and the shell's widgets it stands on.
 fn login_mut<'a>(
-    frontend: &'a mut FrontendState,
+    wol: &'a mut Option<WolVisit>,
     dialogs: &'a mut crate::ui::shell::controller::DialogController,
 ) -> Result<(
     &'a mut crate::ui::wol_login::WolLoginState,
     &'a mut crate::ui::shell::controller::DialogController,
 )> {
-    match frontend.wol.as_mut().map(|visit| &mut visit.page) {
+    match wol.as_mut().map(|visit| visit.page_mut()) {
         Some(crate::app::shell_wol::WolPage::Login(login)) => Ok((login, dialogs)),
         _ => bail!("0x10F is not open"),
     }
 }
 
 /// Type into the account popup's fields from the focused one, Tab between.
-fn account_type(state: &mut AppState, values: &[&str]) {
+fn account_type(host: &mut dyn ShellCaptureHost, values: &[&str]) {
     for (index, value) in values.iter().enumerate() {
         if index > 0 {
-            App::handle_wol_key(state, Some(winit::keyboard::KeyCode::Tab), true, None);
+            entry::handle_wol_key(host, Some(winit::keyboard::KeyCode::Tab), true, None);
         }
-        App::handle_wol_key(state, None, true, Some(value));
+        entry::handle_wol_key(host, None, true, Some(value));
     }
 }
 
-fn login_click(state: &mut AppState, rect: RectPx) {
+fn login_click(host: &mut dyn ShellCaptureHost, rect: RectPx) {
     // The combo face's left part is its NewEdit, clear of the arrow.
     let rect = RectPx::new(rect.x, rect.y, rect.w / 2, rect.h);
-    welcome_click(state, rect);
+    welcome_click(host, rect);
 }
 
-fn setup_view(
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    dialogs: &crate::ui::shell::controller::DialogController,
-    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    maps: &Maps,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-) -> Result<crate::ui::multiplayer_setup::SetupView> {
+fn setup_view(host: &dyn ShellCaptureHost) -> Result<crate::ui::multiplayer_setup::SetupView> {
+    let owners = host.owners();
+    let ctx = owners
+        .frontend
+        .setup_view_ctx(owners.match_state.session, owners.match_state.session_mode());
     setup::view(
-        renderer,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        match_state,
-        rules,
-        process_assets,
-        strings,
+        owners.renderer,
+        &ctx,
+        owners.dialogs,
+        owners.shell_layout,
+        owners.maps,
+        active_rules(&owners),
+        owners.process_assets,
+        owners.strings,
     )
     .context("C2/C9 view")
+}
+
+fn setup_layout(host: &dyn ShellCaptureHost) -> crate::ui::multiplayer_setup::MultiplayerSetupLayout {
+    let owners = host.owners();
+    let ctx = owners
+        .frontend
+        .setup_view_ctx(owners.match_state.session, owners.match_state.session_mode());
+    crate::app::input::multiplayer_setup::layout(
+        owners.renderer,
+        &ctx,
+        owners.dialogs,
+        owners.shell_layout,
+        owners.maps,
+        active_rules(&owners),
+        owners.process_assets,
+        owners.strings,
+    )
 }
 
 /// Row `row`'s combo in `column` and the page row it stands on: VERA's room
@@ -1699,16 +1786,19 @@ fn unverified_host_options(
     ))
 }
 
-fn setup_requests(
-    network_setup_protocol: &mut Option<NetworkSetupProtocol>,
-) -> Vec<NetworkSetupRequest> {
-    network_setup_protocol
+fn setup_requests(host: &mut dyn ShellCaptureHost) -> Vec<NetworkSetupRequest> {
+    host.owners_mut()
+        .frontend
+        .network_setup_protocol
         .as_mut()
         .map(|protocol| protocol.take_service_requests())
         .unwrap_or_default()
 }
 
-fn setup_chat_has(multiplayer_setup: &Option<MultiplayerSetupState>, text: &str) -> Result<bool> {
+fn setup_chat_has(
+    multiplayer_setup: &crate::app::frontend::online_owners::MultiplayerSetupOwner,
+    text: &str,
+) -> Result<bool> {
     Ok(multiplayer_setup
         .as_ref()
         .context("C2/C9")?
@@ -1720,85 +1810,29 @@ fn setup_chat_has(multiplayer_setup: &Option<MultiplayerSetupState>, text: &str)
 
 /// Presses the Join or Watch on the header of `group`'s box.
 fn press_header(
-    state: &mut AppState,
+    host: &mut dyn ShellCaptureHost,
     group: crate::ui::multiplayer_setup::SetupGroup,
 ) -> Result<()> {
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
-    let view = setup_view(
-        &state.renderer,
-        &state.frontend,
-        &state.dialogs,
-        &state.shell_layout,
-        &state.maps,
-        &state.match_state,
-        rules,
-        &state.process_assets,
-        &state.strings,
-    )?;
+    let view = setup_view(host)?;
     let row = view
         .headers
         .iter()
         .position(|header| header.as_ref().is_some_and(|header| header.group == group))
         .with_context(|| format!("{group:?}'s header"))?;
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
-    let rect = crate::app::input::multiplayer_setup::layout(
-        &state.renderer,
-        &state.frontend,
-        &state.dialogs,
-        &state.shell_layout,
-        &state.maps,
-        &state.match_state,
-        rules,
-        &state.process_assets,
-        &state.strings,
-    )
-    .header_controls[row]
-        .0;
-    setup_click(state, rect);
+    let rect = setup_layout(host).header_controls[row].0;
+    setup_click(host, rect);
     Ok(())
 }
 
-fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
-    let rules = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
-    let rect = crate::app::input::multiplayer_setup::layout(
-        &state.renderer,
-        &state.frontend,
-        &state.dialogs,
-        &state.shell_layout,
-        &state.maps,
-        &state.match_state,
-        rules,
-        &state.process_assets,
-        &state.strings,
-    )
-    .page
-    .buttons
-    .into_iter()
-    .find(|button| button.id == id)
-    .context("setup button")?
-    .rect;
-    setup_click(state, rect);
+fn setup_button(host: &mut dyn ShellCaptureHost, id: u16) -> Result<()> {
+    let rect = setup_layout(host)
+        .page
+        .buttons
+        .into_iter()
+        .find(|button| button.id == id)
+        .context("setup button")?
+        .rect;
+    setup_click(host, rect);
     Ok(())
 }
 
@@ -1817,12 +1851,12 @@ struct MyInfoShown {
 }
 
 fn my_info_shown(
-    frontend: &FrontendState,
+    frontend: &ShellFrontendView<'_>,
     dialogs: &crate::ui::shell::controller::DialogController,
 ) -> Result<MyInfoShown> {
     use crate::app::shell_wol::my_info;
     use crate::ui::wol_my_info::*;
-    let page = my_info::page(frontend.wol.as_ref()).context("0x114")?;
+    let page = my_info::page(frontend.wol).context("0x114")?;
     let root = my_info::root(dialogs).context("0x114's widgets")?;
     let gui = dialogs.gui();
     let flag = |id: u16, prop: Prop| {

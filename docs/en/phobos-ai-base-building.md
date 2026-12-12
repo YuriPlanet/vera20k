@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optional Phobos AI base building keys"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # AI base building keys
 
 Phobos `[AI]` switches that change how a computer house deploys its MCV,
@@ -7,12 +17,12 @@ none is present, so a retail game plays as the original.
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `AIAutoDeployMCV=` | yes | A house that already owns a Construction Yard keeps its MCV in Guard instead of deploying it (`UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`, skip `0x740A50` while `NumConYards > 0`). |
-| `AISetBaseCenter=` | yes | To `no`, a house with more than one Construction Yard deploys another without writing its base centre, re-running `RefreshBuildOptionsAfterDeploy` or regrouping (`UnitClass_TryToDeploy_AISetBaseCenter @ 0x739889`, skip `0x73992B` while `NumConYards > 1`). |
-| `AIBiasSpawnCell=` | no | A house with more than one Construction Yard re-centres on the living yard nearest its spawn waypoint (`HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`). Single-player campaigns ignore it; a yard farther than 131072 squared leaves the centre alone. |
-| `AIForbidConYard=` | no | The house never places a `ConstructionYard=yes` building. A placed yard node is rejected while finding an open node (`0x42EB8E`), and the build fails with the node marked placed and no attempts (`0x4451F8`), so the plan moves on. |
-| `AINodeWallsOnly=` | no | A computer house connects a wall into a direction only when the cell it extends into (`origin + direction`) is one of its base nodes of the same wall type (`0x5885D1`, `0x5887C1`). |
-| `AICleanWallNode=` | no | A wall with no `ProtectWithWall=yes` building among its eight neighbours is refused, and its wall node is removed (`0x4451F8`, failure path `0x4454E6`). |
+| `AIAutoDeployMCV=` | yes | With `no`, a house that already owns a Construction Yard keeps its MCV in Guard instead of deploying it (`UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`, skip `0x740A50` while `NumConYards > 0`); `yes` deploys as stock. |
+| `AISetBaseCenter=` | yes | With `no`, a house with more than one Construction Yard deploys another without writing its base centre, re-running `RefreshBuildOptionsAfterDeploy` or regrouping (`UnitClass_TryToDeploy_AISetBaseCenter @ 0x739889`, skip `0x73992B` while `NumConYards > 1`). |
+| `AIBiasSpawnCell=` | no | With `yes`, a house with more than one Construction Yard re-centres on the living yard nearest its spawn waypoint (`HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`). Single-player campaigns ignore it; a yard farther than 131072 squared leaves the centre alone. |
+| `AIForbidConYard=` | no | With `yes`, the house does not place a `ConstructionYard=yes` building. A placed yard node is rejected while finding an open node (`0x42EB8E`), and the build fails with the node marked placed and no attempts (`0x4451F8`), so the plan moves on. |
+| `AINodeWallsOnly=` | no | With `yes`, a computer house connects a wall into a direction only when the cell it extends into (`origin + direction`) is one of its base nodes of the same wall type (`0x5885D1`, `0x5887C1`). |
+| `AICleanWallNode=` | no | With `yes`, a wall with no `ProtectWithWall=yes` building among its eight neighbours is refused, and its wall node is removed (`0x4451F8`, failure path `0x4454E6`). |
 
 Every key is a Phobos input: a document that carries one turns `[General]
 Phobos=` on (see [the Phobos switch](phobos.md)), so the keys need no launch

@@ -8,9 +8,10 @@
 //! Android input, debug tools, super-weapon selection tracking, and
 //! `MatchInputState`.
 //!
-//! Sits strictly above `vera20k-app-match` and `vera20k-app-leaf` (and
-//! `render`/`ui`/`audio`/`i18n`/`core`), and strictly below every higher
-//! client layer (`Presentation`, `Menus`, `Pages`, `Navigation`, `Entry`).
+//! Sits strictly above `vera20k-app-match` and `vera20k-app-leaf` (`render`/
+//! `ui`/`audio`/`i18n` and the engine crates up to `vera20k-sim` and
+//! `vera20k-net`), and strictly below every higher client layer (`Presentation`,
+//! `Menus`, `Pages`, `Navigation`, `Entry`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -34,12 +35,20 @@ compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths messages/input-layer modules expect.
 use vera20k_audio::audio;
-use vera20k_core::{assets, map, net, rules, sim, util};
-#[cfg(any(test, feature = "test-support"))]
-use vera20k_core::{headless_scenario, skirmish_launch, test_fixture};
+#[cfg(test)]
+use vera20k_headless::headless_scenario;
 use vera20k_i18n::i18n;
+use vera20k_map::{map, rules};
+use vera20k_net::net;
 use vera20k_render::render;
+use vera20k_rules::assets;
+#[cfg(any(test, feature = "test-support"))]
+use vera20k_rules::test_fixture;
+use vera20k_sim::sim;
+#[cfg(any(test, feature = "test-support"))]
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_ui::ui;
+use vera20k_util::util;
 
 #[cfg(any(
     target_os = "android",
@@ -51,8 +60,8 @@ use vera20k_app_leaf::touch_hud;
 pub mod app {
     // Leaf and match modules re-exported at their exact `crate::app::...` paths.
     pub use vera20k_app_leaf::app::{
-        PlatformState, audio_runtime, config, diagnostics, frontend, persistence, presentation,
-        process_assets, renderer_state, shell_rules, state, strings, types, ui_sound,
+        PlatformState, audio_runtime, cheat_panel, config, diagnostics, frontend, persistence,
+        presentation, process_assets, renderer_state, shell_rules, state, strings, types, ui_sound,
     };
     #[cfg(feature = "telemetry-dashboard")]
     pub use vera20k_app_leaf::app::telemetry_server;
@@ -61,6 +70,7 @@ pub mod app {
         match_audio, match_bootstrap, match_diagnostics, match_protocol,
     };
 
+    pub mod cheat_panel_runtime;
     #[cfg(feature = "debug-tools")]
     pub mod debug_tools;
 

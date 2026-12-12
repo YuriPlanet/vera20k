@@ -227,6 +227,10 @@ pub struct GameEntity {
     /// [`LocomotorLift`]: crate::sim::locomotor_lift::LocomotorLift
     #[serde(default)]
     pub lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
+    /// A moving unit can retain its current target and check its range
+    /// on each turn when Phobos enables KeepTargetOnMove.
+    #[serde(default)]
+    pub(crate) keep_target_on_move: bool,
     /// The turret heading, `TechnoClass+0x3A0` (SecondaryFacing), a
     /// [`FacingClass`] that moves only through its own methods. VERA keeps
     /// one for a `Turret=yes` unit and every aircraft: construction installs
@@ -1098,6 +1102,7 @@ mod simple_deploy;
 mod voxel_recoil;
 
 #[cfg(test)]
+#[cfg(tests_sim_c_g)]
 #[test]
 fn a_stock_game_rejects_saved_delivery_base_override_and_keeps_base_space() {
     let mut entity = GameEntity::test_default_of_category(
@@ -2397,6 +2402,7 @@ impl GameEntity {
             foot_speed: crate::sim::components::FootSpeedState::default(),
             flight_attitude: Default::default(),
             lift: Default::default(),
+            keep_target_on_move: false,
             barrel_facing: None,
             gattling: Default::default(),
             voxel_recoil: None,

@@ -420,6 +420,14 @@ class TestPrFastPlan(unittest.TestCase):
                 unmatched.append((mod.package, group, mod.module, filters))
         self.assertEqual(unmatched, [], f'test modules missed by group filters: {unmatched[:10]}')
 
+    def test_motion_subgroup_keeps_the_existing_movement_gate_and_room_for_another_group(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT, ['src/sim/movement/motion_query.rs', 'src/sim/projectile.rs'])
+        run = plan.run_for('vera20k-sim-runtime')
+        self.assertEqual(set(run.groups), {'sim-motion', 'sim-movement', 'sim-p-s'})
+        self.assertIn('sim::movement', run.filters)
+        self.assertIn('sim::p', run.filters)
+
     def test_real_repo_path_included_test_files_resolve_to_declaring_group(self):
         plan = pr_fast_plan.plan_for_files(
             REPO_ROOT,
@@ -487,6 +495,54 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
 
+    def test_real_repo_online_edit_runs_online_and_bounded_root_groups(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/shell_wol/lobby.rs', 'src/app/frontend/shell_transition.rs'],
+        )
+        self.assertEqual(
+            {run.package: run.groups for run in plan.crate_runs},
+            {
+                'vera20k-app-online': (
+                    'app-online',
+                    'app-online-wol',
+                ),
+            },
+        )
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
+    def test_real_repo_tactical_capture_edit_runs_capture_and_frontend_parser_groups(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/tactical_capture/request.rs'],
+        )
+        run = plan.run_for('vera20k-app-tactical-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-tactical-capture',))
+        self.assertNotIn('video', run.features.split(','))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
+    def test_real_repo_replay_video_edit_enables_video_feature_and_frontend_group(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/replay_video/session.rs'],
+        )
+        run = plan.run_for('vera20k-app-tactical-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-replay-video',))
+        self.assertIn('video', run.features.split(','))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
+    def test_real_repo_shell_capture_edit_runs_capture_and_frontend_parser_groups(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT,
+            ['src/app/diagnostics/shell_capture/movies.rs'],
+        )
+        run = plan.run_for('vera20k-app-shell-capture')
+        self.assertIsNotNone(run)
+        self.assertEqual(run.groups, ('app-shell-capture',))
+        self.assertEqual(plan.client_groups, ('app', 'app-frontend'))
+
     def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
         self.assertEqual(
@@ -529,7 +585,7 @@ class TestPrFastPlan(unittest.TestCase):
                     'vera20k-sim-scenario-tests': ('sim-bridge-sim',),
                 },
             ),
-            ('src/sim/base_plan_generation.rs', {'vera20k-sim': ('sim-a-b',)}),
+            ('src/sim/base_plan_generation.rs', {'vera20k-sim-runtime': ('sim-a-b',)}),
             ('src/net/lockstep.rs', {'vera20k-net': ('net',)}),
             ('src/skirmish_launch/mod.rs', {'vera20k-skirmish-launch': ('skirmish-launch',)}),
             ('src/play_cli/mod.rs', {'vera20k-play-cli': ('play-cli',)}),

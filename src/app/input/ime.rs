@@ -61,7 +61,7 @@ use crate::app::types::ImeTarget;
 /// The dialogs the key dispatch serves first leave none.
 fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     if state.frontend.main_menu_dialog_open()
-        || crate::app::input::coop_score::active(&state.frontend)
+        || crate::app::input::coop_score::active(&state.frontend.chrome, &state.frontend.scores)
         || crate::app::frontend::preview_zoom::is_open(state.frontend.skirmish_aux.preview_zoom())
     {
         return None;
@@ -214,36 +214,58 @@ fn edit_target<R>(
             ImeTarget::LanLobbyChat,
             crate::app::shell_lan::ime_chat_rect(
                 &renderer.gpu,
-                frontend,
+                frontend.chrome.screen(),
+                frontend.chrome.shell_route(),
+                frontend.lan.as_ref(),
                 dialogs,
                 shell_layout,
-                exit,
+                crate::app::frontend::shell_transition::blocks_shell_input(
+                    &frontend.slide_context(),
+                    exit,
+                ),
             ),
         ),
         (
             ImeTarget::SetupChat,
-            crate::app::input::multiplayer_setup::ime_chat_rect(
-                renderer,
-                frontend,
-                dialogs,
-                shell_layout,
-                maps,
-                match_state,
-                rules,
-                process_assets,
-                strings,
-                exit,
-            ),
+            {
+                let ctx = frontend
+                    .setup_view_ctx(&match_state.session, match_state.session_mode());
+                crate::app::input::multiplayer_setup::ime_chat_rect(
+                    renderer,
+                    frontend.chrome.screen(),
+                    frontend.chrome.shell_route(),
+                    frontend.skirmish_shell_state.choose_map_modal().is_some(),
+                    crate::app::frontend::shell_transition::blocks_shell_input(
+                        &frontend.slide_context(),
+                        exit,
+                    ),
+                    &ctx,
+                    dialogs,
+                    shell_layout,
+                    maps,
+                    rules,
+                    process_assets,
+                    strings,
+                )
+            },
         ),
         (
             ImeTarget::WolLobbyEdit,
-            crate::app::shell_wol::lobby::ime_edit_rect(
-                frontend,
-                movies,
-                exit,
-                saved_games,
-                &renderer.gpu,
-            ),
+            {
+                let wol_page_takes_input =
+                    crate::app::input::precedence::route_page(frontend, saved_games, movies)
+                        == crate::app::input::precedence::ScreenPage::Wol
+                        && !crate::app::frontend::shell_transition::blocks_shell_input(
+                            &frontend.slide_context(),
+                            exit,
+                        );
+                crate::app::shell_wol::lobby::ime_edit_rect(
+                    frontend.wol.as_ref(),
+                    frontend.network_setup_protocol.as_ref(),
+                    wol_page_takes_input,
+                    &renderer.gpu,
+                )
+            },
         ),
         (
             ImeTarget::ChooseMapSearch,
@@ -487,7 +509,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         InputLayer::Screen(ScreenPage::Skirmish) => Some((GuiScreen::Skirmish, shell.gui())),
         InputLayer::Screen(ScreenPage::Wol) if lobby_shows(state) => Some((
             GuiScreen::WolLobby,
-            crate::app::shell_wol::lobby::ime_gui(state)?,
+            crate::app::shell_wol::lobby::ime_gui(state.frontend.wol.as_ref())?,
         )),
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
         InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
@@ -589,9 +611,12 @@ fn gui_armed(state: &AppState) -> bool {
 /// shell's stack.
 #[cfg(target_os = "android")]
 fn lobby_shows(state: &AppState) -> bool {
-    crate::app::App::wol_page_is_lobby(state.frontend.wol.as_ref())
+    crate::app::shell_wol::wol_page_is_lobby(state.frontend.wol.as_ref())
         && !crate::app::shell_wol::page::open(state.frontend.wol.as_ref())
-        && !crate::app::frontend::shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+        && !crate::app::frontend::shell_transition::blocks_shell_input(
+            &state.frontend.slide_context(),
+            &state.exit,
+        )
 }
 
 /// Android: one typed character, or Backspace, into the focused GUI page's
@@ -602,8 +627,8 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         return;
     };
     match screen {
-        GuiScreen::LanLobby => crate::app::shell_lan::key_press(state, code, text),
-        GuiScreen::SetupRoom => crate::app::input::multiplayer_setup::key_press(state, code, text),
+        GuiScreen::LanLobby => crate::app::online_driver::lan::key_press(state, code, text),
+        GuiScreen::SetupRoom => crate::app::online_driver::setup::key_press(state, code, text),
         // The WOL pages route the key to the top page's own input path.
         GuiScreen::WolPages | GuiScreen::WolLobby => {
             crate::app::App::handle_wol_key(state, code, true, text)
@@ -940,14 +965,16 @@ fn commit(state: &mut AppState, text: &str) {
         }
         Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
         #[cfg(not(target_os = "android"))]
-        Some(ImeTarget::LanLobbyChat) => crate::app::shell_lan::key_press(state, None, Some(text)),
+        Some(ImeTarget::LanLobbyChat) => {
+            crate::app::online_driver::lan::key_press(state, None, Some(text))
+        }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::SetupChat) => {
-            crate::app::input::multiplayer_setup::key_press(state, None, Some(text))
+            crate::app::online_driver::setup::key_press(state, None, Some(text))
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::WolLobbyEdit) => {
-            crate::app::shell_wol::lobby::key_press(state, None, Some(text))
+            crate::app::online_driver::wol::lobby_key_press(state, None, Some(text))
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {

@@ -754,3 +754,81 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
         )
     );
 }
+
+#[test]
+fn phobos_single_color_laser_uses_single_color_variant_with_inner_rgb() {
+    let rules = fixture_rules(&json!({
+        "phobos": true,
+        "house_color": false,
+        "single_color": true,
+        "inner": [240, 80, 40],
+        "outer": [10, 20, 30],
+    }));
+    let mut sim = Simulation::new();
+    place(&mut sim, 1, "UNIT", EntityCategory::Unit, [1280, 1280, 0]);
+    place(&mut sim, 2, "TARGET", EntityCategory::Unit, [1536, 1280, 0]);
+    let birth = *laser::create(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        &rules,
+        1,
+        crate::sim::projectile::ProjectileTarget::Entity(2),
+        0,
+        rules.weapon("LaserProbe").unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(birth.color, LaserColor::SingleColor([240, 80, 40]));
+
+    // `create_effect` also routes IsSingleColor=yes to LaserColor::SingleColor.
+    let output_start = sim.lifecycle_outputs.len();
+    laser::create_effect(
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        None,
+        ProjectileCoord::new(1280, 1280, 0),
+        ProjectileCoord::new(1536, 1280, 0),
+        rules.weapon("LaserProbe").unwrap(),
+        crate::sim::projectile::ProjectileTarget::Entity(2),
+        true,
+    );
+    let effect = sim.lifecycle_outputs[output_start..]
+        .iter()
+        .find_map(|output| match output {
+            LifecycleOutput::LaserCreated(birth) => Some(*birth),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(effect.color, LaserColor::SingleColor([240, 80, 40]));
+
+    // IsHouseColor=yes keeps precedence over IsSingleColor=yes.
+    let both_rules = fixture_rules(&json!({
+        "phobos": true,
+        "house_color": true,
+        "single_color": true,
+        "inner": [240, 80, 40],
+    }));
+    let owner = sim.intern("Americans");
+    let house_birth = *laser::create(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        &both_rules,
+        1,
+        crate::sim::projectile::ProjectileTarget::Entity(2),
+        0,
+        both_rules.weapon("LaserProbe").unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(house_birth.color, LaserColor::House(owner));
+}

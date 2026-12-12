@@ -22,17 +22,17 @@ mod wol_login;
 mod wol_page;
 mod wol_quick_match;
 
-pub(crate) use coop_score::render_coop_score;
-pub(crate) use lan_lobby::render_lan_lobby;
-pub(crate) use multiplayer_setup::render_multiplayer_setup;
-pub(crate) use wol_buddy::paint_wol_buddy_children;
-pub(crate) use wol_lobby::{
+pub use coop_score::render_coop_score;
+pub use lan_lobby::render_lan_lobby;
+pub use multiplayer_setup::render_multiplayer_setup;
+pub use wol_buddy::paint_wol_buddy_children;
+pub use wol_lobby::{
     WolLobbyPaint, paint_wol_card_countries, paint_wol_lobby_children, paint_wol_lobby_popup,
     paint_wol_player_card,
 };
-pub(crate) use wol_login::{paint_wol_account_form, paint_wol_login_children};
-pub(crate) use wol_page::{
+pub use wol_login::{paint_wol_account_form, paint_wol_login_children};
+pub use wol_page::{
     paint_wol_add_buddy, paint_wol_page_dialog, paint_wol_page_received, paint_wol_verify,
     surrender_draw,
 };
-pub(crate) use wol_quick_match::paint_wol_quick_match_children;
+pub use wol_quick_match::paint_wol_quick_match_children;

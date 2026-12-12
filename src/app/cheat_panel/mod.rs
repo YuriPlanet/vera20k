@@ -6,7 +6,7 @@
 //! references and returns typed [`CheatPanelAction`] values for
 //! `app::cheat_panel_runtime` to validate and apply against the simulation.
 
-pub(crate) mod view;
+pub mod view;
 
 use winit::event::MouseButton;
 use winit::keyboard::{Key, NamedKey};
@@ -18,11 +18,28 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::cheats::{
     CheatFlags, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction, trainer_superweapon_launchable,
 };
+use crate::sim::house_state::HouseDifficulty;
 use crate::sim::skirmish_cheats::MAX_SPAWN_COUNT;
 use crate::util::time::{Duration, Instant};
 
-pub(crate) const SPAWN_VISIBLE_ROWS: usize = 7;
-pub(crate) const SUPER_VISIBLE_ROWS: usize = 6;
+pub const SPAWN_VISIBLE_ROWS: usize = 7;
+pub const SUPER_VISIBLE_ROWS: usize = 6;
+/// The panel's fixed logical height fits this many computer rows; the rest are not drawn and the list does not scroll.
+pub const AI_VISIBLE_ROWS: usize = 8;
+/// The three difficulty buttons left to right. Layout, hit testing and drawing all index this array, so they cannot disagree about which button is which.
+pub const AI_DIFFICULTY_ORDER: [HouseDifficulty; 3] = [
+    HouseDifficulty::Easy,
+    HouseDifficulty::Normal,
+    HouseDifficulty::Hard,
+];
+
+pub const fn ai_difficulty_label(difficulty: HouseDifficulty) -> &'static str {
+    match difficulty {
+        HouseDifficulty::Easy => "Easy",
+        HouseDifficulty::Normal => "Normal",
+        HouseDifficulty::Hard => "Hard",
+    }
+}
 
 const PANEL_LOGICAL_W: f32 = 444.0;
 const PANEL_LOGICAL_H: f32 = 426.0;
@@ -32,7 +49,7 @@ const CHIP_LOGICAL_H: f32 = 26.0;
 const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(420);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum CheatPanelTheme {
+pub enum CheatPanelTheme {
     #[default]
     Allied,
     Soviet,
@@ -40,7 +57,7 @@ pub(crate) enum CheatPanelTheme {
 }
 
 impl CheatPanelTheme {
-    pub(crate) const fn title(self) -> &'static str {
+    pub const fn title(self) -> &'static str {
         match self {
             Self::Allied => "ALLIED COMMAND CONSOLE",
             Self::Soviet => "SOVIET COMMAND CONSOLE",
@@ -50,7 +67,7 @@ impl CheatPanelTheme {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) struct PanelRect {
+pub struct PanelRect {
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -58,23 +75,23 @@ pub(crate) struct PanelRect {
 }
 
 impl PanelRect {
-    pub(crate) const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
 
-    pub(crate) fn right(self) -> f32 {
+    pub fn right(self) -> f32 {
         self.x + self.w
     }
 
-    pub(crate) fn bottom(self) -> f32 {
+    pub fn bottom(self) -> f32 {
         self.y + self.h
     }
 
-    pub(crate) fn contains(self, px: f32, py: f32) -> bool {
+    pub fn contains(self, px: f32, py: f32) -> bool {
         px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
     }
 
-    pub(crate) fn inset(self, dx: f32, dy: f32) -> Self {
+    pub fn inset(self, dx: f32, dy: f32) -> Self {
         Self::new(
             self.x + dx,
             self.y + dy,
@@ -85,34 +102,37 @@ impl PanelRect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum CheatTab {
+pub enum CheatTab {
     #[default]
     General,
     Combat,
     Superweapons,
     Spawn,
+    Ai,
 }
 
 impl CheatTab {
-    pub(crate) const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
         Self::Combat,
         Self::Superweapons,
         Self::Spawn,
+        Self::Ai,
     ];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Combat => "Combat",
             Self::Superweapons => "Superweapons",
             Self::Spawn => "Unit Spawner",
+            Self::Ai => "AI",
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum SpawnFilter {
+pub enum SpawnFilter {
     #[default]
     All,
     Infantry,
@@ -122,7 +142,7 @@ pub(crate) enum SpawnFilter {
 }
 
 impl SpawnFilter {
-    pub(crate) const ALL: [Self; 5] = [
+    pub const ALL: [Self; 5] = [
         Self::All,
         Self::Infantry,
         Self::Vehicle,
@@ -130,7 +150,7 @@ impl SpawnFilter {
         Self::Aircraft,
     ];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::All => "All",
             Self::Infantry => "Infantry",
@@ -140,7 +160,7 @@ impl SpawnFilter {
         }
     }
 
-    pub(crate) const fn short_tag(self) -> &'static str {
+    pub const fn short_tag(self) -> &'static str {
         match self {
             Self::All => "ALL",
             Self::Infantry => "INF",
@@ -152,7 +172,7 @@ impl SpawnFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextFieldId {
+pub enum TextFieldId {
     MoneyAmount,
     DamageScale,
     SuperSearch,
@@ -161,7 +181,7 @@ pub(crate) enum TextFieldId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CheatToggle {
+pub enum CheatToggle {
     InfiniteMoney,
     InfinitePower,
     InstantBuild,
@@ -174,7 +194,7 @@ pub(crate) enum CheatToggle {
 }
 
 impl CheatToggle {
-    pub(crate) const ALL: [Self; 8] = [
+    pub const ALL: [Self; 8] = [
         Self::InfiniteMoney,
         Self::InfinitePower,
         Self::InstantBuild,
@@ -185,7 +205,7 @@ impl CheatToggle {
         Self::Invincible,
     ];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::InfiniteMoney => "Infinite Money",
             Self::InfinitePower => "Infinite Power",
@@ -199,7 +219,7 @@ impl CheatToggle {
         }
     }
 
-    pub(crate) const fn is_set(self, flags: &CheatFlags) -> bool {
+    pub const fn is_set(self, flags: &CheatFlags) -> bool {
         match self {
             Self::InfiniteMoney => flags.infinite_money,
             Self::InfinitePower => flags.infinite_power,
@@ -213,7 +233,7 @@ impl CheatToggle {
         }
     }
 
-    pub(crate) fn flip(self, flags: &mut CheatFlags, money_target: i32) {
+    pub fn flip(self, flags: &mut CheatFlags, money_target: i32) {
         match self {
             Self::InfiniteMoney => {
                 flags.infinite_money = !flags.infinite_money;
@@ -236,7 +256,7 @@ impl CheatToggle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PanelButton {
+pub enum PanelButton {
     MoneyAdd,
     MoneySet,
     MoneyQuick50k,
@@ -272,11 +292,12 @@ pub(crate) enum PanelButton {
     SpawnClickMap,
     SpawnAtBase,
     CancelSpawn,
+    AiDifficulty(usize, HouseDifficulty),
     ResetAll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HitTarget {
+pub enum HitTarget {
     CollapsedChip,
     TitleBar,
     CloseButton,
@@ -287,7 +308,7 @@ pub(crate) enum HitTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SpawnCatalogEntry {
+pub struct SpawnCatalogEntry {
     pub id: String,
     pub display_name: String,
     pub category: SpawnFilter,
@@ -295,7 +316,7 @@ pub(crate) struct SpawnCatalogEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SpawnHouseEntry {
+pub struct SpawnHouseEntry {
     /// Canonical house name in `Simulation::houses()`.
     pub house_key: String,
     /// Player-facing label shown in the "Give to:" selector.
@@ -305,15 +326,26 @@ pub(crate) struct SpawnHouseEntry {
     pub is_local: bool,
 }
 
+/// One computer house on the AI tab.
+///
+/// `house_key` is the canonical key the trainer resolves; `display_name` is for the panel only.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SuperweaponCatalogEntry {
+pub struct AiComputerEntry {
+    pub house_key: String,
+    pub display_name: String,
+    pub color_rgb: [u8; 3],
+    pub difficulty: HouseDifficulty,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuperweaponCatalogEntry {
     pub id: String,
     pub display_name: String,
     search_haystack: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SuperweaponStatusEntry {
+pub struct SuperweaponStatusEntry {
     pub id: String,
     pub active: bool,
     pub ready: bool,
@@ -323,7 +355,7 @@ pub(crate) struct SuperweaponStatusEntry {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CheatPanelSnapshot {
+pub struct CheatPanelSnapshot {
     pub theme: CheatPanelTheme,
     pub flags: CheatFlags,
     pub credits: i32,
@@ -331,6 +363,8 @@ pub(crate) struct CheatPanelSnapshot {
     pub active_spawn_prompt: Option<String>,
     pub houses: Vec<SpawnHouseEntry>,
     pub superweapons: Vec<SuperweaponStatusEntry>,
+    /// Living, non-observer computer houses the AI tab can retune.
+    pub ai_computers: Vec<AiComputerEntry>,
     /// Tactical battlefield area in window pixels (used to anchor the collapsed
     /// `[CHEATS]` chip next to the sidebar and default panel placement).
     pub viewport: PanelRect,
@@ -353,6 +387,7 @@ impl Default for CheatPanelSnapshot {
             active_spawn_prompt: None,
             houses: Vec::new(),
             superweapons: Vec::new(),
+            ai_computers: Vec::new(),
             viewport: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             frame_bounds: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             window_size: [800.0, 600.0],
@@ -362,7 +397,7 @@ impl Default for CheatPanelSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CheatPanelAction {
+pub enum CheatPanelAction {
     ToggleFlag {
         toggle: CheatToggle,
         money_target: i32,
@@ -396,13 +431,17 @@ pub(crate) enum CheatPanelAction {
         target_label: Option<String>,
     },
     CancelMapSpawn,
+    SetAiDifficulty {
+        house_key: String,
+        difficulty: HouseDifficulty,
+    },
     ResetAll,
 }
 
 /// Complete geometry of every interactive control for one frame. Both rendering
 /// (`view.rs`) and pointer hit-testing read this exact layout so visual bounds
 /// and click rects never diverge.
-pub(crate) struct PanelLayout {
+pub struct PanelLayout {
     pub scale: f32,
     pub collapsed_chip: PanelRect,
     pub collapsed_banner: PanelRect,
@@ -410,7 +449,7 @@ pub(crate) struct PanelLayout {
     pub title_bar: PanelRect,
     pub credits_meter: PanelRect,
     pub close_btn: PanelRect,
-    pub tabs: [(CheatTab, PanelRect); 4],
+    pub tabs: [(CheatTab, PanelRect); 5],
     // General tab
     pub money_group: PanelRect,
     pub money_group_header: PanelRect,
@@ -474,6 +513,13 @@ pub(crate) struct PanelLayout {
     pub spawn_count_presets: [(u16, PanelRect); 6],
     pub spawn_click_map_btn: PanelRect,
     pub spawn_at_base_btn: PanelRect,
+    // AI tab
+    pub ai_group: PanelRect,
+    pub ai_group_header: PanelRect,
+    /// Name bar of each visible computer row, top to bottom.
+    pub ai_rows: [PanelRect; AI_VISIBLE_ROWS],
+    /// Difficulty buttons: `[row][index into AI_DIFFICULTY_ORDER]`.
+    pub ai_difficulty_btns: [[PanelRect; 3]; AI_VISIBLE_ROWS],
     // Shared overlays/footer
     pub spawn_banner: PanelRect,
     pub cancel_spawn_btn: PanelRect,
@@ -481,7 +527,7 @@ pub(crate) struct PanelLayout {
     pub reset_btn: PanelRect,
 }
 
-pub(crate) struct CheatPanelState {
+pub struct CheatPanelState {
     data: CheatPanelData,
     view: view::CheatPanelView,
 }
@@ -544,88 +590,88 @@ fn button_bit(button: MouseButton) -> u8 {
 }
 
 impl CheatPanelState {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             data: CheatPanelData::new(),
             view: view::CheatPanelView::new(),
         }
     }
 
-    pub(crate) fn admitted(&self) -> bool {
+    pub fn admitted(&self) -> bool {
         self.data.admitted
     }
 
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         self.data.is_open()
     }
 
-    pub(crate) fn active_tab(&self) -> CheatTab {
+    pub fn active_tab(&self) -> CheatTab {
         self.data.tab
     }
 
-    pub(crate) fn is_typing(&self) -> bool {
+    pub fn is_typing(&self) -> bool {
         self.data.is_typing()
     }
 
-    pub(crate) fn is_dragging(&self) -> bool {
+    pub fn is_dragging(&self) -> bool {
         self.data.is_dragging()
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.data.revision()
     }
 
-    pub(crate) fn queue_action(&mut self, action: CheatPanelAction) {
+    pub fn queue_action(&mut self, action: CheatPanelAction) {
         self.data.pending_actions.push(action);
         self.data.touch();
     }
 
-    pub(crate) fn has_pending_actions(&self) -> bool {
+    pub fn has_pending_actions(&self) -> bool {
         !self.data.pending_actions.is_empty()
     }
 
-    pub(crate) fn take_pending_actions(&mut self) -> Vec<CheatPanelAction> {
+    pub fn take_pending_actions(&mut self) -> Vec<CheatPanelAction> {
         std::mem::take(&mut self.data.pending_actions)
     }
 
-    pub(crate) fn reset_for_new_match(&mut self) {
+    pub fn reset_for_new_match(&mut self) {
         self.data.reset_for_new_match();
         self.view.clear_cache();
     }
 
-    pub(crate) fn set_admitted(&mut self, admitted: bool) {
+    pub fn set_admitted(&mut self, admitted: bool) {
         if self.data.set_admitted(admitted) {
             self.view.clear_cache();
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_open(&mut self, open: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_open(&mut self, open: bool) {
         self.data.set_open(open);
     }
 
-    pub(crate) fn toggle_open(&mut self) -> bool {
+    pub fn toggle_open(&mut self) -> bool {
         self.data.toggle_open()
     }
 
-    pub(crate) fn cancel_gesture(&mut self) {
+    pub fn cancel_gesture(&mut self) {
         self.data.cancel_gesture();
     }
 
-    pub(crate) fn set_status(&mut self, message: impl Into<String>) {
+    pub fn set_status(&mut self, message: impl Into<String>) {
         self.data.set_status(message);
     }
 
-    pub(crate) fn snapshot(&self) -> &CheatPanelSnapshot {
+    pub fn snapshot(&self) -> &CheatPanelSnapshot {
         &self.data.snapshot
     }
 
-    pub(crate) fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
+    pub fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
         self.data.sync_snapshot(snapshot);
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sync_collapsed_snapshot(
+    pub fn sync_collapsed_snapshot(
         &mut self,
         theme: CheatPanelTheme,
         flags: CheatFlags,
@@ -646,11 +692,11 @@ impl CheatPanelState {
         );
     }
 
-    pub(crate) fn needs_catalog(&self, rules_hash: u64) -> bool {
+    pub fn needs_catalog(&self, rules_hash: u64) -> bool {
         self.data.needs_catalog(rules_hash)
     }
 
-    pub(crate) fn install_catalog(
+    pub fn install_catalog(
         &mut self,
         catalog: Vec<SpawnCatalogEntry>,
         super_catalog: Vec<SuperweaponCatalogEntry>,
@@ -660,38 +706,38 @@ impl CheatPanelState {
     }
 
     #[cfg(test)]
-    pub(crate) fn ensure_catalog(&mut self, rules: &RuleSet, csf: Option<&CsfFile>) {
+    pub fn ensure_catalog(&mut self, rules: &RuleSet, csf: Option<&CsfFile>) {
         self.data.ensure_catalog(rules, csf);
     }
 
-    #[cfg(test)]
-    pub(crate) fn layout(&self) -> PanelLayout {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn layout(&self) -> PanelLayout {
         self.data.layout()
     }
 
-    pub(crate) fn contains_point(&self, px: f32, py: f32) -> bool {
+    pub fn contains_point(&self, px: f32, py: f32) -> bool {
         self.data.contains_point(px, py)
     }
 
-    pub(crate) fn focused_field_rect(&self) -> Option<PanelRect> {
+    pub fn focused_field_rect(&self) -> Option<PanelRect> {
         self.data.focused_field_rect()
     }
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub(crate) fn focused_field_ime_state(&self) -> Option<(&str, usize, bool)> {
+    pub fn focused_field_ime_state(&self) -> Option<(&str, usize, bool)> {
         self.data.focused_field_ime_state()
     }
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub(crate) fn backspace_focused(&mut self) {
+    pub fn backspace_focused(&mut self) {
         self.data.backspace_focused();
     }
 
-    pub(crate) fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
+    pub fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
         self.data.pointer_moved(px, py)
     }
 
-    pub(crate) fn pointer_button(
+    pub fn pointer_button(
         &mut self,
         px: f32,
         py: f32,
@@ -701,15 +747,15 @@ impl CheatPanelState {
         self.data.pointer_button(px, py, button, pressed)
     }
 
-    pub(crate) fn mouse_wheel(&mut self, px: f32, py: f32, lines: f32) -> bool {
+    pub fn mouse_wheel(&mut self, px: f32, py: f32, lines: f32) -> bool {
         self.data.mouse_wheel(px, py, lines)
     }
 
-    pub(crate) fn key_escape(&mut self) -> bool {
+    pub fn key_escape(&mut self) -> bool {
         self.data.key_escape()
     }
 
-    pub(crate) fn key_press(
+    pub fn key_press(
         &mut self,
         logical: &Key,
         text: Option<&str>,
@@ -718,7 +764,7 @@ impl CheatPanelState {
         self.data.key_press(logical, text, ctrl_or_meta)
     }
 
-    pub(crate) fn insert_text(&mut self, text: &str) -> bool {
+    pub fn insert_text(&mut self, text: &str) -> bool {
         self.data.insert_text(text)
     }
 }
@@ -1012,6 +1058,8 @@ impl CheatPanelData {
             + usize::from(f.tech_boost)
             + usize::from(f.build_anywhere)
             + usize::from(f.instant_superweapons)
+            + usize::from(f.infinite_ore)
+            + usize::from(f.ai_income_pct.is_some())
     }
 
     pub(super) fn active_spawn_owner(&self) -> Option<&SpawnHouseEntry> {
@@ -1403,7 +1451,7 @@ impl CheatPanelData {
         let tabs_y = title_bar.bottom() + 4.0 * s;
         let tab_h = 26.0 * s;
         let tab_gap = 5.0 * s;
-        let tab_w = (inner_w - 3.0 * tab_gap) / 4.0;
+        let tab_w = (inner_w - 4.0 * tab_gap) / 5.0;
         let tabs = std::array::from_fn(|i| {
             (
                 CheatTab::ALL[i],
@@ -1685,6 +1733,46 @@ impl CheatPanelData {
         let spawn_at_base_btn =
             PanelRect::new(spawn_click_map_btn.right() + 8.0 * s, spawn_btn_y, at_base_w, spawn_btn_h);
 
+        // AI tab: one row per computer, a name bar on the left and the three
+        // difficulty buttons on the right. The pitch and button height follow
+        // the Combat tab's action grid so both read as the same controls. Eight
+        // rows plus the group header still clear the spawn banner when it opens.
+        let ai_row_pitch = 26.0 * s;
+        let ai_row_h = 24.0 * s;
+        let ai_btn_w = 52.0 * s;
+        let ai_btn_gap = 4.0 * s;
+        let ai_btn_h = 22.0 * s;
+        let ai_row_y = body_y + 27.0 * s;
+        let ai_buttons_w = 3.0 * ai_btn_w + 2.0 * ai_btn_gap;
+        let ai_name_w = (g_inner_w - ai_buttons_w - ai_btn_gap).max(80.0 * s);
+        let ai_group = PanelRect::new(
+            inner_x,
+            body_y,
+            inner_w,
+            27.0 * s + ai_row_pitch * (AI_VISIBLE_ROWS - 1) as f32 + ai_row_h + 5.0 * s,
+        );
+        let ai_group_header = PanelRect::new(g_inner_x, ai_group.y + 5.0 * s, g_inner_w, 16.0 * s);
+        let ai_rows: [PanelRect; AI_VISIBLE_ROWS] = std::array::from_fn(|i| {
+            PanelRect::new(
+                g_inner_x,
+                ai_row_y + i as f32 * ai_row_pitch,
+                ai_name_w,
+                ai_row_h,
+            )
+        });
+        let ai_difficulty_btns: [[PanelRect; 3]; AI_VISIBLE_ROWS] = std::array::from_fn(|i| {
+            let row_y = ai_row_y + i as f32 * ai_row_pitch;
+            let btn_y = row_y + (ai_row_h - ai_btn_h) * 0.5;
+            std::array::from_fn(|d| {
+                PanelRect::new(
+                    g_inner_x + ai_name_w + ai_btn_gap + d as f32 * (ai_btn_w + ai_btn_gap),
+                    btn_y,
+                    ai_btn_w,
+                    ai_btn_h,
+                )
+            })
+        });
+
         PanelLayout {
             scale: s,
             collapsed_chip,
@@ -1753,6 +1841,10 @@ impl CheatPanelData {
             spawn_count_presets,
             spawn_click_map_btn,
             spawn_at_base_btn,
+            ai_group,
+            ai_group_header,
+            ai_rows,
+            ai_difficulty_btns,
             spawn_banner,
             cancel_spawn_btn,
             footer,
@@ -1997,6 +2089,22 @@ impl CheatPanelData {
                 }
                 if layout.spawn_at_base_btn.contains(px, py) {
                     return Some(HitTarget::Button(PanelButton::SpawnAtBase));
+                }
+            }
+            CheatTab::Ai => {
+                for (slot, buttons) in layout.ai_difficulty_btns.iter().enumerate() {
+                    // A row past the filled list cannot be clicked; an empty row falls through as panel drag background.
+                    if slot >= self.snapshot.ai_computers.len() {
+                        break;
+                    }
+                    for (index, &rect) in buttons.iter().enumerate() {
+                        if rect.contains(px, py) {
+                            return Some(HitTarget::Button(PanelButton::AiDifficulty(
+                                slot,
+                                AI_DIFFICULTY_ORDER[index],
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -2607,6 +2715,13 @@ impl CheatPanelData {
                     })
                 }
                 PanelButton::CancelSpawn => Some(CheatPanelAction::CancelMapSpawn),
+                PanelButton::AiDifficulty(slot, difficulty) => {
+                    let entry = self.snapshot.ai_computers.get(slot)?;
+                    Some(CheatPanelAction::SetAiDifficulty {
+                        house_key: entry.house_key.clone(),
+                        difficulty,
+                    })
+                }
                 PanelButton::ResetAll => {
                     self.damage_input = "1".to_owned();
                     Some(CheatPanelAction::ResetAll)
@@ -2625,13 +2740,15 @@ fn next_field(tab: CheatTab, current: TextFieldId) -> TextFieldId {
             TextFieldId::SpawnSearch => TextFieldId::SpawnCount,
             _ => TextFieldId::SpawnSearch,
         },
+        // The AI tab has no text field, so Tab keeps the current focus.
+        CheatTab::Ai => current,
     }
 }
 
 /// Build the searchable superweapon catalog from the active scenario's rules
 /// and CSF strings in `[SuperWeaponTypes]` list order, excluding internal
 /// second-stage `PostClick` entries (e.g. Chrono Warp) and `NoEffect` entries.
-pub(crate) fn build_superweapon_catalog(
+pub fn build_superweapon_catalog(
     rules: &RuleSet,
     csf: Option<&CsfFile>,
 ) -> Vec<SuperweaponCatalogEntry> {
@@ -2701,7 +2818,7 @@ pub(crate) fn build_superweapon_catalog(
 /// Build the searchable unit catalog from the active scenario's rules and CSF
 /// strings. Lists every infantry, vehicle, ship and aircraft registered in the
 /// active rules (including modded units) that has positive strength.
-pub(crate) fn build_spawn_catalog(
+pub fn build_spawn_catalog(
     rules: &RuleSet,
     csf: Option<&CsfFile>,
 ) -> Vec<SpawnCatalogEntry> {
@@ -2759,7 +2876,7 @@ pub(crate) fn build_spawn_catalog(
     entries
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -3046,6 +3163,56 @@ RechargeTime=1
     }
 
     #[test]
+    fn ai_tab_click_emits_set_ai_difficulty_for_the_row_house() {
+        let mut state = open_state();
+        let mut snap = state.snapshot().clone();
+        snap.ai_computers = vec![
+            AiComputerEntry {
+                house_key: "Soviet".to_owned(),
+                display_name: "AI #1 (Russia)".to_owned(),
+                color_rgb: [232, 48, 48],
+                difficulty: HouseDifficulty::Normal,
+            },
+            AiComputerEntry {
+                house_key: "Yuri".to_owned(),
+                display_name: "AI #2 (Yuri)".to_owned(),
+                color_rgb: [160, 32, 160],
+                difficulty: HouseDifficulty::Easy,
+            },
+        ];
+        state.sync_snapshot(snap);
+
+        // The AI tab is the last tab, index 4.
+        let ai_tab = state.layout().tabs[4].1;
+        state.pointer_button(ai_tab.x + 4.0, ai_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(ai_tab.x + 4.0, ai_tab.y + 4.0, MouseButton::Left, false);
+        assert_eq!(state.active_tab(), CheatTab::Ai);
+
+        // Row 1 is Yuri; index 2 of AI_DIFFICULTY_ORDER is Hard.
+        let hard = state.layout().ai_difficulty_btns[1][2];
+        state.pointer_button(hard.x + 4.0, hard.y + 4.0, MouseButton::Left, true);
+        let (consumed, action) =
+            state.pointer_button(hard.x + 4.0, hard.y + 4.0, MouseButton::Left, false);
+        assert!(consumed);
+        assert_eq!(
+            action,
+            Some(CheatPanelAction::SetAiDifficulty {
+                house_key: "Yuri".to_owned(),
+                difficulty: HouseDifficulty::Hard,
+            })
+        );
+
+        // Render the AI tab once to cover the drawing branch.
+        let font = crate::render::bit_font::tests::make_vector_test_font();
+        assert!(view::rebuild_for_test(&mut state, &font));
+
+        // A row without a computer must not hit a button; that would emit an
+        // action for a row that does not exist.
+        let empty = state.layout().ai_difficulty_btns[2][0];
+        assert!(state.data.hit_test(empty.x + 4.0, empty.y + 4.0).is_none());
+    }
+
+    #[test]
     fn escape_unfocuses_text_field_before_closing_panel() {
         let mut state = open_state();
         state.data.focused_field = Some(TextFieldId::MoneyAmount);
@@ -3188,7 +3355,7 @@ RechargeTime=1
                     );
                     assert!(l.super_clear_btn.right() <= l.super_controls_group.right() + 0.01);
                     assert!(l.super_revoke_btn.right() <= l.panel.right() + 0.01);
-                    assert!(l.tabs[3].1.right() <= l.panel.right() + 0.01);
+                    assert!(l.tabs[4].1.right() <= l.panel.right() + 0.01);
                     assert!(
                         l.spawn_click_map_btn.bottom() <= bottom_limit + 0.01,
                         "spawn buttons {:?} overlap bottom limit {}",
@@ -3200,6 +3367,20 @@ RechargeTime=1
                     assert!(l.spawn_owner_me_btn.right() <= l.panel.right() + 0.01);
                     assert!(l.spawn_count_presets[5].1.right() <= l.panel.right() + 0.01);
                     assert!(l.spawn_at_base_btn.right() <= l.panel.right() + 0.01);
+                    assert!(
+                        l.ai_group.bottom() <= bottom_limit + 0.01,
+                        "AI group {:?} overlaps bottom limit {}",
+                        l.ai_group,
+                        bottom_limit
+                    );
+                    assert!(
+                        l.ai_rows[AI_VISIBLE_ROWS - 1].bottom() <= l.ai_group.bottom() + 0.01,
+                        "AI rows overflow group"
+                    );
+                    assert!(
+                        l.ai_difficulty_btns[AI_VISIBLE_ROWS - 1][2].right()
+                            <= l.panel.right() + 0.01
+                    );
                 }
             }
         }

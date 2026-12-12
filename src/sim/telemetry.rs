@@ -636,6 +636,8 @@ pub struct CheatReport {
     pub tech_boost: bool,
     pub build_anywhere: bool,
     pub instant_superweapons: bool,
+    pub infinite_ore: bool,
+    pub ai_income_pct: Option<u16>,
     pub owner: Option<String>,
     pub power_forced: bool,
 }
@@ -987,6 +989,8 @@ impl Simulation {
                             tech_boost: flags.tech_boost,
                             build_anywhere: flags.build_anywhere,
                             instant_superweapons: flags.instant_superweapons,
+                            infinite_ore: flags.infinite_ore,
+                            ai_income_pct: flags.ai_income_pct,
                             owner: trainer_owner(&self.debug_tools)
                                 .map(|owner| bounded_name(self.interner.resolve(owner))),
                             power_forced: trainer_power_forced(

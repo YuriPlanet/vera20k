@@ -25,6 +25,7 @@ mod leave_map;
 pub(crate) mod move_mission;
 pub mod paradrop_mission;
 mod patrol_mission;
+pub(crate) mod reinforcement_spawn;
 mod retreat_mission;
 pub(crate) mod spyplane_mission;
 mod trailer;

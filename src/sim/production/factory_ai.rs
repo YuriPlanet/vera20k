@@ -65,7 +65,8 @@ use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
-use super::factory::{FactoryHolder, PRODUCTION_STEPS};
+use super::PRODUCTION_STEPS;
+use super::factory::FactoryHolder;
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, start_active_production,
 };

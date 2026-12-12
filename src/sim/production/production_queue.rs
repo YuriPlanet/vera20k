@@ -1785,7 +1785,7 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
     items
         .into_iter()
         .map(
-            |(queue_category, _stamp, type_id, state, _progress, source)| {
+            |(queue_category, _stamp, type_id, state, progress, source)| {
                 let type_str = sim.interner.resolve(type_id);
                 let display_name = rules
                     .object(type_str)
@@ -1797,7 +1797,7 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
                     queue_category,
                     state,
                     source,
-                    _progress,
+                    progress,
                 )
             },
         )

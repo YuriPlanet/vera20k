@@ -9,8 +9,9 @@
 //! layout/superweapon input, debug overlays, and `MatchPresentationState`.
 //!
 //! Sits strictly above `vera20k-app-input`, `vera20k-app-match`, and
-//! `vera20k-app-leaf` (and `render`/`ui`/`audio`/`i18n`/`core`), and strictly
-//! below every higher client layer (`Menus`, `Pages`, `Navigation`, `Entry`).
+//! `vera20k-app-leaf` (`render`/`ui`/`audio`/`i18n` and the engine crates up to
+//! `vera20k-sim`, `vera20k-sim-ext`, and `vera20k-net`), and strictly below
+//! every higher client layer (`Menus`, `Pages`, `Navigation`, `Entry`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -34,18 +35,31 @@ compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths presentation-layer modules expect.
 use vera20k_audio::audio;
-use vera20k_core::{assets, map, net, rules, sim, skirmish_launch, util};
-#[cfg(any(test, feature = "test-support"))]
-use vera20k_core::{headless_scenario, test_fixture};
+#[cfg(test)]
+use vera20k_headless::headless_scenario;
 use vera20k_i18n::i18n;
+use vera20k_map::{map, rules};
+use vera20k_net::net;
 use vera20k_render::render;
+use vera20k_rules::assets;
+#[cfg(any(test, feature = "test-support"))]
+use vera20k_rules::test_fixture;
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_ui::ui;
+use vera20k_util::util;
 
 #[cfg(any(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 use vera20k_app_leaf::touch_hud;
+
+// The simulation, with the module host's client reads that `ui_modules`
+// draws from (`sim::ext_modules`, from `vera20k-sim-ext`).
+mod sim {
+    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_ext::sim::ext_modules;
+}
 
 #[path = ".."]
 pub mod app {

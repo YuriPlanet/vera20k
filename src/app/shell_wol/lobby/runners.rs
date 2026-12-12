@@ -3,10 +3,9 @@
 //! dialog's open and resume.
 
 use super::created_channel;
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::service::WolServiceRequest;
-use crate::app::{App, AppState};
+use crate::app::shell_wol::{WolEffects, WolPage, WolRuntime, WolShellOwners, WolVisit};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_lobby::*;
 use crate::util::time::Instant;
 
@@ -16,20 +15,7 @@ use super::{
     ex_info, join_channel, join_failed_locally, leave_then_create, lobby_mut, nickname,
     options_screen, request, show_box, show_wait,
 };
-use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::maps::Maps;
-use crate::app::match_runtime::session::MatchSession;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
-use crate::app::renderer_state::RendererState;
-use crate::app::online_steps::ClientStep;
-use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
-use crate::render::gpu::GpuContext;
-use crate::ui::shell::controller::DialogController;
-use crate::util::config::GameConfig;
 
 pub(super) fn new_runner(
     runner: Runner,
@@ -72,18 +58,12 @@ pub(super) fn new_runner(
 /// runner's lobby list (`0x0079FCF0..0x0079FD35`), whose entry cleared the
 /// observer preference (`0x0079FC40..0x0079FC5D`).
 pub(in crate::app::shell_wol) fn open_runner(
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    session: &mut MatchSession,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    renderer: &RendererState,
-    options_profile: &RetailOptionsProfile,
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
     runner: Runner,
 ) {
-    let observer = frontend.multiplayer_shell_runtime.lan_observer();
-    let Some(visit) = frontend.wol.as_mut() else {
+    let observer = owners.multiplayer_shell_runtime.lan_observer();
+    let Some(visit) = owners.wol.as_mut() else {
         return;
     };
     visit.in_game = false;
@@ -95,84 +75,50 @@ pub(in crate::app::shell_wol) fn open_runner(
         Instant::now(),
         !visit.legacy_ui,
     ));
-    if session.network_return_context().is_none() {
-        session.enter_network(crate::app::match_runtime::session::NetworkReturnContext::Wol);
+    if rt.session.network_return_context().is_none() {
+        rt.session
+            .enter_network(crate::app::match_runtime::session::NetworkReturnContext::Wol);
     }
-    super::leaf::free_art(&mut frontend.wol_art, crate::ui::wol_login::DIALOG);
-    frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
-    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
-    show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
+    super::leaf::free_art(owners.wol_art, crate::ui::wol_login::DIALOG);
+    owners
+        .chrome
+        .set_shell_route(crate::app::shell_route::ShellRoute::Wol);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(
+        rt.renderer,
+        rt.shell_art,
+        rt.process_assets,
+        rt.settings,
+    );
+    show_wait(owners.wol.as_mut(), rt.dialogs, rt.strings, "TXT_REQ_CHANLIST");
     request(
-        frontend.wol.as_mut(),
+        owners.wol.as_mut(),
         WolServiceRequest::ListChannels { kind: 0, flags: 0 },
     );
 }
 
 /// `0x00788800` for the Quick Match lobby (stage 2): a lobby already
-/// joined or pending answers 0 without a request. The join's step is
-/// returned.
-#[must_use]
+/// joined or pending answers 0 without a request.
 pub(in crate::app::shell_wol) fn quick_match_join(
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &Maps,
-    window: &crate::app::state::PlatformWindow,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    renderer: &RendererState,
-    options_profile: &RetailOptionsProfile,
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
     channel: WolChannel,
     key: &str,
-) -> Option<ClientStep> {
-    join_channel(
-        shell_art,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        window,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
-        strings,
-        renderer,
-        options_profile,
-        channel,
-        key,
-        false,
-        false,
-    )
+) {
+    join_channel(owners, rt, effects, channel, key, false, false);
 }
 
 /// `0x00789960(record, DL=0)` for the host's game the guest found: the
 /// admission `0x0079BA60` with Quick Match's ranked test, then the join.
 /// RESIDUAL: `DL=0`'s internals are not traced; the Quick Match game has
-/// no key and no resolution bits, so neither popup can follow. The join's
-/// step is returned.
-#[must_use]
+/// no key and no resolution bits, so neither popup can follow.
 pub(in crate::app::shell_wol) fn quick_match_join_game(
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &Maps,
-    window: &crate::app::state::PlatformWindow,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    renderer: &RendererState,
-    options_profile: &RetailOptionsProfile,
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
     channel: WolChannel,
-) -> Option<ClientStep> {
-    let context = admission_context(frontend.wol.as_ref(), process_assets);
+) {
+    let context = admission_context(owners.wol.as_ref(), rt.process_assets);
     if let Err(reason) = admit(&channel, false, context) {
         // VERA: the log keeps what was compared; gamemd records nothing.
         log::warn!(
@@ -182,78 +128,34 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
             context.local_hash,
             channel.ex_info,
         );
-        super::quick_match::game_refused(
-            frontend,
-            dialogs,
-            shell_layout,
-            maps,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-            process_assets,
-            strings,
-            renderer,
-            reason,
-        );
-        return None;
+        super::quick_match::game_refused(owners, rt, reason);
+        return;
     }
-    join_channel(
-        shell_art,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        window,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
-        strings,
-        renderer,
-        options_profile,
-        channel,
-        "",
-        true,
-        false,
-    )
+    join_channel(owners, rt, effects, channel, "", true, false);
 }
 
 /// `0x00789B60`'s Quick Match branch (`0x00789BA8..0x00789D60`,
 /// `0x00789EC4..0x00789EEE`): no `0xC3` and no key; the leave and the
 /// create then run as for Create.
 pub(in crate::app::shell_wol) fn quick_match_create(
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    maps: &Maps,
-    game_config: Option<&GameConfig>,
-    session: &MatchSession,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    gpu: &GpuContext,
-    options_profile: &RetailOptionsProfile,
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
 ) {
-    let nickname = nickname(&frontend.wol_account);
-    let tournament = i32::from(!super::quick_match::quick_coop(frontend.wol.as_ref()));
-    let (width, _) = options_screen(gpu, options_profile);
-    let ex_info = ex_info(frontend, maps, session, process_assets);
-    let globals = &mut frontend.wol_lobby_globals;
+    let nickname = nickname(owners.wol_account);
+    let tournament = i32::from(!super::quick_match::quick_coop(owners.wol.as_ref()));
+    let (width, _) = options_screen(&rt.renderer.gpu, rt.settings);
+    let ex_info = ex_info(
+        owners.multiplayer_shell_runtime,
+        rt.maps,
+        rt.session,
+        rt.process_assets,
+    );
+    let globals = &mut *owners.wol_lobby_globals;
     if width >= 1024 {
         globals.limit_resolution = false;
     }
     let channel = quick_match_channel(&nickname, tournament, globals.lobby_number, ex_info);
-    leave_then_create(
-        frontend,
-        dialogs,
-        game_config,
-        strings,
-        channel,
-        String::new(),
-        false,
-        true,
-    );
+    leave_then_create(owners, rt, channel, String::new(), false, true);
 }
 
 /// `0x00789B60`'s record in Quick Match: Create's record and exInfo
@@ -277,44 +179,41 @@ pub(super) fn quick_match_channel(
 
 /// A box of the Quick Match runner over `0x117` or the backdrop.
 pub(in crate::app::shell_wol) fn quick_match_box(
-    frontend: &mut FrontendState,
+    wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     strings: &Strings,
     key: &str,
     then: QuickMatchBoxThen,
 ) {
-    show_box(
-        frontend,
-        dialogs,
-        strings,
-        key,
-        false,
-        BoxThen::QuickMatch(then),
-    );
+    show_box(wol, dialogs, strings, key, false, BoxThen::QuickMatch(then));
 }
 
 /// The runner's exit leave (`0x007A03A0..0x007A0410`): a channel this user
 /// is in is left behind `WOL:LeavingChannel` (at most 150 x 100 ms);
 /// then the runner returns 0.
-pub(in crate::app::shell_wol) fn quick_match_leave_and_return(state: &mut AppState) {
-    let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) else {
-        close_runner(state);
+pub(in crate::app::shell_wol) fn quick_match_leave_and_return(
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
+) {
+    let Some(lobby) = lobby_mut(owners.wol.as_mut()) else {
+        close_runner(owners, rt, effects);
         return;
     };
     lobby.pending = None;
     if lobby.current.is_none() {
-        close_runner(state);
+        close_runner(owners, rt, effects);
         return;
     }
     lobby.step = Step::Leaving {
         deadline: Instant::now() + LEAVE_WAIT,
         then: AfterLeave::Return,
     };
-    request(state.frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
+    request(owners.wol.as_mut(), WolServiceRequest::LeaveChannel);
     show_wait(
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.strings,
+        owners.wol.as_mut(),
+        rt.dialogs,
+        rt.strings,
         "WOL:LeavingChannel",
     );
 }
@@ -351,7 +250,7 @@ pub(in crate::app::shell_wol) fn buddy_runner_resumes(wol: Option<&mut WolVisit>
 }
 
 /// C2 Back's own leave (API+0x24 at `0x007900B8`), after the dialog closed.
-pub(crate) fn host_setup_left(mut wol: Option<&mut WolVisit>) {
+pub fn host_setup_left(mut wol: Option<&mut WolVisit>) {
     if current_channel(wol.as_deref()).is_some_and(|current| current.kind == GAME_CHANNEL) {
         request(wol.as_deref_mut(), WolServiceRequest::LeaveChannel);
     }
@@ -362,91 +261,49 @@ pub(crate) fn host_setup_left(mut wol: Option<&mut WolVisit>) {
 /// first: `0x116`'s observer box does not recompute Join's enable, so the
 /// game may refuse here; then `0x00789960` returns false and the loop goes
 /// on. RESIDUAL: its refusal line (`show` = 1) goes to a list that is not
-/// traced while `0x116` is down; none is printed. The join's step is
-/// returned.
-#[must_use]
+/// traced while `0x116` is down; none is printed.
 pub(in crate::app::shell_wol) fn buddy_join(
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &Maps,
-    window: &crate::app::state::PlatformWindow,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    renderer: &RendererState,
-    options_profile: &RetailOptionsProfile,
+    owners: &mut WolShellOwners<'_>,
+    rt: &mut WolRuntime<'_>,
+    effects: &mut WolEffects,
     channel: WolChannel,
-) -> Option<ClientStep> {
-    if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
+) {
+    if let Some(lobby) = lobby_mut(owners.wol.as_mut()) {
         lobby.step = Step::Ready;
         lobby.shown = false;
     }
-    let observer = frontend.multiplayer_shell_runtime.lan_observer();
+    let observer = owners.multiplayer_shell_runtime.lan_observer();
     if admit(
         &channel,
         observer,
-        admission_context(frontend.wol.as_ref(), process_assets),
+        admission_context(owners.wol.as_ref(), rt.process_assets),
     )
     .is_err()
     {
-        join_failed_locally(
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            maps,
-            window,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            renderer,
-            options_profile,
-            true,
-        );
-        return None;
+        join_failed_locally(owners, rt, true);
+        return;
     }
-    continue_join(
-        shell_art,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        window,
-        match_state,
-        rules_source,
-        shell_rules,
-        process_assets,
-        strings,
-        renderer,
-        options_profile,
-        channel,
-    )
+    continue_join(owners, rt, effects, channel);
 }
 
 /// Join from `0x116` for a game the list lacks: type `0x29` again behind
 /// `TXT_REQ_CHANLIST` (`0x0077EF90(0x29, 0)`, `0x0077F120`), then a
 /// second search.
 pub(in crate::app::shell_wol) fn buddy_find_game(
-    frontend: &mut FrontendState,
+    mut wol: Option<&mut WolVisit>,
     dialogs: &mut DialogController,
     strings: &Strings,
     name: String,
 ) {
-    if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
+    if let Some(lobby) = lobby_mut(wol.as_deref_mut()) {
         lobby.step = Step::FindingGame {
             name,
             deadline: Instant::now() + LIST_WAIT,
         };
     }
-    show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
+    show_wait(wol.as_deref_mut(), dialogs, strings, "TXT_REQ_CHANLIST");
     request(
-        frontend.wol.as_mut(),
+        wol,
         WolServiceRequest::ListChannels {
             kind: GAME_CHANNEL,
             flags: 0,

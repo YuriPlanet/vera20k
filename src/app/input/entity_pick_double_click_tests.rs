@@ -82,6 +82,7 @@ fn double_click(world: &World, clicked: u64, screen_order: &[u64]) -> Option<Sel
         None,
         Some(world.sim.interner()),
         false,
+        false,
         world.sim.resolved_terrain(),
     )
 }
@@ -125,6 +126,7 @@ fn double_click_on_an_enemy_or_empty_ground_keeps_the_plain_click() {
         10_000.0,
         None,
         Some(world.sim.interner()),
+        false,
         false,
         world.sim.resolved_terrain(),
     );

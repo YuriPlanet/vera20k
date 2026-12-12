@@ -210,6 +210,13 @@ pub fn render_game<S>(
         &GameScreen,
     ),
 ) -> Result<GameRenderOutput> {
+    // The draw reads the live world whenever no world copy stands
+    // (`SimHost::presentation`). The process's Dummy is the simulation's
+    // state: while this thread draws, a lookup that misses stamps a private
+    // word instead, so a peer that draws a frame and one that does not stay
+    // in step. No frame runs inside the draw
+    // (`Simulation::debug_assert_dummy_attached`).
+    let _drawing = state.process_assets.shared_cell_dummy.detach();
     // Phase accounting for the dashboard's render breakdown and the performance panel's
     // Most CPU row. One clock read per phase boundary; the spans are handed
     // back on `GameRenderOutput` and never written into the world here.
@@ -221,6 +228,10 @@ pub fn render_game<S>(
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
+    state.match_state.match_presentation.capture_planning(
+        state.match_state.sim_runtime,
+        state.match_state.input.planning().active(),
+    );
     state
         .match_state
         .match_presentation
@@ -494,6 +505,14 @@ pub fn render_game<S>(
     // F10 cone: the render feed reads through SimView getters. This site
     // holds `&mut state.shroud_buffer`, so it keeps the field chain and views
     // the runtime directly for split borrows.
+    let shroud_frame = (!sandbox)
+        .then(|| {
+            state
+                .match_state
+                .match_presentation
+                .frame(state.match_state.sim_runtime)
+        })
+        .flatten();
     if let Some(shroud_buf) = state
         .match_state
         .match_presentation
@@ -518,16 +537,12 @@ pub fn render_game<S>(
                 .and_then(|house| view.houses().get(&house))
                 .is_some_and(|house| house.is_defeated()),
         };
-        let rules = &rt.resources.rules;
-        shroud_buf.set_alpha_shapes(view.simulation().alpha_shape_draws(rules).filter_map(
-            |shape| {
-                Some(crate::render::shroud_buffer::AlphaShapeDraw {
-                    origin: shape.origin,
-                    image: rules.alpha_image(shape.image)?.clone(),
-                    frame: shape.frame,
-                })
-            },
-        ));
+        shroud_buf.set_alpha_shapes(
+            shroud_frame
+                .as_deref()
+                .into_iter()
+                .flat_map(|frame| frame.scene.alpha_shapes.iter().cloned()),
+        );
         shroud_buf.rebuild_if_needed(
             state.renderer.gpu.device(),
             state.renderer.gpu.queue(),

@@ -193,8 +193,7 @@ fn each_line_prints_as_native() {
 
 /// Phobos `[AudioVisual] TimerBlinkColorScheme=`: the named `[Colors]` entry
 /// prints the blinking time; the key absent, or `none` (scheme -1), prints the
-/// native third entry.
-#[cfg(feature = "phobos")]
+/// native third entry. The switch, not the build, decides.
 #[test]
 fn timer_blink_color_scheme_selects_the_named_colors_entry() {
     let colors = "[Colors]\nGold=43,239,255\nGrey=0,0,131\nLightGrey=0,0,240\n";
@@ -214,6 +213,86 @@ fn timer_blink_color_scheme_selects_the_named_colors_entry() {
         blink_rgb_of("[AudioVisual]\nTimerBlinkColorScheme=Gold\n"),
         crate::rules::color_scheme::hsv_to_rgb([43, 239, 255])
     );
+    // The second entry's kind-1 runtime scheme is 2 (3 is its 53-shade
+    // twin); catching `R` without the `/ 2` mapping needs a nonzero
+    // `[Colors]` index.
+    assert_eq!(
+        blink_rgb_of("[AudioVisual]\nTimerBlinkColorScheme=Grey\n"),
+        crate::rules::color_scheme::hsv_to_rgb([0, 0, 131])
+    );
+    let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
+        "{colors}[AudioVisual]\nTimerBlinkColorScheme=Gold\n"
+    ));
+    let mut off = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules read");
+    off.set_phobos_for_test(false);
+    assert_eq!(blink_rgb(&off), white);
+}
+
+/// The Scenario and blackout extension only runs when Phobos is on and the
+/// configured colour is not the native third `[Colors]` entry. Stock data,
+/// `none`, the native entry and a game with Phobos off all keep those lines
+/// static, as gamemd draws them.
+#[test]
+fn countdown_timer_blink_requires_a_custom_phobos_colour() {
+    let colors = "[Colors]\nGold=43,239,255\nGrey=0,0,131\nLightGrey=0,0,240\n";
+    let rules_of = |audio_visual: &str| {
+        let ini = crate::rules::ini_parser::IniFile::from_str(&format!("{colors}{audio_visual}"));
+        crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules read")
+    };
+    let enabled =
+        |rules: &crate::rules::ruleset::RuleSet| countdown_timer_blink(rules, blink_rgb(rules));
+    assert!(!enabled(&rules_of("")));
+    assert!(!enabled(&rules_of(
+        "[AudioVisual]\nTimerBlinkColorScheme=LightGrey\n"
+    )));
+    assert!(!enabled(&rules_of(
+        "[AudioVisual]\nTimerBlinkColorScheme=none\n"
+    )));
+    assert!(enabled(&rules_of(
+        "[AudioVisual]\nTimerBlinkColorScheme=Gold\n"
+    )));
+    let mut off = rules_of("[AudioVisual]\nTimerBlinkColorScheme=Gold\n");
+    off.set_phobos_for_test(false);
+    assert!(!enabled(&off));
+}
+
+/// A countdown line resets while it has time left, then flips on at its first
+/// `00:00` draw and every second on after that. Scenario and blackout lines
+/// only get this owner when the extension is enabled.
+#[test]
+fn scenario_and_blackout_blink_on_the_final_second() {
+    let mut blinks = TimerBlinks::default();
+    let scenario_running = TimerLine {
+        source: TimerSource::Scenario,
+        seconds: 1,
+    };
+    let scenario_zero = TimerLine {
+        source: TimerSource::Scenario,
+        seconds: 0,
+    };
+    let blink = blink_for_line(&scenario_running, &mut blinks, true).expect("scenario blink");
+    assert!(!blink.step_countdown(1, 5_000));
+    assert_eq!((blink.on, blink.deadline_ms), (false, 0));
+    assert!(blink.step_countdown(0, 5_000));
+    assert_eq!((blink.on, blink.deadline_ms), (true, 6_000));
+    assert!(blink.step_countdown(0, 5_999));
+    assert!(!blink.step_countdown(0, 6_000));
+    assert!(!blink.step_countdown(1, 6_001));
+    assert_eq!((blink.on, blink.deadline_ms), (false, 0));
+    assert!(blink_for_line(&scenario_zero, &mut blinks, false).is_none());
+
+    let blackout = TimerLine {
+        source: TimerSource::Blackout(house(0)),
+        seconds: 1,
+    };
+    let blink = blink_for_line(&blackout, &mut blinks, true).expect("blackout blink");
+    assert!(!blink.step_countdown(1, 5_000));
+    assert!(blink.step_countdown(0, 5_000));
+    let zero = TimerLine {
+        source: TimerSource::Blackout(house(0)),
+        seconds: 0,
+    };
+    assert!(blink_for_line(&zero, &mut blinks, false).is_none());
 }
 
 /// A new grant clears the blink (`+0x40`, Grant `0x006CB580`) but leaves its

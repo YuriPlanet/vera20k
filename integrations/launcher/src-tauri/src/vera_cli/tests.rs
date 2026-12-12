@@ -934,7 +934,10 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
         },
         "map": null,
         "max_start_waypoints": null,
-        "game_modes": [{ "id": 1, "rules_digest": "b".repeat(64) }],
+        "game_modes": [
+            { "id": 1, "rules_digest": "b".repeat(64), "offline_rules_digest": "e".repeat(64) },
+            { "id": 2, "rules_digest": "f".repeat(64) }
+        ],
         "countries": [{ "index": 0, "name": "Americans", "label": "America", "side": null, "selectable": true }],
         "quick_match_maps": [{ "file": "XMP29U2.MAP", "name": "Heck Freezes Over" }],
         "generate_map": true,
@@ -953,6 +956,8 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
     assert_eq!(probe.quick_match_maps.as_ref().unwrap()[0].file, "XMP29U2.MAP");
     assert_eq!(probe.room.as_ref().unwrap().official_rules_version, "2026.12.1");
     let probe_back = serde_json::to_value(&probe).unwrap();
+    assert_eq!(probe_back["game_modes"][0]["offline_rules_digest"], "e".repeat(64));
+    assert!(probe_back["game_modes"][1].get("offline_rules_digest").is_none());
     assert!(probe_back["rules_parts"].as_object().unwrap().contains_key("mod_check"));
     assert!(probe_back["rules_parts"]["mod_check"].is_null());
 

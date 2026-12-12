@@ -14,7 +14,7 @@
 //! - Part of `ui/` — NEVER depends on `assets/`, `render/`, `audio/`, or `net/`.
 
 use crate::sim::intern::InternedId;
-use crate::sim::production::{PlayerFactorySlotView, ProductionCategory};
+use crate::sim::production_types::{PlayerFactorySlotView, ProductionCategory};
 use crate::ui::sidebar::{Rect, SidebarTab};
 
 /// Width over height of a cameo's picture with its baked name left out: the

@@ -48,6 +48,15 @@ pub struct DisplayModes {
     pub beacon: bool,
 }
 
+/// The session a Phobos earliest-beacon removal needs to send the deletion
+/// its search makes (`DeleteBeacon(-1, -1)` broadcasts the found record).
+/// Only a request that turns the mode on passes one; modes turned off never
+/// reach `CanPlaceBeacon`, so they have nothing to remove.
+pub struct EarliestBeaconRemoval<'a> {
+    pub session: &'a mut MatchSession,
+    pub mode: SessionMode,
+}
+
 /// `DisplayClass::SetPlaceBeaconMode 0x004AC960`. Nothing changes when the
 /// requested state equals the beacon byte or a building placement is
 /// pending (`+0x11A8`). Entry needs a free slot (`CanPlaceBeacon`,
@@ -73,30 +82,72 @@ pub fn place_beacon_mode_transition(
     })
 }
 
-/// The live owner of [`place_beacon_mode_transition`]: Display's bytes are
-/// the sidebar gadget state's, and entry runs Unselect_All (`0x004AC9EA`).
-/// A change also clears the power byte (`0x004AC9C7`). The cursor rows reset
-/// by vt+0x48/+0x50 follow from the bytes.
+/// Whether this request spends Phobos' `AutoRemoveEarliestBeacon`. Native
+/// jumps straight to the byte writes when the request turns the mode off
+/// (`0x004AC99D` in `SetPlaceBeaconMode`, before `CanPlaceBeacon`), so only a
+/// request that turns the mode on can remove anything, and only when the
+/// House has no free slot.
+fn spends_earliest_beacon_removal(
+    request: BeaconModeRequest,
+    modes: DisplayModes,
+    placement_armed: bool,
+    can_place: bool,
+    enabled: bool,
+) -> bool {
+    enabled
+        && !can_place
+        && request == BeaconModeRequest::Toggle
+        && !modes.repair
+        && !modes.beacon
+        && !placement_armed
+}
+
+/// `DisplayClass::SetPlaceBeaconMode 0x004AC960`'s live owner. Nothing
+/// changes when the requested state equals the beacon byte or a building
+/// placement is pending (`+0x11A8`). Entry needs a free slot
+/// (`CanPlaceBeacon`, `0x004AC9AD`); otherwise the mode stays off, but Sell
+/// and Repair are still cleared (`0x004AC9C0..0x004AC9D5`). The caller
+/// unselects on entry.
+///
+/// Phobos `AutoRemoveEarliestBeacon` sits between those two sites
+/// (`0x004AC9B2`, `src/Ext/House/Hooks.cpp`): a full House loses its oldest
+/// record before the byte is written, so the entry finds the slot. It only
+/// runs when `removal` carries the session a broadcast deletion needs.
 pub fn set_place_beacon_mode(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
     request: BeaconModeRequest,
-) {
+    removal: Option<EarliestBeaconRemoval<'_>>,
+) -> beacons::BeaconEffects {
     let modes = DisplayModes {
         repair: gadgets.repair_mode_on,
         sell: gadgets.sell_mode_on,
         beacon: gadgets.place_beacon_mode_on,
     };
-    let can_place = beacons::local_house_index(ctx.bus.sim_runtime)
-        .is_some_and(|house| ctx.beacons.can_place(house));
-    let Some(next) = place_beacon_mode_transition(
-        request,
-        modes,
-        ctx.input.armed_building_type().is_some(),
-        can_place,
-    ) else {
-        return;
+    let placement_armed = ctx.input.armed_building_type().is_some();
+    let house = beacons::local_house_index(ctx.bus.sim_runtime);
+    let mut can_place = house.is_some_and(|house| ctx.beacons.can_place(house));
+    let enabled = ctx
+        .bus
+        .rules()
+        .is_some_and(|rules| rules.phobos() && rules.phobos_globals.auto_remove_earliest_beacon);
+    let mut effects = beacons::BeaconEffects::default();
+    if spends_earliest_beacon_removal(request, modes, placement_armed, can_place, enabled)
+        && let (Some(house), Some(removal)) = (house, removal)
+    {
+        effects = beacons::remove_earliest_beacon(
+            ctx.beacons,
+            ctx.bus.sim_runtime,
+            removal.session,
+            removal.mode,
+            house,
+        );
+        can_place = ctx.beacons.can_place(house);
+    }
+    let Some(next) = place_beacon_mode_transition(request, modes, placement_armed, can_place)
+    else {
+        return effects;
     };
     gadgets.repair_mode_on = next.repair;
     gadgets.sell_mode_on = next.sell;
@@ -105,18 +156,25 @@ pub fn set_place_beacon_mode(
     if next.beacon {
         crate::app::input::dispatch::unselect_all(ctx, sounds);
     }
+    effects
 }
 
 /// `BeaconPlacementCommandClass::Execute 0x005370A0`: the key refuses
-/// GameMode 0 and 5.
+/// GameMode 0 and 5, unless Phobos `AllowBeaconHotKeyInSinglePlayer` plays.
 pub fn execute_command(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
+    session: &mut MatchSession,
     session_mode: SessionMode,
     sounds: &mut UiSounds,
-) {
-    if beacons::feedback_mode(session_mode) {
-        enter_placement_mode(ctx, gadgets, sounds);
+) -> beacons::BeaconEffects {
+    let allow_single_player = ctx.bus.rules().is_some_and(|rules| {
+        rules.phobos() && rules.phobos_globals.allow_beacon_hot_key_in_single_player
+    });
+    if beacons::hotkey_allowed(session_mode, allow_single_player) {
+        enter_placement_mode(ctx, gadgets, session, session_mode, sounds)
+    } else {
+        beacons::BeaconEffects::default()
     }
 }
 
@@ -125,16 +183,28 @@ pub fn execute_command(
 pub fn enter_placement_mode(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     sounds: &mut UiSounds,
-) {
+) -> beacons::BeaconEffects {
     let defeated = ctx
         .bus
         .sim_runtime
         .runtime()
         .is_none_or(|runtime| runtime.simulation.local_player_defeated());
-    if !defeated {
-        set_place_beacon_mode(ctx, gadgets, sounds, BeaconModeRequest::Toggle);
+    if defeated {
+        return beacons::BeaconEffects::default();
     }
+    set_place_beacon_mode(
+        ctx,
+        gadgets,
+        sounds,
+        BeaconModeRequest::Toggle,
+        Some(EarliestBeaconRemoval {
+            session,
+            mode: session_mode,
+        }),
+    )
 }
 
 /// Whether DetermineAction's no-selection arm answers a beacon action.
@@ -158,11 +228,7 @@ fn cell_coord(sim_runtime: &SimHost, cell: (u16, u16)) -> [i32; 3] {
 }
 
 /// DetermineAction's 0x3D test (`0x00431090` at `0x006927BC`).
-pub fn beacon_at_cell(
-    beacons: &BeaconManager,
-    sim_runtime: &SimHost,
-    cell: (u16, u16),
-) -> bool {
+pub fn beacon_at_cell(beacons: &BeaconManager, sim_runtime: &SimHost, cell: (u16, u16)) -> bool {
     beacons.find_at(cell_coord(sim_runtime, cell)).is_some()
 }
 
@@ -208,16 +274,12 @@ pub fn place_at_cell(
             erase_minimap_coord: effects.erase_minimap_coord,
         };
     }
-    set_place_beacon_mode(ctx, gadgets, sounds, BeaconModeRequest::Off);
+    set_place_beacon_mode(ctx, gadgets, sounds, BeaconModeRequest::Off, None);
     minimap_effects
 }
 
 /// BandBox_LeftUp's action 0x3D: `SelectBeacon 0x00430F70` at the Cell.
-pub fn select_at_cell(
-    ctx: &mut SelectionCtx<'_>,
-    sounds: &mut UiSounds,
-    cell: (u16, u16),
-) {
+pub fn select_at_cell(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds, cell: (u16, u16)) {
     let coord = cell_coord(ctx.bus.sim_runtime, cell);
     if let Some((house, slot)) = ctx.beacons.find_at(coord) {
         crate::app::input::dispatch::unselect_all(ctx, sounds);
@@ -303,5 +365,55 @@ mod tests {
             "no free slot: off, Sell cleared anyway"
         );
         assert_eq!(place_beacon_mode_transition(toggle, sell, true, true), None);
+    }
+
+    #[test]
+    fn only_a_full_entry_spends_the_earliest_removal() {
+        let toggle = BeaconModeRequest::Toggle;
+        assert!(spends_earliest_beacon_removal(
+            toggle, OFF, false, false, true
+        ));
+        assert!(
+            !spends_earliest_beacon_removal(toggle, OFF, false, true, true),
+            "a free slot needs no removal"
+        );
+        assert!(
+            !spends_earliest_beacon_removal(toggle, OFF, false, false, false),
+            "Phobos off, or the key off"
+        );
+        assert!(
+            !spends_earliest_beacon_removal(BeaconModeRequest::Off, OFF, false, false, true),
+            "turning the mode off never reaches CanPlaceBeacon"
+        );
+        assert!(
+            !spends_earliest_beacon_removal(toggle, OFF, true, false, true),
+            "a pending placement returns first"
+        );
+        assert!(
+            !spends_earliest_beacon_removal(
+                toggle,
+                DisplayModes {
+                    repair: true,
+                    ..OFF
+                },
+                false,
+                false,
+                true
+            ),
+            "Repair makes the toggle ask for off"
+        );
+        assert!(
+            !spends_earliest_beacon_removal(
+                toggle,
+                DisplayModes {
+                    beacon: true,
+                    ..OFF
+                },
+                false,
+                false,
+                true
+            ),
+            "the mode is already on"
+        );
     }
 }

@@ -14,8 +14,8 @@ use std::fs::File;
 use std::io::{BufWriter, Write as _};
 use std::path::PathBuf;
 
-use vera20k_core::sim::frame_profile::{FramePhases, PHASE_KEYS};
-use vera20k_core::sim::movement::PathBatchStats;
+use crate::sim::frame_profile::{FramePhases, PHASE_KEYS};
+use crate::sim::movement::PathBatchStats;
 
 use crate::app::diagnostics::state::{RENDER_PHASE_KEYS, RenderPhases};
 use crate::app::process_stats::ProcessStatsSampler;
@@ -389,10 +389,7 @@ mod tests {
     fn phase_key_tables_are_consistent() {
         // The recorder zips these tables with the ledgers' span arrays; a
         // mismatch would silently misalign every CSV column.
-        assert_eq!(
-            PHASE_KEYS.len(),
-            vera20k_core::sim::frame_profile::PHASE_COUNT
-        );
+        assert_eq!(PHASE_KEYS.len(), crate::sim::frame_profile::PHASE_COUNT);
         assert_eq!(RENDER_PHASE_KEYS.len(), RenderPhases::COUNT);
     }
 

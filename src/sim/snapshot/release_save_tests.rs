@@ -542,13 +542,7 @@ fn frozen_v3_player_save_loads_resumes_and_matches_stock_writer() {
         assert!(header.is_compatible());
         assert_eq!(header.map_name, "compat.map");
         assert_eq!(header.tick, 91);
-        if let Ok(stock) = std::env::var("VERA20K_STOCK_WRITER_LAYOUT") {
-            assert_eq!(
-                header.layout,
-                stock.parse::<u32>().unwrap(),
-                "stock writer layout"
-            );
-        }
+        assert_eq!(header.layout, super::migration::INITIAL_EPOCH_3);
 
         let directory = TestDirectory::new("frozen-v3-resume");
         let mut assets = theater_assets(&directory);
@@ -613,7 +607,16 @@ fn frozen_v3_player_save_loads_resumes_and_matches_stock_writer() {
             meta.saved_sidebar_order.as_ref(),
             meta.tactical_view.as_ref(),
         );
-        assert!(GameSnapshot::read_header(&resumed_bytes).unwrap().is_compatible());
+        let resumed_header = GameSnapshot::read_header(&resumed_bytes).unwrap();
+        assert!(resumed_header.is_compatible());
+        assert_eq!(resumed_header.layout, super::snapshot_layout());
+        if let Ok(stock) = std::env::var("VERA20K_STOCK_WRITER_LAYOUT") {
+            assert_eq!(
+                resumed_header.layout,
+                stock.parse::<u32>().unwrap(),
+                "stock writer layout"
+            );
+        }
         let resumed_path = repository.write_named("resumed.sav", &resumed_bytes).unwrap();
         owner.install_saved_scenario_rules(meta.processed_rules);
         let reloaded = prepare(

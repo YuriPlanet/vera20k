@@ -565,6 +565,7 @@ export function createEngineController(deps: EngineControllerDeps) {
 
   let activeEngineProbeSeq = 0;
   let activeEngineProbePromise: Promise<void> | null = null;
+  let skirmishRulesNeedRefresh = false;
   let lastVersionProbedBin: string | null = null;
 
   function resetLastVersionProbedBin(): void {
@@ -656,6 +657,7 @@ export function createEngineController(deps: EngineControllerDeps) {
         );
         if (seq !== activeEngineProbeSeq) return;
         state.engine.liveProbeJson = probe;
+        skirmishRulesNeedRefresh = false;
         if (typeof probe.version === 'string') {
           state.engine.versionStr = probe.version;
           lastVersionProbedBin = probeBin;
@@ -711,6 +713,19 @@ export function createEngineController(deps: EngineControllerDeps) {
     })();
     activeEngineProbePromise = run;
     return run;
+  }
+
+  // Keep the country and mode lists available during a refresh, but never
+  // reuse a rejected agreement if the probe fails or is superseded.
+  async function ensureSkirmishRulesReady(invalidate = false): Promise<boolean> {
+    if (invalidate) skirmishRulesNeedRefresh = true;
+    if (invalidate || (skirmishRulesNeedRefresh && !state.engine.probing)) {
+      await refreshEngineProbe(true);
+    }
+    while (state.engine.probing && activeEngineProbePromise) {
+      await activeEngineProbePromise;
+    }
+    return !skirmishRulesNeedRefresh;
   }
 
   function buildAchievementEvalContext(): AchievementEvalContext {
@@ -799,7 +814,11 @@ export function createEngineController(deps: EngineControllerDeps) {
     return res.newlyUnlocked;
   }
 
-  function getPostMatchContext(): PostMatchContext {
+  function getPostMatchContext(ev: EngineExitEvent, launch: LastLaunchMeta | null): PostMatchContext {
+    const probe = state.engine.liveProbeJson;
+    const rulesDigest = ev.mode === 'skirmish'
+      ? launch?.expectedRulesDigest ?? null
+      : probe?.rules_digest ?? null;
     return {
       get lang() {
         return state.lang;
@@ -808,7 +827,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       veraBin: state.engine.veraBin,
       veraDataDir: state.engine.veraDataDir,
       versionStr: state.engine.versionStr,
-      probeJson: state.engine.liveProbeJson,
+      rulesDigest,
       openModal,
       closeModal,
       showToast,
@@ -843,11 +862,11 @@ export function createEngineController(deps: EngineControllerDeps) {
           runDir: ev.runDir,
           destPath,
           exitSummary: ev,
-          probeSummary: state.engine.liveProbeJson
+          probeSummary: probe
             ? {
-                version: state.engine.liveProbeJson.version,
-                rules_digest: state.engine.liveProbeJson.rules_digest,
-                build_identity: state.engine.liveProbeJson.build_identity,
+                version: probe.version,
+                rules_digest: rulesDigest,
+                build_identity: probe.build_identity,
               }
             : null,
         });
@@ -922,8 +941,14 @@ export function createEngineController(deps: EngineControllerDeps) {
         notifyUnlockedAchievements(newlyUnlockedBadges);
       }
     } else {
-      showToast(`${eu.resultFailed}: ${ev.reason || `exit ${ev.exitCode}`}`, 'warning');
-      openEnhancedExitDiagModal(ev, getPostMatchContext());
+      const ctx = getPostMatchContext(ev, launchMeta);
+      if (ev.mode === 'skirmish' && ev.failure === 'rules_mismatch') {
+        showToast(eu.skirmishRulesMismatch, 'warning');
+        openEnhancedExitDiagModal(ev, ctx, ensureSkirmishRulesReady(true));
+      } else {
+        showToast(`${eu.resultFailed}: ${ev.reason || `exit ${ev.exitCode}`}`, 'warning');
+        openEnhancedExitDiagModal(ev, ctx);
+      }
     }
     renderAll();
     const isOnlinePlayerExit = ev.mode === 'online' && !ev.watch;
@@ -1000,6 +1025,8 @@ export function createEngineController(deps: EngineControllerDeps) {
       }
     }
     state.engine.lastLaunchMeta = null;
+    // The game menu can save new rules while the launcher is in the background.
+    if (ev.mode === 'direct') void ensureSkirmishRulesReady(true);
     void listLocalReplays(state.engine.veraBin)
       .then((cat) => {
         if (cat) {
@@ -1016,7 +1043,7 @@ export function createEngineController(deps: EngineControllerDeps) {
           const cutoff = (launchMeta?.startedEpochMs ?? Date.now() - 60000) - 2000;
           const latestReplay =
             state.localReplays.find((r) => r.playable && r.modifiedEpochMs >= cutoff) || null;
-          openPostMatchModal(ev, launchMeta, latestReplay, getPostMatchContext(), newlyUnlockedBadges);
+          openPostMatchModal(ev, launchMeta, latestReplay, getPostMatchContext(ev, launchMeta), newlyUnlockedBadges);
         }
       })
       .catch(() => {});
@@ -1080,6 +1107,10 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   async function triggerRealSkirmishLaunch(): Promise<void> {
+    if (!(await ensureSkirmishRulesReady())) {
+      showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
+      return;
+    }
     if (!isTauriRuntime() || !state.engine.veraBin || !state.engine.ra2Dir) {
       showToast(
         L(
@@ -1106,7 +1137,10 @@ export function createEngineController(deps: EngineControllerDeps) {
     const selectedMap = state.localMaps.find((m) => m.path === sk.mapPath);
     clampSkirmishSeatsToMap(getSkirmishMapWaypoints(selectedMap));
     const selectableIndices = getSelectableCountries().map((c) => c.index);
-    const modeDigest = state.engine.liveProbeJson?.game_modes?.find((m) => m.id === sk.gameMode)?.rules_digest;
+    // Older engines only report network rules, which exclude offline settings
+    // such as per-factory queues. Leave the optional check unset on those builds.
+    const expectedRulesDigest =
+      state.engine.liveProbeJson?.game_modes?.find((m) => m.id === sk.gameMode)?.offline_rules_digest ?? null;
 
     try {
       const res = await launchSkirmish({
@@ -1134,7 +1168,7 @@ export function createEngineController(deps: EngineControllerDeps) {
         modFolder: state.user.activeMod,
         selectableCountryIndices: selectableIndices,
         expectedVersion: state.engine.liveProbeJson?.version ?? null,
-        expectedRulesDigest: modeDigest ?? state.engine.liveProbeJson?.rules_digest ?? null,
+        expectedRulesDigest,
         seats: sk.seats.map((s) => ({
           name: s.isAi ? s.name : state.user.name,
           isAi: s.isAi,
@@ -1152,6 +1186,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       );
       state.engine.lastLaunchMeta = {
         mode: 'skirmish',
+        expectedRulesDigest,
         mapPath: sk.mapPath,
         mapName: selectedMap?.name || selectedMap?.filename || 'Skirmish',
         modFolder: state.user.activeMod,
@@ -1264,6 +1299,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     applyRoomTeamTool,
     refreshLocalCatalogs,
     ensureQuickMatchProbeReady,
+    ensureSkirmishRulesReady,
     refreshEngineProbe,
     resetLastVersionProbedBin,
     buildAchievementEvalContext,
