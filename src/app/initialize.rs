@@ -324,6 +324,10 @@ impl App {
                 if capture_dimensions.is_none()
                     && crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
                 {
+                    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                    crate::app::frontend::desktop_options::hold_game_profile(
+                        config.paths.settings_dir(),
+                    );
                     let imported =
                         crate::app::persistence::profile_file::import_legacy(&config.paths);
                     if let Err(error) = imported {

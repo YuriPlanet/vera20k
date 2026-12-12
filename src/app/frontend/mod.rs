@@ -4,6 +4,8 @@
 
 pub(crate) use vera20k_app_services::app::frontend::cncnet_spawn;
 pub mod launch;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod desktop_options;
 pub(crate) use vera20k_app_online::app::frontend::{
     online_owners, online_shell_render, quit_cascade, shell_transition, wol_welcome_render,
 };
