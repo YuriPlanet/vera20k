@@ -664,16 +664,28 @@ fn profile_file(directory: &Path) -> PathBuf {
         .unwrap_or(path)
 }
 
-/// Read just the startup paths. Other sections can contain native player bytes.
-fn profile_paths(directory: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
-    let bytes = fs::read(profile_file(directory)).unwrap_or_default();
+#[derive(Default)]
+struct ProfilePaths {
+    settings: Option<PathBuf>,
+    game: Option<PathBuf>,
+}
+
+/// Only a missing or unconfigured INI permits legacy import. As in the
+/// engine, even an empty GameDir prevents restoring a retired selection.
+fn profile_paths(directory: &Path) -> Option<ProfilePaths> {
+    let bytes = match fs::read(profile_file(directory)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(ProfilePaths::default()),
+    };
     let mut paths = false;
     let (mut game, mut settings) = (None, None);
-    for raw in bytes.split(|byte| *byte == b'\n') {
-        let line = String::from_utf8_lossy(raw);
-        let line = line.trim_start_matches('\u{feff}').trim();
-        if line.starts_with('[') {
-            paths = line.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("[Paths]");
+    let text = String::from_utf8_lossy(&bytes);
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            paths = header
+                .split_once(']')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("Paths"));
         } else if paths {
             let Some((key, value)) = line.split_once('=') else { continue };
             let value = value.trim();
@@ -682,16 +694,19 @@ fn profile_paths(directory: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
             } else {
                 value.split(';').next().unwrap_or_default().trim()
             };
-            if !folder.is_empty() {
-                if key.trim().eq_ignore_ascii_case("GameDir") && game.is_none() {
-                    game = Some(directory.join(folder));
-                } else if key.trim().eq_ignore_ascii_case("SettingsDir") && settings.is_none() {
-                    settings = Some(directory.join(folder));
-                }
+            if key.trim().eq_ignore_ascii_case("GameDir") && game.is_none() {
+                game = Some(folder);
+            } else if key.trim().eq_ignore_ascii_case("SettingsDir") && settings.is_none() {
+                settings = Some(folder);
             }
         }
     }
-    (settings, game)
+    let resolve = |value: &str| (!value.is_empty()).then(|| directory.join(value));
+    let settings = settings.and_then(resolve);
+    (game.is_some() || settings.is_some()).then(|| ProfilePaths {
+        settings,
+        game: game.and_then(resolve),
+    })
 }
 
 /// On the first launcher start the engine may not yet have imported a
@@ -725,17 +740,27 @@ fn legacy_paths(directory: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     (settings, game)
 }
 
-fn installation(directory: &Path) -> (PathBuf, Option<PathBuf>) {
-    let (mut redirect, mut game) = profile_paths(directory);
-    if redirect.is_none() && game.is_none() {
-        (redirect, game) = legacy_paths(directory);
+fn installation(directory: &Path, platform: &Path) -> (PathBuf, Option<PathBuf>) {
+    if let Some(paths) = profile_paths(directory) {
+        if let Some(profile) = paths.settings {
+            let game = profile_paths(&profile).and_then(|p| p.game);
+            return (profile, game);
+        }
+        return (directory.to_owned(), paths.game);
     }
+    let (redirect, game) = legacy_paths(directory);
     if let Some(profile) = redirect {
-        let (_, selected) = profile_paths(&profile);
-        (profile, selected.or(game))
-    } else {
-        (directory.to_owned(), game)
+        let selected = profile_paths(&profile).map_or(game, |p| p.game);
+        return (profile, selected);
     }
+    // A portable TOML can supply the game path before the first save.
+    // Mods, maps and previews already live with the destination INI.
+    let profile = if profile_file(directory).exists() || directory.join("Cargo.toml").is_file() {
+        directory
+    } else {
+        platform
+    };
+    (profile.to_owned(), game)
 }
 
 /// The launcher's working folder on Windows can be the executable folder
@@ -758,7 +783,7 @@ fn portable_config_root<'a>(bin: &'a Path, platform: &'a Path) -> &'a Path {
     }
     // A configured platform INI ends the import, even if the old file
     // beside the executable has since been edited or a backup reappears.
-    if !bin.join("Cargo.toml").is_file() && profile_paths(platform) != (None, None) {
+    if !bin.join("Cargo.toml").is_file() && profile_paths(platform).is_some() {
         return platform;
     }
     if bin.join("config.toml").is_file() || bin.join("config.toml.launcher-bak").is_file() {
@@ -770,7 +795,7 @@ fn portable_config_root<'a>(bin: &'a Path, platform: &'a Path) -> &'a Path {
 /// A custom profile moves Mods, Maps and previews. Staged launch files,
 /// logs and replays still belong to the normal working directory.
 pub fn vera_profile_dir(vera_bin: Option<&str>) -> PathBuf {
-    installation(&vera_config_root(vera_bin)).0
+    installation(&vera_config_root(vera_bin), &vera_data_dir(None)).0
 }
 
 fn find_in_path(exe_name: &str) -> Option<PathBuf> {
@@ -985,7 +1010,7 @@ pub fn detect_install(
         let mut ra2_candidates: Vec<PathBuf> = Vec::new();
 
         // Check existing VERA20k VERA.INI first
-        if let Some(p) = installation(&vera_config_root(vera_bin.as_deref())).1 {
+        if let Some(p) = installation(&vera_config_root(vera_bin.as_deref()), &vera_data_dir(None)).1 {
             ra2_candidates.push(p);
         }
 
@@ -1102,7 +1127,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let profile = dir.join("VERA.INI");
         fs::write(&profile,b"[Other]\nGameDir=wrong\nHandle=Jos\xe9\n[PATHS]\ngamedir=Red Alert II ; old game\n").unwrap();
-        assert_eq!(installation(&dir).1, Some(dir.join("Red Alert II")));
+        assert_eq!(installation(&dir, &dir).1, Some(dir.join("Red Alert II")));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1114,10 +1139,10 @@ mod tests {
         fs::write(dir.join("config.toml"), "[paths]\nra2_dir='temporary'\n").unwrap();
         fs::write(dir.join("config.toml.launcher-bak"),
             "[paths]\nra2_dir=\"original\" # old installation\nsettings_dir='custom'\n").unwrap();
-        assert_eq!(installation(&dir), (custom.clone(), Some(dir.join("original"))));
+        assert_eq!(installation(&dir, &dir), (custom.clone(), Some(dir.join("original"))));
         fs::write(dir.join("VERA.INI"), "[Paths]\nSettingsDir=custom\n").unwrap();
         fs::write(custom.join("vera.ini"), "[Paths]\nGameDir=\"game; edition\"\n").unwrap();
-        assert_eq!(installation(&dir), (custom.clone(), Some(custom.join("game; edition"))));
+        assert_eq!(installation(&dir, &dir), (custom.clone(), Some(custom.join("game; edition"))));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1133,21 +1158,30 @@ mod tests {
         let old = bin.join("config.toml");
         let backup = bin.join("config.toml.launcher-bak");
         fs::write(&old, "[paths]\nra2_dir='original'\n").unwrap();
-        let selected = || installation(portable_config_root(&bin, &platform));
-        assert_eq!(selected().1, Some(bin.join("original")));
+        let selected = || installation(portable_config_root(&bin, &platform), &platform);
+        assert_eq!(portable_config_root(&bin, &platform), bin);
+        assert_eq!(selected(), (platform.clone(), Some(bin.join("original"))));
 
         fs::write(&profile, "[Paths]\nGameDir=game\n").unwrap();
         let expected = (platform.clone(), Some(platform.join("game")));
         assert_eq!(selected(), expected);
         fs::write(&old, "[paths]\nra2_dir='other'\nsettings_dir='elsewhere'\n").unwrap();
-        assert_eq!(selected(), expected);
+        for header in ["[Paths]", "[ Paths ]", "[pAtHs] # comment"] {
+            fs::write(&profile, format!("{header}\nGameDir=game\n")).unwrap();
+            assert_eq!(portable_config_root(&bin, &platform), platform);
+            assert_eq!(selected(), expected);
+        }
+        fs::write(&profile, "[Paths]\nGameDir=\n").unwrap();
+        assert_eq!(selected(), (platform.clone(), None));
+        fs::write(&profile, b"[ Paths ] ; Jos\xe9\nGameDir=game\n").unwrap();
         fs::write(&backup, "broken").unwrap();
-        fs::remove_file(old).unwrap();
+        fs::remove_file(&old).unwrap();
         assert_eq!(selected(), expected);
         fs::remove_file(backup).unwrap();
         assert_eq!(selected(), expected);
 
-        fs::write(bin.join("Vera.Ini"), "[Paths]\nGameDir=local\n").unwrap();
+        fs::write(&old, "[paths]\nra2_dir='other'\nsettings_dir='elsewhere'\n").unwrap();
+        fs::write(bin.join("Vera.Ini"), "[ Paths ] # local\nGameDir=local\n").unwrap();
         assert_eq!(selected(), (bin.clone(), Some(bin.join("local"))));
         fs::remove_dir_all(root).unwrap();
     }
