@@ -651,6 +651,21 @@ class CacheTests(unittest.TestCase):
         with patch.object(subprocess, 'check_output', return_value=b'n' + os.fsencode(self.target / 'debug/app')):
             self.assertEqual(storage_maintenance._open_roots(checkouts), {self.target})
 
+    def test_maintenance_observes_distinct_abandoned_and_live_grace_periods(self):
+        gone = self.abandoned()
+        recent = self.abandoned('recent', idle=cache.ABANDONED_SECONDS - 60)
+        timing = self.abandoned('timing')
+        self.used('debug', 1200)
+        self.put(timing, 'cargo-timings/report.html')
+        for target in (gone, recent, self.target):
+            self.put(target, 'debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()):
+            result = storage_maintenance.maintain(self.root)
+            self.assertEqual(result['state'], 'trimmed', result)
+        self.assertFalse(gone.exists())
+        self.assertTrue(all(path.exists() for path in (recent, timing, self.target)))
+
     def test_idle_maintenance_skips_open_and_locked_caches(self):
         self.used('debug', 7200)
         file = self.write('debug/.fingerprint/crate/fingerprint')

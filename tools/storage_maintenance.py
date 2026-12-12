@@ -49,11 +49,12 @@ def _cold_roots(root: Path, store: Path, now: float) -> set[Path]:
     if directory.stat().st_dev != root.stat().st_dev:
         return set()
     cold = {}
+    abandoned = cache._abandoned_roots(root, store)
     for name, entry in cache._json(registry)['roots'].items():
         target = Path(name)
         used = entry.get('last_use_unix')
         if (target.parent != directory or type(used) not in (int, float)
-                or not 0 < used < now - cache.ACTIVE_PROFILE_SECONDS
+                or not 0 < used <= now - cache.ABANDONED_SECONDS
                 or target.is_symlink() or not target.is_dir()
                 or cache._checkout_running(store, target.name)):
             continue
@@ -61,9 +62,18 @@ def _cold_roots(root: Path, store: Path, now: float) -> set[Path]:
         checkout = Path(entry['checkout'])
         if not checkout.parent.is_dir() or checkout.parent.stat().st_dev != root.stat().st_dev:
             continue
+        if target in abandoned:
+            # Use the runner's shorter grace period only for proven, removed
+            # checkouts. Timing reports alone should never trigger a sweep.
+            if any(not item.is_symlink() and item.is_dir() and (
+                    (item / '.fingerprint').is_dir() or (item / 'CACHEDIR.TAG').is_file())
+                   for item in target.iterdir()):
+                cold[target] = checkout
+            continue
         times = entry.get('profile_use_unix', {})
-        if any((target / profile / '.fingerprint').is_dir() and
-               (not checkout.exists() or profile in times) for profile in cargo_run.HOST_PROFILES):
+        if (checkout.is_dir() and used < now - cache.ACTIVE_PROFILE_SECONDS
+                and any(profile in times and (target / profile / '.fingerprint').is_dir()
+                        for profile in cargo_run.HOST_PROFILES)):
             cold[target] = checkout
     return cold.keys() - _open_roots(cold) if cold else set()
 

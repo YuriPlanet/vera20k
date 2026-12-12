@@ -823,8 +823,10 @@ its turn behind existing requests for up to 30 minutes. It reports when it is
 queued and checks free space and the cooldown again on admission. The ordinary Cargo
 admission threshold stays at 12 GiB.
 
-Only registered caches in the primary target directory, unused for at
-least an hour and without a build owner, enter this sweep. Open files in the
+Only registered caches in the primary target directory without a build
+owner enter this sweep. Live checkouts must be idle for at least an hour.
+A verified removed checkout uses the runner's ten-minute grace period when
+the parent directory is still on the same volume. Open files in the
 cache or checkout, including a running development server, protect the cache.
 Live checkouts additionally require a recorded host profile use. The sweep
 cannot select recent incremental sessions to reach its target. If nothing
