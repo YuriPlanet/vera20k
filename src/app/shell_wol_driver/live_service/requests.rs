@@ -501,6 +501,18 @@ pub(super) fn poll_start_preparation(
     Ok(())
 }
 
+fn advertise_room(state: &mut AppState, service: &mut LiveService) {
+    if let Some(channel) = lobby::republish_channel(
+        state.frontend.wol.as_mut(),
+        &state.frontend.multiplayer_shell_runtime,
+        &state.maps,
+        &state.match_state.session,
+        &state.process_assets,
+    ) {
+        service.command("advertise", json!({"channel":wire::Channel::from(channel)}));
+    }
+}
+
 pub(super) fn request_setup(
     state: &mut AppState,
     service: &mut LiveService,
@@ -511,13 +523,18 @@ pub(super) fn request_setup(
         NetworkSetupRequest::PublishOptions
         | NetworkSetupRequest::PublishRoster
         | NetworkSetupRequest::PublishCooperativeCampaign(_) => {
-            service.publish_room_options(options(
+            let publication = options(
                 &state.frontend,
                 state.config.game_config(),
                 &state.match_state,
                 &state.process_assets,
                 &state.random,
-            )?);
+            )?;
+            if lobby::people_limit_changed(state.frontend.wol.as_ref(), &state.match_state.session)
+            {
+                advertise_room(state, service);
+            }
+            service.publish_room_options(publication);
         }
         NetworkSetupRequest::PlayerChoices {
             row,
@@ -689,17 +706,7 @@ pub(super) fn request_setup(
             service.command("kick", json!({"name":name,"keep_out":true}))
         }
         NetworkSetupRequest::Kick { name, .. } => service.command("kick", json!({"name":name})),
-        NetworkSetupRequest::Advertise => {
-            if let Some(channel) = lobby::republish_channel(
-                state.frontend.wol.as_mut(),
-                &state.frontend.multiplayer_shell_runtime,
-                &state.maps,
-                &state.match_state.session,
-                &state.process_assets,
-            ) {
-                service.command("advertise", json!({"channel":wire::Channel::from(channel)}));
-            }
-        }
+        NetworkSetupRequest::Advertise => advertise_room(state, service),
         // VERA's room: the host's Balance is `/balance` as typed.
         NetworkSetupRequest::Balance => {
             service.command("chat", json!({"text":"/balance","to":[],"action":false}))

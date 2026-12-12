@@ -915,9 +915,10 @@ start play for its leader's team, and Team Starts seats the rest around them. Wh
 picks would leave a team no start, a team that picked several gives up the one the fewest
 people picked, until every team has one: the players there move together to another of
 their team's starts, so people who share a start still share one. An AI keeps a start it
-shares only with its own team. Turning Teams Off, or picking a map or mode with fewer
-seats, makes the people past the seats watch rather than leave the room, and the AI there
-leave.
+shares only with its own team. Turning Teams Off keeps people who share a
+numbered start together. A map change keeps that group if the new map has
+the same numbered start. Each shared army leaves room for another opponent.
+Any players who no longer fit watch, and AI without a start leave.
 Anyone who comes to watch holds no start. Nothing new travels: the
 host's options carry each player's row and start as before, and a room of mixed versions
 cannot start. Online the lobby checks the map's starts against the bases the room needs,

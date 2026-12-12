@@ -210,6 +210,59 @@ fn shared_start_rows_leave_a_second_start_for_an_opponent() {
 }
 
 #[test]
+fn shared_start_rows_survive_team_changes_and_smaller_maps_with_a_human_or_ai_opponent() {
+    use super::{NetworkRowKind, SeatPick};
+    use crate::skirmish_launch::{
+        AiDifficulty,
+        LaunchStartPosition::{Auto, Position},
+    };
+
+    for ai in [false, true] {
+        let mut launch = network_fixture();
+        launch.local_player_index = 0;
+        let mode = launch.mode.clone();
+        let mut session = MatchSession::default();
+        session.enter_network(super::NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(launch, true, Some(7), true)
+            .unwrap();
+        session
+            .select_network_map(mode.clone(), "Three.map".into(), 3)
+            .unwrap();
+        session
+            .set_network_seat_picks(&[0, 1].map(|row| (row, SeatPick::Start(Position(1)))))
+            .unwrap();
+        if ai {
+            session
+                .set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        } else {
+            let mut third = session.network_setup().unwrap().humans[0].clone();
+            third.raw_slot_index = Some(2);
+            third.slot.start_position = Auto;
+            third.name = "Opponent".into();
+            session.add_network_participant(third).unwrap();
+        }
+        session
+            .select_network_map(mode.clone(), "Two.map".into(), 2)
+            .unwrap();
+        session.set_network_teams(Some(2)).unwrap();
+        session.set_network_teams(None).unwrap();
+        session
+            .select_network_map(mode, "Two.map".into(), 2)
+            .unwrap();
+        let launch = session.network_setup().unwrap();
+        assert!(launch.humans.iter().all(|human| !human.is_observer()));
+        assert_eq!(launch.humans.len() + launch.opponents.len(), 3);
+        assert_eq!(
+            launch.human_start_owners().count() + launch.opponents.len(),
+            2
+        );
+        assert_eq!(session.network_free_row(false), None);
+    }
+}
+
+#[test]
 fn open_rows_and_over_capacity_follow_the_wol_slot_tests() {
     // 0x5E9510 and 0x5E95E0 scan min(8, the options' raw capacity).
     let mut session = MatchSession::default();

@@ -59,6 +59,7 @@ import {
   aiDifficultyToOs,
   aiDifficultyToWireName,
   pickFreeColorIndex,
+  roomStartOwners,
   wireNameToAiDifficulty,
   type ColorEntry,
 } from '../features/teamTools';
@@ -1050,14 +1051,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
     const r = state.activeRoom;
-    if (r.seats.length < 2) {
+    const mode = getActiveRoomMode();
+    const playable = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    if (roomStartOwners(r.seats.filter((s) => !s.isAi || playable.allowsAi), mode).length < 2) {
       showToast(
         L(
-          'Need at least 2 playing participants (humans or AI) to start.',
-          '至少需要 2 名参赛者（玩家或电脑）才能开始比赛',
-          'Mindestens 2 Teilnehmer (Spieler oder KI) zum Starten erforderlich.',
-          'ต้องมีผู้เข้าแข่งขันอย่างน้อย 2 ฝ่าย (ผู้เล่นหรือ AI) เพื่อเริ่มแมตช์',
-          'Cần ít nhất 2 bên tham chiến (người chơi hoặc AI) để bắt đầu.'
+          'Add an opponent or choose separate starts. Players sharing a start control one army.',
+          '请添加对手或选择不同的出生点。共享出生点的玩家共同控制一支部队。',
+          'Füge einen Gegner hinzu oder wählt getrennte Startplätze. Spieler am selben Startplatz teilen sich eine Armee.',
+          'เพิ่มคู่ต่อสู้หรือเลือกจุดเริ่มต้นแยกกัน ผู้เล่นที่ใช้จุดเริ่มต้นเดียวกันจะควบคุมกองทัพเดียวกัน',
+          'Thêm đối thủ hoặc chọn vị trí xuất phát khác nhau. Người chơi chung vị trí điều khiển cùng một đội quân.'
         ),
         'warning'
       );
