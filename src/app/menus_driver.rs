@@ -61,7 +61,7 @@ pub(crate) fn in_game_pointer(
     down: Option<bool>,
 ) {
     match menu {
-        InGameMenuState::Menu => {
+        InGameMenuState::Menu | InGameMenuState::GameControls => {
             let rules = active_rules(rules_source, shell_rules, match_state.sim_runtime.rules());
             let match_ending =
                 match_state.scenario_exit.is_some() || match_state.scenario_outcome.is_some();
@@ -230,7 +230,7 @@ pub(crate) fn in_game_pointer(
                     audio,
                     persistence,
                     settings,
-                    InGameMenuState::Menu,
+                    InGameMenuState::GameControls,
                 );
             }
         }
@@ -410,6 +410,24 @@ pub(crate) fn apply_pause_menu_options_output(
         }
     }
     match output.child {
+        Some(InGameMenuState::Menu) => App::enter_in_game_menu_state(
+            platform,
+            config,
+            renderer,
+            shell_art,
+            frontend,
+            dialogs,
+            shell_layout,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            persistence,
+            settings,
+            InGameMenuState::Menu,
+        ),
         Some(InGameMenuState::Keyboard) => open_keyboard(
             platform,
             config,
@@ -629,7 +647,7 @@ pub(crate) fn apply_pause_menu_action(
             settings,
             mode,
         ),
-        PauseMenuAction::OpenKeyboard => open_keyboard(
+        PauseMenuAction::OpenControls => App::enter_in_game_menu_state(
             platform,
             config,
             renderer,
@@ -645,7 +663,7 @@ pub(crate) fn apply_pause_menu_action(
             audio,
             persistence,
             settings,
-            KeyboardParent::GameControls,
+            InGameMenuState::GameControls,
         ),
     }
 }
@@ -962,7 +980,7 @@ pub(crate) fn commit_keyboard_close(
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            InGameMenuState::Menu,
+            InGameMenuState::GameControls,
         ),
     }
 }

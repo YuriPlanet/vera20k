@@ -23,6 +23,8 @@ pub enum RestartTarget {
     DefeatReturnedNumpadEnter,
     DefeatReturnedEscape,
     DefeatReturnedRepeatedEnter,
+    /// Open Game Controls and visit the two solo tabs, then return with Back.
+    GameControls,
     /// The sidebar 0xF2 tab pressed and released: the restate briefing 0x10C.
     Restate,
     /// Save/load in game, then press the restored campaign Restart.
@@ -492,6 +494,15 @@ impl RestartCapture {
                 )?;
                 capture.step = Step::AwaitVictoryScore;
             }
+            RestartTarget::GameControls => {
+                capture.abort = Some(abort_return::AbortReturnInput::begin(
+                    host,
+                    route,
+                    frame,
+                    abort_return::AbortGoal::Menu,
+                    true,
+                )?);
+            }
             RestartTarget::Restate => {
                 Self::click_briefing_tab(host, route, frame)?;
                 capture.step = Step::Settling(SETTLE_FRAMES);
@@ -505,6 +516,45 @@ impl RestartCapture {
             }
         }
         Ok(capture)
+    }
+
+    fn visit_settings_tabs(
+        host: &mut dyn ShellCaptureHost,
+        route: &mut Vec<Value>,
+        frame: u32,
+    ) -> Result<()> {
+        use crate::ui::main_menu_dialogs::options::{Category, LauncherButton as B};
+        use crate::ui::shell::pause_menu::PauseMenuButton;
+        let menu = abort_return::current_pause_layout(host).context("campaign pause menu")?;
+        ensure!(menu.page_column().is_empty(), "opening menu shows tabs");
+        let rect = menu
+            .button(PauseMenuButton::GameControls)
+            .context("Game Controls")?;
+        let point = click_in_game(host, rect);
+        route.push(json!({"frame": frame, "action": "Game Controls", "point": point}));
+        for (action, button, page) in [
+            (
+                "Interface",
+                B::Category(Category::Interface),
+                Category::Interface,
+            ),
+            ("Mouse", B::Category(Category::Controls), Category::Controls),
+            ("Back", B::InGameBack, Category::GameControls),
+        ] {
+            let point = abort_return::click_setting(host, button)?;
+            ensure!(
+                host.owners()
+                    .match_state
+                    .menus
+                    .options_page()
+                    .is_some_and(|p| p.dialog.category() == page),
+                "campaign {action} did not reach {page:?}"
+            );
+            route.push(json!({"frame": frame, "action": action, "point": point}));
+        }
+        let owners = host.owners_mut();
+        MoviesCapture::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+        Ok(())
     }
 
     /// A physical left press and release on the sidebar's 0xF2 tab, through
@@ -663,6 +713,10 @@ impl RestartCapture {
                     .after_present(host, route, frame)?;
                 if done {
                     self.step = match self.target {
+                        RestartTarget::GameControls => {
+                            Self::visit_settings_tabs(host, route, frame)?;
+                            Step::Settling(SETTLE_FRAMES)
+                        }
                         RestartTarget::AbortShown => Step::Settling(SETTLE_FRAMES),
                         _ => Step::AwaitRestartedLive,
                     };
@@ -1422,6 +1476,11 @@ impl RestartCapture {
             | RestartTarget::DefeatReturnedEscape
             | RestartTarget::DefeatReturnedRepeatedEnter => {
                 self.step == Step::Done && *frontend.chrome.screen() == GameScreen::MainMenu
+            }
+            RestartTarget::GameControls => {
+                self.step == Step::Settling(0)
+                    && match_state.menus.in_game_menu()
+                        == crate::ui::pause_menu::InGameMenuState::GameControls
             }
             RestartTarget::Restate => {
                 self.step == Step::Settling(0)

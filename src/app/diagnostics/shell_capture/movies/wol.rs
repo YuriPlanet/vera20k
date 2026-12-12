@@ -1197,7 +1197,7 @@ impl WolCapture {
             })
             || frontend.chrome.shell_route() == ShellRoute::NetworkSetup;
         if let Some(menu) = match self.target {
-            WolTarget::InternetMenu => Some(crate::ui::pause_menu::InGameMenuState::Menu),
+            WolTarget::InternetMenu => Some(crate::ui::pause_menu::InGameMenuState::GameControls),
             WolTarget::IngameConnectionLost | WolTarget::IngamePage => {
                 Some(crate::ui::pause_menu::InGameMenuState::Closed)
             }

@@ -6,14 +6,9 @@
 //! uses60B350 (FF609A25). FF's group box, trackbars and statics take the
 //! ordinary60B7A0 placement. App owns action dispatch.
 //!
-//! VERA shows Options pages left of every template's buttons, so their
-//! settings change mid-match from the menu Escape opens. The Options dialog's
-//! own `LauncherOptionsLayout::in_game` lays them out. The menu opens on Game
-//! Controls, which the template's own Game Controls button shows: gamemd
-//! opens those settings as dialog BBB from it. An Options button in the
-//! sidebar row under it ([`PauseMenuLayout::add_options_button`]) hands the column
-//! to the main menu's Options pages ([`PauseMenuLayout::show_options_column`]),
-//! and FF's group heads the Game Options page.
+//! The pause menu shows match actions only. Game Controls takes over the
+//! button column while its settings are visible. Internet controls belong
+//! to the Game Options page.
 
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
@@ -35,10 +30,6 @@ pub enum PauseMenuButton {
     Resume,
     /// VERA relay control, independent of the native local Options dialog.
     SharedPause,
-    /// VERA's own row for gamemd's in-game Keyboard dialog (A3), which
-    /// gamemd opens from BBB's 0x52C. [`PauseMenuLayout::add_options_button`]
-    /// places it under the Options button where the sidebar has a row for it.
-    Keyboard,
 }
 
 impl PauseMenuButton {
@@ -50,7 +41,7 @@ impl PauseMenuButton {
         Self::Abort,
         Self::Resume,
     ];
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::GameControls,
         Self::Load,
         Self::Save,
@@ -58,7 +49,6 @@ impl PauseMenuButton {
         Self::Abort,
         Self::Resume,
         Self::SharedPause,
-        Self::Keyboard,
     ];
 }
 
@@ -100,7 +90,6 @@ impl PauseMenuTemplate {
     pub fn id(self, button: PauseMenuButton) -> u16 {
         match button {
             PauseMenuButton::SharedPause => 0x7E60,
-            PauseMenuButton::Keyboard => 0x7E61,
             button => self.control(button).map_or(0, |control| control.id),
         }
     }
@@ -330,19 +319,16 @@ pub struct InternetControlsLayout {
     pub values: [RectPx; 2],
 }
 
-/// The main menu's Options column as the in-game menu's other pages show it:
-/// Keyboard, a button per category, then Back
-/// ([`PauseMenuLayout::show_options_column`]).
-pub const OPTIONS_COLUMN: usize = 8;
+/// Seven match tabs fit above Back at the minimum 640x480 size.
+const OPTIONS_COLUMN: usize = crate::ui::main_menu_dialogs::options::shell::MATCH_TABS.len() + 1;
+
+pub type PauseMenuButtonStates = [PauseMenuButtonState; PauseMenuButton::ALL.len()];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PauseMenuLayout {
     pub template: PauseMenuTemplate,
-    buttons: [Option<RectPx>; 8],
-    /// The rows of the Options page's own sidebar buttons, of which
-    /// [`Self::page_column`] gives the first `shown_rows`.
-    page_rows: [RectPx; OPTIONS_COLUMN],
-    shown_rows: Option<usize>,
+    buttons: [Option<RectPx>; PauseMenuButton::ALL.len()],
+    page_rows: Option<[RectPx; OPTIONS_COLUMN]>,
     pub title: RectPx,
     pub footer: RectPx,
     pub internet: Option<InternetControlsLayout>,
@@ -358,7 +344,7 @@ impl PauseMenuLayout {
         self.template
             .buttons()
             .iter()
-            .chain([&PauseMenuButton::SharedPause, &PauseMenuButton::Keyboard])
+            .chain([&PauseMenuButton::SharedPause])
             .filter_map(|button| Some((*button, self.button(*button)?)))
     }
 
@@ -386,71 +372,13 @@ impl PauseMenuLayout {
         }
     }
 
-    /// The sidebar rows of the Options page's own buttons, top to bottom:
-    /// none before [`Self::add_options_button`] or [`Self::show_options_column`].
+    /// Available settings rows, with Back last. Empty on the pause menu.
     pub fn page_column(&self) -> &[RectPx] {
-        &self.page_rows[..self.shown_rows.unwrap_or(0)]
+        self.page_rows.as_ref().map_or(&[], |rows| rows.as_slice())
     }
 
-    /// Give VERA's Options button the row under Game Controls, so the menu's
-    /// settings buttons stand together. gamemd has no such button: 60B000
-    /// puts the template's next buttons in that row, and here they stand a
-    /// row lower. Game Controls and Resume keep their places.
-    ///
-    /// A sidebar without a row for it shows none. Retail art has the rows:
-    /// B5's seven end where Resume begins in a 640x480 frame, the shortest
-    /// sidebar. BBA and FF keep a row for the relay's button whether or not
-    /// it shows.
-    ///
-    /// Keyboard takes the row under Options when one is left, as it is in
-    /// every stock frame. Without one, the Game Controls page holds the
-    /// button instead.
-    pub fn add_options_button(&mut self) {
-        if self.shown_rows.is_some() {
-            return;
-        }
-        let (Some(controls), Some(resume)) = (
-            self.button(PauseMenuButton::GameControls),
-            self.button(PauseMenuButton::Resume),
-        ) else {
-            return;
-        };
-        let moved = |button: &PauseMenuButton| {
-            !matches!(
-                button,
-                PauseMenuButton::GameControls | PauseMenuButton::Resume
-            )
-        };
-        let below = self.template.buttons().iter().filter(|b| moved(*b)).count()
-            + usize::from(self.template != PauseMenuTemplate::Offline);
-        // 60B000's rows are one button high.
-        let rows = usize::try_from((resume.y - controls.y) / controls.h.max(1)).unwrap_or(0);
-        let free = rows.saturating_sub(1 + below);
-        let shown = free.min(1);
-        let keyboard = free > 1;
-        let rows_down = |rect: RectPx, rows: usize| rect.translate(0, rows as i32 * controls.h);
-        for button in PauseMenuButton::ALL.iter().filter(|b| moved(*b)) {
-            if let Some(rect) = self.buttons[*button as usize].as_mut() {
-                *rect = rows_down(*rect, shown + usize::from(keyboard));
-            }
-        }
-        self.page_rows = std::array::from_fn(|row| rows_down(controls, row + 1));
-        self.shown_rows = Some(shown);
-        if keyboard {
-            self.buttons[PauseMenuButton::Keyboard as usize] = Some(rows_down(controls, shown + 1));
-        }
-    }
-
-    /// Hand the column to the main menu's Options column, for the in-game
-    /// menu's pages other than Game Controls: Keyboard in Game Controls' row,
-    /// a button per category in the rows under it, and Back in Resume's
-    /// place. The template's own buttons and the relay's are gone until Back.
-    /// B5's seven rows above Resume in a 640x480 frame, the shortest sidebar,
-    /// hold the seven.
+    /// Replace the match actions with settings. Back takes Resume's place.
     pub fn show_options_column(&mut self) {
-        if self.shown_rows.is_some() {
-            return;
-        }
         let (Some(controls), Some(resume)) = (
             self.button(PauseMenuButton::GameControls),
             self.button(PauseMenuButton::Resume),
@@ -458,15 +386,14 @@ impl PauseMenuLayout {
             return;
         };
         // 60B000's rows are one button high.
-        self.page_rows = std::array::from_fn(|row| {
+        self.page_rows = Some(std::array::from_fn(|row| {
             if row + 1 < OPTIONS_COLUMN {
                 controls.translate(0, row as i32 * controls.h)
             } else {
                 resume
             }
-        });
-        self.shown_rows = Some(OPTIONS_COLUMN);
-        self.buttons = [None; 8];
+        }));
+        self.buttons.fill(None);
     }
 
     /// FF's group heads the Game Options page, which VERA shows on the left of
@@ -496,22 +423,14 @@ impl PauseMenuLayout {
     }
 }
 
-/// The menu's buttons (every template's, with VERA's) and FF's trackbars
-/// at `positions`, each with its status help (`0x006040B0`); `keyboard_help`
-/// is VERA's Keyboard button's. Then the statics, which have no help so the
-/// pointer passes them by: the title (`PANEL_TITLE`) and status line, and
-/// FF's group box, the sliders' right-aligned captions and their value
-/// statics, in [`InternetSlider`] order.
-pub fn spec(template: PauseMenuTemplate, positions: [i32; 2], keyboard_help: &str) -> NodeSpec {
+/// The match actions, optional relay button and Internet controls.
+pub fn spec(template: PauseMenuTemplate, positions: [i32; 2]) -> NodeSpec {
     let buttons = template
         .buttons()
         .iter()
-        .chain([&PauseMenuButton::SharedPause, &PauseMenuButton::Keyboard])
+        .chain([&PauseMenuButton::SharedPause])
         .map(|button| {
-            let help = match button {
-                PauseMenuButton::Keyboard => Some(keyboard_help),
-                button => template.control(*button).and_then(|control| control.help),
-            };
+            let help = template.control(*button).and_then(|control| control.help);
             NodeSpec::new(NodeKind::Button)
                 .id(template.id(*button).into())
                 .tooltip(help.unwrap_or_default())
@@ -561,8 +480,6 @@ pub const INTERNET_GROUP: u16 = 0xFF02;
 /// The group box's caption.
 pub const INTERNET_GROUP_LABEL: (&str, &str) =
     ("GUI:InternetGameControls", "Internet Game Controls");
-/// BBB's 0x52C caption, VERA's Keyboard button's.
-pub const KEYBOARD_LABEL: (&str, &str) = ("GUI:Keyboard", "");
 pub const INTERNET_CAPTIONS: [u16; 2] = [0xFF00, 0xFF01];
 /// The sliders' value statics 0x672 and 0x671.
 pub const INTERNET_VALUES: [u16; 2] = [0x672, 0x671];
@@ -581,7 +498,7 @@ pub fn pause_menu_layout(
     template: PauseMenuTemplate,
 ) -> PauseMenuLayout {
     let rects = layout_data::in_game(template.section(), &shell, width, height, button_size);
-    let mut buttons = [None; 8];
+    let mut buttons = [None; PauseMenuButton::ALL.len()];
     for button in template.buttons() {
         buttons[*button as usize] = rects.get(template.id(*button));
     }
@@ -595,8 +512,7 @@ pub fn pause_menu_layout(
     PauseMenuLayout {
         template,
         buttons,
-        page_rows: [RectPx::new(0, 0, 0, 0); OPTIONS_COLUMN],
-        shown_rows: None,
+        page_rows: None,
         title: in_game_shell::right_panel_title_rect(width),
         footer: in_game_shell::status_line_rect(height),
         internet,
@@ -699,56 +615,7 @@ mod tests {
         }
     }
 
-    /// VERA's Options button takes the row under Game Controls and Keyboard
-    /// the row after it. The template's later buttons and the relay's
-    /// follow, and Resume stays. B5's own seven rows end at Resume at
-    /// 640x480, so a sidebar of any stock size has the rows.
-    #[test]
-    fn the_options_button_stands_under_game_controls_and_moves_the_later_buttons_down() {
-        use PauseMenuButton::*;
-        let fixture = geometry();
-        for case in fixture["cases"].as_array().unwrap() {
-            let width = case["width"].as_i64().unwrap() as i32;
-            let height = case["height"].as_i64().unwrap() as i32;
-            let shell = shell_for(&fixture, case);
-            let row = |row: i32| RectPx::new(width - 147, 227 + row * 25, 125, 25);
-            let menu = |template| pause_menu_layout(width, height, shell, [125, 25], template);
-
-            let native = menu(PauseMenuTemplate::Offline);
-            assert!(native.page_column().is_empty());
-            let mut b5 = native;
-            b5.add_options_button();
-            b5.add_options_button();
-            assert_eq!(b5.page_column(), [row(1)]);
-            assert_eq!(b5.button(Keyboard), Some(row(2)));
-            assert_eq!(b5.button(GameControls), Some(row(0)));
-            for (button, at) in [(Load, 3), (Save, 4), (Delete, 5), (Abort, 6)] {
-                assert_eq!(b5.button(button), Some(row(at)), "{button:?}");
-            }
-            let resume = native.button(Resume).unwrap();
-            assert_eq!(b5.button(Resume), Some(resume));
-            assert!(row(7).y <= resume.y, "{width}x{height}");
-
-            for template in [PauseMenuTemplate::Network, PauseMenuTemplate::Internet] {
-                let mut button_first = menu(template);
-                button_first.add_options_button();
-                button_first.enable_shared_pause();
-                let mut relay_first = menu(template);
-                relay_first.enable_shared_pause();
-                relay_first.add_options_button();
-                assert_eq!(button_first, relay_first);
-                assert_eq!(button_first.page_column(), [row(1)]);
-                assert_eq!(button_first.button(Keyboard), Some(row(2)));
-                assert_eq!(button_first.button(Abort), Some(row(3)));
-                assert_eq!(button_first.button(SharedPause), Some(row(4)));
-                assert!(row(5).y <= button_first.button(Resume).unwrap().y);
-            }
-        }
-    }
-
-    /// The Options column takes Game Controls' row and the six under it, and
-    /// Resume's place for Back, at every stock size; the menu's own buttons,
-    /// the relay's included, are gone.
+    /// Settings replace every match action, including shared pause.
     #[test]
     fn the_options_column_fills_the_rows_above_resume_and_takes_its_place() {
         let fixture = geometry();
@@ -763,6 +630,7 @@ mod tests {
                 PauseMenuTemplate::Internet,
             ] {
                 let native = pause_menu_layout(width, height, shell, [125, 25], template);
+                assert!(native.page_column().is_empty());
                 let resume = native.button(PauseMenuButton::Resume).unwrap();
                 let mut menu = native;
                 menu.enable_shared_pause();
