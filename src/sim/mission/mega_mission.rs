@@ -112,6 +112,11 @@ impl MegaMission {
         self.destination
     }
 
+    /// The MegaDestination while this is an attack-move mission.
+    pub(crate) fn attack_move_destination(&self) -> Option<TargetKind> {
+        self.attack_move.then_some(self.destination).flatten()
+    }
+
     /// Whether the MegaTarget is this object.
     pub(crate) fn targets(&self, id: u64) -> bool {
         self.target == Some(TargetKind::Entity(id))
@@ -177,7 +182,11 @@ pub fn techno_can_attack_move(
     entities
         .get(id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .is_some_and(|object| object.can_attack_move())
+        .is_some_and(|object| {
+            object.can_attack_move()
+                || (object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                    && object.extended_aircraft_missions(rules.general.extended_aircraft_missions))
+        })
 }
 
 /// `Assign_Target_Command` (vt+0x4A4), which the MEGAMISSION event asks

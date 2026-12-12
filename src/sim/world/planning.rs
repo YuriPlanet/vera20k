@@ -1521,9 +1521,7 @@ fn build_planning_draw_graph(
         // While a unit with a planning token waits for a popped planned order
         // to begin, show that pending leg alone (even if it was the last node
         // or the unit is unselected).
-        if is_deliberate
-            && (path.is_some() || planning.token_positions.contains_key(&actor_id))
-        {
+        if is_deliberate && (path.is_some() || planning.token_positions.contains_key(&actor_id)) {
             let popped = path.and_then(|path| path.current.as_ref());
             let target = popped.and_then(record_coord).unwrap_or(actor_coord);
             actors.push(PlanningDrawActor {
@@ -1907,6 +1905,7 @@ impl Simulation {
         &self,
         selected: &[u64],
         point: [i32; 2],
+        rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Option<PlanningPressRefusal> {
         planning_press_refusal(
             &self.substrate.entities,
@@ -1919,6 +1918,7 @@ impl Simulation {
             &self.planning,
             selected,
             point,
+            rules,
         )
     }
 }
@@ -1943,6 +1943,7 @@ pub fn planning_press_refusal(
     planning: &crate::sim::world::planning::PlanningState,
     selected: &[u64],
     point: [i32; 2],
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<PlanningPressRefusal> {
     if let Some(node) = planning_input_refusal_node(
         entities,
@@ -1959,14 +1960,18 @@ pub fn planning_press_refusal(
         return planning_invalid_node_reason(planning, selected, node)
             .map(|_| PlanningPressRefusal::InvalidNode);
     }
-    planning_selection_refusal(entities, selected)
+    planning_selection_refusal(entities, interner, selected, rules)
 }
 
 impl Simulation {
     /// PlanMgr639DA0's selection-only check, also used directly by radar
     /// input653CD1 without a tactical node hit test or refusal message.
-    pub fn planning_selection_refusal(&self, selected: &[u64]) -> Option<PlanningPressRefusal> {
-        planning_selection_refusal(&self.substrate.entities, selected)
+    pub fn planning_selection_refusal(
+        &self,
+        selected: &[u64],
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+    ) -> Option<PlanningPressRefusal> {
+        planning_selection_refusal(&self.substrate.entities, &self.interner, selected, rules)
     }
 }
 
@@ -1974,16 +1979,32 @@ impl Simulation {
 /// input653CD1 without a tactical node hit test or refusal message.
 pub fn planning_selection_refusal(
     entities: &EntityStore,
+    interner: &StringInterner,
     selected: &[u64],
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<PlanningPressRefusal> {
-    selected.iter().find_map(
-        |&id| match entities.get(id).map(|entity| entity.category()) {
-            Some(EntityCategory::Aircraft) => Some(PlanningPressRefusal::NoAircraft),
-            Some(EntityCategory::Structure) => Some(PlanningPressRefusal::NoBuildings),
-            Some(EntityCategory::Unit | EntityCategory::Infantry) => None,
-            _ => Some(PlanningPressRefusal::NoUnknowns),
-        },
-    )
+    selected.iter().find_map(|&id| {
+        let entity = entities.get(id)?;
+        match entity.category() {
+            EntityCategory::Aircraft => {
+                let extended = match rules {
+                    Some(rules) => {
+                        interner
+                            .object_type(entity.type_ref(), rules)
+                            .is_some_and(|object| {
+                                object.extended_aircraft_missions(
+                                    rules.general.extended_aircraft_missions,
+                                )
+                            })
+                    }
+                    None => false,
+                };
+                (!extended).then_some(PlanningPressRefusal::NoAircraft)
+            }
+            EntityCategory::Structure => Some(PlanningPressRefusal::NoBuildings),
+            EntityCategory::Unit | EntityCategory::Infantry => None,
+        }
+    })
 }
 
 fn local_planning_authority(
@@ -3419,6 +3440,26 @@ impl Simulation {
             aircraft_arrival,
         )
     }
+
+    /// Phobos `TryNextPlanningTokenNode` for a smooth-moving aircraft.
+    pub(crate) fn try_next_planning_node(
+        &mut self,
+        actor: u64,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        planning_try_next_actor(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.miners,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.planning,
+            actor,
+            rules,
+        )
+    }
 }
 
 /// Techno709A40 -> vt+0x430 -> 6385C0. Called only after the existing
@@ -3443,6 +3484,19 @@ pub(crate) fn planning_enter_idle(
     let Some(entity) = entities.get(actor) else {
         return false;
     };
+    // Phobos extended missions: an aircraft out of rounds returns to its
+    // airfield instead of consuming the next waypoint. The airfield's release
+    // resumes the path after rearming (`docking::airfield_reload`).
+    if entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| {
+                object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+            })
+    {
+        return false;
+    }
     let admitted = if entity.category() == crate::map::entities::EntityCategory::Aircraft {
         aircraft_arrival
     } else {
@@ -3452,6 +3506,26 @@ pub(crate) fn planning_enter_idle(
         && planning_start_actor(
             occupancy, entities, miners, interner, session, houses, terrain, planning, actor, rules,
         )
+}
+
+/// Phobos `AircraftClass_Mission_Move_SmoothMoving` (`Ext/Aircraft/Hooks.cpp`
+/// hook `0x4168C7`/`0x416A0A`) calls `TryNextPlanningTokenNode`: consume the
+/// actor's next planning node now, queueing its mission at once.
+pub(crate) fn planning_try_next_actor(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    planning: &mut crate::sim::world::planning::PlanningState,
+    actor: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    planning_start_actor(
+        occupancy, entities, miners, interner, session, houses, terrain, planning, actor, rules,
+    )
 }
 
 pub(crate) fn planning_start_actor(

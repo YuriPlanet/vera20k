@@ -365,6 +365,42 @@ impl Simulation {
                     unit.pending_entry.clear();
                 }
             } else {
+                // Phobos `BuildingClass_ReceiveDamage_NoDestroyLink` (`0x4425B6`):
+                // a Helipad's aircraft contact with effective `FastScramble` takes
+                // off instead of the Strength*10 C4 that 4425BA..4425EE applies.
+                if helipad
+                    && self
+                        .substrate
+                        .entities
+                        .get(contact)
+                        .is_some_and(|aircraft| {
+                            aircraft.category() == EntityCategory::Aircraft
+                                && self.object_type(aircraft.type_ref(), rules).is_some_and(
+                                    |object| {
+                                        object.extended_aircraft_fast_scramble(
+                                            object.extended_aircraft_missions(
+                                                rules.general.extended_aircraft_missions,
+                                            ),
+                                        )
+                                    },
+                                )
+                        })
+                {
+                    // The hook resumes at 44259D: RUN_AWAY then clear +0x500.
+                    crate::sim::radio::transmit(
+                        self,
+                        building_id,
+                        contact,
+                        crate::sim::radio::RadioMessage::RunAway,
+                        crate::sim::radio::RadioPayload::default(),
+                        rules,
+                        run.effects(),
+                    );
+                    if let Some(aircraft) = self.substrate.entities.get_mut(contact) {
+                        aircraft.pending_entry.clear();
+                    }
+                    continue;
+                }
                 //4425BA gets the contact's type, not its current Health.
                 //LEA/SHL at4425CC..4425D4 are wrapping i32 arithmetic.
                 let Some(damage) = self.substrate.entities.get(contact).and_then(|entity| {

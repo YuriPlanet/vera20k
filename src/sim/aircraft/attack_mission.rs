@@ -59,7 +59,7 @@ pub(crate) struct Visit {
 }
 
 impl Visit {
-    fn to(state: u8, delay: i32) -> Self {
+    pub(crate) fn to(state: u8, delay: i32) -> Self {
         Self {
             state,
             delay,
@@ -158,6 +158,9 @@ pub(crate) fn strike_leaves(state: u8, target: bool, ammo: i32) -> bool {
 /// the rest.
 pub(crate) fn strike_visit(facts: &StrikeFacts, host: &mut impl StrikeHost) -> Visit {
     use FireError::{Cloaked, Facing, Ok, Range, Rearm};
+    if !facts.target {
+        return Visit::to(10, 1);
+    }
     if strike_leaves(facts.state, facts.target, facts.ammo) {
         return Visit::to(10, 1);
     }
@@ -327,6 +330,14 @@ pub(crate) struct ExitFacts {
     pub human: bool,
     /// `+0x294`, a borrowed AirstrikeClass link (Boris' MiGs).
     pub airstrike: bool,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions`.
+    pub extended: bool,
+    /// Team `+0x5D4`: team aircraft keep the stock exit.
+    pub team: bool,
+    /// `+0x3D4` `IsALoaner`: spawned or borrowed aircraft keep the stock exit.
+    pub loaner: bool,
+    /// Phobos `MegaMissionIsAttackMove() && MegaDestination`.
+    pub attack_move_destination: bool,
 }
 
 /// What state 10 does beyond its own writes.
@@ -340,10 +351,37 @@ pub(crate) trait ExitHost {
     fn retreat(&mut self);
     /// `vt+0x484 Enter_Idle_Mode(0, 1)` (`0x004176F0`).
     fn enter_idle_mode(&mut self);
+    /// Phobos `0x418CD1` attack-move branch: clear the archive, then
+    /// `Queue_Mission(Move, 0)` and aim at `MegaDestination`.
+    fn resume_attack_move(&mut self) -> bool {
+        false
+    }
+    /// Phobos `0x418CD1` archive branch: aim at `ArchiveTarget` and
+    /// `Queue_Mission(Area_Guard, 0)`.
+    fn return_to_archive_guard(&mut self) -> bool {
+        false
+    }
 }
 
 /// State 10 (`0x00418BEC`), after the prefix.
 pub(crate) fn exit_visit(facts: &ExitFacts, host: &mut impl ExitHost) -> Visit {
+    // Phobos `AircraftClass_Mission_Attack_Exit` (`0x418CD1`): a remaining
+    // round resumes the attack-move destination, or the archive turns into
+    // Area Guard. Empty and team aircraft keep the vanilla exit.
+    if !facts.target
+        && facts.ammo != 0
+        && facts.extended
+        && !facts.team
+        && !facts.airstrike
+        && !facts.loaner
+    {
+        if facts.attack_move_destination && host.resume_attack_move() {
+            return Visit::to(10, 1);
+        }
+        if !facts.attack_move_destination && host.return_to_archive_guard() {
+            return Visit::to(10, 1);
+        }
+    }
     // `0x00418C15`: ammo left and a target: search again.
     if facts.ammo != 0 && facts.target {
         return Visit::to(1, 1);

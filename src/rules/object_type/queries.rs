@@ -1948,6 +1948,69 @@ impl ObjectType {
                 .is_some_and(|primary| !is_native_none_type_name(primary))
     }
 
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions` with its global
+    /// fallback. Only an Aircraft type can answer true, and a type key that
+    /// is unset defers to `[General] ExtendedAircraftMissions`.
+    pub fn extended_aircraft_missions(&self, global: bool) -> bool {
+        self.category == ObjectCategory::Aircraft
+            && self.phobos_extended_aircraft_missions.unwrap_or(global)
+    }
+
+    /// `ExtendedAircraftMissions.SmoothMoving=`, defaulting to the type's
+    /// effective extended-missions answer.
+    pub fn extended_aircraft_smooth_moving(&self, extended: bool) -> bool {
+        self.category == ObjectCategory::Aircraft
+            && self
+                .phobos_extended_aircraft_smooth_moving
+                .unwrap_or(extended)
+    }
+
+    /// `ExtendedAircraftMissions.EarlyDescend=`, same fallback.
+    pub fn extended_aircraft_early_descend(&self, extended: bool) -> bool {
+        self.category == ObjectCategory::Aircraft
+            && self
+                .phobos_extended_aircraft_early_descend
+                .unwrap_or(extended)
+    }
+
+    /// `ExtendedAircraftMissions.RearApproach=`, same fallback.
+    pub fn extended_aircraft_rear_approach(&self, extended: bool) -> bool {
+        self.category == ObjectCategory::Aircraft
+            && self
+                .phobos_extended_aircraft_rear_approach
+                .unwrap_or(extended)
+    }
+
+    /// `ExtendedAircraftMissions.FastScramble=`, same fallback.
+    pub fn extended_aircraft_fast_scramble(&self, extended: bool) -> bool {
+        self.category == ObjectCategory::Aircraft
+            && self
+                .phobos_extended_aircraft_fast_scramble
+                .unwrap_or(extended)
+    }
+
+    /// `ExtendedAircraftMissions.UnlandDamage=`, defaulting to the global
+    /// value (-1 when unset).
+    pub fn extended_aircraft_unland_damage(&self, global: i32) -> i32 {
+        if self.category == ObjectCategory::Aircraft {
+            self.phobos_extended_aircraft_unland_damage
+                .unwrap_or(global)
+        } else {
+            global
+        }
+    }
+
+    /// Phobos `AircraftTypeClass_CanUseWaypoint` (`0x0041CB50` vtable
+    /// `0x7E2908`): an Aircraft accepts planning waypoints only with
+    /// extended missions; Infantry and Vehicle types keep the stock true.
+    pub fn can_use_waypoint(&self, extended: bool) -> bool {
+        match self.category {
+            ObjectCategory::Aircraft => extended,
+            ObjectCategory::Infantry | ObjectCategory::Vehicle => true,
+            _ => false,
+        }
+    }
+
     /// Elite weapon-array slot 0 (`TechnoTypeClass+0xA94`), gamemd's
     /// `ElitePrimary` field: `ElitePrimary=` or `EliteWeapon1=`. Replaces
     /// [`Self::primary`] when the unit is at Elite tier (veterancy >= 200) and

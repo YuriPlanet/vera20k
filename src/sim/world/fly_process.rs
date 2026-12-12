@@ -1136,8 +1136,55 @@ fn fly_horizontal_step(
         .as_ref()
         .and_then(|locomotor| locomotor.fly_runtime())
         .expect("Horizontal_Step owner flies");
+    let returning_to_dock = entity.seldom.radio_contacts.slot(0).is_some();
+    let rear_approach = object.is_some_and(|object| {
+        object.extended_aircraft_rear_approach(
+            object.extended_aircraft_missions(rules.general.extended_aircraft_missions),
+        )
+    });
+    let early_descend = object.is_some_and(|object| {
+        object.extended_aircraft_early_descend(
+            object.extended_aircraft_missions(rules.general.extended_aircraft_missions),
+        )
+    });
+    let landing_dir = crate::sim::aircraft::landing_base::landing_direction(
+        entity,
+        &*entities,
+        frame,
+        rules.general.pose_dir,
+    )
+    .wrapping_shl(13) as u16;
+    let landing_aligned =
+        i32::from(landing_dir.wrapping_sub(entity.body_facing.current(frame)) as i16).abs() < 16384;
+    // Phobos `FlyLocomotionClass_StateUpdate_SpecialLanding` (`0x4CF190`):
+    // a RearApproach aircraft returning to its dock faces the landing
+    // direction instead of its destination.
+    let primary = if aircraft && rear_approach && returning_to_dock {
+        Some(landing_dir)
+    } else {
+        primary
+    };
     let cruise = state.cruise_mode();
-    let level = if cruise && distance < ARRIVAL_THREE_QUARTERS {
+    let level = if early_descend
+        && returning_to_dock
+        && distance < object.map_or(0, |object| object.slowdown_distance)
+        && (!rear_approach || landing_aligned)
+    {
+        // Slow descent: the destination's height above its floor, blended
+        // from FlightLevel over the last SlowdownDistance.
+        let destination = state.destination();
+        let ground = ground_pose::ground_surface_z_at(
+            [destination.x, destination.y],
+            false,
+            map.resolved_terrain.as_ref(),
+            None,
+        )
+        .unwrap_or(0);
+        let destination_height = destination.z.wrapping_sub(ground).wrapping_add(1);
+        let slowdown = object.map_or(0, |object| object.slowdown_distance).max(1) as f64;
+        (((flight_level - destination_height) as f64) * (distance as f64 / slowdown)) as i32
+            + destination_height
+    } else if cruise && distance < ARRIVAL_THREE_QUARTERS {
         let destination = state.destination();
         let ground = ground_pose::ground_surface_z_at(
             [destination.x, destination.y],

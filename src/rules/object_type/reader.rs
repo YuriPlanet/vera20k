@@ -1133,6 +1133,63 @@ impl ObjectType {
             tiberium_heal: ares_way && section.read_bool("TiberiumHeal", false),
             deploy_to_land: section.read_bool("DeployToLand", false),
             airport_bound: section.read_bool("AirportBound", false),
+            // Phobos `AircraftTypeExt` (`Ext/AircraftType/Body.cpp`): only an
+            // `[AircraftTypes]` section carries these. Every nullable value
+            // defers to the effective extended-missions answer or to the
+            // global UnlandDamage; the accessors resolve that.
+            phobos_extended_aircraft_missions: phobos_read(|| {
+                (category == ObjectCategory::Aircraft)
+                    .then(|| section.read_phobos_nullable_bool("ExtendedAircraftMissions", None))
+                    .flatten()
+            }),
+            phobos_extended_aircraft_smooth_moving: phobos_read(|| {
+                (category == ObjectCategory::Aircraft)
+                    .then(|| {
+                        section.read_phobos_nullable_bool(
+                            "ExtendedAircraftMissions.SmoothMoving",
+                            None,
+                        )
+                    })
+                    .flatten()
+            }),
+            phobos_extended_aircraft_early_descend: phobos_read(|| {
+                (category == ObjectCategory::Aircraft)
+                    .then(|| {
+                        section.read_phobos_nullable_bool(
+                            "ExtendedAircraftMissions.EarlyDescend",
+                            None,
+                        )
+                    })
+                    .flatten()
+            }),
+            phobos_extended_aircraft_rear_approach: phobos_read(|| {
+                (category == ObjectCategory::Aircraft)
+                    .then(|| {
+                        section.read_phobos_nullable_bool(
+                            "ExtendedAircraftMissions.RearApproach",
+                            None,
+                        )
+                    })
+                    .flatten()
+            }),
+            phobos_extended_aircraft_fast_scramble: phobos_read(|| {
+                (category == ObjectCategory::Aircraft)
+                    .then(|| {
+                        section.read_phobos_nullable_bool(
+                            "ExtendedAircraftMissions.FastScramble",
+                            None,
+                        )
+                    })
+                    .flatten()
+            }),
+            phobos_extended_aircraft_unland_damage: phobos_read(|| {
+                (category == ObjectCategory::Aircraft)
+                    .then(|| {
+                        section
+                            .read_phobos_nullable_int("ExtendedAircraftMissions.UnlandDamage", None)
+                    })
+                    .flatten()
+            }),
             fighter: section.read_bool("Fighter", false),
             fly_by: section.read_bool("FlyBy", false),
             fly_back: section.read_bool("FlyBack", false),

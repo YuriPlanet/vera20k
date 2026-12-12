@@ -322,6 +322,28 @@ fn airborne_arm(
     Some(Move)
 }
 
+/// `AircraftClass::Find_Nearest_Friendly_Airfield`'s cell (`0x41A160`), the
+/// guard anchor of the no-crash idle arm and the move destination otherwise.
+fn nearest_airfield_cell(sim: &Simulation, id: u64, rules: &RuleSet) -> NavTargetRef {
+    aircraft_nearest_friendly_airfield_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        rules,
+    )
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// While set, [`enter_idle_mode_for`] only counts its calls, as oracles
@@ -386,6 +408,56 @@ fn enter_idle_mode_with(
     let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
         return false;
     };
+    // Phobos `0x4179F7`/`0x417B82` (`EnterIdleMode_NoCrash`): with a non-negative
+    // `ExtendedAircraftMissions.UnlandDamage`, an Aircraft that would enter idle
+    // without a dock does not crash. It keeps circling a friendly airfield cell
+    // under Area Guard instead; the original body is skipped whole.
+    let no_crash = !entity.airstrike_link().is_some()
+        && !entity.is_mission_only()
+        && object.extended_aircraft_unland_damage(
+            rules.general.extended_aircraft_missions_unland_damage,
+        ) >= 0;
+    if no_crash {
+        let team = sim.team_script_vm.team_of(id).is_some();
+        let area_guard = entity.mission.current().known() == Some(MissionType::AreaGuard);
+        let needs_archive = !team && (!area_guard || entity.archive_target().is_none());
+        let needs_destination = entity.navigation.nav_com().is_none();
+        if needs_archive || needs_destination {
+            let cell = nearest_airfield_cell(sim, id, rules);
+            if needs_archive {
+                if let NavTargetRef::Cell { rx, ry } = cell
+                    && let Some(entity) = sim.substrate.entities.get_mut(id)
+                {
+                    entity.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(rx, ry)));
+                }
+            }
+            sim.assign_aircraft_destination(id, Some(cell), rules, frame_effects);
+            if needs_archive {
+                let now = sim.session.binary_frame();
+                crate::sim::mission::authority::queue_mission(
+                    &mut sim.substrate.entities,
+                    id,
+                    MissionType::AreaGuard,
+                );
+                if mission_ready_to_commence(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.miners,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    now,
+                    id,
+                    rules,
+                ) {
+                    sim.substrate
+                        .mission_commence_exact(id, now)
+                        .expect("no-crash idle aircraft");
+                }
+            }
+        }
+        return false;
+    }
     let landing = super::landing_base::landing_base(
         entity,
         &sim.substrate.entities,
@@ -623,23 +695,7 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn assign_airfield(&mut self) {
-        let airfield = aircraft_nearest_friendly_airfield_cell(
-            self.sim.playfield_bounds(),
-            self.sim.playfield_size_height(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.houses,
-            self.sim.map.zone_grid.as_ref(),
-            self.sim.map.path_grid.as_deref(),
-            self.sim.map.resolved_terrain.as_ref(),
-            self.sim.map.overlay_grid.as_ref(),
-            self.sim.session.binary_frame(),
-            self.id,
-            self.rules,
-        );
+        let airfield = nearest_airfield_cell(self.sim, self.id, self.rules);
         self.assign_destination(Some(airfield));
     }
 

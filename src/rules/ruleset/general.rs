@@ -521,6 +521,14 @@ pub struct GeneralRules {
     /// for a non-retail INI missing the key. A type's own `FlightLevel=`
     /// overrides it through `ObjectType::flight_level`.
     pub flight_level: i32,
+    /// Phobos `[General] ExtendedAircraftMissions=` (default false): aircraft
+    /// accept planning waypoints, attack-move, area guard and the rest of the
+    /// extended mission family.
+    pub extended_aircraft_missions: bool,
+    /// Phobos `[General] ExtendedAircraftMissions.UnlandDamage=` (default
+    /// -1): damage an airborne `AirportBound=` aircraft takes every four
+    /// frames while it has no dock. Negative values crash it immediately.
+    pub extended_aircraft_missions_unland_damage: i32,
     /// `[General] AttackingAircraftSightRange=` (`Rules+0x18`, ReadInt at
     /// `0x00670F2E` over the constructor's 5, `0x00665682`): the radius
     /// `AircraftClass::Fire_At` reveals around the current player's shooting
@@ -2291,9 +2299,7 @@ pub(crate) fn default_missing_cameo() -> String {
 /// ceil(rate × 900), taken at full double precision (no tenths rounding).
 /// Clamped to `u16::MAX` to keep the frame threshold in range.
 pub(crate) fn dump_gate_frames(rate_minutes: f64) -> u16 {
-    (rate_minutes * 900.0)
-        .clamp(0.0, u16::MAX as f64)
-        .ceil() as u16
+    (rate_minutes * 900.0).clamp(0.0, u16::MAX as f64).ceil() as u16
 }
 
 impl Default for GeneralRules {
@@ -2423,6 +2429,8 @@ impl Default for GeneralRules {
             line_trail_color_override: [0; 3],
             chrono_beam_color: [0; 3],
             flight_level: 500,
+            extended_aircraft_missions: false,
+            extended_aircraft_missions_unland_damage: -1,
             attacking_aircraft_sight_range: 5,
             display_cruise_height: 400, // Rules constructor665C3A
             jumpjet_defaults: JumpjetDefaults::default(),
@@ -3720,6 +3728,12 @@ impl GeneralRules {
             subterranean_height: phobos_read(|| general.read_int("SubterraneanHeight", -0x100)),
             subterranean_speed: phobos_read(|| general.read_speed_double("SubterraneanSpeed", 19)),
             flight_level: general.read_int("FlightLevel", 500),
+            extended_aircraft_missions: phobos_read(|| {
+                general.read_bool("ExtendedAircraftMissions", false)
+            }),
+            extended_aircraft_missions_unland_damage: phobos_read(|| {
+                general.read_int("ExtendedAircraftMissions.UnlandDamage", -1)
+            }),
             attacking_aircraft_sight_range: general.read_int(
                 "AttackingAircraftSightRange",
                 defaults.attacking_aircraft_sight_range,
@@ -4126,7 +4140,9 @@ impl GeneralRules {
             approach_target_reset_multiplier: general.read_int("ApproachTargetResetMultiplier", 1),
             chrono_harv_too_far_distance: general.read_int("ChronoHarvTooFarDistance", 50),
             harvester_load_rate: general.read_int("HarvesterLoadRate", 2),
-            harvester_dump_frames: dump_gate_frames(general.read_double("HarvesterDumpRate", 0.016)),
+            harvester_dump_frames: dump_gate_frames(
+                general.read_double("HarvesterDumpRate", 0.016),
+            ),
             phobos_harvester_dump_amount: phobos_read(|| {
                 general.read_phobos_double("HarvesterDumpAmount", 0.0) as f32
             }),

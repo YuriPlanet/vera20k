@@ -2152,6 +2152,9 @@ fn techno_ai_shell(
                 return;
             }
             techno_common_post(sim, id, rules, &mut ctx.effects);
+            // Phobos AircraftClass_Update_UnlandableDamage (0x414DA8, hook
+            // 0x414DA8) runs after FootClass_Update.
+            aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
         }
     }
 }

@@ -318,7 +318,7 @@ pub fn action(
     if query.planning
         && query
             .sim
-            .planning_selection_refusal(query.selected)
+            .planning_selection_refusal(query.selected, query.rules)
             .is_some()
     {
         return None;
@@ -348,7 +348,10 @@ pub fn with_minimap_beacon(
 /// Whether the radar pixel under the cursor answers the beacon action
 /// ([`with_minimap_beacon`]), which VERA's right-click scheme otherwise
 /// leaves the left press to the camera for.
-#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for minimap beacon check")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "disjoint narrow borrows for minimap beacon check"
+)]
 pub fn minimap_beacon_armed(
     input: &MatchInputState,
     sim_runtime: &SimHost,
@@ -387,7 +390,10 @@ struct Hover {
 
 /// The radar pixel under the cursor and its action; `None` off the radar
 /// image, with the radar offline, or on the empty Cell (0,0).
-#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar hover")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "disjoint narrow borrows for radar hover"
+)]
 fn hover(
     input: &MatchInputState,
     sim_runtime: &SimHost,
@@ -470,7 +476,10 @@ pub enum RadarCursor {
 /// never sticks to the gadget (`GadgetClass::Action` gets flags 0,
 /// `0x00653ECB`), so a press dragged off it leaves the cursor to what lies
 /// there.
-#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar cursor")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "disjoint narrow borrows for radar cursor"
+)]
 pub fn cursor(
     input: &MatchInputState,
     sim_runtime: &SimHost,
@@ -545,7 +554,10 @@ pub fn begin_order_press(
 /// Begin the retail left-button context action. Returns `true` when there is
 /// no action so the caller recentres the camera on the minimap pick; an
 /// admitted action waits for release.
-#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar press")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "disjoint narrow borrows for radar press"
+)]
 pub fn begin_context_press(
     input: &mut MatchInputState,
     sim_runtime: &SimHost,
@@ -579,7 +591,10 @@ pub fn begin_context_press(
 /// `Action=` is the listed index's action, not the armed type; with the Ares
 /// superweapons on, the armed type for an Ares action or its own `Action=`,
 /// else none ([`crate::app::input::commands::special_place_type`]).
-#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for radar release")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "disjoint narrow borrows for radar release"
+)]
 pub fn finish_order_press(
     input: &mut MatchInputState,
     sim_runtime: &SimHost,

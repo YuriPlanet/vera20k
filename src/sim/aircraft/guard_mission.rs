@@ -66,6 +66,14 @@ pub(crate) struct GuardFacts {
     pub(crate) type_ammo: i32,
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` on the owner.
     pub(crate) human: bool,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions`, effective for this
+    /// type.
+    pub(crate) extended: bool,
+    /// `+0x294`, a borrowed AirstrikeClass link (Boris' MiGs).
+    pub(crate) airstrike: bool,
+    /// `+0x3D4`, `IsALoaner` (`GameEntity::is_mission_only`): a spawned or
+    /// borrowed aircraft the extended missions leave alone.
+    pub(crate) loaner: bool,
 }
 
 /// What a Mission_Guard or Mission_AreaGuard visit does and reads live, each
@@ -81,6 +89,33 @@ pub(crate) trait GuardHost {
     fn assign_own_cell(&mut self);
     /// vt+0x484 `Enter_Idle_Mode(0, 1)` (`0x004176F0`).
     fn enter_idle_mode(&mut self);
+    /// `Enter_Idle_Mode`'s answer; true when the aircraft picked a dock to
+    /// head for (`DockNowHeadingTo` set).
+    fn enter_idle_mode_result(&mut self) -> bool {
+        self.enter_idle_mode();
+        false
+    }
+    /// `IsAlive` (`+0x90`).
+    fn alive(&mut self) -> bool {
+        true
+    }
+    /// `Health` (`+0xA0`).
+    fn health(&mut self) -> i32 {
+        1
+    }
+    /// `TargetAndEstimateDamage(archive coords, ThreatType::Area)`.
+    fn area_target_around(&mut self, _archive: crate::sim::combat::TargetKind) -> bool {
+        false
+    }
+    /// Mission+0xBC.
+    fn mission_status(&mut self) -> bool {
+        false
+    }
+    /// Mission+0xBC = 1: the aircraft has no dock to head for and keeps
+    /// circling, so Update's duplicate idle check is skipped.
+    fn mark_hovering(&mut self) {}
+    /// `SetArchiveTarget(NULL)`.
+    fn clear_archive(&mut self) {}
     /// `RadioClass::In_Radio_Contact @ 0x0065AE30`.
     fn in_radio_contact(&mut self) -> bool;
     /// vt+0x528 `Find_Docking_Bay(&Type->Dock, 0, 0)` (`0x0041BBD0`).
@@ -105,10 +140,34 @@ pub(crate) trait GuardHost {
     fn foot_guard(&mut self) -> i32;
     /// `FootClass::Mission_AreaGuard @ 0x004D6AA0`.
     fn foot_area_guard(&mut self) -> i32;
+    /// The ArchiveTarget (`+0x5AC`) when it names a live target.
+    fn archive_target(&mut self) -> Option<crate::sim::combat::TargetKind> {
+        None
+    }
+    /// vt+0x480 `Assign_Destination(archive, 1)`.
+    fn assign_archive(&mut self, _archive: crate::sim::combat::TargetKind) {}
+    /// Phobos area-guard hover around the ArchiveTarget.
+    fn hover_archive(&mut self, _archive: crate::sim::combat::TargetKind) {}
 }
 
 /// One Mission_Guard visit and the frames it returns.
 pub(crate) fn guard_visit(facts: &GuardFacts, host: &mut impl GuardHost) -> i32 {
+    // Phobos `AircraftClass_Mission_Guard_Hook` (`0x41A5C7`,
+    // `Ext/Aircraft/Hooks.cpp`): an armed, unteamed extended aircraft with
+    // rounds left flies back to its ArchiveTarget and turns AreaGuard, even
+    // at flight level.
+    if facts.extended
+        && !facts.team
+        && !facts.airstrike
+        && !facts.loaner
+        && facts.armed
+        && facts.ammo != 0
+        && let Some(archive) = host.archive_target()
+    {
+        host.assign_archive(archive);
+        host.queue(MissionType::AreaGuard);
+        return 1;
+    }
     if facts.height == facts.flight_level {
         if facts.team {
             if facts.nav_com {
@@ -164,6 +223,49 @@ pub(crate) fn guard_visit(facts: &GuardFacts, host: &mut impl GuardHost) -> i32 
 
 /// One Mission_AreaGuard visit and the frames it returns.
 pub(crate) fn area_guard_visit(facts: &GuardFacts, host: &mut impl GuardHost) -> i32 {
+    // Phobos `AircraftClass_Mission_AreaGuard_Hook` (`0x41A947`): the
+    // extended area guard stays on station around its ArchiveTarget while
+    // it has rounds; an empty aircraft returns to base.
+    if facts.extended && !facts.team && !facts.airstrike && !facts.loaner && facts.armed {
+        let archive = host.archive_target();
+        if facts.ammo == 0 {
+            // `enterIdleMode` (`0x41A9??`): MissionStatus skips the duplicate
+            // dock check; a dock heading stops the hover, otherwise keep
+            // circling when alive.
+            let entered = if host.mission_status() {
+                false
+            } else {
+                host.enter_idle_mode_result()
+            };
+            if !entered {
+                host.mark_hovering();
+                if host.alive()
+                    && host.health() > 0
+                    && let Some(archive) = archive
+                {
+                    host.hover_archive(archive);
+                }
+            }
+            return 1;
+        }
+        if let Some(archive) = archive {
+            // `TargetAndEstimateDamage(coords, Area)`: acquire around the
+            // archive, drop the old archive on a hit, then Attack.
+            if host.area_target_around(archive) {
+                if host.mission_status() {
+                    host.clear_archive();
+                }
+                host.queue(MissionType::Attack);
+                return 1;
+            }
+            host.hover_archive(archive);
+            return 1;
+        }
+        if !facts.nav_com {
+            host.enter_idle_mode();
+        }
+        return 1;
+    }
     if facts.height == facts.flight_level {
         if !facts.team {
             host.enter_idle_mode();

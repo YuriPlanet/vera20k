@@ -2018,6 +2018,28 @@ pub struct ObjectType {
     pub deploy_to_land: bool,
     /// AirportBound=yes — aircraft must dock at helipad; crashes if none available.
     pub airport_bound: bool,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions`:
+    /// `ExtendedAircraftMissions=`, a nullable bool that defers to
+    /// `[General] ExtendedAircraftMissions` (default false). Only an
+    /// `[AircraftTypes]` section reads it.
+    pub(crate) phobos_extended_aircraft_missions: Option<bool>,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions_SmoothMoving`:
+    /// `ExtendedAircraftMissions.SmoothMoving=`, defaulting to the type's
+    /// effective extended-missions answer.
+    pub(crate) phobos_extended_aircraft_smooth_moving: Option<bool>,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions_EarlyDescend`:
+    /// `ExtendedAircraftMissions.EarlyDescend=`, same default.
+    pub(crate) phobos_extended_aircraft_early_descend: Option<bool>,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions_RearApproach`:
+    /// `ExtendedAircraftMissions.RearApproach=`, same default.
+    pub(crate) phobos_extended_aircraft_rear_approach: Option<bool>,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions_FastScramble`:
+    /// `ExtendedAircraftMissions.FastScramble=`, same default.
+    pub(crate) phobos_extended_aircraft_fast_scramble: Option<bool>,
+    /// Phobos `AircraftTypeExt::ExtendedAircraftMissions_UnlandDamage`:
+    /// `ExtendedAircraftMissions.UnlandDamage=`, nullable int deferring to
+    /// `[General] ExtendedAircraftMissions.UnlandDamage` (default -1).
+    pub(crate) phobos_extended_aircraft_unland_damage: Option<i32>,
     /// Fighter=yes — fighter aircraft classification (affects targeting).
     pub fighter: bool,
     /// FlyBy=yes — strafing fly-by attack pattern (continue forward after firing).

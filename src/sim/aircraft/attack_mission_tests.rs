@@ -489,6 +489,8 @@ struct ExitReplay {
     rng: SimRng,
     bounds: PlayfieldBounds,
     events: Vec<String>,
+    resume: bool,
+    return_archive: bool,
 }
 
 impl ExitHost for ExitReplay {
@@ -507,6 +509,18 @@ impl ExitHost for ExitReplay {
     }
     fn enter_idle_mode(&mut self) {
         self.events.push("enter_idle(0,1)".into());
+    }
+    fn resume_attack_move(&mut self) -> bool {
+        if self.resume {
+            self.events.push("continue_mega".into());
+        }
+        self.resume
+    }
+    fn return_to_archive_guard(&mut self) -> bool {
+        if self.return_archive {
+            self.events.push("area_guard".into());
+        }
+        self.return_archive
     }
 }
 
@@ -530,6 +544,73 @@ fn expected_exit_events(row: &Value) -> Vec<String> {
         }
     }
     events
+}
+
+/// Phobos `0x418CD1`: a surviving Attack aircraft whose target died resumes
+/// its attack-move destination, or turns an ArchiveTarget into Area Guard;
+/// team, airstrike and loaner aircraft keep the vanilla exit.
+#[test]
+fn extended_exit_resumes_attack_move_or_returns_to_the_archive() {
+    let base = ExitFacts {
+        ammo: 1,
+        target: false,
+        leaves_map: false,
+        human: false,
+        airstrike: false,
+        extended: true,
+        team: false,
+        loaner: false,
+        attack_move_destination: true,
+    };
+    let bounds = PlayfieldBounds {
+        base: 64,
+        off_fc: 0,
+        off_100: 0,
+        off_104: 64,
+        off_108: 64,
+    };
+    let mut move_host = ExitReplay {
+        edge: 0,
+        rng: SimRng::new(1),
+        bounds,
+        events: Vec::new(),
+        resume: true,
+        return_archive: false,
+    };
+    assert_eq!(exit_visit(&base, &mut move_host).state, 10);
+    assert_eq!(move_host.events, ["continue_mega"]);
+
+    let mut archive_host = ExitReplay {
+        edge: 0,
+        rng: SimRng::new(1),
+        bounds,
+        events: Vec::new(),
+        resume: false,
+        return_archive: true,
+    };
+    let facts = ExitFacts {
+        attack_move_destination: false,
+        ..base
+    };
+    assert_eq!(exit_visit(&facts, &mut archive_host).state, 10);
+    assert_eq!(archive_host.events, ["area_guard"]);
+
+    let mut team_host = ExitReplay {
+        edge: 0,
+        rng: SimRng::new(1),
+        bounds,
+        events: Vec::new(),
+        resume: true,
+        return_archive: false,
+    };
+    let facts = ExitFacts { team: true, ..base };
+    assert_eq!(exit_visit(&facts, &mut team_host).state, 10);
+    assert!(
+        !team_host
+            .events
+            .iter()
+            .any(|event| event == "continue_mega")
+    );
 }
 
 /// State 10 (`0x00418BEC`) with its prefix, over every covered combination
@@ -590,12 +671,18 @@ fn original_state10_rows() {
                     .stock_rule_policy(None),
                 ),
                 airstrike: get("airstrike").as_bool().unwrap(),
+                extended: false,
+                team: false,
+                loaner: false,
+                attack_move_destination: false,
             };
             let mut host = ExitReplay {
                 edge: get("edge").as_i64().unwrap(),
                 rng: SimRng::new(get("seed").as_u64().unwrap()),
                 bounds,
                 events: Vec::new(),
+                resume: false,
+                return_archive: false,
             };
             let visit = exit_visit(&facts, &mut host);
             assert_eq!(

@@ -346,6 +346,27 @@ impl ReloadHost for WorldReload<'_> {
             MissionId::from_known(MissionType::Guard),
             now,
         );
+        // Phobos extended missions: a released aircraft with a queued
+        // planning path resumes it instead of leaving the loop at the pad.
+        if self
+            .sim
+            .substrate
+            .entities
+            .get(contact)
+            .is_some_and(|entity| {
+                entity.category() == crate::map::entities::EntityCategory::Aircraft
+                    && self
+                        .sim
+                        .object_type(entity.type_ref(), self.rules)
+                        .is_some_and(|object| {
+                            object.extended_aircraft_missions(
+                                self.rules.general.extended_aircraft_missions,
+                            )
+                        })
+            })
+        {
+            self.sim.try_next_planning_node(contact, self.rules);
+        }
     }
 
     fn queue_guard(&mut self) {

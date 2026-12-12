@@ -29,6 +29,12 @@ fn facts(input: &Value) -> GuardFacts {
         ammo: int("ammo"),
         type_ammo: int("type_ammo"),
         human: flag("human"),
+        extended: false,
+        airstrike: false,
+        loaner: input
+            .get("loaner")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }
 }
 
@@ -186,4 +192,219 @@ fn mission_area_guard_matches_the_original() {
     replay("mission_area_guard", 53, |facts, host| {
         area_guard_visit(facts, host)
     });
+}
+
+/// A host for the Phobos-only arms, which the stock oracle rows never take.
+#[derive(Default)]
+struct ExtendedHost {
+    archive: Option<crate::sim::combat::TargetKind>,
+    enter_idle_dock: bool,
+    alive: bool,
+    health: i32,
+    status: bool,
+    area_hit: bool,
+    calls: Vec<&'static str>,
+}
+
+impl GuardHost for ExtendedHost {
+    fn set_transition_ready(&mut self) {
+        self.calls.push("set_transition_ready");
+    }
+
+    fn queue(&mut self, mission: MissionType) {
+        self.calls.push(if mission == MissionType::AreaGuard {
+            "queue_area_guard"
+        } else if mission == MissionType::Attack {
+            "queue_attack"
+        } else {
+            "queue_other"
+        });
+    }
+
+    fn rate(&mut self) -> i32 {
+        0
+    }
+
+    fn assign_own_cell(&mut self) {
+        self.calls.push("assign_own_cell");
+    }
+
+    fn enter_idle_mode(&mut self) {
+        self.calls.push("enter_idle_mode");
+    }
+
+    fn enter_idle_mode_result(&mut self) -> bool {
+        self.calls.push("enter_idle_mode");
+        self.enter_idle_dock
+    }
+
+    fn alive(&mut self) -> bool {
+        self.alive
+    }
+
+    fn health(&mut self) -> i32 {
+        self.health
+    }
+
+    fn in_radio_contact(&mut self) -> bool {
+        false
+    }
+
+    fn find_dock(&mut self) -> Option<u64> {
+        None
+    }
+
+    fn assign_dock(&mut self, _dock: u64) {}
+
+    fn clear_target(&mut self) {}
+
+    fn contact_reloads(&mut self) -> bool {
+        false
+    }
+
+    fn target(&mut self) -> bool {
+        false
+    }
+
+    fn attack_bridge_unit(&mut self) {}
+
+    fn in_air(&mut self) -> bool {
+        false
+    }
+
+    fn jitter(&mut self) -> i32 {
+        0
+    }
+
+    fn foot_guard(&mut self) -> i32 {
+        0
+    }
+
+    fn foot_area_guard(&mut self) -> i32 {
+        0
+    }
+
+    fn archive_target(&mut self) -> Option<crate::sim::combat::TargetKind> {
+        self.archive
+    }
+
+    fn assign_archive(&mut self, _archive: crate::sim::combat::TargetKind) {
+        self.calls.push("assign_archive");
+    }
+
+    fn hover_archive(&mut self, _archive: crate::sim::combat::TargetKind) {
+        self.calls.push("hover_archive");
+    }
+
+    fn area_target_around(&mut self, _archive: crate::sim::combat::TargetKind) -> bool {
+        self.calls.push("area_target_around");
+        self.area_hit
+    }
+
+    fn mission_status(&mut self) -> bool {
+        self.status
+    }
+
+    fn clear_archive(&mut self) {
+        self.calls.push("clear_archive");
+    }
+}
+
+fn extended_facts(ammo: i32) -> GuardFacts {
+    GuardFacts {
+        height: 0,
+        flight_level: 10,
+        team: false,
+        nav_com: false,
+        weapon: true,
+        armed: true,
+        ammo,
+        type_ammo: 6,
+        human: true,
+        extended: true,
+        airstrike: false,
+        loaner: false,
+    }
+}
+
+const ARCHIVE: crate::sim::combat::TargetKind = crate::sim::combat::TargetKind::Cell(9, 9);
+
+#[test]
+fn extended_guard_returns_to_its_archive_and_turns_area_guard() {
+    let facts = extended_facts(3);
+    let mut host = ExtendedHost {
+        archive: Some(ARCHIVE),
+        ..Default::default()
+    };
+    assert_eq!(guard_visit(&facts, &mut host), 1);
+    assert_eq!(host.calls, ["assign_archive", "queue_area_guard"]);
+}
+
+#[test]
+fn a_loaner_aircraft_does_not_take_the_extended_guard_arm() {
+    let mut facts = extended_facts(3);
+    facts.loaner = true;
+    let mut host = ExtendedHost {
+        archive: Some(ARCHIVE),
+        ..Default::default()
+    };
+    guard_visit(&facts, &mut host);
+    assert!(!host.calls.contains(&"assign_archive"));
+}
+
+#[test]
+fn empty_extended_area_guard_hovers_until_idle_finds_no_dock() {
+    let facts = extended_facts(0);
+    let mut host = ExtendedHost {
+        archive: Some(ARCHIVE),
+        alive: true,
+        health: 10,
+        ..Default::default()
+    };
+    assert_eq!(area_guard_visit(&facts, &mut host), 1);
+    assert_eq!(host.calls, ["enter_idle_mode", "hover_archive"]);
+}
+
+#[test]
+fn empty_extended_area_guard_stops_hovering_once_idle_heads_for_a_dock() {
+    let facts = extended_facts(0);
+    let mut host = ExtendedHost {
+        archive: Some(ARCHIVE),
+        alive: true,
+        health: 10,
+        enter_idle_dock: true,
+        ..Default::default()
+    };
+    assert_eq!(area_guard_visit(&facts, &mut host), 1);
+    assert_eq!(host.calls, ["enter_idle_mode"]);
+}
+
+#[test]
+fn a_started_area_guard_hover_does_not_repeat_the_idle_check() {
+    let facts = extended_facts(0);
+    let mut host = ExtendedHost {
+        archive: Some(ARCHIVE),
+        alive: true,
+        health: 10,
+        status: true,
+        ..Default::default()
+    };
+    assert_eq!(area_guard_visit(&facts, &mut host), 1);
+    assert_eq!(host.calls, ["hover_archive"]);
+}
+
+#[test]
+fn extended_area_guard_acquires_around_the_archive_and_attacks() {
+    let facts = extended_facts(2);
+    let mut host = ExtendedHost {
+        archive: Some(ARCHIVE),
+        area_hit: true,
+        status: true,
+        ..Default::default()
+    };
+    assert_eq!(area_guard_visit(&facts, &mut host), 1);
+    assert_eq!(
+        host.calls,
+        ["area_target_around", "clear_archive", "queue_attack"]
+    );
 }

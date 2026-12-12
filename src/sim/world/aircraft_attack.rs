@@ -304,6 +304,19 @@ impl Simulation {
             leaves_map: entity.is_mission_only(),
             human: owner_is_human(&self.session, &self.houses, entity.owner()),
             airstrike: entity.airstrike_link().is_some(),
+            extended: self
+                .interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| {
+                    object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+                }),
+            team: self.team_script_vm.team_of(id).is_some(),
+            loaner: entity.is_mission_only(),
+            attack_move_destination: entity
+                .seldom
+                .mega_mission
+                .attack_move_destination()
+                .is_some(),
         };
         let visit = attack_mission::exit_visit(
             &facts,
@@ -377,5 +390,62 @@ impl attack_mission::ExitHost for WorldExit<'_> {
             self.rules,
             &mut self.effects,
         );
+    }
+
+    fn resume_attack_move(&mut self) -> bool {
+        if self
+            .sim
+            .substrate
+            .entities
+            .get(self.id)
+            .is_none_or(|entity| {
+                entity
+                    .seldom
+                    .mega_mission
+                    .attack_move_destination()
+                    .is_none()
+            })
+        {
+            return false;
+        }
+        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
+            entity.set_archive_target(None);
+        }
+        crate::sim::mission::mega_mission::foot_continue_mega_mission(
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.house_alliances,
+            &self.sim.houses,
+            &self.sim.map,
+            self.id,
+            self.rules,
+        )
+    }
+
+    fn return_to_archive_guard(&mut self) -> bool {
+        let Some(archive) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.id)
+            .and_then(|entity| entity.archive_target())
+        else {
+            return false;
+        };
+        self.sim.assign_aircraft_destination(
+            self.id,
+            Some(archive.into()),
+            self.rules,
+            &mut self.effects,
+        );
+        let Some(entity) = self.sim.substrate.entities.get_mut(self.id) else {
+            return false;
+        };
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            entity,
+            MissionId::from_known(MissionType::AreaGuard),
+        )
     }
 }
