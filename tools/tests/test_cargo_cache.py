@@ -677,6 +677,100 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'no_idle_cache')
         self.assertTrue(file.exists())
 
+    def _variants(self, ages, profile='debug', name='example'):
+        self.write(f'{profile}/.fingerprint/crate/fingerprint')
+        result = []
+        for i, seconds in enumerate(ages):
+            path = f'{profile}/incremental/{name}-{i:013d}/s-hp0mw9luv5-02f270t-3ng930jof3hmy262n56hrmjzq'
+            for marker in ('query-cache.bin', 'dep-graph.bin', 'work-products.bin'):
+                self.write(f'{path}/{marker}', content=b'RSIC' + bytes(8192), age=100000 - seconds)
+            result.append(self.target / path)
+        self.used(profile, 1200)
+        return result
+
+    def test_old_variants_never_evict_profile_or_two_newest_hashes(self):
+        old, middle, newest = self._variants([12000, 11000, 10000])
+        other = self._variants([14000], name='unrelated')
+        fast = self._variants([13000, 12000], profile='fast')
+        kept = self.write('debug/deps/current.rcgu.o')
+        fingerprint = self.target / 'debug/.fingerprint/crate/fingerprint'
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1):
+            preview = storage_maintenance.maintain(self.root, dry_run=True)
+            self.assertEqual(preview['state'], 'planned', preview)
+            self.assertTrue(old.is_dir())
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['profiles'], [])
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in (middle, newest, *other, *fast, kept, fingerprint)))
+        receipt = json.loads(Path(result['receipt']).read_text())
+        self.assertEqual(receipt['eligible_old_variants'], [str(old)])
+        self.assertEqual(receipt['removed_count'], 3)
+
+    def test_old_variants_require_age_unambiguous_order_and_complete_sessions(self):
+        now = 100000
+        old, middle, newest = self._variants([9000, 9000, 7200])
+        def eligible():
+            return storage_maintenance._variant_sessions(self.target / 'debug', now)
+        self.assertEqual(eligible(), {})
+        os.utime(middle / 'work-products.bin', (now - 8000, now - 8000))
+        self.assertEqual(set(eligible()), {old})
+        extra = old.parent / 's-hp0mw9luv5-02f270t-working'
+        extra.mkdir()
+        self.assertEqual(eligible(), {})
+        extra.rmdir()
+        os.utime(old / 'dep-graph.bin', (now - 1200, now - 1200))
+        # The refreshed graph becomes newest, making the former middle
+        # hash the only candidate. None qualify within the hour.
+        self.assertEqual(set(eligible()), {middle})
+        self.assertEqual(storage_maintenance._variant_sessions(self.target / 'debug', now - 5400), {})
+        os.utime(old / 'dep-graph.bin', (now - 9000, now - 9000))
+        (newest / 'work-products.bin').unlink()
+        self.assertEqual(eligible(), {})
+
+    def test_old_variant_policy_respects_minimum_backoff_locks_and_open_handles(self):
+        old, _, _ = self._variants([20000, 12000, 7000])
+        def query():
+            return storage_maintenance._old_variants(self.root, self.store, time.time())
+        self.assertEqual(query(), set())
+        with patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()) as opened:
+            self.assertEqual(query(), {old})
+            with cargo_run.file_lock(self.store / 'checkouts' / (self.namespace + '.lock'), time.monotonic()):
+                self.assertEqual(query(), set())
+            opened.return_value = {self.target}
+            self.assertEqual(query(), set())
+            opened.return_value = set()
+            self.used('debug', 120)
+            self.assertEqual(query(), set())
+
+    def test_opening_checkout_during_inspection_cancels_variant_removal(self):
+        old, _, _ = self._variants([20000, 12000, 7000])
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', side_effect=[set(), {self.target}]), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'blocked')
+        self.assertTrue(old.is_dir())
+        self.assertIn('activity changed', result['errors'][0])
+
+    def test_old_variant_with_label_input_or_recent_object_stays_whole(self):
+        required, warm, _, _ = self._variants([22000, 20000, 12000, 7000])
+        label, _ = self.label()
+        dependency = self.write(required.relative_to(self.target) / 'required.o')
+        recent = self.write(warm.relative_to(self.target) / 'new.o', age=time.time())
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1), \
+                patch.object(cache, '_dependencies', side_effect=lambda binary: {dependency}):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['removed_bytes'], 0)
+        self.assertTrue(all(path.exists() for path in (recent, dependency, label,
+                                                       required / 'dep-graph.bin', warm / 'dep-graph.bin')))
+
     def test_a_cleared_profile_leaves_no_directory_so_its_next_build_seeds(self):
         # rustc keeps a lock file beside each session, and a stopped build leaves
         # its session -working; cargo_run seeds only a missing profile directory.

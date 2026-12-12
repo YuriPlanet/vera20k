@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import time
 
 from tools import _cargo_cache as cache
-from tools import cargo_run
+from tools import _cargo_compress, cargo_run
 
 # This is a soft trigger, independent of the minimum that admits Cargo.
 # Refill with room for a build. A shortfall must never cost a warm working set.
@@ -19,6 +20,9 @@ POLICY = cache.CachePolicy(cache_bytes=sys.maxsize, incremental_bytes=sys.maxsiz
                            min_free_bytes=30_000_000_000, free_headroom_bytes=6 * cache.GIB)
 QUEUE_BELOW = 28_000_000_000
 BACKOFF = 10 * 60
+# Avoid a repository-wide inspection for a handful of small graphs.
+VARIANT_MINIMUM = 768 * 1024**2
+KEEP_VARIANTS = 2
 
 
 def _open_roots(checkouts: dict[Path, Path]) -> set[Path]:
@@ -78,6 +82,85 @@ def _cold_roots(root: Path, store: Path, now: float) -> set[Path]:
     return cold.keys() - _open_roots(cold) if cold else set()
 
 
+def _variant_sessions(profile: Path, now: float) -> dict[Path, int]:
+    """Old, complete incremental sessions beyond the last two crate variants.
+
+    Cargo can create many hashes for the same crate in a single profile,
+    e.g. when focused test builds use different features. Keep the two newest
+    distinct hashes, including ties. No candidate can span profiles.
+    """
+    base = profile / 'incremental'
+    if not base.is_dir() or base.is_symlink():
+        return {}
+    cache._plain(base)
+    by_crate = {}
+    for unit in base.iterdir():
+        if not _cargo_compress.CRATE.fullmatch(unit.name) or unit.is_symlink() or not unit.is_dir():
+            continue
+        sessions = [path for path in unit.iterdir() if path.is_dir() and not path.is_symlink()]
+        if len(sessions) != 1 or not _cargo_compress.SESSION.fullmatch(sessions[0].name):
+            continue
+        session = sessions[0]
+        try:
+            markers = [session / name for name in (*_cargo_compress.METADATA, 'work-products.bin')]
+            files = [path.lstat() for path in markers]
+            if not all(stat.S_ISREG(s.st_mode) and s.st_size and s.st_nlink == 1 for s in files):
+                continue
+            with markers[-1].open('rb') as index:
+                if index.read(4) != b'RSIC':
+                    continue
+        except FileNotFoundError:
+            continue
+        newest = max(s.st_mtime for s in files)
+        size = sum(cache._allocated(s) for s in files)
+        by_crate.setdefault(unit.name.rsplit('-', 1)[0], []).append((newest, session, size))
+    old = {}
+    for variants in by_crate.values():
+        if len(variants) <= KEEP_VARIANTS:
+            continue
+        variants.sort(reverse=True)
+        cutoff = min(now - cache.ACTIVE_PROFILE_SECONDS, variants[KEEP_VARIANTS - 1][0])
+        old.update((session, size) for stamp, session, size in variants if stamp < cutoff)
+    return old
+
+
+def _old_variants(root: Path, store: Path, now: float) -> set[Path]:
+    """Only registered, unlocked, closed checkouts idle for at least ten minutes."""
+    registry = store / 'cache-roots.json'
+    directory = root / 'target/owned-worktrees'
+    if not registry.exists() or not directory.is_dir():
+        return set()
+    cache._plain(directory)
+    if directory.stat().st_dev != root.stat().st_dev:
+        return set()
+    sites, sizes, stores = {}, {}, {}
+    for name, entry in cache._json(registry)['roots'].items():
+        target = Path(name)
+        used = entry.get('last_use_unix')
+        if (target.parent != directory or type(used) not in (int, float)
+                or not now - cache.ACTIVE_PROFILE_SECONDS <= used <= now - cache.ABANDONED_SECONDS
+                or target.is_symlink() or not target.is_dir()
+                or cache._checkout_running(store, target.name)):
+            continue
+        checkout = Path(entry['checkout'])
+        if (not (checkout / '.git').exists() or checkout.stat().st_dev != root.stat().st_dev
+                or cache._owned_root(str(checkout), target, store, stores) != target):
+            continue
+        for profile in cargo_run.HOST_PROFILES:
+            if profile not in entry.get('profile_use_unix', {}) or not (target / profile / '.fingerprint').is_dir():
+                continue
+            found = _variant_sessions(target / profile, now)
+            if found:
+                sites[target] = checkout
+                sizes.setdefault(target, {}).update(found)
+    if not sites or sum(sum(group.values()) for group in sizes.values()) < VARIANT_MINIMUM:
+        return set()
+    closed = sites.keys() - _open_roots(sites)
+    if sum(sum(sizes[key].values()) for key in closed) < VARIANT_MINIMUM:
+        return set()
+    return {path for key in closed for path in sizes[key]}
+
+
 def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False, on_queue=None) -> dict:
     free = shutil.disk_usage(root).free
     if free >= POLICY.min_free_bytes:
@@ -98,7 +181,8 @@ def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False, on_q
     # During continuous builds an idle gap might never come. Only join the
     # regular FIFO for sustained pressure with a known cold cache. Nobody
     # already running or waiting is preempted. Recheck under the build lock.
-    if sustained and free < QUEUE_BELOW and _cold_roots(root, store, time.time()):
+    if sustained and free < QUEUE_BELOW and (
+            _cold_roots(root, store, time.time()) or _old_variants(root, store, time.time())):
         wait_seconds = 30 * 60
         if on_queue is not None:
             on_queue({'state': 'queued', 'free_bytes': free})
@@ -112,10 +196,20 @@ def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False, on_q
                 return {'state': 'reserve_met', 'free_bytes': free}
             if cooling_down():
                 return {'state': 'cooldown', 'free_bytes': free}
-            cold = _cold_roots(root, store, time.time())
-            if not cold:
+            now = time.time()
+            cold = _cold_roots(root, store, now)
+            variants = _old_variants(root, store, now) if free < QUEUE_BELOW else set()
+            if not cold and not variants:
                 return {'state': 'no_idle_cache', 'free_bytes': free}
-            receipt = cache.trim_locked(root, store, POLICY, dry_run=dry_run, idle_roots=cold)
+
+            def still_idle():
+                # Keep the original age cutoff while checking current locks,
+                # open files and variant order after a long binary inventory.
+                return ((not cold or cold <= _cold_roots(root, store, now))
+                        and (not variants or variants <= _old_variants(root, store, now)))
+
+            receipt = cache.trim_locked(root, store, POLICY, dry_run=dry_run, idle_roots=cold,
+                                        old_variants=variants, recheck_idle=still_idle)
             return {'state': receipt['state'], 'free_bytes': shutil.disk_usage(root).free,
                     'receipt': receipt['receipt_path'], 'errors': receipt['errors'],
                     'removed_bytes': receipt['removed_allocated_bytes'],

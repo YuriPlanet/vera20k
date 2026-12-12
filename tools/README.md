@@ -824,14 +824,25 @@ queued and checks free space and the cooldown again on admission. The ordinary C
 admission threshold stays at 12 GiB.
 
 Only registered caches in the primary target directory without a build
-owner enter this sweep. Live checkouts must be idle for at least an hour.
-A verified removed checkout uses the runner's ten-minute grace period when
-the parent directory is still on the same volume. Open files in the
+owner enter this sweep. Evicting a live profile requires at least an hour
+of checkout inactivity. A verified removed checkout uses the runner's
+ten-minute grace period when the parent directory is on the same volume. Open files in the
 cache or checkout, including a running development server, protect the cache.
 Live checkouts additionally require a recorded host profile use. The sweep
 cannot select recent incremental sessions to reach its target. If nothing
 qualifies, free space may remain below 30 GB. No user files, worktrees,
 saved labels or external archives are managed by the worker.
+
+Below 28 GB free, a closed checkout idle for ten minutes can also give
+up old incremental variants. Focused test settings can give the same
+crate several different hashes. Keep at least the two newest hashes
+per crate and profile, ties included, and every session written in the
+past hour. This pass needs at least 768 MiB of old compiler metadata to
+justify a scan. It preserves current binaries, Cargo fingerprints,
+compiled libraries and any session a saved executable references.
+Revisiting an old feature combination can cost a fresh incremental
+build of that crate after its source changes. The worker checks for
+reopened files and new builds again after the scan.
 
 Inspect `.git/vera20k-storage/status.json` for the latest check and
 `.git/owned-builds/idle-sweep.json` for the most recent pass. A preview
