@@ -606,6 +606,7 @@ const mapModals = createMapModals({
 });
 
 const commandModals = createCommandAndSettingsModals({
+  refreshGameRules: () => engineCtrl.ensureSkirmishRulesReady(true),
   renderAll: () => renderAll(),
   setTopSection,
   openActiveRoom,
@@ -1444,6 +1445,7 @@ async function boot(): Promise<void> {
   });
   await onEngineExited((exitEvent) => {
     engineCtrl.handleEngineExit(exitEvent);
+    document.querySelector('[data-game-options]')?.dispatchEvent(new Event('engine-exit'));
   });
   if (typeof onNativeDragDropEvent === 'function') {
     await onNativeDragDropEvent((ev) => {
