@@ -42,9 +42,11 @@ In jedem `UnitClass::AI` nach FootClass::AI fragt das Latch pro Unit erneut die
 Reichweite der konfigurierten Waffe ab. Ein Ziel außerhalb dieser Reichweite
 löscht TarCom und Latch. Steht die Unit auf Guard und ist `NoMorePursuit=no`,
 wird stattdessen Attack eingereiht, damit sie die Verfolgung wieder aufnimmt.
-Ein abgelaufenes Ziel, ein Typ mit ausgeschaltetem Schlüssel oder eine Mission
-außerhalb von Move und Guard löscht das Latch; Move und Guard behalten es nur,
-solange das Ziel erreichbar bleibt.
+Ein abgelaufenes Ziel oder ein Typ mit ausgeschaltetem Schlüssel löscht das
+Latch. Eine Mission außerhalb von Move und Guard lässt es unverändert, wie
+Phobos; der nächste MegaMission-Befehl einer Unit (außer AreaGuard) setzt es im
+Nicht-Behalten-Zweig zurück, sofern der Befehl das Ziel nicht erneut behält.
+Move und Guard behalten es nur, solange das Ziel erreichbar bleibt.
 
 ## Wo VERA20K es besitzt
 

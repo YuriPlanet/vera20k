@@ -74,6 +74,86 @@ fn a_move_keeps_a_reachable_target_and_sets_the_latch() {
 }
 
 #[test]
+fn a_later_non_move_command_clears_the_latch() {
+    let (mut sim, rules, attacker, _target) = scene("KeepTargetOnMove=yes\n", 14);
+    move_order(&mut sim, &rules, attacker, (20, 10));
+    assert!(
+        sim.entities()
+            .get(attacker)
+            .expect("attacker")
+            .keep_target_on_move
+    );
+    let execution = sim.apply_megamission_command(
+        attacker,
+        MissionType::Guard,
+        None,
+        Some(TargetKind::Cell(10, 10)),
+        MegaMissionTarget::Null,
+        &rules,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(execution, MegaMissionExecution::Executed);
+    assert!(
+        !sim.entities()
+            .get(attacker)
+            .expect("attacker")
+            .keep_target_on_move
+    );
+}
+
+#[test]
+fn a_later_move_with_a_target_clears_the_latch() {
+    let (mut sim, rules, attacker, target) = scene("KeepTargetOnMove=yes\n", 14);
+    move_order(&mut sim, &rules, attacker, (20, 10));
+    let execution = sim.apply_megamission_command(
+        attacker,
+        MissionType::Move,
+        Some(TargetKind::Entity(target)),
+        Some(TargetKind::Cell(20, 10)),
+        MegaMissionTarget::Null,
+        &rules,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(execution, MegaMissionExecution::Executed);
+    assert!(
+        !sim.entities()
+            .get(attacker)
+            .expect("attacker")
+            .keep_target_on_move
+    );
+}
+
+#[test]
+fn the_latch_is_part_of_the_state_hash() {
+    let (mut sim, _rules, attacker, _target) = scene("KeepTargetOnMove=yes\n", 14);
+    let before = sim.state_hash();
+    sim.substrate
+        .entities
+        .get_mut(attacker)
+        .expect("attacker")
+        .keep_target_on_move = true;
+    assert_ne!(sim.state_hash(), before);
+}
+
+#[test]
+fn a_latched_unit_stays_latched_through_a_snapshot() {
+    let (mut sim, rules, attacker, _target) = scene("KeepTargetOnMove=yes\n", 14);
+    move_order(&mut sim, &rules, attacker, (20, 10));
+    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "keep-target", 0);
+    let loaded = crate::sim::snapshot::GameSnapshot::load(&bytes)
+        .expect("load")
+        .sim;
+    assert!(
+        loaded
+            .substrate
+            .entities
+            .get(attacker)
+            .expect("attacker")
+            .keep_target_on_move
+    );
+}
+
+#[test]
 fn stock_move_still_clears_the_target() {
     let (mut sim, rules, attacker, _target) = scene("", 14);
     move_order(&mut sim, &rules, attacker, (20, 10));

@@ -40,9 +40,11 @@ while moving.
 Each `UnitClass::AI`, after FootClass::AI, the per-unit latch asks the
 configured weapon's range again. A target outside that range clears the TarCom
 and the latch. If the Unit has stopped on Guard and `NoMorePursuit=no`, it
-queues Attack instead, so the Unit resumes pursuit. A target that expires, a
-type that switches the feature off, or a mission outside Move and Guard clears
-the latch; Move and Guard only keep it while the target remains reachable.
+queues Attack instead, so the Unit resumes pursuit. A target that expires or
+a type that switches the feature off clears the latch. A mission outside Move
+and Guard leaves it untouched, as Phobos does; the next Unit MegaMission
+(AreaGuard excepted) clears it unless that order keeps the target again. Move
+and Guard only keep it while the target remains reachable.
 
 ## Where VERA20K owns it
 

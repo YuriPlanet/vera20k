@@ -3016,9 +3016,13 @@ impl Simulation {
         // Phobos' 0x004C7462 hook: a Unit type with KeepTargetOnMove keeps
         // the TarCom it already has when this ordinary Move carries no target
         // object and the target is still in reach. It writes the destination
-        // itself and skips the SetTarget(NULL)/open-topped tail below.
+        // itself and skips the SetTarget(NULL)/open-topped tail below. Every
+        // other Unit MegaMission that reaches this common path clears the
+        // latch before the setters; AreaGuard returned above.
+        let unit = self.substrate.entities.category_of(entity_id) == Some(EntityCategory::Unit);
         if mission == MissionType::Move
             && target.is_none()
+            && unit
             && self.keep_target_on_move_keeps_move_target(entity_id, rules)
         {
             let destination = resolve_event_token(
@@ -3039,6 +3043,9 @@ impl Simulation {
                 actor.keep_target_on_move = true;
             }
             return MegaMissionExecution::Executed;
+        }
+        if unit && let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            actor.keep_target_on_move = false;
         }
         // `0x004C745B`, then the target setter.
         let target = resolve_event_token(

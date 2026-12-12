@@ -2009,13 +2009,13 @@
     },
     "de/phobos-keep-target-on-move.md": {
       "source": "en/phobos-keep-target-on-move.md",
-      "sourceHash": "44bfe27a775d627c33f3349467f7680af2fbbfaa76487d67f8394aa1230174be",
-      "translationHash": "a5a268ec89ec6507c04722cc55e4573a608a152b1ae7946090816659e8193c11"
+      "sourceHash": "45f0ebc9834f00bb0d99a5cc02e268c197ddc577f9beb491f79e7f9df5271534",
+      "translationHash": "7e714778623b0f7e9df84bc55aaf570a6232c5a11cc68be17a4a96daf9008885"
     },
     "zh-CN/phobos-keep-target-on-move.md": {
       "source": "en/phobos-keep-target-on-move.md",
-      "sourceHash": "44bfe27a775d627c33f3349467f7680af2fbbfaa76487d67f8394aa1230174be",
-      "translationHash": "17d68f06e3fc24d1ce494832fd645043d7eeae2e60c29649b9e809030a9bb93f"
+      "sourceHash": "45f0ebc9834f00bb0d99a5cc02e268c197ddc577f9beb491f79e7f9df5271534",
+      "translationHash": "68fa879ab94ae474b0b0965146fb83b88fa780472e2d780a645bcb95a5ec86e6"
     }
   }
 }

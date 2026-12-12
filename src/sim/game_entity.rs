@@ -274,7 +274,9 @@ pub struct GameEntity {
     pub attack_target: TarCom,
     /// Phobos `UnitExt::KeepTargetOnMoveEntry`: this Unit's ordinary Move
     /// order kept its TarCom, and `UnitClass::AI` re-asks the range each turn
-    /// until the target leaves it or the mission stops being Move/Guard.
+    /// until the target leaves it or the type switches the feature off. A
+    /// later Unit MegaMission (AreaGuard excepted) clears it unless that
+    /// order keeps the target again.
     /// Constructor false; absent from older saves, whose Units never kept one.
     #[serde(default)]
     pub(crate) keep_target_on_move: bool,

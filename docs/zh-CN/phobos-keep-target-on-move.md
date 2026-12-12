@@ -36,9 +36,10 @@ Move 钩子只在事件不携带目标对象、单位是 Unit、当前 TarCom �
 
 之后每个 `UnitClass::AI` 在 FootClass::AI 之后，由每单位 latch 再测一次配置
 武器的射程。目标出了射程就清空 TarCom 和 latch；若单位已停在 Guard 且
-`NoMorePursuit=no`，则改为排队 Attack，让单位继续追击。目标已失效、类型关闭
-该键，或任务不再是 Move/Guard 时，latch 也会清除；Move 和 Guard 仅在目标仍
-可达时保留它。
+`NoMorePursuit=no`，则改为排队 Attack，让单位继续追击。目标已失效或类型关闭
+该键时，latch 会清除。任务不在 Move/Guard 时 Phobos 不改 latch；下一次 Unit
+的 MegaMission 命令（AreaGuard 除外）会在非保留分支把它清零，除非该命令又
+重新保留了目标。Move 和 Guard 仅在目标仍可达时保留它。
 
 ## VERA20K 的归属位置
 
