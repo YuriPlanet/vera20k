@@ -127,7 +127,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     }
   });
   const humanSeat = sk.seats.find((s) => !s.isAi);
-  const busy = Boolean(state.engine.running);
+  const busy = Boolean(state.engine.running) || state.engine.probing;
   const skExtraSpawns = sk.seats.length > mapWaypoints;
 
   // Build clean Room-Studio-style team groups

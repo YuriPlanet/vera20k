@@ -68,6 +68,39 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     }
   });
 
+  it.each([
+    ['direct', null],
+    ['skirmish', 'rules_mismatch'],
+  ] as const)('waits for updated rules after a %s exit', async (mode, failure) => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 43 });
+    const probe = (digest: string) => ({
+      ...sampleProbe(),
+      game_modes: [{ id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: digest }],
+    });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.engine.liveProbeJson = probe('2'.repeat(64));
+    app.state.engine.versionStr = app.state.engine.liveProbeJson.version;
+    app.state.skirmish.mapPath = '/maps/all_the_fury.map';
+    let finishProbe!: (result: ProbeResult) => void;
+    mocks.runVeraProbe.mockReturnValueOnce(new Promise<ProbeResult>((resolve) => { finishProbe = resolve; }));
+
+    app.handleEngineExit({
+      pid: 42, mode, label: 'VERA20k', runDir: '/tmp/run', exitCode: failure ? 1 : 0,
+      result: failure ? 'failed' : 'quit', reason: null, failure, rulesParts: null,
+      durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    const launch = app.triggerRealSkirmishLaunch();
+    expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+    finishProbe(probe('3'.repeat(64)));
+    await launch;
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedRulesDigest: '3'.repeat(64) })
+    );
+  });
+
   it('renders Mods rules breakdown without leaked #acc-hide-on-launch and has zero duplicate DOM IDs across views', async () => {
     app.state.engine.liveProbeJson = sampleProbe();
     app.setTopSection('library', 'mods');

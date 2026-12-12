@@ -1004,6 +1004,11 @@ export function createEngineController(deps: EngineControllerDeps) {
       }
     }
     state.engine.lastLaunchMeta = null;
+    // The game menu can save new rules. A failed skirmish can also expose
+    // settings changed outside the launcher since the last probe.
+    if (ev.mode === 'direct' || (ev.mode === 'skirmish' && ev.failure === 'rules_mismatch')) {
+      void refreshEngineProbe(true);
+    }
     void listLocalReplays(state.engine.veraBin)
       .then((cat) => {
         if (cat) {
@@ -1084,6 +1089,9 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   async function triggerRealSkirmishLaunch(): Promise<void> {
+    while (state.engine.probing && activeEngineProbePromise) {
+      await activeEngineProbePromise;
+    }
     if (!isTauriRuntime() || !state.engine.veraBin || !state.engine.ra2Dir) {
       showToast(
         L(
