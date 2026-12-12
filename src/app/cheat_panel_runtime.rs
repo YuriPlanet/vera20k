@@ -15,8 +15,8 @@ use winit::event::MouseButton;
 use winit::keyboard::Key;
 
 use crate::app::cheat_panel::{
-    CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme, CheatTab, PanelRect,
-    SpawnHouseEntry, SuperweaponStatusEntry,
+    AiComputerEntry, CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme,
+    CheatTab, PanelRect, SpawnHouseEntry, SuperweaponStatusEntry, ai_difficulty_label,
 };
 use crate::app::input::chat::SpawnOrder;
 use crate::app::input::state::MatchInputState;
@@ -371,7 +371,7 @@ pub fn service(
             })
             .count()
     });
-    let houses = build_spawn_houses(
+    let houses = build_house_snapshot(
         &rt.simulation,
         &rt.resources.rules,
         house_colors,
@@ -401,8 +401,9 @@ pub fn service(
         credits,
         selected_units,
         active_spawn_prompt,
-        houses,
+        houses: houses.spawn_houses,
         superweapons,
+        ai_computers: houses.ai_computers,
         viewport,
         frame_bounds,
         window_size,
@@ -470,17 +471,30 @@ fn resolve_country_label(
         .or_else(|| Some(country.to_owned()))
 }
 
-fn build_spawn_houses(
+/// Two tab feeds from one pass over the houses: the Spawn tab's Give-to list
+/// and the AI tab's computer rows.
+///
+/// Both tabs share the liveness, observer and neutral/special filters and the
+/// AI numbering, so the pages cannot disagree about which houses exist or how
+/// they are named.
+struct HouseSnapshot {
+    spawn_houses: Vec<SpawnHouseEntry>,
+    ai_computers: Vec<AiComputerEntry>,
+}
+
+fn build_house_snapshot(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     house_colors: &HouseColorMap,
     strings: &Strings,
     current_owner: Option<crate::sim::intern::InternedId>,
-) -> Vec<SpawnHouseEntry> {
+) -> HouseSnapshot {
     let mut local = Vec::new();
     let mut combatants = Vec::new();
     let mut neutrals = Vec::new();
+    let mut ai_computers = Vec::new();
     let mut ai_counter = 0usize;
+    let policy = sim.session().rule_policy();
 
     for house in sim.houses().in_order() {
         let id = house.name();
@@ -524,7 +538,7 @@ fn build_spawn_houses(
                 _ => format!("Me ({base_label})"),
             }
         } else {
-            base_label
+            base_label.clone()
         };
         let entry = SpawnHouseEntry {
             house_key: key.to_owned(),
@@ -532,6 +546,22 @@ fn build_spawn_houses(
             color_rgb,
             is_local,
         };
+        // trainer_set_ai_difficulty refuses human-controlled, passive, defeated,
+        // observer and neutral/special houses, so the AI tab lists only targets
+        // whose buttons can act. Defeated, observer and Special houses were
+        // skipped above; the remaining conditions are checked here.
+        if !is_local
+            && !is_neutral
+            && !house.multiplay_passive()
+            && !house.is_controlled_by_human(policy)
+        {
+            ai_computers.push(AiComputerEntry {
+                house_key: entry.house_key.clone(),
+                display_name: base_label,
+                color_rgb,
+                difficulty: house.difficulty(),
+            });
+        }
         if is_local {
             local.push(entry);
         } else if is_neutral {
@@ -542,7 +572,10 @@ fn build_spawn_houses(
     }
     local.extend(combatants);
     local.extend(neutrals);
-    local
+    HouseSnapshot {
+        spawn_houses: local,
+        ai_computers,
+    }
 }
 
 /// Window-pixel cursor coordinate matching the panel's draw space.
@@ -804,6 +837,15 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             apply_flags(ctx, |flags| flags.money_target = clamped);
         }
         CheatPanelAction::Action(trainer_action) => {
+            if trainer_action == TrainerAction::PromoteSelected
+                && ctx
+                    .sim_runtime
+                    .home_runtime()
+                    .is_none_or(|rt| !rt.simulation.trainer_can_promote_selected())
+            {
+                ctx.panel.set_status("No selected units to promote".to_owned());
+                return;
+            }
             close_unmodified_recording(ctx);
             let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
                 return;
@@ -1096,6 +1138,47 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 }
             }
         }
+        CheatPanelAction::SetAiDifficulty {
+            house_key,
+            difficulty,
+        } => {
+            // Earlier actions in this queue may have changed the same house
+            // since the panel was drawn.
+            let Some(rt) = ctx.sim_runtime.home_runtime() else {
+                return;
+            };
+            let current = match rt.simulation.trainer_ai_difficulty(&house_key) {
+                Ok(current) => current,
+                Err(err) => {
+                    ctx.panel.set_status(format!("Denied: {err}"));
+                    return;
+                }
+            };
+            if current == difficulty {
+                ctx.panel.set_status(format!(
+                    "AI {house_key}: {} already",
+                    ai_difficulty_label(difficulty)
+                ));
+                return;
+            }
+            close_unmodified_recording(ctx);
+            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+                return;
+            };
+            // The entry returns the previous difficulty; report the one the player
+            // just picked, which is also what the row will show.
+            match rt.simulation.trainer_set_ai_difficulty(
+                &house_key,
+                difficulty,
+                &rt.resources.rules,
+            ) {
+                Ok(_) => ctx.panel.set_status(format!(
+                    "AI {house_key}: {}",
+                    ai_difficulty_label(difficulty)
+                )),
+                Err(err) => ctx.panel.set_status(format!("Denied: {err}")),
+            }
+        }
         CheatPanelAction::ArmMapSpawn {
             type_id,
             count,
@@ -1295,6 +1378,12 @@ fn summarize_flags(flags: CheatFlags) -> String {
     }
     if flags.instant_superweapons {
         active.push("InstantSW");
+    }
+    if flags.infinite_ore {
+        active.push("InfOre");
+    }
+    if flags.ai_income_pct.is_some() {
+        active.push("AIIncome");
     }
     if flags.damage_scale > 1 {
         let mut msg = format!("Damage {}x", flags.damage_scale);
@@ -1497,6 +1586,56 @@ mod tests {
     }
 
     #[test]
+    fn queued_ai_changes_use_the_live_difficulty_before_the_panel_refreshes() {
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+        let (mut host, _) = test_host_with_human_house();
+        let sim = &mut host.write_sim(SimWrite::Debug).unwrap().simulation;
+        let computer = sim.intern("Computer1");
+        sim.register_house(HouseState::new(computer, 1, None, false, 0, 10));
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            true,
+        );
+        let mut panel = CheatPanelState::new();
+        panel.set_admitted(true);
+        panel.sync_snapshot(CheatPanelSnapshot {
+            ai_computers: vec![AiComputerEntry {
+                house_key: "Computer1".to_owned(),
+                display_name: "AI #1".to_owned(),
+                color_rgb: [0; 3],
+                difficulty: HouseDifficulty::Normal,
+            }],
+            ..Default::default()
+        });
+        for difficulty in [HouseDifficulty::Hard, HouseDifficulty::Normal] {
+            panel.queue_action(CheatPanelAction::SetAiDifficulty {
+                house_key: "Computer1".to_owned(),
+                difficulty,
+            });
+        }
+        let mut visible = false;
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base_facts(),
+            &mut host,
+            &mut MatchDiagnosticsState::default(),
+            &mut MatchInputState::new(Default::default()),
+            &mut SidebarGadgetState::default(),
+            &mut visible,
+            false,
+            &mut panel,
+            &Strings::new(None),
+            &profile,
+            false,
+            false,
+        ));
+        let sim = &host.home_runtime().unwrap().simulation;
+        assert!(sim.trainer_modified(), "the first change was applied");
+        assert_eq!(sim.houses()[&computer].difficulty(), HouseDifficulty::Normal);
+    }
+
+    #[test]
     fn steady_frames_never_bump_world_generation_and_queued_actions_drain_cleanly() {
         use crate::app::cheat_panel::CheatToggle;
         let (mut host, owner) = test_host_with_human_house();
@@ -1666,8 +1805,8 @@ mod tests {
     }
 
     #[test]
-    fn build_spawn_houses_orders_local_first_then_living_combatants_then_neutral() {
-        use crate::sim::house_state::HouseState;
+    fn build_house_snapshot_orders_spawn_houses_and_lists_only_living_ai() {
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
         use crate::sim::world::Simulation;
         let mut sim = Simulation::new();
         let neutral = sim.intern("Neutral");
@@ -1688,12 +1827,25 @@ mod tests {
         let rules = crate::rules::ruleset::RuleSet::empty_for_test();
         let colors = HouseColorMap::default();
         let strings = Strings::new(None);
-        let list = build_spawn_houses(&sim, rules, &colors, &strings, Some(me));
-        let keys: Vec<&str> = list.iter().map(|h| h.house_key.as_str()).collect();
+        let snapshot = build_house_snapshot(&sim, rules, &colors, &strings, Some(me));
+        let keys: Vec<&str> = snapshot
+            .spawn_houses
+            .iter()
+            .map(|h| h.house_key.as_str())
+            .collect();
         assert_eq!(keys, vec!["Allies", "Soviet", "Neutral"]);
-        assert!(list[0].is_local);
-        assert!(!list[1].is_local);
-        assert!(!list[2].is_local);
+        assert!(snapshot.spawn_houses[0].is_local);
+        assert!(!snapshot.spawn_houses[1].is_local);
+        assert!(!snapshot.spawn_houses[2].is_local);
+
+        // Human, neutral, Special and defeated houses never reach the AI tab.
+        let ai_keys: Vec<&str> = snapshot
+            .ai_computers
+            .iter()
+            .map(|h| h.house_key.as_str())
+            .collect();
+        assert_eq!(ai_keys, vec!["Soviet"]);
+        assert_eq!(snapshot.ai_computers[0].difficulty, HouseDifficulty::Normal);
     }
 
     #[test]

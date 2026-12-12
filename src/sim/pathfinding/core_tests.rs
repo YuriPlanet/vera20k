@@ -19,6 +19,7 @@ fn the_held_child_gives_way_to_an_equal_open_root() {
         y: 0,
         height: 0,
         on_bridge: false,
+        deferred: 0,
     };
     let mut open = OpenList::new(OPEN_LIST_SIZE);
     let mut held = None;

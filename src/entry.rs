@@ -185,6 +185,13 @@ fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> 
         builder.with_activation_policy(ActivationPolicy::Prohibited);
     }
     let event_loop: EventLoop<()> = builder.build()?;
+    // No desktop code reads device events (raw input: `DeviceEvent::MouseMotion` and the
+    // like; only the browser's Lock Cursor does, src/web.rs). winit's default delivers them
+    // while focused, and on Windows that registers raw mouse input: a mouse polling at 1000 Hz
+    // then keeps the message queue from ever draining, and the event loop never reaches
+    // `about_to_wait`, where frames and ticks run. Moving the mouse over a match dropped it
+    // from 62 FPS and 63 ticks a second to 9 and 0. Without raw input it stays at 62 and 63.
+    event_loop.listen_device_events(winit::event_loop::DeviceEvents::Never);
 
     run_with(launch_mode, app_bundle, event_loop, mod_switch)
 }

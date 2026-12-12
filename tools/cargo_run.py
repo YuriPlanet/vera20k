@@ -145,10 +145,12 @@ def drain_recorded_tests(store: Path, deadline: float) -> None:
 @contextmanager
 def build_lock(path: Path, timeout: float):
     """Hold the shared lock once no other Cargo or rustc runs on this host."""
+    from tools._cargo_queue import turn
+
     deadline = time.monotonic() + timeout
     # Take the queue lock before waiting for readers to drain. Further
     # admissions cannot slip in ahead of an exclusive benchmark or trim.
-    with file_lock(path.with_suffix('.queue'), deadline), file_lock(path, deadline):
+    with turn(path.with_suffix('.queue'), deadline), file_lock(path, deadline):
         report_at = 0.0
         while active := build_processes():
             if time.monotonic() >= deadline:

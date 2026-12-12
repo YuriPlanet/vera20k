@@ -377,6 +377,10 @@ const PHOBOS_PRONE_SPEED_AND_KEEP_TARGET: u32 = 0xA77B_E06C;
 /// earlier writer stored none, so their saves convert with the constructor
 /// values below.
 const PHOBOS_DEPLOY_DIRECTION: u32 = 0x834E_7BFD;
+// Group arrival and approach orders survive a save between ticks.
+// Earlier path batches have neither kind of order.
+const ASTAR_CORRIDOR: u32 = 0xCC11_C32D;
+const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "files"]);
 const PROCESSED_TYPE_DEPLOY_DIRECTION: (&str, &[&str]) = (
     "TechnoTypeReferences",
     &[
@@ -412,7 +416,7 @@ macro_rules! with_projectile_and_missing_cameo {
           TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
           TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD,
           INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY, DESTROY_ANIM_RANDOM_FIELD,
-          KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION]
+          KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION, PATH_BATCH_ORDERS]
     };
 }
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
@@ -480,7 +484,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_DEPLOY_DIRECTION
+        && snapshot_layout() == ASTAR_CORRIDOR
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2498,7 +2502,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_DESTROY_ANIM
         | PHOBOS_KEEP_TARGET_ON_MOVE
         | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
-        | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET => &[],
+        | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+        | PHOBOS_DEPLOY_DIRECTION => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2507,21 +2512,29 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET {
-        &[PROCESSED_TYPE_DEPLOY_DIRECTION]
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_DEPLOY_DIRECTION {
+        &[PATH_BATCH_ORDERS]
+    } else if source == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET {
+        &[PROCESSED_TYPE_DEPLOY_DIRECTION, PATH_BATCH_ORDERS]
     } else if source == PHOBOS_KEEP_TARGET_ON_MOVE {
         &[
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PHOBOS_DESTROY_ANIM {
-        &[KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION]
+        &[
+            KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
+        ]
     } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
         &[
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PHOBOS_TEAM_CONSIDERED_AS {
         &[
@@ -2530,6 +2543,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PHOBOS_MISSING_CAMEO {
         &[
@@ -2543,6 +2557,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PROJECTILE_PHOBOS_FIELDS {
         &[
@@ -2557,6 +2572,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
         with_projectile_and_missing_cameo![]
@@ -2630,6 +2646,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PHOBOS_TIMER_BLINK_COLOR {
         // It has every timer field; only the prone ART answer and both newer
@@ -2639,15 +2656,21 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
         &[
             DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
         ]
     } else if source == PHOBOS_DESTROY_ANIM {
-        &[KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION]
+        &[
+            KEEP_TARGET_ON_MOVE_FIELD,
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
+        ]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -2703,6 +2726,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ("TerrainObjectStore", "veinhole_centers", EMPTY_MAP),
             ("AnimRuntime", "is_veins", &[0]),
             ("TerrainObjectStore", "vein_anim_attached", EMPTY_MAP),
+            ("PathBatch", "arrivals", EMPTY_MAP),
+            ("PathBatch", "files", EMPTY_MAP),
             (
                 "TechnoTypeReferences",
                 "deploying_anim_reverse_for_undeploy",
@@ -2746,7 +2771,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
             | PHOBOS_DESTROY_ANIM
             | PHOBOS_KEEP_TARGET_ON_MOVE
-            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET => &[],
+            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+            | PHOBOS_DEPLOY_DIRECTION => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2801,7 +2827,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
             | PHOBOS_DESTROY_ANIM
             | PHOBOS_KEEP_TARGET_ON_MOVE
-            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET => &[],
+            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
+            | PHOBOS_DEPLOY_DIRECTION => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2826,9 +2853,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_DEPLOY_DIRECTION
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != ASTAR_CORRIDOR {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2977,7 +3002,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_DEPLOY_DIRECTION
+            || snapshot_layout() != ASTAR_CORRIDOR
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3082,7 +3107,28 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_DEPLOY_DIRECTION);
+        assert_eq!(snapshot_layout(), ASTAR_CORRIDOR);
+    }
+
+    #[test]
+    fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
+        use crate::sim::movement::path_batch::PathBatch;
+        let previous = previous_layout(PHOBOS_DEPLOY_DIRECTION).unwrap();
+        assert_eq!(previous.common_absent_fields, &[PATH_BATCH_ORDERS]);
+
+        // The frozen skirmish can have no batch. Exercise a present one
+        // with a following field so a misplaced fill cannot pass unnoticed.
+        let batch = (Some(PathBatch::default()), 729_u64);
+        let current = save_codec::serialize(&batch).unwrap();
+        let old = save_codec::serialize_previous(&batch, &previous).unwrap();
+        assert_eq!(current.len(), old.len() + 2 * EMPTY_MAP.len());
+        let mut missing = Vec::new();
+        let (resumed, rest): ((Option<PathBatch>, u64), _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 2);
+        assert!(missing.iter().all(|&(_, bytes)| bytes == EMPTY_MAP));
+        assert_eq!(save_codec::serialize(&resumed).unwrap(), current);
     }
 
     #[test]
@@ -3098,6 +3144,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -3110,7 +3157,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_DEPLOY_DIRECTION
+                ASTAR_CORRIDOR
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -3133,6 +3180,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
@@ -3167,6 +3215,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
     }
@@ -3224,6 +3273,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
@@ -3250,9 +3300,7 @@ mod tests {
         assert!(
             missing
                 .iter()
-                .all(|&(_, bytes)| bytes == NONE_OPTION
-                    || bytes == EMPTY_MAP
-                    || bytes == [1]),
+                .all(|&(_, bytes)| bytes == NONE_OPTION || bytes == EMPTY_MAP || bytes == [1]),
             "the image answer and the keep-target latch convert as all-zero bytes; \
              the deployment list converts empty, and the two deployment answers that \
              default to yes convert as one"
@@ -3327,6 +3375,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
         assert_eq!(
@@ -3437,6 +3486,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3488,6 +3538,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3529,6 +3580,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
     }
@@ -3561,6 +3613,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
     }
@@ -3594,6 +3647,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3636,6 +3690,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3679,6 +3734,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3739,6 +3795,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3799,6 +3856,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3848,6 +3906,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
 
@@ -3893,6 +3952,7 @@ mod tests {
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
+                PATH_BATCH_ORDERS,
             ]
         );
     }
@@ -4443,7 +4503,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_DEPLOY_DIRECTION);
+            assert_eq!(migrated.layout, ASTAR_CORRIDOR);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4535,7 +4595,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_DEPLOY_DIRECTION
+            || snapshot_layout() != ASTAR_CORRIDOR
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

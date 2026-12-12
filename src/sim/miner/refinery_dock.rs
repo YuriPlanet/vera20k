@@ -272,6 +272,7 @@ pub(crate) fn mission_unload(
             &sim.ore_growth_config,
             &mut sim.ore_growth_state,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.fog,
@@ -337,6 +338,7 @@ fn unload_dumping(
     ore_growth_config: &OreGrowthConfig,
     ore_growth_state: &mut OreGrowthState,
     session: &ScenarioSession,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     fog: &mut FogState,
@@ -475,6 +477,7 @@ fn unload_dumping(
                 &substrate.entities,
                 &*interner,
                 session,
+                debug_tools,
                 &mut *houses,
                 rules,
                 building,
@@ -1078,6 +1081,7 @@ pub(crate) fn pay_refinery_owner(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
+    debug_tools: &crate::sim::world::gated::DebugTools,
     houses: &mut Houses,
     rules: &RuleSet,
     building: u64,
@@ -1109,6 +1113,10 @@ pub(crate) fn pay_refinery_owner(
         }
         return;
     }
+    // The trainer's AI income scale belongs to the payment itself, so an
+    // ordinary unload and a slave's deposit to its master both take it.
+    let bales =
+        crate::sim::cheats::scaled_ai_deposit_bales(bales, owner, debug_tools, session, &*houses);
     let purifiers = super::miner_system::effective_purifier_count(
         entities, interner, session, &*houses, rules, owner,
     );
@@ -1207,6 +1215,7 @@ mod weeder_tests {
             &sim.substrate.entities,
             &sim.interner,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.houses,
             &rules,
             building,
@@ -1232,6 +1241,7 @@ mod weeder_tests {
             &sim.substrate.entities,
             &sim.interner,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.houses,
             &rules,
             building,
