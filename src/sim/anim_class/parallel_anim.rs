@@ -413,6 +413,34 @@ mod tests {
     }
 
     #[test]
+    fn due_veins_animation_keeps_the_ordered_attack_callback() {
+        let ini = clear_ground_ini("[Animations]\n0=VEIN\n");
+        let art = IniFile::from_str("[VEIN]\nRate=900\nStart=0\nEnd=10\nIsVeins=yes\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        let mut registry = ArtRegistry::from_ini(&art);
+        registry.bind_anim_frame_count_for_test("VEIN", 11);
+        rules.install_art_fixture(registry);
+        let mut sim = rival_arena(&rules, 0x84);
+        let id = spawn_anim(&mut sim, &rules, "VEIN", 0);
+        let anim = sim.substrate.anims.get_mut(id).unwrap();
+        anim.runtime.first_ai_guard = false;
+        anim.runtime.rate_reload = 1;
+        anim.runtime.current_frame = 1;
+        anim.runtime.frame_timer.start(0, 1);
+        let mut view = ParallelAnimView {
+            anims: &sim.substrate.anims,
+            pending_delete: &sim.substrate.pending_delete,
+            interner: &sim.interner,
+            rules: &rules,
+            binary_frame: 0,
+            has_overlay_registry: false,
+        };
+        assert_eq!(compute_anim_batch(&view, &[id]), [AnimPlan::NoOp]);
+        view.binary_frame = 1;
+        assert_eq!(compute_anim_batch(&view, &[id]), [AnimPlan::Deferred]);
+    }
+
+    #[test]
     fn completing_anim_and_waiting_anim_classify_cleanly() {
         let rules = anim_rules();
         let mut sim = rival_arena(&rules, 0x82);
