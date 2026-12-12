@@ -79,6 +79,7 @@ Unterstützte Erweiterungen:
 - [Dauerhaft stehende Fahrzeuge](phobos-fixed-vehicles.md) (`Speed=0` lässt einen Fahrzeugtyp Bewegung und Rumpfdrehung ablehnen)
 - [Turmlose Fahrzeuge zielen während der Abkühlung](phobos-no-turret-track-target.md) (`NoTurret.TrackTarget` dreht einen turmlosen Rumpf während der Waffenabkühlung)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` für `Locomotor=Fly`, pro Typ und global)
+- [Generierungseinstellungen für Verstärkungsflugzeuge](phobos-reinforcement-aircraft-spawn.md) (`SpawnDistanceFromTarget` und `SpawnHeight` für Spähflugzeuge, Fallschirme und Luftangriffe)
 - [Sinkregeln](phobos-sinking.md) (`Sinkable`, `SinkSpeed` und `Sinkable.SquidGrab` für sterbende Oberflächenfahrzeuge)
 - [DestroyAnim-Auswahl](phobos-destroy-anim-random.md) (`DestroyAnim.Random` wählt die Todesanimation eines zerstörten Fahrzeugs nach Richtung oder mit einem Scenario-Zug)
 - [Reparaturschrittkosten](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` teilt die Kosten eines Reparaturschritts auf die gebrochene `Strength / RepairStep`-Zahl)

@@ -139,22 +139,44 @@ impl Simulation {
             );
             self.assign_target_represented(plane, Some(target), rules, effects)
                 .expect("constructed aircraft target setter");
+            let spawn = self.phobos_reinforcement_spawn(rules, type_id, cell, Some(target));
+            let facing = spawn.facing.unwrap_or(0);
             let bracket = self.object_placement_scope.open();
-            let placed = self.reveal_constructed_object_at_height(
-                plane,
-                cell.0,
-                cell.1,
-                0,
-                0,
-                PlacementEvidence::MarkSucceeded,
-                rules,
-                effects,
-            );
+            let placed = if let Some(coord) = spawn.coord {
+                self.reveal_constructed_object_at_coord_with_overlay_context(
+                    plane,
+                    coord,
+                    facing,
+                    PlacementEvidence::MarkSucceeded,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    effects,
+                )
+            } else {
+                self.reveal_constructed_object_at_height(
+                    plane,
+                    cell.0,
+                    cell.1,
+                    facing,
+                    0,
+                    PlacementEvidence::MarkSucceeded,
+                    rules,
+                    effects,
+                )
+            };
             self.object_placement_scope.close(bracket);
             if placed.is_none() {
                 let _ = self.discard_constructed_limbo(plane, rules, effects);
                 result.count -= 1;
                 break;
+            }
+            if let Some(height) = spawn.height {
+                self.set_object_height(plane, height, rules, effects);
+            }
+            if let Some(desired) = spawn.desired_facing
+                && let Some(entity) = self.substrate.entities.get_mut(plane)
+            {
+                entity.body_facing.set(desired, self.session.binary_frame());
             }
             crate::sim::mission::authority::commence_entity_mission(
                 self.substrate.entities.get_mut(plane).unwrap(),
@@ -317,6 +339,86 @@ mod tests {
         assert_eq!(sortie.count, 0);
         assert!(sortie.aircraft.is_empty());
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
+    }
+
+    #[test]
+    fn phobos_distance_uses_the_target_to_edge_ray_in_both_directions() {
+        let Some((mut rules, sim, _, _)) = world() else {
+            return;
+        };
+        rules.set_phobos_for_test(true);
+        let target = [40 * 256 + 128, 40 * 256 + 128];
+        for (distance, expected_sign) in [(2 * 256, -1), (-(2 * 256), 1)] {
+            rules
+                .object_mut_for_test("BPLN")
+                .expect("BPLN type")
+                .spawn_distance_from_target = Some(distance);
+            let spawn = sim
+                .phobos_reinforcement_spawn(
+                    &rules,
+                    "BPLN",
+                    (32, 32),
+                    Some(TargetKind::Cell(40, 40)),
+                )
+                .coord
+                .expect("distance coordinate");
+            assert_eq!(
+                (spawn.x - target[0]).signum(),
+                expected_sign,
+                "distance {distance} stays on its side of the target on X"
+            );
+            assert_eq!(
+                (spawn.y - target[1]).signum(),
+                expected_sign,
+                "distance {distance} stays on its side of the target on Y"
+            );
+        }
+    }
+
+    #[test]
+    fn phobos_spawn_distance_height_and_target_facing() {
+        let Some((mut rules, mut sim, boris, target)) = world() else {
+            return;
+        };
+        rules.set_phobos_for_test(true);
+        {
+            let ty = rules.object_mut_for_test("BPLN").expect("BPLN type");
+            ty.spawn_distance_from_target = Some(2 * 256);
+            ty.spawn_height = Some(1200);
+        }
+        let sortie = sim.create_airstrike_aircraft(
+            boris,
+            target,
+            "BPLN",
+            1,
+            &rules,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(sortie.count, 1);
+        let plane = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
+        let Some(TargetKind::Cell(rx, ry)) = plane.attack_target.target() else {
+            panic!("a building target is its cell");
+        };
+        let target = [i32::from(rx) * 256 + 128, i32::from(ry) * 256 + 128];
+        let coord = ground_pose::object_get_coords(plane, sim.map.resolved_terrain.as_ref());
+        let dx = i64::from(coord.x) - i64::from(target[0]);
+        let dy = i64::from(coord.y) - i64::from(target[1]);
+        let distance = ((dx * dx + dy * dy) as f64).sqrt();
+        assert!(
+            (distance - 512.0).abs() <= 2.0,
+            "spawn is two cells from the target, got {distance}"
+        );
+        assert_eq!(
+            crate::sim::movement::air_movement::current_fly_height(
+                plane,
+                sim.map.resolved_terrain.as_ref()
+            ),
+            1200
+        );
+        assert_eq!(
+            plane.body_facing.destination(),
+            crate::util::direction_tables::facing16_between([coord.x, coord.y], target)
+        );
     }
 
     #[test]

@@ -749,26 +749,55 @@ pub(crate) fn send_planes(
         rules.ares_form(),
         rules.keeps_interrupted_burst(),
     );
-    let facing = if payload.is_ares() {
-        (((edge as i32) - 2) & 3) << 6
+    let spawn = sim.phobos_reinforcement_spawn(
+        rules,
+        plane_type,
+        cell,
+        Some(TargetKind::Cell(target.0, target.1)),
+    );
+    let stock_facing = if payload.is_ares() {
+        ((((edge as i32) - 2) & 3) << 6) as u8
     } else {
         0
     };
+    let facing = spawn.facing.unwrap_or(stock_facing);
     let bracket = sim.object_placement_scope.open();
-    let placed = sim.reveal_constructed_object_at_height(
-        plane,
-        cell.0,
-        cell.1,
-        facing as u8,
-        0,
-        PlacementEvidence::MarkSucceeded,
-        rules,
-        frame_effects,
-    );
+    let placed = if let Some(coord) = spawn.coord {
+        sim.reveal_constructed_object_at_coord_with_overlay_context(
+            plane,
+            coord,
+            facing,
+            PlacementEvidence::MarkSucceeded,
+            rules,
+            Some(rules.overlay_registry()),
+            frame_effects,
+        )
+    } else {
+        sim.reveal_constructed_object_at_height(
+            plane,
+            cell.0,
+            cell.1,
+            facing,
+            0,
+            PlacementEvidence::MarkSucceeded,
+            rules,
+            frame_effects,
+        )
+    };
     sim.object_placement_scope.close(bracket);
     if placed.is_none() && !payload.is_ares() {
         let _ = sim.discard_constructed_limbo(plane, rules, frame_effects);
         return false;
+    }
+    if placed.is_some() {
+        if let Some(height) = spawn.height {
+            sim.set_object_height(plane, height, rules, frame_effects);
+        }
+        if let Some(desired) = spawn.desired_facing
+            && let Some(entity) = sim.substrate.entities.get_mut(plane)
+        {
+            entity.body_facing.set(desired, sim.session.binary_frame());
+        }
     }
     match payload {
         Payload::None => {}
