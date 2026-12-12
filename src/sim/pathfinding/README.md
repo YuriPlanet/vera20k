@@ -164,6 +164,21 @@ longer than eight cells, changing direction costs an extra 1/16 of a step
 to favor straighter approaches to a gap. These are preferences. A unit can
 still turn or wait, and two units can choose the same lane.
 
+On clear ground, a hierarchy boundary can cut across an otherwise
+straight approach. A tracked or wheeled driver travelling alone or
+in a coordinated formation can test the step that continues straight
+until both destination offsets are equal. From there the direct step
+follows the diagonal. It still goes through the full cell entry checks.
+
+Three adjacent drivers with the same remaining displacement give a
+vehicle evidence that a formation is moving together. Any oncoming
+neighbour cancels that signal. A [clearance check](corridor.rs) looks
+one queue ahead for level ground with room on both sides. Only then
+can a driver plan on moving traffic ahead clearing its path. This
+changes the predicted wait. Actual entry still requires the cell to
+be clear. During an urgent retry a moving neighbour heading for the
+same destination area can instead cost one additional step.
+
 Tracked and wheeled vehicles look for [passages](passage.rs) up to one
 movement queue ahead. When nearby vehicles of the same player have nearby
 destinations across a barrier, the search considers the openings together.
@@ -196,14 +211,36 @@ A follower stopped at a step boundary can keep the unspent part of that step
 until its next turn. Waiting adds no movement budget. Entry checks, speed,
 turns and sustained blockage retries still use the ordinary movement rules.
 When an opening closes, drivers using a separate opening keep their place.
-A two-lane merge releases both files when one lane closes. At a diagonal
+A two-lane merge releases both files when one lane closes. Drivers
+approaching a closed lane finish the current track. They keep at most
+half a file of queued travel and at most half the distance left to the
+closure before asking for a new route. This lets the rows turn into the
+next opening in order. Other lanes keep their routes. At a diagonal
 crossing, the vehicle already moving across the corner gets priority even
 when the other vehicle's destination cell is empty.
+
+The [formation spread](../movement/group_destination.rs) keeps the
+usual placement probes and the first claim on each slot. When two
+ground vehicles from separate cells would share a slot on a plain move,
+the later vehicle can use its original offset from the group anchor
+at the destination. The search bounds the offset by group size and
+tries the neighbouring cells only after trying all original offsets.
+Every extra cell must be unclaimed, in play, within the height band,
+in the destination zone and clear for the driver. Vehicles sharing
+a source cell keep their shared assignment.
 
 A [formation arrival](../movement/formation_arrival.rs) keeps the original
 slot for drivers in files and for longer ground moves. It remains active
 for a limited time if a driver has to give way near the destination.
-When the cell opens, the idle vehicle can make a short ordinary move back.
+If a traffic retry fails far from the slot, the original order can
+survive the delay and use the normal path search again. A driver that
+went idle can resume that move while the assignment is still live.
+An active crossing retains the assignment. Corrections can only start
+back on the ground. When the slot opens, the idle driver can make a short
+ordinary move back. If the direct row, column or diagonal is occupied,
+a driver already in the group waits to avoid displacing the same
+neighbour repeatedly. An isolated driver can move a cell closer on
+clear ground while keeping the original assignment.
 A new order cancels that return. The slot carries no exclusive cell claim.
 
 Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).
@@ -226,6 +263,16 @@ the approach. A diagonal merge at the ramp costs less than changing lanes
 on the deck. A driver expects moving traffic ahead to clear its lane.
 A stationary obstacle can still force a lane change. The driver follows
 the same tracks and pays the same turning time as on other moves.
+
+On deck a vehicle can keep its current directions through a brief
+blockage behind a friendly driver going the same way. On open ground
+this requires a straight queue, matching orders within one cell of
+displacement and room on both sides ahead. Both movement passes use
+the same check. The vehicle still waits for the cell to be clear and
+retries sustained blockages normally. For a nearby destination on the
+same bank the route charges a return onto the bridge like a marked
+moving blocker on an urgent retry. An exit queue alone should not send
+a driver back across the span.
 
 The search checks for traffic on the deck and up to eight cells past the
 far ramp. Aligned spans with up to three cells of flat road at deck

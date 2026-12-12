@@ -969,11 +969,7 @@ impl PathBatch {
             || actor.active_tube().is_some()
             || actor.seldom.tether.partner().is_some()
             || !actor.navigation.nav_queue().is_empty()
-            || !actor
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .is_empty()
+            || actor.navigation.path_replay().first_direction().is_some()
             || loco
                 .track_progress(super::track_process::TrackFamily::Drive)
                 .is_some_and(|p| p.turn_index() >= 0)
@@ -1266,14 +1262,25 @@ impl Simulation {
         let started = Instant::now();
         batch.ready.clear();
         if !batch.files.is_empty() {
+            let grid = self.map.path_grid.as_deref();
             batch.files.retain(|&id, entry| {
-                rules.general.astar_corridor
-                    && entry.active(
-                        &self.substrate.entities,
-                        id,
-                        self.map.path_grid.as_deref(),
-                        frame,
-                    )
+                if !rules.general.astar_corridor {
+                    return false;
+                }
+                if entry.active(&self.substrate.entities, id, grid, frame) {
+                    return true;
+                }
+                if let Some(grid) = grid
+                    && let Some(actor) = self.substrate.entities.get(id)
+                    && let Some(keep) = entry.reroute_after(actor, grid)
+                    && let Some(actor) = self.substrate.entities.get_mut(id)
+                {
+                    // The track already in motion and the order survive.
+                    // End only the pending queue before the closed lane.
+                    let queue = actor.navigation.path_replay_mut();
+                    queue.terminate_at(usize::from(queue.cursor()) + keep);
+                }
+                false
             });
         }
         #[cfg(any(test, feature = "test-support"))]

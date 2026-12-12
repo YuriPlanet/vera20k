@@ -31,7 +31,7 @@ use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
-use crate::sim::intern::StringInterner;
+use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::leave_destination_represented;
@@ -128,7 +128,7 @@ struct FootSearchEntry<'a> {
     previous: LastRealCell,
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
-    corridor_vehicle: Option<u64>,
+    corridor_vehicle: Option<(u64, InternedId)>,
     files: std::cell::Cell<Option<crate::sim::pathfinding::FileApproach>>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
@@ -185,14 +185,13 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         self.corridor_window
     }
 
-    fn bridge_lanes(&self) -> bool {
+    fn corridor_driver(&self) -> bool {
         self.corridor_vehicle.is_some() && self.corridor_window.is_some()
     }
 
-    fn bridge_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+    fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         use crate::sim::components::NavTargetRef;
-        let id = self.corridor_vehicle?;
-        let owner = self.entities.get(id)?.owner();
+        let (id, owner) = self.corridor_vehicle?;
         self.occupancy
             .get(pos.0, pos.1)?
             .iter_layer(layer)
@@ -219,8 +218,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         goal: (u16, u16),
     ) -> Option<crate::sim::pathfinding::Passage> {
         use crate::sim::components::NavTargetRef;
-        let id = self.corridor_vehicle?;
-        let owner = self.entities.get(id)?.owner();
+        let (id, owner) = self.corridor_vehicle?;
         if let Some(terrain) = self.terrain
             && let Some(passage) = crate::sim::pathfinding::Passage::for_bridge(
                 grid,
@@ -501,7 +499,7 @@ pub fn astar_code2_chain(
             return Ok(chain);
         }
         let direction = if !foot.foot_speed.speed_fraction_is_positive() {
-            let Some(&word) = foot.navigation.path_replay().remaining_directions().first() else {
+            let Some(word) = foot.navigation.path_replay().first_direction() else {
                 return clears(chain);
             };
             word & 7
@@ -841,6 +839,21 @@ impl Simulation {
                     .navigation
                     .path_runtime_mut()
                     .start_movement(frame, rules.general.path_delay_ticks());
+                // A temporary traffic refusal during a re-path shouldn't
+                // discard a distant formation order. The normal delay above
+                // still applies, as do the entry checks on the next search.
+                if rules.general.astar_corridor
+                    && request.urgency != 0
+                    && matches!(refusal, CoreRefusal::Native)
+                    && self.path_batch.as_ref().is_some_and(|batch| {
+                        self.substrate
+                            .entities
+                            .get(id)
+                            .is_some_and(|actor| batch.pending_slot(actor, frame))
+                    })
+                {
+                    return Ok(FindPathResult::Failed);
+                }
                 let answer = foot_stop_driver(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -1308,12 +1321,7 @@ impl Simulation {
         // before the ordinary failed-search stop reaches the cars.
         let last = match &searched {
             Ok(directions) => directions.last().map(|&word| word as u8),
-            Err(_) if request.retain_head => actor
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .first()
-                .copied(),
+            Err(_) if request.retain_head => actor.navigation.path_replay().first_direction(),
             _ => None,
         };
         if let Some(last) = last {
@@ -1374,11 +1382,7 @@ impl Simulation {
             .get(request.entity_id)
             .ok_or("retired Find_Path follower initiator")?;
         if actor.category() != EntityCategory::Unit
-            || actor
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .is_empty()
+            || actor.navigation.path_replay().first_direction().is_none()
             || actor.is_unit_follower()
         {
             return Ok(());
@@ -1623,7 +1627,7 @@ pub(super) fn foot_core_search(
             && actor.category() == EntityCategory::Unit
             && object
                 .is_some_and(|ty| matches!(ty.speed_type, SpeedType::Track | SpeedType::Wheel)))
-        .then_some(id),
+        .then_some((id, actor.owner())),
         files: std::cell::Cell::new(None),
         unlisted,
         own_cell: unlisted.map(|_| (own_cell.0 as i16, own_cell.1 as i16)),

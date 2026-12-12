@@ -399,7 +399,7 @@ impl Passage {
                         let Some(p) = axis.cell(ahead, right) else {
                             continue;
                         };
-                        let Some(target) = entry.bridge_peer(p, super::MovementLayer::Ground)
+                        let Some(target) = entry.corridor_peer(p, super::MovementLayer::Ground)
                         else {
                             continue;
                         };

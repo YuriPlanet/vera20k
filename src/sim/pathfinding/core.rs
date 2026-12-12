@@ -839,14 +839,14 @@ pub trait SearchFootEntry {
         None
     }
 
-    /// Tracked and wheeled drivers can line up on a high bridge.
-    fn bridge_lanes(&self) -> bool {
+    /// Tracked and wheeled drivers can use approach and lane preferences.
+    fn corridor_driver(&self) -> bool {
         false
     }
 
     /// Destination of a friendly driver on this layer. A stationary
     /// driver without an order reports its own cell.
-    fn bridge_peer(&self, _pos: (u16, u16), _layer: MovementLayer) -> Option<(u16, u16)> {
+    fn corridor_peer(&self, _pos: (u16, u16), _layer: MovementLayer) -> Option<(u16, u16)> {
         None
     }
 
@@ -935,12 +935,12 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
         (**self).corridor_window()
     }
     #[inline]
-    fn bridge_lanes(&self) -> bool {
-        (**self).bridge_lanes()
+    fn corridor_driver(&self) -> bool {
+        (**self).corridor_driver()
     }
     #[inline]
-    fn bridge_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
-        (**self).bridge_peer(pos, layer)
+    fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+        (**self).corridor_peer(pos, layer)
     }
     #[inline]
     fn passage(&self, grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option<Passage> {
@@ -1225,6 +1225,11 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     };
     let mut gate = hierarchy_gate.filter(|_| passage.is_none());
     let favor_straight = WIDEN && corridor::distance(start, goal) > corridor::POSITIONING_RADIUS;
+    // Only inspect neighbouring orders if we encounter a moving
+    // blocker or a straight step outside the marked zones.
+    let mut traffic = None;
+    let mut local_traffic =
+        || *traffic.get_or_insert_with(|| corridor::traffic(foot_entry, grid, start, goal));
     let mut refine = if WIDEN {
         hierarchy_gate
             .zip(foot_entry.corridor_window())
@@ -1319,7 +1324,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
         let has_bridges = grid.has_structural_bridges();
         let mut bridge_guide = resolved_terrain
             .filter(|_| {
-                has_bridges && foot_entry.bridge_lanes() && !goal_cell.has_structural_bridge()
+                has_bridges && foot_entry.corridor_driver() && !goal_cell.has_structural_bridge()
             })
             .map(|terrain| bridge_route::Guide::new(grid, terrain, foot_entry, goal));
         let reconstruct = |ground: &ClosedLayer, bridge: &ClosedLayer, tail: AStarNode| {
@@ -1492,8 +1497,17 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     }
                     // Tube exits and the goal are always tested immediately.
                     if dir_index < 8 && !is_goal {
-                        deferred |= 1 << dir_index;
-                        continue;
+                        let direct = favor_straight
+                            && !on_bridge
+                            && corridor::direct_step((cx, cy), (nx, ny), goal)
+                            && start_layer == MovementLayer::Ground
+                            && !start_cell.has_structural_bridge()
+                            && !goal_cell.has_structural_bridge()
+                            && local_traffic() != corridor::Traffic::Other;
+                        if !direct {
+                            deferred |= 1 << dir_index;
+                            continue;
+                        }
                     }
                 }
 
@@ -1612,18 +1626,33 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // never a cost. A ×4 on height change would have made every
                     // ramp step cost as much as four flat ones.
                     let approach = passage.as_ref().filter(|_| !neighbor_use_bridge);
-                    // On a partial route, a moving blocker beyond the
-                    // local steering range is unlikely to be there by
-                    // the time the vehicle catches up. Keep full
-                    // avoidance on nearby cells during a retry.
-                    // Only deck travel and the edges joining its ramps
-                    // get lane costs. Ground traffic under the span is independent.
+                    // A formation advancing together on open ground
+                    // vacates each row in turn. Charging for the vehicles
+                    // ahead would split it on every new route window.
+                    let advancing = cost_class == 2
+                        && favor_straight
+                        && passage.is_none()
+                        && !on_bridge
+                        && !neighbor_use_bridge
+                        && corridor::distance((nx, ny), goal) < corridor::distance((cx, cy), goal);
+                    let in_step = advancing && local_traffic() == corridor::Traffic::Formation;
+                    // During an urgent retry, a driver still moving toward
+                    // a nearby slot warrants a delay, not a detour around
+                    // the entire queue.
+                    let converging = advancing
+                        && !in_step
+                        && urgency == 2
+                        && foot_entry
+                            .corridor_peer((nx, ny), MovementLayer::Ground)
+                            .is_some_and(|p| {
+                                p != (nx, ny)
+                                    && corridor::distance(p, goal) <= corridor::POSITIONING_RADIUS
+                            });
                     let deck = (on_bridge || neighbor_use_bridge) && bridge_guide.is_some();
-                    // A driver already moving in a deck lane is expected
-                    // to clear it. A retry behind that driver must not
-                    // mistake the whole file for a stationary obstacle.
                     let queued = cost_class == 2
                         && (deck
+                            || in_step
+                            || converging
                             || (approach.is_some()
                                 && passage::wait_for_traffic(urgency, c_idx == start_idx))
                             || (WIDEN
@@ -1636,7 +1665,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // Elsewhere, charge one step for a moving blocker. Adding
                     // its predicted path too can send a follower back out.
                     if queued {
-                        if !deck && !approach.is_some_and(|p| p.files().is_some()) {
+                        if !in_step && !deck && !approach.is_some_and(|p| p.files().is_some()) {
                             cost += 1;
                         }
                     } else if cost_class == 2 {

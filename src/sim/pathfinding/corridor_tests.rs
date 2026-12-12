@@ -40,6 +40,138 @@ fn route(
 }
 
 #[test]
+fn drivers_can_continue_straight_across_a_bending_zone() {
+    struct Driver<'a> {
+        grid: &'a PathGrid,
+        peer: Option<(u16, u16)>,
+    }
+
+    impl SearchFootEntry for Driver<'_> {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_window(&self) -> Option<u16> {
+            Some(24)
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            let peer = self.peer?;
+            if layer != MovementLayer::Ground {
+                return None;
+            }
+            match pos {
+                (3, 10) => Some(peer),
+                (2, 9) => Some((19, 8)),
+                (2, 10) => Some((19, 9)),
+                _ => None,
+            }
+        }
+
+        fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
+            WalkableEntry::new(self.grid).classify(q)
+        }
+    }
+    let mut grid = PathGrid::new(24, 16);
+    let start = (3, 9);
+    let goal = (20, 8);
+    let solve = |grid: &PathGrid, peer| {
+        let zones = (0..16)
+            .flat_map(|y| {
+                (0..24).map(move |x| {
+                    if (x < 15 && y == 9) || (x >= 15 && y == 8) {
+                        1
+                    } else {
+                        2
+                    }
+                })
+            })
+            .collect();
+        let graph = ZoneLevelGraph::new(2).with_cell_zone_ids(zones, 24, 16);
+        let gate = HierarchyGate {
+            level0_zones: &graph,
+            marked_level0: &MarkedZones::from_iter([1]),
+            blocker_neighbor_counts: &BlockerNeighborCounts::new(24, 16),
+            level0_route: &[1],
+        };
+        let driver = Driver { grid, peer };
+        let path = astar_search_along_route_in::<_, true>(
+            grid,
+            start,
+            MovementLayer::Ground,
+            goal,
+            &driver,
+            None,
+            2,
+            Some(gate),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(path.len(), 18);
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path[15 - 3].ry
+    };
+    assert_eq!(solve(&grid, None), 9);
+    assert_eq!(solve(&grid, Some((1, 10))), 8);
+    assert_eq!(solve(&grid, Some((20, 9))), 9);
+    grid.set_blocked(15, 10, true);
+    assert_eq!(solve(&grid, Some((20, 9))), 8);
+    assert_eq!(solve(&grid, None), 9);
+    grid.set_blocked(15, 9, true);
+    assert_eq!(solve(&grid, None), 8);
+}
+
+#[test]
+fn following_a_parallel_order_requires_a_clear_approach_and_space_to_park() {
+    let mut grid = PathGrid::new(48, 24);
+    let route = ((3, 10), (40, 10));
+    let leader = ((4, 10), (41, 10));
+    assert!(grid.can_follow_on_ground(route, leader, 24));
+    assert!(grid.can_follow_on_ground(route, ((5, 10), (41, 10)), 24));
+    assert!(!grid.can_follow_on_ground(route, ((4, 10), (5, 10)), 24));
+    assert!(!grid.can_follow_on_ground(((32, 10), (40, 10)), ((33, 10), (41, 10)), 24));
+    assert!(!grid.can_follow_on_ground(((3, 0), (40, 0)), ((4, 0), (41, 0)), 24));
+    grid.set_blocked(30, 11, true);
+    assert!(grid.can_follow_on_ground(route, leader, 24));
+    grid.set_blocked(27, 11, true);
+    assert!(!grid.can_follow_on_ground(route, leader, 24));
+}
+
+#[test]
+fn clear_routes_have_one_bend_in_every_octant() {
+    for dx in [-12i32, -3, 0, 3, 12] {
+        for dy in [-12i32, -3, 0, 3, 12] {
+            let goal = ((24 + dx) as u16, (24 + dy) as u16);
+            let mut here = (24u16, 24u16);
+            let mut runs = Vec::new();
+            for _ in 0..dx.abs().max(dy.abs()) {
+                let step = DIRECTION_DELTAS
+                    .iter()
+                    .find(|&&(x, y)| {
+                        let p = (
+                            (i32::from(here.0) + x) as u16,
+                            (i32::from(here.1) + y) as u16,
+                        );
+                        corridor::direct_step(here, p, goal)
+                    })
+                    .copied()
+                    .unwrap();
+                here = (
+                    (i32::from(here.0) + step.0) as u16,
+                    (i32::from(here.1) + step.1) as u16,
+                );
+                if runs.last() != Some(&step) {
+                    runs.push(step);
+                }
+            }
+            assert_eq!(here, goal);
+            assert!(runs.len() <= 2);
+        }
+    }
+}
+
+#[test]
 fn a_group_splits_by_gap_width_and_rechecks_after_a_closure() {
     let mut grid = PathGrid::new(31, 31);
     for x in 0..31 {
@@ -462,11 +594,11 @@ mod bridge {
     struct Traffic(Vec<(Point, MovementLayer, Point)>);
 
     impl SearchFootEntry for Traffic {
-        fn bridge_lanes(&self) -> bool {
+        fn corridor_driver(&self) -> bool {
             true
         }
 
-        fn bridge_peer(&self, pos: Point, layer: MovementLayer) -> Option<Point> {
+        fn corridor_peer(&self, pos: Point, layer: MovementLayer) -> Option<Point> {
             self.0
                 .iter()
                 .find_map(|&(at, plane, goal)| (at == pos && plane == layer).then_some(goal))
@@ -531,6 +663,27 @@ mod bridge {
         assert!(straight < merge && merge < change);
         assert!(change < CODE2_MULT_ROUTE_AROUND as f32);
         assert_eq!(guide.cost((9, 12), (10, 13), true, false), merge);
+    }
+
+    #[test]
+    fn a_landing_queue_does_not_make_retreat_across_the_bridge_cheap() {
+        for vertical in [true, false] {
+            let (grid, terrain) = crossing(vertical);
+            let traffic = Traffic(Vec::new());
+            let point = |u| if vertical { (9, u) } else { (u, 9) };
+            for (here, next, near, across) in [(13, 12, 15, 2), (4, 5, 2, 15)] {
+                let score = |goal| {
+                    bridge_route::Guide::new(&grid, &terrain, &traffic, point(goal)).cost(
+                        point(here),
+                        point(next),
+                        false,
+                        true,
+                    )
+                };
+                assert!(score(near) > CODE2_MULT_ROUTE_AROUND as f32);
+                assert_eq!(score(across), 0.0);
+            }
+        }
     }
 
     #[test]

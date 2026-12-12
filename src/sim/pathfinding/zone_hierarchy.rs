@@ -13,7 +13,6 @@ use std::sync::{Arc, PoisonError};
 use crate::util::sync::RwLock;
 
 use super::passability;
-use super::search_table::SearchTable;
 use super::zone_map::{ZONE_INVALID, ZoneId};
 use crate::rules::locomotor_type::MovementZone;
 use crate::util::lookup_hash::LookupMap;
@@ -1150,7 +1149,7 @@ const PRECHECK_HEAP_SIZE: usize = 0x2710;
 /// outlives one level search.
 struct PrecheckScratch {
     /// The best cost each zone has been reached with in the running search.
-    best: SearchTable<NativeF32Bits>,
+    best: Vec<f32>,
     nodes: Vec<PrecheckNode>,
     heap: NativeHeap<QueuedZone>,
 }
@@ -1158,7 +1157,7 @@ struct PrecheckScratch {
 impl Default for PrecheckScratch {
     fn default() -> Self {
         Self {
-            best: SearchTable::default(),
+            best: Vec::new(),
             nodes: Vec::new(),
             heap: NativeHeap::new(PRECHECK_HEAP_SIZE),
         }
@@ -1227,8 +1226,17 @@ fn search_precheck_level_in(
 
     let zone_count = graph.zone_count() as usize;
     let PrecheckScratch { best, nodes, heap } = scratch;
-    best.begin(zone_count + 1, NativeF32Bits::from_bits(0));
-    nodes.clear();
+    // Every assignment to best has a corresponding node, even if a
+    // full heap dropped the insert. Reuse those indices as the list
+    // to clear. The edge loop can then read just one cost per zone.
+    // Infinity compares above every finite path cost and is never
+    // queued or used in arithmetic.
+    for node in nodes.drain(..) {
+        best[node.zone as usize] = f32::INFINITY;
+    }
+    if best.len() <= zone_count {
+        best.resize(zone_count + 1, f32::INFINITY);
+    }
     heap.clear();
     nodes.push(PrecheckNode {
         parent: None,
@@ -1236,7 +1244,7 @@ fn search_precheck_level_in(
         #[cfg(any(test, feature = "test-support"))]
         depth: 0,
     });
-    best.set(start as usize, NativeF32Bits::from_bits(0));
+    best[start as usize] = 0.0;
     heap.push(
         QueuedZone {
             index: 0,
@@ -1274,8 +1282,8 @@ fn search_precheck_level_in(
             // Without a threat term all edge costs are nonnegative. An
             // equal or cheaper visit cannot be improved through this node.
             // A threat lookup can contribute a signed cost and must run.
-            let previous = best.get(neighbor as usize);
-            if threat.is_none() && previous.is_some_and(|old| !precheck_cost_less(cost, old)) {
+            let previous = best[neighbor as usize];
+            if threat.is_none() && f32::from_bits(cost.bits()) >= previous {
                 continue;
             }
             let Some(record) = graph.record(neighbor) else {
@@ -1314,7 +1322,7 @@ fn search_precheck_level_in(
                 continue;
             };
             let new_cost = precheck_edge_cost(cost, base_cost, threat_cost, edge.flag);
-            if previous.is_some_and(|best| !precheck_cost_less(new_cost, best)) {
+            if f32::from_bits(new_cost.bits()) >= previous {
                 continue;
             }
             if threat.is_some() {
@@ -1332,7 +1340,7 @@ fn search_precheck_level_in(
                 }
             }
             {
-                best.set(neighbor as usize, new_cost);
+                best[neighbor as usize] = f32::from_bits(new_cost.bits());
                 let next = nodes.len();
                 nodes.push(PrecheckNode {
                     parent: Some(index),

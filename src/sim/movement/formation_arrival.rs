@@ -40,7 +40,6 @@ impl Arrival {
             && self.owner == actor.owner()
             && actor.is_live_on_map()
             && !actor.death.is_dying()
-            && !actor.on_bridge()
             && actor.unit_follower().is_none()
             && actor.active_tube().is_none()
             && actor
@@ -64,6 +63,22 @@ impl Arrival {
 }
 
 impl PathBatch {
+    /// A retry among moving vehicles can find every neighbour occupied.
+    /// Keep a live formation order until its ordinary retry timer runs.
+    pub(crate) fn pending_slot(&self, actor: &GameEntity, now: u32) -> bool {
+        let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
+            return false;
+        };
+        self.arrivals.get(&actor.stable_id()).is_some_and(|slot| {
+            (rx, ry) == slot.goal
+                && rx
+                    .abs_diff(actor.position.rx())
+                    .max(ry.abs_diff(actor.position.ry()))
+                    > RADIUS
+                && slot.eligible(actor, now)
+        })
+    }
+
     pub(crate) fn cancel_arrival(&mut self, actor: u64) {
         self.arrivals.remove(&actor);
         self.files.remove(&actor);
@@ -105,26 +120,87 @@ impl Simulation {
                 return matches!(target, NavTargetRef::Cell { rx, ry } if near(rx, ry) <= RADIUS);
             }
             let distance = near(actor.position.rx(), actor.position.ry());
-            if distance > RADIUS {
+            // Keep the assignment during a crossing. Only a stopped
+            // driver back on the ground may request a correction.
+            if actor.on_bridge() {
                 return false;
             }
-            if distance == 0
-                || actor.mission.queued() != MissionId::NONE
-                || self.substrate.occupancy.get(x, y).is_some_and(|c| {
+            let taken = |x, y| {
+                self.substrate.occupancy.get(x, y).is_some_and(|c| {
                     c.iter_layer(MovementLayer::Ground)
                         .any(|p| p.entity_id != id)
                 })
-                || !self
-                    .map
-                    .path_grid
-                    .as_deref()
-                    .is_some_and(|g| g.is_walkable(x, y))
-                || !claimed.insert((x, y))
-            {
+            };
+            // A short return along a single line can push a neighbour
+            // onto the very slot being reclaimed. Wait for the line to
+            // clear instead of asking those drivers to swap repeatedly.
+            let blocked = || {
+                let (a, b) = (actor.position.rx(), actor.position.ry());
+                let (dx, dy) = (i32::from(x) - i32::from(a), i32::from(y) - i32::from(b));
+                if dx != 0 && dy != 0 && dx.abs() != dy.abs() {
+                    return false;
+                }
+                (1..i32::from(distance)).any(|step| {
+                    let u = (i32::from(a) + step * dx.signum()) as u16;
+                    let v = (i32::from(b) + step * dy.signum()) as u16;
+                    taken(u, v)
+                })
+            };
+            if distance == 0 || actor.mission.queued() != MissionId::NONE {
+                return true;
+            }
+            let Some(grid) = self.map.path_grid.as_deref() else {
+                return true;
+            };
+            let (a, b) = (actor.position.rx(), actor.position.ry());
+            let touching = || {
+                crate::util::direction::DIRECTION_DELTAS
+                    .iter()
+                    .any(|&(dx, dy)| {
+                        let u = a.wrapping_add_signed(dx as i16);
+                        let v = b.wrapping_add_signed(dy as i16);
+                        taken(u, v)
+                    })
+            };
+            let destination = if distance <= RADIUS && (taken(x, y) || blocked()) {
+                // An isolated vehicle can close up behind a parked row.
+                // Keep one free cell in front and preserve the original
+                // assignment for when it opens. Never push through a peer.
+                if distance <= 2 || touching() {
+                    return true;
+                }
+                let step = |from: u16, to: u16| {
+                    from.wrapping_add_signed((i32::from(to) - i32::from(from)).signum() as i16)
+                };
+                let (u, v) = (step(a, x), step(b, y));
+                let same_ground = grid
+                    .cell(u, v)
+                    .zip(grid.cell(a, b))
+                    .is_some_and(|(to, from)| {
+                        to.ground_walkable
+                            && !to.has_structural_bridge()
+                            && from.ground_level == to.ground_level
+                    });
+                if !same_ground {
+                    return true;
+                }
+                (u, v)
+            } else {
+                // A distant order survives temporary congestion. Already
+                // in the group, let the vehicle in our slot move first.
+                if distance <= 2 * RADIUS && taken(x, y) && touching() {
+                    return true;
+                }
+                if !grid.is_walkable(x, y) {
+                    return true;
+                }
+                slot.goal
+            };
+            if !claimed.insert(destination) {
                 return true;
             }
             slot.attempts += 1;
-            moves.push((id, slot.goal));
+            moves.push((id, destination));
             true
         });
         for (id, (x, y)) in moves {

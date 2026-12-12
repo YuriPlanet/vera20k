@@ -149,7 +149,7 @@ impl Span {
                 {
                     continue;
                 }
-                let Some(going) = entry.bridge_peer(p, layer) else {
+                let Some(going) = entry.corridor_peer(p, layer) else {
                     continue;
                 };
                 let target = self.project(going).0;
@@ -247,7 +247,23 @@ impl<'a, E: SearchFootEntry + ?Sized> Guide<'a, E> {
         if !self.span.is_some_and(|s| s.contains(spot)) {
             self.span = Span::inspect(self.grid, self.terrain, spot, self.goal, self.entry);
         }
-        self.span
-            .map_or(0.0, |span| span.penalty(from, to, on, next))
+        let Some(span) = self.span else {
+            return 0.0;
+        };
+        let turn = span.penalty(from, to, on, next);
+        // Just past a ramp, a retry around a moving neighbour can
+        // otherwise send the driver back across the entire bridge.
+        // Price re-entry away from a nearby goal like a marked,
+        // moving blocker on an urgent retry. A necessary detour is
+        // still available if the landing is genuinely cut off.
+        if !on && next && super::corridor::distance(from, self.goal) <= LOOK_PAST_RAMP {
+            let at = span.project(from).0;
+            if (at > span.high && span.advance > 0) || (at < span.low && span.advance < 0) {
+                return turn
+                    + (super::CODE2_MULT_ROUTE_AROUND * super::SEARCH_MARKER_COST_MULTIPLIER)
+                        as f32;
+            }
+        }
+        turn
     }
 }

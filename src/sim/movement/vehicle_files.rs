@@ -158,6 +158,25 @@ impl Entry {
             + (i32::from(actor.position.ry()) - i32::from(y)) * i32::from(dy)
     }
 
+    /// React to the loss of this crossing once, when retiring its file.
+    /// A partner losing a different lane may release our turn order but
+    /// leaves our path usable. Ignore an old assignment after a redirect.
+    pub(super) fn reroute_after(&self, actor: &GameEntity, grid: &PathGrid) -> Option<usize> {
+        let (x, y) = self.files.crossing;
+        if grid.is_walkable(x, y) || !self.matches(actor) || actor.active_tube().is_some() {
+            return None;
+        }
+        let ahead = -self.distance_past(actor);
+        if ahead <= 0 {
+            return None;
+        }
+        // Turning every row at once sends the whole group sideways
+        // into the next opening. Keep half a file of approach while
+        // leaving at least half the distance to the closure to turn.
+        let keep = (ahead as usize).min(usize::from(self.files.spacing)) / 2;
+        (actor.navigation.path_replay().remaining_directions().len() > keep).then_some(keep)
+    }
+
     pub(super) fn active(
         &self,
         entities: &EntityStore,
