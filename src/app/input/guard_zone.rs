@@ -1732,11 +1732,17 @@ fn find_armed_preview(
             }
         }
     };
+    // The cursor asks this of the live world: an off-map click stamps the
+    // query's own Dummy, never the simulation's.
+    let cells = sim
+        .resolved_terrain()
+        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     let accepted = sim.playfield_bounds().is_none_or(|bounds| {
-        crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+        crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
             (i32::from(clicked.0), i32::from(clicked.1)),
             Some(bounds),
             sim.resolved_terrain(),
+            cells.as_ref(),
         )
     });
     Some((clicked, ring_kind, accepted))

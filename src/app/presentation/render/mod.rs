@@ -210,6 +210,13 @@ pub fn render_game<S>(
         &GameScreen,
     ),
 ) -> Result<GameRenderOutput> {
+    // The draw reads the live world whenever no world copy stands
+    // (`SimHost::presentation`). The process's Dummy is the simulation's
+    // state: while this thread draws, a lookup that misses stamps a private
+    // word instead, so a peer that draws a frame and one that does not stay
+    // in step. No frame runs inside the draw
+    // (`Simulation::debug_assert_dummy_attached`).
+    let _drawing = state.process_assets.shared_cell_dummy.detach();
     // Phase accounting for the dashboard's render breakdown and the performance panel's
     // Most CPU row. One clock read per phase boundary; the spans are handed
     // back on `GameRenderOutput` and never written into the world here.
