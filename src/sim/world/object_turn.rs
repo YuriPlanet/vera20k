@@ -1809,21 +1809,9 @@ impl Simulation {
                         next
                     }
                 };
-                #[cfg(any(test, feature = "test-support"))]
-                let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                // The slot's visit, and everything it calls, draws from its
-                // object's own stream (`world::turn_streams`).
-                enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                let visited = visit_live_object(
-                    self,
-                    stable_id,
-                    VisitStage::Full,
-                    rules,
-                    &mut object_ctx,
-                    &mut outcome,
-                );
-                leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                if let Err(error) = visited {
+                if let Err(error) =
+                    visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                {
                     walked = Err(error);
                     break;
                 }
@@ -2673,19 +2661,9 @@ impl Simulation {
                         {
                             continue;
                         }
-                        #[cfg(any(test, feature = "test-support"))]
-                        let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                        enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                        let visited = visit_live_object(
-                            self,
-                            stable_id,
-                            VisitStage::Full,
-                            rules,
-                            &mut object_ctx,
-                            &mut outcome,
-                        );
-                        leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                        if let Err(error) = visited {
+                        if let Err(error) =
+                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                        {
                             walked = Err(error);
                             break;
                         }
@@ -2739,19 +2717,9 @@ impl Simulation {
                         {
                             continue;
                         }
-                        #[cfg(any(test, feature = "test-support"))]
-                        let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                        enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                        let visited = visit_live_object(
-                            self,
-                            stable_id,
-                            VisitStage::Full,
-                            rules,
-                            &mut object_ctx,
-                            &mut outcome,
-                        );
-                        leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                        if let Err(error) = visited {
+                        if let Err(error) =
+                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                        {
                             walked = Err(error);
                             break;
                         }
@@ -2771,19 +2739,9 @@ impl Simulation {
                         {
                             continue;
                         }
-                        #[cfg(any(test, feature = "test-support"))]
-                        let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                        enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                        let visited = visit_live_object(
-                            self,
-                            stable_id,
-                            VisitStage::Full,
-                            rules,
-                            &mut object_ctx,
-                            &mut outcome,
-                        );
-                        leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                        if let Err(error) = visited {
+                        if let Err(error) =
+                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                        {
                             walked = Err(error);
                             break;
                         }
@@ -2795,19 +2753,9 @@ impl Simulation {
                 while let Some(stable_id) =
                     self.substrate.logic.next_appended_at(&mut appended_mark, &mut cursor)
                 {
-                    #[cfg(any(test, feature = "test-support"))]
-                    let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                    enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                    let visited = visit_live_object(
-                        self,
-                        stable_id,
-                        VisitStage::Full,
-                        rules,
-                        &mut object_ctx,
-                        &mut outcome,
-                    );
-                    leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
-                    if let Err(error) = visited {
+                    if let Err(error) =
+                        visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                    {
                         walked = Err(error);
                         break;
                     }
@@ -2883,6 +2831,39 @@ impl Simulation {
         );
         Ok(outcome)
     }
+}
+
+/// Enter the registered object's stream once. Effect callbacks finish at
+/// this boundary. Only an entity can sleep, suspend movement or switch to
+/// a different stream for a later phase.
+fn visit_full_turn(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut techno_ai::ObjectAiCtx<'_>,
+    outcome: &mut LiveObjectPassOutcome,
+) -> Result<(), super::FrameAdvanceError> {
+    #[cfg(any(test, feature = "test-support"))]
+    let _draw_context = crate::sim::rng::observe_logic_object(id);
+    enter_turn_stream(&mut sim.scenario_rng, sim.turn_streams, id);
+    let result = if sim.substrate.entities.contains(id) {
+        visit_live_object(sim, id, VisitStage::Full, rules, ctx, outcome).map(|_| ())
+    } else {
+        let ai = sim.object_ai_visit_one_with_effects(id, rules, ctx);
+        if let Some(error) = ai.frame_error {
+            Err(error)
+        } else {
+            if has_world_follow_ups(&sim.substrate.anims, &sim.substrate.discovery_follow_ups) {
+                sim.apply_world_follow_ups(rules, &mut ctx.effects);
+            }
+            outcome.bridge_state_changed |= ai.bridge_state_changed;
+            outcome.destroyed_structure |= ai.destroyed_structure;
+            outcome.ownership_changed |= ai.ownership_changed();
+            Ok(())
+        }
+    };
+    leave_turn_stream(&mut sim.scenario_rng, sim.turn_streams, id);
+    result
 }
 
 /// One object's visit in [`Simulation::advance_live_object_pass`]: its sleep
