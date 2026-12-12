@@ -251,9 +251,11 @@ describe('Commander Profile, Avatars, Rank & Achievement Badges', () => {
     const stageEl = document.getElementById('main-stage')!;
     expect(stageEl.querySelector('[data-rank-badge="5"]')).not.toBeNull();
     expect(stageEl.querySelector('[data-rank-badge="9"]')).not.toBeNull();
-    const aiRows = Array.from(stageEl.querySelectorAll('.roster-row')).filter((r) => r.textContent?.includes('VERA AI #1'));
-    expect(aiRows.length).toBe(1);
-    expect(aiRows[0].querySelector('[data-rank-badge]')).toBeNull();
+    const aiRows = stageEl.querySelectorAll('[data-room-ai-diff="ai-1"]');
+    expect(aiRows).toHaveLength(1);
+    const aiRow = aiRows[0].closest('.roster-row')!;
+    expect(aiRow.querySelector('.room-player-name')?.textContent?.trim().startsWith('AI #1')).toBe(true);
+    expect(aiRow.querySelector('[data-rank-badge]')).toBeNull();
 
     // 5. Live protocol: ladder event parses high_scores (WOL points) + season reset + live Player Card happy path & modal-safety
     mocks.isTauriRuntime.mockReturnValue(true);
