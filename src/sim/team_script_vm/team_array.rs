@@ -201,6 +201,41 @@ impl TeamArray {
         team_at(&self.slots, &self.slot_of, id)
     }
 
+    /// One lookup binds a worker's decision to this exact team version.
+    pub(super) fn stamped(&self, id: u64) -> Option<(&TeamScriptState, u64)> {
+        let slot = self.slots.get(*self.slot_of.get(&id)? as usize)?;
+        debug_assert_eq!(slot.id, id);
+        Some((slot.team.as_ref()?, slot.written.max(self.all_written)))
+    }
+
+    /// The center pass owns just these two fields. A move between cells
+    /// invalidates prior decisions, but leaves the object index intact.
+    pub(super) fn publish_center(
+        &mut self,
+        id: u64,
+        zone: Option<TeamTarget>,
+        closest: Option<u64>,
+    ) {
+        let Some(&index) = self.slot_of.get(&id) else {
+            return;
+        };
+        let slot = &mut self.slots[index as usize];
+        let Some(team) = slot.team.as_mut() else {
+            return;
+        };
+        if team.zone == zone && team.closest_member == closest {
+            return;
+        }
+        let names = Names::of(team);
+        team.zone = zone;
+        team.closest_member = closest;
+        self.writes += 1;
+        slot.written = self.writes;
+        if names != Names::of(team) {
+            self.named.mark(id, self.slot_of.len());
+        }
+    }
+
     pub(super) fn get_mut(&mut self, id: &u64) -> Option<&mut TeamScriptState> {
         let slot = self.slots.get_mut(*self.slot_of.get(id)? as usize)?;
         debug_assert!(
@@ -524,6 +559,27 @@ mod tests {
     /// A team's write stamp changes with every way to it for writing, even
     /// one that changes nothing, and with nothing else: a read and another
     /// team's write leave it.
+    #[test]
+    fn center_writes_only_invalidate_the_dependencies_they_change() {
+        let mut array = TeamArray::default();
+        array.insert(1, team(1));
+        array.publish_center(1, Some(TeamTarget::Object(3)), Some(4));
+        let (_, stamp) = array.stamped(1).unwrap();
+        assert_eq!(array.naming(3, false), [1]);
+        assert_eq!(array.naming(4, false), [1]);
+        array.publish_center(1, Some(TeamTarget::Object(3)), Some(4));
+        assert_eq!(array.write_stamp(&1), Some(stamp));
+        array.publish_center(1, Some(TeamTarget::Cell { x: 7, y: 7 }), Some(5));
+        assert_ne!(array.write_stamp(&1), Some(stamp));
+        assert!(array.naming(3, false).is_empty());
+        assert!(array.naming(4, false).is_empty());
+        assert_eq!(array.naming(5, false), [1]);
+        let (_, stamp) = array.stamped(1).unwrap();
+        array.publish_center(1, Some(TeamTarget::Cell { x: 7, y: 8 }), Some(5));
+        assert_ne!(array.write_stamp(&1), Some(stamp));
+        assert_eq!(array.naming(5, false), [1]);
+    }
+
     #[test]
     fn a_write_stamp_changes_with_each_way_to_write_the_team() {
         let mut array = TeamArray::default();

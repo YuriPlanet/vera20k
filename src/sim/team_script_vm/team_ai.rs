@@ -254,6 +254,7 @@ pub(crate) trait SimTeamAi {
 
     fn team_ai(
         &mut self,
+        at: usize,
         team_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
@@ -374,6 +375,11 @@ impl SimTeamAi for Simulation {
         let mut prep =
             super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
         for (at, &team_id) in teams.iter().enumerate() {
+            // A stable team which is waiting takes no world access at all.
+            let answer = prep.turn(at, self.team_script_vm().vm());
+            if answer == Some(false) && !crate::sim::live_read_check_enabled() {
+                continue;
+            }
             let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
                 continue;
             };
@@ -391,7 +397,7 @@ impl SimTeamAi for Simulation {
             };
             // The answer the precompute's walk found, while the team is as
             // it was then.
-            let runs = match prep.turn(at, self.team_script_vm().vm()) {
+            let runs = match answer {
                 Some(runs) => {
                     debug_assert!(
                         !crate::sim::live_read_check_enabled() || runs == runs_now(),
@@ -403,6 +409,7 @@ impl SimTeamAi for Simulation {
             };
             if runs {
                 self.team_ai(
+                    at,
                     team_id,
                     rules,
                     registry,
@@ -452,6 +459,7 @@ impl SimTeamAi for Simulation {
     /// `TeamClass::AI @ 0x006E9140` up to its action dispatch.
     fn team_ai(
         &mut self,
+        at: usize,
         team_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
@@ -464,19 +472,32 @@ impl SimTeamAi for Simulation {
         // VERA: the teams of a house whose `Forces` a Wasm module claimed
         // stand as they are until the claim goes (RFC 0001 6i,
         // `sim::ext_modules::claims`).
-        if let Some(team) = self.team_script_vm().vm().teams.get(&team_id)
-            && module_claims(
-                self.houses(),
-                self.ext_modules(),
-                team.owner,
-                vera20k_wasm_ext_abi::DOMAIN_FORCES,
-            )
-        {
-            return;
-        }
         let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
             return;
         };
+        if module_claims(
+            self.houses(),
+            self.ext_modules(),
+            team.owner,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
+        ) {
+            return;
+        }
+        if let Some(plan) = prep.continuing_patrol(
+            at,
+            team_id,
+            self.team_script_vm().vm(),
+            self.entities(),
+            self.occupancy(),
+            self.raw_cell_occupation(),
+        ) {
+            self.team_script_vm_mut().vm_mut().teams.publish_center(
+                team_id,
+                plan.zone,
+                plan.closest,
+            );
+            return;
+        }
         // `0x006E9149..0x006E9174`: a suspended team waits out its timer.
         if team.waits_out_suspension(current_frame) {
             return;
@@ -545,6 +566,7 @@ impl SimTeamAi for Simulation {
             let is_action_10 = team.current_action(self.team_script_vm().vm()) == 10;
             if center_eligible
                 && let Some(plan) = prep.take_precomputed_center(
+                    at,
                     team_id,
                     is_action_10,
                     self.team_script_vm().vm(),
@@ -553,10 +575,11 @@ impl SimTeamAi for Simulation {
                     self.raw_cell_occupation(),
                 )
             {
-                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
-                    team.zone = plan.zone;
-                    team.closest_member = plan.closest;
-                }
+                self.team_script_vm_mut().vm_mut().teams.publish_center(
+                    team_id,
+                    plan.zone,
+                    plan.closest,
+                );
                 if plan.patrol_continues {
                     return;
                 }

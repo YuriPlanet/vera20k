@@ -23,9 +23,9 @@
 //! plus a tiny `group_overrides` table updated whenever `team_recruit` recruits
 //! a member and assigns its `object_group`.
 //!
-//! The walk that picks the work also keeps each team's answer to whether it
-//! updates this frame ([`TeamTurns`]), which the pass then takes while the team
-//! is as it was.
+//! Workers decide when teams run and which ones need the recruit index.
+//! Their rows stay in pass order. An ongoing patrol can consume only its
+//! center update while every member still holds its orders.
 //!
 //! ## Dependency rules
 //! - Part of `sim/team_script_vm/`; takes only narrow component/map borrows and
@@ -102,7 +102,6 @@ pub(super) struct CenterPlan {
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
 #[derive(Default)]
 pub(crate) struct TeamPassPrep {
-    precomputed_centers: LookupMap<u64, (u64, CenterPlan)>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
     entity_len: usize,
@@ -122,11 +121,18 @@ pub(crate) struct TeamPassPrep {
 /// the definitions it reads ([`can_wait_definition_writes`]) are as they were.
 #[derive(Default)]
 struct TeamTurns {
-    /// The pass's teams in order.
-    ids: Vec<u64>,
-    /// Each one's write stamp and answer then.
-    answers: Vec<Option<(u64, bool)>>,
+    /// Aligned with the immutable pass order, including holes. Removing a
+    /// team or compacting the live array never shifts a worker's answers.
+    answers: Vec<Option<TeamOrder>>,
     definition_writes: (u64, u64),
+}
+
+struct TeamOrder {
+    id: u64,
+    stamp: u64,
+    runs: bool,
+    recruits: bool,
+    center: Option<CenterPlan>,
 }
 
 impl TeamPassPrep {
@@ -134,10 +140,10 @@ impl TeamPassPrep {
     /// answered at the pass's start, if it is still as it was then.
     pub(super) fn turn(&self, at: usize, teams: &TeamScriptVm) -> Option<bool> {
         let turns = &self.turns;
-        let (stamp, runs) = (*turns.answers.get(at)?)?;
-        let unchanged = teams.teams.write_stamp(turns.ids.get(at)?) == Some(stamp)
+        let order = turns.answers.get(at)?.as_ref()?;
+        let unchanged = teams.teams.write_stamp(&order.id) == Some(order.stamp)
             && can_wait_definition_writes(teams) == turns.definition_writes;
-        unchanged.then_some(runs)
+        unchanged.then_some(order.runs)
     }
 
     #[inline]
@@ -154,11 +160,41 @@ impl TeamPassPrep {
             && raw_occupation.writes() == self.raw_occ_writes
     }
 
+    /// A formed patrol with stable orders needs only its center commit.
+    /// A member write, a changed script or a world edit sends the team back
+    /// through the ordinary update, where the center alone may still hold.
+    pub(super) fn continuing_patrol(
+        &self,
+        at: usize,
+        id: u64,
+        teams: &TeamScriptVm,
+        entities: &EntityStore,
+        occupancy: &OccupancyGrid,
+        raw: &RawCellOccupationGrid,
+    ) -> Option<CenterPlan> {
+        let order = self.turns.answers.get(at)?.as_ref()?;
+        let plan = order.center?;
+        if !plan.patrol_continues
+            || order.id != id
+            || !self.world_unchanged(entities, occupancy, raw)
+            || self.turns.definition_writes != can_wait_definition_writes(teams)
+        {
+            return None;
+        }
+        let (team, stamp) = teams.teams.stamped(id)?;
+        (stamp == order.stamp
+            && team
+                .members()
+                .all(|member| entities.unchanged_in_pass(member)))
+        .then_some(plan)
+    }
+
     /// Consume a precomputed `(zone, closest_member)` for `team_id` if no
     /// world/cell/ownership/membership mutation has invalidated it and the
     /// team's own write stamp still matches the pass start.
     pub(super) fn take_precomputed_center(
         &mut self,
+        at: usize,
         team_id: u64,
         is_action_10: bool,
         teams: &TeamScriptVm,
@@ -173,8 +209,12 @@ impl TeamPassPrep {
         if is_action_10 && self.any_recruited {
             return None;
         }
-        let (saved_stamp, mut plan) = self.precomputed_centers.remove(&team_id)?;
-        if teams.teams.write_stamp(&team_id) != Some(saved_stamp) {
+        let order = self.turns.answers.get_mut(at)?.as_mut()?;
+        if order.id != team_id {
+            return None;
+        }
+        let mut plan = order.center.take()?;
+        if teams.teams.write_stamp(&team_id) != Some(order.stamp) {
             return None;
         }
         if plan.patrol_continues {
@@ -267,31 +307,31 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
     let patrol_period = view.rules.general.patrol_scan_frames();
-    let mut center_jobs: Vec<(u64, u64)> = Vec::new();
-    let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
-    let mut answers = Vec::with_capacity(team_ids.len());
-
-    for &team_id in team_ids {
-        let Some(team) = view.teams.teams.get(&team_id) else {
-            answers.push(None);
-            continue;
-        };
-        let stamp = view.teams.teams.write_stamp(&team_id);
+    // One job per team. Slow center queries and cheap schedule checks
+    // share the pool, and neither phase hands out mutable team records.
+    let answers = crate::sim::parallel::map(team_ids, |&team_id| {
+        let (team, stamp) = view.teams.teams.stamped(team_id)?;
         let runs = team_own_turn(view.scans_batched, binary_frame, team_id)
             || !team_update_can_wait(view.session, view.teams, view.houses, team);
-        answers.push(stamp.map(|stamp| (stamp, runs)));
-        if !runs {
-            continue;
-        }
-        if module_claims(
-            view.houses,
-            view.ext_modules,
-            team.owner,
-            vera20k_wasm_ext_abi::DOMAIN_FORCES,
-        ) || team.waits_out_suspension(current_frame)
+        let mut order = TeamOrder {
+            id: team_id,
+            stamp,
+            runs,
+            recruits: false,
+            center: None,
+        };
+        if !runs
+            || module_claims(
+                view.houses,
+                view.ext_modules,
+                team.owner,
+                vera20k_wasm_ext_abi::DOMAIN_FORCES,
+            )
+            || team.waits_out_suspension(current_frame)
         {
-            continue;
+            return Some(order);
         }
+        order.recruits = team_recruits(view.session, view.teams, view.houses, team);
         if !team.altered
             && !team.suspended
             && !(team.formed && team.under_strength)
@@ -300,30 +340,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
                 || team.formed
                 || team.zone.is_none()
                 || team.closest_member.is_none())
-            && let Some(stamp) = stamp
         {
-            center_jobs.push((team_id, stamp));
-        }
-        if team_recruits(view.session, view.teams, view.houses, team) {
-            let entries = view.teams.task_force_entries(team);
-            for (slot, entry) in entries.iter().enumerate() {
-                if entry_short(entry.count, team.slot_counts[slot]) {
-                    let class = EntityCategory::from(entry.member_type.category);
-                    if class != EntityCategory::Structure
-                        && !recruit_key_list.contains(&(team.owner, class))
-                    {
-                        recruit_key_list.push((team.owner, class));
-                    }
-                }
-            }
-        }
-    }
-
-    let center_results = if center_jobs.is_empty() {
-        Vec::new()
-    } else {
-        crate::sim::parallel::filter_map_indices(center_jobs.len(), |idx| {
-            let (team_id, stamp) = center_jobs[idx];
             let (result, stamped) = view.dummy.detached_stamps(|| {
                 let (zone, closest) = compute_team_center_readonly(
                     view.playfield_bounds,
@@ -356,9 +373,28 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
                     patrol_continues,
                 }
             });
-            (!stamped).then_some((team_id, (stamp, result)))
-        })
-    };
+            order.center = (!stamped).then_some(result);
+        }
+        Some(order)
+    });
+    let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
+    for order in answers.iter().flatten() {
+        if order.recruits
+            && let Some(team) = view.teams.teams.get(&order.id)
+        {
+            let entries = view.teams.task_force_entries(team);
+            for (slot, entry) in entries.iter().enumerate() {
+                if entry_short(entry.count, team.slot_counts[slot]) {
+                    let class = EntityCategory::from(entry.member_type.category);
+                    if class != EntityCategory::Structure
+                        && !recruit_key_list.contains(&(team.owner, class))
+                    {
+                        recruit_key_list.push((team.owner, class));
+                    }
+                }
+            }
+        }
+    }
 
     let recruit_results = if recruit_key_list.is_empty() {
         Vec::new()
@@ -391,12 +427,6 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         })
     };
 
-    let mut precomputed_centers = LookupMap::default();
-    precomputed_centers.reserve(center_results.len());
-    for (team_id, result) in center_results {
-        precomputed_centers.insert(team_id, result);
-    }
-
     let mut recruit_buckets = LookupMap::default();
     recruit_buckets.reserve(recruit_results.len());
     for (key, bucket) in recruit_results {
@@ -404,7 +434,6 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
     }
 
     TeamPassPrep {
-        precomputed_centers,
         recruit_buckets,
         group_overrides: LookupMap::default(),
         entity_len: view.entities.len(),
@@ -414,7 +443,6 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         any_recruited: false,
         valid: true,
         turns: TeamTurns {
-            ids: team_ids.to_vec(),
             answers,
             definition_writes: can_wait_definition_writes(view.teams),
         },
@@ -607,7 +635,6 @@ mod tests {
         recruit_buckets.insert((owner, EntityCategory::Unit), unit_bucket);
         recruit_buckets.insert((owner, EntityCategory::Infantry), inf_bucket);
         let mut prep = TeamPassPrep {
-            precomputed_centers: LookupMap::default(),
             recruit_buckets,
             group_overrides: LookupMap::default(),
             entity_len: sim.entities().len(),
@@ -729,6 +756,7 @@ mod tests {
         assert!(prep.world_unchanged(sim.entities(), sim.occupancy(), sim.raw_cell_occupation(),));
         assert!(
             prep.take_precomputed_center(
+                0,
                 1,
                 false,
                 sim.team_script_vm().vm(),
@@ -889,6 +917,7 @@ mod tests {
         prep.note_recruited(e1_b, 3);
         assert!(
             prep.take_precomputed_center(
+                0,
                 team_id,
                 true,
                 sim.team_script_vm().vm(),
@@ -900,6 +929,7 @@ mod tests {
         );
         let got_center = prep
             .take_precomputed_center(
+                0,
                 team_id,
                 false,
                 sim.team_script_vm().vm(),
@@ -1265,6 +1295,7 @@ mod tests {
         let prepare = |s: &Simulation| prepare_team_pass(&s.team_prep_view(&rules, &dummy), &teams);
         let take = |mut prep: TeamPassPrep, s: &Simulation| {
             prep.take_precomputed_center(
+                0,
                 id,
                 false,
                 s.team_script_vm().vm(),
@@ -1274,6 +1305,18 @@ mod tests {
             )
             .unwrap()
         };
+        let ongoing = |prep: &TeamPassPrep, s: &Simulation| {
+            prep.continuing_patrol(
+                0,
+                id,
+                s.team_script_vm().vm(),
+                s.entities(),
+                s.occupancy(),
+                s.raw_cell_occupation(),
+            )
+            .is_some()
+        };
+        assert!(ongoing(&prepare(&sim), &sim));
         assert!(take(prepare(&sim), &sim).patrol_continues);
         let before = prepare(&sim);
         sim.entities_mut_for_test()
@@ -1281,7 +1324,9 @@ mod tests {
             .unwrap()
             .navigation
             .set_nav_com_for_test(None);
+        assert!(!ongoing(&before, &sim));
         assert!(!take(before, &sim).patrol_continues);
+        assert!(!ongoing(&prepare(&sim), &sim));
         assert!(!take(prepare(&sim), &sim).patrol_continues);
         sim.entities_mut_for_test()
             .get_mut(member)
@@ -1291,6 +1336,7 @@ mod tests {
         sim.session_mut_for_test()
             .set_binary_frame_for_test(frame(true));
         sim.answer_team_patrol_scans(&[], &rules, None);
+        assert!(!ongoing(&prepare(&sim), &sim));
         assert!(!take(prepare(&sim), &sim).patrol_continues);
     }
 
@@ -1413,7 +1459,14 @@ mod tests {
 
         let dummy = sim.effective_shared_cell_dummy();
         let mut prep = prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
-        assert!(prep.precomputed_centers.contains_key(&live_team));
+        let live_at = teams.iter().position(|&id| id == live_team).unwrap();
+        assert!(
+            prep.turns.answers[live_at]
+                .as_ref()
+                .unwrap()
+                .center
+                .is_some()
+        );
 
         // Running `team_recalc` on the empty team destroys it cleanly and leaves
         // `live_team`'s precomputed center valid and consumable.
@@ -1424,6 +1477,7 @@ mod tests {
         );
         assert!(sim.team_script_vm().vm().teams.get(&empty_team).is_none());
         let taken = prep.take_precomputed_center(
+            live_at,
             live_team,
             false,
             sim.team_script_vm().vm(),
