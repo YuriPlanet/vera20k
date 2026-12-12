@@ -252,7 +252,21 @@ fn building_strategy(
         .houses
         .get_mut(&owner)
         .is_some_and(|house| house.strategy_emergency_mut().advance(frame, || money));
-    if emergency {
+    // Let the commander weigh recovery and sell in stages. The standard
+    // emergency action cancels even productive queues and disbands the army.
+    let directs_collapse = sim.houses.get(&owner).is_some_and(|house| {
+        house.plays_commander()
+            && house
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|t| t.next_gen)
+    }) && [
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+    ]
+    .into_iter()
+    .all(|domain| !module_claims(&sim.houses, &sim.ext_modules, owner, domain));
+    if emergency && !directs_collapse {
         sell_off_and_hunt(sim, rules, owner, "state four", registry, frame_effects);
     }
 
@@ -262,7 +276,8 @@ fn building_strategy(
     // runs Manage_Build_Queue. Original RA2 (game.exe `0x004E8C53..0x004E8CD4`)
     // sets slot 0 only for a house with a tracked building (`+0x230`, the
     // `+0x2F0` here), and asks the same again before it sells and hunts.
-    let no_factory = policy.runs_ai_strategy()
+    let no_factory = !directs_collapse
+        && policy.runs_ai_strategy()
         && sim.houses.get(&owner).is_some_and(|house| {
             house.strategy_emergency().mode() != 3
                 && (!rules.ra2() || house.tracking().buildings() >= 1)
@@ -282,6 +297,10 @@ fn building_strategy(
             owner,
         );
     let build_need = policy.runs_ai_strategy()
+        && !sim
+            .houses
+            .get(&owner)
+            .is_some_and(|house| house.commander_last_stand())
         && crate::sim::ai_build_need::check_build_need(
             &sim.substrate.entities,
             &sim.interner,

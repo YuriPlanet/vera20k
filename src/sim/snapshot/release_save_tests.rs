@@ -114,6 +114,7 @@ released_saves! {
     phobos_deploy_direction: "phobos-deploy-direction", 0x834E_7BFD, Skirmish;
     astar_corridor: "astar-corridor", 0xCC11_C32D, Skirmish;
     move_together: "move-together", 0xBDCF_5E7F, Skirmish;
+    adaptive_commander: "adaptive-commander", 0xA4AA_8C96, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

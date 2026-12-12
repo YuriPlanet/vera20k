@@ -460,6 +460,7 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       fillEasyAi: 'Kolay YZ ile doldur',
       fillNormalAi: 'Normal YZ ile doldur',
       fillHardAi: 'Acımasız YZ ile doldur',
+      fillVeraAi: 'VERA AI ile doldur',
       fillRandomAi: 'Rastgele YZ ile doldur',
       add4Ai: '+4 YZ (Oto Başlangıç)',
       add8Ai: '+8 YZ (Oto Başlangıç)',

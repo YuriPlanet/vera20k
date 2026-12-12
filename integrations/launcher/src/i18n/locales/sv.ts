@@ -460,6 +460,7 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       fillEasyAi: 'Fyll med lätt AI',
       fillNormalAi: 'Fyll med normal AI',
       fillHardAi: 'Fyll med brutal AI',
+      fillVeraAi: 'Fyll med VERA AI',
       fillRandomAi: 'Fyll med slumpad AI',
       add4Ai: '+4 AI (Auto-start)',
       add8Ai: '+8 AI (Auto-start)',

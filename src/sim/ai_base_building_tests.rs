@@ -1166,3 +1166,52 @@ fn a_unit_with_the_yard_flag_is_not_a_construction_yard() {
         "only the building counts"
     );
 }
+
+#[test]
+fn next_gen_expands_its_perimeter_when_funded_or_under_pressure() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = war_factory_rules("IsBaseDefense=yes");
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let owner = sim.interner.intern("AIHouse");
+    let country = sim.interner.intern("Americans");
+    let mut house = HouseState::new(owner, 0, Some(country), false, 1200, 10);
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    sim.houses.register(house);
+
+    let mut nodes = Vec::new();
+    for at in [8, 12, 16, 20] {
+        sim.spawn_object("WEAP", "AIHouse", at, 12, 0, &rules).unwrap();
+        nodes.push(BasePlanNode {
+            type_or_control: rules.building_type_index("WEAP").unwrap(),
+            packed_cell: pack_base_plan_cell(i32::from(at), 12),
+            filled: true,
+            retry_count: 0,
+        });
+    }
+    nodes.push(BasePlanNode {
+        type_or_control: -1,
+        packed_cell: 0,
+        filled: false,
+        retry_count: 0,
+    });
+    nodes.push(BasePlanNode {
+        type_or_control: rules.building_type_index("YARD").unwrap(),
+        packed_cell: 0,
+        filled: false,
+        retry_count: 0,
+    });
+    sim.houses.get_mut(&owner).unwrap().base_plan_mut().set_nodes_for_test(nodes);
+    let next = |sim: &mut Simulation| find_node(
+        &sim.substrate, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
+    );
+    assert_eq!(next(&mut sim), Some(5));
+    let state = sim.vera_commander_mut(owner).unwrap();
+    state.army.raid = 3200;
+    state.army.raid_frame = 1;
+    assert_eq!(next(&mut sim), Some(4));
+    sim.vera_commander_mut(owner).unwrap().army.raid = 0;
+    sim.houses.get_mut(&owner).unwrap().economy_mut().add_credits(3000);
+    assert_eq!(next(&mut sim), Some(4));
+}

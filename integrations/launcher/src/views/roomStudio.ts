@@ -22,6 +22,7 @@ import {
 import { rankBadgeLabel, renderRankBadgeSvg } from '../features/rankBadges';
 import {
   aiDifficultyToOs,
+  wireNameToAiDifficulty,
   countStartsNeeded,
   type SeatActionId,
   type SeatCounts,
@@ -547,7 +548,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                                 ? `<button type="button" data-room-player-card="${esc(seat.name)}" class="font-semibold text-[13.5px] text-[#f2f8ff] hover:text-[#9ad4ff] truncate text-left cursor-pointer transition-colors" title="${esc(
                                     seatBadge ? `${seat.name} · ${rankBadgeLabel(seatBadge, state.lang)}` : seat.name
                                   )}">${esc(seat.name)}</button>`
-                                : `<span class="font-semibold text-[13.5px] text-[#f2f8ff] truncate">${esc(seat.name)}</span>`}
+                                : `<span class="font-semibold text-[13.5px] text-[#f2f8ff] truncate">${esc(seat.name.replace(/^VERA AI /, 'AI '))}</span>`}
                               ${seat.isHost ? `<span class="text-[10px] font-mono uppercase tracking-wider text-[#72beff] shrink-0">${esc(t.hostBadge)}</span>` : ''}
                               ${seat.isAi
                                 ? `<span class="text-[10px] font-mono uppercase tracking-wider text-[#7a9ec4] shrink-0">${esc(L('AI', 'AI', 'KI', 'AI', 'AI'))}</span>`
@@ -563,6 +564,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                                   <option value="2" ${aiDiff === 2 ? 'selected' : ''}>${esc(tr().engineUi.diffEasy)}</option>
                                   <option value="1" ${aiDiff === 1 ? 'selected' : ''}>${esc(tr().engineUi.diffNormal)}</option>
                                   <option value="0" ${aiDiff === 0 ? 'selected' : ''}>${esc(tr().engineUi.diffBrutal)}</option>
+                                  <option value="3" ${aiDiff === 3 ? 'selected' : ''}>VERA AI</option>
                                 </select>`
                               : ''
                           }
@@ -1080,7 +1082,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         const s = state.activeRoom.seats.find((x) => x.id === sel.dataset.roomAiDiff);
         if (s && s.isAi) {
           const v = Number(sel.value);
-          s.aiDifficulty = v === 0 ? 0 : v === 2 ? 2 : 1;
+          s.aiDifficulty = wireNameToAiDifficulty(v);
           s.os = aiDifficultyToOs(s.aiDifficulty);
           state.activeRoom.revision++;
           ctx.renderAll();

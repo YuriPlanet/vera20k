@@ -32,7 +32,7 @@ fn strength(seat: Option<AiDifficulty>) -> u32 {
     match seat {
         Some(AiDifficulty::Easy) => 1,
         Some(AiDifficulty::Normal) => 2,
-        Some(AiDifficulty::Hard) | None => 3,
+        Some(AiDifficulty::Hard | AiDifficulty::Vera) | None => 3,
     }
 }
 
@@ -280,6 +280,7 @@ pub fn apply_seat_action(
                 AiDifficulty::Easy => SkirmishAiRowType::Easy,
                 AiDifficulty::Normal => SkirmishAiRowType::Normal,
                 AiDifficulty::Hard => SkirmishAiRowType::Hard,
+                AiDifficulty::Vera => SkirmishAiRowType::Vera,
             },
             SeatAction::RemoveAi if active => SkirmishAiRowType::None,
             SeatAction::RemoveAi | SeatAction::CloseAll | SeatAction::OpenClosed => continue,

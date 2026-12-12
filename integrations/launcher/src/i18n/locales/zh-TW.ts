@@ -460,6 +460,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       fillEasyAi: '以簡單 AI 填滿',
       fillNormalAi: '以普通 AI 填滿',
       fillHardAi: '以冷酷 AI 填滿',
+      fillVeraAi: '以 VERA AI 填滿',
       fillRandomAi: '以隨機難度 AI 填滿',
       add4Ai: '+4 AI（自動位置）',
       add8Ai: '+8 AI（自動位置）',

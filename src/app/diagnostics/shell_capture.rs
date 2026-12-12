@@ -1733,7 +1733,8 @@ where
                     "easy" => AiDifficulty::Easy,
                     "normal" => AiDifficulty::Normal,
                     "hard" => AiDifficulty::Hard,
-                    _ => bail!("--online-ai requires easy, normal or hard"),
+                    "vera" => AiDifficulty::Vera,
+                    _ => bail!("--online-ai requires easy, normal, hard or vera"),
                 };
                 set_once(&mut online_ai, difficulty, "--online-ai")?;
             }

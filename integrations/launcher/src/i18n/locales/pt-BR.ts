@@ -460,6 +460,7 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
       fillEasyAi: 'Preencher com IA fácil',
       fillNormalAi: 'Preencher com IA normal',
       fillHardAi: 'Preencher com IA brutal',
+      fillVeraAi: 'Preencher com VERA AI',
       fillRandomAi: 'Preencher com IA aleatória',
       add4Ai: '+4 IAs (Início auto)',
       add8Ai: '+8 IAs (Início auto)',

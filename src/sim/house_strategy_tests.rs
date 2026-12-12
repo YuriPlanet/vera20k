@@ -1406,3 +1406,25 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         "the living yard takes the centre, not the nearer zero-health yard or unit"
     );
 }
+
+#[test]
+fn next_gen_holds_off_the_native_fire_sale_while_assessing_a_setback() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let (mut sim, rules, owner, building) = last_legs_fixture("VeraAI=yes");
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    assert!(house.plays_commander());
+    sim.session.set_binary_frame_for_test(4000);
+    building_strategy(
+        &mut sim,
+        &rules,
+        owner,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(!selling(&sim, building));
+    assert!(!sim.houses[&owner].strategy_emergency().all_to_hunt_bias());
+}

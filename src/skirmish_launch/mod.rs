@@ -513,12 +513,33 @@ pub enum AiDifficulty {
     Easy,
     Normal,
     Hard,
+    /// The adaptive commander uses Hard's native rules and economy.
+    Vera,
 }
 
 impl AiDifficulty {
+    /// Room and launcher identifiers. Keep the three original codes stable.
+    pub const fn seat_code(self) -> i32 {
+        match self {
+            Self::Vera => 3,
+            _ => self.as_i32(),
+        }
+    }
+
+    pub const fn from_seat_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Hard),
+            1 => Some(Self::Normal),
+            2 => Some(Self::Easy),
+            3 => Some(Self::Vera),
+            _ => None,
+        }
+    }
+
+    /// The native difficulty tables still have only three entries.
     pub const fn as_i32(self) -> i32 {
         match self {
-            Self::Hard => 0,
+            Self::Hard | Self::Vera => 0,
             Self::Normal => 1,
             Self::Easy => 2,
         }
@@ -2265,6 +2286,31 @@ mod tests {
             ],
             SkirmishLaunchOptions::default(),
         )
+    }
+
+    #[test]
+    fn vera_seat_has_its_own_launch_identity_and_a_native_hard_handicap() {
+        let mut session = random_test_session();
+        session.opponents[0].difficulty = AiDifficulty::Hard;
+        session.opponents[1].difficulty = AiDifficulty::Vera;
+        let json = serde_json::to_value(&session).unwrap();
+        assert_eq!(json["opponents"][0]["difficulty"], "Hard");
+        assert_eq!(json["opponents"][1]["difficulty"], "Vera");
+        let restored: SkirmishLaunchSession = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.opponents, session.opponents);
+        assert_eq!(AiDifficulty::Vera.as_i32(), AiDifficulty::Hard.as_i32());
+        for (code, ai) in [
+            AiDifficulty::Hard,
+            AiDifficulty::Normal,
+            AiDifficulty::Easy,
+            AiDifficulty::Vera,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(ai.seat_code(), code as i32);
+            assert_eq!(AiDifficulty::from_seat_code(code as i32), Some(ai));
+        }
     }
 
     #[test]

@@ -30,7 +30,11 @@ fn seat(rules: &RuleSet, name: &str, human: bool, original_ai: bool) -> Normaliz
             HouseDifficulty::Hard
         },
         commander: None,
-        original_ai,
+        ai_profile: if human || original_ai {
+            AiProfile::Original
+        } else {
+            AiProfile::Vera
+        },
         previous_vera: false,
     }
 }
@@ -588,4 +592,40 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         house(&no_vera_sim, "Brutal").economy().available_money() - before,
         1000
     );
+}
+
+#[test]
+fn vera_seat_shares_brutal_economy_but_only_it_uses_adaptive_tactics() {
+    for enabled in [true, false] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n[General]\nVeraAI={enabled}\n"
+        )))
+        .unwrap();
+        use crate::skirmish_launch::{AiDifficulty, battle_session};
+        let country = LaunchCountry::from_country_index(0);
+        let mut session = battle_session(
+            "test.map",
+            &[(country, AiDifficulty::Hard), (country, AiDifficulty::Vera)],
+        );
+        let sim = launched(&rules, &super::normalized_launch_slots(&session));
+        let stable = house(&sim, "Computer1");
+        let adaptive = house(&sim, "Computer2");
+        session.opponents[1].difficulty = AiDifficulty::Hard;
+        let both_stable = launched(&rules, &super::normalized_launch_slots(&session));
+        assert_eq!(sim.state_hash() != both_stable.state_hash(), enabled);
+        assert_eq!(stable.difficulty(), HouseDifficulty::Hard);
+        assert_eq!(stable.difficulty(), adaptive.difficulty());
+        assert_eq!(stable.plays_commander(), enabled);
+        assert_eq!(adaptive.plays_commander(), enabled);
+        if enabled {
+            let stable = stable.ai_rules(&rules).vera_brain_tuning().unwrap();
+            let adaptive = adaptive.ai_rules(&rules).vera_brain_tuning().unwrap();
+            assert!(!stable.next_gen);
+            assert!(adaptive.next_gen);
+            assert_eq!(stable.virtual_purifiers, adaptive.virtual_purifiers);
+            assert_eq!((stable.rally_distance, adaptive.rally_distance), (14, 10));
+        } else {
+            assert_eq!(adaptive.ai_profile(), AiProfile::Original);
+        }
+    }
 }
