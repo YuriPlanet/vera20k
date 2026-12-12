@@ -381,8 +381,11 @@ worktree, so the runner starts one only when it can matter:
 Between passes the cache can exceed its budgets; the free-space reserve is still
 measured on every invocation. Defaults are **40 GiB total compiler
 cache**, **16 GiB incremental cache**, and **12 GiB minimum free space** per cache
-volume. A pass that finds the reserve short trims until **8 GiB of headroom**
-above it is free, so the next build does not need another pass at once. Set
+volume. When the reserve is short, retention aims to free **8 GiB of headroom**
+above it. It seeks the full amount from disposable files and idle profiles.
+Before discarding another active profile's entire incremental cache it allows
+the last quarter of the headroom (at most 2 GiB) to go unmet. With the defaults
+that protects active caches once 18 GiB is free. Set
 `VERA20K_CACHE_GIB`, `VERA20K_INCREMENTAL_GIB`, `VERA20K_MIN_FREE_GIB` and
 `VERA20K_FREE_HEADROOM_GIB`, or pass `--cache-gib`, `--incremental-gib`, and
 `--min-free-gib` before `--`; they set the policy the next pass applies. Sizes
@@ -441,8 +444,8 @@ directory (`debug`, `fast`, `release`) at a time and least recently used first,
 so the most recent work keeps all of its own. Recency is the last run the
 registry records for that profile, or its cache's last run where none is
 recorded; a run registers when it starts and when Cargo ends. A short reserve evicts profiles in
-that order until the headroom is free; the budgets evict only profiles unused for
-an hour (`ACTIVE_PROFILE_SECONDS`). Outside a clear, working sessions and sessions
+that order subject to the headroom rule above. The budgets evict only profiles
+unused for an hour (`ACTIVE_PROFILE_SECONDS`). Outside a clear, working sessions and sessions
 containing links or unknown files stay protected. Shared compiler objects are eligible only when every inode alias
 is accounted for in registered caches and required debug-reference paths survive.
 Unknown external hardlinks remain protected; the cleaner never unlinks a required
