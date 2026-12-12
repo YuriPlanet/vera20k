@@ -512,8 +512,9 @@ pub enum AiDifficulty {
     #[default]
     Easy,
     Normal,
+    /// Westwood Brutal, using the match's original Hard rules.
     Hard,
-    /// The adaptive commander uses Hard's native rules and economy.
+    /// Adaptive VERA commander. Its native difficulty index remains Hard.
     Vera,
 }
 
@@ -1162,13 +1163,12 @@ pub struct SkirmishLaunchSession {
     /// controller; otherwise the native AI plays it. Left out while empty,
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
-    /// VERA AI: the computer seats (their `raw_slot_index`) that play
-    /// Original AI whatever the match's `[General] VeraAI=` says
-    /// (docs/en/vera-ai.md). No room offers it yet; sim-bench seats one AI
-    /// against the other with it. Left out while empty, so a launch without
-    /// such seats serializes as before. A replay rebuilds its seats without
-    /// it, as it does the mod AI seats.
+    /// Explicit Original AI overrides for comparisons and recorded seats.
+    /// New Brutal seats already use Original AI without an override.
     pub original_ai_slots: Vec<u8>,
+    /// Historical Hard seats played by the earlier VERA commander. Only
+    /// replays and controlled comparisons request this profile.
+    pub legacy_commander_slots: Vec<u8>,
     /// VERA seats that use the pre-commander team AI. Historical replays
     /// and benchmark matches set this before the houses generate their bases.
     pub previous_vera_slots: Vec<u8>,
@@ -1205,6 +1205,8 @@ struct LaunchSessionView<'a> {
     mod_ai_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_seats")]
     original_ai_slots: &'a [u8],
+    #[serde(skip_serializing_if = "no_seats")]
+    legacy_commander_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_seats")]
     previous_vera_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_bots")]
@@ -1263,6 +1265,8 @@ struct SkirmishLaunchSessionInput {
     mod_ai_slots: Vec<u8>,
     #[serde(default)]
     original_ai_slots: Vec<u8>,
+    #[serde(default)]
+    legacy_commander_slots: Vec<u8>,
     #[serde(default)]
     previous_vera_slots: Vec<u8>,
     #[serde(default)]
@@ -1330,6 +1334,7 @@ impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
         session.retain_recorded_house_roster(input.pre_fill_house_roster);
         session.mod_ai_slots = input.mod_ai_slots;
         session.original_ai_slots = input.original_ai_slots;
+        session.legacy_commander_slots = input.legacy_commander_slots;
         session.previous_vera_slots = input.previous_vera_slots;
         session.set_bot_seats(input.bot_seats)?;
         Ok(session)
@@ -1496,8 +1501,27 @@ impl SkirmishLaunchSession {
             options,
             mod_ai_slots: Vec::new(),
             original_ai_slots: Vec::new(),
+            legacy_commander_slots: Vec::new(),
             previous_vera_slots: Vec::new(),
             bot_seats: Vec::new(),
+        }
+    }
+
+    /// The selected controller, before applying campaign or match-wide
+    /// restrictions. Both Brutal and VERA AI index the Hard difficulty row.
+    pub fn computer_profile(&self, opponent: &SkirmishAiSlot) -> crate::rules::vera_ai::AiProfile {
+        use crate::rules::vera_ai::AiProfile;
+        let slot = opponent.raw_slot_index;
+        if self.original_ai_slots.contains(&slot) {
+            return AiProfile::Original;
+        }
+        if self.previous_vera_slots.contains(&slot) || self.legacy_commander_slots.contains(&slot) {
+            return AiProfile::Vera;
+        }
+        match opponent.difficulty {
+            AiDifficulty::Hard => AiProfile::Original,
+            AiDifficulty::Vera => AiProfile::Adaptive,
+            AiDifficulty::Normal | AiDifficulty::Easy => AiProfile::Vera,
         }
     }
 
@@ -1591,6 +1615,7 @@ impl SkirmishLaunchSession {
             options: &self.options,
             mod_ai_slots: &self.mod_ai_slots,
             original_ai_slots: &self.original_ai_slots,
+            legacy_commander_slots: &self.legacy_commander_slots,
             previous_vera_slots: &self.previous_vera_slots,
             bot_seats: &self.bot_seats,
         }

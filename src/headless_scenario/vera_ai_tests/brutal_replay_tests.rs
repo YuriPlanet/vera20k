@@ -13,12 +13,11 @@ use crate::sim::replay::*;
 #[ignore = "slow; records and rebuilds each generation of Brutal VERA AI with retail assets"]
 fn current_and_pre_commander_brutal_replays_reconstruct_the_recorded_ai() {
     crate::test_fixture::on_game_stack(|| {
+        use crate::skirmish_launch::AiDifficulty;
+        authored_match_reconstructs(AiDifficulty::Hard, false, false, false);
+        authored_match_reconstructs(AiDifficulty::Vera, false, false, false);
         for (previous, legacy_rules) in [(false, false), (false, true), (true, true)] {
-            authored_match_reconstructs(
-                crate::skirmish_launch::AiDifficulty::Hard,
-                previous,
-                legacy_rules,
-            );
+            authored_match_reconstructs(AiDifficulty::Hard, previous, legacy_rules, !previous);
         }
     });
 }
@@ -27,6 +26,7 @@ fn authored_match_reconstructs(
     difficulty: crate::skirmish_launch::AiDifficulty,
     previous: bool,
     legacy_rules: bool,
+    legacy_commander: bool,
 ) {
     use crate::sim::world::{FrameEffects, TickLane};
     let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("retail RA2_DIR"));
@@ -35,6 +35,11 @@ fn authored_match_reconstructs(
         &[(crate::skirmish_launch::LaunchCountry::Russia, difficulty)],
     );
     launch.humans[0].name = "ReplayGuest".to_owned();
+    if legacy_commander {
+        launch
+            .legacy_commander_slots
+            .push(launch.opponents[0].raw_slot_index);
+    }
     if previous {
         launch
             .previous_vera_slots
@@ -150,7 +155,7 @@ fn authored_match_reconstructs(
     )
     .unwrap();
     let marker = serde_json::to_value(&startup).unwrap();
-    let commander = difficulty == crate::skirmish_launch::AiDifficulty::Hard && !previous;
+    let commander = difficulty == crate::skirmish_launch::AiDifficulty::Vera || legacy_commander;
     let expected = commander.then(|| serde_json::json!([launch.opponents[0].raw_slot_index]));
     assert_eq!(marker.get("vera_commander_slots"), expected.as_ref());
     let mut log = ReplayLog::new(ReplayHeader {

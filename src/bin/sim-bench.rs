@@ -64,22 +64,16 @@
 //! the watchers' Houses are observers. The run reports each House's defeat
 //! as it happens and stops once the match is decided.
 //!
-//! `--original-ai 2,4` (skirmish only) has those computer houses, counted from
-//! 1 as their `Computer<n>` names are, play Original AI while the others play
-//! VERA AI (docs/en/vera-ai.md); `--difficulty hard|normal|easy|vera` gives every
-//! computer house that difficulty, and `--country Russia` that country, in
-//! place of the roster's rotation. With
-//! `--watchers 1`, `--computers 2 --difficulty hard --original-ai 2` pits VERA
-//! AI against Original AI: the defeat and decision lines name each house's AI,
-//! and the run ends with one `computer` line per computer house giving what it
-//! has and lost, so a match `--ticks` did not decide still shows who led. Swap
-//! the seat (`--original-ai 1`) on the same seed for the other side of a pair.
+//! `--difficulty hard,vera` seats Westwood Brutal and the adaptive VERA AI.
+//! One difficulty applies to every computer. Use `--original-ai 2,4` to
+//! force those computers to use Original AI at their selected difficulty.
+//! `--legacy-commander 2` selects the former VERA Hard commander on a
+//! Brutal seat for comparisons. Computer numbers start at 1.
 //!
 //! `--fix-original-bugs` (skirmish only) plays the match with the Game
 //! Options' Fix Original Gameplay Bugs on (docs/en/original-bug-fixes.md), as
 //! an offline game whose player ticked it does.
 //!
-//! `--difficulty hard,vera` seats Brutal and the adaptive commander in order.
 //! `--teams 1,1,2,2` assigns the computers to two teams in seat order (0
 //! means unteamed). Team, difficulty and country choices are part of the
 //! replay roster. The benchmark-only AI overrides below cannot be recorded.
@@ -268,6 +262,8 @@ struct Args {
     /// `--previous-vera`: the computer houses, from 1, that play VERA AI
     /// without its commander.
     previous_vera: Vec<usize>,
+    /// Hard seats using the pre-split VERA commander for comparisons.
+    legacy_commander: Vec<usize>,
     /// `--income-cut SEAT:PERCENT`: what each listed computer house loses of
     /// its starting credits and harvests.
     income_cut: Vec<(usize, u8)>,
@@ -339,6 +335,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         original_ai: Vec::new(),
         fix_original_bugs: false,
         previous_vera: Vec::new(),
+        legacy_commander: Vec::new(),
         seat_vera: Vec::new(),
         vera_tuning: None,
         income_cut: Vec::new(),
@@ -416,6 +413,14 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                     match number(seat.to_string())? as usize {
                         0 => return Err("--original-ai counts computer houses from 1".into()),
                         seat => args.original_ai.push(seat),
+                    }
+                }
+            }
+            "--legacy-commander" => {
+                for seat in value()?.split(',') {
+                    match number(seat.to_string())? as usize {
+                        0 => return Err("--legacy-commander counts computer houses from 1".into()),
+                        seat => args.legacy_commander.push(seat),
                     }
                 }
             }
@@ -553,6 +558,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     }
     let overrides = !args.original_ai.is_empty()
         || !args.previous_vera.is_empty()
+        || !args.legacy_commander.is_empty()
         || !args.income_cut.is_empty()
         || args.vera_tuning.is_some()
         || !args.seat_vera.is_empty();
@@ -564,7 +570,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         || args.fix_original_bugs;
     if seats_ai && args.scenario != ScenarioKind::Skirmish {
         return Err(
-            "--original-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty, --country, --teams and --fix-original-bugs are skirmish options"
+            "--original-ai, --previous-vera, --legacy-commander, --income-cut, --seat-vera-ai-ini, --difficulty, --country, --teams and --fix-original-bugs are skirmish options"
                 .to_string(),
         );
     }
@@ -1056,6 +1062,7 @@ fn house_kind(house: &HouseState) -> &'static str {
         (false, AiProfile::Vera | AiProfile::Adaptive) if house.bench_handicap().vera_seat > 0 => {
             "computer, seat VERA AI"
         }
+        (false, AiProfile::Vera) if house.plays_commander() => "computer, legacy VERA commander",
         (false, AiProfile::Vera) => "computer, standard",
         (false, AiProfile::Adaptive) => "computer, VERA AI",
         (false, AiProfile::Original) => "computer, Original AI",
@@ -1149,6 +1156,19 @@ fn seat_computers(
             computer.country = country;
             computer.country_random = false;
         }
+    }
+    for &seat in &args.legacy_commander {
+        let computer = session
+            .opponents
+            .get(seat - 1)
+            .ok_or_else(|| format!("--legacy-commander: no computer seat {seat}"))?;
+        if computer.difficulty != AiDifficulty::Hard
+            || args.original_ai.contains(&seat)
+            || args.previous_vera.contains(&seat)
+        {
+            return Err("--legacy-commander needs a Hard seat without another AI override".into());
+        }
+        session.legacy_commander_slots.push(computer.raw_slot_index);
     }
     Ok(session)
 }
@@ -1528,7 +1548,7 @@ fn main() -> Result<(), String> {
                  [--types E1,E2,MTNK,HTNK] [--order-spread 30] [--return-at T] (march) \
                  [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] \
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
-                 [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] \
+                 [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] [--legacy-commander 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
                  [--difficulty hard|normal|easy|vera or list (skirmish)] [--teams 1,1,2,2 (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
@@ -2001,8 +2021,42 @@ mod skirmish_roster_tests {
     }
 
     #[test]
+    fn westwood_brutal_bench_keeps_the_old_commander_available_by_explicit_override() {
+        let args = parse_args_from(
+            [
+                "--ra2-dir",
+                ".",
+                "--scenario",
+                "skirmish",
+                "--difficulty",
+                "hard,hard,vera",
+                "--legacy-commander",
+                "2",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .unwrap();
+        let roster = skirmish_session(&args, 3).unwrap();
+        let profiles: Vec<_> = roster
+            .opponents
+            .iter()
+            .map(|ai| roster.computer_profile(ai))
+            .collect();
+        assert_eq!(
+            profiles,
+            [AiProfile::Original, AiProfile::Vera, AiProfile::Adaptive]
+        );
+    }
+
+    #[test]
     fn recording_refuses_non_replayable_overrides() {
-        for flag in ["--income-cut", "--original-ai", "--previous-vera"] {
+        for flag in [
+            "--income-cut",
+            "--original-ai",
+            "--previous-vera",
+            "--legacy-commander",
+        ] {
             let value = if flag == "--income-cut" { "1:5" } else { "1" };
             assert!(recording(&[flag, value]).is_err());
         }
