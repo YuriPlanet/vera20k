@@ -813,8 +813,8 @@ tools under the common Git directory. Installation refuses existing hooks
 and custom hooks paths. Removal checks hook contents before disabling them.
 A visit already underway can finish.
 
-The worker checks the primary volume once per minute. At 30 GB free or
-more, it skips the cache inventory. Below 30 GB it seeks another 6 GiB of
+The worker checks the primary volume once per minute when idle. At 30 GB
+free or more, it skips the eviction inventory. Below 30 GB it seeks another 6 GiB of
 headroom from idle caches. It uses the build queue, existing ownership checks,
 binary dependency inspection, fresh free-space readings and a ten-minute
 cooldown between passes. It skips busy builds and tests. After three minutes
@@ -852,7 +852,11 @@ atomic replacement. A racing build wins. Compression and verification run
 outside the build lock. Snapshot and publication require nonblocking checkout,
 shared build and admission locks. An exclusive benchmark prevents new batches.
 This does not change the compiler flags, require USB for building, or discard
-an incremental graph. Worker counters show allocation savings since startup.
+an incremental graph. An ongoing compression pass can refill 2 GiB above the trigger while it
+keeps saving space. During long waits in the build queue, compaction
+continues on unlocked checkouts using the same nonblocking locks. An
+exclusive job still takes precedence. Worker counters show allocation
+savings since startup.
 
 For a one-time migration of older, dormant worktrees, preview a linked
 checkout with `python -m tools.share_idle_sources /path/to/checkout` from

@@ -62,3 +62,61 @@ class Hooks(unittest.TestCase):
             storage_hooks.configure(self.root, remove=True)
             self.assertFalse((self.folder / 'enabled').exists())
             self.assertFalse(any((self.hooks / name).exists() for name in storage_hooks.HOOKS))
+
+
+class WorkerScheduling(unittest.TestCase):
+    def test_only_queued_visits_get_a_concurrent_batch(self):
+        import threading
+        batched = threading.Event()
+        batch_threads = []
+        reports = []
+
+        def compress(status):
+            batch_threads.append(threading.current_thread())
+            batched.set()
+            return False
+
+        def maintain(root, sustained, on_queue):
+            if sustained:
+                on_queue({'state': 'queued'})
+                self.assertTrue(batched.wait(3))
+                raise ValueError('sweep failed')
+            return {'state': 'busy'}
+
+        with patch.object(storage_hooks.storage_maintenance, 'maintain', side_effect=maintain):
+            result = storage_hooks._visit(None, False, compress, reports.append)
+            self.assertEqual(result['state'], 'busy')
+            self.assertFalse(batch_threads)
+            with self.assertRaisesRegex(ValueError, 'sweep failed'):
+                storage_hooks._visit(None, True, compress, reports.append)
+        self.assertEqual(len(batch_threads), 1)
+        self.assertFalse(batch_threads[0].is_alive())
+        self.assertEqual(reports[0]['state'], 'queued')
+
+    def test_refill_continues_across_trigger_only_while_saving_space(self):
+        from types import SimpleNamespace
+        from tools import _cargo_cache as cache
+        low = storage_hooks.storage_maintenance.POLICY.min_free_bytes
+        statuses = [dict(state='reserve_met', free_bytes=low + 1),
+                    dict(state='busy', free_bytes=low - 1),
+                    dict(state='reserve_met', free_bytes=low + 1),
+                    dict(state='reserve_met', free_bytes=low + 1)]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp).resolve()
+            marker = path / 'enabled'
+            cache._write(marker, {'version': Path(storage_hooks.__file__).parents[1].name})
+            def next_visit(seconds):
+                if visit.call_count == len(statuses):
+                    marker.unlink()
+            with (patch.object(storage_hooks, '_visit', side_effect=statuses) as visit,
+                  patch.object(storage_hooks.os, 'nice'),
+                  patch.object(storage_hooks.time, 'sleep', side_effect=next_visit),
+                  patch.object(storage_hooks.shutil, 'disk_usage', return_value=SimpleNamespace(free=low + 1)),
+                  patch.object(storage_hooks._cargo_compress, 'compact', side_effect=[
+                      {'files': 2, 'saved_allocated_bytes': 400},
+                      {'files': 0, 'saved_allocated_bytes': 0},
+                  ]) as compact):
+                storage_hooks._worker(path, path)
+            self.assertEqual(compact.call_count, 2)
+            compact.assert_called_with(path, path, low + 2 * cache.GIB)
+            self.assertEqual(cache._json(path / 'status.json')['saved_allocated_bytes'], 400)
