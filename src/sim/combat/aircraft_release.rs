@@ -25,7 +25,7 @@ use crate::sim::world::human_player_client_set;
 use crate::sim::world::sight_height_grid;
 use crate::sim::world::sight_reveal_config;
 
-#[cfg(all(test, tests_sim_combat_a_c))]
+#[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 #[path = "aircraft_release_tests.rs"]
 mod tests;
 

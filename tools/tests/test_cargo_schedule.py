@@ -126,6 +126,49 @@ class ScheduleTests(unittest.TestCase):
                     self.assertFalse(next_job.finish_cargo())
             self.assertTrue(first.finish_cargo())
 
+    def test_a_warm_third_checkout_reuses_a_vacated_primary_slot(self):
+        third = self.store / 'targets/c'
+        (third / 'debug/.fingerprint').mkdir(parents=True)
+        (self.other / 'fast/.fingerprint').mkdir(parents=True)
+        (self.other / 'fast/vera20k').touch()
+        with ExitStack() as game_run:
+            with self.admit(self.target) as first:
+                first.start_cargo()
+                game = game_run.enter_context(self.admit(self.other, profile='fast', options=GAME))
+                game.start_cargo()
+                self.assertFalse(first.finish_cargo())
+            # All the normal peer, headroom and benchmark checks still apply.
+            with self.assertRaises(TimeoutError), self.admit(third, options=['build']):
+                self.fail('admitted a second heavy compiler')
+            with self.assertRaises(TimeoutError), self.admit(third, policy=replace(self.policy, min_free_bytes=1)):
+                self.fail('ignored a different retention policy')
+            with patch.object(schedule.shutil, 'disk_usage') as disk:
+                disk.return_value.free = 29
+                with self.assertRaises(TimeoutError), self.admit(third):
+                    self.fail('ignored the free-space reserve')
+            with self.admit(third) as refill:
+                self.assertTrue(refill.joining)
+                self.assertLessEqual(refill.jobs, 2)
+                refill.start_cargo()
+                with self.assertRaises(TimeoutError), self.admit(self.other):
+                    self.fail('three simultaneous compiles')
+                with self.assertRaises(TimeoutError), cargo_run.build_lock(self.store / 'cargo.lock', 0):
+                    self.fail('benchmark overlapped a refill')
+                self.assertFalse(game.finish_cargo())
+                game_run.close()
+                self.assertTrue(refill.finish_cargo())
+
+    def test_old_secondary_never_inherits_a_stale_owners_slot_record(self):
+        with self.admit(self.target) as first:
+            first.start_cargo()
+            with self.admit(self.other) as second:
+                second.start_cargo()
+                self.assertFalse(second.finish_cargo())
+            self.assertTrue(first.finish_cargo())
+        with cargo_run.file_lock(self.store / 'secondary.lock', time.monotonic()):
+            with self.assertRaises(TimeoutError), self.admit(self.other):
+                self.fail('shared with a legacy runner using stale metadata')
+
     def test_longer_second_job_keeps_the_build_lock_if_the_first_finishes(self):
         with ExitStack() as second_run:
             with self.admit(self.target) as first:

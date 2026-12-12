@@ -37,27 +37,32 @@ fn enemy_sensed_prefilter(entity: &crate::sim::game_entity::GameEntity) -> bool 
     }
 }
 
+/// `IsCellInPlayfield(GetCoords, 1)` for the radar, through the pass's
+/// isolated query `cells`: the pass may read the live world, and an object
+/// off the map makes the lookup stamp the Dummy, which must stay the
+/// simulation's.
 pub fn radar_fresh_mode_one_membership(
     entity: &impl crate::render::snapshot::SnapshotObject,
     playfield_bounds: Option<crate::map::playfield::PlayfieldBounds>,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
     let Some(bounds) = playfield_bounds else {
         // Presentation-only/headless fixtures without an installed MapClass
         // authority preserve their historical admission behavior.
         return true;
     };
-    let Some(resolved_terrain) = resolved_terrain else {
+    let Some(cells) = cells else {
         // A configured LocalSize without its CellClass level/slope authority
         // cannot be replaced by a rectangular or geometry-only approximation.
         return false;
     };
     // ObjectClass virtual `GetCoords`.
     let [x, y] = entity.center_xy();
-    crate::sim::cell_rect::cell_is_in_playfield_leptons(
-        (x, y, 0),
+    crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
+        radar_packed_cell_from_leptons(x, y),
         Some(bounds),
-        Some(resolved_terrain),
+        Some(cells.terrain()),
+        Some(cells),
     )
 }
 
@@ -546,8 +551,7 @@ pub fn build_radar_object_update(
     let conceal = !full_visibility && conceal_unseen && !allied_with_current_player;
     let effective_type_invisible =
         object.is_some_and(|object| object.invisible || object.invisible_in_game);
-    let fresh_in_playfield =
-        radar_fresh_mode_one_membership(entity, playfield_bounds, resolved_terrain);
+    let fresh_in_playfield = radar_fresh_mode_one_membership(entity, playfield_bounds, cells);
     let cloak_state = entity.cloak_state();
     let veteran_radar_invisible = object.is_some_and(|object| {
         has_weapon_ability(
