@@ -69,7 +69,10 @@
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
-//! overrides), the per-projectile gravity (a
+//! overrides), the ApproachTarget pursuit and in-range stop (`[General]
+//! ApproachTarget.StopWhenInRange` and a TechnoType's
+//! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
+//! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the

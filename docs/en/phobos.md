@@ -138,6 +138,7 @@ Supported extensions:
 - [Building start facing](phobos-building-start-facing.md) (`BuildingStartFacing`/`BuildingStartFacing.Random` globally and `StartFacing`/`StartFacing.Random` per building type)
 - [Crate improvements](phobos-crate-improvements.md) (`CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold` and a vehicle type's `CrateGoodie.RerollChance`)
 - [Targeting over-optimization switch](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` makes a ring scan visit every ring instead of stopping at `radius/4` or `radius/2`)
+- [Pursuing the target during ApproachTarget](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` makes the Target itself the destination and `ApproachTarget.StopWhenInRange` stops in range, with their legacy aliases)
 
 ## Original project and authors
 

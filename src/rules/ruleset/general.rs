@@ -1669,6 +1669,12 @@ pub struct GeneralRules {
     /// `RulesClass::ReadGeneral` reads it through `CCINIClass::ReadInt
     /// 0x005276D0` at `0x0066FFEB`; the constructor writes 5 (`0x00666835`).
     pub harvester_too_far_distance: i32,
+    /// Phobos `RulesExt::ApproachTarget_StopWhenInRange`:
+    /// `[General] ApproachTarget.StopWhenInRange=`, with
+    /// `AttackMove.StopWhenTargetAcquired=` read first as the legacy alias.
+    /// A mover whose Target is in range stops instead of continuing its
+    /// Approach. Constructor false.
+    pub approach_target_stop_when_in_range: bool,
     /// `Rules+0xDF8`, `[General] ApproachTargetResetMultiplier=`: read through
     /// `INIClass::ReadInt 0x005276D0` at `0x00670150` (retail `1.5` is 1);
     /// constructor 1. A returning slave re-paths when its NavCom has drifted
@@ -2646,6 +2652,7 @@ impl Default for GeneralRules {
             alternate_flh_on_turret: true,
             alternate_flh_apply_vehicle: false,
             timer_blink_color_scheme: 5,
+            approach_target_stop_when_in_range: false,
             harvester_too_far_distance: 5,
             approach_target_reset_multiplier: 1,
             chrono_harv_too_far_distance: 50,
@@ -4052,6 +4059,10 @@ impl GeneralRules {
                 )
             }),
             harvester_too_far_distance: general.read_int("HarvesterTooFarDistance", 5),
+            approach_target_stop_when_in_range: phobos_read(|| {
+                let legacy = general.read_bool("AttackMove.StopWhenTargetAcquired", false);
+                general.read_bool("ApproachTarget.StopWhenInRange", legacy)
+            }),
             approach_target_reset_multiplier: general.read_int("ApproachTargetResetMultiplier", 1),
             chrono_harv_too_far_distance: general.read_int("ChronoHarvTooFarDistance", 50),
             harvester_load_rate: general.read_int("HarvesterLoadRate", 2),

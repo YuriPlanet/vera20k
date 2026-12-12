@@ -548,6 +548,21 @@ impl RuleSet {
                 .unwrap_or(self.general.infantry_auto_deploy)
     }
 
+    /// Phobos `ApproachTarget.PursuitTarget`: the type's value, effective
+    /// only while the Phobos switch is on.
+    pub fn approach_target_pursuit_for(&self, ty: &ObjectType) -> bool {
+        self.phobos() && ty.approach_target_pursuit_target()
+    }
+
+    /// Phobos `ApproachTarget.StopWhenInRange`: the type's nullable, then
+    /// `[General]`, effective only while the Phobos switch is on.
+    pub fn approach_target_stop_when_in_range_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty
+                .approach_target_stop_when_in_range()
+                .unwrap_or(self.general.approach_target_stop_when_in_range)
+    }
+
     /// Phobos `ProneSpeed`, resolved the way the hook at original `0x00521D94`
     /// resolves it: the InfantryType's own value, then the global that the
     /// type's `Crawls=` selects.

@@ -1057,6 +1057,17 @@ impl ObjectType {
         self.is_dropship
     }
 
+    /// Phobos `TechnoTypeExt::ApproachTarget_PursuitTarget`.
+    pub const fn approach_target_pursuit_target(&self) -> bool {
+        self.approach_target_pursuit_target
+    }
+
+    /// Phobos `TechnoTypeExt::ApproachTarget_StopWhenInRange`; `None`
+    /// inherits `[General] ApproachTarget.StopWhenInRange=`.
+    pub const fn approach_target_stop_when_in_range(&self) -> Option<bool> {
+        self.approach_target_stop_when_in_range
+    }
+
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`, unset when the key is
     /// absent.
     pub const fn infantry_auto_deploy(&self) -> Option<bool> {
