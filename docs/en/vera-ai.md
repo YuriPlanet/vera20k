@@ -512,11 +512,14 @@ percent from `Computer1`'s starting credits and from every load its harvesters
 bring in, so the commander can be tried with less money than the AI it plays.
 `--countries Russia,America` gives each computer its own country.
 `--vera-ai-ini <path>` reads VERA AI's values from that file in place of the
-built-in profiles for the whole run, including VERA AI seats. Supply
+built-in VERA profiles for the whole run. Original AI always keeps the
+match’s own values. Supply
 a complete file with `NextGen=yes` to test adaptive tactics. The game never
 reads it. `--seat-vera-ai-ini 2:<path>` has `Computer2` alone read VERA AI's
 values from that file, so two VERA AIs with different values can play each
-other. These options are for testing only.
+other. Targeting a Westwood seat with this flag returns an error. For a
+comparison against the earlier Hard commander, select it explicitly with
+`--legacy-commander 2`. These options are for testing only.
 
 For a team skirmish give one team number per computer in seat order, with
 1 to 15 for teams and zero for an unteamed seat. This records a 2v2 on

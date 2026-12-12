@@ -1069,6 +1069,25 @@ fn house_kind(house: &HouseState) -> &'static str {
     }
 }
 
+/// A seat-specific tuning file must reach a VERA controller. Check the
+/// actual house after map and mod rules have selected its AI.
+fn seat_tuning_index(args: &Args, seat: usize, profile: AiProfile) -> Result<u8, String> {
+    let Some(index) = args
+        .seat_vera
+        .iter()
+        .position(|(number, _)| *number == seat)
+    else {
+        return Ok(0);
+    };
+    if profile == AiProfile::Original {
+        return Err(format!(
+            "--seat-vera-ai-ini cannot tune Original AI on seat {seat}. Choose vera or use --legacy-commander {seat} with hard, and check the map's VeraAI setting."
+        ));
+    }
+    // Installed seat overrides are numbered from one.
+    Ok((index + 1) as u8)
+}
+
 /// `--previous-vera`, `--income-cut` and `--seat-vera-ai-ini` put on the
 /// computer houses, counted from 1 in `Computer<n>` order.
 fn handicap_computers(
@@ -1105,12 +1124,7 @@ fn handicap_computers(
                 .iter()
                 .find(|(cut_seat, _)| *cut_seat == seat)
                 .map_or(0, |(_, percent)| *percent),
-            // The seat's place in the installed list, counted from 1.
-            vera_seat: args
-                .seat_vera
-                .iter()
-                .position(|(vera_seat, _)| *vera_seat == seat)
-                .map_or(0, |index| index as u8 + 1),
+            vera_seat: seat_tuning_index(args, seat, simulation.houses()[&owner].ai_profile())?,
         };
         simulation.handicap_house_for_bench(owner, handicap, rules);
     }
@@ -2022,7 +2036,7 @@ mod skirmish_roster_tests {
 
     #[test]
     fn westwood_brutal_bench_keeps_the_old_commander_available_by_explicit_override() {
-        let args = parse_args_from(
+        let mut args = parse_args_from(
             [
                 "--ra2-dir",
                 ".",
@@ -2047,6 +2061,16 @@ mod skirmish_roster_tests {
             profiles,
             [AiProfile::Original, AiProfile::Vera, AiProfile::Adaptive]
         );
+
+        assert_eq!(seat_tuning_index(&args, 1, profiles[0]).unwrap(), 0);
+        args.seat_vera = vec![(1, String::new()), (2, String::new()), (3, String::new())];
+        assert!(
+            seat_tuning_index(&args, 1, profiles[0])
+                .unwrap_err()
+                .contains("Original AI")
+        );
+        assert_eq!(seat_tuning_index(&args, 2, profiles[1]).unwrap(), 2);
+        assert_eq!(seat_tuning_index(&args, 3, profiles[2]).unwrap(), 3);
     }
 
     #[test]
