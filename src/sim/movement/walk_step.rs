@@ -63,6 +63,7 @@ pub(super) fn advance_pure(
     on_bridge: bool,
     body_facing: super::facing_class::FacingClass,
     adjusted_speed: SimFixed,
+    speed_limit: i32,
     prone_crawls: Option<bool>,
     prone_multiplier: Option<f64>,
     native_frame: u32,
@@ -92,7 +93,8 @@ pub(super) fn advance_pure(
     );
     let mut new_facing = body_facing;
     new_facing.snap(desired, native_frame);
-    let proposed = crate::util::native_trig::facing_step_world_xy(current, desired, speed);
+    let proposed =
+        crate::util::native_trig::facing_step_world_xy(current, desired, speed.min(speed_limit));
     let mut new_pos = entity.position;
     new_pos.put_cell_offset(
         SimFixed::from_num(proposed[0] - i32::from(new_pos.rx()) * 256),
@@ -120,6 +122,7 @@ pub(super) fn advance(
     on_bridge: bool,
     body_facing: &mut super::facing_class::FacingClass,
     adjusted_speed: SimFixed,
+    speed_limit: i32,
     prone_crawls: Option<bool>,
     // Phobos `ProneSpeed`: the resolved multiplier, `None` for the retail
     // integer arms.
@@ -133,6 +136,7 @@ pub(super) fn advance(
         on_bridge,
         *body_facing,
         adjusted_speed,
+        speed_limit,
         prone_crawls,
         prone_multiplier,
         native_frame,

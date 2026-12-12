@@ -6,18 +6,16 @@ import { computeLiveHudModel } from '../features/liveHudAndQm';
 import { rankBadgeLabel, renderRankBadgeSvg, resolveRankBadge } from '../features/rankBadges';
 import { CHAT_TRANSLATION_LANGUAGES, normalizeTranslateLang } from '../features/rmgAndChat';
 import type { SettingsTab } from '../features/settingsModal';
+import { playText } from '../features/playText';
 import {
   DEFAULT_UI_LANG,
   UI_LANG_OPTIONS,
   normalizeUiLang,
   type UiLang,
 } from '../i18n/translations';
-import { MAPS } from '../state/catalog';
 import { currentAvatarUrl, persistConfig } from '../state/persistence';
-import { L, esc, hasActiveRoom, isLiveOnline, mapText, state, tr } from '../state/store';
+import { L, esc, hasActiveRoom, isLiveOnline, state, tr } from '../state/store';
 import { pickLongestLabel, resolveEventElement, showToast, wireOncePerElement } from '../ui/dom';
-import { getActiveRoomMapPreview } from '../ui/mapPreviews';
-import { localizeRoomTitle } from '../ui/rosterAndLobbyFormat';
 import { renderChatHeaderIndicators } from './chatDrawers';
 
 export interface PendingUpdateSummary {
@@ -32,7 +30,6 @@ export interface ChromeViewContext {
   renderAll: () => void;
   setTopSection: (section: string, preferredSub?: string) => void;
   setSubTab: (id: string) => void;
-  openActiveRoom: () => void;
   toggleQuickMatch: () => void;
   openAccountModal: (initialTab?: SettingsTab) => void;
   openUpdatesCenter: () => void;
@@ -58,6 +55,7 @@ export function getSubTabsFor(
   getEvaluatedAchievements: ChromeViewContext['getEvaluatedAchievements']
 ): { id: string; label: string }[] {
   const s = tr().subNav;
+  if (section === 'home') return [{ id: 'home', label: playText('home') }];
   if (section === 'custom' || section === 'multiplayer') {
     const watchCount = isLiveOnline()
       ? state.online.liveMatches.length
@@ -89,7 +87,7 @@ export function getSubTabsFor(
     return [
       { id: 'maps', label: s.maps },
       { id: 'badges', label: `${s.badges} (${summary.unlocked}/${summary.total})` },
-      { id: 'mods', label: s.mods },
+      { id: 'mods', label: playText('mods') },
     ];
   }
   if (section === 'replays') return [{ id: 'replays', label: s.replays }];
@@ -287,38 +285,10 @@ export function renderLiveActivityHud(ctx: ChromeViewContext): void {
         return;
       }
       if (target.closest('#hud-pill-jump-btn')) {
-        if (el.dataset.hudKind === 'qm') {
-          activeChromeCtx.setTopSection('multiplayer', 'quickmatch');
-        } else {
-          activeChromeCtx.openActiveRoom();
-        }
+        activeChromeCtx.setTopSection('multiplayer', 'quickmatch');
       }
     });
   });
-
-  const liveRoom = isLiveOnline() && state.online.connected && state.online.room.inRoom;
-  const rm = state.online.room;
-  const r = state.activeRoom;
-  const map = MAPS[r.mapId] || MAPS.heck;
-  const roomPreview = getActiveRoomMapPreview(map);
-  const liveMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
-  const mapName = liveRoom
-    ? String(
-        liveMeta.display_name ||
-          rm.localMapProbe?.displayName ||
-          roomPreview.localEntry?.name ||
-          mapText(map.id).name
-      )
-    : rm.localMapPath && roomPreview.localEntry
-      ? roomPreview.localEntry.name
-      : mapText(map.id).name;
-  const roomName = liveRoom
-    ? rm.channelName || r.name
-    : localizeRoomTitle(r.name, r.nameZh, r.nameDe);
-  const humanSeats = r.seats.filter((s) => !s.isAi);
-  const readyCount = liveRoom
-    ? humanSeats.filter((s) => rm.readyMap[s.name] || s.isHost).length
-    : humanSeats.filter((s) => s.ready).length;
 
   const model = computeLiveHudModel({
     lang: state.lang,
@@ -327,14 +297,6 @@ export function renderLiveActivityHud(ctx: ChromeViewContext): void {
     subTab: state.subTab,
     isLiveOnline: isLiveOnline(),
     onlineConnected: state.online.connected,
-    inOnlineRoom: rm.inRoom,
-    demoRoomJoined: r.joined,
-    roomName,
-    mapName,
-    seatedCount: r.seats.length,
-    maxUsers: r.maxUsers,
-    humanCount: humanSeats.length,
-    readyCount,
     qmSearching: state.qm.searching,
     onlineQmInQueue: state.online.qm.inQueue,
     qmElapsedSec: state.qm.elapsed,
@@ -344,72 +306,38 @@ export function renderLiveActivityHud(ctx: ChromeViewContext): void {
     hud.classList.add('hidden');
     hud.classList.remove('flex');
     delete hud.dataset.hudKind;
-    delete hud.dataset.hudTone;
     delete hud.dataset.hudLang;
-    delete hud.dataset.hudSig;
     hud.innerHTML = '';
     return;
   }
 
   hud.classList.remove('hidden');
   hud.classList.add('flex');
-  hud.dataset.hudTone = model.tone;
-
-  if (model.kind === 'qm') {
-    delete hud.dataset.hudSig;
-    const existingTimer = document.getElementById('hud-pill-qm-timer');
-    const existingPhase = document.getElementById('hud-pill-qm-phase');
-    if (
-      hud.dataset.hudKind === 'qm' &&
-      hud.dataset.hudLang === state.lang &&
-      existingTimer &&
-      existingPhase
-    ) {
-      existingTimer.textContent = model.timerText;
-      existingPhase.textContent = model.phaseText;
-      return;
-    }
-    hud.dataset.hudKind = 'qm';
-    hud.dataset.hudLang = state.lang;
-    hud.innerHTML = `
-      <button type="button" id="hud-pill-jump-btn" class="h-full pl-2.5 pr-2 inline-flex items-center gap-2 text-xs text-[#e4f3ff] hover:text-white hover:bg-[#52a0f2]/16 transition-colors cursor-pointer min-w-0 flex-1 overflow-hidden" title="${esc(model.jumpTitle)}">
-        <span class="relative w-3.5 h-3.5 rounded-full border border-[#6cc4ff]/70 bg-[#071933] inline-flex items-center justify-center shrink-0 overflow-hidden">
-          <span class="qm-radar-sweep"></span>
-          <span class="w-1 h-1 rounded-full bg-[#9ce0ff] relative z-[1]"></span>
-        </span>
-        <span class="font-semibold tracking-wide truncate">${esc(model.label)}</span>
-        <span id="hud-pill-qm-timer" class="font-mono font-bold text-[#82d0ff] tabular-nums shrink-0">${esc(model.timerText)}</span>
-        <span id="hud-pill-qm-phase" class="hidden xl:inline px-1.5 py-0.5 rounded-[2px] bg-[#0b2345]/85 border border-[#5cb4ff]/35 font-mono text-[10px] text-[#9ed4ff] whitespace-nowrap shrink-0">${esc(model.phaseText)}</span>
-        <span class="text-[#78c2ff] text-[11px] shrink-0" aria-hidden="true">↗</span>
-      </button>
-      <button type="button" id="hud-pill-cancel-qm" class="h-full px-2.5 border-l border-[#52a0f2]/28 text-[11px] font-semibold text-[#fecaca] hover:text-white hover:bg-[#6b1d26]/75 transition-colors cursor-pointer shrink-0" title="${esc(model.cancelTitle)}">${esc(model.cancelLabel)}</button>
-    `;
+  const existingTimer = document.getElementById('hud-pill-qm-timer');
+  const existingPhase = document.getElementById('hud-pill-qm-phase');
+  if (
+    hud.dataset.hudLang === state.lang &&
+    existingTimer &&
+    existingPhase
+  ) {
+    existingTimer.textContent = model.timerText;
+    existingPhase.textContent = model.phaseText;
     return;
   }
-
-  const roomSig = `${state.lang}|${model.tone}|${model.roomName}|${model.mapName}|${model.rosterText}|${model.readyText}`;
-  if (hud.dataset.hudKind === 'room' && hud.dataset.hudSig === roomSig) {
-    return;
-  }
-  hud.dataset.hudKind = 'room';
+  hud.dataset.hudKind = model.kind;
   hud.dataset.hudLang = state.lang;
-  hud.dataset.hudSig = roomSig;
-  const dotClass = model.allReady
-    ? 'w-2 h-2 rounded-full bg-[#36e388] live-dot text-[#36e388] shrink-0'
-    : 'w-2 h-2 rounded-full bg-[#62c2ff] live-dot text-[#62c2ff] shrink-0';
-  const readyBadgeClass = model.allReady
-    ? 'px-1.5 py-0.5 rounded-[2px] bg-[#0a3622]/90 border border-[#36e388]/65 font-mono text-[10px] font-bold text-[#6ff7b0] whitespace-nowrap shrink-0'
-    : 'px-1.5 py-0.5 rounded-[2px] bg-[#081d3a]/85 border border-[#52a0f2]/35 font-mono text-[10px] text-[#9ecaff] whitespace-nowrap shrink-0';
   hud.innerHTML = `
-    <button type="button" id="hud-pill-jump-btn" class="h-full px-2.5 inline-flex items-center gap-2 text-xs text-[#e6f3ff] hover:text-white hover:bg-[#52a0f2]/14 transition-colors cursor-pointer min-w-0 w-full" title="${esc(model.jumpTitle)}">
-      <span class="${dotClass}"></span>
-      <span class="font-semibold text-white truncate max-w-[115px] sm:max-w-[150px]">${esc(model.roomName)}</span>
-      <span class="hidden md:inline text-[#6a93be] shrink-0">·</span>
-      <span class="hidden md:inline text-[#9ec6ee] truncate max-w-[110px]">${esc(model.mapName)}</span>
-      <span class="font-mono text-[11px] text-[#84c4ff] tabular-nums shrink-0">${esc(model.rosterText)}</span>
-      <span class="${readyBadgeClass}">${esc(model.readyText)}</span>
-      <span class="${model.allReady ? 'text-[#6ff7b0]' : 'text-[#78c2ff]'} text-[11px] shrink-0" aria-hidden="true">↗</span>
+    <button type="button" id="hud-pill-jump-btn" class="h-full pl-2.5 pr-2 inline-flex items-center gap-2 text-xs text-[#e4f3ff] hover:text-white hover:bg-[#52a0f2]/16 transition-colors cursor-pointer min-w-0 flex-1 overflow-hidden" title="${esc(model.jumpTitle)}">
+      <span class="relative w-3.5 h-3.5 rounded-full border border-[#6cc4ff]/70 bg-[#071933] inline-flex items-center justify-center shrink-0 overflow-hidden">
+        <span class="qm-radar-sweep"></span>
+        <span class="w-1 h-1 rounded-full bg-[#9ce0ff] relative z-[1]"></span>
+      </span>
+      <span class="font-semibold tracking-wide truncate">${esc(model.label)}</span>
+      <span id="hud-pill-qm-timer" class="font-mono font-bold text-[#82d0ff] tabular-nums shrink-0">${esc(model.timerText)}</span>
+      <span id="hud-pill-qm-phase" class="hidden xl:inline px-1.5 py-0.5 rounded-[2px] bg-[#0b2345]/85 border border-[#5cb4ff]/35 font-mono text-[10px] text-[#9ed4ff] whitespace-nowrap shrink-0">${esc(model.phaseText)}</span>
+      <span class="text-[#78c2ff] text-[11px] shrink-0" aria-hidden="true">↗</span>
     </button>
+    <button type="button" id="hud-pill-cancel-qm" class="h-full px-2.5 border-l border-[#52a0f2]/28 text-[11px] font-semibold text-[#fecaca] hover:text-white hover:bg-[#6b1d26]/75 transition-colors cursor-pointer shrink-0" title="${esc(model.cancelTitle)}">${esc(model.cancelLabel)}</button>
   `;
 }
 
@@ -633,6 +561,12 @@ export function renderChrome(ctx: ChromeViewContext): void {
     { id: 'library', label: t.nav.library },
     { id: 'replays', label: t.nav.replays },
   ];
+  const home = document.getElementById('brand-home-btn');
+  if (home) {
+    home.title = playText('home');
+    home.setAttribute('aria-label', home.title);
+    home.setAttribute('aria-current', state.topSection === 'home' ? 'page' : 'false');
+  }
   const pNav = document.getElementById('primary-nav');
   if (pNav) {
     wireOncePerElement(pNav, wiredPrimaryNavs, (el) => {
@@ -663,6 +597,9 @@ export function renderChrome(ctx: ChromeViewContext): void {
   }
 
   patchSubNavDom(ctx);
+  for (const item of document.querySelectorAll<HTMLElement>('#primary-nav [data-top], #sub-nav [data-sub]')) {
+    item.setAttribute('aria-current', item.classList.contains('active') ? 'page' : 'false');
+  }
 
   const ou = t.onlineUi;
   const topAuthBtn = document.getElementById('top-auth-btn');
@@ -690,7 +627,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
   }
   const topSettingsBtn = document.getElementById('settings-top-btn');
   if (topSettingsBtn) {
-    topSettingsBtn.title = L('Settings & Engine', '设置与引擎路径', 'Einstellungen & Engine', 'ตั้งค่า & เอนจิน', 'Cài đặt & Engine');
+    topSettingsBtn.title = L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt');
     topSettingsBtn.setAttribute('aria-label', topSettingsBtn.title);
     topSettingsBtn.onclick = () => ctx.openAccountModal(state.engine.ra2Valid && state.engine.veraBin ? 'game' : 'install');
   }
@@ -760,7 +697,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
     cTrans.classList.toggle('text-[#6f93ba]', normLang === 'Off');
     cTrans.classList.toggle('text-[#cbe6ff]', normLang !== 'Off');
   }
-  const dragResizeTitle = L('Drag to resize', '拖动调整高度', 'Ziehen zum Ändern der Größe', 'ลากเพื่อปรับขนาด', 'Kéo để đổi kích thước');
+  const dragResizeTitle = L('Drag to resize', '拖动调整大小', 'Ziehen zum Ändern der Größe', 'ลากเพื่อปรับขนาด', 'Kéo để đổi kích thước');
   document.getElementById('chat-resize-handle')?.setAttribute('title', dragResizeTitle);
   document.getElementById('players-resize-handle')?.setAttribute('title', dragResizeTitle);
   document.getElementById('chat-close-btn')?.setAttribute('aria-label', L('Close chat', '关闭聊天', 'Chat schließen', 'ปิดแชต', 'Đóng khung chat'));
@@ -770,8 +707,8 @@ export function renderChrome(ctx: ChromeViewContext): void {
     ?.setAttribute('aria-label', L('Send message', '发送消息', 'Nachricht senden', 'ส่งข้อความ', 'Gửi tin nhắn'));
   const cInp = document.getElementById('bottom-chat-input') as HTMLInputElement | null;
   if (cInp) cInp.placeholder = t.chat.placeholder;
-  document.getElementById('chat-toggle-btn')?.classList.toggle('drawer-toggle-active', state.chatOpen);
-  document.getElementById('players-toggle-btn')?.classList.toggle('drawer-toggle-active', state.playersOpen);
+  const chatToggle = document.getElementById('chat-toggle-btn');
+  if (chatToggle) chatToggle.title = `${t.chat.lobbyTab} · ${t.chat.roomTab}`;
   const sFilter = document.getElementById('social-filter') as HTMLInputElement | null;
   if (sFilter) sFilter.placeholder = t.chat.filterCommanders;
 }

@@ -99,6 +99,12 @@ pub fn player_launch_window_size(startup_shell_screen: ScreenSize) -> ScreenSize
 /// loaded without silently becoming a second settings authority.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetailOptionsProfile {
+    // A spawned session may have a host-selected speed or a mission-specific
+    // difficulty. Keep them available to pause/restart without changing the
+    // two [Options] defaults written by formatted_sections.
+    launch_speed: Option<i32>,
+    launch_difficulty: Option<i32>,
+    launch_cheats: Option<bool>,
     // [Options]
     game_speed: i32,
     difficulty: i32,
@@ -536,6 +542,9 @@ impl Default for RetailOptionsProfile {
         // Retail provenance: Options profile defaults —
         // `OptionsClass__SetDefaults` @ `0x005FA350`.
         Self {
+            launch_speed: None,
+            launch_difficulty: None,
+            launch_cheats: None,
             game_speed: 3,
             difficulty: 1,
             // Native relies on the static object's zero initialization for
@@ -1528,10 +1537,10 @@ impl RetailOptionsProfile {
 impl RetailOptionsProfile {
     // [Options]
     pub fn game_speed(&self) -> i32 {
-        self.game_speed
+        self.launch_speed.unwrap_or(self.game_speed)
     }
     pub fn difficulty(&self) -> i32 {
-        self.difficulty
+        self.launch_difficulty.unwrap_or(self.difficulty)
     }
     pub fn scroll_rate(&self) -> i32 {
         self.scroll_rate
@@ -1680,7 +1689,7 @@ impl RetailOptionsProfile {
         self.terrain_deformation
     }
     pub fn skirmish_cheats(&self) -> bool {
-        self.skirmish_cheats
+        self.launch_cheats.unwrap_or(self.skirmish_cheats)
     }
     pub fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
@@ -2074,9 +2083,22 @@ impl RetailOptionsProfile {
         changed
     }
 
-    /// The difficulty the Options page, the campaign's difficulty choice or a
-    /// spawned campaign chose.
+    /// External launch choices only apply to this game's session.
+    pub fn use_launch_speed(&mut self, speed: i32) {
+        self.launch_speed = Some(speed);
+    }
+
+    pub fn use_launch_difficulty(&mut self, difficulty: i32) {
+        self.launch_difficulty = Some(difficulty);
+    }
+
+    pub fn use_launch_cheats(&mut self, enabled: Option<bool>) {
+        self.launch_cheats = enabled;
+    }
+
+    /// Explicit edits in the game's own controls still update the preference.
     pub fn choose_difficulty(&mut self, difficulty: i32) {
+        self.launch_difficulty = None;
         self.difficulty = difficulty;
     }
 
@@ -2085,8 +2107,9 @@ impl RetailOptionsProfile {
         self.scroll_rate = rate;
     }
 
-    /// The game speed the in-game Game Controls page or a spawned match chose.
+    /// The game speed explicitly chosen in Game Options.
     pub fn choose_game_speed(&mut self, speed: i32) {
+        self.launch_speed = None;
         self.game_speed = speed;
     }
 

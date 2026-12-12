@@ -535,127 +535,136 @@ fn write_frozen_v3_fixture() {
 #[test]
 fn frozen_v3_player_save_loads_resumes_and_matches_stock_writer() {
     crate::test_fixture::on_game_stack(|| {
-        let frozen_bytes = fixture(FROZEN_V3_FIXTURE);
-        let header = GameSnapshot::read_header(&frozen_bytes)
-            .expect("the current epoch-3 writer must admit its frozen player save");
-        assert_eq!(header.envelope_version, SNAPSHOT_ENVELOPE_VERSION);
-        assert!(header.is_compatible());
-        assert_eq!(header.map_name, "compat.map");
-        assert_eq!(header.tick, 91);
-        assert_eq!(header.layout, super::migration::INITIAL_EPOCH_3);
-
-        let directory = TestDirectory::new("frozen-v3-resume");
-        let mut assets = theater_assets(&directory);
-        let mut owner = fixture_owner();
-        let repository = SaveRepository::at(directory.path().join("saves"));
-        let source = repository.write_named("frozen-v3.sav", &frozen_bytes).unwrap();
-        let main = MainRng::new(1);
-
-        let loaded = prepare(&repository, &source, None, &mut assets, &owner, &main);
-        let (mut runtime, meta) = commit_runtime(loaded, &main);
-
-        // Stock player load resets Scenario RNG to Seed(0) on the untouched loaded world.
-        assert_eq!(
-            runtime.simulation.rng_state().scenario,
-            SimRng::new(0).logical_state(),
-            "stock frozen load must reset Scenario RNG to Seed(0)"
-        );
-        assert_eq!(runtime.simulation.session().tick(), 91);
-        assert_eq!(runtime.simulation.session().game_options().game_speed, 1);
-
-        let apc_id = runtime
-            .simulation
-            .entities()
-            .iter_sorted()
-            .find(|(_, entity)| runtime.simulation.interner().resolve(entity.type_ref()) == "APC")
-            .map(|(id, _)| id)
-            .expect("frozen v3 save contains a live APC");
-        let start_xy = apc_world_xy(&runtime.simulation, apc_id);
-        assert_eq!(
-            runtime.simulation.entities().health(apc_id).unwrap().current(),
-            75
-        );
-
-        let due = runtime.simulation.take_due_commands();
-        runtime.advance_frame_for_tooling(&due, 67).unwrap();
-        assert_eq!(runtime.simulation.session().tick(), 92);
-        assert_eq!(runtime.simulation.session().game_options().game_speed, 4);
-
-        // Advance several ticks so the live APC moves and advances scenario RNG.
-        for _ in 0..8 {
-            runtime.advance_frame_for_tooling(&[], 67).unwrap();
+        for (name, layout) in [
+            (FROZEN_V3_FIXTURE, super::migration::INITIAL_EPOCH_3),
+            ("m2-epoch3-corridor", super::migration::BEFORE_PACING),
+        ] {
+            check_frozen_resume(name, layout);
         }
-        let moved_xy = apc_world_xy(&runtime.simulation, apc_id);
-        assert_ne!(moved_xy, start_xy, "resumed APC must progress across ticks");
-        runtime.simulation.scenario_rng_mut_for_test().next_u32();
-        assert_ne!(
-            runtime.simulation.rng_state().scenario,
-            SimRng::new(0).logical_state()
-        );
-
-        // Re-save, live-reload, assert stock reset on the untouched reload, and
-        // align only the reference world before checking continued parity.
-        let resumed_bytes = save_runtime(
-            &runtime,
-            header.map_hash,
-            &owner,
-            &meta.processed_rules,
-            &meta.map,
-            &meta.local_view,
-            &meta.sinking_waterlines,
-            &meta.anim_intensities,
-            meta.saved_sidebar_order.as_ref(),
-            meta.tactical_view.as_ref(),
-        );
-        let resumed_header = GameSnapshot::read_header(&resumed_bytes).unwrap();
-        assert!(resumed_header.is_compatible());
-        assert_eq!(resumed_header.layout, super::snapshot_layout());
-        if let Ok(stock) = std::env::var("VERA20K_STOCK_WRITER_LAYOUT") {
-            assert_eq!(
-                resumed_header.layout,
-                stock.parse::<u32>().unwrap(),
-                "stock writer layout"
-            );
-        }
-        let resumed_path = repository.write_named("resumed.sav", &resumed_bytes).unwrap();
-        owner.install_saved_scenario_rules(meta.processed_rules);
-        let reloaded = prepare(
-            &repository,
-            &resumed_path,
-            Some(&runtime.simulation),
-            &mut assets,
-            &owner,
-            &main,
-        );
-        let (mut reloaded_runtime, _) = commit_runtime(reloaded, &main);
-
-        assert_eq!(
-            reloaded_runtime.simulation.rng_state().scenario,
-            SimRng::new(0).logical_state(),
-            "untouched stock reload must reset Scenario RNG to Seed(0)"
-        );
-        runtime
-            .simulation
-            .align_reference_for_stock_player_load_for_test(&runtime.resources.rules);
-        assert_state_hash_eq(
-            &reloaded_runtime.simulation,
-            &runtime.simulation,
-            "frozen v3 re-save reload",
-        );
-        assert_apc_matches(&reloaded_runtime.simulation, &runtime.simulation, apc_id);
-
-        for _ in 0..6 {
-            runtime.advance_frame_for_tooling(&[], 67).unwrap();
-            reloaded_runtime.advance_frame_for_tooling(&[], 67).unwrap();
-        }
-        assert_ne!(apc_world_xy(&reloaded_runtime.simulation, apc_id), moved_xy);
-        assert_state_hash_eq(
-            &reloaded_runtime.simulation,
-            &runtime.simulation,
-            "frozen v3 re-save continuation",
-        );
-        assert_apc_matches(&reloaded_runtime.simulation, &runtime.simulation, apc_id);
     });
+}
+
+fn check_frozen_resume(fixture_name: &str, layout: u32) {
+    let frozen_bytes = fixture(fixture_name);
+    let header = GameSnapshot::read_header(&frozen_bytes)
+        .expect("the current epoch-3 writer must admit its frozen player save");
+    assert_eq!(header.envelope_version, SNAPSHOT_ENVELOPE_VERSION);
+    assert!(header.is_compatible());
+    assert_eq!(header.map_name, "compat.map");
+    assert_eq!(header.tick, 91);
+    assert_eq!(header.layout, layout);
+
+    let directory = TestDirectory::new("frozen-v3-resume");
+    let mut assets = theater_assets(&directory);
+    let mut owner = fixture_owner();
+    let repository = SaveRepository::at(directory.path().join("saves"));
+    let source = repository.write_named("frozen-v3.sav", &frozen_bytes).unwrap();
+    let main = MainRng::new(1);
+
+    let loaded = prepare(&repository, &source, None, &mut assets, &owner, &main);
+    let (mut runtime, meta) = commit_runtime(loaded, &main);
+
+    // Stock player load resets Scenario RNG to Seed(0) on the untouched loaded world.
+    assert_eq!(
+        runtime.simulation.rng_state().scenario,
+        SimRng::new(0).logical_state(),
+        "stock frozen load must reset Scenario RNG to Seed(0)"
+    );
+    assert_eq!(runtime.simulation.session().tick(), 91);
+    assert_eq!(runtime.simulation.session().game_options().game_speed, 1);
+
+    let apc_id = runtime
+        .simulation
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| runtime.simulation.interner().resolve(entity.type_ref()) == "APC")
+        .map(|(id, _)| id)
+        .expect("frozen v3 save contains a live APC");
+    let start_xy = apc_world_xy(&runtime.simulation, apc_id);
+    assert_eq!(
+        runtime.simulation.entities().health(apc_id).unwrap().current(),
+        75
+    );
+
+    let due = runtime.simulation.take_due_commands();
+    runtime.advance_frame_for_tooling(&due, 67).unwrap();
+    assert_eq!(runtime.simulation.session().tick(), 92);
+    assert_eq!(runtime.simulation.session().game_options().game_speed, 4);
+
+    // Advance several ticks so the live APC moves and advances scenario RNG.
+    for _ in 0..8 {
+        runtime.advance_frame_for_tooling(&[], 67).unwrap();
+    }
+    let moved_xy = apc_world_xy(&runtime.simulation, apc_id);
+    assert_ne!(moved_xy, start_xy, "resumed APC must progress across ticks");
+    runtime.simulation.scenario_rng_mut_for_test().next_u32();
+    assert_ne!(
+        runtime.simulation.rng_state().scenario,
+        SimRng::new(0).logical_state()
+    );
+
+    // Re-save, live-reload, assert stock reset on the untouched reload, and
+    // align only the reference world before checking continued parity.
+    let resumed_bytes = save_runtime(
+        &runtime,
+        header.map_hash,
+        &owner,
+        &meta.processed_rules,
+        &meta.map,
+        &meta.local_view,
+        &meta.sinking_waterlines,
+        &meta.anim_intensities,
+        meta.saved_sidebar_order.as_ref(),
+        meta.tactical_view.as_ref(),
+    );
+    let resumed_header = GameSnapshot::read_header(&resumed_bytes).unwrap();
+    assert!(resumed_header.is_compatible());
+    assert_eq!(resumed_header.layout, super::snapshot_layout());
+    if let Ok(stock) = std::env::var("VERA20K_STOCK_WRITER_LAYOUT") {
+        assert_eq!(
+            resumed_header.layout,
+            stock.parse::<u32>().unwrap(),
+            "stock writer layout"
+        );
+    }
+    let resumed_path = repository.write_named("resumed.sav", &resumed_bytes).unwrap();
+    owner.install_saved_scenario_rules(meta.processed_rules);
+    let reloaded = prepare(
+        &repository,
+        &resumed_path,
+        Some(&runtime.simulation),
+        &mut assets,
+        &owner,
+        &main,
+    );
+    let (mut reloaded_runtime, _) = commit_runtime(reloaded, &main);
+
+    assert_eq!(
+        reloaded_runtime.simulation.rng_state().scenario,
+        SimRng::new(0).logical_state(),
+        "untouched stock reload must reset Scenario RNG to Seed(0)"
+    );
+    runtime
+        .simulation
+        .align_reference_for_stock_player_load_for_test(&runtime.resources.rules);
+    assert_state_hash_eq(
+        &reloaded_runtime.simulation,
+        &runtime.simulation,
+        "frozen v3 re-save reload",
+    );
+    assert_apc_matches(&reloaded_runtime.simulation, &runtime.simulation, apc_id);
+
+    for _ in 0..6 {
+        runtime.advance_frame_for_tooling(&[], 67).unwrap();
+        reloaded_runtime.advance_frame_for_tooling(&[], 67).unwrap();
+    }
+    assert_ne!(apc_world_xy(&reloaded_runtime.simulation, apc_id), moved_xy);
+    assert_state_hash_eq(
+        &reloaded_runtime.simulation,
+        &runtime.simulation,
+        "frozen v3 re-save continuation",
+    );
+    assert_apc_matches(&reloaded_runtime.simulation, &runtime.simulation, apc_id);
 }
 
 #[test]

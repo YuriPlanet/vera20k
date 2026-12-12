@@ -463,6 +463,8 @@ impl PassWindow {
 
 #[path = "formation_arrival.rs"]
 pub(super) mod formation_arrival;
+#[path = "group_pace.rs"]
+pub(crate) mod group_pace;
 #[path = "path_schedule.rs"]
 mod path_schedule;
 #[path = "vehicle_files.rs"]
@@ -473,6 +475,9 @@ mod vehicle_files;
 pub struct PathBatch {
     #[serde(default)]
     arrivals: BTreeMap<u64, formation_arrival::Arrival>,
+    /// Persistent voluntary pacing, scoped to the current move order.
+    #[serde(default)]
+    paced: BTreeMap<u64, group_pace::PaceMember>,
     /// Ordering for groups approaching a barrier. Unlike a ready
     /// answer, the order must survive across ticks and save/load.
     #[serde(default)]
@@ -553,6 +558,10 @@ impl std::hash::Hash for PathBatch {
         if !self.files.is_empty() {
             b"vehicle-files".hash(hasher);
             self.files.hash(hasher);
+        }
+        if !self.paced.is_empty() {
+            b"move-together".hash(hasher);
+            self.paced.hash(hasher);
         }
         if !self.arrivals.is_empty() {
             b"formation-arrivals".hash(hasher);
@@ -1272,6 +1281,14 @@ impl Simulation {
         let batch = self.path_batch.as_mut()?;
         let started = Instant::now();
         batch.ready.clear();
+        batch.pace_orders(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.map.path_grid.as_deref(),
+            frame,
+            rules,
+        );
         if !batch.files.is_empty() {
             let grid = self.map.path_grid.as_deref();
             batch.files.retain(|&id, entry| {
@@ -1679,8 +1696,10 @@ impl Simulation {
             work.selection.repaths,
             bounds,
             |id, request, keep_searching, redirected_at| {
-                dummy
-                    .detached(|| batched_search(&reads, id, request, keep_searching, redirected_at))
+                let departing = group_pace::departing(self.path_batch.as_ref(), id);
+                dummy.detached(|| {
+                    batched_search(&reads, id, request, departing, keep_searching, redirected_at)
+                })
             },
             beside,
         );
@@ -1835,6 +1854,7 @@ fn batched_search(
     reads: &SearchInputs<'_>,
     id: u64,
     request: WaitingRequest,
+    coordinated_departure: bool,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
@@ -1973,6 +1993,7 @@ fn batched_search(
         grid,
         counts,
         MoverLift::Emulated,
+        coordinated_departure,
         facts,
         threat_memo,
         keep_searching,

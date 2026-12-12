@@ -9,6 +9,25 @@ export interface BuiltinSkirmishPreset extends SkirmishPreset {
   builtin: true;
 }
 
+export const DEFAULT_SKIRMISH_RULES: SkirmishRulesShape = {
+  gameMode: 1,
+  gameSpeed: 3,
+  credits: 10000,
+  unitCount: 10,
+  techLevel: 10,
+  shortGame: true,
+  superweapons: false,
+  mcvRepacks: true,
+  bases: true,
+  crates: false,
+  bridgeDestroy: true,
+  buildOffAlly: false,
+  fogOfWar: false,
+  multiEngineer: false,
+  harvesterTruce: false,
+  alliesAllowed: true,
+};
+
 export const BUILTIN_SKIRMISH_PRESETS: BuiltinSkirmishPreset[] = [
   {
     id: 'builtin-competitive',
@@ -68,45 +87,17 @@ export const BUILTIN_SKIRMISH_PRESETS: BuiltinSkirmishPreset[] = [
     nameTh: 'ปิดอาวุธพิเศษ',
     nameVi: 'Không Siêu Vũ Khí',
     builtin: true,
-    gameMode: 1,
+    ...DEFAULT_SKIRMISH_RULES,
     gameSpeed: 0,
-    credits: 10000,
-    unitCount: 10,
-    techLevel: 10,
-    shortGame: true,
-    superweapons: false,
-    mcvRepacks: true,
-    bases: true,
-    crates: false,
-    bridgeDestroy: true,
-    buildOffAlly: false,
-    fogOfWar: false,
-    multiEngineer: false,
-    harvesterTruce: false,
-    alliesAllowed: true,
   },
 ];
 
-export interface SkirmishRulesShape {
-  gameMode: number;
-  gameSpeed: number;
-  credits: number;
-  unitCount: number;
-  techLevel: number;
-  shortGame: boolean;
-  superweapons: boolean;
-  mcvRepacks: boolean;
-  bases: boolean;
-  crates: boolean;
-  bridgeDestroy: boolean;
-  buildOffAlly: boolean;
-  fogOfWar: boolean;
-  multiEngineer: boolean;
-  harvesterTruce: boolean;
-  alliesAllowed: boolean;
-}
+export type SkirmishRulesShape = Omit<SkirmishPreset, 'id' | 'name'>;
 
-export function applyPresetToSkirmish(target: SkirmishRulesShape, preset: SkirmishPreset): void {
+export function applyPresetToSkirmish(
+  target: Omit<SkirmishRulesShape, 'gameSpeed'> & { gameSpeed: number | null },
+  preset: SkirmishRulesShape,
+): void {
   target.gameMode = preset.gameMode;
   target.gameSpeed = preset.gameSpeed;
   target.credits = preset.credits;

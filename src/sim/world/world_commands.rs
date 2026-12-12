@@ -469,7 +469,22 @@ impl Simulation {
             }
             _ => None,
         };
-        let cmd = if let Some(record) = native_mission {
+        let together = match cmd {
+            Command::SynchronizedRecord { record } => {
+                crate::sim::command::MoveTogetherRecord::decode(record)
+            }
+            _ => None,
+        };
+        let cmd = if let Some(order) = together {
+            // Use the ordinary Move receiver for ownership, eligibility,
+            // planning cancellation and the destination itself.
+            decoded_native = Command::Move {
+                entity_id: u64::from(order.actor),
+                target_rx: order.destination.0,
+                target_ry: order.destination.1,
+            };
+            &decoded_native
+        } else if let Some(record) = native_mission {
             let Some((typed, _)) = MegaMissionRecord::decode_planned(record) else {
                 return Err(CommandRefusal::Other);
             };
@@ -2412,6 +2427,20 @@ impl Simulation {
             && let Some(batch) = self.path_batch.as_mut()
         {
             batch.cancel_arrival(actor);
+            batch.cancel_pace(actor);
+            if let Some(order) = together
+                && !house_order
+                && let Some((unit, core)) = self.substrate.entities.get_with_core(actor)
+                && core.status().is_live_on_map(core.is_alive())
+            {
+                batch.join_move(
+                    unit,
+                    order,
+                    self.session.binary_frame(),
+                    &self.interner,
+                    rules,
+                );
+            }
             if rules.general.astar_corridor
                 && !planned
                 && !house_order

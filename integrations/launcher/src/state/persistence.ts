@@ -9,6 +9,10 @@ import {
   type SavedSkirmishSetup,
 } from '../backend/tauriBridge';
 import { state } from './store';
+import { isSpeed } from './matchDefaults';
+import { playPreferences } from './playPreferences';
+import { playText } from '../features/playText';
+import { showToast } from '../ui/dom';
 
 export function currentAvatarUrl(): string {
   return resolveAvatarUrl(state.user.avatarId);
@@ -20,7 +24,7 @@ export function buildSavedSkirmishSetup(): SavedSkirmishSetup {
     mapPath: sk.mapPath,
     teamsCount: sk.teamsCount,
     gameMode: sk.gameMode,
-    gameSpeed: sk.gameSpeed,
+    gameSpeed: sk.gameSpeed ?? undefined,
     credits: sk.credits,
     unitCount: sk.unitCount,
     techLevel: sk.techLevel,
@@ -57,7 +61,7 @@ export function hydrateSkirmishSetup(saved: SavedSkirmishSetup): void {
   if (typeof saved.gameMode === 'number' && saved.gameMode >= 1 && saved.gameMode <= 9) {
     sk.gameMode = saved.gameMode;
   }
-  if (typeof saved.gameSpeed === 'number') sk.gameSpeed = saved.gameSpeed;
+  sk.gameSpeed = isSpeed(saved.gameSpeed) ? saved.gameSpeed : null;
   if (typeof saved.credits === 'number' && saved.credits > 0) sk.credits = saved.credits;
   if (typeof saved.unitCount === 'number' && saved.unitCount >= 0) sk.unitCount = saved.unitCount;
   if (typeof saved.techLevel === 'number' && saved.techLevel >= 1 && saved.techLevel <= 10) {
@@ -111,6 +115,7 @@ export function persistConfig(): Promise<void> {
     engineSettings: { ...state.engine.engineSettings },
     skirmishPresets: state.skirmishPresets,
     skirmishSetup: buildSavedSkirmishSetup(),
+    playPreferences: playPreferences(),
     favoriteMaps: state.favoriteMaps,
     recentMaps: state.recentMaps,
     favoriteReplays: state.favoriteReplays,
@@ -129,7 +134,9 @@ export function persistConfig(): Promise<void> {
     menuMusicEnabled: state.engine.menuMusicEnabled,
     menuMusicVolume: clampMenuMusicVolume(state.engine.menuMusicVolume),
     menuMusicExtraTracks: state.engine.menuMusicExtraTracks,
-  }).catch(() => {});
+  }).catch(() => {
+    showToast(playText('saveError'), 'warning');
+  });
 }
 
 export function scheduleSkirmishPersist(): void {
@@ -165,18 +172,4 @@ export function bookmarkRandomSeed(seedEntry: SavedMapSeed): void {
     if (state.savedMapSeeds.length > 40) state.savedMapSeeds.length = 40;
   }
   void persistConfig();
-}
-
-export function computeRoomReadySignature(): string {
-  const rm = state.online.room;
-  const opts = rm.hostOptions || {};
-  const meta = (opts.map_metadata || {}) as Record<string, unknown>;
-  const launch = (opts.launch || {}) as Record<string, unknown>;
-  const mapKey = String(meta.sha256 || launch.selected_map_file || state.activeRoom.mapId || '');
-  const humans = state.activeRoom.seats
-    .filter((s) => !s.isAi)
-    .map((s) => s.name.toLowerCase())
-    .sort()
-    .join(',');
-  return `${rm.channelName}|${mapKey}|${humans}`;
 }

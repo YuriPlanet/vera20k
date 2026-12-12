@@ -792,8 +792,9 @@ impl GameSnapshot {
 
     /// Called only after checking the product, envelope and capability.
     fn decode_world(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
-        if Self::read_preamble(bytes)?.layout == migration::INITIAL_EPOCH_3 {
-            migration::decode_initial_epoch_3(bytes)
+        let layout = Self::read_preamble(bytes)?.layout;
+        if migration::known_previous(layout) {
+            migration::decode_previous(bytes, layout)
         } else {
             Ok(save_codec::deserialize(bytes)?)
         }
@@ -848,7 +849,7 @@ impl GameSnapshot {
     pub fn read_header(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
         let preamble = Self::read_preamble(bytes)?;
         Self::validate_version(preamble.envelope_version)?;
-        if preamble.layout != snapshot_layout() && preamble.layout != migration::INITIAL_EPOCH_3 {
+        if preamble.layout != snapshot_layout() && !migration::known_previous(preamble.layout) {
             return Err(SnapshotError::LayoutMismatch {
                 expected: snapshot_layout(),
                 found: preamble.layout,
@@ -930,7 +931,7 @@ impl GameSnapshotHeader {
 
     pub fn is_compatible(&self) -> bool {
         self.envelope_version == SNAPSHOT_ENVELOPE_VERSION
-            && (self.layout == snapshot_layout() || self.layout == migration::INITIAL_EPOCH_3)
+            && (self.layout == snapshot_layout() || migration::known_previous(self.layout))
             && self.compatibility.matches_build()
     }
 }

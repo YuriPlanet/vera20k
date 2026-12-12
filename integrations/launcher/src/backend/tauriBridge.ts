@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -67,7 +67,7 @@ export interface SavedSkirmishSetup {
   mapPath: string;
   teamsCount: number;
   gameMode: number;
-  gameSpeed: number;
+  gameSpeed?: number;
   credits: number;
   unitCount: number;
   techLevel: number;
@@ -103,6 +103,18 @@ export const DEFAULT_AUDIO_CUE_EVENTS: AudioCueEvents = {
   roomAlert: true,
 };
 
+export interface PlayPreferences {
+  campaignSpeed?: number | null;
+  campaignDifficulty?: number | null;
+  campaignCheats?: boolean | null;
+  campaignScenario?: string | null;
+  skirmishCheats?: boolean | null;
+  quickMatchCountry?: string | null;
+  quickMatchColor?: number | null;
+  hostRules?: unknown;
+  lastPage?: string | null;
+}
+
 export interface LauncherConfig {
   veraBin: string | null;
   ra2Dir: string | null;
@@ -120,6 +132,7 @@ export interface LauncherConfig {
   engineSettings?: EngineSettings;
   skirmishPresets?: SkirmishPreset[];
   skirmishSetup?: SavedSkirmishSetup | null;
+  playPreferences?: PlayPreferences;
   favoriteMaps?: string[];
   recentMaps?: string[];
   favoriteReplays?: string[];
@@ -346,6 +359,7 @@ export interface ProbeCampaign {
 
 export interface ProbeResult {
   version: string;
+  replay_version?: number;
   build_identity?: BuildIdentity;
   rules_digest: string;
   rules_parts?: RulesParts;
@@ -488,6 +502,7 @@ export interface SkirmishLaunchPayload {
   playerName: string;
   gameMode: number;
   gameSpeed: number;
+  offlineCheats?: boolean;
   credits: number;
   unitCount: number;
   techLevel: number;
@@ -516,6 +531,7 @@ export interface CampaignLaunchPayload {
   scenario: string;
   difficulty: number;
   gameSpeed?: number | null;
+  offlineCheats?: boolean;
   modFolder: string | null;
 }
 
@@ -710,12 +726,14 @@ export async function launchVeraDirect(
 export async function launchReplay(
   veraBin: string,
   ra2Dir: string,
-  replayPath: string
+  replayPath: string,
+  replayVersion?: number,
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('launch_replay', {
     veraBin,
     ra2Dir,
     replayPath,
+    replayVersion,
   });
 }
 
@@ -1270,12 +1288,14 @@ export async function uploadRoomMap(mapPath: string): Promise<RoomMapUploadResul
 export async function downloadRoomMap(
   veraBin: string | null,
   sha256: string,
-  fileName: string
+  fileName: string,
+  onTransfer: () => void
 ): Promise<RoomMapDownloadResult> {
   return invoke<RoomMapDownloadResult>('lobby_download_room_map', {
     veraBin,
     sha256,
     fileName,
+    onTransfer: new Channel<void>(onTransfer),
   });
 }
 

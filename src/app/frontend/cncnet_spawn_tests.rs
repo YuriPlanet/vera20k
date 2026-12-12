@@ -36,6 +36,15 @@ HouseAllyOne=0
 ";
 
 #[test]
+fn offline_cheats_are_explicit_and_optional() {
+    assert_eq!(SpawnRequest::parse(SKIRMISH).unwrap().offline_cheats, None);
+    for (flag, value) in [("Yes", true), ("No", false)] {
+        let text = SKIRMISH.replace("GameSpeed=1", &format!("OfflineCheats={flag}"));
+        assert_eq!(SpawnRequest::parse(&text).unwrap().offline_cheats, Some(value));
+    }
+}
+
+#[test]
 fn client_skirmish_preserves_roster_options_and_native_indices() {
     let request = SpawnRequest::parse(SKIRMISH).unwrap();
     assert_eq!(request.seed, Some(0x8000_0000));

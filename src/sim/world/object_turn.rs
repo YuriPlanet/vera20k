@@ -1245,6 +1245,7 @@ impl Simulation {
             &sim.interner,
             rules,
             &sim.houses,
+            sim.path_batch.as_ref(),
         );
         // Process_Movement's no-queue request and the Process_Track after it.
         // When the active-track Process_Track(0) ends its track, the same
@@ -1282,6 +1283,7 @@ impl Simulation {
                         sim.session.binary_frame(),
                         movement::movement_tick::MoverReentry::FootPath(request),
                         rules,
+                        sim.path_batch.as_ref(),
                     );
                 }
             }
@@ -1376,7 +1378,11 @@ impl Simulation {
                 Some(fresh_budget) => sim
                     .try_run_track_points_observed(
                         invocation,
-                        fresh_budget,
+                        movement::path_batch::group_pace::limit(
+                            sim.path_batch.as_ref(),
+                            invocation.entity_id,
+                            fresh_budget,
+                        ),
                         rules,
                         overlay_registry,
                         &mut |_, _, _| {},
@@ -1427,6 +1433,7 @@ impl Simulation {
                 sim.session.binary_frame(),
                 movement::movement_tick::MoverReentry::AfterTrackEnd(invocation.entity_id),
                 rules,
+                sim.path_batch.as_ref(),
             );
             retry = true;
         }

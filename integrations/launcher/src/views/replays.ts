@@ -8,6 +8,7 @@ import {
 import { openConfirmModal, openTextPromptModal } from '../features/modals';
 import { MAPS } from '../state/catalog';
 import { persistConfig } from '../state/persistence';
+import { playText, replayFormatMessage } from '../features/playText';
 import { L, esc, mapText, state, tr } from '../state/store';
 import {
   formatBytes,
@@ -50,11 +51,15 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
   const favSet = new Set(state.favoriteReplays);
   const replayPreviewIdx = buildCurrentMapPreviewIndex();
 
-  const playableCount = state.localReplays.filter((rp) => rp.playable).length;
-  const diagCount = state.localReplays.length - playableCount;
+  const replayVersion = state.engine.liveProbeJson?.replay_version ?? 0;
+  const incompatible = (rp: (typeof state.localReplays)[number]) =>
+    rp.playable && replayVersion > 0 && rp.version > 0 && rp.version !== replayVersion;
+  const mismatches = state.localReplays.filter(incompatible);
+  const diagCount = state.localReplays.filter(rp => !rp.playable).length;
+  const playableCount = state.localReplays.length - diagCount - mismatches.length;
 
   const filteredLocalReplays = state.localReplays.filter((rp) => {
-    if (rf.playableOnly && !rp.playable) return false;
+    if (rf.playableOnly && (!rp.playable || incompatible(rp))) return false;
     if (rf.onlyFavorites && !favSet.has(rp.filename)) return false;
     if (q && !rp.mapName.toLowerCase().includes(q) && !rp.filename.toLowerCase().includes(q)) {
       return false;
@@ -62,7 +67,7 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
     return true;
   });
 
-  const hasActiveFilter = Boolean(q || rf.onlyFavorites || (rf.playableOnly && diagCount > 0));
+  const hasActiveFilter = Boolean(q || rf.onlyFavorites || (rf.playableOnly && playableCount < state.localReplays.length));
 
   setHtmlPreservingImages(
     stage,
@@ -80,12 +85,12 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
                   `รีเพลย์ที่เล่นได้ ${playableCount} รายการ${diagCount > 0 ? ` · บันทึกวิเคราะห์ ${diagCount} ไฟล์` : ''}`,
                   `${playableCount} replay xem được${diagCount > 0 ? ` · ${diagCount} tệp chẩn đoán` : ''}`
                 )
-              )}</p>`
+              )}${mismatches.length ? ` · ${mismatches.length} ${esc(playText('incompatible'))}` : ''}</p>`
             : ''
         }
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <input id="rp-search" value="${esc(rf.search)}" placeholder="${esc(L('Search map or replay…', '搜索地图或录像名称…', 'Karte oder Replay suchen…', 'ค้นหาชื่อแผนที่หรือรีเพลย์…', 'Tìm bản đồ hoặc replay…'))}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-48 backdrop-blur-md" />
+        <input type="search" id="rp-search" value="${esc(rf.search)}" placeholder="${esc(L('Search map or replay…', '搜索地图或录像名称…', 'Karte oder Replay suchen…', 'ค้นหาชื่อแผนที่หรือรีเพลย์…', 'Tìm bản đồ hoặc replay…'))}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-48 backdrop-blur-md" />
         ${
           useLive
             ? `<button id="rp-playable-toggle" aria-pressed="${rf.playableOnly}" class="h-8 px-2.5 rounded-[2px] text-xs font-semibold cursor-pointer ${rf.playableOnly ? 'btn-cobalt' : 'btn-steel'}" title="${esc(
@@ -119,7 +124,9 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
           ? filteredLocalReplays.length === 0
             ? `<div class="h-full flex flex-col items-center justify-center text-center gap-3 p-8 text-xs text-[#92b8e2]">
                 <div class="text-sm font-semibold text-white">${esc(
-                  state.localReplays.length > 0 && hasActiveFilter
+                  !q && !rf.onlyFavorites && mismatches.length && new Set(mismatches.map(rp => rp.version)).size === 1
+                    ? replayFormatMessage(mismatches[0].version, replayVersion)
+                    : state.localReplays.length > 0 && hasActiveFilter
                     ? L(
                         'No replays match the active filters',
                         '当前筛选条件下没有匹配的录像',
@@ -134,11 +141,13 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
                     ? `<button id="rp-reset-filters-btn" type="button" class="btn-cobalt h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
                         L('Show All Replays', '显示全部录像', 'Alle Replays anzeigen', 'แสดงรีเพลย์ทั้งหมด', 'Hiện tất cả Replay')
                       )}</button>`
-                    : ''
+                    : `<button id="rp-first-skirmish" class="btn-cobalt mode-presets">${esc(tr().nav.skirmish)} →</button>`
                 }
               </div>`
             : filteredLocalReplays
                 .map((rp) => {
+                  const mismatch = incompatible(rp);
+                  const canWatch = rp.playable && !mismatch && !busy;
                   const isFav = favSet.has(rp.filename);
                   const fallbackMap = MAPS[guessFeaturedMapId(rp.mapName)] || MAPS.heck;
                   const rpPrev = resolvePreviewForMapName(rp.mapName, fallbackMap, replayPreviewIdx, {
@@ -168,11 +177,12 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
                         <img src="${esc(rpPrev.src)}" alt="${esc(rp.mapName)}" ${rpPrev.isWeb ? 'referrerpolicy="no-referrer"' : ''} data-preview-fallback-src="${esc(rpPrev.fallbackSrc)}" ${rpPrev.isWeb && rpPrev.onlineSha ? `data-preview-online-sha="${esc(rpPrev.onlineSha)}"` : ''} class="w-full h-full object-cover" loading="lazy" />
                       </div>
                       <div class="min-w-0 space-y-1">
-                        <div class="flex items-center gap-2 flex-wrap">
+                        <div class="replay-name flex items-center gap-2">
                           <button data-fav-replay="${esc(rp.filename)}" class="text-sm leading-none cursor-pointer ${isFav ? 'text-[#fbbf24]' : 'text-[#5b7da6] hover:text-[#fbbf24]'}" title="${esc(L('Favorite replay', '收藏录像', 'Replay als Favorit markieren', 'ติดดาวรีเพลย์โปรด', 'Đánh dấu replay yêu thích'))}">${isFav ? '★' : '☆'}</button>
-                          <span class="font-bold text-sm text-white truncate">${esc(rp.mapName)}</span>
-                          <span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono uppercase ${rp.playable ? 'bg-[#0d3220] border border-[#36e388]/30 text-[#5ef0a2]' : 'bg-[#1a2234] border border-[#64748b]/30 text-[#8ba6c7]'}">${esc(rp.playable ? eu.playableBadge : eu.diagnosticBadge)}</span>
+                          <span class="font-bold text-sm text-white truncate" title="${esc(rp.mapName)}">${esc(rp.mapName)}</span>
+                          <span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono uppercase ${rp.playable && !mismatch ? 'bg-[#0d3220] border border-[#36e388]/30 text-[#5ef0a2]' : 'bg-[#1a2234] border border-[#64748b]/30 text-[#8ba6c7]'}">${esc(mismatch ? playText('incompatible') : rp.playable ? eu.playableBadge : eu.diagnosticBadge)}</span>
                         </div>
+                        ${mismatch ? `<p class="text-[13px] text-[#ffcf94]">${esc(replayFormatMessage(rp.version, replayVersion))}</p>` : ''}
                         <div class="text-xs text-[#92b8e2] flex items-center gap-1.5 flex-wrap">
                           ${showCustomStem ? `<span class="text-[#c8e4ff] truncate max-w-[180px]">${esc(customStem)}</span><span class="text-[#4a6f98]">·</span>` : ''}
                           <span class="font-mono text-[11px]">${esc(metaParts.join(' · '))}</span>
@@ -192,7 +202,7 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
                              <button data-delete-replay="${esc(rp.path)}" data-delete-name="${esc(rp.filename)}" class="btn-steel hover:border-[#f87171]/60 hover:text-[#fca5a5] h-8 px-2.5 rounded-[2px] text-xs cursor-pointer" title="${esc(L('Delete', '删除录像', 'Löschen', 'ลบ', 'Xóa'))}">✕</button>`
                           : ''
                       }
-                      <button data-watch-replay="${esc(rp.path)}" ${!rp.playable || busy ? 'disabled' : ''} class="${rp.playable && !busy ? 'btn-cobalt cursor-pointer' : 'btn-steel opacity-45 cursor-not-allowed'} h-8 px-4 rounded-[2px] text-xs font-bold uppercase shrink-0">${esc(t.watchBtn)}</button>
+                      <button data-watch-replay="${esc(rp.path)}" ${!canWatch ? 'disabled' : ''} class="${canWatch ? 'btn-cobalt cursor-pointer' : 'btn-steel opacity-45 cursor-not-allowed'} h-8 px-4 rounded-[2px] text-xs font-bold uppercase shrink-0">${esc(t.watchBtn)}</button>
                     </div>
                   </div>
                 `;
@@ -242,6 +252,10 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
       if (target.closest('#rp-fav-toggle')) {
         state.replayFilter.onlyFavorites = !state.replayFilter.onlyFavorites;
         ctx.renderAll();
+        return;
+      }
+      if (target.closest('#rp-first-skirmish')) {
+        ctx.setTopSection('skirmish');
         return;
       }
       if (target.closest('#rp-reset-filters-btn')) {

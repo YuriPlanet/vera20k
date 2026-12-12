@@ -378,6 +378,16 @@ pub struct Passage {
 }
 
 impl Passage {
+    /// Keep a full-width approach clear for the bridge planner.
+    pub fn bridge_ahead(grid: &PathGrid, start: Point, goal: Point, horizon: i32) -> bool {
+        if !grid.has_structural_bridges() {
+            return false;
+        }
+        let axis = Axis::toward(start, goal);
+        let (depth, lateral) = axis.project(goal);
+        depth > 0 && axis.crosses_bridge(grid, depth, lateral, horizon)
+    }
+
     pub fn files(&self) -> Option<FileApproach> {
         self.files.map(|(files, _)| files)
     }

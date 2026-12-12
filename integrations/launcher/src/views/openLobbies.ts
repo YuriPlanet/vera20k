@@ -1,3 +1,4 @@
+import { playText } from '../features/playText';
 import {
   isTauriRuntime,
   refreshLobbySnapshot,
@@ -323,6 +324,8 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
   );
   const selCanExpand = Boolean(selPrev.localMap || selPrev.onlineMap || isDemoRoom);
   const selShowSpawnsBtn = !selPrev.isWeb && selPrev.spawns.length > 0;
+  const crowdedPreview = selPrev.spawns.length > 16;
+  const showStarts = crowdedPreview ? state.showLargeMapStarts : state.showSpawnOverlay;
 
   const isCurrent = hasActiveRoom() && state.activeRoom.id === sel.id;
   const selQueueKey = sel.roomId || sel.id;
@@ -343,31 +346,33 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         : isQueued
           ? t.leaveQueue
           : t.queueForMatch;
-  const primaryCtaDisabled = Boolean(sel.isBotTakeover && state.online.botTakeoverPending);
+  const primaryCtaDisabled = !rows.length || Boolean(sel.isBotTakeover && state.online.botTakeoverPending);
 
   setHtmlPreservingImages(
     stage,
     `
-    ${statusAlertsHtml}
-    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-      <div class="flex items-center gap-4 text-xs text-[#b8d8f8]">
-        <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
-          <input id="chk-hide-full" type="checkbox" ${state.lobbyFilter.hideFull ? 'checked' : ''} class="accent-[#48a8ff]" />
-          ${esc(t.hideFull)}
-        </label>
-        <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
-          <input id="chk-hide-locked" type="checkbox" ${state.lobbyFilter.hideLocked ? 'checked' : ''} class="accent-[#48a8ff]" />
-          ${esc(t.hideLocked)}
-        </label>
+    <div class="match-heading">
+      ${statusAlertsHtml}
+      <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+        <div class="flex items-center gap-4 text-xs text-[#b8d8f8]">
+          <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
+            <input id="chk-hide-full" type="checkbox" ${state.lobbyFilter.hideFull ? 'checked' : ''} class="accent-[#48a8ff]" />
+            ${esc(t.hideFull)}
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer hover:text-white">
+            <input id="chk-hide-locked" type="checkbox" ${state.lobbyFilter.hideLocked ? 'checked' : ''} class="accent-[#48a8ff]" />
+            ${esc(t.hideLocked)}
+          </label>
+        </div>
       </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
+    <div class="match-columns grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[4px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
         <div class="shrink-0 p-2.5 flex items-center gap-2 border-b border-[#52a0f2]/28 bg-[#050d1c]/55">
           <div class="relative flex-1 min-w-0">
-            <input id="lobby-filter-input" value="${esc(state.lobbyFilter.search)}" placeholder="${esc(t.filterPlaceholder)}" class="sc-input w-full h-8 pl-3 pr-8 rounded-[2px] text-xs" />
+            <input type="search" id="lobby-filter-input" value="${esc(state.lobbyFilter.search)}" placeholder="${esc(playText('filterGames'))}" title="${esc(t.filterPlaceholder)}" aria-label="${esc(t.filterPlaceholder)}" class="sc-input w-full h-8 pl-3 pr-8 rounded-[2px] text-xs" />
             <svg class="w-3.5 h-3.5 text-[#72a4dc] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
           </div>
           <select id="lobby-cat-select" class="sc-input h-8 px-2.5 rounded-[2px] text-xs w-auto min-w-[9rem] cursor-pointer">
@@ -377,12 +382,12 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
             <option value="watch" ${state.lobbyFilter.category === 'watch' ? 'selected' : ''}>${esc(t.watchLive)}</option>
             <option value="running" ${state.lobbyFilter.category === 'running' ? 'selected' : ''}>${esc(t.runningQueue)}</option>
           </select>
-          <button id="refresh-lobbies-btn" class="btn-steel h-8 w-8 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0">
+          <button id="refresh-lobbies-btn" aria-label="${esc(tr().engineUi.refreshBtn)}" class="btn-steel h-8 w-8 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0">
             <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
           </button>
         </div>
 
-        <div class="shrink-0 grid grid-cols-12 gap-2 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-[#98c2ee] border-b border-[#52a0f2]/28 bg-[#061124]/60">
+        <div class="lobby-headings shrink-0 grid grid-cols-12 gap-2 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-[#98c2ee] border-b border-[#52a0f2]/28 bg-[#061124]/60">
           <div class="col-span-4">${esc(t.colMap)}</div>
           <div class="col-span-4">${esc(t.colLobby)}</div>
           <div class="col-span-1 text-center"><svg class="w-3.5 h-3.5 mx-auto" viewBox="0 0 24 24" fill="currentColor"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></div>
@@ -393,7 +398,10 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         <div data-scroll-key="lobbies-list-scroll" class="flex-1 min-h-0 overflow-y-auto">
           ${
             rows.length === 0
-              ? `<div class="py-12 text-center text-xs text-[#7da2cc]">${esc(t.noMatch)}</div>`
+              ? `<div class="py-12 text-center text-xs text-[#afcdeb]">
+                  <p>${esc(t.noMatch)}</p>
+                  <button type="button" class="mode-presets btn-cobalt mt-3" id="lobby-clear-filters">${esc(playText('clearFilters'))}</button>
+                </div>`
               : rows
                   .map((r) => {
                     const m = MAPS[r.mapId] || MAPS.heck;
@@ -414,7 +422,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                         <div class="min-w-0">
                           <div class="flex items-center gap-1 min-w-0">
                             ${r.locked ? `<svg class="w-3 h-3 text-[#f59e0b] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>` : ''}
-                            <span class="${isSel ? 'text-white font-semibold' : 'text-[#e0efff] font-medium'} truncate">${esc(mt.name)}</span>
+                            <span title="${esc(mt.name)}" class="${isSel ? 'text-white font-semibold' : 'text-[#e0efff] font-medium'} truncate">${esc(mt.name)}</span>
                           </div>
                           <div class="flex items-center gap-1.5 text-xs leading-tight">
                             <span class="font-mono text-[#84c4ff]">${esc(r.format)}</span>
@@ -426,7 +434,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                           </div>
                         </div>
                       </div>
-                      <div class="col-span-4 min-w-0 truncate ${isSel ? 'text-white' : 'text-[#9ac6f2]'}">${esc(rName)}</div>
+                      <div title="${esc(rName)}" class="col-span-4 min-w-0 truncate ${isSel ? 'text-white' : 'text-[#9ac6f2]'}">${esc(rName)}</div>
                       <div class="col-span-1 text-center font-mono tabular-nums ${isSel ? 'text-white font-semibold' : 'text-[#c8e0fa]'}">
                         ${r.status === 'watch' ? `${r.watchers}/${r.maxWatchers}` : `${r.users}/${r.maxUsers}`}
                       </div>
@@ -492,7 +500,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
               <div class="relative inline-flex items-center justify-center rounded-[3px] overflow-hidden border border-[#52a0f2]/25 shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
                 <img src="${esc(selPrev.src)}" alt="${esc(mText.name)}" decoding="sync" ${selPrev.isWeb ? 'referrerpolicy="no-referrer"' : ''} data-preview-fallback-src="${esc(selPrev.fallbackSrc)}" ${selPrev.isWeb && selPrev.onlineSha ? `data-preview-online-sha="${esc(selPrev.onlineSha)}"` : ''} class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${animateLobbyFade ? 'map-fade' : ''} ${selPrev.isLoading ? 'opacity-70' : ''}" />
                 ${
-                  state.showSpawnOverlay && !selPrev.isWeb && selPrev.spawns.length > 0
+                  showStarts && selShowSpawnsBtn
                     ? selPrev.spawns
                         .map((sp) =>
                           renderRa2SpawnPinHtml({
@@ -511,20 +519,20 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                   ? `<div class="absolute top-2 left-2 pointer-events-none"><span class="px-2 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#061224]/88 border border-[#5cb0ff]/45 text-[#9ad0ff]">${esc(tr().engineUi.renderingHdPreview)}</span></div>`
                   : ''
               }
-              <div class="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-1">
-                ${
-                  selCanExpand
-                    ? `<button id="expand-map-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer" title="${esc(tr().engineUi.expandHdBtn)}">⤢</button>`
-                    : `<span></span>`
-                }
-                ${
-                  selShowSpawnsBtn
-                    ? `<button id="toggle-spawns-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer">
-                        ${esc(state.showSpawnOverlay ? t.spawnsOn : t.spawnsOff)}
-                      </button>`
-                    : ''
-                }
-              </div>
+            </div>
+            <div class="lobby-map-tools">
+              ${
+                selCanExpand
+                  ? `<button id="expand-map-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer" title="${esc(tr().engineUi.expandHdBtn)}">⤢</button>`
+                  : `<span></span>`
+              }
+              ${
+                selShowSpawnsBtn
+                  ? `<button id="toggle-spawns-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer">
+                      ${esc(showStarts ? t.spawnsOn : t.spawnsOff)}
+                    </button>`
+                  : ''
+              }
             </div>
           </div>
         </div>
@@ -534,7 +542,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
             <span class="text-xs font-bold uppercase tracking-widest text-white">${esc(t.lobbyHeading)}</span>
             <span class="text-xs font-mono text-[#84c4ff]">${esc(localizePreviewOdds(sel.odds, sel.oddsZh, sel.oddsDe))}</span>
           </div>
-          <div class="grid grid-cols-3 gap-2 flex-1 min-h-[130px]">
+          <div class="lobby-team-list grid grid-cols-3 gap-2 flex-1 min-h-[130px]">
             ${sel.previewTeams
               .map(
                 (col) => `
@@ -553,7 +561,6 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                         ${sb ? renderRankBadgeSvg(sb, 17, { lang: state.lang }) : ''}
                         <span class="truncate font-medium">${esc(localizeGenericRosterLabel(slot.name))}</span>
                       </span>
-                      ${slot.os ? `<span class="font-mono text-[#7cb6ee] shrink-0">${slot.os.toFixed(0)}</span>` : ''}
                     </div>
                   `;
                     })
@@ -568,7 +575,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
       </div>
     </div>
 
-    <div class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
+    <div class="match-actions">
       <button id="cta-primary-lobby" ${primaryCtaDisabled ? 'disabled' : ''} class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase ${primaryCtaDisabled ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(primaryCtaLabel)}</button>
       <button id="cta-create-lobby" ${state.online.botTakeoverPending ? 'disabled' : ''} class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase ${state.online.botTakeoverPending ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(t.createLobby)}</button>
       ${sel.status === 'open' && !sel.isBotTakeover ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
@@ -576,6 +583,14 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
   `
   );
 
+  if (!rows.length) {
+    // Nothing matches. Do not invite a join or spectate action on an
+    // unrelated room that happened to be first before filtering.
+    stage.querySelector('[data-scroll-key="lobbies-inspector-scroll"]')?.remove();
+    stage.querySelector('[data-scroll-key="lobbies-list-scroll"]')?.parentElement?.classList.add('no-lobby-results');
+    stage.querySelector('#cta-primary-lobby')?.remove();
+    stage.querySelector('#cta-spectate-lobby')?.remove();
+  }
   wirePreviewFallbackImages(stage);
 
   setStageDelegation(stage, {
@@ -609,6 +624,11 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
     },
     onClick: (_e, target) => {
       if (handleOnlineStatusAlertClick(target, ctx)) return;
+      if (target.closest('#lobby-clear-filters')) {
+        Object.assign(state.lobbyFilter, { search: '', category: 'all', hideLocked: false, hideFull: false });
+        ctx.renderAll();
+        return;
+      }
       if (target.closest('#refresh-lobbies-btn')) {
         if (isLiveOnline() && state.online.connected) {
           if (!state.online.catalog) {
@@ -687,7 +707,8 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         return;
       }
       if (target.closest('#toggle-spawns-btn')) {
-        state.showSpawnOverlay = !state.showSpawnOverlay;
+        if (crowdedPreview) state.showLargeMapStarts = !state.showLargeMapStarts;
+        else state.showSpawnOverlay = !state.showSpawnOverlay;
         ctx.renderAll();
         return;
       }

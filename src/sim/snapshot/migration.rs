@@ -14,8 +14,46 @@ use super::{
 /// read can supply their defaults without rewriting the user's save.
 pub(super) const INITIAL_EPOCH_3: u32 = 0xeb08_c6fb;
 
-pub(super) fn decode_initial_epoch_3(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
-    let layout = save_codec::PreviousLayout {
+/// The writer with approach and arrival orders, before voluntary pacing.
+pub(super) const BEFORE_PACING: u32 = 0xbdd4_9946;
+
+pub(super) fn known_previous(layout: u32) -> bool {
+    matches!(layout, INITIAL_EPOCH_3 | BEFORE_PACING)
+}
+
+pub(super) fn decode_previous(bytes: &[u8], source: u32) -> Result<GameSnapshot, SnapshotError> {
+    let layout = match source {
+        INITIAL_EPOCH_3 => initial_layout(),
+        BEFORE_PACING => save_codec::PreviousLayout {
+            absent_fields: &[("PathBatch", &["paced"])],
+            common_absent_fields: &[],
+            absent_fills: &[("PathBatch", "paced", &[0; 8])],
+            removed_fields: &[],
+            absent_variants: &[],
+        },
+        _ => return Err(SnapshotError::LayoutMismatch {
+            expected: snapshot_layout(),
+            found: source,
+        }),
+    };
+    let (mut snapshot, rest): (GameSnapshot, _) = save_codec::deserialize_previous_with_removals(
+        bytes,
+        layout,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )?;
+    if !rest.is_empty() {
+        return Err(save_codec::Error::Custom("trailing bytes in epoch-3 save".into()).into());
+    }
+    snapshot.layout = snapshot_layout();
+    // New type defaults and the newer corridor rules enter the rules digest.
+    // Use the converted-save policy only after the audited layout decoded.
+    snapshot.rules_hash = CONVERTED_RULES_HASH;
+    Ok(snapshot)
+}
+
+fn initial_layout() -> save_codec::PreviousLayout {
+    save_codec::PreviousLayout {
         absent_fields: &[
             (
                 "NativeRulesRegistryState",
@@ -37,7 +75,7 @@ pub(super) fn decode_initial_epoch_3(bytes: &[u8]) -> Result<GameSnapshot, Snaps
                     "is_simple_deployer_disallowed_land_types",
                 ],
             ),
-            ("PathBatch", &["arrivals", "files"]),
+            ("PathBatch", &["arrivals", "paced", "files"]),
         ],
         common_absent_fields: &[],
         absent_fills: &[
@@ -47,6 +85,7 @@ pub(super) fn decode_initial_epoch_3(bytes: &[u8]) -> Result<GameSnapshot, Snaps
                 &[5, 0, 0, 0],
             ),
             ("PathBatch", "arrivals", &[0; 8]),
+            ("PathBatch", "paced", &[0; 8]),
             ("PathBatch", "files", &[0; 8]),
             (
                 "TechnoTypeReferences",
@@ -61,21 +100,7 @@ pub(super) fn decode_initial_epoch_3(bytes: &[u8]) -> Result<GameSnapshot, Snaps
         ],
         removed_fields: &[],
         absent_variants: &[],
-    };
-    let (mut snapshot, rest): (GameSnapshot, _) = save_codec::deserialize_previous_with_removals(
-        bytes,
-        layout,
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )?;
-    if !rest.is_empty() {
-        return Err(save_codec::Error::Custom("trailing bytes in epoch-3 save".into()).into());
     }
-    snapshot.layout = snapshot_layout();
-    // Newly defaulted type fields enter the processed rules digest. Use
-    // the converted-save policy only after decoding the audited layout.
-    snapshot.rules_hash = CONVERTED_RULES_HASH;
-    Ok(snapshot)
 }
 
 /// Sentinel rules digest for a converted save: the loader uses the game's

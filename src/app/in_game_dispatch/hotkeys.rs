@@ -1226,7 +1226,7 @@ pub(crate) fn dispatch_retail_hotkey(
             );
         }
         // A held key: `input_driver::in_game_key_edge` tracks it.
-        HotkeyCommand::FormationLine => {}
+        HotkeyCommand::FormationLine | HotkeyCommand::MoveTogether => {}
         HotkeyCommand::FormationLock => {
             let mut sounds = UiSounds::default();
             let (input, _, mut bus) = match_state.input_command_bus(
