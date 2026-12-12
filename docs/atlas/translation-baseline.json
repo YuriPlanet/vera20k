@@ -2026,6 +2026,16 @@
       "source": "en/phobos-ammo-add-on-deploy.md",
       "sourceHash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
       "translationHash": "4abafc35074b0291a1d42278b79ceee376b226c1a5b9f61d34f59b533844f13d"
+    },
+    "de/phobos-keep-target-on-move.md": {
+      "source": "en/phobos-keep-target-on-move.md",
+      "sourceHash": "45f0ebc9834f00bb0d99a5cc02e268c197ddc577f9beb491f79e7f9df5271534",
+      "translationHash": "7e714778623b0f7e9df84bc55aaf570a6232c5a11cc68be17a4a96daf9008885"
+    },
+    "zh-CN/phobos-keep-target-on-move.md": {
+      "source": "en/phobos-keep-target-on-move.md",
+      "sourceHash": "45f0ebc9834f00bb0d99a5cc02e268c197ddc577f9beb491f79e7f9df5271534",
+      "translationHash": "68fa879ab94ae474b0b0965146fb83b88fa780472e2d780a645bcb95a5ec86e6"
     }
   }
 }
