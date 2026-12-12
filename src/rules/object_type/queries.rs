@@ -871,6 +871,93 @@ impl ObjectType {
             .or(rules.general.parasite_allow_water_exit)
     }
 
+    /// Phobos `TiltsWhenCrushes.Vehicles`: the type's value, else the stock
+    /// `TiltsWhenCrushes=` byte. Only a game with Phobos switched on reads the
+    /// Phobos key; without it the stock byte answers as before.
+    pub fn tilts_when_crushes_vehicles(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return self.tilts_when_crushes;
+        }
+        self.phobos_tilts_when_crushes_vehicles
+            .unwrap_or(self.tilts_when_crushes)
+    }
+
+    /// Phobos `TiltsWhenCrushes.Overlays`: the type's value, else the stock
+    /// `TiltsWhenCrushes=` byte.
+    pub fn tilts_when_crushes_overlays(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return self.tilts_when_crushes;
+        }
+        self.phobos_tilts_when_crushes_overlays
+            .unwrap_or(self.tilts_when_crushes)
+    }
+
+    /// Phobos `CrushForwardTiltPerFrame`: the authored rate, else the stock
+    /// `-0.02` for a Ship crushing an overlay and `-0.050000001` otherwise.
+    /// A non-finite authored value keeps the stock answer.
+    pub fn crush_forward_tilt_per_frame(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        overlay: bool,
+        ship: bool,
+    ) -> f32 {
+        if rules.phobos()
+            && let Some(value) = self.phobos_crush_forward_tilt_per_frame
+            && value.is_finite()
+        {
+            let rate = value as f32;
+            if rate.is_finite() {
+                return rate;
+            }
+        }
+        if overlay && ship {
+            f32::from_bits(0xbca3_d70a)
+        } else {
+            f32::from_bits(0xbd4c_cccd)
+        }
+    }
+
+    /// Phobos `CrushOverlayExtraForwardTilt`: the authored rate, else the
+    /// stock `+0.02`. A non-finite authored value keeps the stock answer.
+    pub fn crush_overlay_extra_forward_tilt(&self, rules: &crate::rules::ruleset::RuleSet) -> f32 {
+        if rules.phobos()
+            && let Some(value) = self.phobos_crush_overlay_extra_forward_tilt
+            && value.is_finite()
+        {
+            let rate = value as f32;
+            if rate.is_finite() {
+                return rate;
+            }
+        }
+        f32::from_bits(0x3ca3_d70a)
+    }
+
+    /// Phobos `CrushSlowdownMultiplier`: the type's value, else `[General]`,
+    /// else the stock `0.2`. A negative or non-finite authored value is
+    /// refused (keeps the fallback) so bad map data cannot invert speed.
+    pub fn crush_slowdown_multiplier(&self, rules: &crate::rules::ruleset::RuleSet) -> f64 {
+        let value = if rules.phobos() {
+            self.phobos_crush_slowdown_multiplier
+                .or(rules.general.crush_slowdown_multiplier)
+        } else {
+            None
+        };
+        value
+            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            .unwrap_or(0.2)
+    }
+
+    /// Phobos `SkipCrushSlowdown`: the type's value, else `[General]`, else
+    /// false. Only a game with Phobos switched on reads the keys.
+    pub fn skip_crush_slowdown(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        self.phobos_skip_crush_slowdown
+            .or(rules.general.skip_crush_slowdown)
+            .unwrap_or(false)
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {

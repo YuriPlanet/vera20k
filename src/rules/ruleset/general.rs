@@ -251,6 +251,14 @@ pub struct GeneralRules {
     /// parasite let go in water may exit. `None` keeps the original answer,
     /// the owner type's `Naval=` byte; a type's own key overrides this value.
     pub parasite_allow_water_exit: Option<bool>,
+    /// Phobos `[General] CrushSlowdownMultiplier=` (nullable, default 0.2):
+    /// the speed-fraction cap while a `MovementZone=CrusherAll` vehicle slows
+    /// down for a crush. A vehicle type's own key overrides it.
+    pub crush_slowdown_multiplier: Option<f64>,
+    /// Phobos `[General] SkipCrushSlowdown=` (nullable, default false):
+    /// whether a crushing vehicle skips the crush speed cap entirely. A
+    /// vehicle type's own key overrides it.
+    pub skip_crush_slowdown: Option<bool>,
     /// Phobos `[AudioVisual] Pips.SelfHeal.Infantry=` — the PIPS.SHP frame
     /// pair: X is the infantry self-heal arm, Y the vehicle arm.
     pub self_heal_pips_infantry: [i32; 2],
@@ -2333,6 +2341,8 @@ impl Default for GeneralRules {
             explodes_kill_passengers: true,
             explodes_during_buildup: true,
             parasite_allow_water_exit: None,
+            crush_slowdown_multiplier: None,
+            skip_crush_slowdown: None,
             self_heal_pips_infantry: [13, 20],
             self_heal_pips_units: [13, 20],
             self_heal_pips_buildings: [13, 20],
@@ -3554,6 +3564,12 @@ impl GeneralRules {
             }),
             parasite_allow_water_exit: phobos_read(|| {
                 general.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
+            }),
+            crush_slowdown_multiplier: phobos_read(|| {
+                general.read_phobos_nullable_double("CrushSlowdownMultiplier", None)
+            }),
+            skip_crush_slowdown: phobos_read(|| {
+                general.read_phobos_nullable_bool("SkipCrushSlowdown", None)
             }),
             // Phobos reads these Point2D values from `[AudioVisual]`.
             self_heal_pips_infantry: phobos_read(|| {
