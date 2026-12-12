@@ -27,6 +27,8 @@ pub enum AiProfile {
     /// VERA AI: gamemd's AI with VERA AI's own value for each key
     /// [`VeraAiRules`] sets.
     Vera,
+    /// Explicit VERA AI seat. The existing Vera profile keeps its stable commander.
+    Adaptive,
 }
 
 /// VERA AI's values, read from the built-in `vera_ai.ini`. Every list runs
@@ -467,7 +469,21 @@ impl VeraAiRules {
 
     /// The values a `vera_ai.ini` text sets.
     fn from_text(text: &str) -> Self {
-        let ini = IniFile::from_str(text);
+        Self::from_ini(&IniFile::from_str(text))
+    }
+
+    /// The adaptive opponent shares the stable profile's defaults, including
+    /// income. Only the settings in its overlay differ.
+    fn adaptive() -> &'static Self {
+        static ADAPTIVE: std::sync::OnceLock<VeraAiRules> = std::sync::OnceLock::new();
+        ADAPTIVE.get_or_init(|| {
+            let mut ini = IniFile::from_str(include_str!("vera_ai.ini"));
+            ini.merge(&IniFile::from_str(include_str!("vera_ai_adaptive.ini")));
+            Self::from_ini(&ini)
+        })
+    }
+
+    fn from_ini(ini: &IniFile) -> Self {
         let mut rules = ini.section("VeraAI").map_or_else(Self::default, Self::read);
         if let Some(section) = ini.section("VeraAIBrain") {
             rules.brain_tuning = BrainTuning::read(section);
@@ -537,7 +553,11 @@ pub struct AiRules<'a> {
 
 impl<'a> AiRules<'a> {
     pub fn new(rules: &'a RuleSet, profile: AiProfile) -> Self {
-        let vera = (profile == AiProfile::Vera).then(|| rules.vera_ai());
+        let vera = match profile {
+            AiProfile::Original => None,
+            AiProfile::Vera => Some(rules.vera_ai()),
+            AiProfile::Adaptive => Some(VeraAiRules::adaptive()),
+        };
         Self { rules, vera }
     }
 

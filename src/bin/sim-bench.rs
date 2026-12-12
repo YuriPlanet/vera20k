@@ -66,7 +66,7 @@
 //!
 //! `--original-ai 2,4` (skirmish only) has those computer houses, counted from
 //! 1 as their `Computer<n>` names are, play Original AI while the others play
-//! VERA AI (docs/en/vera-ai.md); `--difficulty hard|normal|easy` gives every
+//! VERA AI (docs/en/vera-ai.md); `--difficulty hard|normal|easy|vera` gives every
 //! computer house that difficulty, and `--country Russia` that country, in
 //! place of the roster's rotation. With
 //! `--watchers 1`, `--computers 2 --difficulty hard --original-ai 2` pits VERA
@@ -458,9 +458,10 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--difficulty" => {
                 args.difficulty = Some(match value()?.as_str() {
                     "hard" => AiDifficulty::Hard,
+                    "vera" => AiDifficulty::Vera,
                     "normal" => AiDifficulty::Normal,
                     "easy" => AiDifficulty::Easy,
-                    _ => return Err("--difficulty needs hard, normal or easy".into()),
+                    _ => return Err("--difficulty needs hard, normal, easy or vera".into()),
                 })
             }
             // A launch names its stock countries as a profile does.
@@ -1045,13 +1046,14 @@ fn watched_session(
 fn house_kind(house: &HouseState) -> &'static str {
     match (house.is_human(), house.ai_profile()) {
         (true, _) => "watcher",
-        (false, AiProfile::Vera) if house.bench_handicap().no_commander => {
+        (false, AiProfile::Vera | AiProfile::Adaptive) if house.bench_handicap().no_commander => {
             "computer, previous VERA AI"
         }
-        (false, AiProfile::Vera) if house.bench_handicap().vera_seat > 0 => {
+        (false, AiProfile::Vera | AiProfile::Adaptive) if house.bench_handicap().vera_seat > 0 => {
             "computer, seat VERA AI"
         }
-        (false, AiProfile::Vera) => "computer, VERA AI",
+        (false, AiProfile::Vera) => "computer, standard",
+        (false, AiProfile::Adaptive) => "computer, VERA AI",
         (false, AiProfile::Original) => "computer, Original AI",
     }
 }
@@ -1519,7 +1521,7 @@ fn main() -> Result<(), String> {
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
                  [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
-                 [--difficulty hard|normal|easy (skirmish)] [--teams 1,1,2,2 (skirmish)] \
+                 [--difficulty hard|normal|easy|vera (skirmish)] [--teams 1,1,2,2 (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
                  [--fix-original-bugs (skirmish)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \

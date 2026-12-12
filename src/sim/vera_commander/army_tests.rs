@@ -5308,7 +5308,7 @@ fn next_gen_joins_only_live_mutual_allied_attacks() {
     view.owner = sim.interner().get("Americans").unwrap();
     let house = sim.houses_mut_for_test().get_mut(&ally).unwrap();
     house.set_difficulty_for_test(HouseDifficulty::Hard);
-    house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
     let army = &mut sim.vera_commander_mut(ally).unwrap().army;
     army.mode = Mode::Advance;
     army.attack = Some(AttackRecord {
@@ -5584,7 +5584,7 @@ fn next_gen_final_plan_keeps_payable_fighters_and_discards_rebuilding() {
     let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
     house.set_country_for_test(Some(owner));
     house.set_difficulty_for_test(HouseDifficulty::Hard);
-    house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
     house.economy_mut().set_credits_for_test(150);
     sim.spawn_object("INF", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -5598,7 +5598,10 @@ fn next_gen_final_plan_keeps_payable_fighters_and_discards_rebuilding() {
         &view,
         &Memory::default(),
         &profiles,
-        rules.vera_ai().brain_tuning(),
+        rules
+            .ai_rules(AiProfile::Adaptive)
+            .vera_brain_tuning()
+            .unwrap(),
         &ArmyState::default(),
     );
     assert_eq!(plan.reserve, 0);

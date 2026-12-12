@@ -1177,7 +1177,7 @@ fn next_gen_expands_its_perimeter_when_funded_or_under_pressure() {
     let country = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(country), false, 1200, 10);
     house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
-    house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
     sim.houses.register(house);
 
     let mut nodes = Vec::new();

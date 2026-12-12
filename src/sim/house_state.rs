@@ -1883,7 +1883,7 @@ impl HouseState {
         rules: &'r crate::rules::ruleset::RuleSet,
     ) -> crate::rules::vera_ai::AiRules<'r> {
         // A sim-bench seat's own VERA AI values (`BenchHandicap::vera_seat`).
-        if self.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+        if self.ai_profile != crate::rules::vera_ai::AiProfile::Original
             && let Some(vera) = crate::rules::vera_ai::seat_override(self.bench_handicap.vera_seat)
         {
             return crate::rules::vera_ai::AiRules::with_vera(rules, vera);
