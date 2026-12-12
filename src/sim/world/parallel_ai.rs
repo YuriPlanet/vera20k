@@ -63,6 +63,8 @@ pub(super) const DEP_HAS_TARGET: u8 = 1 << 0;
 pub(super) const DEP_HAS_QUEUED: u8 = 1 << 1;
 pub(super) const DEP_HURT: u8 = 1 << 2;
 pub(super) const DEP_ON_BRIDGE: u8 = 1 << 3;
+/// The target must still exist, but its owner is the only field read.
+const DEP_TARGET_OWNER_ONLY: u8 = 1 << 4;
 
 /// Narrowed Phase 1 world invalidation flags sampled before committing one
 /// `PreMovePlan::SteadyFoot`.
@@ -695,8 +697,33 @@ fn compute_pre_move_one(
     let object_strength = cached_object
         .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
         .map_or(i32::MAX, |object| object.strength);
+    // Between legality checks a team member or a unit already navigating
+    // skips the reachability test. For a non-allied target the stock drop
+    // check then reads only ownership. Keep the full dependency for riders,
+    // extensions, handlers and Guard's weapon-dependent acquisition gate.
+    let mission = view.entities.mission_at(slot);
+    let owner_only = watch_target_id.is_some_and(|target| {
+        !target_check_counted
+            && matches!(due_handler, SteadyHandler::None)
+            && !passive_scan
+            && !view.rules.ares()
+            && mission.queued() == MissionId::NONE
+            && entity.passenger_role().transporter().is_none()
+            && (mission.known_current() != crate::sim::mission::MissionType::Guard
+                || !view.entities.passive_scan_at(slot).timer().due(frame))
+            && !super::techno_ai::target_reach_asks(view.teams, stable_id, entity)
+            && view.entities.owner_of(target).is_some_and(|owner| {
+                !crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(view.alliances),
+                    view.interner,
+                    entity.owner(),
+                    owner,
+                )
+            })
+    });
     let plan_deps = (u8::from(has_target) * DEP_HAS_TARGET)
-        | (u8::from(view.entities.mission_at(slot).queued() != MissionId::NONE) * DEP_HAS_QUEUED)
+        | (u8::from(owner_only) * DEP_TARGET_OWNER_ONLY)
+        | (u8::from(mission.queued() != MissionId::NONE) * DEP_HAS_QUEUED)
         | (u8::from(actual_health < object_strength) * DEP_HURT)
         | (u8::from(status.on_bridge()) * DEP_ON_BRIDGE);
     // The handler's, the scan's and the recover's writes clear the quiet
@@ -969,10 +996,11 @@ pub(super) fn try_commit_pure_steady_foot(
     if !entities.is_steady_at(actual_slot) {
         return None;
     }
-    if let Some(tid) = watch_target_id
-        && (entities.written_this_pass(tid) || !entities.contains(tid))
-    {
-        return None;
+    if let Some(tid) = watch_target_id {
+        let target = entities.slot_of(tid)?;
+        if plan_deps & DEP_TARGET_OWNER_ONLY == 0 && entities.written_this_pass_at(target) {
+            return None;
+        }
     }
     if let Some(turn_ref) = turn.as_ref() {
         let (target_id, nav_id, reads_approach) = match turn_ref.due_handler {
@@ -2264,6 +2292,36 @@ mod tests {
             .is_none(),
             "watch_target_id mutated earlier in Phase 1 must fall back even with SteadyHandler::None"
         );
+        // A non-dispatch turn that only checked the target's owner can
+        // tolerate an unrelated write. It must still reject a capture or
+        // the disappearance of that target.
+        let mut try_owner_only = |target, ownership_changed| {
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                Phase1WorldInvalidation {
+                    ownership_changed,
+                    ..Phase1WorldInvalidation::default()
+                },
+                None,
+                tank,
+                slot,
+                false,
+                false,
+                None,
+                false,
+                DEP_HAS_TARGET | DEP_TARGET_OWNER_ONLY,
+                Some(target),
+                Some(0),
+                None,
+            )
+        };
+        assert!(try_owner_only(foe, true).is_none());
+        assert!(try_owner_only(u64::MAX, false).is_none());
+        assert!(try_owner_only(foe, false).is_some());
         // `SteadyHandler::Cadence` with `nav_id != target_id` falls back when `nav_id` is written.
         sim.substrate.entities.begin_pass();
         let _ = sim.substrate.entities.get_mut(nav_ent);
