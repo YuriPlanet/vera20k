@@ -17,6 +17,7 @@ import time
 from typing import BinaryIO
 
 from tools._cargo_cache import CachePolicy, GIB
+from tools._cargo_queue import turn
 
 # Extra space for one incremental writer. A first build needs the full
 # retention headroom to accommodate new dependencies and code generation.
@@ -94,7 +95,7 @@ class Compilation:
 
 
 def _admit(held: ExitStack, store: Path, target: Path, policy: CachePolicy, deadline: float,
-           profile: str, small: bool) -> Compilation | None:
+           profile: str, small: bool, *, join_only: bool) -> Compilation | None:
     from tools._cargo_cache import _json, _write
     from tools.cargo_run import build_processes, file_lock
 
@@ -136,7 +137,7 @@ def _admit(held: ExitStack, store: Path, target: Path, policy: CachePolicy, dead
         if build_processes(peer['pid']):
             return None
         jobs = max(1, min(2 if small else 4, (os.cpu_count() or 2) // 2))
-    elif build_processes():
+    elif join_only or build_processes():
         return None
 
     held.enter_context(file_lock(slot, deadline))
@@ -152,7 +153,7 @@ def _admit(held: ExitStack, store: Path, target: Path, policy: CachePolicy, dead
 @contextmanager
 def admission(store: Path, target: Path, policy: CachePolicy, deadline: float, options: list[str],
               *, profile: str | None, labelled: bool, focused: bool):
-    from tools.cargo_run import build_lock, file_lock
+    from tools.cargo_run import build_lock
 
     native = (os.name == 'posix' and not labelled and os.environ.get('VERA20K_SERIAL_CARGO') != '1'
               and not {'CARGO_BUILD_TARGET', 'CARGO_BUILD_BUILD_DIR', 'CARGO_BUILD_JOBS'} & os.environ.keys()
@@ -166,16 +167,14 @@ def admission(store: Path, target: Path, policy: CachePolicy, deadline: float, o
 
     small = small_build(options, focused)
     with ExitStack() as held:
-        # Only the next waiter polls. Never hold the registry gate or a
-        # repository reader lock while waiting for an existing pair to drain.
-        with file_lock(store / 'cargo.queue', deadline):
-            report_at = 0.0
-            while (session := _admit(held, store, target, policy, deadline, profile, small)) is None:
+        def reserve(join_only: bool) -> Compilation | None:
+            if join_only and not (small or profile == 'fast'):
+                return None
+            session = _admit(held, store, target, policy, deadline, profile, small, join_only=join_only)
+            if session is None:
+                # Never hold the registry or repository while waiting.
                 held.close()
-                if time.monotonic() >= deadline:
-                    raise TimeoutError('Timed out waiting for a compatible Cargo build slot')
-                if time.monotonic() >= report_at:
-                    print('Waiting for a compatible Cargo build slot...', file=sys.stderr, flush=True)
-                    report_at = time.monotonic() + 30
-                time.sleep(0.1)
-        yield session
+            return session
+
+        with turn(store / 'cargo.queue', deadline, try_compile=reserve) as session:
+            yield session
