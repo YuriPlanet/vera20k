@@ -43,6 +43,31 @@ fn rebase(source: &Path, directory: &Path, game: &Path) -> PathBuf {
     source.join(game)
 }
 
+/// A new mount point or drive letter can change the program path. Two
+/// installations with identical game files still have different directories.
+/// A filesystem without a usable identity cannot prove that a directory moved.
+#[cfg(any(unix, windows))]
+fn installation_id(directory: &Path) -> Option<String> {
+    #[cfg(unix)]
+    let (volume, index) = {
+        use std::os::unix::fs::MetadataExt;
+        let info = directory.metadata().ok()?;
+        (info.dev(), info.ino())
+    };
+    #[cfg(windows)]
+    let (volume, index) = {
+        let handle = winapi_util::Handle::from_path_any(directory).ok()?;
+        let info = winapi_util::file::information(&handle).ok()?;
+        (info.volume_serial_number(), info.file_index())
+    };
+    (index != 0).then(|| crate::util::sha256::sha256_hex(format!("{volume}:{index}").as_bytes()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn installation_id(_: &Path) -> Option<String> {
+    None
+}
+
 /// Check permission without testing a write during a read-only preview.
 fn read_only(directory: &Path) -> bool {
     #[cfg(windows)]
@@ -56,10 +81,22 @@ fn read_only(directory: &Path) -> bool {
             .open(directory)
             .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
     }
-    #[cfg(not(windows))]
-    directory
-        .metadata()
-        .is_ok_and(|m| m.permissions().readonly())
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = std::ffi::CString::new(directory.as_os_str().as_bytes()) else {
+            return true;
+        };
+        // Mode bits alone do not say whether this player can create files.
+        // SAFETY: path is a NUL-terminated string valid for this call.
+        let denied = unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } != 0;
+        denied
+            || directory
+                .metadata()
+                .is_ok_and(|m| m.permissions().readonly())
+    }
+    #[cfg(not(any(unix, windows)))]
+    false
 }
 
 #[derive(Debug)]
@@ -114,24 +151,21 @@ impl Migration {
             return Ok(current());
         }
 
-        // A portable tree can move while its user profile stays put. A
-        // missing old root and the same relative game layout identify it.
+        // A disconnected installation must not lose its profile to a
+        // different copy with the same relative game layout.
         if let Some(previous) = &owner
-            && !previous.exists()
-            && let Some(game) = game_dir.filter(|p| !p.is_empty() && Path::new(p).is_relative())
-            && let Some(source) = portable.iter().find(|source| {
-                let folder = source.join(game);
-                ["ra2.mix", "ra2md.mix"]
-                    .iter()
-                    .all(|name| crate::util::case_insensitive_path::find(&folder, name).is_some())
-            })
+            && matches!(previous.try_exists(), Ok(false))
+            && let Some(id) = ini.get("Paths", "InstallId").with_context(parse_error)?
+            && let Some(source) = portable
+                .iter()
+                .find(|dir| installation_id(dir).as_deref() == Some(id))
         {
             return Ok((
                 directory.to_owned(),
                 Some(Self {
                     directory: directory.to_owned(),
                     source: source.clone(),
-                    game: game.into(),
+                    game: game_dir.unwrap_or_default().into(),
                     settings: None,
                     platform: None,
                     previous_install: Some(previous.clone()),
@@ -210,6 +244,7 @@ impl Migration {
             self.directory = if resolved_directory(default).starts_with(&game) {
                 // A local, options-only INI inside the game must stay untouched.
                 // Its private replacement takes priority on subsequent starts.
+                self.initial_profile = read_optional(&profile_path(&self.source))?;
                 private_directory(platform, &self.source)
             } else {
                 default.to_owned()
@@ -225,6 +260,9 @@ impl Migration {
             // still start at the portable program, which can move as a unit.
             self.values
                 .push(("Paths", "InstallDir", path_value(&self.source)?));
+            if let Some(id) = installation_id(&self.source) {
+                self.values.push(("Paths", "InstallId", id));
+            }
             self.game.clone()
         } else {
             if platform == Some(&self.directory) {

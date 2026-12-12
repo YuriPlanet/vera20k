@@ -162,7 +162,9 @@ linked to its INI, changes to either old file have no effect.
   points to it. If the program folder is read-only or inside the original game,
   VERA keeps that link under `Profiles` in the platform folder.
 - A portable installation that used the platform folder keeps its profile there.
-  `[Paths] InstallDir` identifies the installation. A second copy upgrading from
+  `[Paths] InstallDir` records the program folder and `InstallId` lets VERA
+  recognize the same folder after a rename or drive-letter change, even if
+  another drive has an identical game layout. A second copy upgrading from
   that shared folder gets its own INI beside the program when possible, or
   under `Profiles` when the folder is read-only or contains the original game.
   The launcher follows the same selection as the game.

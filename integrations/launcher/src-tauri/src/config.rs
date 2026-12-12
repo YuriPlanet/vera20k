@@ -1107,6 +1107,10 @@ mod tests {
         }
         assert_eq!(installation(&first, &platform), (platform.clone(), Some(first.join("one"))));
         assert_eq!(installation(&second, &platform), (custom, Some(second.join("two"))));
+        let moved = root.join("renamed");
+        fs::rename(&first, &moved).unwrap();
+        assert_eq!(portable_config_root(&moved, &platform), moved);
+        assert_eq!(installation(&moved, &platform), (platform.clone(), Some(moved.join("one"))));
         fs::remove_dir_all(root).unwrap();
     }
 
