@@ -84,7 +84,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
 | `phobos-destroy-anim.sav` | `8f313e2d82` (main after PR #6171; Phobos `DestroyAnim.Random` from PR #6167) | `skirmish` |
 | `phobos-prone-speed-and-keep-target.sav` | `433b2604b0` (merged prone speed, `DestroyAnim.Random` and `KeepTargetOnMove`) | `skirmish` |
-| `phobos-deploy-direction.sav` | `69a63530ee` (Phobos vehicle deploy direction and animations, PR #6162) | `skirmish` |
+| `phobos-deploy-direction.sav` | `6a94808c22` (Phobos vehicle deploy direction and animations, PR #6162) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

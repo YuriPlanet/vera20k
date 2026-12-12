@@ -3223,6 +3223,7 @@ mod tests {
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
                 DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
+                PROCESSED_TYPE_DEPLOY_DIRECTION,
             ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
@@ -3247,8 +3248,14 @@ mod tests {
             "each infantry image gains the answer absent"
         );
         assert!(
-            missing.iter().all(|&(_, bytes)| bytes == NONE_OPTION),
-            "the image answer and the keep-target latch convert as all-zero bytes"
+            missing
+                .iter()
+                .all(|&(_, bytes)| bytes == NONE_OPTION
+                    || bytes == EMPTY_MAP
+                    || bytes == [1]),
+            "the image answer and the keep-target latch convert as all-zero bytes; \
+             the deployment list converts empty, and the two deployment answers that \
+             default to yes convert as one"
         );
         let rules = RuleSet::from_processed_rules(&decoded).unwrap();
         let ty = rules.object("E1").unwrap();
