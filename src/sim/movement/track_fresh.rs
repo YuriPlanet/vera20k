@@ -2505,4 +2505,106 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn fixed_vehicle_refuses_a_destination_and_holds_its_hull() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=FIXED\n1=MOVING\n\
+             [FIXED]\nStrength=100\nSpeed=0\nSpeedType=Track\nMovementZone=Normal\n\
+             [MOVING]\nStrength=100\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n",
+        );
+        let fixed = sim
+            .spawn_object("FIXED", "Americans", 15, 15, 64, &rules)
+            .unwrap();
+        let moving = sim
+            .spawn_object("MOVING", "Americans", 16, 15, 64, &rules)
+            .unwrap();
+        let frame = sim.session.binary_frame();
+
+        let mut effects = FrameEffects::default();
+        let accepted = sim.set_unit_destination(
+            fixed,
+            NavTargetRef::cell(18, 15),
+            &rules,
+            true,
+            &mut effects,
+        );
+        assert!(!accepted, "a fixed Vehicle refuses the destination");
+        assert!(
+            sim.substrate
+                .entities
+                .get(fixed)
+                .unwrap()
+                .navigation
+                .nav_com()
+                .is_none(),
+            "the refused destination never reaches the NavCom"
+        );
+
+        sim.substrate
+            .entities
+            .get_mut(fixed)
+            .unwrap()
+            .body_facing
+            .snap(0, frame);
+        let update = crate::sim::combat::UnitFacingUpdate {
+            entity_id: fixed,
+            turret_destination: None,
+            turret_spins: false,
+            hull_destination: Some(0x4000),
+            turret_destination_is_idle_return: false,
+        };
+        crate::sim::world::unit_post::apply_unit_facing(
+            &mut sim.substrate.entities,
+            &[update],
+            &rules,
+            &sim.interner,
+            frame,
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(fixed)
+                .unwrap()
+                .body_facing_current(frame + 100),
+            0,
+            "the fixed hull ignores its facing write"
+        );
+
+        sim.substrate
+            .entities
+            .get_mut(moving)
+            .unwrap()
+            .body_facing
+            .snap(0, frame);
+        let moving_before = sim
+            .substrate
+            .entities
+            .get(moving)
+            .unwrap()
+            .body_facing_current(frame);
+        let moving_update = crate::sim::combat::UnitFacingUpdate {
+            entity_id: moving,
+            turret_destination: None,
+            turret_spins: false,
+            hull_destination: Some(0x4000),
+            turret_destination_is_idle_return: false,
+        };
+        crate::sim::world::unit_post::apply_unit_facing(
+            &mut sim.substrate.entities,
+            &[moving_update],
+            &rules,
+            &sim.interner,
+            frame,
+        );
+        assert_ne!(
+            sim.substrate
+                .entities
+                .get(moving)
+                .unwrap()
+                .body_facing_current(frame + 100),
+            moving_before,
+            "a moving Vehicle still accepts the same facing write"
+        );
+    }
 }

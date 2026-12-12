@@ -22,6 +22,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
+use crate::sim::mission::authority::queue_mission;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::begin_track_end_continuation;
 use crate::sim::movement::complete_pending_order;
@@ -3779,6 +3780,54 @@ impl Simulation {
                 sim.cleanup_aircraft_dummy_cells(stable_id, rules, &mut object_ctx.effects);
             }
             // UnitClass::AI after FootClass::AI, before its second Ready/Commence.
+            // Phobos' 0x00736480 hook runs UpdateKeepTargetOnMove here.
+            let action = super::keep_target_on_move::update_keep_target_on_move(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.substrate.occupancy,
+                &sim.house_alliances,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                stable_id,
+                rules,
+            );
+            match action {
+                super::keep_target_on_move::KeepTargetAction::Keep => {}
+                super::keep_target_on_move::KeepTargetAction::ClearLatch => {
+                    super::keep_target_on_move::set_keep_target_on_move(
+                        &mut sim.substrate.entities,
+                        stable_id,
+                        false,
+                    );
+                }
+                super::keep_target_on_move::KeepTargetAction::DropTarget => {
+                    let _ = sim.assign_target_represented(
+                        stable_id,
+                        None,
+                        rules,
+                        &mut object_ctx.effects,
+                    );
+                    super::keep_target_on_move::set_keep_target_on_move(
+                        &mut sim.substrate.entities,
+                        stable_id,
+                        false,
+                    );
+                }
+                super::keep_target_on_move::KeepTargetAction::QueueAttack => {
+                    queue_mission(
+                        &mut sim.substrate.entities,
+                        stable_id,
+                        crate::sim::mission::MissionType::Attack,
+                    );
+                    super::keep_target_on_move::set_keep_target_on_move(
+                        &mut sim.substrate.entities,
+                        stable_id,
+                        false,
+                    );
+                }
+            }
             crate::sim::miner::miner_system::unit_ai_clear_harvesting(
                 &mut sim.substrate,
                 stable_id,

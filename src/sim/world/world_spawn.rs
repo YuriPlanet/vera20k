@@ -6,14 +6,14 @@
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
 mod authored_health;
-mod construction;
 mod constructed_reveal;
+mod construction;
 mod create_at;
 mod mcv_deploy;
 mod wall_unlimbo;
+pub use construction::TypeFacts;
 pub(in crate::sim) use construction::TypeProjectionWrite;
 pub(crate) use construction::{CrushableFacts, MoverFacts};
-pub use construction::TypeFacts;
 pub(crate) use mcv_deploy::deploy_origin_from_unit_cell;
 use mcv_deploy::undeploy_unit_cell;
 
@@ -2176,7 +2176,6 @@ impl Simulation {
         Some(result)
     }
 
-
     /// Building458A80 (virtual+490), shared by trigger creation/restoration.
     /// This is a clear-site transaction, not ordinary Unlimbo440580: it
     /// removes overlays, temporarily Limbos ground Technos, and restores them
@@ -3580,6 +3579,9 @@ impl Simulation {
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
+            Some(&self.substrate.raw_cell_occupation),
+            self.map.zone_grid.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             stable_id,
             rules,

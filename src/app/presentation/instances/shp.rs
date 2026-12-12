@@ -523,7 +523,18 @@ pub(crate) fn shp_visitor<'a>(
                 && DrawState::draws_disguise(entity, sim.session().binary_frame(), observer)
         });
         let type_name = if entity.category() == EntityCategory::Unit {
-            if entity.unit_deploying() {
+            // Phobos `UnitClass_Draw_It_KeepUnitVisible` (hook 0x73CF46):
+            // `DeployingAnim.KeepUnitVisible=yes` keeps the body drawn while
+            // the deployment animation plays; a deploying unit without an
+            // animation is always visible.
+            let keep_visible = rules.is_some_and(|rules| {
+                rules.phobos()
+                    && sim
+                        .interner()
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|object| object.deploying_anim_keep_unit_visible)
+            });
+            if entity.unit_deploying() && !keep_visible && entity.deploy_anim().is_some() {
                 return;
             }
             super::units::drawn_model_id(

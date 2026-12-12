@@ -664,6 +664,16 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> M
             update: PureMove::NoOp,
         };
     }
+    // Phobos `FootExt::CannotMove`: a stationary Vehicle does not consume a
+    // path, turn its hull or drive, even if one survived an older order.
+    if entity_object_type(view.interner, entity, view.rules)
+        .is_some_and(|object| view.rules.fixed_vehicle_for(object))
+    {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::NoOp,
+        };
+    }
     if view.entities.is_locomotor_resting_at(slot) {
         let slope = sampled_slope_change(entity, view.resolved_terrain);
         return MovePlan::Pure {

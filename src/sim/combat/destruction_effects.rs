@@ -748,6 +748,13 @@ pub(crate) fn unit_dropped_bomb_water_splash(
 /// `0x00719579`/`0x007198DA`). Such a unit sinks and never reaches
 /// `Death_Explosion`; `world::sinking` owns its retained lifetime. The shared
 /// warp-in accessor reads both the Teleport and ChronoWarp state owners.
+///
+/// Phobos `0x737DE2` replaces only the stock type gate with
+/// `UnitTypeExt::Sinkable` (per type, then `[General] Sinkable=`). Its
+/// `GoOtherChecks` still requires the Water cell and a non-warping unit, so
+/// those two remain here after the override. `Sinkable=no` suppresses a stock
+/// deep-draught ship; `Sinkable=yes` lets a non-Naval or under-weight vehicle
+/// sink.
 pub(crate) fn unit_sinks_on_death(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -761,10 +768,23 @@ pub(crate) fn unit_sinks_on_death(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
-    object.naval
-        && !object.underwater
-        && !object.organic
-        && object.weight >= rules.general.ship_sinking_weight
+    let type_gate = object.naval && !object.underwater && !object.organic;
+    let stock_sinks = type_gate && object.weight >= rules.general.ship_sinking_weight;
+    // Phobos `UnitClass_ReceiveDamage_Sinkable` (0x737DE2) computes its
+    // default with a strict `Weight >` comparison; the retail FCOMP gate
+    // keeps `>=`. Choose the default per switch so a Phobos game matches the
+    // extension without changing stock play.
+    let phobos_default_sinks =
+        type_gate && object.weight > rules.general.ship_sinking_weight;
+    let sinks = if rules.phobos() {
+        object
+            .sinkable()
+            .or(rules.general.sinkable)
+            .unwrap_or(phobos_default_sinks)
+    } else {
+        stock_sinks
+    };
+    sinks
         && resolved_terrain.is_some_and(|terrain| {
             terrain
                 .cell(entity.position.rx(), entity.position.ry())

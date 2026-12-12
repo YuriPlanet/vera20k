@@ -1798,6 +1798,21 @@ pub struct GeneralRules {
     /// (`0x00737E00..0x00737E16`). Parsed like `Weight=` so the two compare
     /// as native doubles do on stock values (3.0 against 1..5).
     pub ship_sinking_weight: SimFixed,
+    /// Phobos `RulesExt::Sinkable` (`[General] Sinkable=`, `Nullable<bool>`):
+    /// the game-wide default for `UnitTypeExt::Sinkable`. Unset keeps the
+    /// original gate (`Weight >= ShipSinkingWeight`, `Naval=`, not
+    /// `Underwater=` and not `Organic=`); `yes` lets any vehicle on Water enter
+    /// the sinking death path. Per-type `Sinkable=` wins.
+    pub sinkable: Option<bool>,
+    /// Phobos `RulesExt::SinkSpeed` (`[General] SinkSpeed=`, `Valueable<int>`):
+    /// leptons per frame a surface vehicle falls while sinking. The native
+    /// subtraction is 5; Phobos replaces the difference from that default.
+    /// `UnitTypeExt::SinkSpeed` wins per type.
+    pub sink_speed: i32,
+    /// Phobos `RulesExt::Sinkable_SquidGrab` (`[General] Sinkable.SquidGrab=`,
+    /// `Valueable<bool>`): the game-wide default for whether a Giant Squid cull
+    /// sinks its victim directly. The per-type key wins.
+    pub sinkable_squid_grab: bool,
 
     // -- Cliff/slope movement coefficients ([General]) --
     // Rules +0x768/+0x770/+0x778/+0x780, each `ReadDouble` over its current
@@ -2718,6 +2733,9 @@ impl Default for GeneralRules {
                 0x3fe0_0000_0000_0000,
             ),
             ship_sinking_weight: SimFixed::lit("3.0"),
+            sinkable: None,
+            sink_speed: 5,
+            sinkable_squid_grab: true,
             // RulesClass constructor 0x6660BE..0x6660ED.
             tracked_uphill: NativeF64Bits::ONE,
             tracked_downhill: NativeF64Bits::ONE,
@@ -4157,6 +4175,13 @@ impl GeneralRules {
                 general.read_double("ShipSinkingWeight", defaults.ship_sinking_weight.to_num())
                     as f32,
             ),
+            sinkable: phobos_read(|| {
+                general.read_phobos_nullable_bool("Sinkable", defaults.sinkable)
+            }),
+            sink_speed: phobos_read(|| general.read_phobos_int("SinkSpeed", defaults.sink_speed)),
+            sinkable_squid_grab: phobos_read(|| {
+                general.read_bool("Sinkable.SquidGrab", defaults.sinkable_squid_grab)
+            }),
             tracked_uphill: general.read_double_bits("TrackedUphill", defaults.tracked_uphill),
             tracked_downhill: general
                 .read_double_bits("TrackedDownhill", defaults.tracked_downhill),

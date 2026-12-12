@@ -1179,6 +1179,34 @@ impl ObjectType {
         self.damaged_speed
     }
 
+    /// Phobos `UnitTypeExt::Sinkable`, unset when the key is absent.
+    pub const fn sinkable(&self) -> Option<bool> {
+        self.sinkable
+    }
+
+    /// Phobos `UnitTypeExt::SinkSpeed`, unset when the key is absent.
+    pub const fn sink_speed(&self) -> Option<i32> {
+        self.sink_speed
+    }
+
+    /// Phobos `UnitTypeExt::Sinkable_SquidGrab`, unset when the key is absent.
+    pub const fn sinkable_squid_grab(&self) -> Option<bool> {
+        self.sinkable_squid_grab
+    }
+
+    /// Test fixture for a Phobos sink key that is normally INI-only.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_sinking_for_test(
+        &mut self,
+        sinkable: Option<bool>,
+        sink_speed: Option<i32>,
+        sinkable_squid_grab: Option<bool>,
+    ) {
+        self.sinkable = sinkable;
+        self.sink_speed = sink_speed;
+        self.sinkable_squid_grab = sinkable_squid_grab;
+    }
+
     /// Phobos `AircraftTypeExt::FlyNoWobbles`, unset when the key is absent.
     pub(crate) const fn fly_no_wobbles(&self) -> Option<bool> {
         self.fly_no_wobbles

@@ -1382,6 +1382,20 @@ impl Simulation {
         {
             return true;
         }
+        // Phobos `UnitClass_AssignDestination_DisallowMoving @ 0x00741AA7`:
+        // a stationary Vehicle refuses the request before it reaches the
+        // locomotor, so an existing NavCom is stopped rather than kept.
+        if entity_object_type(&self.interner, actor, rules)
+            .is_some_and(|object| rules.fixed_vehicle_for(object))
+        {
+            self.substrate
+                .entities
+                .get_mut(id)
+                .expect("same Unit setter")
+                .navigation
+                .stop_moving();
+            return false;
+        }
         let actor = self
             .substrate
             .entities

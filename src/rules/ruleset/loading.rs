@@ -654,11 +654,16 @@ impl RuleSet {
                 object.prerequisite_override = prerequisite_override.to_vec();
             }
         }
-        for (category, name, gunner_turrets) in processed.gunner_turret_states() {
+        for (category, name, gunner_turrets, body, weapon_count) in processed.gunner_turret_states()
+        {
             if let Some(handle) = rules.object_handle_by_id(category, name) {
                 let object = &mut rules.object_list[handle.0 as usize];
                 object.gunner = gunner_turrets.is_gunner();
-                object.gunner_turrets = gunner_turrets.clone();
+                let mut retained = gunner_turrets.clone();
+                // `WeaponGroupAsN` is read from the saved merged body: the
+                // labels are selection inputs, not simulation state.
+                retained.read_weapon_group_as(body, weapon_count);
+                object.gunner_turrets = retained;
             }
         }
         for (category, name, is_gattling, stages) in processed.gattling_states() {
