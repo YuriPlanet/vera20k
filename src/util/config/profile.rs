@@ -235,7 +235,7 @@ pub fn select_game_folder(directory: &Path, game: &Path) -> Result<()> {
     );
     // Resolve a locator before checking the destination. A read-only asset
     // fallback must never redirect an explicit write into a different profile.
-    let config = GameConfig::read_profile(directory, game, None)?;
+    let config = GameConfig::read_profile(directory, game, &[])?;
     ensure!(
         !resolved_directory(config.paths.settings_dir()).starts_with(resolved_directory(game)),
         "VERA settings must be outside the game folder"

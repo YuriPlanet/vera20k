@@ -16,7 +16,20 @@ pub(super) struct Migration {
 }
 
 impl Migration {
-    pub(super) fn read(source: &Path) -> Result<Option<Self>> {
+    /// Only called when the selected INI has neither a game nor a locator.
+    pub(super) fn find(directory: &Path, portable: &[PathBuf]) -> Result<Option<Self>> {
+        for source in portable {
+            if let Some(mut old) = Self::read(source)? {
+                if !old.explicit_directory {
+                    old.directory = directory.to_owned();
+                }
+                return Ok(Some(old));
+            }
+        }
+        Self::read(directory)
+    }
+
+    fn read(source: &Path) -> Result<Option<Self>> {
         // Old launchers temporarily replaced the user's file for one game.
         // A crash left the original under a different name. Never import the
         // temporary match settings in its place.
@@ -118,12 +131,6 @@ impl Migration {
             explicit_directory: seen.contains(&("paths", "settings_dir")),
             values,
         })
-    }
-
-    pub(super) fn use_default(&mut self, default: &Path) {
-        if !self.explicit_directory {
-            self.directory = default.to_owned();
-        }
     }
 
     pub(super) fn merge(&self, previous: Option<Vec<u8>>) -> Result<Vec<u8>> {

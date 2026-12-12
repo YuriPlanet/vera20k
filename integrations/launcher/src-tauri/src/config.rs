@@ -625,14 +625,25 @@ pub fn is_valid_ra2_dir(dir: &Path) -> bool {
     })
 }
 
+fn profile_file(directory: &Path) -> PathBuf {
+    let path = directory.join("VERA.INI");
+    if path.exists() {
+        return path;
+    }
+    let Ok(entries) = fs::read_dir(directory) else {
+        return path;
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().eq_ignore_ascii_case("VERA.INI"))
+        .map(|entry| entry.path())
+        .min()
+        .unwrap_or(path)
+}
+
 /// Read just the startup paths. Other sections can contain native player bytes.
 fn profile_paths(directory: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
-    let path = directory.join("VERA.INI");
-    let bytes = fs::read(&path).or_else(|_| {
-        let alternative = fs::read_dir(directory)?.flatten().map(|entry| entry.path())
-            .filter(|file| file.file_name().is_some_and(|s| s.eq_ignore_ascii_case("VERA.INI"))).min();
-        fs::read(alternative.unwrap_or(path))
-    }).unwrap_or_default();
+    let bytes = fs::read(profile_file(directory)).unwrap_or_default();
     let mut paths = false;
     let (mut game, mut settings) = (None, None);
     for raw in bytes.split(|byte| *byte == b'\n') {
@@ -704,17 +715,33 @@ fn installation(directory: &Path) -> (PathBuf, Option<PathBuf>) {
     }
 }
 
-/// Keep portable profiles beside the executable, except in an app bundle.
+/// The launcher's working folder on Windows can be the executable folder
+/// even when an older portable install kept its profile in LocalAppData.
 pub fn vera_config_root(vera_bin: Option<&str>) -> PathBuf {
-    if let Some(exe) = vera_bin.map(Path::new).filter(|p| p.is_absolute() && !is_macos_app_bundle_exe(p)) {
-        if let Some(bin) = exe.parent() {
-            if ["VERA.INI", "vera.ini", "config.toml", "config.toml.launcher-bak"]
-                .iter().any(|name| bin.join(name).is_file()) {
-                return bin.to_path_buf();
-            }
-        }
+    let platform = vera_data_dir(None);
+    let Some(bin) = vera_bin
+        .map(Path::new)
+        .filter(|p| p.is_absolute() && !is_macos_app_bundle_exe(p))
+        .and_then(Path::parent)
+    else {
+        return platform;
+    };
+    portable_config_root(bin, &platform).to_owned()
+}
+
+fn portable_config_root<'a>(bin: &'a Path, platform: &'a Path) -> &'a Path {
+    if bin == platform || profile_file(bin).exists() {
+        return bin;
     }
-    vera_data_dir(vera_bin)
+    // A configured platform INI ends the import, even if the old file
+    // beside the executable has since been edited or a backup reappears.
+    if !bin.join("Cargo.toml").is_file() && profile_paths(platform) != (None, None) {
+        return platform;
+    }
+    if bin.join("config.toml").is_file() || bin.join("config.toml.launcher-bak").is_file() {
+        return bin;
+    }
+    platform
 }
 
 /// A custom profile moves Mods, Maps and previews. Staged launch files,
@@ -1069,6 +1096,37 @@ mod tests {
         fs::write(custom.join("vera.ini"), "[Paths]\nGameDir=\"game; edition\"\n").unwrap();
         assert_eq!(installation(&dir), (custom.clone(), Some(custom.join("game; edition"))));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn launcher_ignores_portable_files_after_migration() {
+        let root = std::env::temp_dir().join(format!("launcher-portable-{}", uuid::Uuid::new_v4()));
+        let bin = root.join("app");
+        let platform = root.join("profile");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&platform).unwrap();
+        let profile = platform.join("vera.ini");
+        fs::write(&profile, "[Audio]\nScoreVolume=0.25\n").unwrap();
+        let old = bin.join("config.toml");
+        let backup = bin.join("config.toml.launcher-bak");
+        fs::write(&old, "[paths]\nra2_dir='original'\n").unwrap();
+        let selected = || installation(portable_config_root(&bin, &platform));
+        assert_eq!(selected().1, Some(bin.join("original")));
+
+        fs::write(&profile, "[Paths]\nGameDir=game\n").unwrap();
+        let expected = (platform.clone(), Some(platform.join("game")));
+        assert_eq!(selected(), expected);
+        fs::write(&old, "[paths]\nra2_dir='other'\nsettings_dir='elsewhere'\n").unwrap();
+        assert_eq!(selected(), expected);
+        fs::write(&backup, "broken").unwrap();
+        fs::remove_file(old).unwrap();
+        assert_eq!(selected(), expected);
+        fs::remove_file(backup).unwrap();
+        assert_eq!(selected(), expected);
+
+        fs::write(bin.join("Vera.Ini"), "[Paths]\nGameDir=local\n").unwrap();
+        assert_eq!(selected(), (bin.clone(), Some(bin.join("local"))));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
