@@ -77,7 +77,6 @@
   .chat-tabs button { font-size:14px; gap:4px; }
   #chat-translate-sel { width:86px; font-size:12px; padding-inline:4px 20px; }
   #chat-close-btn { width:26px; }
-  #chat-messages { padding-inline:10px; }
 }
 @container conversation (width < 285px) {
   .chat-tabs button { font-size:13px; letter-spacing:0; }
@@ -88,14 +87,31 @@
 #social-list [data-social-player] > :first-child { gap:6px; }
 .players-search { height:36px; padding-inline:14px; }
 #chat-messages, #social-list { overscroll-behavior:contain; }
-#chat-messages { padding:8px 16px; overflow-wrap:anywhere; }
+#chat-messages { padding:8px max(16px, .5rem); overflow-wrap:anywhere; }
 #chat-messages [data-chat-block]:not(:last-child) { margin-block-end:6px; }
 #chat-messages [data-chat-player] {
   font-size:inherit; flex-shrink:1; min-width:0;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
-#chat-messages [data-chat-msg-id] > :first-child { font-size:clamp(14px, .7rem, 17px); }
-#chat-messages [data-chat-block=system] { font-size:clamp(12px, .64rem, 16px); }
+#chat-messages [data-chat-group-lines] [data-chat-msg-id] > :first-child { font-size:clamp(14px, .7rem, 17px); }
+#chat-messages [data-chat-block=system] {
+  display:flex; align-items:baseline; justify-content:space-between; gap:8px;
+  color:#a3bcda; font-size:clamp(12px,.65rem,16px); line-height:1.4; text-wrap:pretty;
+  padding-block:4px; padding-inline-start:9px; border-inline-start:2px solid currentColor;
+}
+#chat-messages [data-chat-notice=transfer] { color:#8dcaff; }
+#chat-messages [data-chat-notice=ready] { color:#75dfb1; }
+#chat-messages [data-chat-notice=warning] { color:#ffb2a7; }
+#chat-messages [data-chat-block=system] time { color:#869ebc; font-size:.86em; flex:none; font-variant-numeric:tabular-nums; }
+#chat-messages [data-chat-block=system] details { min-width:0; }
+#chat-messages [data-chat-block=system] summary { cursor:pointer; }
+#chat-messages [data-chat-block=system] summary:focus-visible { outline:2px solid #9ed5ff; outline-offset:2px; }
+#chat-messages [data-chat-block=system] details p { margin-block-start:5px; color:#b3cae5; }
+@container conversation (width < 340px) {
+  /* The player hover area extends .5rem beyond each edge of the text. */
+  #chat-messages { padding-inline:max(10px, .5rem); }
+  #chat-messages [data-chat-block=system] time { position:absolute; clip-path:inset(50%); }
+}
 #chat-messages > :only-child:not([data-chat-block]), #social-list > :only-child:not([data-social-player]) {
   height:auto; min-height:100%; padding-block:6px; gap:5px;
 }

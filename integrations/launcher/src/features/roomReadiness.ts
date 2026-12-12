@@ -1,4 +1,4 @@
-import type { LauncherOnlineRoomState } from '../state/store';
+import type { ActiveRoomState, LauncherOnlineRoomState } from '../state/store';
 
 type Room = LauncherOnlineRoomState;
 export type Readiness = NonNullable<Room['localSync']> | 'ready' | 'versionMismatch' | 'rulesMismatch';
@@ -14,12 +14,15 @@ export function resetRoomReports(room: Room, sameHost = false) {
   }
 }
 
+export function isRoomNotice(room: Room, payload: Record<string, unknown>): boolean {
+  const sender = payload.from as { player_id?: string; name?: string } | undefined;
+  return room.inRoom && !payload.private && !payload.visit && !payload.action &&
+    sender?.player_id === '00000000-0000-0000-0000-000000000000' && sender.name === 'VERA20k';
+}
+
 /** Only the lobby supplies structured compatibility notices. Never interpret player chat. */
 export function noteCompatibility(room: Room, payload: Record<string, unknown>): boolean {
-  const sender = payload.from as { player_id?: string; name?: string } | undefined;
-  if (!room.inRoom || payload.private || payload.visit || payload.action ||
-      sender?.player_id !== '00000000-0000-0000-0000-000000000000' || sender.name !== 'VERA20k' ||
-      !Array.isArray(payload.phrases)) return false;
+  if (!isRoomNotice(room, payload) || !Array.isArray(payload.phrases)) return false;
   const first = payload.phrases[0];
   const name = first?.values?.name;
   if (typeof name !== 'string' || !name || !room.members.some(m => m.name === name)) return false;
@@ -55,4 +58,15 @@ export function roomReadiness(room: Room, name: string, local: boolean, host: bo
   if (map === 2) return 'downloading';
   if (map === 0) return 'mapNeeded';
   return host || room.readyMap[name] === true ? 'ready' : 'syncing';
+}
+
+/** Both the room header and chat count spectators and exclude computer seats. */
+export function participantReadiness(room: Room, roster: ActiveRoomState, live: boolean) {
+  const participants = new Map<string, Readiness>();
+  for (const seat of [...roster.seats, ...roster.spectators]) {
+    if ('isAi' in seat && seat.isAi) continue;
+    const host = 'isHost' in seat ? seat.isHost : seat.name === room.hostName;
+    participants.set(seat.name, live ? roomReadiness(room, seat.name, seat.isMe, host) : 'ready');
+  }
+  return participants;
 }

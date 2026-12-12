@@ -3,7 +3,7 @@ import { freshRoomOptions } from '../state/store';
 import { persistConfig } from '../state/persistence';
 import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from '../features/playText';
-import { roomReadiness, type Readiness } from '../features/roomReadiness';
+import { participantReadiness, roomReadiness, type Readiness } from '../features/roomReadiness';
 import { speedCodes } from '../ui/matchChoices';
 import {
   resumeLobbyMatch,
@@ -105,12 +105,7 @@ function statusText(status: Readiness): string {
 function paintReadiness(stage: HTMLElement, live: boolean) {
   const rm = state.online.room;
   const me = state.online.nickname || state.user.name;
-  const participants = new Map<string, Readiness>();
-  for (const seat of [...state.activeRoom.seats, ...state.activeRoom.spectators]) {
-    if ('isAi' in seat && seat.isAi) continue;
-    const host = 'isHost' in seat ? seat.isHost : seat.name === rm.hostName;
-    participants.set(seat.name, live ? roomReadiness(rm, seat.name, seat.isMe, host) : 'ready');
-  }
+  const participants = participantReadiness(rm, state.activeRoom, live);
   let ready = 0;
   for (const status of participants.values()) if (status === 'ready') ready++;
   const count = stage.querySelector<HTMLElement>('[data-room-verified-count]');

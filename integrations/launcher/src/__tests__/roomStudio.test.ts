@@ -171,6 +171,157 @@ describe('Room readiness', () => {
   });
 });
 
+describe('Room chat notices', () => {
+  const service = { name: 'VERA20k', player_id: '00000000-0000-0000-0000-000000000000' };
+  const event = (kind: string, payload: Record<string, unknown>) =>
+    app.applyLobbyEvents({ cursor: 0, events: [{ kind, payload }] });
+  const enter = (name = 'Snow') => event('joined', {
+    channel: { name, kind: 41, max_users: 4, game_flags: 0 },
+    members: ['Host', 'Guest', 'Observer'].map((name, i) => ({ name, player_id: name, flags: i === 0 ? 1 : 0 })),
+  });
+  const messages = () => app.state.online.room.roomChatLines;
+  const map = (from: string, status: number) => event('map_status', { from, status, revision: 3 });
+  const ready = (from: string) => event('ready', { from, ready: true, revision: 3 });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mocks.isTauriRuntime.mockReturnValue(true);
+    Object.assign(app.state.online, { connected: true, nickname: 'Guest' });
+    enter();
+    Object.assign(app.state.online.room, {
+      revision: 3, hostOptions: { map_metadata: { display_name: 'Heck Freezes Over' } },
+    });
+    const r = app.state.activeRoom;
+    r.seats.pop();
+    r.spectators = [{ name: 'Observer', id: 'spec', isMe: false, os: 12 }];
+    app.openActiveRoom();
+    app.toggleChatDrawer(true);
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('skips short transfers, groups long downloads and announces a stable ready roster once', () => {
+    map('Guest', 2);
+    vi.advanceTimersByTime(600);
+    map('Guest', 1);
+    vi.advanceTimersByTime(3000);
+    expect(messages()).toHaveLength(0);
+    map('Guest', 2);
+    map('Observer', 2);
+    map('Guest', 2);
+    vi.advanceTimersByTime(3000);
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].text).toContain('Guest, Observer');
+    expect(messages()[0].text).toContain('Heck Freezes Over');
+    event('chat', { from: { name: 'Host' }, text: 'GL HF!' });
+    const playerLine = document.querySelector('[data-chat-group-sender=host]');
+    expect(playerLine).not.toBeNull();
+    map('Guest', 1);
+    ready('Guest');
+    vi.advanceTimersByTime(3000);
+    expect(messages()).toHaveLength(2);
+    map('Observer', 1);
+    ready('Observer');
+    vi.advanceTimersByTime(1000);
+    ready('Guest');
+    vi.advanceTimersByTime(1000);
+    expect(messages().map(line => line.text)).toEqual(['GL HF!', 'Everyone is ready.']);
+    expect(document.querySelector('[data-chat-group-sender=host]')).toBe(playerLine);
+    expect(document.querySelector('[data-chat-notice=transfer]')).toBeNull();
+    expect(document.querySelector('[data-chat-notice=ready]')?.textContent).toContain('Everyone is ready.');
+    expect(mocks.sendLobbyChat).not.toHaveBeenCalled();
+  });
+
+  it('keeps player messages, hides repeated odds and condenses trusted warnings with expandable file details', () => {
+    const rules = {
+      from: service, text: 'Guest has a different <rules.ini> file.',
+      phrases: [{ key: 'RulesDifferFromHost', values: { name: 'Guest' } }, { key: 'OnlyHas' }],
+    };
+    event('chat', { from: service, text: 'Odds', phrases: [{ key: 'Odds' }, { key: 'Ranked' }] });
+    event('chat', { from: { name: 'Host' }, text: 'Are we good?' });
+    const playerLine = document.querySelector('[data-chat-group-sender=host]');
+    expect(playerLine).not.toBeNull();
+    ready('Guest');
+    ready('Observer');
+    event('chat', rules);
+    event('chat', rules);
+    vi.advanceTimersByTime(2000);
+    expect(messages().map(line => line.text)).toEqual(['Are we good?', 'Guest has different rules. Check mods and INI files.']);
+    const detail = document.querySelector<HTMLDetailsElement>('[data-chat-notice=warning] details')!;
+    expect(detail.open).toBe(false);
+    expect(detail.querySelector('p')?.textContent).toBe(rules.text);
+    expect(detail.querySelector('p')?.children.length).toBe(0);
+    expect(document.querySelector('[data-chat-group-sender=host]')).toBe(playerLine);
+    event('chat', { ...rules, from: { name: 'VERA20k', player_id: 'player' } });
+    expect(messages().at(-1)?.system).toBeFalsy();
+    expect(messages().at(-1)?.text).toBe(rules.text);
+    event('chat', { ...rules, visit: true });
+    expect(app.state.online.chatLines.at(-1)?.text).toBe(rules.text);
+  });
+
+  it('corrects who needs to check their rules without removing player messages or private chat', () => {
+    const report = (key: string, name: string) => ({
+      from: service, text: name + ' has different rules.', phrases: [{ key, values: { name } }],
+    });
+    const guest = report('RulesMismatch', 'Guest');
+    event('chat', guest);
+    event('chat', { from: { name: 'Observer' }, text: 'Which file?' });
+    event('chat', { ...guest, private: true });
+    event('chat', report('HostRulesMismatch', 'Host'));
+    expect(messages().map(line => line.text)).toEqual([
+      'Which file?', '[PM] Guest has different rules.', 'Host has different rules. Check mods and INI files.',
+    ]);
+    expect(document.querySelectorAll('[data-chat-notice=warning]')).toHaveLength(1);
+    event('chat', report('VersionMismatch', 'Observer'));
+    expect(messages().at(-1)?.text).toContain('Observer has a different game version');
+    event('member_left', { name: 'Observer' });
+    expect(document.querySelectorAll('[data-chat-notice=warning]')).toHaveLength(1);
+    expect(messages()[0].text).toBe('Which file?');
+    event('chat', guest);
+    expect(messages().at(-1)?.text).toContain('Guest has different rules');
+    expect(document.querySelectorAll('[data-chat-notice=warning]')).toHaveLength(1);
+  });
+
+  it('preserves the unranked reason once and leaves replies to team commands intact', () => {
+    const unranked = { key: 'Unranked', values: { reason: { key: 'UnrankedUnevenTeams' } } };
+    for (const odds of ['65%', '70%']) {
+      event('chat', { from: service, text: odds + ' Uneven teams.', phrases: [
+        { key: 'Odds', values: { odds } }, unranked, { key: 'BalanceHint' },
+      ] });
+    }
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].details).toContain('Uneven teams.');
+    event('chat', { from: service, text: 'Teams balanced.', phrases: [{ key: 'EvenTeamsAre' }, { key: 'Odds' }] });
+    expect(messages().at(-1)?.text).toBe('Teams balanced.');
+    event('chat', { from: service, text: 'Ranked', phrases: [{ key: 'Ranked' }] });
+    expect(messages().map(line => line.text)).toEqual(['Teams balanced.']);
+  });
+
+  it('keeps a speed change only after confirmation and drops pending messages on a room switch', async () => {
+    const settings = (revision: number, speed: number) => event('options', {
+      revision, options: { launch: { options: { game_speed: speed } } },
+    });
+    settings(4, 3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(messages()).toHaveLength(0);
+    settings(5, 1);
+    settings(6, 0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(messages().map(line => line.text)).toEqual(['Host set game speed to 60 FPS.']);
+    settings(7, 0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(messages()).toHaveLength(1);
+    settings(8, 3);
+    event('map_status', { from: 'Observer', status: 2, revision: 8 });
+    enter('Another room');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(messages()).toHaveLength(0);
+  });
+});
+
 describe('Online Room Studio & protocol parity', () => {
   it('supports Online Room Bulk Seat Actions (Fill AI, Close/Open seats, Remove AI) and Quick Team Presets', () => {
     app.openActiveRoom();

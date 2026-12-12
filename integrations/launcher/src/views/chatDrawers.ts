@@ -52,9 +52,11 @@ function renderSingleChatLineHtml(item: ChatMessage): string {
 function renderSystemChatBlockHtml(m: ChatMessage): string {
   const domId = getChatMsgDomId(m);
   return `
-    <div data-chat-block="system" data-chat-msg-id="${domId}" class="px-2.5 py-1.5 rounded-[4px] bg-[#0b1f3b]/50 border-l-2 border-[#52a0f2]/65 text-[12px] text-[#9ec6ee] flex items-baseline justify-between gap-2">
-      <span class="min-w-0 break-words">${esc(m.text)}</span>
-      <span class="font-mono text-[10px] text-[#5e83ab] shrink-0">${esc(m.time)}</span>
+    <div data-chat-block="system" data-chat-notice="${m.notice || 'info'}" data-chat-msg-id="${domId}">
+      ${m.details
+        ? `<details><summary>${esc(m.text)}</summary><p>${esc(m.details)}</p></details>`
+        : `<span>${esc(m.text)}</span>`}
+      <time>${esc(m.time)}</time>
     </div>`;
 }
 
@@ -403,22 +405,30 @@ export function renderChatDrawer(ctx: ChatDrawersContext): void {
 
   // Fast path 2: Incremental append (with optional front ring-buffer eviction up to 250 cap)
   if (prevSnap && prevSnap.sig === sig && prevSnap.messages.length > 0 && box.children.length > 0) {
-    const firstCur = msgs[0];
-    const droppedCount = prevSnap.messages.indexOf(firstCur);
-    const overlapLen = droppedCount >= 0 ? prevSnap.messages.length - droppedCount : -1;
+    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= 40;
+    // Resolved notices can disappear between player messages. Keep the rest of the
+    // conversation mounted so readers don't lose their place or open disclosures.
+    let previous = prevSnap.messages;
+    if (previous.some((m, i) => m.notice && msgs[i] !== m)) {
+      const current = new Set(msgs);
+      previous = previous.filter(m => {
+        if (!m.notice || current.has(m)) return true;
+        const id = chatMsgToDomId.get(m);
+        if (id) box.querySelector(`[data-chat-msg-id="${id}"]`)?.remove();
+        return false;
+      });
+    }
+    const droppedCount = previous.length ? previous.indexOf(msgs[0]) : 0;
+    const overlapLen = droppedCount >= 0 ? previous.length - droppedCount : -1;
     const prefixMatches =
       droppedCount >= 0 &&
       overlapLen <= msgs.length &&
-      prevSnap.messages.slice(droppedCount).every((m, idx) => m === msgs[idx]);
+      previous.slice(droppedCount).every((m, idx) => m === msgs[idx]);
 
     if (prefixMatches && msgs.length >= overlapLen) {
-      const wasNearBottom =
-        box.scrollHeight <= box.clientHeight ||
-        box.scrollHeight - box.scrollTop - box.clientHeight <= 40;
-
       // Remove evicted front messages if the 250-message cap dropped items
       for (let d = 0; d < droppedCount; d++) {
-        const evictedId = chatMsgToDomId.get(prevSnap.messages[d]);
+        const evictedId = chatMsgToDomId.get(previous[d]);
         if (!evictedId) continue;
         const msgNode = box.querySelector<HTMLElement>(`[data-chat-msg-id="${evictedId}"]`);
         if (!msgNode) continue;

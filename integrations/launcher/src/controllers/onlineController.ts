@@ -72,7 +72,8 @@ import {
   type RoomSeat,
 } from '../state/catalog';
 import { computeRoomReadySignature, persistConfig, recordRecentMap } from '../state/persistence';
-import { noteCompatibility, resetRoomReports } from '../features/roomReadiness';
+import { resetRoomReports } from '../features/roomReadiness';
+import { createRoomNotices } from '../features/roomNotices';
 import {
   L,
   getActiveRoomMode,
@@ -627,6 +628,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  const notices = createRoomNotices(() => applyLiveTickDomPatches({ chatDirty: true }));
   let latestSync = 0;
   async function syncGuestMapAndReady(
     revision: number,
@@ -643,6 +645,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const localName = state.online.nickname || state.user.name;
     const progress = (phase: typeof rm.localSync) => {
       rm.localSync = phase;
+      notices.observe();
       applyLiveTickDomPatches({ roomLiveDirty: true });
     };
     progress('syncing');
@@ -1595,6 +1598,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           rm.members = parsedMembers;
           rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
           rm.isHost = rm.hostName.toLowerCase() === myNick;
+          notices.reset();
           resetRoomReports(rm);
           rm.activeMatchId = null;
           rm.startPending = false;
@@ -1628,20 +1632,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               rm.officialRuleset = null;
               rm.roomProbe = null;
             }
-            rm.roomChatLines = [
-              {
-                time: formatTimeFromEpoch(),
-                from: 'System',
-                system: true,
-                text: L(
-                  `Entered live room: ${chName} (Host: ${rm.hostName})`,
-                  `已加入在线房间：${chName}（房主：${rm.hostName}）`,
-                  `Live-Raum betreten: ${chName} (Host: ${rm.hostName})`,
-                  `เข้าร่วมห้องออนไลน์แล้ว: ${chName} (โฮสต์: ${rm.hostName})`,
-                  `Đã vào phòng trực tuyến: ${chName} (Chủ phòng: ${rm.hostName})`
-                ),
-              },
-            ];
+            rm.roomChatLines = [];
           }
 
           const r = state.activeRoom;
@@ -1844,6 +1835,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             rm.allReadyNotifiedKey = null;
             delete rm.mapStatusMap[name];
             rm.compatibility.delete(name);
+            notices.forget(name);
             const wasSeated = state.activeRoom.seats.some((s) => s.name === name);
             state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== name);
             state.activeRoom.spectators = state.activeRoom.spectators.filter((s) => s.name !== name);
@@ -1865,6 +1857,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const wasHost = rm.isHost;
           rm.hostName = newHost;
           rm.isHost = newHost.toLowerCase() === (state.online.nickname || '').toLowerCase();
+          notices.reset();
           resetRoomReports(rm);
           rm.startPending = false;
           rm.allReadyNotifiedKey = null;
@@ -1923,6 +1916,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           continue;
         }
         const wasInRoom = state.online.room.inRoom;
+        notices.reset();
         clearLiveRoomState();
         if (ev.kind === 'kicked') {
           const by = String(((p.by as Record<string, unknown> | undefined)?.name) || 'Host');
@@ -1959,6 +1953,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             : null;
         resetRoomReports(state.online.room, true);
         hydrateActiveRoomFromHostOptions(rev, optsObj);
+        notices.settings(state.activeRoom.options.speed);
         void syncGuestMapAndReady(rev, optsObj);
         structuralDirty = true;
       } else if (ev.kind === 'choices') {
@@ -2241,15 +2236,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           'เชื่อมต่อรีเลย์แมตช์ออนไลน์อีกครั้งแล้ว ✓',
           'Đã khôi phục kết nối relay trận trực tuyến ✓'
         );
-        state.online.room.roomChatLines.push({
-          time: formatTimeFromEpoch(),
-          from: 'System',
-          system: true,
-          text: msgText,
-        });
         showToast(msgText, 'success');
         roomLiveDirty = true;
-        chatDirty = true;
       } else if (ev.kind === 'start_rejected') {
         state.online.room.startPending = false;
         state.online.room.qmAutoStarted = false;
@@ -2366,7 +2354,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } else if (ev.kind === 'chat') {
         const fromObj = (p.from || {}) as Record<string, unknown>;
         const fromName = String(fromObj.name || 'System');
-        if (noteCompatibility(state.online.room, p)) roomLiveDirty = true;
+        if (notices.receive(p)) {
+          roomLiveDirty = true;
+          chatDirty = true;
+          continue;
+        }
         const rawText = String(p.text || '');
         if (!rawText) continue;
 
@@ -2468,6 +2460,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }
     }
 
+    if (roomLiveDirty || structuralDirty) notices.observe();
     if (namesToFetch.length) requestLadderForNames(namesToFetch);
     if (structuralDirty) {
       renderAll();
