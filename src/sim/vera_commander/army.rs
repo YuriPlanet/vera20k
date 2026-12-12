@@ -38,7 +38,9 @@ use transports::{air_drops, ferry};
 mod strikes;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
+mod cooperation;
 pub(crate) mod expand;
+mod objective;
 pub(crate) mod obstacles;
 mod scouting;
 mod superweapons;
@@ -1793,6 +1795,7 @@ pub(crate) fn think(
             .own
             .iter()
             .filter(|object| object.kind.building())
+            .filter(|object| !tuning.next_gen || near_base(view, object.cell))
             .map(|object| isqrt(distance_sq(object.cell, view.base_center)))
             .max()
             .unwrap_or(0)
@@ -1943,6 +1946,13 @@ pub(crate) fn think(
         .own
         .iter()
         .filter(|object| object.kind.building())
+        .filter(|object| {
+            !tuning.next_gen
+                || near_base(view, object.cell)
+                || profiles
+                    .get(object.type_id)
+                    .is_some_and(|p| p.refinery || p.factory.is_some())
+        })
         .collect();
     let harvesters: Vec<&Own> = view
         .own
@@ -2019,6 +2029,19 @@ pub(crate) fn think(
     // either.
     let mut threatened = false;
     if !alarms.is_empty() {
+        // The combat ratio only compares units able to engage each
+        // other. With nobody defending, both sides of that comparison
+        // are empty. The base still needs a first responder.
+        let coverage = |sent: &Force, threat: &Force| {
+            if tuning.next_gen
+                && !threat.is_empty()
+                && (sent.is_empty() || sent.rate_vs(threat, profiles) == 0)
+            {
+                0
+            } else {
+                ratio(sent, threat, profiles)
+            }
+        };
         let home: Vec<&Own> = land
             .iter()
             .copied()
@@ -2057,7 +2080,7 @@ pub(crate) fn think(
                 // The raiders alone weigh whether the attack comes home: a
                 // group passing a far miner with one unit is no raid on the
                 // base by all of it.
-                let hold = ratio(&home_force, &alarm.raiders, profiles);
+                let hold = coverage(&home_force, &alarm.raiders);
                 let big = hold < i64::from(tuning.defend_percent)
                     && alarm.raiders.value * 3 >= army_force.value;
                 if state.mode == Mode::Advance && big {
@@ -2096,7 +2119,7 @@ pub(crate) fn think(
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
             for &unit in &pool {
-                if ratio(&sent, &alarm.force, profiles) >= i64::from(tuning.defend_percent) {
+                if coverage(&sent, &alarm.force) >= i64::from(tuning.defend_percent) {
                     break;
                 }
                 sent.add_loaded(profiles, unit.type_id, unit.hp, &unit.cargo);
@@ -2115,7 +2138,7 @@ pub(crate) fn think(
                 // A group on its way is met only where its units beat it,
                 // out of the reach of the enemy defenses; else they wait for
                 // it at home.
-                let odds = ratio(&sent, &alarm.force, profiles);
+                let odds = coverage(&sent, &alarm.force);
                 let covered = dangers.is_some_and(|dangers| dangers.defended(cell));
                 let solo_intercept = tuning.group_forces && chosen.len() == 1;
                 if odds < i64::from(tuning.defend_percent) || covered || solo_intercept {
@@ -2160,6 +2183,12 @@ pub(crate) fn think(
             orders.attack_move(state, &chosen, cell);
             defenders.extend(chosen);
         }
+    }
+
+    if tuning.next_gen && !tuning.turtle && state.mode == Mode::Gather && alarms.is_empty() {
+        defenders.extend(cooperation::reinforce(
+            sim, view, profiles, state, orders, &walkers, log,
+        ));
     }
 
     // Terror drones go after enemy vehicles.
@@ -2624,6 +2653,12 @@ pub(crate) fn think(
 /// Cells the rally point keeps beyond the base's front.
 const RALLY_MARGIN: i32 = 6;
 
+/// A distant oil derrick or occupied house must not drag the rally
+/// point and the home guard halfway across the map.
+fn near_base(view: &View, cell: (u16, u16)) -> bool {
+    distance_sq(view.base_center, cell) <= 16 * 16
+}
+
 /// How far from the base center towards `home` the army rallies: at least
 /// `RallyDistance=`, past the building farthest towards the enemy, and at
 /// most half of the way.
@@ -2639,6 +2674,7 @@ fn rally_distance(view: &View, tuning: &BrainTuning, home: (u16, u16)) -> i32 {
         .own
         .iter()
         .filter(|object| object.kind.building())
+        .filter(|object| !tuning.next_gen || near_base(view, object.cell))
         .map(|object| {
             ((i64::from(object.cell.0) - i64::from(center.0)) * dx
                 + (i64::from(object.cell.1) - i64::from(center.1)) * dy)
@@ -2819,22 +2855,47 @@ fn gather(
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     // Choose the target and weigh the attack.
     let total = force_of(main, profiles).value;
-    let target = choose_target(
-        sim,
-        rules,
-        memory,
-        profiles,
-        tuning,
-        buildings,
-        bands,
-        fliers,
-        total,
-        &state.avoid,
-        &state.unreachable,
-        &state.repulses,
-        frame,
-        state.lean,
-    );
+    let choose = |sites: &[(u64, (u16, u16), InternedId)]| {
+        choose_target(
+            sim,
+            rules,
+            memory,
+            profiles,
+            tuning,
+            sites,
+            bands,
+            fliers,
+            total,
+            &state.avoid,
+            &state.unreachable,
+            &state.repulses,
+            frame,
+            state.lean,
+        )
+    };
+    let mut target = choose(buildings);
+    let mut partner = None;
+    if tuning.next_gen
+        && !raided
+        && let Some((ally, cell)) = cooperation::offensive(sim, view)
+        && let Some(own) = target
+    {
+        let nearby: Vec<_> = buildings
+            .iter()
+            .copied()
+            .filter(|&(_, site, _)| distance_sq(site, cell) <= 16 * 16)
+            .collect();
+        if distance_sq(own.cell, cell) <= 16 * 16 {
+            partner = Some(ally);
+        } else if let Some(joint) = choose(&nearby)
+            && joint.score * 2 >= own.score
+        {
+            partner = Some(ally);
+            target = Some(joint);
+        }
+    }
+    let rested =
+        state.retreat_frame == 0 || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
     let main_force = force_of(main, profiles);
     if let Some(target) = target {
         // The guard stays home; the rest goes.
@@ -2912,8 +2973,6 @@ fn gather(
             String::new()
         };
         let gathered = frame.saturating_sub(state.mode_frame);
-        let rested = state.retreat_frame == 0
-            || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
         // The odds each rule asks for, raised by the doubt that attacks
         // which went badly left, and moved a little by the leaning.
         let shift = timing_shift(state.lean);
@@ -2922,38 +2981,75 @@ fn gather(
             + lean_pick(state.lean, 2, (2 * GATHER_SPREAD + 1) as u64) as i64
             - GATHER_SPREAD)
             .max(0) as u32;
-        let go = !tuning.turtle
-            && rested
-            && !raided
-            && ((force.value >= i64::from(tuning.min_attack_value)
-                && odds >= need(i64::from(tuning.attack_percent)))
-                || (force.value >= i64::from(tuning.full_attack_value)
-                    && odds >= need(i64::from(tuning.full_attack_percent)))
-                || (tuning.group_forces
-                    && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
-                    && force.value >= defense.value * 2
-                    && raw_odds >= 120)
-                || (tuning.group_forces
-                    && gathered >= gather_frames / 2
-                    && force.value >= i64::from(tuning.full_attack_value) * 3 / 4
-                    && raw_odds >= 100)
-                || (tuning.group_forces
-                    && gathered >= gather_frames / 2
-                    && force.value >= i64::from(tuning.full_attack_value)
-                    && raw_odds >= i64::from(tuning.full_attack_percent))
-                || (tuning.group_forces
-                    && gathered >= gather_frames
-                    && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
-                    && force.value >= enemy_units.value * 2
-                    && raw_odds >= 75)
-                || (tuning.group_forces
-                    && gathered >= gather_frames
-                    && force.value >= i64::from(tuning.full_attack_value)
-                    && raw_odds >= 45)
-                || (gathered >= gather_frames
-                    && odds >= need(100)
-                    && force.value >= i64::from(tuning.min_attack_value) / 2));
+        let ready = (force.value >= i64::from(tuning.min_attack_value)
+            && odds >= need(i64::from(tuning.attack_percent)))
+            || (force.value >= i64::from(tuning.full_attack_value)
+                && odds >= need(i64::from(tuning.full_attack_percent)))
+            || (tuning.group_forces
+                && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
+                && force.value >= defense.value * 2
+                && raw_odds >= 120)
+            || (tuning.group_forces
+                && gathered >= gather_frames / 2
+                && force.value >= i64::from(tuning.full_attack_value) * 3 / 4
+                && raw_odds >= 100)
+            || (tuning.group_forces
+                && gathered >= gather_frames / 2
+                && force.value >= i64::from(tuning.full_attack_value)
+                && raw_odds >= i64::from(tuning.full_attack_percent))
+            || (tuning.group_forces
+                && gathered >= gather_frames
+                && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
+                && force.value >= enemy_units.value * 2
+                && raw_odds >= 75)
+            || (tuning.group_forces
+                && gathered >= gather_frames
+                && force.value >= i64::from(tuning.full_attack_value)
+                && raw_odds >= 45)
+            || (gathered >= gather_frames
+                && odds >= need(100)
+                && force.value >= i64::from(tuning.min_attack_value) / 2);
+        let mobile = group.iter().filter(|u| u.kind != Kind::Infantry).count();
+        let minimum = i64::from(tuning.min_attack_value);
+        let prepared =
+            force.value >= minimum && mobile >= 4 && (frame >= 3600 || force.value >= 2 * minimum);
+        // A scouted gap or a counterattack can be worth moving before
+        // the normal formation is ready. Don't wait forever on an island.
+        let opening = (away > defense.value
+            || (state.raid >= 2000 && frame.saturating_sub(state.raid_frame) < 1200))
+            && raw_odds >= 170
+            && force.value >= minimum * 3 / 4
+            && mobile >= 3;
+        let solo = if tuning.next_gen {
+            opening || (ready && (prepared || gathered >= gather_frames.saturating_mul(2)))
+        } else {
+            ready
+        };
+        let reinforce =
+            partner.is_some() && raw_odds >= 85 && force.value >= minimum * 3 / 4 && mobile >= 3;
+        let go = !tuning.turtle && rested && !raided && (solo || reinforce);
         if go {
+            if tuning.next_gen
+                && let Some(site) = memory.objects.get(&target.id)
+                && let Some(profile) = profiles.get(site.type_id)
+            {
+                log.push(format!(
+                    "objective {:?}: {} at {:?}, {} mobile units",
+                    objective::Objective::for_site(profile, target.unpowers),
+                    sim.interner().resolve(site.type_id),
+                    target.cell,
+                    mobile
+                ));
+            }
+            if let Some(ally) = partner {
+                log.push(format!(
+                    "team attack: joins {} near {:?} with {} units (solo ready {})",
+                    sim.interner().resolve(ally),
+                    target.cell,
+                    group.len(),
+                    solo
+                ));
+            }
             let flying = group.iter().filter(|unit| unit.kind == Kind::Air).count();
             let (via, turns) = match &way {
                 Some(way) => {
@@ -3045,6 +3141,12 @@ fn gather(
         && buildings.is_empty()
         && main_force.value >= i64::from(tuning.min_attack_value)
         && unexplored.len() <= 1
+        && (!tuning.next_gen
+            || (rested
+                && !raided
+                && frame.saturating_sub(state.mode_frame) >= tuning.gather_frames.max(0) as u32
+                && frame >= 4500
+                && main_force.value >= enemy_units.value))
     {
         // No building known: the army looks for the enemy itself, where its
         // land units reach the enemy; transports look over the water. While
@@ -3136,7 +3238,7 @@ fn choose_target(
     let scored: Vec<(i64, Target)> = buildings
         .iter()
         .filter(|(id, _, _)| !avoid.iter().any(|(avoided, _)| avoided == id))
-        .filter_map(|&(id, cell, _)| {
+        .filter_map(|&(id, cell, type_id)| {
             let mut reaching = flier_value;
             let mut from = flier_center;
             let mut best = 0;
@@ -3223,6 +3325,14 @@ fn choose_target(
             let distance = i64::from(isqrt(distance_sq(cell, from)));
             let score = worth * 1000 / (1000 + defense.value) * 100 / (40 + distance) * reaching
                 / total.max(1);
+            let score = if tuning.next_gen
+                && let Some(profile) = profiles.get(type_id)
+            {
+                let intent = objective::Objective::for_site(profile, unpowers);
+                score * intent.priority(lean) / 100
+            } else {
+                score
+            };
             Some((
                 reaching,
                 Target {
@@ -3574,7 +3684,23 @@ fn advance(
             }
         }
     }
-    let odds = ratio(&force, &local, profiles);
+    let mut odds = ratio(&force, &local, profiles);
+    if tuning.next_gen && !local.is_empty() && !view.allies.is_empty() {
+        // Give partial credit only to friendly units actually at this fight.
+        // A declared attack alone is no reason to stay outnumbered.
+        let mut together = force.clone();
+        for ally in &view.allies {
+            if distance_sq(ally.cell, center) <= 10 * 10
+                && view.sight.sees(ally.cell)
+                && let Some(p) = profiles.get(ally.type_id)
+                && p.kind.fights()
+                && !p.airport_bound
+            {
+                together.add_weighted(ally.type_id, p, p.hp, 50);
+            }
+        }
+        odds = odds.max(ratio(&together, &local, profiles));
+    }
     let harm = beyond.rate_vs(&force, profiles) * HARM_FRAMES / 1000;
     let worn = harm * 100 > force.hp * HARM_PERCENT;
     // A massive assaulting wave that more than doubles the local defenders'
@@ -3688,6 +3814,9 @@ fn advance(
     let _ = tactics::focus_siege_standoff(view, profiles, tuning, state, orders, &group);
     // Close to the target: break it, defenses first, fighting what comes.
     if distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells {
+        if tuning.next_gen {
+            objective::press(view, profiles, state, orders, &group, odds, log);
+        }
         let enemies_close = view
             .seen
             .iter()
@@ -3771,12 +3900,30 @@ fn advance(
     } else {
         25 * 25
     };
-    let (behind, ahead): (Vec<&Own>, Vec<&Own>) = group
-        .iter()
-        .copied()
-        .partition(|unit| distance_sq(unit.cell, center) > catchup_sq);
+    let mut behind = Vec::new();
+    let mut marching = Vec::new();
+    for &unit in &group {
+        if tuning.next_gen
+            && distance_sq(unit.cell, step) <= tuning.leash * tuning.leash
+            && distance_sq(unit.cell, target_cell) < distance_sq(step, target_cell)
+        {
+            // The spearhead reached the next stop before the rest. Leave
+            // its current engagement alone while slower units catch up.
+            continue;
+        }
+        if distance_sq(unit.cell, center) > catchup_sq {
+            if tuning.next_gen
+                && distance_sq(unit.cell, target_cell) < distance_sq(center, target_cell)
+            {
+                continue;
+            }
+            behind.push(unit);
+        } else {
+            marching.push(unit);
+        }
+    }
     orders.attack_move(state, &behind, center);
-    orders.attack_move(state, &ahead, step);
+    orders.attack_move(state, &marching, step);
 }
 
 /// Whether a bridge's deck lies between two objects, each a cell and

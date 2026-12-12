@@ -391,7 +391,25 @@ pub(super) fn scout(
                 .copied()
                 .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
                 .collect();
-            starts.sort_by_key(|&cell| (distance_sq(cell, scout.cell), cell));
+            // Investigate a teammate's announced front. The scout must
+            // still reach it safely and confirm the enemy for itself.
+            let front = tuning
+                .next_gen
+                .then(|| super::cooperation::offensive(sim, view))
+                .flatten();
+            let assigned = if tuning.next_gen && starts.len() > 1 {
+                super::cooperation::scout_routes(sim, view)
+            } else {
+                Default::default()
+            };
+            let nearest = starts.iter().copied().min_by_key(|&cell| (distance_sq(cell, scout.cell),cell));
+            starts.sort_by_key(|&cell| {
+                let join = front.is_some_and(|(_, site)| distance_sq(cell, site) <= 16 * 16);
+                // Keep a route already accepted. Split up at the next
+                // assignment, without turning a scout around mid-trip.
+                let claimed = assigned.contains(&cell) && state.scout_cell != cell;
+                (!join, claimed, distance_sq(cell, scout.cell), cell)
+            });
             let chosen = starts.into_iter().find_map(|cell| {
                 Some((cell, scout_way(sim, profiles, dangers, &fire, scout, cell)?))
             });
@@ -400,6 +418,26 @@ pub(super) fn scout(
                 orders.move_to(state, &[scout], state.rally);
                 return;
             };
+            if let Some((ally, site)) = front
+                && cell != state.scout_cell
+                && distance_sq(cell, site) <= 16 * 16
+            {
+                log.push(format!(
+                    "team scout: checking {:?} near {}'s advance",
+                    cell,
+                    sim.interner().resolve(ally)
+                ));
+            } else if let Some(other) = nearest
+                && other != cell
+                && cell != state.scout_cell
+                && assigned.contains(&other)
+                && !assigned.contains(&cell)
+            {
+                log.push(format!(
+                    "team scout: checks {:?} while an ally covers {:?}",
+                    cell, other
+                ));
+            }
             (cell, way)
         } else {
             let cell = unexplored

@@ -3414,6 +3414,7 @@ fn group_forces_raid_recall_preserves_trust_and_distrust_floor_decays_faster() {
     };
     let mut raid_orders = Orders::new(owner, 5000, 5000);
     let mut raid_log = Vec::new();
+    let mut undefended = raid_state.clone();
     think(
         &sim,
         &rules,
@@ -3446,6 +3447,34 @@ fn group_forces_raid_recall_preserves_trust_and_distrust_floor_decays_faster() {
             .any(|line| line.contains("recalled for defense")),
         "raid recall should log defense-recall trust preservation, got: {raid_log:?}"
     );
+
+    // With no units or turrets at home there is no combat pair for
+    // the odds calculation. The advancing tanks must still respond.
+    raid_view.own.retain(|u| u.id != 2);
+    let next = BrainTuning {
+        next_gen: true,
+        ..group_tuning.clone()
+    };
+    think(
+        &sim,
+        &rules,
+        &raid_view,
+        &raid_mem,
+        &profiles,
+        &next,
+        &mut undefended,
+        &mut Orders::new(owner, 5000, 5000),
+        &[],
+        &mut Dice::new(1),
+        &mut Vec::new(),
+    );
+    assert_ne!(undefended.mode, Mode::Advance);
+    assert_eq!(undefended.retreat_frame, 5000);
+    for id in [10, 11] {
+        let response = undefended.orders.get(&id).unwrap();
+        assert_eq!(response.kind, ATTACK_MOVE);
+        assert_eq!(response.target, cell_key((12, 10)));
+    }
 
     // 3. Under GroupForces=yes, repeated losses clamp distrust at DISTRUST_GROUP_MOST (55),
     //    whereas GroupForces=no allows distrust up to DISTRUST_MOST (80).
@@ -4978,4 +5007,111 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
         ),
         0
     );
+}
+
+/// A scout's death must not turn a recent retreat or a base alarm into a
+/// fresh, unopposed search order. A rested force still sweeps unknown land.
+#[test]
+fn next_gen_search_respects_alarms_and_regrouping() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=300\nCost=1000\nSpeed=6\nPrimary=TestGun\n\
+         [TestGun]\nDamage=40\nROF=35\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 37, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let tanks: Vec<_> = (1..=8)
+        .map(|id| Own {
+            type_id: sim.interner().get("TEST").unwrap(),
+            kind: Kind::Vehicle,
+            hp: 300,
+            category: crate::map::entities::EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let mut view = huts_view(6500, tanks, vec![]);
+    view.owner = sim.interner().get("Russians").unwrap();
+    view.starts = vec![(10, 10), (40, 10)];
+    let units: Vec<_> = view.own.iter().collect();
+    let bands = bands(&sim, &profiles, &units);
+    let tuning = BrainTuning {
+        next_gen: true,
+        ..Default::default()
+    };
+    let run = |raided, since, retreat_frame| {
+        let mut state = ArmyState {
+            rally: (10, 10),
+            mode_frame: since,
+            retreat_frame,
+            ..Default::default()
+        };
+        let empty = Force::default();
+        gather(
+            &sim,
+            &rules,
+            &view,
+            &Memory::default(),
+            &profiles,
+            &tuning,
+            &mut state,
+            &mut Orders::new(view.owner, 6500, 6500),
+            &units,
+            &bands,
+            &[],
+            &[],
+            &empty,
+            &empty,
+            &empty,
+            &view.starts[1..],
+            raided,
+            None,
+            &mut Vec::new(),
+        );
+        state.mode
+    };
+    assert_eq!(run(true, 0, 0), Mode::Gather);
+    assert_eq!(run(false, 0, 6400), Mode::Gather);
+    assert_eq!(run(false, 6200, 6000), Mode::Gather);
+    assert_eq!(run(false, 0, 0), Mode::Advance);
+}
+
+#[test]
+fn next_gen_joins_only_live_mutual_allied_attacks() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+    let rules = RuleSet::from_ini(&clear_ground_ini("[General]\nVeraAI=yes\n")).unwrap();
+    let mut sim = rival_arena(&rules, 17);
+    let ally = sim.interner().get("Russians").unwrap();
+    let mut view = huts_view(6000, vec![], vec![]);
+    view.owner = sim.interner().get("Americans").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&ally).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    let army = &mut sim.vera_commander_mut(ally).unwrap().army;
+    army.mode = Mode::Advance;
+    army.attack = Some(AttackRecord {
+        frame: 5900,
+        value: 7000,
+        ..Default::default()
+    });
+    army.target = Some(54);
+    army.target_cell = (18, 19);
+    army.progress_frame = 5900;
+    army.wave = vec![1, 2, 3, 4];
+    assert!(cooperation::offensive(&sim, &view).is_none());
+    sim.house_alliances_mut_for_test()
+        .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
+    assert!(cooperation::offensive(&sim, &view).is_none());
+    sim.house_alliances_mut_for_test()
+        .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
+    assert_eq!(cooperation::offensive(&sim, &view), Some((ally, (18, 19))));
+    view.frame = 7500;
+    assert!(cooperation::offensive(&sim, &view).is_none());
+    view.frame = 6010;
+    sim.vera_commander_mut(ally).unwrap().army.mode = Mode::Retreat;
+    assert!(cooperation::offensive(&sim, &view).is_none());
 }

@@ -1348,8 +1348,8 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
          [GAAIRC]\nStrength=600\nCost=1000\nOwner=Americans,Russians\nTechLevel=1\n\
          [GATECH]\nStrength=600\nCost=2000\nOwner=Americans,Russians\nTechLevel=1\n\
          [GAOREP]\nStrength=800\nCost=2500\nOwner=Americans,Russians\nPrerequisite=GATECH\nOrePurifier=yes\nTechLevel=1\n\
-         [E1]\nStrength=125\nCost=200\nSpeed=4\nOwner=Americans,Russians\nTechLevel=1\nPrimary=M60\n\
-         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nOwner=Americans,Russians\nTechLevel=1\nEngineer=yes\n\
+         [E1]\nStrength=125\nCost=200\nSpeed=4\nSight=6\nOwner=Americans,Russians\nTechLevel=1\nPrimary=M60\n\
+         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nSight=6\nOwner=Americans,Russians\nTechLevel=1\nEngineer=yes\n\
          [M60]\nDamage=15\nROF=20\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
          [BULLET]\nAG=yes\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     ))
@@ -1416,6 +1416,25 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         Some(eng_idx),
         "SmartMacro still prioritizes engineer for tech capture"
     );
+
+    // The opening budget ends ordinary recruitment before a factory is
+    // ready. Specialist slots stay available, and a real rush reopens it.
+    for i in 0..6 {
+        sim.spawn_object("E1", "Russians", 6 + i, 14, 0, &rules)
+            .unwrap();
+    }
+    let next = BrainTuning { next_gen: true, ..tuning };
+    let mut opening = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let (plan, _) = production::plan(&sim, &rules, &opening, &profiles, &factories, &situation, &next);
+    assert_eq!(plan.infantry.first(), Some(&eng_idx));
+    situation.wants_engineer = false;
+    let (plan, _) = production::plan(&sim, &rules, &opening, &profiles, &factories, &situation, &next);
+    assert!(plan.infantry.is_empty());
+    sim.spawn_object("E1", "Americans", 11, 13, 0, &rules).unwrap();
+    opening = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert!(!opening.seen.is_empty());
+    let (plan, _) = production::plan(&sim, &rules, &opening, &profiles, &factories, &situation, &next);
+    assert_eq!(plan.infantry.first(), Some(&e1_idx));
 }
 
 #[test]

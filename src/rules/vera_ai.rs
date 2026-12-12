@@ -62,6 +62,8 @@ pub struct VeraAiRules {
 /// commander weighs a fight (`sim::vera_commander::model`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrainTuning {
+    /// Use the coordinated commander for production and field decisions.
+    pub next_gen: bool,
     /// Frames between two looks of the commander at the match.
     pub think_frames: i32,
     /// How far from its base, towards the enemy, its army gathers.
@@ -321,6 +323,7 @@ impl Default for BrainTuning {
             cheap_scout: true,
             commander_control: true,
             group_forces: true,
+            next_gen: false,
             smart_macro: true,
             expand_bases: true,
             multi_tactics: false,
@@ -395,6 +398,7 @@ impl BrainTuning {
             cheap_scout: section.read_bool("CheapScout", default.cheap_scout),
             commander_control: section.read_bool("CommanderControl", default.commander_control),
             group_forces: section.read_bool("GroupForces", default.group_forces),
+            next_gen: section.read_bool("NextGen", default.next_gen),
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),

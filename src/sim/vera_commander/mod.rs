@@ -700,6 +700,7 @@ fn think(
         land_reach,
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
+        finding: tuning.next_gen && !state.memory.objects.values().any(|o| o.building),
         ferry,
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
@@ -769,7 +770,14 @@ fn think(
             }
     };
     let (wants_radar, wants_lab) = if land_reach {
-        (tech_time(tuning.radar_frames), tech_time(tuning.lab_frames))
+        // A protected economy can race to the lab. Fortifications and
+        // aircraft are also reasons to unlock specialist counters early.
+        let adapt = tuning.next_gen
+            && (siege_pressure
+                || situation.enemy_air.value >= 1500
+                || (money >= 2500 && own_army_value >= 5500));
+        let by = |normal: i32, early: i32| if adapt { normal.min(early) } else { normal };
+        (tech_time(by(tuning.radar_frames, 3300)), tech_time(by(tuning.lab_frames, 5400)))
     } else {
         (true, true)
     };
