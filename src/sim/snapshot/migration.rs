@@ -3082,9 +3082,10 @@ mod tests {
     }
 
     /// The timer-blink writer lacks the ART image answer for the land-only
-    /// secondary sequences. Its infantry convert with none, so the `[General]`
-    /// answer those matches played keeps deciding, while the saved rules text
-    /// keeps the prone multiplier.
+    /// secondary sequences and the keep-target latch. Its infantry convert
+    /// with none, so the `[General]` answer those matches played keeps deciding,
+    /// while the saved rules text keeps the prone multiplier; its units
+    /// convert with the latch clear.
     #[test]
     fn the_timer_writer_lacks_the_land_only_image_answer() {
         use crate::rules::ini_parser::IniFile;
@@ -3095,7 +3096,10 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY]
+            &[
+                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                KEEP_TARGET_ON_MOVE_FIELD
+            ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
             "[General]\nProneSpeed.Crawls=0.5\n\
@@ -3120,7 +3124,7 @@ mod tests {
         );
         assert!(
             missing.iter().all(|&(_, bytes)| bytes == NONE_OPTION),
-            "the image answer converts as no value"
+            "the image answer and the keep-target latch convert as all-zero bytes"
         );
         let rules = RuleSet::from_processed_rules(&decoded).unwrap();
         let ty = rules.object("E1").unwrap();
