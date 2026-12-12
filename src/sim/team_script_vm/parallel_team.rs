@@ -90,10 +90,19 @@ pub(crate) struct TeamPrepView<'a> {
 
 type RecruitBucket = LookupMap<TeamMemberTypeIdentity, Vec<RecruitCandidate>>;
 
+/// A center and, for an ongoing patrol, the proof that no member
+/// needs an order. The proof expires on a team or member write.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CenterPlan {
+    pub(super) zone: Option<TeamTarget>,
+    pub(super) closest: Option<u64>,
+    pub(super) patrol_continues: bool,
+}
+
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
 #[derive(Default)]
 pub(crate) struct TeamPassPrep {
-    precomputed_centers: LookupMap<u64, (u64, Option<TeamTarget>, Option<u64>)>,
+    precomputed_centers: LookupMap<u64, (u64, CenterPlan)>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
     entity_len: usize,
@@ -156,7 +165,7 @@ impl TeamPassPrep {
         entities: &EntityStore,
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
-    ) -> Option<(Option<TeamTarget>, Option<u64>)> {
+    ) -> Option<CenterPlan> {
         if !self.world_unchanged(entities, occupancy, raw_occupation) {
             self.valid = false;
             return None;
@@ -164,8 +173,20 @@ impl TeamPassPrep {
         if is_action_10 && self.any_recruited {
             return None;
         }
-        let (saved_stamp, zone, closest) = self.precomputed_centers.remove(&team_id)?;
-        (teams.teams.write_stamp(&team_id) == Some(saved_stamp)).then_some((zone, closest))
+        let (saved_stamp, mut plan) = self.precomputed_centers.remove(&team_id)?;
+        if teams.teams.write_stamp(&team_id) != Some(saved_stamp) {
+            return None;
+        }
+        if plan.patrol_continues {
+            plan.patrol_continues = self.turns.definition_writes
+                == can_wait_definition_writes(teams)
+                && teams
+                    .teams
+                    .get(&team_id)?
+                    .members()
+                    .all(|id| entities.unchanged_in_pass(id));
+        }
+        Some(plan)
     }
 
     /// Record that `team_recruit` added a member and assigned its object group.
@@ -245,6 +266,7 @@ impl TeamPassPrep {
 pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> TeamPassPrep {
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
+    let patrol_period = view.rules.general.patrol_scan_frames();
     let mut center_jobs: Vec<(u64, u64)> = Vec::new();
     let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
     let mut answers = Vec::with_capacity(team_ids.len());
@@ -303,7 +325,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         crate::sim::parallel::filter_map_indices(center_jobs.len(), |idx| {
             let (team_id, stamp) = center_jobs[idx];
             let (result, stamped) = view.dummy.detached_stamps(|| {
-                compute_team_center_readonly(
+                let (zone, closest) = compute_team_center_readonly(
                     view.playfield_bounds,
                     view.object_placement_scope_depth,
                     view.occupancy,
@@ -325,9 +347,16 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
                     view.ares_firestorm,
                     team_id,
                     view.rules,
-                )
+                );
+                let patrol_continues =
+                    view.scans_batched && patrol_orders_hold(view, team_id, patrol_period);
+                CenterPlan {
+                    zone,
+                    closest,
+                    patrol_continues,
+                }
             });
-            (!stamped).then_some((team_id, (stamp, result.0, result.1)))
+            (!stamped).then_some((team_id, (stamp, result)))
         })
     };
 
@@ -390,6 +419,103 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
             definition_writes: can_wait_definition_writes(view.teams),
         },
     }
+}
+
+/// A formed ground patrol may already be carrying out every order.
+/// The center is still updated on its normal turn. A scan, regroup,
+/// target change, new waypoint or member in need of an order still
+/// takes the full script at its turn.
+fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
+    use super::actions::patrol_scan_due;
+    use super::team_ai::{member_is_live_joined, team_member_distance};
+    use crate::rules::mission_data::MissionType;
+    use crate::sim::components::NavTargetRef;
+
+    let Some(team) = view.teams.teams.get(&id) else {
+        return false;
+    };
+    let Some(TeamTarget::Cell { x, y }) = team.focus else {
+        return false;
+    };
+    if team.members.is_empty()
+        || team.suspended
+        || team.under_strength
+        || !team_update_can_wait(view.session, view.teams, view.houses, team)
+        || patrol_scan_due(period, true, view.session.binary_frame(), id) != Some(false)
+    {
+        return false;
+    }
+    let Some(action) =
+        super::script_action_at(view.teams.definitions.script(team.script_id), team.cursor)
+    else {
+        return false;
+    };
+    if action.action_id != 16 {
+        return false;
+    }
+    let Some(terrain) = view.resolved_terrain else {
+        return false;
+    };
+    let Some((wx, wy)) = view.session.waypoint_cell(action.argument) else {
+        return false;
+    };
+    // Invalid cell references can write the shared off-map cell.
+    if terrain.native_fixed_cell_index(x, y).is_none()
+        || terrain.native_fixed_cell_index(wx, wy).is_none()
+    {
+        return false;
+    }
+    // For ordinary moving units with a live cell destination, neither
+    // side of the stray-distance check can issue an order. The far side
+    // keeps Move and the near side does not enter idle. A nonempty
+    // destination also keeps the group from advancing its script.
+    team.members.iter().all(|m| {
+        let Some((actor, core, mission)) = view.entities.get_with_core_and_mission(m.id) else {
+            return false;
+        };
+        let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
+            return false;
+        };
+        if !matches!(
+            actor.category(),
+            EntityCategory::Unit | EntityCategory::Infantry
+        ) || !member_is_live_joined(actor, core.status(), core.health(), m.initiated, false)
+            || actor.is_warping_in()
+            || core.attack_target().target().is_some()
+            || mission.effective().known() != Some(MissionType::Move)
+            || mission.queued().known() == Some(MissionType::Unload)
+            || view
+                .interner
+                .object_type(actor.type_ref(), view.rules)
+                .is_none_or(|object| object.balloon_hover)
+            || terrain
+                .native_fixed_cell_index(rx as i16, ry as i16)
+                .is_none()
+        {
+            return false;
+        }
+        let xy = position_world_xy(&actor.position);
+        if xy[0] < 0
+            || xy[1] < 0
+            || terrain
+                .native_fixed_cell_index((xy[0] / 256) as i16, (xy[1] / 256) as i16)
+                .is_none()
+        {
+            return false;
+        }
+        crate::sim::movement::motion_query::is_moving(actor) == Some(true)
+            || team_member_distance(
+                view.entities,
+                view.voxel_anims,
+                view.terrain_objects,
+                Some(terrain),
+                actor,
+                Some(TeamTarget::Cell {
+                    x: rx as i16,
+                    y: ry as i16,
+                }),
+            ) > view.rules.general.close_enough
+    })
 }
 
 #[cfg(all(test, tests_sim_teams))]
@@ -782,8 +908,9 @@ mod tests {
                 sim.raw_cell_occupation(),
             )
             .expect("precomputed center present");
-        assert_eq!(got_center, expected_center);
-        assert_eq!(got_center.1, Some(e1_a));
+        assert_eq!((got_center.zone, got_center.closest), expected_center);
+        assert_eq!(got_center.closest, Some(e1_a));
+        assert!(!got_center.patrol_continues);
     }
 
     #[test]
@@ -1076,6 +1203,95 @@ mod tests {
             })
             .collect();
         (sim, teams, script, team_type)
+    }
+
+    #[test]
+    fn moving_patrol_updates_its_center_but_rechecks_changed_members_and_due_scans() {
+        use crate::rules::mission_data::MissionType;
+        use crate::sim::components::NavTargetRef;
+        use crate::sim::mission::MissionId;
+        use crate::sim::team_script_vm::{TeamScriptAction, actions::patrol_scan_due};
+
+        let rules = team_rules();
+        let action = TeamScriptAction {
+            action_id: 16,
+            argument: 2,
+        };
+        let (mut sim, teams, ..) = formed_teams(&rules, 0x96, 1, vec![action]);
+        let id = teams[0];
+        let member = {
+            let team = sim
+                .team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap();
+            team.focus = Some(TeamTarget::Cell { x: 24, y: 22 });
+            team.reforming = false;
+            team.members[0].id
+        };
+        sim.session_mut_for_test()
+            .install_waypoints(&std::collections::HashMap::from([(
+                2,
+                crate::map::waypoints::Waypoint {
+                    index: 2,
+                    rx: 24,
+                    ry: 22,
+                },
+            )]));
+        sim.batch_target_scans();
+        let period = rules.general.patrol_scan_frames();
+        let frame = |due| {
+            (1..=1000)
+                .find(|&frame| {
+                    team_own_turn(true, frame, id)
+                        && patrol_scan_due(period, true, frame, id) == Some(due)
+                })
+                .unwrap()
+        };
+        sim.session_mut_for_test()
+            .set_binary_frame_for_test(frame(false));
+        sim.entities_mut_for_test()
+            .mission_mut_for_test(member)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        sim.entities_mut_for_test()
+            .get_mut(member)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(24, 22)));
+        sim.answer_team_patrol_scans(&[], &rules, None);
+        let dummy = sim.effective_shared_cell_dummy();
+        let prepare = |s: &Simulation| prepare_team_pass(&s.team_prep_view(&rules, &dummy), &teams);
+        let take = |mut prep: TeamPassPrep, s: &Simulation| {
+            prep.take_precomputed_center(
+                id,
+                false,
+                s.team_script_vm().vm(),
+                s.entities(),
+                s.occupancy(),
+                s.raw_cell_occupation(),
+            )
+            .unwrap()
+        };
+        assert!(take(prepare(&sim), &sim).patrol_continues);
+        let before = prepare(&sim);
+        sim.entities_mut_for_test()
+            .get_mut(member)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(None);
+        assert!(!take(before, &sim).patrol_continues);
+        assert!(!take(prepare(&sim), &sim).patrol_continues);
+        sim.entities_mut_for_test()
+            .get_mut(member)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(24, 22)));
+        sim.session_mut_for_test()
+            .set_binary_frame_for_test(frame(true));
+        sim.answer_team_patrol_scans(&[], &rules, None);
+        assert!(!take(prepare(&sim), &sim).patrol_continues);
     }
 
     /// The precompute's answer to whether a team updates this frame holds

@@ -544,7 +544,7 @@ impl SimTeamAi for Simulation {
         if team.reforming || team.formed || team.zone.is_none() || team.closest_member.is_none() {
             let is_action_10 = team.current_action(self.team_script_vm().vm()) == 10;
             if center_eligible
-                && let Some((zone, closest)) = prep.take_precomputed_center(
+                && let Some(plan) = prep.take_precomputed_center(
                     team_id,
                     is_action_10,
                     self.team_script_vm().vm(),
@@ -554,8 +554,11 @@ impl SimTeamAi for Simulation {
                 )
             {
                 if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
-                    team.zone = zone;
-                    team.closest_member = closest;
+                    team.zone = plan.zone;
+                    team.closest_member = plan.closest;
+                }
+                if plan.patrol_continues {
+                    return;
                 }
             } else {
                 self.team_calc_center(team_id, rules);

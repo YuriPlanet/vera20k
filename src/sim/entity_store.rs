@@ -4400,6 +4400,17 @@ impl EntityStore {
             .is_some_and(|slot| self.stamped(slot as usize))
     }
 
+    /// Revalidate a group decision made at the start of the current
+    /// object pass. Missing, replaced and newly written members all
+    /// require the caller to use live orders.
+    #[inline]
+    pub fn unchanged_in_pass(&self, id: u64) -> bool {
+        self.pass != 0
+            && self
+                .slot(id)
+                .is_some_and(|slot| !self.stamped(slot as usize))
+    }
+
     /// Current pass number from [`Self::begin_pass`] (`0` before the first pass).
     #[inline]
     pub(crate) fn current_pass(&self) -> u16 {
