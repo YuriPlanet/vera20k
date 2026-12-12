@@ -652,6 +652,64 @@ impl RulesPassProcessor {
                         read_member(&mut self.families, family, index)
                             .unit_shp
                             .read_pass(fixed_art.section_or_empty(&image), has_turret);
+                        // `UnitTypeExt::LoadFromINI` (Body.cpp 53-60) reads the
+                        // deploy keys in this order. `DeployingAnims` replaces
+                        // the whole list only when the key is present.
+                        let anims = crate::rules::phobos_switch::phobos_read(|| {
+                            self.resolve_existing_list_from(
+                                &raw,
+                                "DeployingAnims",
+                                RulesTypeFamily::Animation,
+                                0x800,
+                            )
+                        });
+                        crate::rules::phobos_switch::phobos_read(|| {
+                            let member = &mut read_member(&mut self.families, family, index)
+                                .techno_references;
+                            member.is_simple_deployer_consider_pathfinding = raw.read_bool(
+                                "IsSimpleDeployer.ConsiderPathfinding",
+                                member.is_simple_deployer_consider_pathfinding,
+                            );
+                            member.is_simple_deployer_disallowed_land_types = raw
+                                .read_string_with(
+                                    "IsSimpleDeployer.DisallowedLandTypes",
+                                    2048,
+                                    member.is_simple_deployer_disallowed_land_types,
+                                    |current, text| {
+                                        parse_disallowed_land_types(text).or(current)
+                                    },
+                                );
+                            let previous_deploy_dir = member.deploy_dir;
+                            let deploy_dir =
+                                raw.read_phobos_nullable_int("DeployDir", previous_deploy_dir);
+                            // `Nullable<FacingType>` accepts 0-7 and -1 (no
+                            // restriction); other values leave the previous
+                            // layer's value in place.
+                            if matches!(deploy_dir, Some(-1..=7)) {
+                                member.deploy_dir = deploy_dir;
+                            }
+                            member.deploying_anim_keep_unit_visible = raw.read_bool(
+                                "DeployingAnim.KeepUnitVisible",
+                                member.deploying_anim_keep_unit_visible,
+                            );
+                            member.deploying_anim_reverse_for_undeploy = raw.read_bool(
+                                "DeployingAnim.ReverseForUndeploy",
+                                member.deploying_anim_reverse_for_undeploy,
+                            );
+                            member.deploying_anim_use_unit_drawer = raw.read_bool(
+                                "DeployingAnim.UseUnitDrawer",
+                                member.deploying_anim_use_unit_drawer,
+                            );
+                            member.deploying_anim_allow_any_direction = raw.read_bool(
+                                "DeployingAnim.AllowAnyDirection",
+                                member.deploying_anim_allow_any_direction,
+                            );
+                        });
+                        if let Some(anims) = anims {
+                            read_member(&mut self.families, family, index)
+                                .techno_references
+                                .deploying_anims = anims;
+                        }
                         // `UnitTypeExt::LoadFromINI` reads the three
                         // `OreGathering.*` vectors in this order at the end
                         // of the UnitType body. An absent key retains the
@@ -1187,4 +1245,33 @@ impl RulesPassProcessor {
             0x80,
         )
     }
+}
+
+/// Phobos `LandTypeFlags` token list (`none` or a comma list of `LandType`
+/// names). Unknown or blank text keeps the previous value.
+fn parse_disallowed_land_types(text: &str) -> Option<u16> {
+    let mut flags = 0u16;
+    for token in text.split(',') {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        flags |= match token.to_ascii_lowercase().as_str() {
+            "none" => 0,
+            "clear" => 1 << 0,
+            "road" => 1 << 1,
+            "water" => 1 << 2,
+            "rock" => 1 << 3,
+            "wall" => 1 << 4,
+            "tiberium" => 1 << 5,
+            "beach" => 1 << 6,
+            "rough" => 1 << 7,
+            "ice" => 1 << 8,
+            "railroad" => 1 << 9,
+            "tunnel" => 1 << 10,
+            "weeds" => 1 << 11,
+            _ => return None,
+        };
+    }
+    Some(flags)
 }

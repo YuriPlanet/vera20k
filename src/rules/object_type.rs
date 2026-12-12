@@ -1781,6 +1781,26 @@ pub struct ObjectType {
     /// UnloadingClass. Empty/missing retains the prior pointer. AnimType
     /// FindOrAllocate428B80 owns registration, before the InitialAmmo read.
     pub deploying_anim: Option<String>,
+    /// Phobos `[VehicleType] DeployingAnims=`: directional deployment
+    /// animations in place of the single `DeployingAnim=`. A present key
+    /// replaces the whole list.
+    pub deploying_anims: Vec<String>,
+    /// Phobos `[VehicleType] DeployingAnim.KeepUnitVisible=`; default no.
+    pub deploying_anim_keep_unit_visible: bool,
+    /// Phobos `[VehicleType] DeployingAnim.ReverseForUndeploy=`; default yes.
+    pub deploying_anim_reverse_for_undeploy: bool,
+    /// Phobos `[VehicleType] DeployingAnim.UseUnitDrawer=`; default yes.
+    pub deploying_anim_use_unit_drawer: bool,
+    /// Phobos `[VehicleType] DeployingAnim.AllowAnyDirection=`: the deploying
+    /// animation imposes no facing restriction on ground units.
+    pub deploying_anim_allow_any_direction: bool,
+    /// Phobos `[VehicleType] DeployDir=` (`0..7`, or `-1` to disable the
+    /// restriction). `None` keeps the per-type default rule.
+    pub deploy_dir: Option<i32>,
+    /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
+    pub is_simple_deployer_consider_pathfinding: bool,
+    /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: bit `1 << LandType`.
+    pub is_simple_deployer_disallowed_land_types: Option<u16>,
     /// Shared TechnoType+684 count limit; -1 is unlimited. Aircraft use
     /// their release/dock owners; Unit Reload and Building refill read it live.
     pub ammo: i32,

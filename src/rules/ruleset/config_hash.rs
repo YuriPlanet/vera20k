@@ -1631,6 +1631,23 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        b"vehicle-deploy-settings-v1".hash(&mut hasher);
+        Self::by_upper_id(self.object_list.iter().map(|object| {
+            (
+                &object.id,
+                (
+                    object.deploy_dir,
+                    &object.deploying_anims,
+                    object.deploying_anim_keep_unit_visible,
+                    object.deploying_anim_reverse_for_undeploy,
+                    object.deploying_anim_use_unit_drawer,
+                    object.deploying_anim_allow_any_direction,
+                    object.is_simple_deployer_consider_pathfinding,
+                    object.is_simple_deployer_disallowed_land_types,
+                ),
+            )
+        }))
+        .hash(&mut hasher);
         Self::by_upper_id(
             self.projectile_entries()
                 .map(|(id, projectile)| (id, &projectile.shrapnel_weapon)),
@@ -2765,12 +2782,17 @@ impl RuleSet {
 
     /// The picture-only AnimTypes a simulation owner waits on, which
     /// [`Self::file_inputs_hash`] folds with the ones that affect play: each
-    /// unit's `DeployingAnim=`, the Psychic Dominator's two and the Lightning
-    /// Storm's clouds.
+    /// unit's `DeployingAnim=` and `DeployingAnims=`, the Psychic Dominator's
+    /// two and the Lightning Storm's clouds.
     fn paced_anims(&self) -> impl Iterator<Item = &str> {
         self.object_list
             .iter()
             .filter_map(|object| object.deploying_anim.as_deref())
+            .chain(
+                self.object_list
+                    .iter()
+                    .flat_map(|object| object.deploying_anims.iter().map(String::as_str)),
+            )
             .chain([
                 self.general.dominator_first_anim.as_str(),
                 self.general.dominator_second_anim.as_str(),

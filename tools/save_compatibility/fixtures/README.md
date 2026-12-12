@@ -84,6 +84,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
 | `phobos-destroy-anim.sav` | `8f313e2d82` (main after PR #6171; Phobos `DestroyAnim.Random` from PR #6167) | `skirmish` |
 | `phobos-prone-speed-and-keep-target.sav` | `433b2604b0` (merged prone speed, `DestroyAnim.Random` and `KeepTargetOnMove`) | `skirmish` |
+| `phobos-deploy-direction.sav` | `6a94808c22` (Phobos vehicle deploy direction and animations, PR #6162) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -264,13 +265,21 @@ It predates the destroy-anim writer.
 The `phobos-destroy-anim` writer stores each processed type's Phobos
 `DestroyAnim.Random` answer, layout `0xA0241FB6`. Every earlier world converts
 with it absent as `None`, so the `[General]` answer keeps deciding. It predates
-the merged current writer.
+the merged writer.
 
-The merged current writer stores main's destroy-anim reference, main's
-prone-speed fields and this branch's keep-target latch, layout `0xA77BE06C` with
-the dev-overlay fields the frozen save check compiles in. The
-`phobos-prone-speed-and-keep-target` fixture was saved through it. A save from
-either branch writer converts by filling only the fields that branch lacked.
+The `phobos-prone-speed-and-keep-target` writer stores main's destroy-anim
+reference, main's prone-speed fields and this branch's keep-target latch,
+layout `0xA77BE06C` with the dev-overlay fields the frozen save check compiles
+in. The `phobos-prone-speed-and-keep-target` fixture was saved through it. A
+save from either branch writer converts by filling only the fields that branch
+lacked.
+
+The `phobos-deploy-direction` writer adds the eight Phobos `[VehicleType]`
+deployment keys on each processed type to that merged layout, layout
+`0x834E7BFD`. Every earlier world converts with the constructor values: no
+directional animation list, the base animation visible and coloured by the
+unit, reverse-on-undeploy and the unit drawer on, no deploy direction, no
+pathfinding check and no land restriction. It is the current writer.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
