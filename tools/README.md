@@ -835,3 +835,16 @@ Inspect `.git/vera20k-storage/status.json` for the latest check and
 `.git/owned-builds/idle-sweep.json` for the most recent pass. A preview
 writes `idle-preview.json` if it reaches inventory. These summaries replace
 their predecessors and do not postpone normal Cargo retention.
+
+When Homebrew's `/opt/homebrew/bin/afsctool` is available, a short reserve
+also enables transparent APFS compression for large, finalized rustc dependency
+graphs and query caches untouched for ten minutes. Debug workspace libraries and metadata with
+matching Cargo units qualify after twenty minutes. Only private, single-link
+files in registered, unlocked host profiles qualify. Shared clones are skipped. The compressor receives a private
+clone. The worker checks the memory-mapped contents against SHA-256, preserves
+the exact modification time and rechecks the file and registration before
+atomic replacement. A racing build wins. Compression and verification run
+outside the build lock. Snapshot and publication require nonblocking checkout,
+shared build and admission locks. An exclusive benchmark prevents new batches.
+This does not change the compiler flags, require USB for building, or discard
+an incremental graph. Worker counters show allocation savings since startup.

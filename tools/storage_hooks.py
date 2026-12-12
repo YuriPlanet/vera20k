@@ -6,15 +6,16 @@ import hashlib
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import time
 
-from tools import _cargo_cache as cache
+from tools import _cargo_cache as cache, _cargo_compress
 from tools import cargo_run, share_worktree_assets, storage_maintenance
 
 HOOKS = ('post-checkout', 'post-commit', 'post-merge')
-MODULES = ('_cargo_cache', '_cargo_macho', '_cargo_pe', '_cargo_queue', 'cargo_run',
+MODULES = ('_cargo_cache', '_cargo_compress', '_cargo_macho', '_cargo_pe', '_cargo_queue', 'cargo_run',
            'share_worktree_assets', 'storage_maintenance', 'storage_hooks')
 MARKER = '# VERA20k local storage maintenance v1'
 
@@ -24,9 +25,11 @@ def _worker(root: Path, folder: Path):
     # while sleeping. The next Git event restarts it after logout or a crash.
     os.nice(10)
     busy_since = None
+    compressed = saved = 0
 
     def report(status):
-        cache._write(folder / 'status.json', dict(status, pid=os.getpid(), checked_unix=time.time()))
+        cache._write(folder / 'status.json', dict(status, pid=os.getpid(), checked_unix=time.time(),
+                                                   compressed_files=compressed, saved_allocated_bytes=saved))
 
     with cargo_run.file_lock(folder / 'worker.lock', time.monotonic()):
         while ((folder / 'enabled').is_file() and
@@ -36,12 +39,24 @@ def _worker(root: Path, folder: Path):
                 status = storage_maintenance.maintain(root, sustained=sustained, on_queue=report)
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 status = {'state': 'error', 'error': str(error)[:500]}
+            progress = False
+            if (status['state'] in ('busy', 'cooldown', 'no_idle_cache', 'trimmed')
+                    and status['free_bytes'] < storage_maintenance.POLICY.min_free_bytes):
+                try:
+                    batch = _cargo_compress.compact(root, folder, storage_maintenance.POLICY.min_free_bytes)
+                    compressed += batch['files']
+                    saved += batch['saved_allocated_bytes']
+                    progress = batch['files'] > 0
+                    status['free_bytes'] = shutil.disk_usage(root).free
+                except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                    status['compression_error'] = str(error)[:500]
             if status['state'] == 'busy' and status['free_bytes'] < storage_maintenance.QUEUE_BELOW:
                 busy_since = busy_since or time.monotonic()
             else:
                 busy_since = None
             report(status)
-            time.sleep(20 if status['state'] == 'busy' else 60)
+            interval = 20 if status['state'] == 'busy' else 60
+            time.sleep(5 if progress else interval)
 
 
 def _wake(root: Path, folder: Path):

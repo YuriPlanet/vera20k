@@ -1,0 +1,200 @@
+"""Reclaim APFS blocks without discarding rustc's finalized graphs or libraries.
+
+Only a private copy is passed to the compressor. A short, nonblocking admission
+check protects the snapshot and another protects publication. No build waits
+for compression or verification, and new builds invalidate pending copies.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import ctypes
+import hashlib
+import mmap
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from tools import _cargo_cache as cache
+from tools import cargo_run
+from tools.share_worktree_assets import LIBC, CLONE_NOFOLLOW_ANY, _check
+
+COMPRESSOR = Path('/opt/homebrew/bin/afsctool')
+SESSION = re.compile('s-[0-9a-z]{10}-[0-9a-z]{7}-[0-9a-z]{25}')
+CRATE = re.compile('[a-zA-Z0-9_]+-[0-9a-z]{13}')
+METADATA = ('dep-graph.bin', 'query-cache.bin')
+LIBRARY = re.compile(r'libvera20k(?:_[a-z0-9_]+)?-[0-9a-f]{16}\.(?:rlib|rmeta)')
+# macOS sys/attr.h, ATTR_CMNEXT_PRIVATESIZE. A shared clone can cost
+# more disk space after compression, even with an excellent ratio.
+PRIVATE_SIZE = struct.pack('=HH5I', 5, 0, 0, 0, 0, 0, 8)
+MIN_AGE = 10 * 60
+MIN_BYTES = 8 * 1024**2
+UF_COMPRESSED = 0x20
+STAGING_RESERVE = cache.CachePolicy().min_free_bytes + cache.GIB
+
+
+def _private(path: Path, size: int) -> bool:
+    buf = ctypes.create_string_buffer(12)
+    # FSOPT_ATTR_CMN_EXTENDED | FSOPT_NOFOLLOW
+    if LIBC.getattrlist(os.fsencode(path), PRIVATE_SIZE, buf, len(buf), 0x21):
+        return False
+    length, private = struct.unpack('=IQ', buf.raw)
+    return length == len(buf) and private >= size
+
+
+def _outputs(profile: Path):
+    # Exclude executables, registry dependencies, debug sidecars and anything
+    # without a corresponding Cargo unit. Only debug builds are considered here.
+    deps = profile / 'deps'
+    if profile.name == 'debug' and deps.is_dir():
+        cache._plain(deps)
+        for path in deps.iterdir():
+            if LIBRARY.fullmatch(path.name):
+                unit = profile / '.fingerprint' / path.stem[3:].replace('_', '-')
+                if unit.is_dir() and not unit.is_symlink():
+                    yield path, 2 * MIN_AGE
+    base = profile / 'incremental'
+    if not base.is_dir():
+        return
+    cache._plain(base)
+    for crate in base.iterdir():
+        if not CRATE.fullmatch(crate.name) or crate.is_symlink() or not crate.is_dir():
+            continue
+        for session in crate.iterdir():
+            if SESSION.fullmatch(session.name) and not session.is_symlink() and session.is_dir():
+                for filename in METADATA:
+                    yield session / filename, MIN_AGE
+
+
+def _candidates(root: Path, store: Path, now: float):
+    directory = root / 'target' / 'owned-worktrees'
+    registry = store / 'cache-roots.json'
+    if not directory.is_dir() or not registry.exists():
+        return
+    cache._plain(directory)
+    if directory.stat().st_dev != store.stat().st_dev:
+        return
+    data = cache._json(registry)
+    if (not isinstance(data, dict) or type(data.get('schema')) is not int or data['schema'] != 1
+            or not isinstance(data.get('roots'), dict)):
+        return
+    stores = {}
+    for name, entry in data['roots'].items():
+        target = Path(name)
+        if (target.parent != directory or not target.is_dir()
+                or cache._checkout_running(store, target.name)
+                or not Path(entry['checkout'], '.git').exists()
+                or cache._owned_root(entry['checkout'], target, store, stores) != target):
+            continue
+        for profile in cargo_run.HOST_PROFILES:
+            fingerprints = target / profile / '.fingerprint'
+            if profile not in entry.get('profile_use_unix', {}) or not fingerprints.is_dir():
+                continue
+            cache._plain(fingerprints)
+            for path, age in _outputs(target / profile):
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if (info.st_mode == (stat.S_IFREG | 0o644) and info.st_nlink == 1
+                        and info.st_uid == os.getuid() and not info.st_flags
+                        and MIN_BYTES <= info.st_size <= cache.GIB
+                        and info.st_mtime <= now - age and _private(path, info.st_size)):
+                    yield info.st_mtime_ns, path, target, entry
+
+
+@contextmanager
+def _guard(store: Path, target: Path, entry: dict):
+    # Same acquisition order as cargo_run. The checkout lock also excludes
+    # recorded tests. Shared cargo.lock excludes exclusive jobs and older
+    # runners, admission.lock excludes registration, seeding and retention.
+    deadline = time.monotonic()
+    with (cargo_run.file_lock(store / 'checkouts' / (target.name + '.lock'), deadline),
+          cargo_run.file_lock(store / 'cargo.lock', deadline, shared=True),
+          cargo_run.file_lock(store / 'admission.lock', deadline)):
+        record = cache._json(store / 'cache-roots.json')['roots'].get(str(target))
+        if record != entry or not Path(entry['checkout'], '.git').exists():
+            raise FileNotFoundError('Cache ownership or last use changed')
+        yield
+
+
+def _digest(path: Path):
+    # rustc reads the data via mmap. Verify the logical bytes through that path.
+    with path.open('rb') as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        return hashlib.sha256(data).digest()
+
+
+def _compress(store: Path, scratch: Path, candidate) -> int:
+    stamp, path, target, entry = candidate
+    with tempfile.TemporaryDirectory(dir=scratch) as work:
+        copy = Path(work) / 'metadata'
+        with _guard(store, target, entry):
+            cache._regular(path)
+            before = path.lstat()
+            if (before.st_mtime_ns != stamp or before.st_flags or before.st_nlink != 1
+                    or before.st_uid != os.getuid() or before.st_mode != (stat.S_IFREG | 0o644)
+                    or before.st_dev != scratch.stat().st_dev
+                    or shutil.disk_usage(scratch).free < STAGING_RESERVE + 2 * before.st_size):
+                return 0
+            if path.suffix in ('.rlib', '.rmeta'):
+                with path.open('rb') as handle:
+                    header = handle.read(8)
+                expected = b'!<arch>\n' if path.suffix == '.rlib' else b'rust\x00'
+                if not header.startswith(expected):
+                    return 0
+            identity = cache._identity(path)
+            _check(LIBC.clonefile(os.fsencode(path), os.fsencode(copy), CLONE_NOFOLLOW_ANY | 4))  # CLONE_ACL
+        # The compressor may edit its input in place. Never give it a cache path.
+        if copy.stat().st_ino == before.st_ino or copy.stat().st_nlink != 1:
+            return 0
+        checksum = _digest(copy)
+        subprocess.run([COMPRESSOR, '-c', '-s', '15', '-T', 'LZFSE', copy],
+                       check=True, capture_output=True, timeout=90)
+        os.utime(copy, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = copy.lstat()
+        saved = cache._allocated(before) - cache._allocated(after)
+        if (saved <= 0 or after.st_flags != UF_COMPRESSED or after.st_nlink != 1 or
+                any(getattr(before, field) != getattr(after, field) for field in
+                    ('st_size', 'st_mtime_ns', 'st_mode', 'st_uid', 'st_gid')) or _digest(copy) != checksum):
+            return 0
+        verified = cache._identity(copy)
+        with _guard(store, target, entry):
+            cache._regular(path)
+            if (cache._identity(path) != identity or cache._identity(copy) != verified
+                    or not _private(path, before.st_size)):
+                return 0
+            os.replace(copy, path)
+        return saved
+
+
+def compact(root: Path, scratch: Path, goal: int, *, seconds=20) -> dict:
+    """One bounded, low-priority batch. A busy checkout or changed session waits."""
+    summary = {'files': 0, 'saved_allocated_bytes': 0}
+    if sys.platform != 'darwin' or not COMPRESSOR.is_file() or shutil.disk_usage(root).free >= goal:
+        return summary
+    store = root / '.git' / 'owned-builds'
+    cache._plain(scratch)
+    deadline = time.monotonic() + seconds
+    try:
+        with cargo_run.file_lock(scratch / 'compression.lock', time.monotonic()):
+            # A benchmark may own the machine even when no compiler is running.
+            with cargo_run.file_lock(store / 'cargo.lock', time.monotonic(), shared=True):
+                pass
+            for candidate in sorted(_candidates(root, store, time.time())):
+                if time.monotonic() >= deadline or shutil.disk_usage(root).free >= goal:
+                    break
+                try:
+                    saved = _compress(store, scratch, candidate)
+                except (TimeoutError, FileNotFoundError):
+                    continue
+                summary['files'] += bool(saved)
+                summary['saved_allocated_bytes'] += saved
+    except (TimeoutError, FileNotFoundError):
+        pass
+    return summary
