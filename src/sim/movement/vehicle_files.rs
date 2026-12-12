@@ -59,6 +59,16 @@ impl FileTurns {
 }
 
 impl Entry {
+    pub(super) fn arrival(&self) -> super::formation_arrival::Arrival {
+        super::formation_arrival::Arrival::new(
+            self.owner,
+            self.goal,
+            self.start,
+            self.lifetime
+                .saturating_add(self.lifetime.saturating_sub(self.hold)),
+        )
+    }
+
     fn group(&self) -> Group {
         Group(
             self.owner,
@@ -90,7 +100,6 @@ impl Entry {
             return None;
         }
         let speed = speed as u32;
-        let grace = rules.general.blockage_path_delay_ticks.max(0) as u32;
         let depth = u32::from(files.spacing);
         let wave = u32::from(files.wave);
         // Straight drive tracks advance about eleven leptons per seven
@@ -99,10 +108,20 @@ impl Entry {
         let travel_time = |cells: u32| (cells * 256 * 7 + speed * 5) / (11 * speed);
         let period = travel_time(depth.saturating_sub(1).max(1)).max(1);
         let hold = match files.approach {
-            FileApproachKind::Pair => wave * (depth * 256).div_ceil(speed).min(grace),
+            FileApproachKind::Pair if wave > 0 => {
+                // Both files will need a full file length. Let the lead
+                // bend reach its turning point (about two thirds of a
+                // cell) before the next leader starts to cut across.
+                let bend = if files.behind == 0 {
+                    travel_time(1) * 2 / 3
+                } else {
+                    0
+                };
+                wave * travel_time(depth).max(1) + bend
+            }
             FileApproachKind::Single if wave > 0 => {
-                let stagger = travel_time(u32::from(files.behind)).div_ceil(2);
-                (period + (wave - 1) * travel_time(depth)).saturating_sub(stagger)
+                let stagger = travel_time(1).div_ceil(2) * u32::from(files.behind);
+                (wave * period).saturating_sub(stagger)
             }
             _ => wave * period,
         };
@@ -123,7 +142,7 @@ impl Entry {
     fn matches(&self, actor: &GameEntity) -> bool {
         actor.owner() == self.owner
             && actor.navigation.nav_com() == Some(NavTargetRef::cell(self.goal.0, self.goal.1))
-            && actor.mission.effective().known() == Some(MissionType::Move)
+            && super::corridor_move(actor)
             && actor.unit_follower().is_none()
             && !actor.on_bridge()
             && actor
@@ -171,10 +190,23 @@ impl PathBatch {
     }
 
     pub(crate) fn rolling_file(&self, actor: &GameEntity) -> bool {
+        self.files
+            .get(&actor.stable_id())
+            .is_some_and(|entry| entry.matches(actor))
+    }
+
+    pub(crate) fn merging(&self, actor: &GameEntity, direction: (i32, i32)) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
-            entry.files.approach != FileApproachKind::Pair && entry.matches(actor)
+            let (dx, dy) = entry.files.direction;
+            entry.files.approach == FileApproachKind::Pair
+                && entry.files.behind == 0
+                && entry.files.wave > 0
+                && direction == (i32::from(dx), i32::from(dy))
+                && entry.distance_past(actor) < 0
+                && entry.matches(actor)
         })
     }
+
     pub(crate) fn file_turns(&self) -> FileTurns {
         let mut order = FileTurns::default();
         for (&id, entry) in &self.files {
@@ -224,13 +256,12 @@ impl PathBatch {
 
     pub(crate) fn follows_file(&self, actor: &GameEntity) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
-            entry.distance_past(actor)
-                < if entry.files.approach == FileApproachKind::Counterflow {
-                    3
-                } else {
-                    0
-                }
-                && entry.matches(actor)
+            let clear = match entry.files.approach {
+                FileApproachKind::Single => 5,
+                FileApproachKind::Counterflow => 3,
+                _ => 0,
+            };
+            entry.distance_past(actor) < clear && entry.matches(actor)
         })
     }
 }

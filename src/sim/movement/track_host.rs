@@ -51,6 +51,9 @@ use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 use std::sync::Arc;
 
+#[path = "track_merge.rs"]
+mod track_merge;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TrackWorldEvent {
     MarkRemove,
@@ -670,6 +673,15 @@ impl Simulation {
             let Some((live, _, _)) = Self::track_state(&self.substrate, id, family) else {
                 return Ok(pass);
             };
+            if chain_allowed
+                && family == TrackFamily::Drive
+                && track_merge::at_fork(sample.raw_index, sample.cursor)
+                && rules.general.astar_corridor
+                && let Some(direction) = candidate_direction
+                && self.try_file_merge(id, &mut call, live, direction, xy, paid_facing, rules)?
+            {
+                chain_allowed = false;
+            }
             if chain_allowed
                 && call.is_at_chain_cursor(&live)
                 && self.track_try_chain(

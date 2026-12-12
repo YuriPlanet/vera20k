@@ -173,7 +173,7 @@ impl Formation {
         let center = lane.clamp(self.left, self.right);
         let pairs = (center - self.left).min(self.right - center);
         let distance = center.abs();
-        distance + distance.min(pairs) - i32::from(center > 0 && distance <= pairs)
+        distance + distance.min(pairs) - i32::from(center < 0 && distance <= pairs)
     }
 
     fn pair(&self, left: i32, right: i32) -> (usize, i32, bool) {
@@ -341,7 +341,7 @@ pub struct Passage {
 }
 
 impl Passage {
-    pub fn files(self) -> Option<FileApproach> {
+    pub fn files(&self) -> Option<FileApproach> {
         self.files.map(|(files, _)| files)
     }
 
@@ -423,15 +423,16 @@ impl Passage {
             // towards us. Keep the opposite side clear when two openings
             // would otherwise feed directly into one another.
             let shared = width > 2 && cells[width - 1] - cells[0] >= width as i32;
-            let mut oncoming = 0;
-            let mut stopped = 0;
+            let (mut oncoming, mut stopped) = (0_i32, 0_i32);
+            let (mut approaching_side, mut parked_side) = (0_i32, 0_i32);
             'opposite: for ahead in line + 1..=line + horizon {
                 for right in center - RADIUS..=center + RADIUS {
                     for (_, target) in peers(ahead, right) {
                         let (u, v) = axis.project(target);
                         if u < line {
                             oncoming += 1;
-                            if oncoming == 2 {
+                            approaching_side += right;
+                            if !shared && oncoming == 2 {
                                 break 'opposite;
                             }
                         } else if shared
@@ -439,6 +440,7 @@ impl Passage {
                             && corridor::distance(target, goal) <= window / 2
                         {
                             stopped += 1;
+                            parked_side += right;
                         }
                     }
                 }
@@ -448,7 +450,25 @@ impl Passage {
             }
             let opposing = oncoming >= 2 || stopped >= 4;
             if opposing {
-                width = left_capacity(&cells[..width]);
+                let cut = left_capacity(&cells[..width]);
+                // When the two columns are already offset by more than
+                // a cell, keep them on their own sides of the divider.
+                // Compare in the direction of travel so the return group
+                // makes the complementary choice. Aligned groups keep left.
+                let (peers, side) = if oncoming >= 2 {
+                    (oncoming, approaching_side)
+                } else {
+                    (stopped, parked_side)
+                };
+                if shared
+                    && cells[cut] > cells[cut - 1] + 1
+                    && 2 * side < (formation.left + formation.right - 2) * peers
+                {
+                    cells.copy_within(cut..width, 0);
+                    width -= cut;
+                } else {
+                    width = cut;
+                }
             }
             let lanes = &cells[..width];
             let mut lead = 0;
@@ -457,7 +477,14 @@ impl Passage {
                     formation.assign(axis, line, lanes, goal, horizon, opposing)?;
                 // Let the first rows pull clear before cutting across into
                 // the shared approach. Keep room for the turn itself.
-                if opposing
+                if files.approach == Approach::Pair {
+                    // Start a diagonal one cell later for the leader.
+                    // The followers can turn in parallel behind it as
+                    // soon as the preceding file has cleared their row.
+                    let across = lanes[index].abs();
+                    let run = (across - i32::from(files.behind != 0)).max(0);
+                    lead = run.min((line - across - 1).max(0));
+                } else if opposing
                     || (files.approach == Approach::Spread
                         && formation.left + formation.right <= lanes[0] + lanes[width - 1])
                 {
@@ -489,7 +516,7 @@ impl Passage {
     /// Estimate the remaining trip via a straight run-up to the opening.
     /// Beyond it the route heads for the actual destination again. Charge a
     /// bounded cost for cutting across other lanes in the mouth of the gap.
-    pub(super) fn approach(self, cell: Point) -> (i32, Option<u32>) {
+    pub(super) fn approach(&self, cell: Point) -> (i32, Option<u32>) {
         let Some(lane) = self.lane else {
             return (0, None);
         };
@@ -497,15 +524,27 @@ impl Passage {
         let side = right.abs();
         if let Some((files, start)) = self.files {
             if ahead > 0 {
-                if files.approach == Approach::Pair {
-                    return (if ahead <= RUN_UP && side != 0 { 2 } else { 0 }, None);
-                }
                 // First clear the mouth, then fan out towards the assigned
                 // slot. Directing everyone to the clicked cell here would
                 // cause another merge immediately behind the opening.
                 let (length, offset) = lane.exit;
-                let clear = (length / 2).clamp(1, 7);
-                let wanted = offset * (ahead - clear).max(0) / (length - clear).max(1);
+                let run = if files.approach == Approach::Pair {
+                    i32::from(files.spacing).clamp(RUN_UP, i32::from(corridor::POSITIONING_RADIUS))
+                } else if files.approach == Approach::Spread {
+                    2 * RUN_UP - 1 + lane.lead
+                } else {
+                    2 * RUN_UP + 1
+                };
+                let clear = run.min((length - 1).max(0));
+                let progress = (ahead - clear).max(0);
+                let wanted = if matches!(files.approach, Approach::Single | Approach::Pair) {
+                    // A long queue needs a clear centre line. Make
+                    // room for the next file by peeling off towards the
+                    // outside of the destination row before turning in.
+                    offset.signum() * progress.min(offset.abs() + 1)
+                } else {
+                    offset * progress / (length - clear).max(1)
+                };
                 return (3 * (right - wanted).abs().min(5), None);
             }
             // Merge at the first opportunity. A diagonal move into a busy

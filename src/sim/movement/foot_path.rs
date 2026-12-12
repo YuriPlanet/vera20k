@@ -2169,7 +2169,7 @@ pub(crate) fn find_path_redirect(
             // Admission and final short-distance stops still apply.
             if rules.general.astar_corridor
                 && actor.category() == EntityCategory::Unit
-                && actor.mission.effective().known() == Some(crate::sim::mission::MissionType::Move)
+                && super::path_batch::corridor_move(actor)
                 && actor.unit_follower().is_none()
                 && !actor.on_bridge()
                 && actor

@@ -147,6 +147,11 @@ players. It changes routes and how many re-paths fit in a frame, so enabling
 it changes the simulation configuration hash. Use the same build and rules
 for every participant and for replay playback.
 
+For a direct move, a stationary driver can submit its destination to
+the [search batch](../movement/path_batch.rs) when the order is accepted.
+The next movement pass can use the route immediately. It still checks
+the driver's live state, the batch budget and the path at the next cell.
+
 The [cell search](core.rs) starts inside the existing zone route. At the
 edge it keeps untried directions on the heap, with a delay worth two ordinary
 steps. When one of those entries wins, the search opens up and continues
@@ -168,13 +173,18 @@ full cost of routing around it.
 
 Compact groups approach a barrier in [files](../movement/vehicle_files.rs).
 At a single lane the aligned file starts first, followed by alternating
-files from either side. At two lanes they move in pairs. A wider approach
+files from either side. At two lanes they enter in pairs. The lead
+vehicle can finish a diagonal merge on the normal [turning curve](../movement/track_merge.rs)
+if the next cell clears in time. The turn and the diagonal must agree on
+position and heading, and both cells must be level ground. A wider approach
 uses the available lanes together. Vehicles keep their assigned destinations
 and spread out again beyond the exit. A long approach can keep a slot
 temporarily occupied by another vehicle of the same player.
 
 Opposing groups prefer separate openings. A central divider takes precedence
-over an even split, so an odd number of lanes can all carry traffic. A group
+over an even split, so an odd number of lanes can all carry traffic.
+Groups that already approach from different sides stay on those sides.
+Aligned traffic keeps left in each direction. A group
 still parked on the other side can also prompt a split. Sparse approaches
 use destination order without staging departures. The search re-evaluates
 the approach on each request.
@@ -185,12 +195,19 @@ until its next turn. Waiting adds no movement budget. Entry checks, speed,
 turns and sustained blockage retries still use the ordinary movement rules.
 The batch saves the order and drops it when the lane closes or orders change.
 
+A [formation arrival](../movement/formation_arrival.rs) keeps the original
+slot for a limited time if a driver has to give way near the destination.
+When the cell opens, the idle vehicle can make a short ordinary move back.
+A new order cancels that return. The slot carries no exclusive cell claim.
+
 Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).
 The movement queue holds 24 directions. Beyond two queue lengths, the
 search can finish a segment on the marked route once it has gained 24
 cells toward the destination. If the first queue would leave the unit no
 closer, the search continues to the destination. The unit keeps its order
-and plans again as the queue runs out.
+and plans again as the queue runs out. A moving blocker outside the
+positioning radius costs a short wait on a partial route retry. The driver
+still pays the full avoidance cost at a nearby urgent blockage.
 
 Trains, units leading followers, movers actively avoiding threats, trips
 starting or ending on a bridge deck and searches without a zone route

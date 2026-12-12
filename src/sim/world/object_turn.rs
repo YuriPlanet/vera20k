@@ -2955,6 +2955,7 @@ impl Simulation {
             scratch.clear();
             self.pass_scratch = scratch;
         }
+        self.settle_formations(rules, effects);
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
         // A module that claimed a house during the pass seats it now, with

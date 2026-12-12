@@ -461,13 +461,17 @@ impl PassWindow {
     }
 }
 
+#[path = "formation_arrival.rs"]
+mod formation_arrival;
 #[path = "vehicle_files.rs"]
 mod vehicle_files;
 
 /// The path searches waiting for the next frame, and this frame's answers.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PathBatch {
-    /// Ordering for groups entering a two-cell opening. Unlike a ready
+    #[serde(default)]
+    arrivals: BTreeMap<u64, formation_arrival::Arrival>,
+    /// Ordering for groups approaching a barrier. Unlike a ready
     /// answer, the order must survive across ticks and save/load.
     #[serde(default)]
     files: BTreeMap<u64, vehicle_files::Entry>,
@@ -544,8 +548,12 @@ impl std::hash::Hash for PathBatch {
             self.next_repath.hash(hasher);
         }
         if !self.files.is_empty() {
-            b"two-files".hash(hasher);
+            b"vehicle-files".hash(hasher);
             self.files.hash(hasher);
+        }
+        if !self.arrivals.is_empty() {
+            b"formation-arrivals".hash(hasher);
+            self.arrivals.hash(hasher);
         }
     }
 }
@@ -920,7 +928,68 @@ pub(super) fn defer_path_search_in(
     true
 }
 
+/// The first search pass precedes the driver's mission promotion. A
+/// plain ground move queued on an idle guard has the same entry rules
+/// as the move itself. Include that pending order when forming files
+/// without changing mission timing or admitting a step.
+pub(super) fn corridor_move(actor: &GameEntity) -> bool {
+    actor.mission.effective().known() == Some(MissionType::Move)
+        || (actor.mission.current().known() == Some(MissionType::Guard)
+            && actor.mission.queued().known() == Some(MissionType::Move)
+            && actor.category() == EntityCategory::Unit
+            && matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { .. }))
+            && actor.attack_target.target().is_none()
+            && actor.navigation.nav_queue().is_empty()
+            && actor
+                .locomotor
+                .as_ref()
+                .is_some_and(|l| l.active_kind() == LocomotorKind::Drive))
+}
+
 impl PathBatch {
+    /// A cell move is committed before the next live pass. Enrol a
+    /// stationary driver in that pass instead of spending its first
+    /// turn asking for a route. The ordinary budget, live search key,
+    /// heading and cell checks still decide whether the route is used.
+    pub(crate) fn prepare_move(
+        &mut self,
+        actor: &GameEntity,
+        terrain: Option<&ResolvedTerrainGrid>,
+    ) {
+        let Some(loco) = actor.locomotor.as_ref() else {
+            return;
+        };
+        if loco.active_kind() != LocomotorKind::Drive
+            || actor.on_bridge()
+            || actor.unit_follower().is_some()
+            || !actor.is_live_on_map()
+            || actor.active_tube().is_some()
+            || actor.seldom.tether.partner().is_some()
+            || !actor.navigation.nav_queue().is_empty()
+            || !actor
+                .navigation
+                .path_replay()
+                .remaining_directions()
+                .is_empty()
+            || loco
+                .track_progress(super::track_process::TrackFamily::Drive)
+                .is_some_and(|p| p.turn_index() >= 0)
+        {
+            return;
+        }
+        let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
+            return;
+        };
+        let Some(dest) = no_queue_destination(actor) else {
+            return;
+        };
+        let (start, goal) = super::movement_tick::core_search_cells(actor, dest, terrain);
+        if start != goal && goal == (rx, ry) {
+            self.pending
+                .push((actor.stable_id(), WaitingRequest::NoQueue));
+        }
+    }
+
     /// The request `id`'s `request` registers as: a code-2 re-path the last
     /// pass left out keeps the urgency it had, and a no-queue request of a
     /// Foot whose recursion it left out registers as that recursion. Asking
@@ -1275,6 +1344,7 @@ impl Simulation {
                             frame,
                         )
                     {
+                        batch.arrivals.entry(id).or_insert_with(|| entry.arrival());
                         batch.files.entry(id).or_insert(entry);
                     }
                     let slot = ReadySlot {
@@ -1888,7 +1958,11 @@ fn foot_search_key(
     // passive tests read the one the type name finds.
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
     let is_train = interner.object_type(actor.type_ref(), rules)?.is_train;
-    let mission = actor.mission.effective();
+    let mission = if rules.general.astar_corridor && !is_train && corridor_move(actor) {
+        MissionId::from_known(MissionType::Move)
+    } else {
+        actor.mission.effective()
+    };
     let reads = search_reads(actor, interner, rules)?;
     let (start, goal) = super::movement_tick::core_search_cells(actor, goal, terrain);
     Some(FootSearchKey {

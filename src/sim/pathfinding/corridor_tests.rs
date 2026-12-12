@@ -103,7 +103,7 @@ fn single_file_alternates_sides_and_yields_to_an_opposing_move() {
         .files()
     };
     assert_eq!(
-        [16, 15, 17, 14, 18, 13].map(|y| file(y, false).unwrap().wave),
+        [16, 17, 15, 18, 14, 13].map(|y| file(y, false).unwrap().wave),
         [0, 1, 2, 3, 4, 5]
     );
     assert!(file(16, true).is_none());
@@ -136,6 +136,29 @@ fn opposite_directions_use_whole_openings_in_an_uneven_split() {
     };
     assert_eq!(lanes(10), [14, 15].into());
     assert_eq!(lanes(30), [21, 22, 23].into());
+}
+
+#[test]
+fn separated_columns_keep_the_nearer_opening_in_both_directions() {
+    let mut grid = PathGrid::new(40, 40);
+    for y in 0..40 {
+        grid.set_blocked(20, y, !matches!(y,14..=15|21..=23));
+    }
+    let id = |x: u16, y: u16| u64::from(x) * 40 + u64::from(y);
+    let at = |(x, y)| {
+        if matches!(x, 9 | 10) && (20..=23).contains(&y) {
+            Some((id(x, y), (30, y)))
+        } else if matches!(x, 30 | 31) && (13..=16).contains(&y) {
+            Some((id(x, y), (10, y)))
+        } else {
+            None
+        }
+        .into_iter()
+    };
+    for (x, y, target, opening) in [(10, 21, 30, 21..=23), (30, 14, 10, 14..=15)] {
+        let hint = Passage::for_group(&grid, (x, y), (target, y), 24, id(x, y), at).unwrap();
+        assert!(opening.contains(&hint.files().unwrap().crossing.1));
+    }
 }
 
 #[test]

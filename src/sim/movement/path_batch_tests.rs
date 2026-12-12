@@ -538,6 +538,7 @@ fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
     let check = |sim: &Simulation| {
         let batch = sim.path_batch.as_ref().unwrap();
         assert_eq!(batch.files.len(), ids.len());
+        assert_eq!(batch.arrivals.len(), ids.len());
         let mut order: Vec<_> = (0..ids.len()).collect();
         batch.order_files(&mut order, |i| ids[i]);
         assert_eq!(order, [5, 6, 1, 2, 4, 7, 0, 3]);
@@ -569,6 +570,115 @@ fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
     spawn(&mut sim, &rules, "HUT", (16, 12));
     sim.answer_searches_within(&rules, RepathBounds::PASS);
     assert!(sim.path_batch.as_ref().unwrap().files.is_empty());
+}
+
+#[test]
+fn an_idle_vehicle_can_use_the_first_search_pass_after_a_move() {
+    use crate::sim::command::Command;
+    for corridor in [false, true] {
+        let rules = if corridor {
+            rules_with_general("[General]\nAStarCorridor=yes\n")
+        } else {
+            rules()
+        };
+        let (mut sim, _) = arena(&rules);
+        let id = spawn(&mut sim, &rules, "TANK", (4, 8));
+        batch_path_searches(&mut sim.path_batch);
+        let order = Command::Move {
+            entity_id: id,
+            target_rx: 22,
+            target_ry: 8,
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        let actor = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(22, 8)));
+        assert_eq!(
+            sim.pending_path_search_actor_ids().any(|k| k == id),
+            corridor,
+            "mission {:?} next {:?} goal {:?}",
+            actor.mission.current(),
+            actor.mission.queued(),
+            no_queue_destination(actor)
+        );
+        sim.answer_searches_within(&rules, RepathBounds::PASS);
+        if corridor {
+            assert!(has_answer(&sim, id));
+        }
+        assert_eq!(
+            (
+                sim.substrate.entities.get(id).unwrap().position.rx(),
+                sim.substrate.entities.get(id).unwrap().position.ry()
+            ),
+            (4, 8)
+        );
+    }
+}
+
+#[test]
+fn an_open_slot_gets_a_normal_move_but_a_new_order_cancels_the_return() {
+    use crate::sim::command::Command;
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let frame = sim.session.binary_frame();
+    let mut add = |y, expiry| {
+        let id = spawn(&mut sim, &rules, "TANK", (9, y));
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        actor
+            .mission
+            .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let arrival = formation_arrival::Arrival::new(
+            actor.owner(),
+            (10, y),
+            frame.wrapping_sub(expiry),
+            100,
+        );
+        sim.path_batch
+            .as_mut()
+            .unwrap()
+            .arrivals
+            .insert(id, arrival);
+        id
+    };
+    let idle = add(10, 0);
+    let blocked = add(11, 0);
+    let stopped = add(12, 0);
+    let redirected = add(13, 0);
+    let expired = add(14, 101);
+    spawn(&mut sim, &rules, "TANK", (10, 11));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: stopped },
+        Some(&rules)
+    ));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: redirected,
+            target_rx: 12,
+            target_ry: 13
+        },
+        Some(&rules)
+    ));
+    let before = sim
+        .substrate
+        .entities
+        .get(redirected)
+        .unwrap()
+        .navigation
+        .nav_com();
+    sim.settle_formations(&rules, &mut FrameEffects::default());
+    let nav = |id| sim.substrate.entities.get(id).unwrap().navigation.nav_com();
+    assert_eq!(nav(idle), Some(NavTargetRef::cell(10, 10)));
+    assert_eq!(nav(blocked), None);
+    assert_eq!(nav(stopped), None);
+    assert_eq!(nav(expired), None);
+    assert_eq!(nav(redirected), before);
+    let arrivals = &sim.path_batch.as_ref().unwrap().arrivals;
+    assert!(arrivals.contains_key(&blocked));
+    assert!(!arrivals.contains_key(&stopped));
+    assert!(!arrivals.contains_key(&redirected));
+    assert!(!arrivals.contains_key(&expired));
 }
 
 #[test]

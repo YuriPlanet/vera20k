@@ -1585,10 +1585,19 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // level byte `+0x11B` all feed the bridge/layer selection,
                     // never a cost. A ×4 on height change would have made every
                     // ramp step cost as much as four flat ones.
-                    let approach = passage.filter(|_| !neighbor_use_bridge);
+                    let approach = passage.as_ref().filter(|_| !neighbor_use_bridge);
+                    // On a partial route, a moving blocker beyond the
+                    // local steering range is unlikely to be there by
+                    // the time the vehicle catches up. Keep full
+                    // avoidance on nearby cells during a retry.
                     let queued = cost_class == 2
-                        && approach.is_some()
-                        && passage::wait_for_traffic(urgency, c_idx == start_idx);
+                        && ((approach.is_some()
+                            && passage::wait_for_traffic(urgency, c_idx == start_idx))
+                            || (WIDEN
+                                && urgency != 0
+                                && refine.is_some()
+                                && corridor::distance(start, (nx, ny))
+                                    > corridor::POSITIONING_RADIUS));
                     let mut cost = CLASS_BASE[usize::from(cost_class)];
                     // A queued vehicle pays for one step of delay. Charging
                     // the peer's predicted path as well can send the next
