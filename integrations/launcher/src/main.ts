@@ -67,6 +67,7 @@ import { hydratePreferences, isPage, pages } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
+  launcherViewportScale,
   normalizeBackdropMode,
   normalizePathForCompare,
   preserveFocusedInputSelection,
@@ -74,6 +75,7 @@ import {
   setStageDelegation,
   showToast,
   snapshotScrollPositions,
+  syncLauncherViewport,
 } from './ui/dom';
 import {
   cleanupActiveTeamDrag,
@@ -1169,10 +1171,13 @@ function wireStaticListeners(): void {
       if (!drawer) return;
       e.preventDefault();
       const startY = e.clientY;
-      const startH = drawer.getBoundingClientRect().height || getHeight();
-      const maxH = Math.min(560, Math.max(260, window.innerHeight - 140));
+      // Pointer coordinates are in viewport pixels, saved drawer heights
+      // are in the footer's unscaled layout coordinates.
+      const scale = launcherViewportScale(window.innerWidth, window.innerHeight);
+      const startH = drawer.getBoundingClientRect().height / scale || getHeight();
+      const maxH = Math.min(560, Math.max(260, window.innerHeight / scale - 140));
       const onMove = (ev: PointerEvent) => {
-        const nextH = Math.round(Math.max(220, Math.min(maxH, startH + (startY - ev.clientY))));
+        const nextH = Math.round(Math.max(220, Math.min(maxH, startH + (startY - ev.clientY) / scale)));
         setHeight(nextH);
         drawer.style.height = `${nextH}px`;
       };
@@ -1448,6 +1453,9 @@ async function boot(): Promise<void> {
   }
 
   wireStaticListeners();
+  syncLauncherViewport();
+  window.addEventListener('resize', syncLauncherViewport);
+  document.addEventListener('fullscreenchange', syncLauncherViewport);
   applyUiScale(state.engine.uiScale);
   renderAll();
   if (state.engine.audioCuesEnabled && state.engine.uiClickSoundsEnabled) {

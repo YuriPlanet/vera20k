@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineExitEvent, ProbeResult } from '../backend/tauriBridge';
+import { launcherViewportScale, syncLauncherViewport } from '../ui/dom';
 import { buildDiscordRoomInviteText, buildDiscordSeedInviteText, buildDiscordWatchInviteText, computeDiscordPresence, parseDeepLinkUrl } from '../features/invites';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
@@ -30,6 +31,40 @@ afterEach(() => {
 });
 
 describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => {
+  it('scales smoothly from a maximized window into fullscreen and through 4K', () => {
+    expect(launcherViewportScale(1024, 680)).toBe(1);
+    expect(launcherViewportScale(3440, 720)).toBe(1);
+    expect(launcherViewportScale(1680, 2160)).toBe(1);
+    const maximized = launcherViewportScale(3355, 1378);
+    const fullscreen = launcherViewportScale(3440, 1440);
+    expect(maximized).toBeGreaterThan(launcherViewportScale(1920, 1080));
+    expect(fullscreen).toBeGreaterThan(maximized);
+    expect(launcherViewportScale(3440, 1441)).toBeCloseTo(fullscreen + 0.001, 5);
+    expect(launcherViewportScale(3840, 2160)).toBeGreaterThan(fullscreen);
+  });
+
+  it('returns to compact size without overwriting the player’s interface size', () => {
+    const root = document.documentElement.style;
+    const preference = app.state.engine.uiScale;
+    const savedFont = root.fontSize;
+    const previous = root.getPropertyValue('--viewport-scale');
+    try {
+      vi.stubGlobal('innerWidth', 3440);
+      vi.stubGlobal('innerHeight', 1440);
+      syncLauncherViewport();
+      expect(Number(root.getPropertyValue('--viewport-scale'))).toBeGreaterThan(1);
+      vi.stubGlobal('innerWidth', 1024);
+      vi.stubGlobal('innerHeight', 680);
+      syncLauncherViewport();
+      expect(root.getPropertyValue('--viewport-scale')).toBe('1');
+      expect(root.fontSize).toBe(savedFont);
+      expect(app.state.engine.uiScale).toBe(preference);
+    } finally {
+      vi.unstubAllGlobals();
+      root.setProperty('--viewport-scale', previous);
+    }
+  });
+
   it('handles cancelled engine exits cleanly without popping crash diagnostics, while failed exits open diagnostics', () => {
     const baseExit: EngineExitEvent = {
       pid: 1234,

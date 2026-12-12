@@ -315,11 +315,20 @@ html.atmo-violet-active .brand-logo-aurora {
   max-height: calc(100vh - 2rem);
 }
 
+/* These dialogs use a fixed design width. The three fluid panels below
+   already size their individual controls, so never scale them twice. */
+#modal-root > .glass-modal:not(.settings-dialog, .create-room-dialog, .map-picker),
+dialog.rule-presets {
+  zoom: var(--viewport-scale, 1);
+  max-height: calc(88vh / var(--viewport-scale, 1));
+}
+#modal-root > .glass-modal:has(#cmd-inp) { max-height: calc(75vh / var(--viewport-scale, 1)); }
+
 /* Grow controls from the 1200 × 750 layout. On ultrawide windows the
    shorter axis limits row height, while panels can use the extra width.
    The player's Interface size multiplies the result at every resolution. */
 #modal-root, .vera-select-menu {
-  --dialog-unit: calc(clamp(1px, .4px + min(.05vw, .08vh), 1.8px) * var(--ui-scale, 1));
+  --dialog-unit: calc(max(1px, .4px + min(.05vw, .08vh)) * var(--ui-scale, 1));
   --dialog-caption: calc(13 * var(--dialog-unit));
   --dialog-text: calc(14 * var(--dialog-unit));
   --dialog-label: calc(15 * var(--dialog-unit));

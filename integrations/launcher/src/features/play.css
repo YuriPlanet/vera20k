@@ -50,15 +50,15 @@
   .campaign-controls { column-gap:12px; }
 }
 
-/* Size the bars around their labels. Limit growth on short ultrawide
-   windows and leave any spare width between the tabs and account tools. */
+/* Use the same scale as the panels, with a little more room for labels
+   as the window grows. Keep the spare width between tabs and tools. */
 header.top-bar, #sub-bar {
-  --nav-text:clamp(14px, 10px + min(.34vw, .53vh) * var(--ui-scale, 1), 17px);
+  --nav-text:clamp(14px, (7px * var(--viewport-scale, 1) + min(.5vw, .85vh)) * var(--ui-scale, 1), min(1.15vw, 1.7vh));
   --nav-secondary:max(13px, .9 * var(--nav-text));
-  --nav-control:calc(10px + 2 * var(--nav-text));
-  padding-inline:max(16px, (100% - 2000px) / 2);
+  --nav-control:max(38px, 2.45 * var(--nav-text));
+  padding-inline:max(16px, (100% - 1540px * var(--viewport-scale, 1)) / 2);
 }
-header.top-bar { height:calc(18px + 3 * var(--nav-text)); gap:12px; }
+header.top-bar { height:max(60px, 3.8 * var(--nav-text)); gap:12px; }
 .top-bar > div:first-child { flex:1; container:topbar / inline-size; }
 .top-bar > div:last-child { gap:calc(.6 * var(--nav-text)); padding-block:0; }
 .top-bar > div:last-child > .btn-steel { width:var(--nav-control); height:var(--nav-control); }
@@ -101,24 +101,21 @@ header.top-bar { height:calc(18px + 3 * var(--nav-text)); gap:12px; }
 #main-stage .floating-glass { background-color:rgba(3,14,32,.68); }
 #main-stage { padding-block:clamp(12px,2vh,26px); padding-inline:clamp(20px,3.7vw,80px); }
 #main-stage .title-glow { font-size:clamp(22px,2vw,34px); }
-/* Scale the match panels as a unit once both the roster and its actions
-   fit. The navigation, sign-in screen and modal layer are independent. */
-@media (min-width:1850px) and (min-height:1040px) {
-  :root { --match-scale:1.1; }
-  /* The dropdown lives outside the panel. Keep its positioning in window pixels. */
-  body:has(#main-stage:is([data-view=room], [data-view=skirmish], [data-view=lobbies]) select[data-dropdown-open]) > .vera-select-menu .vera-select-item {
-    font-size:clamp(14px, .625rem * var(--match-scale), 20px);
-    padding:.45em .7em;
-  }
+/* Keep the scene and floating menus in window coordinates. Each page
+   and the persistent chat bar share the same logical layout width. */
+#main-stage, body > footer, #orbit-view-actions, #launch-transition-overlay > .glass-modal {
+  zoom:var(--viewport-scale, 1);
 }
-@media (min-width:2050px) and (min-height:1180px) {
-  :root { --match-scale:1.2; }
+/* The language menu is positioned from the flag's screen coordinates.
+   Scale its choices without moving its anchor. */
+#lang-menu-popover {
+  min-width:calc(216px * var(--viewport-scale, 1));
+  max-height:min(72vh, 460px * var(--viewport-scale, 1));
 }
-@media (min-width:2200px) and (min-height:1320px) {
-  :root { --match-scale:1.3; }
-}
-#main-stage:is([data-view=room], [data-view=skirmish], [data-view=lobbies]:has(#lobby-filter-input)) {
-  zoom:var(--match-scale, 1);
+#lang-menu-popover [data-lang-choice] { zoom:var(--viewport-scale, 1); }
+body:has(#main-stage select[data-dropdown-open], footer select[data-dropdown-open]) > .vera-select-menu .vera-select-item {
+  font-size:calc(.625rem * var(--viewport-scale, 1));
+  padding:.45em .7em;
 }
 #main-stage button:focus-visible, .mode-link:focus-visible, .rule-presets button:focus-visible,
 #primary-nav button:focus-visible, #sub-nav button:focus-visible {
@@ -362,10 +359,10 @@ input[type=search]::-webkit-search-cancel-button { cursor:pointer; }
 /* Map names and actions have their own space so they never cover start pins. */
 .map-lightbox {
   display:flex; flex-direction:column; position:relative; align-items:center;
-  background:#02050a; max-height:88vh; overflow-y:auto; min-height:min(350px,70vh);
+  background:#02050a; max-height:calc(88vh / var(--viewport-scale, 1)); overflow-y:auto; min-height:min(350px,70vh);
 }
 .map-lightbox > :first-child { margin-block:auto; flex:none; }
-.map-lightbox > :first-child img { max-height:min(68vh,calc(88vh - 128px)); }
+.map-lightbox > :first-child img { max-height:min(68vh / var(--viewport-scale, 1), 88vh / var(--viewport-scale, 1) - 128px); }
 .map-lightbox .map-close { position:absolute; top:12px; right:12px; width:36px; height:36px; }
 .map-lightbox-actions {
   width:100%; display:flex; gap:12px; align-items:center; justify-content:space-between;
