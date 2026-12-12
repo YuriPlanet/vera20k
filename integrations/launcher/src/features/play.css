@@ -50,53 +50,62 @@
   .campaign-controls { column-gap:12px; }
 }
 
-/* Use the same scale as the panels, with a little more room for labels
-   as the window grows. Keep the spare width between tabs and tools. */
+/* Match the primary action and lobby text sizes. In short windows,
+   reduce the space around the labels before reducing the type. */
 header.top-bar, #sub-bar {
-  --nav-text:clamp(14px, (7px * var(--viewport-scale, 1) + min(.5vw, .85vh)) * var(--ui-scale, 1), min(1.15vw, 1.7vh));
-  --nav-secondary:max(13px, .9 * var(--nav-text));
-  --nav-control:max(38px, 2.45 * var(--nav-text));
+  --nav-text:clamp(16px, .9rem * var(--viewport-scale, 1), 1.55vw);
+  --nav-secondary:calc(.88 * var(--nav-text));
+  --nav-control:clamp(40px, 2.35 * var(--nav-text), 6.7vh);
   padding-inline:max(16px, (100% - 1540px * var(--viewport-scale, 1)) / 2);
 }
-header.top-bar { height:max(60px, 3.8 * var(--nav-text)); gap:12px; }
+header.top-bar {
+  container:toolbar / inline-size; font-size:var(--nav-text);
+  height:clamp(60px, 3.55 * var(--nav-text), 10.4vh); gap:12px;
+}
 .top-bar > div:first-child { flex:1; container:topbar / inline-size; }
-.top-bar > div:last-child { gap:calc(.6 * var(--nav-text)); padding-block:0; }
+.top-bar > div:last-child { gap:calc(.5 * var(--nav-text)); padding-block:0; }
 .top-bar > div:last-child > .btn-steel { width:var(--nav-control); height:var(--nav-control); }
-.top-bar > div:last-child > .btn-steel:not(#lang-toggle-btn) svg { width:50%; height:50%; }
+.top-bar > div:last-child > .btn-steel:not(#lang-toggle-btn) svg { width:55%; height:55%; }
 .top-bar #lang-toggle-btn { width:calc(1.45 * var(--nav-control)); }
-.top-bar #primary-nav { min-width:0; }
-#brand-home-btn { padding-inline:4px var(--nav-text); margin-inline-end:4px; flex-shrink:0; }
-#brand-home-btn img { height:calc(var(--nav-control) - 4px); }
+/* Size the tabs in the space left after the logo and account tools. */
+.top-bar #primary-nav { flex:1; min-width:0; container-type:inline-size; }
+#brand-home-btn { padding-inline:4px var(--nav-text); margin-inline-end:0; flex-shrink:0; }
+#brand-home-btn img { height:var(--nav-control); }
 #brand-home-btn[aria-current=page] { background:radial-gradient(ellipse at bottom,#2378dd4d,transparent 70%); }
 #primary-nav .top-nav-tab.top-nav-tab {
-  flex:0 1 auto; min-width:0; padding:0 1.45em; font-size:var(--nav-text);
-  letter-spacing:.045em; overflow-wrap:anywhere; white-space:normal; line-height:1.2;
+  flex:0 1 auto; min-width:0; font-size:clamp(12px, 2.65cqw, var(--nav-text));
+  padding:0 clamp(.45em, 10cqw - 3.2em, 1.25em);
+  font-weight:650; letter-spacing:.035em; overflow-wrap:anywhere; white-space:normal; line-height:1.2;
 }
+/* These five translated labels need about 36em together instead of 32em. */
+#primary-nav:is(:lang(es),:lang(pt),:lang(sv)) .top-nav-tab.top-nav-tab {
+  font-size:clamp(12px, 2.45cqw, var(--nav-text));
+  padding-inline:clamp(.4em, 10cqw - 3.65em, 1.25em);
+}
+#primary-nav .top-nav-tab:not(.active):not(:hover) { color:#b5cfea; }
 #sub-bar { height:var(--nav-control); }
-#sub-nav { gap:calc(1.85 * var(--nav-secondary)); }
-#sub-nav .sub-nav-tab.sub-nav-tab { font-size:var(--nav-secondary); letter-spacing:.04em; }
-#account-top-btn { font-size:var(--nav-text); gap:.7em; padding-inline-start:4px; }
+#sub-nav { gap:min(1.75 * var(--nav-secondary), 2vw); }
+#sub-nav .sub-nav-tab.sub-nav-tab { font-size:var(--nav-secondary); letter-spacing:.03em; }
+#sub-nav .sub-nav-tab:not(.active):not(:hover) { color:#a5c5e9; }
+#account-top-btn { font-size:var(--nav-secondary); gap:.7em; padding-inline-start:4px; }
 #account-top-btn #top-player-name { font-size:inherit; max-width:13ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #account-top-btn #top-player-rank-sub { font-size:.8em; }
 #account-top-btn #top-player-badge svg { width:1.25em; height:1.25em; }
 #account-top-btn .portrait-frame { width:calc(var(--nav-control) + 3px); height:calc(var(--nav-control) + 3px); }
 #account-top-btn #top-online-dot { width:.85em; height:.85em; }
 .top-bar #top-auth-btn, .top-bar #update-badge-btn { font-size:var(--nav-secondary); padding-inline:.9em; height:var(--nav-control); }
-@media (max-width:1399px) {
+@container toolbar (width < max(1368px, 67em)) {
   #account-top-btn > :first-child { display:none; }
   .top-bar > div:last-child { gap:5px; }
   .top-bar #top-auth-btn, .top-bar #update-badge-btn { padding-inline:7px; }
 }
-@container topbar (max-width:900px) {
-  #primary-nav .top-nav-tab.top-nav-tab { padding-inline:12px; }
-}
 @container topbar (max-width:750px) {
-  #primary-nav .top-nav-tab.top-nav-tab { font-size:13px; padding-inline:10px; letter-spacing:.01em; }
+  #primary-nav .top-nav-tab.top-nav-tab { letter-spacing:.01em; }
 }
 @container topbar (max-width:630px) {
   #brand-home-btn { padding-inline:0 6px; }
   #brand-home-btn img { height:26px; }
-  #primary-nav .top-nav-tab.top-nav-tab { font-size:12px; padding-inline:4px; }
+  #primary-nav .top-nav-tab.top-nav-tab { padding-inline:4px; }
 }
 #main-stage .floating-glass { background-color:rgba(3,14,32,.68); }
 #main-stage { padding-block:clamp(12px,2vh,26px); padding-inline:clamp(20px,3.7vw,80px); }
@@ -319,6 +328,10 @@ input[type=search]::-webkit-search-cancel-button { cursor:pointer; }
   #main-stage [data-lobby-row] { padding-inline:9px; font-size:13px; }
 }
 @media (max-height:750px) {
+  /* Keep the same number of lobby rows in short windows. */
+  #main-stage[data-view=lobbies] > :has(> .title-glow) { margin-block-end:10px; }
+  #main-stage[data-view=lobbies] > :has(> #cta-create-lobby) { margin-block-start:12px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .inspector-tab { letter-spacing:.03em; }
   #main-stage[data-view=campaign] .campaign-controls { column-gap:10px; }
   #main-stage .campaign-setup #launch-camp-mission-btn { font-size:13px; padding-inline:14px; height:40px; }
   .campaign-controls select.inline-select { min-width:89px; font-size:13px; }
