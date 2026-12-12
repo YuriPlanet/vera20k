@@ -930,6 +930,15 @@ fn an_alley_behind_a_solid_row_does_not_redirect_the_approach() {
     assert!(!entry.scanned.get());
     assert!(path.iter().all(|p| p.rx > 27 || p.ry >= 23));
 
+    // A second obstruction beyond the corner spoils the apparent exit.
+    grid.set_blocked(31, 8, true);
+    let entry = Factories {
+        grid: &grid,
+        scanned: std::cell::Cell::new(false),
+    };
+    assert!(corner::Bend::find(&grid, None, &entry, (7, 26), (31, 3)).is_none());
+    grid.set_blocked(31, 8, false);
+
     grid.set_blocked(18, 26, true);
     let entry = Factories {
         grid: &grid,

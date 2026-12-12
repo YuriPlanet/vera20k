@@ -493,6 +493,25 @@ mod tests {
     }
 
     #[test]
+    fn a_shallow_detour_does_not_rotate_the_destination() {
+        let group: Vec<_> = (0..9)
+            .map(|i| member(i, i as u64, (19 + (i / 3) as i16, 39 + (i % 3) as i16)))
+            .collect();
+        let target = (72, 30);
+        let routes = distribute_with_overflow(
+            target,
+            &group,
+            |_| true,
+            |_, (x, y)| CandidateFacts {
+                same_zone: x > 60 || y > 37,
+                ..CLEAR
+            },
+        );
+        let original = distribute_group_destinations(target, &group, |_, _| CLEAR);
+        assert_eq!(routes, original);
+    }
+
+    #[test]
     fn a_tight_destination_uses_reachable_slots_along_the_road() {
         let group: Vec<_> = (0..28)
             .map(|i| member(i, i as u64, (13 + (i / 4) as i16, 29 + (i % 4) as i16)))

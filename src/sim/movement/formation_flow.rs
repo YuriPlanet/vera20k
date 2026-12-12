@@ -65,7 +65,11 @@ pub(super) fn align(
     };
     // Two clear legs and a solid obstruction on the direct route. A
     // transient queue alone should not rotate the assignment.
-    let turn = if dx.abs().min(dy.abs()) >= 8
+    // Keep the original ranks for a shallow bypass. A full quarter
+    // turn there makes the front and back rows cross each other.
+    let short = dx.abs().min(dy.abs());
+    let turn = if short >= 8
+        && 3 * short > dx.abs().max(dy.abs())
         && (1..4).any(|s| {
             let (x, y) = (dx * s / 4, dy * s / 4);
             !passable(point(x, y))

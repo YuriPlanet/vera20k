@@ -60,6 +60,17 @@ pub(super) struct Bypass {
     lane: i32,
 }
 
+/// Only commit to a corner when the estimate beyond it is realistic.
+/// A second obstacle or a change of layer belongs to the zone route.
+fn clear_leg(from: (i32, i32), to: (i32, i32), blocked: impl Fn(i32, i32) -> Option<bool>) -> bool {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let steps = dx.abs().max(dy.abs());
+    (1..=steps.min(LOOK)).all(|i| {
+        let along = |d: i32| d.signum() * ((d.abs() * i + steps / 2) / steps);
+        blocked(from.0 + along(dx), from.1 + along(dy)) == Some(false)
+    })
+}
+
 impl Bend {
     pub(super) fn open_turn(self) -> bool {
         matches!(self, Self::Turn(turn) if turn.open)
@@ -205,6 +216,7 @@ impl Bend {
             if super::passage::Passage::bridge_ahead(grid, start, turn, LOOK)
                 || super::passage::Passage::bridge_ahead(grid, turn, exit, LOOK)
                 || (leave..=v + tail).any(|y| block(u + radius, y) != Some(false))
+                || !clear_leg((u + radius, v + tail), (gx, gy), block)
             {
                 continue;
             }
@@ -314,11 +326,17 @@ impl Bypass {
             }
             lane = Some(v);
         }
+        let lane = lane?;
+        if !clear_leg((0, 0), (a - 1, lane), blocked)
+            || !clear_leg((b + 1, lane), (gx, gy), blocked)
+        {
+            return None;
+        }
         Some(Self {
             axes,
             lead: a - 1,
             end: b + 1,
-            lane: lane?,
+            lane,
         })
     }
 
