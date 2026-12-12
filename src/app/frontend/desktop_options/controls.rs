@@ -246,7 +246,10 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
 pub(super) fn match_defaults(profile: &Profile) -> Value {
     let difficulty = ui::admitted_initial_position(i64::from(profile.difficulty()), 2);
     let speed = crate::sim::game_options::clamp_game_speed(profile.game_speed());
-    json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":profile.skirmish_cheats()})
+    json!({
+        "gameSpeed":speed, "difficulty":difficulty,
+        "offlineCheats":profile.skirmish_cheats(), "originalAi":profile.original_ai()
+    })
 }
 
 fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Result<Value> {

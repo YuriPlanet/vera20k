@@ -67,7 +67,7 @@ export interface SavedSkirmishSetup {
   mapPath: string;
   teamsCount: number;
   gameMode: number;
-  gameSpeed: number;
+  gameSpeed?: number;
   credits: number;
   unitCount: number;
   techLevel: number;
@@ -109,6 +109,8 @@ export interface PlayPreferences {
   campaignCheats?: boolean | null;
   campaignScenario?: string | null;
   skirmishCheats?: boolean | null;
+  quickMatchCountry?: string | null;
+  quickMatchColor?: number | null;
   hostRules?: unknown;
   lastPage?: string | null;
 }
@@ -357,6 +359,7 @@ export interface ProbeCampaign {
 
 export interface ProbeResult {
   version: string;
+  replay_version?: number;
   build_identity?: BuildIdentity;
   rules_digest: string;
   rules_parts?: RulesParts;
@@ -723,12 +726,14 @@ export async function launchVeraDirect(
 export async function launchReplay(
   veraBin: string,
   ra2Dir: string,
-  replayPath: string
+  replayPath: string,
+  replayVersion?: number,
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('launch_replay', {
     veraBin,
     ra2Dir,
     replayPath,
+    replayVersion,
   });
 }
 

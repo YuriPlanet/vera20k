@@ -116,7 +116,7 @@ header.top-bar { height:clamp(58px,8.2vh,80px); padding-inline:clamp(10px,1.3vw,
 .play-modes b { font-size:32px; z-index:1; color:#84bbf4; }
 .play-modes button:hover b { color:#ffd27c; }
 .home-content footer { margin-block-start:18px; padding:10px 12px; background:#041023db; border:1px solid #4671a565; border-radius:4px; }
-.home-content footer button { padding:9px 14px; cursor:pointer; font-size:14px; font-weight:600; }
+.home-content footer button { padding:9px 14px; cursor:pointer; font-size:14px; font-weight:600; text-transform:uppercase; }
 .home-content footer button:hover { color:white; background:#1b5084; }
 .home-content footer button:last-child { margin-inline-start:auto; }
 .home-content kbd { margin-inline-start:10px; padding:2px 6px; border:1px solid #6189b6; border-radius:4px; color:#9ccfff; }
@@ -148,7 +148,6 @@ header.top-bar { height:clamp(58px,8.2vh,80px); padding-inline:clamp(10px,1.3vw,
   color:#cee7ff; background:#051224e8; border:1px solid #6faef2; font-size:12px; cursor:pointer;
 }
 .large-map-toggle[aria-pressed=true] { color:#ffdd9e; border-color:#ffbf69; }
-#sk-expand-hd:focus-visible { opacity:1; }
 [data-scroll-key=sk-options-scroll], [data-scroll-key=room-options-scroll] { padding:14px; gap:11px; }
 [data-scroll-key=sk-options-scroll] .map-art-frame,
 [data-scroll-key=room-options-scroll] .map-art-frame { max-height:clamp(128px,24vh,285px); }
@@ -161,7 +160,17 @@ header.top-bar { height:clamp(58px,8.2vh,80px); padding-inline:clamp(10px,1.3vw,
 #sk-more-options-btn, #room-more-options-btn { color:#abd5ff; font-size:13px; font-weight:600; }
 .roster-row button[data-sk-rm] { opacity:.64; }
 .roster-row button[data-sk-rm]:hover { opacity:1; }
-@media (max-width:1230px) {
+[data-scroll-key=sk-roster-scroll] .roster-row {
+  height:auto; min-height:2rem; flex-wrap:wrap; row-gap:6px; padding-block:5px;
+}
+[data-scroll-key=sk-roster-scroll] .roster-row > :first-child { min-width:106px; }
+[data-scroll-key=sk-roster-scroll] .roster-row > div:nth-child(2) { margin-inline-start:auto; }
+[data-scroll-key=room-roster-scroll] [data-room-seat-row] {
+  flex-wrap:wrap; height:auto; min-height:2rem; padding-block:6px; row-gap:6px;
+}
+[data-scroll-key=room-roster-scroll] [data-room-seat-row] > :first-child { min-width:164px; }
+[data-scroll-key=room-roster-scroll] [data-room-seat-row] > :last-child { margin-inline-start:auto; }
+@media (max-width:1400px) {
   #sk-team-bar { padding:7px; }
   #sk-team-bar .inline-select, .roster-row .inline-select { font-size:13px; max-width:110px; }
   [data-scroll-key=sk-roster-scroll] { padding-inline:10px; }
@@ -170,7 +179,6 @@ header.top-bar { height:clamp(58px,8.2vh,80px); padding-inline:clamp(10px,1.3vw,
   }
   [data-scroll-key=sk-roster-scroll] .roster-row > :first-child { min-width:90px; }
   [data-scroll-key=sk-roster-scroll] .roster-row > div { gap:5px; }
-  [data-scroll-key=sk-roster-scroll] .roster-row > div:nth-child(2) { margin-inline-start:auto; }
   [data-scroll-key=sk-options-scroll] .recessed-panel .grid:first-child,
   [data-scroll-key=room-options-scroll] .recessed-panel .grid:first-child { column-gap:10px; }
   [data-scroll-key=sk-options-scroll] .inline-select, [data-scroll-key=room-options-scroll] .inline-select { font-size:13px; }
@@ -185,3 +193,161 @@ header.top-bar { height:clamp(58px,8.2vh,80px); padding-inline:clamp(10px,1.3vw,
   [data-scroll-key=sk-options-scroll] .recessed-panel,
   [data-scroll-key=room-options-scroll] .recessed-panel { padding-block:6px; }
 }
+
+/* The persistent chat and match strip sits outside the scrolling stage. */
+#main-stage {
+  padding-block-end:calc(2.75rem + 10px);
+  overflow-y:auto;
+  justify-content:safe center;
+  scroll-padding-bottom:16px;
+}
+#main-stage .no-lobby-results { grid-column:1 / -1; }
+#main-stage > :first-child:has(#lb-search,#rp-search,#map-lib-search,#rerun-probe-btn) {
+  flex-wrap:wrap; row-gap:8px;
+}
+#main-stage input[type=search] { min-width:0; }
+input[type=search]::-webkit-search-cancel-button { cursor:pointer; }
+#account-top-btn #top-player-name { max-width:13ch; }
+.filter-empty { display:flex; flex-direction:column; gap:14px; align-items:center; padding:24px; color:#b5d8ff; font-size:14px; }
+.mods-controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; color:#c1def9; font-size:14px; }
+.mod-play {
+  border-radius:4px; background:linear-gradient(90deg,#06162cf7,#03142a82), url('/assets/campaign/theaters/temperate.webp') center / cover;
+  border:1px solid #4774a6; padding:22px; color:white;
+}
+.mod-play h2 { font-size:clamp(17px,1.35vw,25px); font-weight:700; margin-block:8px 22px; overflow-wrap:anywhere; }
+.mod-play small { color:#78dfc1; font-size:12px; text-transform:uppercase; font-weight:600; letter-spacing:.08em; }
+.mod-play .mods-controls { justify-content:flex-start; }
+.mod-files summary { padding:8px 2px; }
+.mod-files > div { margin-block:8px; }
+@media (max-width:1230px) {
+  #main-stage .grid.lg\:grid-cols-12 { column-gap:14px; }
+  [data-scroll-key=lobbies-inspector-scroll] { padding:10px; gap:9px; }
+  #main-stage :is(#lb-search,#map-lib-search,#rp-search,#lobby-filter-input) { font-size:14px; max-width:22vw; }
+  #main-stage :is(#cta-primary-lobby,#cta-create-lobby,#cta-spectate-lobby) { font-size:14px; padding-inline:18px; height:42px; }
+  #main-stage :is(.mode-presets,.mode-link) { font-size:13px; }
+}
+@media (min-width:1400px) and (max-width:1600px) {
+  .top-bar > div:last-child > .btn-steel { width:43px; height:43px; }
+  .top-bar #lang-toggle-btn { width:65px; }
+  #account-top-btn .portrait-frame { width:47px; height:47px; }
+}
+
+.rule-strip {
+  flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:6px 12px; background:#051224de; border-top:1px solid #39669775;
+}
+.rule-tags { display:flex; gap:5px; min-width:0; overflow-x:auto; }
+.rule-tags button { white-space:nowrap; }
+.rule-strip .ghost-action { margin-inline-start:auto; }
+#main-stage :is([data-sk-team-drop], [data-room-seat-row]) select { font-variant-numeric:tabular-nums; }
+#main-stage label:has(input:focus-visible) .glow-switch { outline:2px solid #e3f6ff; outline-offset:3px; }
+#main-stage [data-scroll-key=lobbies-inspector-scroll] button { line-height:1.15; }
+#main-stage[data-view=maps] > div:has(#map-lib-search) { row-gap:8px; }
+#main-stage[data-view=maps] #ml-scroll-box { scroll-padding:12px; }
+#main-stage[data-view=maps] #ml-scroll-box .recessed-panel { min-width:0; }
+[data-map-card-path] .flex:has(> div > [data-play-local-map]) { gap:7px; }
+[data-map-card-path] .flex:has(> div > [data-play-local-map]) > .truncate {
+  flex-wrap:wrap; gap:0 4px; white-space:normal;
+}
+[data-map-card-path] .flex:has(> div > [data-play-local-map]) > .truncate span { white-space:nowrap; }
+#main-stage[data-view=maps] #ml-scroll-box .recessed-panel:focus-within { border-color:#81caff; }
+@media (max-width:1280px) {
+  #main-stage [data-room-seat-row] {
+    flex-wrap:wrap; height:auto; min-height:38px; padding:5px 8px; gap:4px;
+  }
+  #main-stage [data-room-seat-row] > :first-child { min-width:160px; gap:5px; }
+  #main-stage [data-room-seat-row] > :last-child { margin-inline-start:auto; gap:4px; }
+  #main-stage [data-room-seat-row] .inline-select { font-size:12px; }
+  #main-stage [data-room-seat-row] [data-seat-country] { width:92px; }
+  #main-stage [data-room-seat-row] [data-seat-start] { width:64px; }
+  #main-stage [data-room-seat-row] [data-seat-team] { width:43px; }
+  #main-stage [data-room-seat-row] [data-seat-diff] { max-width:76px; }
+  #main-stage [data-room-seat-row] [data-room-seat-os] { font-size:12px; }
+  #main-stage [data-scroll-key=room-roster-scroll] { padding:7px 10px; }
+  #room-team-bar { gap:3px; padding:6px 8px; }
+  #room-team-bar .inline-select { font-size:13px; padding-left:5px; }
+  #room-team-bar > div > select { min-width:0; }
+  #room-team-bar > div { gap:5px; }
+  #main-stage[data-view=room] > :last-child { margin-block-start:10px; }
+  #main-stage[data-view=room] > :last-child button { padding-inline:20px; font-size:14px; height:41px; }
+  #main-stage[data-view=room] > :first-child { margin-block-end:9px; }
+  #main-stage[data-view=room] [data-room-seat-row] button[data-remove-seat] { opacity:.8; }
+  #main-stage[data-view=maps] > div:has(#map-lib-search) { display:grid; grid-template-columns:1fr auto; }
+  #main-stage[data-view=maps] > div:has(#map-lib-search) > div { gap:7px; }
+  #main-stage[data-view=maps] > div:has(#map-lib-search) h1 { grid-column:1/-1; }
+  #main-stage[data-view=maps] > div:not(#ml-scroll-box) :is(input, select, button) {
+    padding-inline:8px; font-size:12px; height:32px;
+  }
+  #main-stage[data-view=maps] #ml-scroll-box { padding:12px; }
+  #main-stage[data-view=maps] [data-map-card-path] button:has(img) { max-height:142px; }
+  #main-stage[data-view=quickmatch] .floating-glass { padding:14px; }
+  #main-stage[data-view=quickmatch] .map-art-frame { max-height:185px; }
+  #main-stage[data-view=quickmatch] #qm-start-btn { padding-inline:18px; font-size:14px; height:43px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] > .grid:first-child { gap:10px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] button { font-size:12px; letter-spacing:.01em; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .grid { column-gap:6px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .recessed-panel { padding-inline:7px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .truncate { font-size:12px; }
+  #main-stage #lobby-filter-input { width:100%; max-width:none; }
+  #main-stage #lobby-cat-select { max-width:145px; }
+  #main-stage [data-lobby-row] { padding-inline:9px; font-size:13px; }
+}
+@media (max-height:750px) {
+  #main-stage[data-view=campaign] .campaign-controls { column-gap:10px; }
+  #main-stage .campaign-setup #launch-camp-mission-btn { font-size:13px; padding-inline:14px; height:40px; }
+  .campaign-controls select.inline-select { min-width:89px; font-size:13px; }
+  .campaign-setup { padding-inline:12px; }
+  #main-stage[data-view=quickmatch] .floating-glass { font-size:14px; }
+  #main-stage[data-view=quickmatch] #qm-pool-prev, #main-stage[data-view=quickmatch] #qm-pool-next { height:30px; width:30px; }
+  #main-stage[data-view=quickmatch] .map-art-frame { max-height:159px; }
+  #main-stage[data-view=quickmatch] .truncate { font-size:12px; }
+}
+
+/* Keep account forms readable at all four interface sizes. */
+.account-dialog > div:first-child { padding:18px 24px; }
+.account-dialog > div:nth-child(2) { padding:20px 24px; font-size:clamp(14px,.68rem,17px); }
+.account-dialog [data-auth-tab] {
+  font-size:clamp(12px,.59rem,14px); padding:7px 4px; line-height:1.2;
+  min-height:40px; height:auto; letter-spacing:.02em; overflow-wrap:anywhere;
+}
+.account-dialog .sc-input { min-width:0; font-size:inherit; }
+.account-dialog form > div:has(input + button), .account-dialog div:has(> #auth-guest-name) { flex-wrap:wrap; }
+.account-dialog :is(#auth-guest-name, #ver-code) { min-width:12ch; }
+.account-dialog form label { display:block; }
+.account-dialog form label:has(input) { display:flex; }
+.account-dialog .recessed-panel { overflow-wrap:anywhere; }
+.account-dialog .recessed-panel > .flex { flex-wrap:wrap; }
+.account-dialog button { max-width:100%; overflow-wrap:anywhere; }
+@media (max-height:750px) {
+  .account-dialog > div:first-child { padding:13px 20px; }
+  .account-dialog > div:nth-child(2) { padding:16px 20px; }
+  .account-dialog > div:nth-child(2) > :not(:first-child) { margin-top:14px; }
+  .account-dialog form > :not(:first-child) { margin-top:10px; }
+  .account-dialog :is(input:not([type=checkbox]), button:not([data-auth-tab], #auth-close)) { height:42px; }
+  #main-stage[data-view=quickmatch] .recessed-panel { padding:10px; font-size:14px; }
+  #main-stage[data-view=quickmatch] .floating-glass > :not(:first-child) { margin-top:12px; }
+}
+:lang(ar) .play-modes button > span { direction:rtl; text-align:right; }
+:lang(ar) .home-content kbd { direction:ltr; unicode-bidi:isolate; display:inline-block; margin:0 10px 0 0; }
+
+/* Map names and actions have their own space so they never cover start pins. */
+.map-lightbox {
+  display:flex; flex-direction:column; position:relative; align-items:center;
+  background:#02050a; max-height:88vh; overflow-y:auto; min-height:min(350px,70vh);
+}
+.map-lightbox > :first-child { margin-block:auto; flex:none; }
+.map-lightbox > :first-child img { max-height:min(68vh,calc(88vh - 128px)); }
+.map-lightbox .map-close { position:absolute; top:12px; right:12px; width:36px; height:36px; }
+.map-lightbox-actions {
+  width:100%; display:flex; gap:12px; align-items:center; justify-content:space-between;
+  flex-wrap:wrap; padding:16px 21px; border-top:1px solid #295179; background:#051224;
+}
+.map-lightbox-actions > div:first-child { flex:1 1 270px; min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.map-lightbox-actions > div:first-child > :first-child { font-size:clamp(17px,1.5vw,24px); }
+.map-lightbox-actions > div:first-child > :nth-child(2) { font-size:14px; }
+.map-lightbox-actions > div:nth-child(2) { gap:8px; max-width:100%; margin-inline-start:auto; }
+.map-lightbox-actions button { padding-inline:15px; min-height:38px; height:auto; font-size:14px; }
+#main-stage :is([data-scroll-key=sk-options-scroll], [data-scroll-key=room-options-scroll]) .map-art-frame {
+  overflow:hidden; flex-shrink:0;
+}
+:is(#sk-expand-hd, #room-expand-map):focus-visible { opacity:1; }

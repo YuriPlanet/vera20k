@@ -1,10 +1,10 @@
 import type { SkirmishPreset } from '../backend/tauriBridge';
 import { persistConfig } from '../state/persistence';
-import { isSpeed, skirmishSpeed } from '../state/matchDefaults';
+import { currentDefaults, isSpeed, skirmishSpeed } from '../state/matchDefaults';
 import { esc, state, tr } from '../state/store';
 import { offlineSpeedLabel } from '../ui/matchChoices';
 import { playText as t } from './playText';
-import { BUILTIN_SKIRMISH_PRESETS, applyPresetToSkirmish, createPresetFromSkirmish } from './presets';
+import { BUILTIN_SKIRMISH_PRESETS, DEFAULT_SKIRMISH_RULES, applyPresetToSkirmish, createPresetFromSkirmish } from './presets';
 
 /** Keep the same team transition for the mode picker and a preset. */
 export function alignSkirmishTeams() {
@@ -26,12 +26,12 @@ function describe(rules: SkirmishPreset) {
   ].filter(Boolean).join(' · ');
 }
 
-export function openRulePresets(modes: number[], render: () => void) {
+export function openRulePresets(modes: number[], render: () => void, setOriginalAi: (enabled: boolean) => Promise<void>) {
   const dialog = document.createElement('dialog');
   dialog.className = 'rule-presets floating-glass';
   dialog.setAttribute('aria-labelledby', 'preset-title');
   const current = (name: string) => createPresetFromSkirmish(name, { ...state.skirmish, gameSpeed: skirmishSpeed() });
-  const defaults = { ...BUILTIN_SKIRMISH_PRESETS[2], gameSpeed: 3, gameMode: modes.includes(1) ? 1 : modes[0] };
+  const defaults = { ...DEFAULT_SKIRMISH_RULES, gameMode: modes.includes(1) ? 1 : modes[0] };
   const names = [t('competitive'), t('chaos'), t('noSw')];
   let removing = -1;
 
@@ -56,6 +56,7 @@ export function openRulePresets(modes: number[], render: () => void) {
       <form>
         <label for="preset-name">${esc(t('yourRules'))}</label>
         <small>${esc(describe(current('')))}</small>
+        <small>${esc(t('presetScope'))}</small>
         <div><input id="preset-name" class="sc-input" maxlength="40" required placeholder="${esc(t('name'))}" />
         <button class="btn-cobalt" type="submit">${esc(t('save'))}</button></div>
       </form>
@@ -88,16 +89,29 @@ export function openRulePresets(modes: number[], render: () => void) {
     const previousMode = state.skirmish.gameMode;
     applyPresetToSkirmish(state.skirmish, preset);
     if (previousMode !== preset.gameMode) alignSkirmishTeams();
-    if (reset) state.skirmish.cheats = false;
+    if (reset) {
+      state.skirmish.cheats = false;
+      if (currentDefaults()?.originalAi) void setOriginalAi(false);
+    }
     void persistConfig();
     dialog.close();
     render();
+  };
+  const matchByName = (name: string) => state.skirmishPresets.findIndex(
+    p => p.name.trim().toLocaleLowerCase(state.lang) === name.trim().toLocaleLowerCase(state.lang),
+  );
+  dialog.oninput = () => {
+    const name = dialog.querySelector<HTMLInputElement>('#preset-name')!.value;
+    dialog.querySelector<HTMLButtonElement>('[type=submit]')!.textContent =
+      t(matchByName(name) < 0 ? 'save' : 'replace');
   };
   dialog.onsubmit = e => {
     e.preventDefault();
     const input = dialog.querySelector<HTMLInputElement>('#preset-name')!;
     const name = input.value.trim();
     if (!name) return input.focus();
+    const existing = matchByName(name);
+    if (existing >= 0) state.skirmishPresets.splice(existing, 1);
     state.skirmishPresets.unshift(current(name));
     removing = -1;
     void persistConfig();

@@ -177,7 +177,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
         ${
           showSearch
             ? `<div class="shrink-0 p-2.5 border-b border-[#52a0f2]/25 bg-[#050d1c]/55 flex items-center gap-2">
-                <input id="camp-mission-search" value="${esc(state.campaign.search)}" placeholder="${esc(L(`Filter ${missions.length} missions…`, `搜索 ${missions.length} 个任务…`, `${missions.length} Missionen filtern…`, `กรอง ${missions.length} ภารกิจ…`, `Lọc ${missions.length} nhiệm vụ…`))}" class="sc-input flex-1 min-w-0 h-8 px-3 rounded-[2px] text-xs" />
+                <input type="search" id="camp-mission-search" value="${esc(state.campaign.search)}" placeholder="${esc(L(`Filter ${missions.length} missions…`, `搜索 ${missions.length} 个任务…`, `${missions.length} Missionen filtern…`, `กรอง ${missions.length} ภารกิจ…`, `Lọc ${missions.length} nhiệm vụ…`))}" class="sc-input flex-1 min-w-0 h-8 px-3 rounded-[2px] text-xs" />
                 ${state.campaign.search ? `<button id="camp-clear-search-btn" type="button" class="btn-steel h-8 px-2.5 rounded-[2px] text-xs cursor-pointer shrink-0">✕</button>` : ''}
               </div>`
             : ''

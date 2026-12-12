@@ -9,8 +9,10 @@ import {
   type SavedSkirmishSetup,
 } from '../backend/tauriBridge';
 import { state } from './store';
-import { isSpeed, skirmishSpeed } from './matchDefaults';
+import { isSpeed } from './matchDefaults';
 import { playPreferences } from './playPreferences';
+import { playText } from '../features/playText';
+import { showToast } from '../ui/dom';
 
 export function currentAvatarUrl(): string {
   return resolveAvatarUrl(state.user.avatarId);
@@ -22,7 +24,7 @@ export function buildSavedSkirmishSetup(): SavedSkirmishSetup {
     mapPath: sk.mapPath,
     teamsCount: sk.teamsCount,
     gameMode: sk.gameMode,
-    gameSpeed: skirmishSpeed(),
+    gameSpeed: sk.gameSpeed ?? undefined,
     credits: sk.credits,
     unitCount: sk.unitCount,
     techLevel: sk.techLevel,
@@ -132,7 +134,9 @@ export function persistConfig(): Promise<void> {
     menuMusicEnabled: state.engine.menuMusicEnabled,
     menuMusicVolume: clampMenuMusicVolume(state.engine.menuMusicVolume),
     menuMusicExtraTracks: state.engine.menuMusicExtraTracks,
-  }).catch(() => {});
+  }).catch(() => {
+    showToast(playText('saveError'), 'warning');
+  });
 }
 
 export function scheduleSkirmishPersist(): void {

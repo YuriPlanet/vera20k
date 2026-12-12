@@ -6,7 +6,9 @@ import {
   loadMatchDefaults,
   offlineCheats,
   skirmishSpeed,
+  writeOriginalAi,
 } from '../state/matchDefaults';
+import { playText, replayFormatMessage } from '../features/playText';
 import {
   exportDiagnosticsZip,
   isTauriRuntime,
@@ -549,15 +551,15 @@ export function createEngineController(deps: EngineControllerDeps) {
       state.localMaps = mapsCat.maps;
       state.localMapsDirs = mapsCat.dirsScanned;
       if (!state.skirmish.mapPath && mapsCat.maps.length > 0) {
-        // A two-player starter game should not open on a 120-player variant
-        // just because its file name also contains a featured map's name.
+        // Prefer a verified two-start battle map over loose missions or test maps.
+        // A featured name alone can also match an oversized custom variant.
         const seats = Math.max(2, state.skirmish.seats.length);
         const featured = findMatchingLocalMapForFeatured('heck');
         const fits = mapsCat.maps.filter(map => map.maxPlayers >= seats);
-        const preferredDefault = featured && featured.maxPlayers >= seats && featured.maxPlayers <= 8
-          ? featured
-          : fits.find(map => map.maxPlayers <= 4) ?? fits.find(map => map.maxPlayers <= 8)
-            ?? fits[0] ?? mapsCat.maps[0];
+        const preferredDefault = fits.find(map => map.maxPlayers === 2 && map.quickMatchEligible)
+          ?? (featured && featured.maxPlayers >= seats && featured.maxPlayers <= 8 ? featured : null)
+          ?? fits.find(map => map.maxPlayers <= 4) ?? fits.find(map => map.maxPlayers <= 8)
+          ?? fits[0] ?? mapsCat.maps[0];
         setSkirmishMapPath(preferredDefault.path);
       } else if (state.skirmish.mapPath) {
         setSkirmishMapPath(state.skirmish.mapPath);
@@ -1137,7 +1139,25 @@ export function createEngineController(deps: EngineControllerDeps) {
     openAccountModal();
   }
 
+  async function setOriginalAi(enabled: boolean): Promise<void> {
+    if (state.engine.savingSkirmishRules || state.engine.running || state.engine.probing) return;
+    state.engine.savingSkirmishRules = true;
+    renderAll();
+    try {
+      if (await writeOriginalAi(enabled) && !(await ensureSkirmishRulesReady(true))) {
+        showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
+      }
+    } catch {
+      await loadMatchDefaults(true);
+      showToast(playText('saveError'), 'warning');
+    } finally {
+      state.engine.savingSkirmishRules = false;
+      renderAll();
+    }
+  }
+
   async function triggerRealSkirmishLaunch(rematch?: LastLaunchMeta): Promise<void> {
+    if (state.engine.savingSkirmishRules) return;
     if (!(await ensureSkirmishRulesReady())) {
       showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
       return;
@@ -1305,7 +1325,9 @@ export function createEngineController(deps: EngineControllerDeps) {
       return;
     }
     try {
-      const res = await launchReplay(state.engine.veraBin, state.engine.ra2Dir, replayPath);
+      const res = await launchReplay(
+        state.engine.veraBin, state.engine.ra2Dir, replayPath, state.engine.liveProbeJson?.replay_version,
+      );
       state.engine.lastLaunchMeta = null;
       state.achievements.record = recordLauncherAchievementAction(
         state.achievements.record,
@@ -1324,7 +1346,8 @@ export function createEngineController(deps: EngineControllerDeps) {
         'success'
       );
     } catch (err) {
-      showToast(String(err), 'warning');
+      const mismatch = /^REPLAY_FORMAT:(\d+):(\d+)$/.exec(String(err));
+      showToast(mismatch ? replayFormatMessage(Number(mismatch[1]), Number(mismatch[2])) : String(err), 'warning');
     }
   }
 
@@ -1347,6 +1370,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     handleEngineExit,
     triggerRealCampaignLaunch,
     triggerRealSkirmishLaunch,
+    setOriginalAi,
     triggerRealDirectLaunch,
     triggerRealReplayLaunch,
   };

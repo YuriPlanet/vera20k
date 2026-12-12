@@ -1,3 +1,4 @@
+import { playText } from '../features/playText';
 import { isTauriRuntime } from "../backend/tauriBridge";
 import {
   ALLIED_RETAIL_SCENARIOS,
@@ -228,13 +229,13 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
               : ''
           }
           <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
-            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+            playText('account')
           )}</button>
           <button id="prof-signout-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.signOutBtn)}</button>
         </div>`
       : `<div class="flex items-center gap-2">
           <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
-            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+            playText('account')
           )}</button>
           <button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
         </div>`

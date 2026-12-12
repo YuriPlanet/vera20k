@@ -57,6 +57,20 @@ async function launchMission() {
 }
 
 describe('Independent mode preferences', () => {
+  it('keeps an unset speed through setup and preserves Unlimited once chosen', async () => {
+    app.state.skirmish.gameSpeed = null;
+    const earlySave = JSON.stringify(buildSavedSkirmishSetup());
+    expect(earlySave).not.toContain('gameSpeed');
+    hydrateSkirmishSetup(JSON.parse(earlySave));
+    await loadMatchDefaults();
+    expect(skirmishSpeed()).toBe(8);
+    app.state.skirmish.gameSpeed = 0;
+    const unlimited = JSON.stringify(buildSavedSkirmishSetup());
+    hydrateSkirmishSetup(JSON.parse(unlimited));
+    acceptMatchDefaults(target, profile(2, 1));
+    expect(skirmishSpeed()).toBe(0);
+  });
+
   it('keeps existing skirmish speed, uses the profile once and remembers each mode through restart', async () => {
     hydrateSkirmishSetup({ ...buildSavedSkirmishSetup(), gameSpeed: 6 });
     expect(app.state.skirmish.gameSpeed).toBe(6);
@@ -156,6 +170,24 @@ describe('Independent mode preferences', () => {
     expect(skirmishSpeed()).toBe(8);
   });
 
+  it('identifies missing required archives without asking to replace optional music files', () => {
+    app.state.engine.ra2Valid = true;
+    app.state.engine.retailArchives = [
+      { filename: 'ra2md.mix', required: true, present: true },
+      { filename: 'langmd.mix', required: true, present: false },
+      { filename: 'theme.mix', required: false, present: false },
+    ];
+    app.setTopSection('home');
+    const setup = document.querySelector('#preflight-setup-banner')!;
+    expect(setup.textContent).toContain('langmd.mix');
+    expect(setup.textContent).not.toContain('theme.mix');
+    expect(document.querySelector('.home-ready')).toBeNull();
+    app.state.engine.retailArchives[1].present = true;
+    app.renderAll();
+    expect(document.querySelector('.home-ready')).not.toBeNull();
+    expect(document.querySelector('#preflight-setup-banner')).toBeNull();
+  });
+
   it('shows practical first-run actions and opens play modes without losing the setup', () => {
     app.state.engine.veraBin = null;
     app.state.engine.ra2Valid = false;
@@ -186,6 +218,12 @@ describe('Independent mode preferences', () => {
     input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     expect(app.state.skirmishPresets[0].name).toBe(input.value);
     expect(document.querySelector('[data-choose="3"] b')).toBeNull();
+    const sameName = document.getElementById('preset-name') as HTMLInputElement;
+    sameName.value = input.value.toUpperCase();
+    sameName.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(sameName.form!.querySelector('button')!.textContent).toBe('Replace');
+    sameName.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(app.state.skirmishPresets).toHaveLength(1);
     document.querySelector<HTMLButtonElement>('[data-defaults]')!.click();
     await flushAsync();
     expect(sk).toMatchObject({ credits: 10000, gameSpeed: 3, superweapons: false });
@@ -196,6 +234,170 @@ describe('Independent mode preferences', () => {
     expect(sk.mapPath).toBe(map);
     expect(sk.seats).toEqual(roster);
     expect(app.state.campaign).toMatchObject({ gameSpeed: 8, difficulty: 2 });
+  });
+
+  it('updates Original AI through the profile revision and waits for fresh rules before starting', async () => {
+    const off = profile(8, 2);
+    off.matchDefaults!.originalAi = false;
+    const on = { ...off, rulesChanged: true, revision: 'two', matchDefaults: { ...off.matchDefaults!, originalAi: true } };
+    vi.mocked(gameOptions).mockResolvedValueOnce(off).mockResolvedValueOnce(on);
+    await loadMatchDefaults();
+    app.setTopSection('skirmish');
+    document.getElementById('sk-more-options-btn')!.click();
+    const ai = document.querySelector<HTMLInputElement>('#sk-original-ai')!;
+    expect(ai.checked).toBe(false);
+    ai.click();
+    expect(app.state.engine.savingSkirmishRules).toBe(true);
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+    await flushAsync();
+    expect(gameOptions).toHaveBeenLastCalledWith(target, {revision: 'one', changes: {OriginalAi: true}});
+    expect(mocks.runVeraProbe).toHaveBeenCalled();
+    expect(currentDefaults()?.originalAi).toBe(true);
+    expect(app.state.engine.savingSkirmishRules).toBe(false);
+    vi.mocked(gameOptions).mockRejectedValueOnce('PROFILE_CHANGED').mockResolvedValueOnce(on);
+    document.getElementById('sk-original-ai')!.click();
+    await flushAsync();
+    expect(currentDefaults()?.originalAi).toBe(true);
+    expect(document.getElementById('toast-root')?.textContent).toContain('Could not save');
+    app.state.skirmish.moreOptionsOpen = false;
+  });
+
+  it('shows why a replay needs another game format and keeps older games usable', () => {
+    app.state.engine.liveProbeJson = { ...sampleProbe(), replay_version: 7 };
+    app.state.localReplays = [{
+      filename: 'match.json', path: '/replays/match.json', mapName: 'Dustbowl',
+      tickHz: 30, ticksHint: null, version: 6, playable: true, compressed: false,
+      sizeBytes: 123, modifiedEpochMs: 1,
+    }];
+    app.state.replayFilter.playableOnly = true;
+    app.setTopSection('replays');
+    const watch = () => document.querySelector<HTMLButtonElement>('[data-watch-replay]');
+    expect(watch()).toBeNull();
+    expect(document.getElementById('main-stage')!.textContent).toContain('needs format 6');
+    document.getElementById('rp-reset-filters-btn')!.click();
+    expect(watch()?.disabled).toBe(true);
+    expect(document.getElementById('main-stage')!.textContent).toContain('reads format 7');
+    app.state.engine.liveProbeJson.replay_version = 6;
+    app.renderAll();
+    expect(watch()?.disabled).toBe(false);
+    delete app.state.engine.liveProbeJson.replay_version;
+    app.renderAll();
+    expect(watch()?.disabled).toBe(false);
+  });
+
+  it('opens sign-in from one ranked action and labels local maps separately', () => {
+    app.state.online.connected = false;
+    app.state.localMaps = [{
+      name: 'Dustbowl', filename: 'Dustbowl.map', path: '/maps/Dustbowl.map', quickMatchEligible: true,
+      maxPlayers: 2, theater: 'Temperate', sizeBytes: 120, modifiedEpochMs: 1, source: 'retail-loose',
+    }];
+    app.setTopSection('multiplayer', 'quickmatch');
+    expect(document.getElementById('qm-pool-showcase')!.textContent).toContain('Local 1v1 maps');
+    expect(document.getElementById('qm-signin-btn')).toBeNull();
+    const start = document.getElementById('qm-start-btn')!;
+    expect(start.textContent).toContain('Sign In');
+    start.click();
+    expect(document.querySelector('[data-auth-tab="signin"]')?.getAttribute('aria-current')).toBe('page');
+    expect((document.querySelector('#auth-user') as HTMLInputElement).labels?.length).toBe(1);
+    expect(app.state.online.qm.inQueue).toBe(false);
+  });
+
+  it('reuses the Quick Match color palette and restores choices without changing custom room settings', async () => {
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.setTopSection('multiplayer', 'quickmatch');
+    const before = structuredClone(app.state.hostRules);
+    choose('qm-country-sel', 'France');
+    document.getElementById('qm-color-btn')!.click();
+    document.querySelector<HTMLButtonElement>('[data-color-pick="3"]')!.click();
+    const saved = playPreferences();
+    expect(saved).toMatchObject({quickMatchCountry:'France', quickMatchColor:3});
+    app.state.qm.country = 'America';
+    app.state.qm.colorIdx = 2;
+    hydratePreferences(saved);
+    expect(app.state.qm.country).toBe('France');
+    expect(app.state.qm.colorIdx).toBe(3);
+    expect(app.state.hostRules).toEqual(before);
+  });
+
+  it('does not offer to join a hidden lobby and gives empty filters a way back', () => {
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.state.lobbyFilter.search = 'absent-room-name';
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(document.getElementById('cta-primary-lobby')).toBeNull();
+    expect(document.getElementById('cta-spectate-lobby')).toBeNull();
+    document.getElementById('lobby-clear-filters')!.click();
+    expect(document.getElementById('cta-primary-lobby')).not.toBeNull();
+    app.state.localMaps = [{
+      path:'/fury.map', filename:'fury.map', name:'All The Fury', theater:'Temperate',
+      maxPlayers:6, source:'custom', sizeBytes:100, modifiedEpochMs:0,
+    }];
+    app.state.librarySearch = 'other-map';
+    app.state.mapFilter.onlyFavorites = true;
+    app.state.mapLibView = 'local';
+    app.setTopSection('library', 'maps');
+    expect(document.getElementById('ml-empty-gen')).toBeNull();
+    document.getElementById('ml-reset-filters')!.click();
+    expect(app.state.mapFilter.onlyFavorites).toBe(false);
+    expect(document.querySelector('[data-map-card-path]')).not.toBeNull();
+    app.state.leaderboardSearch = 'absent-player';
+    app.setTopSection('multiplayer','leaderboard');
+    document.getElementById('lb-clear-search')!.click();
+    expect(app.state.leaderboardSearch).toBe('');
+  });
+
+  it('lets players inspect a crowded map before showing all 120 starts', () => {
+    const path = '/maps/large.map';
+    app.state.localMaps = [{
+      name: 'Large', path, filename: 'large.map', theater: 'Snow', maxPlayers: 120,
+      sizeBytes: 200, modifiedEpochMs: 1, source: 'custom',
+    }];
+    app.state.hdPreviews[path] = {
+      sha256: 'c'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true,
+      markers: Array.from({ length: 120 }, (_, i) => ({ n: i + 1, x: i % 12, y: Math.floor(i / 12) })),
+    };
+    app.state.skirmish.mapPath = path;
+    app.state.showLargeMapStarts = false;
+    app.setTopSection('skirmish');
+    document.getElementById('sk-change-map')!.click();
+    const pins = () => document.querySelectorAll('#skmp-preview-pane .spawn-pin');
+    expect(pins()).toHaveLength(0);
+    document.querySelector<HTMLButtonElement>('[data-picker-starts]')!.click();
+    expect(pins()).toHaveLength(120);
+    document.querySelector<HTMLButtonElement>('[data-picker-starts]')!.click();
+    expect(pins()).toHaveLength(0);
+    document.getElementById('picker-confirm-btn')!.click();
+    expect(app.state.skirmish.mapPath).toBe(path);
+  });
+
+  it('starts on a two-player battle map instead of the first loose mission in the folder', async () => {
+    const mission = {
+      name: 'A mission', filename: 'SOV01UMD.MAP', path: '/maps/SOV01UMD.MAP',
+      theater: 'Temperate', maxPlayers: 2, source: 'retail-loose', sizeBytes: 120, modifiedEpochMs: 1,
+      quickMatchEligible: false,
+    };
+    const battle = {
+      ...mission, name: 'Dustbowl', filename: 'Dustbowl.map', path: '/maps/Dustbowl.map', quickMatchEligible: true,
+    };
+    mocks.listLocalMaps.mockResolvedValue({ maps: [mission, battle], dirsScanned: [] });
+    app.state.skirmish.mapPath = '';
+    await app.refreshLocalCatalogs();
+    expect(app.state.skirmish.mapPath).toBe(battle.path);
+  });
+
+  it('prefers a small starter map to a 120-player variant without switching an explicit selection', async () => {
+    const fixture = (maxPlayers: number) => ({
+      path: '/maps/' + maxPlayers + '.map', filename: maxPlayers + '.map',
+      name: maxPlayers === 120 ? 'Heck Freezes Over' : 'Small map', theater:'Snow',
+      maxPlayers, source:'custom', sizeBytes:100, modifiedEpochMs:0,
+    });
+    mocks.listLocalMaps.mockResolvedValue({ maps:[fixture(120),fixture(4)],dirsScanned:[] });
+    app.state.skirmish.mapPath='';
+    await app.refreshLocalCatalogs();
+    expect(app.state.skirmish.mapPath).toBe('/maps/4.map');
+    app.state.skirmish.mapPath='/maps/120.map';
+    await app.refreshLocalCatalogs();
+    expect(app.state.skirmish.mapPath).toBe('/maps/120.map');
   });
 
   it('shares a pending read and ignores replies superseded by Apply or an installation change', async () => {

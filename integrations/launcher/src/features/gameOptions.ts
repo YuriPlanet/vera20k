@@ -44,7 +44,7 @@ function button(parent: HTMLElement, label: string, action: () => void, classNam
 
 interface OptionsContext {
   target: OptionsTarget;
-  onMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer') => void;
+  onMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer', advanced?: boolean) => void;
   onProfile?: (target: OptionsTarget, snapshot: GameOptions) => void;
   running: boolean;
   refreshRules: () => Promise<boolean>;
@@ -278,6 +278,10 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     if (search.value.trim()) element(label, 'small', '', pageTitle(category(row)));
     if (row.id === 'HdLook' && row.disabled) element(label,'small','',msg('Requires HD artwork','需要高清素材包'));
     const field = element(line, 'div', 'go-field');
+    if (row.id === 'OriginalAi' && ctx.onMode) {
+      button(field, words.nav.skirmish + ' →', () => goToMode('skirmish', true), 'go-secondary');
+      return;
+    }
     if (row.kind === 'live') {
       element(field,'span','go-muted',msg('In game only','仅限游戏内'));
       return;
@@ -432,15 +436,17 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     return section(row);
   }
 
+  function goToMode(mode: 'campaign' | 'skirmish' | 'multiplayer', advanced = false) {
+    if (dirty()) return message(msg('Apply or discard your changes first.', '请先应用或撤销更改。'), true);
+    ctx.onMode?.(mode, advanced);
+  }
+
   function modeLinks() {
     if (!ctx.onMode) return;
     const group = element(contents, 'div', 'go-play-links');
     element(group, 'span', '', text('settingsInMode'));
     for (const id of ['campaign', 'skirmish', 'multiplayer'] as const) {
-      button(group, words.nav[id], () => {
-        if (dirty()) return message(msg('Apply or discard your changes first.', '请先应用或撤销更改。'), true);
-        ctx.onMode?.(id);
-      }, 'go-secondary');
+      button(group, words.nav[id], () => goToMode(id), 'go-secondary');
     }
   }
 

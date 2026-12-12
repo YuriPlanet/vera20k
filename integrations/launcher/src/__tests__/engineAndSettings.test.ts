@@ -113,6 +113,45 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     ).toBe(true);
   });
 
+  it('uses the paths that passed discovery when an old installation has moved', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.loadConfig.mockResolvedValueOnce({
+      veraBin: '/old/vera20k', ra2Dir: '/old/ra2', playerName: 'Player', uiLang: 'en',
+      translateLang: 'EN', activeMod: null, customMapsDir: null, hideOnLaunch: false,
+    });
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/new/vera20k', ra2Dir: '/new/ra2', ra2Valid: true, platform: 'macos',
+      isAppBundle: false, veraDataDir: '/new',
+    });
+    await app.boot();
+    expect(app.state.engine).toMatchObject({ veraBin: '/new/vera20k', ra2Dir: '/new/ra2', ra2Valid: true });
+  });
+
+  it('rechecks the typed game folder and keeps valid paths when detecting remaining files', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    Object.assign(app.state.engine, { veraBin: '/custom/vera20k', ra2Dir: null, ra2Valid: false });
+    const install = {
+      veraBin: '/custom/vera20k', ra2Dir: '/game', ra2Valid: true, platform: 'macos',
+      isAppBundle: false, veraDataDir: '/custom',
+    };
+    mocks.detectInstall.mockResolvedValue(install);
+    app.openAccountModal('install');
+    const field = () => document.querySelector<HTMLInputElement>('#acc-ra2-dir')!;
+    field().value = '/wrong';
+    document.getElementById('acc-reprobe')!.click();
+    await flushAsync();
+    expect(app.state.engine.ra2Valid).toBe(false);
+    expect(field().value).toBe('/wrong');
+    field().value = '/game';
+    document.getElementById('acc-reprobe')!.click();
+    await flushAsync();
+    expect(app.state.engine.ra2Valid).toBe(true);
+    expect(document.getElementById('modal-root')!.textContent).toContain('Ready to play');
+    document.getElementById('acc-autodetect')!.click();
+    await flushAsync();
+    expect(mocks.detectInstall).toHaveBeenLastCalledWith('/custom/vera20k', '/game');
+  });
+
   it('awaits saveConfig() before calling launchVeraDirect() from Settings direct launch', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
@@ -825,11 +864,11 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
       app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
       app.state.engine.probing = true;
       app.renderAll();
-      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('PROBING…');
+      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('Checking…');
 
       app.state.engine.probing = false;
       app.renderAll();
-      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('NOT PROBED');
+      expect(document.getElementById('mods-probe-tag')!.textContent?.trim()).toBe('Not checked');
 
       app.state.engine.liveProbeJson = sampleProbe();
       app.renderAll();

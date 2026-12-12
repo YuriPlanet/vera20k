@@ -693,14 +693,12 @@ const chatCtx: ChatDrawersContext = {
 function getPreflightBannerHandlers(): PreflightBannerHandlers {
   return {
     onAutoDetect: () => {
-      void detectInstall(null, null).then((det) => {
-        if (!det) return;
+      const { veraBin, ra2Dir } = state.engine;
+      void detectInstall(veraBin, ra2Dir).then((det) => {
+        if (!det || veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
         state.engine.veraBin = det.veraBin;
         state.engine.ra2Dir = det.ra2Dir;
-        state.engine.ra2Valid = det.ra2Valid;
-        state.engine.isAppBundle = det.isAppBundle;
-        state.engine.veraDataDir = det.veraDataDir;
-        state.engine.retailArchives = det.retailArchives ?? [];
+        applyManualInstallDetection(det);
         state.hdPreviewFailed.clear();
         void persistConfig();
         renderAll();
@@ -737,12 +735,7 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
         state.engine.veraBin = picked;
         await persistConfig();
         const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
-        if (det) {
-          state.engine.isAppBundle = det.isAppBundle;
-          state.engine.ra2Valid = det.ra2Valid;
-          state.engine.veraDataDir = det.veraDataDir;
-          state.engine.retailArchives = det.retailArchives ?? [];
-        }
+        applyManualInstallDetection(det);
         renderAll();
         void engineCtrl.refreshEngineProbe(true);
         void engineCtrl.refreshLocalCatalogs();
@@ -752,6 +745,8 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
       void pickRa2FolderDialog().then(async (picked) => {
         if (!picked) return;
         state.engine.ra2Dir = picked;
+        state.engine.ra2Valid = false;
+        state.engine.retailArchives = [];
         state.hdPreviewFailed.clear();
         await persistConfig();
         const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
@@ -921,6 +916,7 @@ function renderAll(): void {
     const savedScroll = stage && sameView ? snapshotScrollPositions(stage) : null;
     lastRenderedViewKey = nextViewKey;
     if (stage) {
+      stage.dataset.view = state.subTab;
       setStageDelegation(stage, {});
       clearTeamDragOnContainer(stage);
       if (state.subTab === 'home') {
@@ -992,7 +988,6 @@ function renderAll(): void {
           renderAll,
           isQuickMatchQueued,
           toggleQuickMatch: () => roomActions.toggleQuickMatch(),
-          openOnlineAuthModal: (tab, prefill) => authModals.openOnlineAuthModal(tab, prefill),
           openLaunchMatchModal: (custom) => authModals.openLaunchMatchModal(custom),
           openMapLightbox: (id, interactive) => mapModals.openMapLightbox(id, interactive),
           openLocalMapLightbox: (entry, path, preview) => mapModals.openLocalMapLightbox(entry, path, preview),
@@ -1062,6 +1057,8 @@ function renderAll(): void {
       } else if (state.subTab === 'mods') {
         renderModsProbe(stage, {
           renderAll,
+          setTopSection,
+          openSetup: () => commandModals.openAccountModal('install'),
           isQuickMatchQueued,
           leaveQuickMatchQueueIfActive,
           refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
@@ -1088,6 +1085,7 @@ function renderAll(): void {
       } else {
         renderSkirmishPreview(stage, {
           renderAll,
+          setOriginalAi: engineCtrl.setOriginalAi,
           getPreflightSnapshot,
           getPreflightBannerHandlers,
           addSkirmishAiToTeam: (teamIdx, maxSeats, diff) =>
@@ -1328,6 +1326,13 @@ function wireStaticListeners(): void {
     window.addEventListener('keydown', (e) => {
       const tag = document.activeElement?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.key === 'Escape' && document.activeElement instanceof HTMLInputElement &&
+          document.activeElement.type === 'search' && document.activeElement.value) {
+        e.preventDefault();
+        document.activeElement.value = '';
+        document.activeElement.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (!document.getElementById('modal-root')?.classList.contains('hidden')) return;
@@ -1338,6 +1343,13 @@ function wireStaticListeners(): void {
         dropAndStartupCtrl.hideFileDropOverlay();
         closeLangMenu();
         audioCtrl.closeCreditsRoll();
+        // The settings close action guards pending edits even when focus has
+        // moved outside the options panel, for example to a tab in its header.
+        const settingsClose = document.querySelector<HTMLButtonElement>('#modal-root #acc-close');
+        if (settingsClose) {
+          settingsClose.click();
+          return;
+        }
         closeModal();
         toggleChatDrawer(false);
         togglePlayersDrawer(false);
@@ -1626,7 +1638,8 @@ async function boot(): Promise<void> {
     audioCtrl.creditsRollController.syncMusicDisplay();
   }
 
-  const detecting = detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  const { veraBin, ra2Dir } = state.engine;
+  const detecting = detectInstall(veraBin, ra2Dir).catch(() => null);
   let installKnown = false;
   window.setTimeout(() => {
     if (installKnown) return;
@@ -1635,13 +1648,12 @@ async function boot(): Promise<void> {
   }, APP_REVEAL_INSTALL_WAIT_MS);
   const det = await detecting;
   installKnown = true;
-  if (det) {
-    if (!state.engine.veraBin && det.veraBin) state.engine.veraBin = det.veraBin;
-    if (!state.engine.ra2Dir && det.ra2Dir) state.engine.ra2Dir = det.ra2Dir;
-    state.engine.ra2Valid = det.ra2Valid;
-    state.engine.isAppBundle = det.isAppBundle;
-    state.engine.veraDataDir = det.veraDataDir;
-    state.engine.retailArchives = det.retailArchives ?? [];
+  // Detection can finish after the window opens. Never replace a newer manual choice,
+  // or label a stale saved path as ready based on a different detected folder.
+  if (det && veraBin === state.engine.veraBin && ra2Dir === state.engine.ra2Dir) {
+    state.engine.veraBin = det.veraBin;
+    state.engine.ra2Dir = det.ra2Dir;
+    applyManualInstallDetection(det);
   }
   engineCtrl.syncAchievementsNow({ notify: false });
   renderAll();

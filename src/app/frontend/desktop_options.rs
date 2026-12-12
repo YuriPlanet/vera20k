@@ -221,7 +221,7 @@ pub(super) fn run(
     let ini = IniFile::from_bytes(&bytes).map_err(|_| anyhow::anyhow!("Invalid VERA.INI"))?;
     let loaded = RetailOptionsLoad::from_ini_snapshot(&RetailStartupOptions::default(), Some(&ini));
     let before = loaded.retained_profile;
-    // The launcher needs two preferences on startup and after game exit.
+    // The launcher reads only setup preferences on startup and game exit.
     // Skip device enumeration, localization and mod loading for this read.
     if request.defaults_only {
         return Ok(serde_json::to_string(&json!({

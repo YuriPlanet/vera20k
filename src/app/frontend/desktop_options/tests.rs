@@ -72,10 +72,20 @@ fn match_defaults_follow_the_game_sliders_and_use_launch_codes() {
             let saved = read(&patch_options(&before, &after, b""));
             assert_eq!(
                 controls::match_defaults(&saved),
-                json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":false})
+                json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":false, "originalAi":false})
             );
         }
     }
+}
+
+#[test]
+fn original_ai_is_a_skirmish_rule_requiring_a_new_agreement() {
+    let before = read(b"[VERA]\nOriginalAI=no\n");
+    let changes = BTreeMap::from([("OriginalAi".into(), json!(true))]);
+    let (after, _) = controls::edit(&before, &changes, &devices()).unwrap();
+    assert!(changes_rules(Some(&before), &after));
+    let saved = read(&patch_options(&before, &after, b""));
+    assert_eq!(controls::match_defaults(&saved)["originalAi"], true);
 }
 
 #[test]

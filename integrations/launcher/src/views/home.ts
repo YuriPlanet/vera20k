@@ -1,7 +1,7 @@
 import { gameText } from '../features/gameOptionsText';
 import { playText as t } from '../features/playText';
 import {
-  renderPreflightBannerHtml, wirePreflightBanner, type PreflightBannerHandlers,
+  gameFilesReady, renderPreflightBannerHtml, wirePreflightBanner, type PreflightBannerHandlers,
   type PreflightEngineSnapshot,
 } from '../features/preflight';
 import { esc, state, tr } from '../state/store';
@@ -15,7 +15,7 @@ interface HomeActions {
 }
 
 export function renderHome(stage: HTMLElement, install: PreflightEngineSnapshot, setup: PreflightBannerHandlers, actions: HomeActions) {
-  const ready = Boolean(install.veraBin && install.ra2Valid);
+  const ready = Boolean(install.veraBin && gameFilesReady(install));
   const modes = [
     ['campaign', tr().nav.campaign, t('missions'), 'missions/all01umd'],
     ['skirmish', tr().nav.skirmish, t('computer'), 'theaters/desert'],
@@ -39,7 +39,7 @@ export function renderHome(stage: HTMLElement, install: PreflightEngineSnapshot,
       <footer>
         <button data-go="options">${esc(gameText(state.lang, 'Game Options'))}</button>
         <button data-go="maps">${esc(tr().subNav.maps)}</button>
-        <button data-go="mods">${esc(tr().subNav.mods)}</button>
+        <button data-go="mods">${esc(t('mods'))}</button>
         <button data-go="replays">${esc(tr().nav.replays)}</button>
         <button data-go="commands">${esc(t('shortcuts'))}<kbd>${mac ? '⌘ K' : 'Ctrl K'}</kbd></button>
       </footer>

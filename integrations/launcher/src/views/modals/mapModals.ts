@@ -688,7 +688,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     }
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-[min(94vw,1260px)] max-h-[90vh] overflow-hidden">
-        <div class="relative bg-[#030812] flex items-center justify-center max-h-[88vh]">
+        <div class="map-lightbox">
           <div class="relative inline-flex max-w-full items-center justify-center">
             <img src="${prev.src}" alt="${esc(displayTitle)}" class="block max-w-full max-h-[82vh] w-auto h-auto ${prev.isLoading ? 'opacity-65' : ''}" />
             ${prev.spawns
@@ -715,9 +715,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               })
               .join('')}
           </div>
-          <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#040a16]/95 via-[#040a16]/50 to-transparent pointer-events-none"></div>
-          <button id="modal-close-x" class="absolute top-3.5 right-3.5 btn-steel w-8 h-8 rounded-[2px] cursor-pointer">✕</button>
-          <div class="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3">
+
+          <button id="modal-close-x" aria-label="${esc(tr().modals.close)}" class="map-close btn-steel rounded-[2px] cursor-pointer">✕</button>
+          <div class="map-lightbox-actions">
             <div>
               <div class="text-xl font-bold text-white flex items-center gap-2">
                 <span>${esc(displayTitle)}</span>
@@ -771,7 +771,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
 
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-[min(94vw,1260px)] max-h-[90vh] overflow-hidden">
-        <div class="relative bg-[#02050a] flex items-center justify-center max-h-[88vh] min-h-[320px]">
+        <div class="map-lightbox">
           <div class="relative inline-flex max-w-full items-center justify-center">
             ${
               imgSrc
@@ -789,9 +789,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               )
               .join('')}
           </div>
-          <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#040a16]/95 via-[#040a16]/50 to-transparent pointer-events-none"></div>
-          <button id="local-lb-close" class="absolute top-3.5 right-3.5 btn-steel w-8 h-8 rounded-[2px] cursor-pointer">✕</button>
-          <div class="absolute bottom-4 left-5 right-5 flex flex-wrap items-end justify-between gap-3">
+
+          <button id="local-lb-close" aria-label="${esc(tr().modals.close)}" class="map-close btn-steel rounded-[2px] cursor-pointer">✕</button>
+          <div class="map-lightbox-actions">
             <div>
               <div class="text-xl font-bold text-white flex items-center gap-2">
                 <span>${esc(title)}</span>
@@ -861,7 +861,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       const root = session.open(
         `
         <div class="glass-modal rounded-[4px] w-[min(94vw,1260px)] max-h-[90vh] overflow-hidden">
-          <div class="relative bg-[#02050a] flex items-center justify-center max-h-[88vh] min-h-[340px]">
+          <div class="map-lightbox">
             <div class="relative inline-flex max-w-full items-center justify-center">
               ${
                 vis.src
@@ -879,9 +879,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                 )
                 .join('')}
             </div>
-            <div class="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#040a16]/96 via-[#040a16]/60 to-transparent pointer-events-none"></div>
-            <button id="online-lb-close" type="button" class="absolute top-3.5 right-3.5 btn-steel w-8 h-8 rounded-[2px] cursor-pointer">✕</button>
-            <div class="absolute bottom-4 left-5 right-5 flex flex-wrap items-end justify-between gap-3">
+
+            <button id="online-lb-close" type="button" aria-label="${esc(tr().modals.close)}" class="map-close btn-steel rounded-[2px] cursor-pointer">✕</button>
+            <div class="map-lightbox-actions">
               <div class="min-w-0 max-w-[68%]">
                 <div class="text-lg sm:text-xl font-bold text-white flex flex-wrap items-center gap-2">
                   <span class="break-words">${esc(entry.name)}</span>
@@ -1212,6 +1212,25 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     });
   }
 
+  function updatePickerPreview(
+    root: HTMLElement, selector: string, path: string, requestPreview: boolean,
+    confirm: (entry: LocalMapEntry) => void,
+  ) {
+    const pane = root.querySelector<HTMLElement>(selector);
+    if (!pane) return;
+    const entry = state.localMaps.find(mp => mp.path === path) ?? null;
+    if (entry && requestPreview) ensureHdPreview(entry.path, true);
+    setHtmlPreservingImages(pane, renderPickerHdPreviewHtml(entry));
+    const select = pane.querySelector<HTMLButtonElement>('#picker-confirm-btn');
+    if (select && entry) select.onclick = () => confirm(entry);
+    const starts = pane.querySelector<HTMLButtonElement>('[data-picker-starts]');
+    if (starts) starts.onclick = () => {
+      state.showLargeMapStarts = !state.showLargeMapStarts;
+      updatePickerPreview(root, selector, path, false, confirm);
+      pane.querySelector<HTMLButtonElement>('[data-picker-starts]')?.focus({ preventScroll: true });
+    };
+  }
+
   function renderPickerHdPreviewHtml(entry: LocalMapEntry | null): string {
     const eu = tr().engineUi;
     if (!entry) {
@@ -1231,7 +1250,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
             hd
               ? `<div class="relative inline-flex items-center justify-center rounded-[4px] overflow-hidden border border-[#52a0f2]/25 shadow-[0_8px_22px_rgba(0,0,0,0.48)]">
                   <img src="${hd.dataUrl}" alt="${esc(entry.name)}" decoding="sync" class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${animatePickerFade ? 'map-fade' : ''}" />
-                  ${hd.markers
+                  ${(hd.markers.length <= 16 || state.showLargeMapStarts ? hd.markers : [])
                     .map((sp) =>
                       renderRa2SpawnPinHtml({
                         n: sp.n,
@@ -1241,6 +1260,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                       })
                     )
                     .join('')}
+                  ${hd.markers.length > 16 ? `<button type="button" class="large-map-toggle" data-picker-starts aria-pressed="${state.showLargeMapStarts}">${esc(state.showLargeMapStarts ? tr().openLobbies.spawnsOn : tr().openLobbies.spawnsOff)}</button>` : ''}
                 </div>`
               : fallbackArt
                 ? `<div class="relative inline-flex items-center justify-center rounded-[4px] overflow-hidden border border-[#52a0f2]/25 shadow-[0_8px_22px_rgba(0,0,0,0.48)]">
@@ -1321,7 +1341,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           <button id="skmp-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
         </div>
         <div class="shrink-0 px-4 py-3 border-b border-[#52a0f2]/20 bg-[#061224]/65 flex flex-wrap items-center gap-2 text-xs">
-          <input id="sk-map-search" value="${esc(sk.mapSearch)}" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
+          <input type="search" id="sk-map-search" value="${esc(sk.mapSearch)}" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
           <select id="skmp-sort" class="sc-input h-8 px-2 rounded-[2px] text-xs shrink-0" aria-label="${esc(L('Sort maps', '地图排序', 'Karten sortieren', 'เรียงลำดับแผนที่', 'Sắp xếp bản đồ'))}">
             ${sortOptions.map((opt) => `<option value="${opt.id}" ${sk.mapSort === opt.id ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
           </select>
@@ -1352,19 +1372,12 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       </div>
     `);
 
-    const renderPreviewPane = (triggerRender = true) => {
-      const pane = root.querySelector<HTMLElement>('#skmp-preview-pane');
-      if (!pane) return;
-      const entry = state.localMaps.find((mp) => mp.path === previewPath) || null;
-      if (entry && triggerRender) ensureHdPreview(entry.path, true);
-      setHtmlPreservingImages(pane, renderPickerHdPreviewHtml(entry));
-      pane.querySelector('#picker-confirm-btn')?.addEventListener('click', () => {
-        if (!entry) return;
+    const renderPreviewPane = (triggerRender = true) =>
+      updatePickerPreview(root, '#skmp-preview-pane', previewPath, triggerRender, entry => {
         setSkirmishMapPath(entry.path);
         closeModal();
         renderAll();
       });
-    };
 
     const scheduleHoverPreview = (nextPath: string) => {
       if (nextPath === previewPath) return;
@@ -1587,7 +1600,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         ${
           useLocalMaps
             ? `<div class="shrink-0 px-4 py-2.5 border-b border-[#52a0f2]/20 bg-[#061224]/65 flex flex-wrap items-center gap-2 text-xs">
-                <input id="mp-local-search" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
+                <input type="search" id="mp-local-search" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
                 <select id="mp-sort" class="sc-input h-8 px-2 rounded-[2px] text-xs shrink-0" aria-label="${esc(L('Sort maps', '地图排序', 'Karten sortieren', 'เรียงลำดับแผนที่', 'Sắp xếp bản đồ'))}">
                   ${sortOptions.map((opt) => `<option value="${opt.id}" ${state.roomMapSort === opt.id ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
                 </select>
@@ -1644,16 +1657,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
 
     root.querySelector('#mp-close')?.addEventListener('click', closeModal);
     if (useLocalMaps) {
-      const renderPreviewPane = (triggerRender = true) => {
-        const pane = root.querySelector<HTMLElement>('#mp-preview-pane');
-        if (!pane) return;
-        const entry = state.localMaps.find((mp) => mp.path === previewPath) || null;
-        if (entry && triggerRender) ensureHdPreview(entry.path, true);
-        setHtmlPreservingImages(pane, renderPickerHdPreviewHtml(entry));
-        pane.querySelector('#picker-confirm-btn')?.addEventListener('click', () => {
-          if (entry) selectLocalMap(entry.path, entry.name);
-        });
-      };
+      const renderPreviewPane = (triggerRender = true) =>
+        updatePickerPreview(root, '#mp-preview-pane', previewPath, triggerRender, entry =>
+          selectLocalMap(entry.path, entry.name));
 
       const scheduleHoverPreview = (nextPath: string) => {
         if (nextPath === previewPath) return;

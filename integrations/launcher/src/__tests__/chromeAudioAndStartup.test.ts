@@ -1374,7 +1374,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
       { top: 'multiplayer', sub: 'watch', expectText: 'LIVE-MATCHES ANSEHEN' },
       { top: 'multiplayer', sub: 'leaderboard', expectText: 'RANGLISTE' },
       { top: 'multiplayer', sub: 'profile', expectText: 'Porträt:' },
-      { top: 'library', sub: 'maps', expectText: 'ONLINE-KARTENBIBLIOTHEK' },
+      { top: 'library', sub: 'maps', expectText: 'Lokale Karten' },
       { top: 'library', sub: 'mods', expectText: 'MODS & REGELPRÜFUNG' },
       { top: 'replays', sub: 'replays', expectText: 'LETZTE REPLAYS' },
       { top: 'campaign', sub: 'campaign', expectText: 'KAMPAGNE' },
@@ -2222,7 +2222,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     app.setTopSection('library', 'mods');
     const probeBtn = document.getElementById('rerun-probe-btn') as HTMLButtonElement;
     expect(probeBtn.classList.contains('stable-label-btn')).toBe(true);
-    expect(probeBtn.dataset.sizeLabel).toBe('Re-run Probe');
+    expect(probeBtn.dataset.sizeLabel).toBe('Check rules');
 
     app.state.chatUnread.lobby = true;
     app.renderAll();

@@ -19,6 +19,7 @@ import {
 
 import { mountGameOptions } from './gameOptions';
 import { playText } from './playText';
+import { gameFilesReady } from './preflight';
 import { acceptMatchDefaults } from '../state/matchDefaults';
 import { gameText } from './gameOptionsText';
 
@@ -67,7 +68,7 @@ export interface SettingsModalContext {
   isTauri: boolean;
   openModal: (html: string) => HTMLElement;
   closeModal: () => void;
-  openMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer') => void;
+  openMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer', advanced?: boolean) => void;
   persistConfig: () => Promise<void>;
   clearHdPreviewFailed: () => void;
   renderAll: () => void;
@@ -84,6 +85,7 @@ export interface SettingsModalContext {
   onPickRa2: () => Promise<void>;
   onPickCustomMaps: () => Promise<void>;
   onAutoDetect: () => Promise<void>;
+  onValidateInstall: () => Promise<void>;
   onOpenFolder: (path: string, createDir?: boolean) => Promise<void>;
   onOpenUpdates: () => void;
   onToggleAutoCheckUpdates: (enabled: boolean) => void;
@@ -223,7 +225,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
 
   const render = () => {
     const L = <T>(en: T, zh: T, de: T, th?: T, vi?: T): T => pickLang(ctx.lang, en, zh, de, th, vi);
-    const ready = Boolean(ctx.engine.veraBin && ctx.engine.ra2Dir && ctx.engine.ra2Valid);
+    const ready = Boolean(ctx.engine.veraBin && gameFilesReady(ctx.engine));
     const text = (key: Parameters<typeof playText>[0]) => playText(key, ctx.lang);
     const es = ctx.engine.engineSettings;
     const dataDir = ctx.engine.veraDataDir;
@@ -270,7 +272,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           ready ? '✓ ' + text('ready') : !ctx.engine.veraBin ? text('gameApp') + ' · ' + text('missing') : text('chooseFolder')
         )}</span>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button id="acc-reprobe" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(text('retry'))}</button>
+          <button id="acc-reprobe" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(text('checkFiles'))}</button>
           <button id="acc-autodetect" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Auto-Detect', '自动检测', 'Auto-Erkennung', 'ตรวจหาอัตโนมัติ', 'Tự động dò'))}</button>
         </div>
       </div>
@@ -372,11 +374,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]">[graphics]</div>
+        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]" title="[graphics]">${esc(gameText(ctx.lang, 'Display'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-extra-anim" type="checkbox" ${es.extraAnimations ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">extra_animations — ${esc(L('Extra Animations', '额外动画特效', 'Zusätzliche Animationen', 'เอฟเฟกต์แอนิเมชันเสริม', 'Hiệu ứng hoạt ảnh phụ'))}</div>
+            <div class="font-semibold text-white" title="extra_animations">${esc(L('Extra Animations', '额外动画特效', 'Zusätzliche Animationen', 'เอฟเฟกต์แอนิเมชันเสริม', 'Hiệu ứng hoạt ảnh phụ'))}</div>
             <div class="text-[11px] text-[#8ab2dc]">${esc(
               L(
                 'Cosmetic water/ore sparkles and visual flourishes (matches retail default).',
@@ -391,7 +393,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-translucent-fog" type="checkbox" ${es.translucentFog ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">translucent_fog — ${esc(L('Translucent Fog of War', '半透明战争迷雾', 'Halbtransparenter Kriegsnebel', 'หมอกสงครามแบบโปร่งแสง', 'Sương mù chiến tranh bán trong suốt'))}</div>
+            <div class="font-semibold text-white" title="translucent_fog">${esc(L('Translucent Fog of War', '半透明战争迷雾', 'Halbtransparenter Kriegsnebel', 'หมอกสงครามแบบโปร่งแสง', 'Sương mù chiến tranh bán trong suốt'))}</div>
             <div class="text-[11px] text-[#8ab2dc]">${esc(
               L(
                 'Show explored terrain through translucent fog while keeping unseen enemies concealed (visual only).',
@@ -406,7 +408,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-high-lift" type="checkbox" ${es.highTerrainBuildingLift ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">high_terrain_building_lift — ${esc(L('High-Terrain Building Lift', '高地建筑对齐修正', 'Hochland-Gebäudeausrichtung', 'จัดแนวอาคารบนพื้นที่สูง', 'Căn chỉnh công trình trên đồi cao'))}</div>
+            <div class="font-semibold text-white" title="high_terrain_building_lift">${esc(L('High-Terrain Building Lift', '高地建筑对齐修正', 'Hochland-Gebäudeausrichtung', 'จัดแนวอาคารบนพื้นที่สูง', 'Căn chỉnh công trình trên đồi cao'))}</div>
             <div class="text-[11px] text-[#8ab2dc]">${esc(
               L(
                 'Align buildings on terrain level 15+ to their tile row (original draws 1–2 px lower).',
@@ -421,11 +423,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]">[gameplay]</div>
+        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]" title="[gameplay]">${esc(gameText(ctx.lang, 'Gameplay'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-pause-focus" type="checkbox" ${es.pauseOnFocusLoss ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">pause_on_focus_loss — ${esc(L('Pause on Focus Loss', '切换窗口时暂停游戏', 'Bei Fokusverlust pausieren', 'หยุดเกมชั่วคราวเมื่อสลับหน้าต่าง', 'Tạm dừng khi chuyển cửa sổ'))}</div>
+            <div class="font-semibold text-white" title="pause_on_focus_loss">${esc(L('Pause on Focus Loss', '切换窗口时暂停游戏', 'Bei Fokusverlust pausieren', 'หยุดเกมชั่วคราวเมื่อสลับหน้าต่าง', 'Tạm dừng khi chuyển cửa sổ'))}</div>
             <div class="text-[11px] text-[#8ab2dc]">${esc(
               L(
                 'Freeze local match simulation while the game window is in the background.',
@@ -439,7 +441,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </label>
         <div class="recessed-panel rounded-[2px] p-2.5 space-y-1.5">
           <div class="flex items-center justify-between">
-            <span class="font-semibold text-white">input_delay_ticks — ${esc(L('Input Delay Ticks', '指令输入缓冲帧', 'Eingabeverzögerung (Ticks)', 'เฟรมหน่วงคำสั่งควบคุม', 'Độ trễ khung lệnh (Ticks)'))}</span>
+            <span class="font-semibold text-white" title="input_delay_ticks">${esc(L('Input Delay Ticks', '指令输入缓冲帧', 'Eingabeverzögerung (Ticks)', 'เฟรมหน่วงคำสั่งควบคุม', 'Độ trễ khung lệnh (Ticks)'))}</span>
             <span id="es-delay-val" class="font-mono text-[#78c6ff]">${es.inputDelayTicks} ${esc(L('ticks', '帧', 'Ticks', 'ติก', 'tick'))}</span>
           </div>
           <input id="es-input-delay" type="range" min="0" max="30" step="1" value="${es.inputDelayTicks}" class="w-full accent-[#3698ff] cursor-pointer" />
@@ -852,9 +854,9 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           </div>
           <div class="control-center-tabs flex items-center gap-1 -mx-1 flex-wrap">
             ${tabBtn('game', gameText(ctx.lang, 'Game Options'))}
+            ${tabBtn('launcher', text('launcher'))}
             ${tabBtn('install', text('setup'))}
             ${tabBtn('engine', text('advanced'))}
-            ${tabBtn('launcher', text('launcher'))}
           </div>
         </div>
 
@@ -864,10 +866,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
 
         <div class="px-5 py-3 border-t border-[#52a0f2]/25 bg-[#061122]/85 flex items-center justify-between shrink-0">
-          <button id="acc-launch-direct" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
-            L('Launch VERA20k', '直接启动游戏', 'VERA20k starten', 'เปิด VERA20k', 'Mở VERA20k')
+          <button id="acc-launch-direct" class="btn-steel h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
+            text('openMenu')
           )}</button>
-          <button id="acc-save-close" class="btn-cobalt h-8 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
+          <button id="acc-save-close" class="btn-amber h-8 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
             L('Save & Close', '保存并关闭', 'Speichern & Schließen', 'บันทึก & ปิด', 'Lưu & Đóng')
           )}</button>
         </div>`}
@@ -909,8 +911,16 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       const mapsEl = root.querySelector('#acc-custom-maps') as HTMLInputElement | null;
       const hideEl = root.querySelector('#acc-hide-on-launch') as HTMLInputElement | null;
       const urlEl = root.querySelector('#acc-lobby-url') as HTMLInputElement | null;
-      if (binEl) ctx.engine.veraBin = binEl.value.trim() || null;
-      if (ra2El) ctx.engine.ra2Dir = ra2El.value.trim() || null;
+      if (binEl && binEl.value.trim() !== (ctx.engine.veraBin ?? '')) {
+        ctx.engine.veraBin = binEl.value.trim() || null;
+        ctx.engine.versionStr = null;
+        ctx.engine.isAppBundle = false;
+      }
+      if (ra2El && ra2El.value.trim() !== (ctx.engine.ra2Dir ?? '')) {
+        ctx.engine.ra2Dir = ra2El.value.trim() || null;
+        ctx.engine.ra2Valid = false;
+        ctx.engine.retailArchives = [];
+      }
       if (mapsEl) ctx.engine.customMapsDir = mapsEl.value.trim() || null;
       if (hideEl) ctx.engine.hideOnLaunch = hideEl.checked;
       if (urlEl) {
@@ -933,8 +943,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     root.querySelectorAll<HTMLButtonElement>('[data-settings-tab]').forEach((btn) => {
       btn.onclick = () => {
         if (game && !game.canLeave()) return;
-        if (activeTab === 'install') syncInstallInputs();
-        else if (activeTab === 'launcher') void syncLauncherDiscordInputs();
+        if (activeTab === 'install') {
+          syncInstallInputs();
+          if (!ctx.engine.ra2Valid) void ctx.onValidateInstall();
+        } else if (activeTab === 'launcher') void syncLauncherDiscordInputs();
         activeTab = btn.dataset.settingsTab as SettingsTab;
         render();
       };
@@ -966,15 +978,19 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       await ctx.onPickCustomMaps();
       render();
     });
-    root.querySelector('#acc-reprobe')?.addEventListener('click', async () => {
+    root.querySelector('#acc-reprobe')?.addEventListener('click', async e => {
+      const button = e.currentTarget as HTMLButtonElement;
       syncInstallInputs();
+      button.disabled = true;
       await ctx.persistConfig();
-      void ctx.refreshEngineProbe(false);
+      await Promise.all([ctx.onValidateInstall(), ctx.refreshEngineProbe(false)]);
       void ctx.refreshLocalCatalogs();
+      if (!closed && button.isConnected) render();
     });
     root.querySelector('#acc-autodetect')?.addEventListener('click', async () => {
+      syncInstallInputs();
       await ctx.onAutoDetect();
-      render();
+      if (!closed && activeTab === 'install') render();
     });
     root.querySelectorAll<HTMLButtonElement>('[data-open-dir]').forEach((btn) => {
       btn.onclick = () => {

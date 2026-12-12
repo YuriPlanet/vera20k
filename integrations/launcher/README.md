@@ -25,15 +25,19 @@ Apply saves the draft. Discard restores the last saved values. Launcher music,
 UI scale and the five launch overrides remain independent.
 
 The logo returns to Home. On the first visit, Home helps players find the
-game and their original files. The launcher remembers the last page opened.
+game and their original files. Game setup lists missing archives. Quick
+actions (Ctrl+K or ⌘K) opens a searchable list of destinations and commands.
+The launcher remembers the last page opened.
 Hosts return to the lobby list after restarting, never to a stale room.
 
-* **Campaign** remembers the mission selection, speed and difficulty.
-* **Skirmish** keeps its own speed, rules, map and roster. Presets save the
-  rules separately so they can be used on another map or with different teams.
+* **Campaign** remembers the mission selection, speed, difficulty and cheats.
+* **Skirmish** keeps its own speed, rules, map, roster and cheats. More Options
+  includes Original AI when supported by the game. Presets apply match rules
+  across maps, keeping the players, AI type and cheats. Saving with an existing
+  name offers Replace. Restore defaults also clears cheats and Original AI.
 * **Multiplayer** remembers locally edited custom room rules. Joining a room
-  respects the host, reopening keeps room settings, and Quick Match keeps its
-  fixed rules.
+  respects the host and reopening keeps room settings. Quick Match remembers
+  preferred country and color independently of the host's fixed rules.
 
 The launcher imports unset offline preferences from the game once. Changes to
 the game's own menu defaults do not replace saved setups. Engines supporting
@@ -52,7 +56,9 @@ Older games reject the new switch without starting a game window.
 For startup and game exit, `{"version":1,"defaultsOnly":true}` reads just
 `matchDefaults`. Its `gameSpeed` is the stored launch code and `difficulty`
 is the campaign level (0–2). The optional `offlineCheats` field indicates the
-engine accepts the offline launch override. Full snapshots include these values too.
+engine accepts the offline launch override. The optional `originalAi` field
+reflects the game profile. Changing it refreshes the rules before play.
+Full snapshots include these values too.
 The launcher can also read the original version 1 sliders. Games without
 the options command retain the previous launcher setup.
 

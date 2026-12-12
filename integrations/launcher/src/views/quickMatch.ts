@@ -32,13 +32,15 @@ import {
   theaterFallbackArt,
 } from '../ui/mapPreviews';
 import { getColorLabel } from '../ui/rosterAndLobbyFormat';
-import type { OnlineAuthTab } from './modals/authAndPlayerModals';
+import { openColorPickerMenu } from '../features/colorPicker';
+import { persistConfig } from '../state/persistence';
+import { playText } from '../features/playText';
+import { gameFilesReady } from '../features/preflight';
 
 export interface QuickMatchViewContext {
   renderAll: () => void;
   isQuickMatchQueued: () => boolean;
   toggleQuickMatch: () => void;
-  openOnlineAuthModal: (tab?: OnlineAuthTab, prefill?: string) => void;
   openLaunchMatchModal: (custom?: { title: string; subtitle: string }) => void;
   openMapLightbox: (mapId: string, interactive?: boolean) => void;
   openLocalMapLightbox: (entry: LocalMapEntry | null, mapPath: string, preview: HdMapPreview | null) => void;
@@ -217,7 +219,6 @@ function renderQmPoolShowcaseInnerHtml(
   poolData: ReturnType<typeof getQuickMatchShowcasePool>,
   activeIdx: number
 ): string {
-  const t = tr().quickMatch;
   const items = poolData.items;
   const active = items[activeIdx] || items[0];
   if (!active) return '';
@@ -244,7 +245,7 @@ function renderQmPoolShowcaseInnerHtml(
   return `
     <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#7cc4ff] truncate">${esc(t.poolTitle)}</span>
+        <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#7cc4ff] truncate">${esc(playText(poolData.source === 'local' ? 'localPool' : 'featuredPool'))}</span>
         <span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#081c38]/90 border border-[#52a0f2]/35 text-[#a6d4ff] shrink-0">${esc(poolBadge)}</span>
       </div>
       ${
@@ -424,7 +425,6 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
   activeQmViewCtx = ctx;
   cleanupQuickMatchObservers();
   const t = tr().quickMatch;
-  const ou = tr().onlineUi;
   const qm = state.qm;
   const activeQm = ctx.isQuickMatchQueued();
   const col = PLAYER_COLORS[qm.colorIdx] || PLAYER_COLORS[2];
@@ -446,7 +446,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
     : t.seasonBadge;
   const inTauri = isTauriRuntime();
   const installCheckReady = inTauri
-    ? Boolean(state.engine.veraBin && state.engine.ra2Dir && state.engine.ra2Valid)
+    ? Boolean(state.engine.veraBin && gameFilesReady(state.engine))
     : true;
   const installCheckText = inTauri
     ? installCheckReady
@@ -510,7 +510,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
           </div>
           <div class="space-y-1 text-[#96bce6]">
             <span>${esc(t.preferredColor)}</span>
-            <button id="qm-color-btn" class="sc-input w-full h-9 px-3 rounded-[2px] text-xs flex items-center justify-between cursor-pointer">
+            <button id="qm-color-btn" aria-haspopup="listbox" class="sc-input w-full h-9 px-3 rounded-[2px] text-xs flex items-center justify-between cursor-pointer">
               <span class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-[2px]" style="background:${col.hex}; box-shadow:0 0 8px ${col.hex};"></span><span class="text-white">${esc(getColorLabel(col))}</span></span>
               <span class="text-[#7ab6f2]">${esc(t.change)}</span>
             </button>
@@ -559,8 +559,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
           </div>
         `
             : `<div class="pt-1 flex items-center gap-3">
-                <button id="qm-start-btn" class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.findMatch)}</button>
-                ${isLiveOnline() && !state.online.connected ? `<button id="qm-signin-btn" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
+                <button id="qm-start-btn" class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(isLiveOnline() && !state.online.connected ? tr().onlineUi.signInBtn + ' · ' + tr().subNav.quickmatch : t.findMatch)}</button>
               </div>`
         }
       </div>
@@ -620,21 +619,27 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
     onChange: (_e, target) => {
       if (target.id === 'qm-country-sel') {
         state.qm.country = (target as HTMLSelectElement).value;
+        void persistConfig();
         ctx.renderAll();
       }
     },
     onClick: (_e, target) => {
-      if (target.closest('#qm-color-btn')) {
-        state.qm.colorIdx = (state.qm.colorIdx + 1) % PLAYER_COLORS.length;
-        ctx.renderAll();
+      const colorButton = target.closest<HTMLButtonElement>('#qm-color-btn');
+      if (colorButton) {
+        openColorPickerMenu({
+          anchor: colorButton,
+          colors: PLAYER_COLORS.map((color, index) => ({ index, label: getColorLabel(color), hex: color.hex })),
+          selectedIndex: state.qm.colorIdx,
+          onSelectColor: (index) => {
+            state.qm.colorIdx = index;
+            void persistConfig();
+            ctx.renderAll();
+          },
+        });
         return;
       }
       if (target.closest('#qm-start-btn') || target.closest('#qm-cancel-btn')) {
         ctx.toggleQuickMatch();
-        return;
-      }
-      if (target.closest('#qm-signin-btn')) {
-        ctx.openOnlineAuthModal();
         return;
       }
       if (target.closest('#qm-sim-btn')) {

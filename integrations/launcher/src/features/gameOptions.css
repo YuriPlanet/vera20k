@@ -115,3 +115,17 @@
   .go-footer { padding-block:8px; }
   .control-center-tabs [data-settings-tab] { padding-block:7px; }
 }
+
+.go-main { height:clamp(380px,55vh,530px); }
+.go-sidebar .go-nav { gap:2px; }
+.go-sidebar .go-nav button { padding:7px 11px; min-height:30px; }
+.go-play-links { margin-block:8px; }
+.go-play-links span { width:auto; margin-inline-end:3px; }
+.go-play-links .go-secondary { min-height:27px; padding:4px 8px; }
+.go-sidebar .go-find + nav { flex:1; }
+@media (max-height:750px) {
+  .go-contents { padding:9px 16px; }
+  .go-contents h4 { margin:8px 0 2px; }
+  .go-row { padding:6px 0; min-height:37px; }
+  .go-sidebar .go-nav button { min-height:28px; padding-block:5px; }
+}

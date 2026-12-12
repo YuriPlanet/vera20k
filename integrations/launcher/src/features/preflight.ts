@@ -40,15 +40,23 @@ function escHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+type GameFiles = Pick<PreflightEngineSnapshot, 'ra2Dir' | 'ra2Valid' | 'retailArchives'>;
+
+function missingArchives(engine: GameFiles): string[] {
+  return engine.retailArchives.filter(a => a.required && !a.present).map(a => a.filename);
+}
+
+export function gameFilesReady(engine: GameFiles): boolean {
+  return Boolean(engine.ra2Dir && engine.ra2Valid && !missingArchives(engine).length);
+}
+
 export function computePreflightStatus(
   engine: PreflightEngineSnapshot,
   activeMod: string | null,
   lang: UiLang
 ): PreflightStatus {
   const L = <T>(en: T, zhStr: T, de: T, th?: T, vi?: T): T => pickLang(lang, en, zhStr, de, th, vi);
-  const missingReq = engine.retailArchives
-    .filter((a) => a.required && !a.present)
-    .map((a) => a.filename);
+  const missingReq = missingArchives(engine);
   const items: PreflightItem[] = [
     {
       label: L('VERA20k Engine', 'VERA20k 引擎', 'VERA20k-Engine', 'เอนจิน VERA20k', 'Engine VERA20k'),
@@ -170,7 +178,8 @@ export function renderPreflightBannerHtml(
   isTauri: boolean,
   dismissed: boolean
 ): string {
-  if (!isTauri || dismissed || (engine.veraBin && engine.ra2Valid)) return '';
+  const hasFiles = gameFilesReady(engine);
+  if (!isTauri || dismissed || (engine.veraBin && hasFiles)) return '';
   const label = (id: Parameters<typeof playText>[0]) => playText(id, lang);
   const ui = I18N[lang].settings;
   const step = (ok: boolean, text: string, action: string) => `
@@ -189,10 +198,12 @@ export function renderPreflightBannerHtml(
       ${step(Boolean(engine.veraBin), label('gameApp'), `
         <button id="pf-download-vera-btn" class="btn-amber">${escHtml(label('getGame'))}</button>
         <button id="pf-pick-bin-btn" class="btn-steel">${escHtml(ui.browse)}</button>`)}
-      ${step(engine.ra2Valid, label('gameFiles'), `
+      ${step(hasFiles, label('gameFiles'), `
         <button id="pf-pick-ra2-btn" class="btn-amber">${escHtml(ui.browse)}</button>`)}
     </div>
-    ${!engine.ra2Valid ? `<p>${escHtml(label('chooseFolder'))}</p>` : ''}
+    ${!hasFiles ? `<p>${escHtml(engine.ra2Dir && missingArchives(engine).length
+      ? label('missing') + ' · ' + missingArchives(engine).join(', ')
+      : label('chooseFolder'))}</p>` : ''}
   </section>`;
 }
 

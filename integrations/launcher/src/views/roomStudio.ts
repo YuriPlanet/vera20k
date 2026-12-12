@@ -772,8 +772,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             ${renderRoomSwitch('data-opt-toggle="crates"', tr().engineUi.optCrates, r.options.crates, !isHost)}
             ${renderRoomSwitch('data-opt-toggle="buildOffAlly"', tr().engineUi.optBuildOffAlly, roomOnlineMode.allies_allowed && r.options.buildOffAlly, !isHost || !roomOnlineMode.allies_allowed)}
           </div>
-          <div class="pt-2 border-t border-[#52a0f2]/15 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1 min-w-0">
+        </div>
+        </div>
+          <div class="rule-strip">
+            <div class="rule-tags">
               ${activeExtraRoomTags
                 .slice(0, 4)
                 .map(
@@ -792,8 +794,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
               <span aria-hidden="true">›</span>
             </button>
           </div>
-        </div>
-        </div>
             `
             : `
         <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2">
@@ -805,6 +805,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           ${isHost && !rm.isQuickMatch ? `<button id="room-reset-rules" class="mode-link" title="${esc(playText('restore'))}">↺ ${esc(playText('reset'))}</button>` : ''}
         </div>
         <div data-scroll-key="room-more-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-xs">
+          ${rm.isQuickMatch ? '' : `<p class="text-[#a8caec] text-[13px]">${esc(isHost ? playText('modeDefaults') : playText('guestRules'))}</p>`}
           ${
             missingRoomMap
               ? `<div class="p-2.5 rounded-[3px] bg-[#2a1d06]/85 border border-[#f59e0b]/55 flex items-center justify-between gap-2 text-xs text-[#fde68a]">

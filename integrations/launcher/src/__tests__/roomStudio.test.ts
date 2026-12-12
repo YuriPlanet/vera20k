@@ -442,7 +442,8 @@ describe('Online Room Studio & protocol parity', () => {
 
     const moreOptsBtn = document.getElementById('room-more-options-btn')!;
     expect(moreOptsBtn.closest('#room-footer-actions')).toBeNull();
-    expect(moreOptsBtn.closest('.recessed-panel')).not.toBeNull();
+    expect(moreOptsBtn.closest('.rule-strip')?.closest('.floating-glass')).not.toBeNull();
+    expect(moreOptsBtn.closest('[data-scroll-key="room-options-scroll"]')).toBeNull();
     moreOptsBtn.click();
     assertNoDuplicateIds('room-more-options-inline');
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(true);

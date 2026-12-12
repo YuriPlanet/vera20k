@@ -2,6 +2,7 @@ import type { PlayPreferences } from '../backend/tauriBridge';
 import { normalizeUpgradeCrateLimit } from '../features/onlineCompat';
 import { speedCodeToLabel, speedLabelToCode } from '../ui/rosterAndLobbyFormat';
 import { isSpeed } from './matchDefaults';
+import { COUNTRIES, PLAYER_COLORS } from './catalog';
 import { freshRoomOptions, state, type ActiveRoomOptions } from './store';
 
 export const credits = [5000, 10000, 15000, 20000, 30000, 50000, 100000];
@@ -54,6 +55,11 @@ export function hydratePreferences(saved: PlayPreferences = {}) {
     campaign.selectedCampaignId = '';
   }
   state.hostRules = roomPreferences(saved.hostRules);
+  if (saved.quickMatchCountry && COUNTRIES.some(country => country === saved.quickMatchCountry)) {
+    state.qm.country = saved.quickMatchCountry;
+  }
+  const color = saved.quickMatchColor;
+  if (typeof color === 'number' && Number.isInteger(color) && PLAYER_COLORS[color]) state.qm.colorIdx = color;
   state.lastPage = isPage(saved.lastPage) ? saved.lastPage : null;
 }
 
@@ -61,6 +67,7 @@ export function playPreferences(): PlayPreferences {
   return {
     campaignSpeed: state.campaign.gameSpeed, campaignDifficulty: state.campaign.difficulty,
     campaignCheats: state.campaign.cheats, skirmishCheats: state.skirmish.cheats,
+    quickMatchCountry: state.qm.country, quickMatchColor: state.qm.colorIdx,
     campaignScenario: state.campaign.selectedScenario, hostRules: state.hostRules, lastPage: state.lastPage,
   };
 }

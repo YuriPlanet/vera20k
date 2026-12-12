@@ -1,3 +1,4 @@
+import { playText } from '../features/playText';
 import {
   isTauriRuntime,
   refreshLobbySnapshot,
@@ -323,6 +324,8 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
   );
   const selCanExpand = Boolean(selPrev.localMap || selPrev.onlineMap || isDemoRoom);
   const selShowSpawnsBtn = !selPrev.isWeb && selPrev.spawns.length > 0;
+  const crowdedPreview = selPrev.spawns.length > 16;
+  const showStarts = crowdedPreview ? state.showLargeMapStarts : state.showSpawnOverlay;
 
   const isCurrent = hasActiveRoom() && state.activeRoom.id === sel.id;
   const selQueueKey = sel.roomId || sel.id;
@@ -343,7 +346,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         : isQueued
           ? t.leaveQueue
           : t.queueForMatch;
-  const primaryCtaDisabled = Boolean(sel.isBotTakeover && state.online.botTakeoverPending);
+  const primaryCtaDisabled = !rows.length || Boolean(sel.isBotTakeover && state.online.botTakeoverPending);
 
   setHtmlPreservingImages(
     stage,
@@ -367,7 +370,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
       <div class="lg:col-span-7 floating-glass rounded-[4px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
         <div class="shrink-0 p-2.5 flex items-center gap-2 border-b border-[#52a0f2]/28 bg-[#050d1c]/55">
           <div class="relative flex-1 min-w-0">
-            <input id="lobby-filter-input" value="${esc(state.lobbyFilter.search)}" placeholder="${esc(t.filterPlaceholder)}" class="sc-input w-full h-8 pl-3 pr-8 rounded-[2px] text-xs" />
+            <input type="search" id="lobby-filter-input" value="${esc(state.lobbyFilter.search)}" placeholder="${esc(t.filterPlaceholder)}" class="sc-input w-full h-8 pl-3 pr-8 rounded-[2px] text-xs" />
             <svg class="w-3.5 h-3.5 text-[#72a4dc] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
           </div>
           <select id="lobby-cat-select" class="sc-input h-8 px-2.5 rounded-[2px] text-xs w-auto min-w-[9rem] cursor-pointer">
@@ -393,7 +396,10 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         <div data-scroll-key="lobbies-list-scroll" class="flex-1 min-h-0 overflow-y-auto">
           ${
             rows.length === 0
-              ? `<div class="py-12 text-center text-xs text-[#7da2cc]">${esc(t.noMatch)}</div>`
+              ? `<div class="py-12 text-center text-xs text-[#afcdeb]">
+                  <p>${esc(t.noMatch)}</p>
+                  <button type="button" class="mode-presets btn-cobalt mt-3" id="lobby-clear-filters">${esc(playText('clearFilters'))}</button>
+                </div>`
               : rows
                   .map((r) => {
                     const m = MAPS[r.mapId] || MAPS.heck;
@@ -492,7 +498,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
               <div class="relative inline-flex items-center justify-center rounded-[3px] overflow-hidden border border-[#52a0f2]/25 shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
                 <img src="${esc(selPrev.src)}" alt="${esc(mText.name)}" decoding="sync" ${selPrev.isWeb ? 'referrerpolicy="no-referrer"' : ''} data-preview-fallback-src="${esc(selPrev.fallbackSrc)}" ${selPrev.isWeb && selPrev.onlineSha ? `data-preview-online-sha="${esc(selPrev.onlineSha)}"` : ''} class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${animateLobbyFade ? 'map-fade' : ''} ${selPrev.isLoading ? 'opacity-70' : ''}" />
                 ${
-                  state.showSpawnOverlay && !selPrev.isWeb && selPrev.spawns.length > 0
+                  showStarts && selShowSpawnsBtn
                     ? selPrev.spawns
                         .map((sp) =>
                           renderRa2SpawnPinHtml({
@@ -520,7 +526,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                 ${
                   selShowSpawnsBtn
                     ? `<button id="toggle-spawns-btn" class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/82 border border-[#5cb0ff]/35 text-[#cce6ff] hover:text-white cursor-pointer">
-                        ${esc(state.showSpawnOverlay ? t.spawnsOn : t.spawnsOff)}
+                        ${esc(showStarts ? t.spawnsOn : t.spawnsOff)}
                       </button>`
                     : ''
                 }
@@ -576,6 +582,14 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
   `
   );
 
+  if (!rows.length) {
+    // Nothing matches. Do not invite a join or spectate action on an
+    // unrelated room that happened to be first before filtering.
+    stage.querySelector('[data-scroll-key="lobbies-inspector-scroll"]')?.remove();
+    stage.querySelector('[data-scroll-key="lobbies-list-scroll"]')?.parentElement?.classList.add('no-lobby-results');
+    stage.querySelector('#cta-primary-lobby')?.remove();
+    stage.querySelector('#cta-spectate-lobby')?.remove();
+  }
   wirePreviewFallbackImages(stage);
 
   setStageDelegation(stage, {
@@ -609,6 +623,11 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
     },
     onClick: (_e, target) => {
       if (handleOnlineStatusAlertClick(target, ctx)) return;
+      if (target.closest('#lobby-clear-filters')) {
+        Object.assign(state.lobbyFilter, { search: '', category: 'all', hideLocked: false, hideFull: false });
+        ctx.renderAll();
+        return;
+      }
       if (target.closest('#refresh-lobbies-btn')) {
         if (isLiveOnline() && state.online.connected) {
           if (!state.online.catalog) {
@@ -687,7 +706,8 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
         return;
       }
       if (target.closest('#toggle-spawns-btn')) {
-        state.showSpawnOverlay = !state.showSpawnOverlay;
+        if (crowdedPreview) state.showLargeMapStarts = !state.showLargeMapStarts;
+        else state.showSpawnOverlay = !state.showSpawnOverlay;
         ctx.renderAll();
         return;
       }

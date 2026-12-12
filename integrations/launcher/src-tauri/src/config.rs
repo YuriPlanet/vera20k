@@ -219,8 +219,11 @@ pub struct SavedSkirmishSetup {
     pub teams_count: i32,
     #[serde(default = "default_one_i32")]
     pub game_mode: i32,
-    #[serde(default)]
-    pub game_speed: u32,
+    // Saving another setting before discovery finishes must not turn a missing
+    // choice into the explicit Unlimited speed (zero). Older launchers accept
+    // an omitted field and still read numeric codes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_speed: Option<u32>,
     #[serde(default = "default_credits")]
     pub credits: u32,
     #[serde(default = "default_units")]
@@ -262,6 +265,8 @@ pub struct PlayPreferences {
     pub campaign_cheats: Option<bool>,
     pub campaign_scenario: Option<String>,
     pub skirmish_cheats: Option<bool>,
+    pub quick_match_country: Option<String>,
+    pub quick_match_color: Option<u32>,
     // The launcher validates individual rules against the room editor.
     // Never persist a lobby snapshot, players, map, or session details here.
     pub host_rules: Option<serde_json::Value>,
@@ -1037,6 +1042,42 @@ mod tests {
         fs::write(dir.join("RA2MD.MIX"), b"mix").unwrap();
         assert!(is_valid_ra2_dir(&dir));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn setup_saved_before_discovery_distinguishes_unset_speed_from_unlimited() {
+        let unset: SavedSkirmishSetup = serde_json::from_str("{}").unwrap();
+        assert_eq!(unset.game_speed, None);
+        assert!(serde_json::to_value(unset)
+            .unwrap()
+            .get("gameSpeed")
+            .is_none());
+        let unlimited: SavedSkirmishSetup = serde_json::from_str(r#"{"gameSpeed":0}"#).unwrap();
+        assert_eq!(unlimited.game_speed, Some(0));
+        assert_eq!(serde_json::to_value(unlimited).unwrap()["gameSpeed"], 0);
+    }
+
+    #[test]
+    fn play_preferences_keep_valid_zero_values_and_distinct_mode_choices() {
+        let mut cfg = LauncherConfig::default();
+        cfg.play_preferences = PlayPreferences {
+            campaign_speed: Some(0),
+            campaign_difficulty: Some(0),
+            campaign_cheats: Some(false),
+            skirmish_cheats: Some(true),
+            quick_match_country: Some("France".into()),
+            quick_match_color: Some(0),
+            host_rules: Some(serde_json::json!({"speed":"12 FPS","shortGame":false})),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(value["playPreferences"]["quickMatchColor"], 0);
+        assert_eq!(value["playPreferences"]["hostRules"]["speed"], "12 FPS");
+        let saved: LauncherConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(saved.play_preferences.campaign_speed, Some(0));
+        assert_eq!(saved.play_preferences.campaign_difficulty, Some(0));
+        assert_eq!(saved.play_preferences.campaign_cheats, Some(false));
+        assert_eq!(saved.play_preferences.skirmish_cheats, Some(true));
     }
 
     #[test]

@@ -91,7 +91,7 @@ export function getSubTabsFor(
     return [
       { id: 'maps', label: s.maps },
       { id: 'badges', label: `${s.badges} (${summary.unlocked}/${summary.total})` },
-      { id: 'mods', label: s.mods },
+      { id: 'mods', label: playText('mods') },
     ];
   }
   if (section === 'replays') return [{ id: 'replays', label: s.replays }];
@@ -701,7 +701,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
   }
   const topSettingsBtn = document.getElementById('settings-top-btn');
   if (topSettingsBtn) {
-    topSettingsBtn.title = L('Settings & Engine', '设置与引擎路径', 'Einstellungen & Engine', 'ตั้งค่า & เอนจิน', 'Cài đặt & Engine');
+    topSettingsBtn.title = L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt');
     topSettingsBtn.setAttribute('aria-label', topSettingsBtn.title);
     topSettingsBtn.onclick = () => ctx.openAccountModal(state.engine.ra2Valid && state.engine.veraBin ? 'game' : 'install');
   }

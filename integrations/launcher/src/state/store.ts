@@ -1,3 +1,4 @@
+import { DEFAULT_SKIRMISH_RULES } from '../features/presets';
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { LastLaunchMeta } from '../features/postMatch';
 import type { MatchDefaults } from '../backend/gameOptions';
@@ -64,7 +65,8 @@ import {
 } from './catalog';
 
 export interface LauncherEngineState {
-  matchDefaults: (MatchDefaults & { target: string }) | null;
+  matchDefaults: (MatchDefaults & { target: string; revision: string }) | null;
+  savingSkirmishRules: boolean;
   veraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
@@ -466,6 +468,7 @@ export function createInitialLauncherState(): LauncherState {
     lastMapId: 'heck',
     engine: {
       matchDefaults: null,
+      savingSkirmishRules: false,
       veraBin: null,
       ra2Dir: null,
       ra2Valid: false,
@@ -662,23 +665,9 @@ export function createInitialLauncherState(): LauncherState {
       onlyFavorites: false,
       mapSort: 'name',
       teamsCount: 2,
-      gameMode: 1,
+      ...DEFAULT_SKIRMISH_RULES,
       gameSpeed: null,
       cheats: null,
-      credits: 10000,
-      unitCount: 10,
-      techLevel: 10,
-      shortGame: true,
-      superweapons: false,
-      mcvRepacks: true,
-      bases: true,
-      crates: false,
-      bridgeDestroy: true,
-      buildOffAlly: false,
-      fogOfWar: false,
-      multiEngineer: false,
-      harvesterTruce: false,
-      alliesAllowed: true,
       seats: [
         { id: 'sk-human', name: 'Commander', isAi: false, sideIndex: 0, colorIndex: 2, team: 0, start: 0, aiDifficulty: 1 },
         { id: 'sk-ai-1', name: 'VERA AI #1', isAi: true, sideIndex: -1, colorIndex: 1, team: 1, start: 0, aiDifficulty: 1 },

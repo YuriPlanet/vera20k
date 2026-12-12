@@ -518,7 +518,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(12);
 
     // Start Skirmish and Change Map live cleanly in the bottom action bar outside the glass panels;
-    // More Options sits quietly inside the recessed options panel instead of crowding the CTA bar.
+    // Keep More Options in the map panel and outside its scrolling content.
     const skFooter = document.getElementById('skirmish-footer-actions')!;
     const skStartBtn = document.getElementById('skirmish-spawn-btn')!;
     const skChangeMapBtn = document.getElementById('sk-change-map')!;
@@ -528,7 +528,8 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(skFooter.contains(skStartBtn)).toBe(true);
     expect(skFooter.contains(skChangeMapBtn)).toBe(true);
     expect(skFooter.contains(skMoreOptsBtn)).toBe(false);
-    expect(skMoreOptsBtn.closest('.recessed-panel')).not.toBeNull();
+    expect(skMoreOptsBtn.closest('.rule-strip')?.closest('.floating-glass')).not.toBeNull();
+    expect(skMoreOptsBtn.closest('[data-scroll-key="sk-options-scroll"]')).toBeNull();
 
     // Open Skirmish Change Map picker modal, star favorite, filter favorites, and switch to 4P map
     document.querySelector<HTMLButtonElement>('#sk-change-map')!.click();
@@ -1426,7 +1427,8 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(mocks.launchReplay).toHaveBeenCalledWith(
       '/usr/local/bin/vera20k',
       '/Games/RA2',
-      '/Downloads/tournament_final.json.gz'
+      '/Downloads/tournament_final.json.gz',
+      undefined
     );
 
     // 5. Native drop of mixed .map + .json.gz imports maps AND launches replay
@@ -1452,7 +1454,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     capturedDragCb!({ type: 'drop', paths: ['/Downloads/Heck_Frozen.map', '/Downloads/match2.json'] });
     await flushAsync();
     expect(mocks.importMapFiles).toHaveBeenCalledWith('/usr/local/bin/vera20k', ['/Downloads/Heck_Frozen.map']);
-    expect(mocks.launchReplay).toHaveBeenCalledWith('/usr/local/bin/vera20k', '/Games/RA2', '/Downloads/match2.json');
+    expect(mocks.launchReplay).toHaveBeenCalledWith('/usr/local/bin/vera20k', '/Games/RA2', '/Downloads/match2.json', undefined);
 
     // 6. HTML5 non-file drag (e.g. text/seat) is ignored; HTML5 external file drag shows overlay; Escape dismisses
     const textDrag = new Event('dragenter', { cancelable: true }) as Event & { dataTransfer?: unknown };
