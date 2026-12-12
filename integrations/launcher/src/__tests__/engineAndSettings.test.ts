@@ -219,11 +219,13 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     document.querySelector<HTMLButtonElement>('[data-ui-scale="110"]')!.click();
     expect(app.state.engine.uiScale).toBe(110);
     expect(document.documentElement.style.fontSize).toBe('22.88px');
+    expect(document.documentElement.style.getPropertyValue('--ui-scale')).toBe('1.1');
 
     // Restore 100% scale so other tests stay clean; 100% is 1.3 × the 16px browser default
     document.querySelector<HTMLButtonElement>('[data-ui-scale="100"]')!.click();
     expect(app.state.engine.uiScale).toBe(100);
     expect(document.documentElement.style.fontSize).toBe('20.8px');
+    expect(document.documentElement.style.getPropertyValue('--ui-scale')).toBe('1');
   });
 
   it('omits top-bar engine version pill clutter and tracks preflight status cleanly via stage banners and running bar', () => {

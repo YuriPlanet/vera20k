@@ -1265,7 +1265,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     if (hd) previewRuntime.lastPickerMapImgSrc = hd.dataUrl;
     else previewRuntime.lastPickerMapImgSrc = '';
     return `
-      <div class="space-y-2.5 flex flex-col h-full">
+      <div class="picker-preview">
         <div class="map-art-frame relative aspect-[16/10] w-full flex items-center justify-center [container-type:size]">
           ${
             hd
@@ -1295,10 +1295,11 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               : ''
           }
         </div>
-        <div class="space-y-1 text-xs">
-          <div class="font-bold text-sm text-white truncate" title="${esc(pickerRowTitle(entry))}">${esc(entry.name)}</div>
+        <div class="picker-details">
+          <div class="font-bold text-white truncate" title="${esc(pickerRowTitle(entry))}">${esc(entry.name)}</div>
           <div class="text-[#8cb4de] font-mono">${entry.maxPlayers}P · ${esc(tr().theaters[entry.theater] || entry.theater)}</div>
-        <button type="button" id="picker-confirm-btn" class="mt-auto btn-amber h-9 w-full rounded-[3px] text-xs font-bold uppercase cursor-pointer">${esc(L('Select This Map', '使用此地图', 'Diese Karte wählen', 'เลือกแผนที่นี้', 'Chọn bản đồ này'))}</button>
+        </div>
+        <button type="button" id="picker-confirm-btn" class="btn-amber w-full rounded-[3px] font-bold uppercase cursor-pointer">${esc(L('Select This Map', '使用此地图', 'Diese Karte wählen', 'เลือกแผนที่นี้', 'Chọn bản đồ này'))}</button>
       </div>
     `;
   }
@@ -1365,7 +1366,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     let hoverTimer: number | null = null;
 
     const root = openModal(`
-      <div class="glass-modal map-picker rounded-[4px] w-[min(94vw,1120px)] h-[min(86vh,780px)] flex flex-col overflow-hidden">
+      <div class="glass-modal map-picker rounded-[4px] flex flex-col overflow-hidden">
         <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-3">
           <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(eu.selectMapHeading)} (${state.localMaps.length})</h2>
           <button id="skmp-close" aria-label="${esc(m.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
@@ -1383,7 +1384,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
             <div id="skmp-recent-strip" class="hidden shrink-0 px-3.5 pt-2.5 pb-2 border-b border-[#52a0f2]/18 bg-[#051022]/55"></div>
             <div id="skmp-list" class="p-3.5 flex-1 min-h-0 overflow-y-auto space-y-1.5"></div>
           </div>
-          <div id="skmp-preview-pane" class="w-full md:w-[clamp(300px,38%,460px)] shrink-0 p-3.5 border-t md:border-t-0 md:border-l border-[#52a0f2]/20 bg-[#040c1a]/55 flex flex-col overflow-y-auto"></div>
+          <div id="skmp-preview-pane" class="picker-pane"></div>
         </div>
         <div class="picker-footer">
             <button id="sk-browse-map" type="button" class="btn-steel h-8 px-3 rounded-[2px] font-semibold cursor-pointer">${esc(eu.browseMapBtn)}</button>
@@ -1604,7 +1605,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     };
 
     const root = openModal(`
-      <div class="glass-modal ${useLocalMaps ? 'map-picker' : ''} rounded-[4px] ${useLocalMaps ? 'w-[min(94vw,1120px)] h-[min(86vh,780px)]' : 'w-[min(94vw,760px)] max-h-[86vh]'} flex flex-col overflow-hidden">
+      <div class="glass-modal ${useLocalMaps ? 'map-picker' : 'w-[min(94vw,760px)] max-h-[86vh]'} rounded-[4px] flex flex-col overflow-hidden">
         <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-3">
           <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(m.chooseMapTitle)}${useLocalMaps ? ` (${state.localMaps.length})` : ''}</h2>
           <button id="mp-close" aria-label="${esc(m.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
@@ -1623,7 +1624,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                   <div id="mp-recent-strip" class="hidden shrink-0 px-3.5 pt-2.5 pb-2 border-b border-[#52a0f2]/18 bg-[#051022]/55"></div>
                   <div id="mp-local-list" class="p-3.5 flex-1 min-h-0 overflow-y-auto space-y-1.5"></div>
                 </div>
-                <div id="mp-preview-pane" class="w-full md:w-[clamp(300px,38%,460px)] shrink-0 p-3.5 border-t md:border-t-0 md:border-l border-[#52a0f2]/20 bg-[#040c1a]/55 flex flex-col overflow-y-auto"></div>
+                <div id="mp-preview-pane" class="picker-pane"></div>
               </div>`
             : inTauri
               ? `<div id="mp-empty-local" class="p-8 text-center space-y-2 text-xs text-[#9ec4ea]">

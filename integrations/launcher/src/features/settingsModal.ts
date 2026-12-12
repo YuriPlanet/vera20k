@@ -141,7 +141,7 @@ export function renderMenuMusicTrackPillsHtml(
       const active = idx === activeIndex;
       return `<button type="button" data-music-track-idx="${idx}" data-music-track-id="${esc(tr.id)}" aria-pressed="${
         active ? 'true' : 'false'
-      }" class="px-2 py-0.5 rounded-[2px] border text-[11px] font-medium cursor-pointer transition-colors ${
+      }" class="px-2 py-0.5 rounded-[2px] border settings-note font-medium cursor-pointer transition-colors ${
         active
           ? 'bg-[#12325e] border-[#58adff] text-white'
           : 'bg-[#09182e]/80 border-[#52a0f2]/25 text-[#9bc3ea] hover:border-[#58adff]/60 hover:text-white'
@@ -257,7 +257,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
                     ? 'bg-[#311317] border-[#f87171]/45 text-[#fca5a5]'
                     : 'bg-[#1a2234] border-[#52a0f2]/25 text-[#8eaad0]';
                 const tag = a.present ? '✓' : a.required ? '✗' : '○';
-                return `<span class="px-1.5 py-0.5 rounded-[2px] border font-mono text-[11px] ${cls}" title="${esc(
+                return `<span class="px-1.5 py-0.5 rounded-[2px] border font-mono settings-note ${cls}" title="${esc(
                   a.required
                     ? L('Required retail archive', '核心必需文件', 'Erforderliches Spielarchiv', 'ไฟล์หลักที่จำเป็นของเกม', 'Tệp lưu trữ bắt buộc')
                     : L('Optional music archive', '可选音乐文件', 'Optionales Musikarchiv', 'ไฟล์เพลงประกอบเสริม', 'Tệp nhạc nền tùy chọn')
@@ -272,7 +272,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <div class="flex items-center justify-between">
           <span class="text-[#94bce6]">${esc(text('gameApp'))}</span>
           <div class="flex items-center gap-1.5">
-            ${ctx.engine.isAppBundle ? `<span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] bg-[#0e2340] text-[#84b8ee]">${esc(L('macOS .app', 'macOS 应用包', 'macOS .app', 'แอป macOS', 'macOS .app'))}</span>` : ''}
+            ${ctx.engine.isAppBundle ? `<span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note bg-[#0e2340] text-[#84b8ee]">${esc(L('macOS .app', 'macOS 应用包', 'macOS .app', 'แอป macOS', 'macOS .app'))}</span>` : ''}
           </div>
         </div>
         <div class="flex gap-2">
@@ -327,12 +327,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           ? `<div class="space-y-1.5">
               <span class="text-[#94bce6]">${esc(L('Reveal Folders', '在文件管理器中打开目录', 'Ordner anzeigen', 'เปิดโฟลเดอร์ในระบบ', 'Mở thư mục'))}</span>
               <div class="flex flex-wrap gap-1.5">
-                ${dataDir ? `<button data-open-dir="${esc(dataDir)}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('VERA20k Data', 'VERA 数据目录', 'VERA20k-Daten', 'ข้อมูล VERA20k', 'Dữ liệu VERA20k'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Maps'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Maps', '地图 Maps', 'Karten', 'แผนที่ Maps', 'Bản đồ Maps'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Mods'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Mods', '模组 Mods', 'Mods', 'ม็อด Mods', 'Bản Mod'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'replays'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Replays', '录像 Replays', 'Replays', 'รีเพลย์', 'Phát lại'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'logs'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Logs', '日志 Logs', 'Protokolle', 'บันทึก Logs', 'Nhật ký Logs'))}</button>` : ''}
-                ${ctx.engine.ra2Dir ? `<button data-open-dir="${esc(ctx.engine.ra2Dir)}" data-create-dir="0" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('RA2 Folder', '原版 RA2 目录', 'RA2-Ordner', 'โฟลเดอร์ RA2', 'Thư mục RA2'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(dataDir)}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('VERA20k Data', 'VERA 数据目录', 'VERA20k-Daten', 'ข้อมูล VERA20k', 'Dữ liệu VERA20k'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Maps'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Maps', '地图 Maps', 'Karten', 'แผนที่ Maps', 'Bản đồ Maps'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Mods'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Mods', '模组 Mods', 'Mods', 'ม็อด Mods', 'Bản Mod'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'replays'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Replays', '录像 Replays', 'Replays', 'รีเพลย์', 'Phát lại'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'logs'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Logs', '日志 Logs', 'Protokolle', 'บันทึก Logs', 'Nhật ký Logs'))}</button>` : ''}
+                ${ctx.engine.ra2Dir ? `<button data-open-dir="${esc(ctx.engine.ra2Dir)}" data-create-dir="0" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('RA2 Folder', '原版 RA2 目录', 'RA2-Ordner', 'โฟลเดอร์ RA2', 'Thư mục RA2'))}</button>` : ''}
               </div>
             </div>`
           : ''
@@ -365,12 +365,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]" title="[graphics]">${esc(gameText(ctx.lang, 'Display'))}</div>
+        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]" title="[graphics]">${esc(gameText(ctx.lang, 'Display'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-extra-anim" type="checkbox" ${es.extraAnimations ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
             <div class="font-semibold text-white" title="extra_animations">${esc(L('Extra Animations', '额外动画特效', 'Zusätzliche Animationen', 'เอฟเฟกต์แอนิเมชันเสริม', 'Hiệu ứng hoạt ảnh phụ'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Cosmetic water/ore sparkles and visual flourishes (matches retail default).',
                 '启用水面反光、矿石闪烁等装饰动画（与原版默认一致）。',
@@ -385,7 +385,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <input id="es-translucent-fog" type="checkbox" ${es.translucentFog ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
             <div class="font-semibold text-white" title="translucent_fog">${esc(L('Translucent Fog of War', '半透明战争迷雾', 'Halbtransparenter Kriegsnebel', 'หมอกสงครามแบบโปร่งแสง', 'Sương mù chiến tranh bán trong suốt'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Show explored terrain through translucent fog while keeping unseen enemies concealed (visual only).',
                 '透过迷雾显示已探索地形，未发现的敌军单位仍保持隐藏（仅客户端表现，不影响联机同步）。',
@@ -400,7 +400,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <input id="es-high-lift" type="checkbox" ${es.highTerrainBuildingLift ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
             <div class="font-semibold text-white" title="high_terrain_building_lift">${esc(L('High-Terrain Building Lift', '高地建筑对齐修正', 'Hochland-Gebäudeausrichtung', 'จัดแนวอาคารบนพื้นที่สูง', 'Căn chỉnh công trình trên đồi cao'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Align buildings on terrain level 15+ to their tile row (original draws 1–2 px lower).',
                 '将海拔 15 级以上高地建筑严格对齐到格行绘制（原版会低 1–2 像素）。',
@@ -414,12 +414,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]" title="[gameplay]">${esc(gameText(ctx.lang, 'Gameplay'))}</div>
+        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]" title="[gameplay]">${esc(gameText(ctx.lang, 'Gameplay'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-pause-focus" type="checkbox" ${es.pauseOnFocusLoss ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
             <div class="font-semibold text-white" title="pause_on_focus_loss">${esc(L('Pause on Focus Loss', '切换窗口时暂停游戏', 'Bei Fokusverlust pausieren', 'หยุดเกมชั่วคราวเมื่อสลับหน้าต่าง', 'Tạm dừng khi chuyển cửa sổ'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Freeze local match simulation while the game window is in the background.',
                 '切出游戏窗口时冻结本地仿真时钟（关闭时后台继续运行，仅静音）。',
@@ -436,7 +436,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
             <span id="es-delay-val" class="font-mono text-[#78c6ff]">${es.inputDelayTicks} ${esc(L('ticks', '帧', 'Ticks', 'ติก', 'tick'))}</span>
           </div>
           <input id="es-input-delay" type="range" min="0" max="30" step="1" value="${es.inputDelayTicks}" class="w-full accent-[#3698ff] cursor-pointer" />
-          <div class="flex items-center justify-between text-[11px] text-[#8ab2dc]">
+          <div class="flex items-center justify-between settings-note text-[#8ab2dc]">
             <span>0 (${esc(L('Instant / Solo', '零延迟/单机', 'Sofort / Solo', 'ทันที / เล่นคนเดียว', 'Tức thì / Đơn'))})</span>
             <span>15 (${esc(L('Retail Default', '原版默认', 'Originalstandard', 'ค่าเดิมต้นฉบับ', 'Mặc định bản gốc'))})</span>
             <span>30</span>
@@ -537,7 +537,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <div>
             <div class="font-semibold text-white flex items-center flex-wrap gap-2">
               <span>${esc(L('Main Menu Music', '主菜单背景音乐', 'Hauptmenü-Musik', 'เพลงประกอบเมนูหลัก', 'Nhạc Nền Menu Chính'))}</span>
-              <span id="ln-music-track-badge" class="px-1.5 py-0.5 rounded-[2px] font-mono text-[10px] bg-[#0a1d38] border border-[#52a0f2]/35 text-[#8cc8ff]">${esc(`${musicTrackState.index + 1}/${musicTrackState.total} · ${musicTrackState.track.title}`)}</span>
+              <span id="ln-music-track-badge" class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note bg-[#0a1d38] border border-[#52a0f2]/35 text-[#8cc8ff]">${esc(`${musicTrackState.index + 1}/${musicTrackState.total} · ${musicTrackState.track.title}`)}</span>
             </div>
           </div>
           <label class="flex items-center gap-1.5 text-xs font-semibold text-[#d4ebff] cursor-pointer shrink-0">
@@ -561,12 +561,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <div id="ln-music-track-pills" class="flex items-center flex-wrap gap-1.5 min-w-0">
             ${renderMenuMusicTrackPillsHtml(musicTrackState.tracks, musicTrackState.index)}
           </div>
-          <button id="ln-music-next" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[11px] font-semibold cursor-pointer shrink-0">${esc(
+          <button id="ln-music-next" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-semibold cursor-pointer shrink-0">${esc(
             L('Next', '下一首', 'Weiter', 'ถัดไป', 'Tiếp')
           )}</button>
         </div>
 
-        <div id="ln-music-track-credit-row" class="text-[10px] text-[#7ca5cf] flex items-center flex-wrap gap-x-1.5 gap-y-0.5" ${
+        <div id="ln-music-track-credit-row" class="settings-note text-[#7ca5cf] flex items-center flex-wrap gap-x-1.5 gap-y-0.5" ${
           formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang) ? '' : 'style="display:none"'
         }>
           <span id="ln-music-track-credit">${esc(formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang))}</span>
@@ -584,7 +584,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
 
         <label class="flex items-center gap-2 pt-1.5 border-t border-[#52a0f2]/15 text-[#c8e4ff] cursor-pointer">
           <input id="ln-music-extra-tracks" type="checkbox" ${ctx.engine.menuMusicExtraTracks ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
-          <span class="text-[11px]">${esc(
+          <span class="settings-note">${esc(
             L(
               'Include bonus rock/metal themes (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
               '启用额外工业 / 金属配乐（Circuits & Anemo — Alexander Nakarada，CC BY 4.0）',
@@ -630,7 +630,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
                 )
               )}">${esc(text('clickSounds'))}</span>
             </label>
-            <button id="ln-ui-click-test" data-ui-click-silent="1" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer shrink-0" title="${esc(
+            <button id="ln-ui-click-test" data-ui-click-silent="1" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-mono font-semibold cursor-pointer shrink-0" title="${esc(
               L('Preview button click sound', '试听按钮点击音效', 'Klickgeräusch testen', 'ทดสอบเสียงคลิกปุ่ม', 'Nghe thử âm nhấn nút')
             )}">▶ ${esc(L('Test', '试听', 'Test', 'ทดสอบ', 'Thử'))}</button>
           </div>
@@ -663,7 +663,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
               typeof window !== 'undefined' &&
               typeof window.Notification === 'function' &&
               window.Notification.permission === 'default'
-                ? `<button id="ln-enable-banners" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer shrink-0">${esc(
+                ? `<button id="ln-enable-banners" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-semibold cursor-pointer shrink-0">${esc(
                     L('Allow Banners', '启用横幅', 'Banner erlauben', 'อนุญาตแบนเนอร์', 'Cho phép thông báo')
                   )}</button>`
                 : ''
@@ -679,11 +679,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
             const checked = ctx.engine.audioCueEvents[kind];
             return `
               <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[2px] bg-[#061224]/70 border border-[#52a0f2]/15" title="${esc(desc)}">
-                <label class="flex items-center gap-2 text-[11px] text-[#d4ebff] cursor-pointer min-w-0 flex-1">
+                <label class="flex items-center gap-2 settings-note text-[#d4ebff] cursor-pointer min-w-0 flex-1">
                   <input data-audio-event="${kind}" type="checkbox" ${checked ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
                   <span class="truncate">${esc(label)}</span>
                 </label>
-                <button data-audio-test="${kind}" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer shrink-0" title="${esc(
+                <button data-audio-test="${kind}" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-mono font-semibold cursor-pointer shrink-0" title="${esc(
                   L('Preview audio cue', '试听提示音', 'Signalton testen', 'ทดสอบเสียงแจ้งเตือน', 'Nghe thử âm báo')
                 )}">▶ ${esc(L('Test', '试听', 'Test', 'ทดสอบ', 'Thử'))}</button>
               </div>
@@ -698,7 +698,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <div class="flex items-center justify-between gap-2">
           <div>
             <div class="font-semibold text-white">${esc(L('Engine & Launcher Updates', '引擎与启动器更新', 'Engine- & Launcher-Updates', 'อัปเดตเอนจิน & ลอนเชอร์', 'Cập Nhật Engine & Launcher'))}</div>
-            <div class="text-[11px] ${ctx.hasPendingUpdate ? 'text-[#fcd34d]' : 'text-[#8ab2dc]'}">${esc(ctx.updateSummary)}</div>
+            <div class="settings-note ${ctx.hasPendingUpdate ? 'text-[#fcd34d]' : 'text-[#8ab2dc]'}">${esc(ctx.updateSummary)}</div>
           </div>
           <button id="ln-check-updates" class="${ctx.hasPendingUpdate ? 'btn-amber' : 'btn-steel'} h-7 px-3 rounded-[2px] font-semibold cursor-pointer shrink-0">${esc(
             L('Check for Updates', '检查更新', 'Nach Updates suchen', 'ตรวจหาอัปเดต', 'Kiểm tra cập nhật')
@@ -706,7 +706,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
         <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer pt-1 border-t border-[#52a0f2]/15">
           <input id="ln-auto-updates" type="checkbox" ${ctx.engine.autoCheckUpdates ? 'checked' : ''} class="accent-[#3698ff]" />
-          <span class="text-[11px]">${esc(L('Check for updates automatically on startup', '启动时自动静默检查新版本', 'Beim Start automatisch nach Updates suchen', 'ตรวจหาอัปเดตอัตโนมัติเมื่อเปิดลอนเชอร์', 'Tự động kiểm tra bản mới khi khởi động'))}</span>
+          <span class="settings-note">${esc(L('Check for updates automatically on startup', '启动时自动静默检查新版本', 'Beim Start automatisch nach Updates suchen', 'ตรวจหาอัปเดตอัตโนมัติเมื่อเปิดลอนเชอร์', 'Tự động kiểm tra bản mới khi khởi động'))}</span>
         </label>
       </div>
       ${
@@ -738,10 +738,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <div class="flex items-center justify-between gap-2">
           <div>
             <div class="font-semibold text-white">${esc(L('Discord Rich Presence & Community', 'Discord 状态同步与社区', 'Discord Rich Presence & Community', 'สถานะ Discord & ชุมชนผู้เล่น', 'Trạng Thái Discord & Cộng Đồng'))}</div>
-            <div class="text-[11px] text-[#8ab2dc] font-mono">${esc(ctx.discordPreview)}</div>
+            <div class="settings-note text-[#8ab2dc] font-mono">${esc(ctx.discordPreview)}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] ${
+            <span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note ${
               !ctx.engine.discordRpcEnabled
                 ? 'bg-[#1a2234] text-[#8eaad0]'
                 : ctx.discordStatus?.connected
@@ -765,7 +765,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
         <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer pt-1 border-t border-[#52a0f2]/15">
           <input id="ln-discord-rpc" type="checkbox" ${ctx.engine.discordRpcEnabled ? 'checked' : ''} class="accent-[#3698ff]" />
-          <span class="text-[11px]">${esc(
+          <span class="settings-note">${esc(
             L(
               'Enable local Discord Rich Presence (shows lobby, Quick Match queue, match, and watch status)',
               '启用本地 Discord Rich Presence（显示房间、排位队列、对局与观战状态）',
@@ -786,15 +786,15 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
               'Discord Application ID (ตัวเลข 17–22 หลัก หรือใช้ VERA20K_DISCORD_APP_ID)',
               'Discord Application ID (17–22 chữ số hoặc đặt biến VERA20K_DISCORD_APP_ID)'
             )
-          )}" class="sc-input flex-1 h-7 px-2 rounded-[2px] font-mono text-[11px]" />
-          <button id="ln-discord-apply" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] font-semibold cursor-pointer shrink-0">${esc(
+          )}" class="sc-input flex-1 h-7 px-2 rounded-[2px] font-mono settings-note" />
+          <button id="ln-discord-apply" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note font-semibold cursor-pointer shrink-0">${esc(
             L('Apply', '应用', 'Anwenden', 'ใช้งาน', 'Áp dụng')
           )}</button>
         </div>
         </details>
         ${
           ctx.engine.discordRpcEnabled && ctx.discordStatus?.lastError
-            ? `<div class="text-[11px] text-[#fbbf24]">${esc(ctx.discordStatus.lastError)}</div>`
+            ? `<div class="settings-note text-[#fbbf24]">${esc(ctx.discordStatus.lastError)}</div>`
             : ''
         }
       </div>
@@ -804,7 +804,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     `;
 
     const root = ctx.openModal(`
-      <div role="dialog" aria-modal="true" aria-label="${esc(text('settings'))}" class="glass-modal settings-dialog rounded-[4px] w-[min(94vw,800px)] max-h-[88vh] flex flex-col overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="${esc(text('settings'))}" class="glass-modal settings-dialog rounded-[4px] flex flex-col overflow-hidden">
         <div class="settings-head">
           <div class="control-center-tabs flex items-center gap-1">
             ${tabBtn('game', gameText(ctx.lang, 'Game Options'))}

@@ -315,6 +315,30 @@ html.atmo-violet-active .brand-logo-aurora {
   max-height: calc(100vh - 2rem);
 }
 
+/* Grow controls from the 1200 × 750 layout. On ultrawide windows the
+   shorter axis limits row height, while panels can use the extra width.
+   The player's Interface size multiplies the result at every resolution. */
+#modal-root, .vera-select-menu {
+  --dialog-unit: calc(clamp(1px, .4px + min(.05vw, .08vh), 1.8px) * var(--ui-scale, 1));
+  --dialog-caption: calc(13 * var(--dialog-unit));
+  --dialog-text: calc(14 * var(--dialog-unit));
+  --dialog-label: calc(15 * var(--dialog-unit));
+  --dialog-title: calc(17 * var(--dialog-unit));
+}
+#modal-root:has(> :is(.settings-dialog, .create-room-dialog, .map-picker)) {
+  padding: 3vmin;
+}
+#modal-root :is(.settings-dialog, .create-room-dialog, .map-picker) select.sc-input {
+  background-size: .65em .36em;
+  background-position: right .8em center;
+  padding-right: 2.3em;
+}
+/* Dropdowns are attached to the body, outside their parent dialog. */
+#modal-root:has(> :is(.settings-dialog, .create-room-dialog, .map-picker)) ~ .vera-select-menu .vera-select-item {
+  font-size: var(--dialog-caption);
+  padding: .45em .7em;
+}
+
 .vera-online-cover-scrim {
   background:
     linear-gradient(

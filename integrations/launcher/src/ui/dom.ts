@@ -184,6 +184,7 @@ export function normalizeBackdropMode(raw: string | undefined): BackdropMode {
 export function applyUiScale(scale: number): void {
   const clamped = normalizeUiScale(scale);
   state.engine.uiScale = clamped;
+  document.documentElement.style.setProperty('--ui-scale', String(clamped / 100));
   // Multiply before dividing so the sizes stay round (18.72px … 24.96px).
   document.documentElement.style.fontSize = `${(clamped * UI_SCALE_BASE_FONT_PX) / 100}px`;
 }
