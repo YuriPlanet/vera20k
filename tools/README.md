@@ -863,9 +863,13 @@ file's size. Debug workspace libraries and metadata with matching Cargo units
 qualify after twenty minutes. So do private Mach-O object files listed in
 a finalized session's work-products index when both are old enough. The
 worker ignores unknown index formats and verifies the object type before
-publishing. Other host libraries
-require an hour, a matching Cargo library fingerprint and, for `shipping`,
-a Cargo profile lock file. Only private, single-link files in registered,
+publishing. Other libraries require an hour, a matching Cargo library
+fingerprint and, for `shipping`, a Cargo profile lock file. Cross builds
+for `x86_64-pc-windows-gnu`, `aarch64-linux-android` and `wasm32-wasip1`
+also qualify for compression of libraries and rustc metadata. They need a
+valid Cargo cache tag, fingerprint directory and profile lock file at both
+checks. Cross-target objects and executables are excluded. This does not
+expand eviction eligibility. Only private, single-link files in registered,
 unlocked caches qualify. Executables, linked files and shared clones are
 skipped. The compressor receives a private
 clone. The worker checks the memory-mapped contents against SHA-256, preserves

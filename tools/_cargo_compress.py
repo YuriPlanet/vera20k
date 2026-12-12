@@ -30,6 +30,9 @@ COMPRESSOR = Path('/opt/homebrew/bin/afsctool')
 SESSION = re.compile('s-[0-9a-z]{10}-[0-9a-z]{7}-[0-9a-z]{25}')
 CRATE = re.compile('[a-zA-Z0-9_]+-[0-9a-z]{13}')
 METADATA = ('dep-graph.bin', 'query-cache.bin')
+CROSS_TARGETS = ('x86_64-pc-windows-gnu', 'aarch64-linux-android', 'wasm32-wasip1')
+CARGO_TAG = (b'Signature: 8a477f597d28d172789f06886806bc55\n'
+             b'# This file is a cache directory tag created by cargo.\n')
 LIBRARY = re.compile(r'lib([A-Za-z0-9_]+)-([0-9a-f]{16})\.(?:rlib|rmeta)')
 # macOS sys/attr.h, ATTR_CMNEXT_PRIVATESIZE. A shared clone can cost
 # more disk space after compression, even with an excellent ratio.
@@ -104,10 +107,48 @@ def _listed_object(path: Path) -> bool:
     return os.fsencode(path.name) in OBJECT_RECORD.findall(_products(index))
 
 
+def _cross_profile(profile: Path) -> bool:
+    # Cross builds have no host profile_use_unix entry. Require Cargo's own
+    # target directory marker and completed profile layout, also at publication.
+    tag = profile.parent / 'CACHEDIR.TAG'
+    lock = profile / '.cargo-lock'
+    units = profile / '.fingerprint'
+    if (profile.parent.name not in CROSS_TARGETS or profile.name not in cargo_run.HOST_PROFILES
+            or profile.parent.is_symlink() or profile.is_symlink() or units.is_symlink()
+            or not units.is_dir() or tag.is_symlink() or lock.is_symlink()
+            or not tag.is_file() or not lock.is_file()):
+        return False
+    if cache._regular(tag).st_nlink != 1 or cache._regular(lock).st_nlink != 1:
+        return False
+    with tag.open('rb') as handle:
+        return handle.read(len(CARGO_TAG)) == CARGO_TAG
+
+
+def _profiles(target: Path, entry: dict):
+    for name in (*cargo_run.HOST_PROFILES, 'shipping'):
+        profile = target / name
+        if not (profile / '.fingerprint').is_dir():
+            continue
+        if name == 'shipping':
+            marker = profile / '.cargo-lock'
+            if marker.is_symlink() or not marker.is_file():
+                continue
+        elif name not in entry.get('profile_use_unix', {}):
+            continue
+        yield profile
+    for triple in CROSS_TARGETS:
+        directory = target / triple
+        if not directory.is_symlink() and directory.is_dir():
+            for name in cargo_run.HOST_PROFILES:
+                profile = directory / name
+                if _cross_profile(profile):
+                    yield profile
+
+
 def _outputs(profile: Path):
     # Match the package directory AND Cargo's completed library fingerprint.
     # This also recognizes shipping builds, which the host binary resolver
-    # does not register as a profile. No cross-target paths or executables.
+    # does not register as a profile. Executables are never candidates.
     deps = profile / 'deps'
     if deps.is_dir():
         cache._plain(deps)
@@ -140,7 +181,8 @@ def _outputs(profile: Path):
                 index = session / 'work-products.bin'
                 try:
                     info = index.lstat()
-                    if stat.S_ISREG(info.st_mode) and info.st_mtime <= time.time() - 2 * MIN_AGE:
+                    if (profile.parent.name not in CROSS_TARGETS and stat.S_ISREG(info.st_mode)
+                            and info.st_mtime <= time.time() - 2 * MIN_AGE):
                         identity = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
                         for path in _large_objects(index, identity):
                             yield path, 2 * MIN_AGE
@@ -168,18 +210,9 @@ def _candidates(root: Path, store: Path, now: float, *, low_space=False):
                 or not Path(entry['checkout'], '.git').exists()
                 or cache._owned_root(entry['checkout'], target, store, stores) != target):
             continue
-        for profile in (*cargo_run.HOST_PROFILES, 'shipping'):
-            fingerprints = target / profile / '.fingerprint'
-            if not fingerprints.is_dir():
-                continue
-            if profile == 'shipping':
-                marker = target / profile / '.cargo-lock'
-                if marker.is_symlink() or not marker.is_file():
-                    continue
-            elif profile not in entry.get('profile_use_unix', {}):
-                continue
-            cache._plain(fingerprints)
-            for path, age in _outputs(target / profile):
+        for profile in _profiles(target, entry):
+            cache._plain(profile / '.fingerprint')
+            for path, age in _outputs(profile):
                 try:
                     info = path.lstat()
                 except FileNotFoundError:
@@ -218,6 +251,8 @@ def _digest(path: Path):
 
 def _compress(store: Path, scratch: Path, candidate) -> int:
     negative_size, stamp, path, target, entry = candidate
+    parts = path.relative_to(target).parts
+    cross = target / parts[0] / parts[1] if parts[0] in CROSS_TARGETS else None
     with tempfile.TemporaryDirectory(dir=scratch) as work:
         copy = Path(work) / 'metadata'
         with _guard(store, target, entry):
@@ -229,6 +264,13 @@ def _compress(store: Path, scratch: Path, candidate) -> int:
                     or before.st_dev != scratch.stat().st_dev
                     or shutil.disk_usage(scratch).free < STAGING_RESERVE + 2 * before.st_size):
                 return 0
+            if cross is not None:
+                if not _cross_profile(cross) or path.suffix == '.o':
+                    return 0
+                if path.name in METADATA:
+                    with path.open('rb') as handle:
+                        if handle.read(4) != b'RSIC':
+                            return 0
             if path.suffix == '.o' and not _listed_object(path):
                 return 0
             if path.suffix in ('.rlib', '.rmeta'):
@@ -261,6 +303,7 @@ def _compress(store: Path, scratch: Path, candidate) -> int:
         with _guard(store, target, entry):
             cache._regular(path)
             if (cache._identity(path) != identity or cache._identity(copy) != verified
+                    or (cross is not None and not _cross_profile(cross))
                     or not _private(path, before.st_size)
                     or (path.suffix == '.o' and not _listed_object(path))):
                 return 0

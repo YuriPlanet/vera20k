@@ -245,3 +245,60 @@ class Graphs(unittest.TestCase):
             self.assertEqual(self.visit()['files'], 1)
         self.assertTrue(small.stat().st_flags & comp.UF_COMPRESSED)
         self.assertEqual(self.graph.stat().st_ino, self.info.st_ino)
+
+    def cross_graph(self, triple='x86_64-pc-windows-gnu'):
+        os.utime(self.graph, None)
+        target = self.target / triple
+        path = target / self.graph.relative_to(self.target)
+        path.parent.mkdir(parents=True)
+        (target / 'debug/.fingerprint').mkdir()
+        path.write_bytes(b'RSIC' + bytes(3 * 1024**2))
+        os.utime(path, (self.old, self.old))
+        return target, path
+
+    def test_only_tagged_cross_profiles_with_compiler_metadata_qualify(self):
+        target, path = self.cross_graph()
+        stamp = target / 'CACHEDIR.TAG'
+        lock = target / 'debug/.cargo-lock'
+        self.assertEqual(self.visit()['files'], 0)
+        stamp.write_bytes(comp.CARGO_TAG)
+        self.assertEqual(self.visit()['files'], 0)
+        lock.touch()
+        stamp.write_bytes(b'unknown origin')
+        self.assertEqual(self.visit()['files'], 0)
+        stamp.write_bytes(comp.CARGO_TAG)
+        for other in (path.with_name('query-cache.bin'), target / 'debug/game.exe'):
+            other.write_bytes(bytes(2 * 1024**2))
+            os.utime(other, (self.old, self.old))
+        before = comp._digest(path), path.stat().st_mtime_ns
+        with cargo_run.file_lock(self.store / 'checkouts' / (self.namespace + '.lock'), time.monotonic()):
+            self.assertEqual(self.visit()['files'], 0)
+        self.assertEqual(self.visit()['files'], 1)
+        self.assertEqual((comp._digest(path), path.stat().st_mtime_ns), before)
+        self.assertFalse((target / 'debug/game.exe').stat().st_flags)
+        self.assertFalse(path.with_name('query-cache.bin').stat().st_flags)
+
+    def test_linked_or_unrecognized_cross_targets_are_skipped(self):
+        target, path = self.cross_graph('other-triple')
+        (target / 'CACHEDIR.TAG').write_bytes(comp.CARGO_TAG)
+        (target / 'debug/.cargo-lock').touch()
+        (self.target / 'aarch64-linux-android').symlink_to(target)
+        self.assertEqual(self.visit()['files'], 0)
+        self.assertFalse(path.stat().st_flags)
+
+    def test_cross_profile_must_still_exist_at_publication(self):
+        target, path = self.cross_graph('aarch64-linux-android')
+        tag = target / 'CACHEDIR.TAG'
+        tag.write_bytes(comp.CARGO_TAG)
+        (target / 'debug/.cargo-lock').touch()
+        before = path.stat()
+        run = subprocess.run
+        def intervening_build(command, **kwargs):
+            result = run(command, **kwargs)
+            if command[0] == comp.COMPRESSOR:
+                tag.unlink()
+            return result
+        with patch.object(subprocess, 'run', side_effect=intervening_build):
+            self.assertEqual(self.visit()['files'], 0)
+        self.assertFalse(tag.exists())
+        self.assertEqual(before.st_ino, path.stat().st_ino)
