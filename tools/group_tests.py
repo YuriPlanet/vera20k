@@ -105,6 +105,12 @@ class Crate:
         Empty when the filter names no group: libtest matches a filter anywhere
         in a test's path, so one counts only when it starts with a listed prefix.
         """
+        # Prefixes inside a module may be partial (sim::a), but the crate's
+        # first segment must be complete. A bare simulation_* test can live
+        # anywhere, including outside the group whose prefix is "sim".
+        first, separator, _ = text.partition('::')
+        if not separator or not any(prefix.partition('::')[0] == first for prefix, _ in self.prefixes):
+            return []
         own = self.group_of(text)
         if own is None:
             return []

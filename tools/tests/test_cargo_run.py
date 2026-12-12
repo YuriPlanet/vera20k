@@ -326,6 +326,12 @@ class CargoRunTests(unittest.TestCase):
                 ([*core, '--', 'sim::ammo', '--skip', 'sim::combat', '--exact'], ['sim']),
                 ([*core, 'sim::combat::', '--', 'sim::world::tests'], ['sim-combat', 'sim-world']),
                 ([*core, 'sim::'], None),               # more groups than FOCUS_GROUPS
+                # A bare substring beginning with the module name must never
+                # narrow a mixed run and silently omit the other matches.
+                ([*core, 'simulation_hash_and_save_preserve_pending_projectile'], None),
+                ([*core, '--', 'simulation_config_hash_changes_with_resolved_sequence_layout',
+                  'simulation_hash_and_save_preserve_pending_projectile', 'sim::temporal::tests::warp'], None),
+                ([*core, 'simulation::save'], None),
                 ([*core, 'wall_sale_detach'], None),    # may match anywhere in the crate
                 ([*core, 'sim::combat::', 'reloads'], None),
                 (core, None),
