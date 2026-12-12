@@ -38,7 +38,7 @@ COMPARISON_FILENAME = "comparison.json"
 DEFAULT_TIMEOUT_SECONDS = 60.0
 MAX_TIMEOUT_SECONDS = 300.0
 EXPECTED_CHILD_ARTIFACTS = frozenset(("capture.json", "frame.bgra"))
-CONFIG_FILENAME = "config.toml"
+CONFIG_FILENAME = "VERA.INI"
 
 
 def _require_new_run_directory(run_directory: Path) -> Path:

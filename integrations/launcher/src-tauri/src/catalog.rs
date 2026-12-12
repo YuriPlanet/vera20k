@@ -1,9 +1,9 @@
-use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir};
+use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir, vera_profile_dir};
 use crate::map_preview::{
     decode_map_preview_pack_png, ensure_cached_thumbnail, find_vera_engine_cached_preview,
 };
 use crate::vera_cli::{
-    build_config_toml, build_config_toml_with_settings, now_unix_ms, prune_old_runs,
+    game_directory, launch_settings, now_unix_ms, prune_old_runs,
     restore_main_window, snapshot_engine_log, start_handoff_watcher, EngineExitEvent,
     EngineRunningState, LaunchResponse, RunningEngine,
 };
@@ -392,7 +392,7 @@ pub fn scan_local_maps(
     ra2_dir: Option<&str>,
     custom_maps_dir: Option<&str>,
 ) -> LocalMapCatalog {
-    let data_dir = vera_data_dir(vera_bin);
+    let data_dir = vera_profile_dir(vera_bin);
     let mut scan_targets: Vec<(PathBuf, &'static str)> = vec![
         (app_data_dir().join("generated-maps"), "generated"),
         (data_dir.join("Maps"), "vera-maps"),
@@ -525,7 +525,7 @@ fn parse_mod_ini(mod_dir: &Path, folder_name: &str) -> LocalModEntry {
 }
 
 pub fn scan_local_mods(vera_bin: Option<&str>) -> LocalModCatalog {
-    scan_local_mods_in_dir(&vera_data_dir(vera_bin).join("Mods"))
+    scan_local_mods_in_dir(&vera_profile_dir(vera_bin).join("Mods"))
 }
 
 pub fn scan_local_mods_in_dir(mods_dir: &Path) -> LocalModCatalog {
@@ -726,7 +726,7 @@ fn find_matching_map_file(vera_bin: &str, map_name: &str) -> Option<PathBuf> {
     if map_name.is_empty() || map_name.contains(['/', '\\']) {
         return None;
     }
-    let data_dir = vera_data_dir(Some(vera_bin));
+    let data_dir = vera_profile_dir(Some(vera_bin));
     let search_dirs = [
         data_dir.join("Maps"),
         data_dir.join("Maps").join("Random Maps"),
@@ -823,15 +823,6 @@ pub fn launch_replay_managed(
                 fs::create_dir_all(&dir)
                     .map_err(|e| format!("Failed to create replay run dir: {e}"))?;
                 prune_old_runs(&runs_root, "replay-", 5);
-                let _ = fs::write(
-                    dir.join("config.toml"),
-                    build_config_toml_with_settings(
-                        ra2_dir,
-                        None,
-                        Some(&launcher_cfg.player_name),
-                        &launcher_cfg.engine_settings,
-                    ),
-                );
                 let dest_json = dir.join("replay.json");
                 if is_gz {
                     let src_file = File::open(src_path)
@@ -879,6 +870,8 @@ pub fn launch_replay_managed(
 
     let target_json_str = target_json.to_string_lossy().to_string();
     let mut cmd = Command::new(vera_bin);
+    game_directory(&mut cmd, vera_bin, ra2_dir);
+    launch_settings(&mut cmd, &launcher_cfg.player_name, &launcher_cfg.engine_settings);
     if !use_bundle {
         cmd.current_dir(&run_dir);
     }
@@ -1147,21 +1140,10 @@ pub fn render_map_preview_in_dir(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    if is_macos_app_bundle_exe(exe_path) {
-        let data_dir = vera_data_dir(Some(vera_bin));
-        let cfg_path = data_dir.join("config.toml");
-        if !cfg_path.is_file() {
-            let _ = fs::create_dir_all(&data_dir);
-            let _ = fs::write(&cfg_path, build_config_toml(ra2_dir, None));
-        }
-    } else {
+    game_directory(&mut cmd, vera_bin, ra2_dir);
+    if !is_macos_app_bundle_exe(exe_path) {
         fs::create_dir_all(work_dir)
             .map_err(|e| format!("Failed to create map-pic work dir: {e}"))?;
-        fs::write(
-            work_dir.join("config.toml"),
-            build_config_toml(ra2_dir, None),
-        )
-        .map_err(|e| format!("Failed to write map-pic config.toml: {e}"))?;
         cmd.current_dir(work_dir);
     }
 
@@ -1220,7 +1202,7 @@ pub fn inspect_map_card_previews_blocking(
     map_paths: &[String],
 ) -> Vec<MapCardPreview> {
     let cache_dir = app_data_dir().join("map-previews");
-    let vera_previews_dir = vera_data_dir(vera_bin).join("MapPreviews");
+    let vera_previews_dir = vera_profile_dir(vera_bin).join("MapPreviews");
     inspect_map_card_previews_in_dir(map_paths, &cache_dir, Some(&vera_previews_dir))
 }
 
@@ -1347,7 +1329,7 @@ pub fn get_cached_map_preview_paths_blocking(
     map_paths: &[String],
 ) -> Vec<String> {
     let cache_dir = app_data_dir().join("map-previews");
-    let vera_previews_dir = vera_data_dir(vera_bin).join("MapPreviews");
+    let vera_previews_dir = vera_profile_dir(vera_bin).join("MapPreviews");
     get_cached_map_preview_paths_in_dir(map_paths, &cache_dir, Some(&vera_previews_dir))
 }
 
@@ -1539,7 +1521,7 @@ pub fn import_map_files(
     vera_bin: Option<&str>,
     src_paths: &[String],
 ) -> Result<Vec<LocalMapEntry>, String> {
-    let dest_dir = vera_data_dir(vera_bin).join("Maps");
+    let dest_dir = vera_profile_dir(vera_bin).join("Maps");
     import_map_files_into_dir(src_paths, &dest_dir)
 }
 

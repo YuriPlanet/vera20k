@@ -12,7 +12,7 @@ VERA20K lässt sich auf 64-Bit-ARM-Linux-Hosts bauen und ausführen, darunter AR
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # ra2_dir vor dem Start setzen
+cp VERA.INI.example VERA.INI    # GameDir vor dem Start setzen
 cargo build --release --bin vera20k
 ```
 

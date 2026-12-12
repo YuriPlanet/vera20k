@@ -9,7 +9,7 @@ native comparator or a gameplay/pixel parity certification.
 
 A profile selecting the exact normal `RandMap.Sed` record can observe a generated
 match. Place the desired seed as `RandMap.Sed` in the `Maps` folder of the
-capture's `[paths] settings_dir`, a private profile, never the player's. The
+capture's working folder, a private profile, never the player's. The
 capture runs the existing setup generator and acceptance before normal launch
 regeneration. Setup rewrites `RandMap.Sed` and writes `RandMap.img` in that
 folder; the game folder is not written. The `.SED` seed controls MapGen, while
@@ -714,8 +714,8 @@ python tools/render_depth_fixture.py /absolute/ordinary-tele-magnetic.map --magn
 ```
 
 Copy the profile and set its selected map to that absolute path. Use the capture
-command below with an isolated settings directory and `input_delay_ticks = 2`
-in its `config.toml`. Attack at step 12 and Stop at step 24 exercise firing,
+command below with an isolated settings directory and `[VERA] InputDelayTicks=2`
+in its `VERA.INI`. Attack at step 12 and Stop at step 24 exercise firing,
 lifting, interrupted fade and Wave cleanup through ordinary commands. For a
 shot-in-progress image, copy the profile with `ticks = 20` and remove commands
 at or after step 20. Run the same map/profile/config bytes before and after the
@@ -921,7 +921,7 @@ presentation pacing. It is cadence metadata, not GPU duration or ordinary play
 FPS, and does not participate in deterministic comparisons.
 
 Build through the shared Cargo owner, then run from the checkout with an existing
-`config.toml` pointing at retail assets; the capture renders at zoom 100% with the
+`VERA.INI` pointing at retail assets; the capture renders at zoom 100% with the
 Normal sidebar unless the profile's `presentation` says otherwise. All supplied paths
 must be absolute without symlink ancestors; use canonical temporary paths on macOS.
 The output parent must exist,
@@ -936,7 +936,7 @@ env -u RA2_DIR python -m tools.map_observation \
   --output /absolute/evidence/new-map-observation
 ```
 
-A capture reads no mod from config.toml and no VERA.INI. To observe a mod, or a
+A capture reads startup settings from VERA.INI and ignores the saved mod and interactive options. To observe a mod, or a
 chosen [Ares setting](../docs/en/ares.md#the-ares-setting), run the binary itself with
 `--mod FOLDER` before `--tactical-capture` and `--ares Auto|On|Off` among its options
 (as a `-SPAWN` launch's `[Settings] Ares=`); the wrapper passes neither.
@@ -1099,7 +1099,7 @@ first before Process. The optional type filter keeps its 10000-step capture with
 the fixed sample budget. The [destination evidence owner](spatial_oracle/infantry_teleport_destination.md#production-integration-and-validation)
 records the observed arrival, NavCom cleanup, Guard return and GPU/input identities.
 
-A new wrapper v8 bundle contains sealed `profile.json`, `config.toml` and
+Use a private working folder with a minimal VERA.INI. The bundle copies the whole file, including any personal preferences it contains. A new wrapper v8 bundle contains sealed `profile.json`, `VERA.INI` and
 `contract.json` copies, plus `stdout.log`, `stderr.log`, `run.json` and the child's
 atomically published `child-output/{capture.json,frame.bgra}`. Runtime still reads
 the supplied original paths; retaining copies does not redirect the game loader.

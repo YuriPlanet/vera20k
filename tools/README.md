@@ -9,7 +9,7 @@ oracle families index their own fixtures and producers.
 | --- | --- |
 | Build the optional browser client and minimal preview page | [Wasm guide](../docs/en/wasm.md), `python3 tools/wasm/build.py` |
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
-| Give a new worktree its ignored `ini/` and `config.toml`, or a clone its `config.toml`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
+| Give a new worktree its ignored `ini/` and `VERA.INI`, or a clone its `VERA.INI`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
 | Plan the fast PR CI gate's Rust, Python and diff-scoped test groups | `.github/workflows/pr-fast.yml`, `python -m tools.pr_fast_plan` |
 | Play a client built on the relay protocol crate of every build the lobby admits against a relay change (CI only) | `.github/workflows/relay-compat.yml`, `tools/relay_compat.py` |
@@ -358,7 +358,7 @@ real cost. Existing shared caches are neither deleted nor trusted.
 `--target-dir`, `--manifest-path`, `--config` and `--message-format` are reserved
 by the runner. Other Cargo/test arguments and the caller's environment pass through.
 Tests must select `--lib`. The runner does not give a new worktree the ignored `ini/`
-and `config.toml`; `python -m tools.prepare_checkout` does.
+and `VERA.INI`; `python -m tools.prepare_checkout` does.
 
 To extract retail INIs into a fresh clone's `ini/`, build the extractor through
 the shared owner, then resolve its recorded executable:
@@ -370,7 +370,7 @@ python -m tools.cargo_run --resolve extract-ini --profile debug
 
 Run the returned absolute path with your Yuri's Revenge game folder as its
 argument. Quote both paths; in PowerShell, prefix the executable path with `&`.
-If the argument is omitted, the extractor reads `RA2_DIR`, then `config.toml`.
+If the argument is omitted, the extractor reads `RA2_DIR`, then `VERA.INI`.
 
 A label preserves every executable reported by **that Cargo invocation**, including
 fresh cache hits, under `<git-common-dir>/owned-builds/artifacts/<label>`.
@@ -757,10 +757,10 @@ or retail install is needed; Unicorn exercises synthetic x86 in the runner failu
 This protects native execution contracts; it does not reproduce retail goldens.
 
 Two existing checks require private sealed evidence and are explicitly skipped
-by default, even when a local `config.toml` happens to exist:
+by default, even when a local `VERA.INI` happens to exist:
 
 - Tactical environment preflight: the pinned archive and font from
-  `tactical_certification/profiles/soviet-radar-online-v3.json`, a project `config.toml`,
+  `tactical_certification/profiles/soviet-radar-online-v3.json`, a project `VERA.INI`,
   and that profile's Windows environment. Set `VERA20K_TEST_PROJECT_DIR` to the
   configured checkout (defaults to this checkout).
 - Historical title differential: Windows plus `VERA20K_SHELL_GUARD`,

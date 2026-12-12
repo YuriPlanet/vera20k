@@ -21,7 +21,7 @@ Markers at the picture's edges are then moved inward until their whole sprite fi
 
     python3 -m tools.map_render --map /abs/map.yrm --output /abs/preview.png
 
-Run it from a checkout whose config.toml points at the retail game, with a
+Run it from a checkout whose VERA.INI points at the retail game, with a
 ``fast`` or release vera20k built there (or ``--executable``/``--build-label``).
 The run logs to the checkout's ``logs/map-picture.log``.
 """
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--map', type=Path, required=True, help='Absolute path to the map file')
     parser.add_argument('--output', type=Path, required=True, help='Absolute path of the PNG to write')
     parser.add_argument('--width', type=int, default=1200, help='Widest picture to write (default 1200)')
-    parser.add_argument('--cwd', type=Path, default=Path.cwd(), help='Checkout with config.toml (default: here)')
+    parser.add_argument('--cwd', type=Path, default=Path.cwd(), help='Checkout with VERA.INI (default: here)')
     binary = parser.add_mutually_exclusive_group()
     binary.add_argument('--executable', type=Path)
     binary.add_argument('--build-label')

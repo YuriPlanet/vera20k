@@ -89,8 +89,8 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# عدّل config.toml واضبط ra2_dir على مجلد اللعبة قبل التشغيل:
+cp VERA.INI.example VERA.INI
+# عدّل VERA.INI واضبط GameDir على مجلد اللعبة قبل التشغيل:
 cargo run --release --bin vera20k
 ```
 

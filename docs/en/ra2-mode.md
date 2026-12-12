@@ -15,7 +15,7 @@ A new profile starts in Yuri's Revenge.
 - **Files.** The game reads Red Alert 2's archives first (`ra2.mix` and the
   others without `md`) and uses Yuri's Revenge's only for what they lack. Its
   rules are `rules.ini`, `art.ini`, `ai.ini` and the theater INIs without `md`,
-  whatever `config.toml`'s `[ini]` says. Its text is `ra2.csf`, with
+  whatever `VERA.INI`'s `[INI]` says. Its text is `ra2.csf`, with
   `ra2md.csf` for labels it lacks, and its subtitles `subtitle.txt`.
 - **Menus.** The campaign menu shows Red Alert 2's three emblems: Allied, Boot
   Camp and Soviet. Play Movies lists the Red Alert 2 missions you have reached.
@@ -53,7 +53,7 @@ RA2 Mode is part of your game's rules, which players compare before a match.
 A player in RA2 Mode cannot play with players in Yuri's Revenge. When a room
 or a start refuses, that player's game names RA2 Mode, the other players'
 games list it among the reasons another game can differ, and an online room
-says the player has "RA2 Mode or the INI files named in config.toml". Quick
+says the player has "RA2 Mode or the INI files named in VERA.INI". Quick
 Match plays Yuri's Revenge and asks you to turn RA2 Mode off. Players who all
 have it on play together ([Networking](Networking.md)). The browser version
 has no RA2 Mode.

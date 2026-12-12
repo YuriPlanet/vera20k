@@ -143,29 +143,29 @@ from newly available files. Restart after changing a mod's definition.
 
 ## Host configuration
 
-The host can supply default INI roots in `config.toml`. A selected mod can override them with the declarations above.
+The host can supply default INI roots in `VERA.INI`. A selected mod can override them with the declarations above.
 
-```toml
-[ini]
-profile = "custom"
-rules = "example-rules.ini"
-art = "example-art.ini"
-ai = "example-ai.ini"
-sound = "example-sound.ini"
-eva = "example-eva.ini"
-theater_suffix = "example"
-theme = "example-theme.ini"
-battle = "example-battle.ini"
-mission = "example-mission.ini"
-mapsel = "example-mapselect.ini"
-modes = "example-modes.ini"
-map_catalog = "example-maps.pkt"
+```ini
+[INI]
+Profile=custom
+Rules=example-rules.ini
+Art=example-art.ini
+AI=example-ai.ini
+Sound=example-sound.ini
+EVA=example-eva.ini
+TheaterSuffix=example
+Theme=example-theme.ini
+Battle=example-battle.ini
+Mission=example-mission.ini
+MapSel=example-mapselect.ini
+Modes=example-modes.ini
+MapCatalog=example-maps.pkt
 ```
 
 `yr` is the default profile and uses the stock triplet. `custom` requires all
 three Rules/Art/AI names. `auto` validates the stock triplet; it does not
 discover a mod. The optional entries use the same defaults and validation
-as `[Files]`. Host `[ini]` settings do not select archive names.
+as `[Files]`. Host `[INI]` settings do not select archive names.
 
 ## Inspection
 
@@ -178,7 +178,7 @@ asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <g
 
 `--mod-dir` uses the same filename selection as the game, overlays the selected
 folder’s files and applies its extension requirement. It does not use the desktop's selected mod.
-Without it, INI commands use the host's `[ini]` settings unless
+Without it, INI commands use the host's `[INI]` settings unless
 `--ini-profile yr|auto|custom` replaces them as a unit. A CLI custom profile
 must supply `--rules-ini`, `--art-ini` and `--ai-ini` together.
 

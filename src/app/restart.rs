@@ -63,6 +63,8 @@ fn command(
     package: Option<PathBuf>,
     executable: PathBuf,
 ) -> Command {
+    // A packaged app may have changed working directory since launch.
+    let args = restart_args(args, crate::util::config::requested_settings_dir());
     let args = match restart {
         Restart::Mod => {
             crate::app::mods::take_switch(args).map_or_else(|_| Vec::new(), |(_, rest)| rest)
@@ -91,9 +93,28 @@ fn command(
     command
 }
 
+fn restart_args(mut args: Vec<OsString>, directory: Option<&std::path::Path>) -> Vec<OsString> {
+    if let Some(dir) = directory
+        && let Some(i) = args.iter().position(|arg| arg == "--settings-dir")
+        && let Some(value) = args.get_mut(i + 1)
+    {
+        *value = dir.as_os_str().to_owned();
+    }
+    args
+}
+
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_selection_survives_a_changed_working_folder() {
+        let args = ["--settings-dir", "relative", "-WIN"]
+            .map(Into::into)
+            .to_vec();
+        let next = restart_args(args, Some(std::path::Path::new("/original/relative")));
+        assert_eq!(next, ["--settings-dir", "/original/relative", "-WIN"]);
+    }
 
     #[test]
     fn edition_restart_removes_only_the_ra2_override() {

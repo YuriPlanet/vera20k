@@ -8,7 +8,7 @@
 //! original game does not depend on whether the installation also has Ares.
 //!
 //! This module decides which mod a launch uses: the `--mod <folder>` or
-//! `--no-mod` switch, else config.toml's `[paths] mod`. A choice that cannot
+//! `--no-mod` switch, else VERA.INI's `[Paths] Mod`. A choice that cannot
 //! be used never stops the game: the launch plays the original and the main
 //! menu says why.
 //!
@@ -48,7 +48,7 @@ const START_RECORD: &str = "mod-start.txt";
 /// good: its first frames, with the mod's own menu art and movie, have drawn.
 const MENU_SETTLE: Duration = Duration::from_secs(2);
 
-/// A launch switch's choice, which takes the place of config.toml's.
+/// A launch switch's choice, which takes the place of VERA.INI's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModSwitch {
     /// `--mod <folder>`.
@@ -177,7 +177,7 @@ pub struct Mods {
     record: Option<StartRecord>,
     /// When [`poll`] first saw the main menu at rest, this time it is.
     menu_rest_since: Option<Instant>,
-    /// The folder config.toml asks for, as written there, whatever this run
+    /// The folder VERA.INI asks for, as written there, whatever this run
     /// plays: a switch, a missing folder or a start that died can differ.
     kept: Option<String>,
     /// The Mods page's rows while it is open (`App::open_mods_page`): what
@@ -276,7 +276,7 @@ impl Mods {
     }
 
     /// The switch that gives a run this program starts the same mod, or none:
-    /// such a run must not choose for itself from config.toml.
+    /// such a run must not choose for itself from VERA.INI.
     pub fn child_args(&self) -> Vec<OsString> {
         self.active
             .as_ref()
@@ -304,7 +304,7 @@ impl Mods {
         row.folder.as_deref() == self.active.as_ref().map(|active| active.folder.as_str())
     }
 
-    /// Whether `row` is what config.toml asks the next start for.
+    /// Whether `row` is what VERA.INI asks the next start for.
     fn kept_is(&self, row: &Listed) -> bool {
         match (row.folder.as_deref(), self.kept.as_deref()) {
             (None, None) => true,
@@ -316,7 +316,7 @@ impl Mods {
     /// The Mods page's `selected` row, when Use This Mod has something to
     /// do: nothing this version cannot play, and not the row that this run
     /// plays and the next start would pick anyway. The row in use still
-    /// counts while config.toml asks for another, so No mod takes back a
+    /// counts while VERA.INI asks for another, so No mod takes back a
     /// choice that could not be loaded.
     pub fn switch_to(&self, selected: Option<usize>) -> Option<&Listed> {
         let row = self.page.as_ref()?.get(selected?)?;
@@ -429,7 +429,7 @@ fn resolve(
     })
 }
 
-/// The folder a launch asks for: its switch's, else config.toml's where
+/// The folder a launch asks for: its switch's, else VERA.INI's where
 /// `config_counts`.
 fn wanted<'a>(
     paths: &'a PathsConfig,
@@ -538,7 +538,7 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
         .into_iter()
         .filter(|path| file_system::is_dir(path))
         .filter_map(|dir| {
-            // A name that is not Unicode text cannot be written to config.toml.
+            // A name that is not Unicode text cannot be written to VERA.INI.
             let folder = dir.file_name()?.to_str()?.to_owned();
             if left_by_a_system(&folder) {
                 return None;
@@ -607,51 +607,19 @@ pub fn left_by_a_system(name: &str) -> bool {
 
 impl Mods {
     /// Keep the Mods screen's choice for the next start: `folder`, or the
-    /// original game, as `[paths] mod` in the config.toml this process reads
-    /// ([`write_choice`]).
+    /// original game, as `[Paths] Mod` in the VERA.INI this process reads.
     pub fn keep_choice(
         &mut self,
         paths: &PathsConfig,
         folder: Option<&str>,
     ) -> std::io::Result<()> {
-        let config = crate::util::config::GameConfig::path()
-            .ok_or_else(|| std::io::Error::other("config.toml has no place"))?;
-        self.keep_choice_in(&config, paths, folder)
-    }
-
-    fn keep_choice_in(
-        &mut self,
-        config: &Path,
-        paths: &PathsConfig,
-        folder: Option<&str>,
-    ) -> std::io::Result<()> {
-        write_choice(config, paths, folder)?;
+        let value = crate::util::config::ini_value(folder.unwrap_or_default())?;
+        crate::app::persistence::profile_file::update(paths.settings_dir(), |bytes| {
+            crate::util::ini_writer::set_ini_values(bytes, "Paths", &[("Mod", &value)])
+        })?;
         self.kept = folder.map(str::to_owned);
         Ok(())
     }
-}
-
-/// `folder`, or the original game, as `[paths] mod` in `config`. The rest of
-/// the file stays as it is.
-fn write_choice(config: &Path, paths: &PathsConfig, folder: Option<&str>) -> std::io::Result<()> {
-    use crate::util::config::set_paths_key;
-    let text = match file_system::read_to_string(config) {
-        Ok(text) => text,
-        // A game run from the game folder has no config.toml; a new one must
-        // name that folder to be read at all.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let ra2_dir = paths.ra2_dir.to_str().ok_or_else(|| {
-                std::io::Error::other("the game folder's path is not Unicode text")
-            })?;
-            set_paths_key("", "ra2_dir", ra2_dir)
-        }
-        Err(error) => return Err(error),
-    };
-    // A blank name is no mod (`PathsConfig::mod_name`).
-    file_system::write(
-        config,
-        set_paths_key(&text, "mod", folder.unwrap_or_default()),
-    )
 }
 
 /// A run's hold on `mod-start.txt`: the file names the mod being started and
@@ -718,8 +686,7 @@ fn claim(path: &Path, folder: &str) -> std::io::Result<Claim> {
 /// Decide this launch's mod.
 ///
 /// `hidden` is a run with a sealed set-up (a capture, a map picture): it
-/// reads no choice from config.toml, as it reads no VERA.INI, and uses a mod
-/// only when a switch names one.
+/// ignores the saved choice and uses a mod only when a switch names one.
 pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> Mods {
     let mut mods = Mods {
         kept: paths.mod_name().map(str::to_owned),
@@ -817,12 +784,7 @@ impl Mods {
     /// `-SPAWN`, a replay, or a launch that leaves the main menu directly. A
     /// mod that did not load stays on record, and the player is told what to
     /// do.
-    pub fn finish_start(
-        &mut self,
-        error_card: bool,
-        rules_loaded: bool,
-        straight_to_match: bool,
-    ) {
+    pub fn finish_start(&mut self, error_card: bool, rules_loaded: bool, straight_to_match: bool) {
         let Some(active) = self.active.as_ref().filter(|_| self.record.is_some()) else {
             return;
         };
@@ -962,17 +924,36 @@ mod tests {
         let root = std::env::temp_dir().join(format!("vera-mods-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("Mods").join("Winter War")).unwrap();
-        let config = format!(
-            "[paths]\nra2_dir = '{}'\nsettings_dir = '{}'\nmod = 'winter war'\n",
-            root.join("game").display(),
-            root.display()
-        );
-        let path = root.join("config.toml");
+        let config = "[Paths]\nGameDir=game\nMod=winter war\n";
+        let path = root.join("VERA.INI");
         std::fs::write(&path, config).unwrap();
         let paths = crate::util::config::GameConfig::load_from(&root, &root.join("vera20k"))
             .unwrap()
             .paths;
         (root, paths)
+    }
+
+    #[test]
+    fn mods_menu_preserves_profile_and_forgets_the_mod_on_request() {
+        let (root, paths) = settings("persist-choice");
+        let mut mods = Mods::default();
+        let file = root.join("VERA.INI");
+        std::fs::write(&file, b"[Audio]\nSoundVolume=0.25\n[Paths]\nGameDir=game\n").unwrap();
+        let read = || {
+            crate::util::config::GameConfig::load_from(&root, &root.join("vera20k"))
+                .unwrap()
+                .paths
+        };
+        mods.keep_choice(&paths, Some("冬天; test")).unwrap();
+        assert_eq!(read().mod_name(), Some("冬天; test"));
+        mods.keep_choice(&paths, None).unwrap();
+        assert_eq!(read().mod_name(), None);
+        assert!(
+            std::fs::read(file)
+                .unwrap()
+                .starts_with(b"[Audio]\nSoundVolume=0.25\n")
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1021,7 +1002,7 @@ mod tests {
         let third = begin(&paths, None, false);
         assert!(third.active.is_some());
 
-        // A run the game starts for itself takes no choice from config.toml
+        // A run the game starts for itself takes no choice from VERA.INI
         // and never holds the record.
         assert!(begin(&paths, None, true).active.is_none());
         let told = begin(&paths, Some(&ModSwitch::Use("WINTER WAR".into())), true);

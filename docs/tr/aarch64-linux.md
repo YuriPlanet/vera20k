@@ -12,7 +12,7 @@ VERA20K, mobil cihazlardan türetilmiş GPU'lara sahip ARM dizüstü bilgisayarl
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # çalıştırmadan önce ra2_dir ayarlayın
+cp VERA.INI.example VERA.INI    # çalıştırmadan önce GameDir ayarlayın
 cargo build --release --bin vera20k
 ```
 

@@ -91,8 +91,8 @@ VERA20K делают игроки для игроков, и последнее �
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# Перед запуском отредактируй config.toml и укажи папку с игрой в ra2_dir:
+cp VERA.INI.example VERA.INI
+# Перед запуском отредактируй VERA.INI и укажи папку с игрой в GameDir:
 cargo run --release --bin vera20k
 ```
 

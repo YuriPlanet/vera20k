@@ -138,7 +138,7 @@ jobs:
           stamp="$(date -u +%Y%m%d-%H%M%S)"
           name="vera20k-${version}-windows-x64-${stamp}-${GITHUB_SHA:0:7}"
           mkdir -p dist/package/Maps dist/package/Terrain
-          cp target/shipping/vera20k.exe config.toml.example LICENSE-GPL \
+          cp target/shipping/vera20k.exe VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html dist/package/
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map dist/package/Maps/
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini dist/package/Terrain/

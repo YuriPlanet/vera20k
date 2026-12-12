@@ -12,7 +12,7 @@ VERA20K собирается и запускается на 64-битных ARM-
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # задайте ra2_dir перед запуском
+cp VERA.INI.example VERA.INI    # задайте GameDir перед запуском
 cargo build --release --bin vera20k
 ```
 

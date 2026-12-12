@@ -228,7 +228,7 @@ fn retail_dir() -> std::path::PathBuf {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             crate::util::config::GameConfig::load()
-                .expect("set RA2_DIR or provide config.toml for this ignored test")
+                .expect("set RA2_DIR or provide VERA.INI for this ignored test")
                 .paths
                 .ra2_dir
         });
@@ -400,7 +400,7 @@ fn follow_clicked_goal(
 }
 
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_hills_ground_click_keeps_gi_beneath_bridge() {
     let mut scenario = crate::headless_scenario::load(&retail_dir(), "Hills.mmx", 0xB21D_6E51)
         .expect("Hills retail scenario loads");
