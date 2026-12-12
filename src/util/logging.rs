@@ -20,7 +20,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{OnceLock, mpsc};
 
 use log::{LevelFilter, Log, Metadata, Record};
 
@@ -62,10 +62,11 @@ pub fn init_file_logger(name: &str) -> io::Result<PathBuf> {
     prune_old_logs(&log_dir, name, KEPT_LOG_RUNS);
 
     let file = RollingFile::open(log_path.clone(), name.to_owned(), LOG_ROLL_OVER_BYTES)?;
+    let writer = LineWriter::spawn(file)?;
 
     // Suppress wgpu_hal's per-frame "Suboptimal present" warnings which
     // flood the log (~100K+ lines per session on AMD Vulkan).
-    install("info,wgpu_hal=error", Destination::File(Mutex::new(file)))
+    install("info,wgpu_hal=error", Destination::File(writer))
         .map_err(|error| io::Error::other(error.to_string()))?;
 
     let _ = LOG_FILE.set(log_path.clone());
@@ -189,7 +190,6 @@ impl RollingFile {
             if self.len <= self.limit {
                 return Ok(());
             }
-            let _ = file.flush();
         }
         // Close first: Windows refuses to rename a file still held open.
         self.file = None;
@@ -205,6 +205,10 @@ impl RollingFile {
             .ok();
         self.len = 0;
         Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.as_mut().map_or(Ok(()), |file| file.flush())
     }
 }
 
@@ -233,9 +237,57 @@ fn install(default_filter: &str, destination: Destination) -> Result<(), log::Se
 
 enum Destination {
     Stderr,
-    /// Locked because the `log` crate's logger is one process-wide `Sync`
-    /// value that every thread writes through `&self`.
-    File(Mutex<RollingFile>),
+    /// Written on the `log-writer` thread. Records arrive here through the
+    /// process-wide logger's `&self` from every thread, the simulation thread
+    /// included, and a file write on the caller's thread stalls whichever
+    /// thread logged.
+    File(LineWriter),
+}
+
+/// One record for the writer thread.
+enum LineMsg {
+    Line(String),
+    /// Everything sent before this has been written and flushed.
+    Flush(mpsc::SyncSender<()>),
+}
+
+/// Writes the file log on its own thread, so `log!` never waits for the disk.
+struct LineWriter {
+    tx: mpsc::Sender<LineMsg>,
+}
+
+impl LineWriter {
+    fn spawn(mut file: RollingFile) -> io::Result<Self> {
+        let (tx, rx) = mpsc::channel::<LineMsg>();
+        std::thread::Builder::new()
+            .name("log-writer".to_owned())
+            .spawn(move || {
+                while let Ok(message) = rx.recv() {
+                    match message {
+                        LineMsg::Line(line) => {
+                            let _ = file.write_line(line.as_bytes());
+                        }
+                        LineMsg::Flush(written) => {
+                            let _ = file.flush();
+                            let _ = written.send(());
+                        }
+                    }
+                }
+            })?;
+        Ok(Self { tx })
+    }
+
+    /// An unbounded channel never blocks; a closed one drops the line.
+    fn send(&self, line: String) {
+        let _ = self.tx.send(LineMsg::Line(line));
+    }
+
+    fn flush(&self) {
+        let (written, wait) = mpsc::sync_channel(1);
+        if self.tx.send(LineMsg::Flush(written)).is_ok() {
+            let _ = wait.recv();
+        }
+    }
 }
 
 struct Logger {
@@ -312,20 +364,20 @@ impl Log for Logger {
         // A failed log write has nowhere to be reported.
         let _ = match &self.destination {
             Destination::Stderr => io::stderr().lock().write_all(line.as_bytes()),
-            Destination::File(file) => match file.lock() {
-                Ok(mut file) => file.write_line(line.as_bytes()),
-                Err(_) => Ok(()),
-            },
+            Destination::File(writer) => {
+                writer.send(line);
+                Ok(())
+            }
         };
     }
 
     fn flush(&self) {
-        let _ = match &self.destination {
-            Destination::Stderr => io::stderr().flush(),
-            Destination::File(file) => file.lock().map_or(Ok(()), |mut rolling| {
-                rolling.file.as_mut().map_or(Ok(()), |file| file.flush())
-            }),
-        };
+        match &self.destination {
+            Destination::Stderr => {
+                let _ = io::stderr().flush();
+            }
+            Destination::File(writer) => writer.flush(),
+        }
     }
 }
 
@@ -465,6 +517,9 @@ pub fn install_panic_hook(
 
         // Capture while the panic stack is still live.
         let backtrace = Backtrace::force_capture();
+
+        // Records still queued for the writer thread would die with the process.
+        log::logger().flush();
 
         if let Some(log_path) = &log_path
             && let Ok(mut file) = OpenOptions::new().append(true).open(log_path)
