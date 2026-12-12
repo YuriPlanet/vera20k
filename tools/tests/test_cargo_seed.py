@@ -59,7 +59,10 @@ class SeedTests(unittest.TestCase):
     def warm(self, name='other', *, lock=LOCK, used=None, files=(*SEEDED, *LOCAL)):
         """A registered cache of another live checkout, built from `lock`."""
         checkout = self.base / name
-        (checkout / '.git').mkdir(parents=True)
+        # The runner also verifies the donor against the common Git directory
+        # during retention. A placeholder .git directory made that step fail.
+        subprocess.run(['git', '-C', str(self.root), '-c', 'core.hooksPath=/dev/null',
+                        'worktree', 'add', '-q', '--detach', str(checkout)], check=True)
         (checkout / 'Cargo.lock').write_text(lock)
         cache = self.target.parent / hashlib.sha256(os.fsencode(str(checkout))).hexdigest()[:16]
         for index, relative in enumerate(files):
@@ -124,10 +127,15 @@ class SeedTests(unittest.TestCase):
         same = self.warm('same', used=time.time() - 3600)
         self.warm('newer', lock=LOCK.replace('1.0.0', '1.1.0'))
         removed = self.warm('removed', used=time.time() + 60)
-        (self.base / 'removed' / '.git').rmdir()
+        def retire(name):
+            checkout = self.base / name
+            (checkout / 'Cargo.lock').unlink()
+            subprocess.run(['git', '-C', str(self.root), 'worktree', 'remove', str(checkout)], check=True)
+
+        retire('removed')
         self.assertEqual(seeding.seed_source(self.root, self.store, self.target, 'debug'), same)
         self.assertIsNone(seeding.seed_source(self.root, self.store, self.target, 'fast'))
-        (self.base / 'same' / '.git').rmdir()
+        retire('same')
         self.assertEqual(seeding.seed_source(self.root, self.store, self.target, 'debug').name,
                          hashlib.sha256(os.fsencode(str(self.base / 'newer'))).hexdigest()[:16])
 
@@ -201,6 +209,8 @@ class SeedTests(unittest.TestCase):
             stack.enter_context(redirect_stdout(io.StringIO()))
             policy = CachePolicy(1 << 40, 1 << 40, 0)
             self.assertEqual(cargo_run.run(self.root, ['check'], None, 0, policy=policy), 0)
+        self.assertNotIn('Cache retention: blocked', stderr.getvalue())
+        self.assertNotIn('Cache deletion stopped', stderr.getvalue())
         return stderr.getvalue()
 
     def test_runner_seeds_a_new_profile_once_and_builds_after_a_failed_seed(self):
