@@ -76,6 +76,7 @@ def main():
     commits["601c371f9b2690edf39364b9c5906c8cb32f7783"] = "phobos-missing-cameo"
     commits["abb143b0eacd0fcdc8afca3bdf48a37aef444962"] = "phobos-veinhole-weeds"
     commits["88e5cda1c89a80155f65316f4fe5634d397c0443"] = "phobos-timer-blink-color"
+    commits["8f313e2d829facfa02bb6fb99dbb946a14a7e34f"] = "phobos-destroy-anim"
     commits["cf04c93238a51211b8dfc7991406614a9ca56a16"] = "phobos-prone-speed-land-only"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):

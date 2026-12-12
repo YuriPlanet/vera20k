@@ -108,6 +108,7 @@ released_saves! {
     phobos_team_considered_as: "phobos-team-considered-as", 0xE803_4946, Skirmish;
     phobos_timer_blink_color: "phobos-timer-blink-color", 0xC63F_75CC, Skirmish;
     phobos_prone_speed_land_only: "phobos-prone-speed-land-only", 0xEF9A_0D92, Skirmish;
+    phobos_destroy_anim: "phobos-destroy-anim", 0xA024_1FB6, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
