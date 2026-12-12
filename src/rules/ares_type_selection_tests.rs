@@ -56,3 +56,81 @@ fn type_selection_group_readers_retain_layers_and_saved_registry() {
         );
     }
 }
+
+#[test]
+fn ifv_weapon_group_as_is_one_based_and_rebinds_from_the_saved_body() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=IFV\n1=EMPTY\n\
+         [General]\nPhobos=yes\nTypeSelectUseIFVMode=yes\n\
+         [IFV]\nGunner=yes\nWeaponCount=4\nGroupAs=ALL_IFV\n\
+         WeaponGroupAs1=RED\nWeaponGroupAs2=BLUE\nWeaponGroupAs4= \n\
+         [EMPTY]\nGunner=yes\nWeaponCount=1\nWeaponGroupAs1=\n",
+    );
+    let processed = RulesLayerStack::new(ini).process().unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    let group = |rules: &RuleSet, type_id: &str, mode: i32, client: bool| {
+        rules
+            .ifv_selection_group(ObjectCategory::Vehicle, type_id, mode, client)
+            .map(|group| group.into_owned())
+    };
+
+    assert_eq!(group(&rules, "IFV", 0, true).as_deref(), Some("RED"));
+    assert_eq!(group(&rules, "IFV", 1, true).as_deref(), Some("BLUE"));
+    assert_eq!(group(&rules, "IFV", 2, true).as_deref(), Some("3"));
+    assert_eq!(group(&rules, "IFV", 3, true).as_deref(), Some("4"));
+    assert_eq!(group(&rules, "IFV", 2, false).as_deref(), Some("0"));
+    assert_eq!(group(&rules, "IFV", 1, false).as_deref(), Some("BLUE"));
+    assert_eq!(group(&rules, "EMPTY", 0, true).as_deref(), Some("1"));
+
+    let saved = serde_json::to_vec(processed.native_registry_state()).unwrap();
+    let restored: NativeRulesRegistryState = serde_json::from_slice(&saved).unwrap();
+    let next = RulesLayerStack::new(IniFile::from_str("[General]\nPhobos=yes\n"))
+        .process_with_fixed_art_and_registry_state(&IniFile::empty(), restored)
+        .unwrap();
+    let next = RuleSet::from_processed_rules(&next).unwrap();
+    assert_eq!(group(&next, "IFV", 0, true).as_deref(), Some("RED"));
+    assert_eq!(group(&next, "IFV", 1, true).as_deref(), Some("BLUE"));
+    assert_eq!(
+        next.type_selection_key(ObjectCategory::Vehicle, "IFV"),
+        "ALL_IFV"
+    );
+}
+
+#[test]
+fn ifv_weapon_group_as_off_merges_unlabelled_modes_and_keeps_labels() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=IFV\n\
+         [General]\nTypeSelectUseIFVMode=no\n\
+         [IFV]\nGunner=yes\nWeaponCount=2\nWeaponGroupAs1=LABEL\n",
+    );
+    let rules =
+        RuleSet::from_processed_rules(&RulesLayerStack::new(ini).process().unwrap()).unwrap();
+    let group = |mode: i32| {
+        rules
+            .ifv_selection_group(ObjectCategory::Vehicle, "IFV", mode, true)
+            .map(|group| group.into_owned())
+    };
+    assert_eq!(group(0).as_deref(), Some("LABEL"));
+    assert_eq!(group(1).as_deref(), Some("0"));
+}
+
+#[test]
+fn ifv_weapon_group_as_stays_off_when_the_phobos_master_switch_is_no() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=IFV\n\
+         [General]\nPhobos=no\nTypeSelectUseIFVMode=yes\n\
+         [IFV]\nGunner=yes\nWeaponCount=2\nWeaponGroupAs1=LABEL\n",
+    );
+    let rules =
+        RuleSet::from_processed_rules(&RulesLayerStack::new(ini).process().unwrap()).unwrap();
+    assert!(!rules.phobos(), "the data master switch stays off");
+    assert!(
+        rules
+            .ifv_selection_group(ObjectCategory::Vehicle, "IFV", 0, true)
+            .is_none(),
+        "a disabled Phobos game keeps retail type selection"
+    );
+}

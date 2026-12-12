@@ -63,6 +63,193 @@ fn shift_t_click_on_a_selected_enemy_replaces_it_with_the_players_type() {
     }
 }
 
+fn ifv_rules(global: &str, extra: &str) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[VehicleTypes]\n0=IFV\n1=TANK\n\
+         [General]\nTypeSelectUseIFVMode={global}\n\
+         [IFV]\nGunner=yes\nWeaponCount=3\nGroupAs=IFV_GROUP\n{extra}\
+         [TANK]\nGroupAs=IFV_GROUP\n"
+    )))
+    .unwrap()
+}
+
+fn ifv_scene(rules: &RuleSet, modes: &[(u64, i32)]) -> Simulation {
+    let modes: Vec<_> = modes.iter().map(|&(id, mode)| (id, "IFV", mode)).collect();
+    ifv_scene_for(rules, &modes)
+}
+
+fn ifv_scene_for(rules: &RuleSet, modes: &[(u64, &str, i32)]) -> Simulation {
+    let mut sim = Simulation::new();
+    let owner = sim.intern("me");
+    for &(id, type_name, mode) in modes {
+        let ifv = rules.object(type_name).expect("the fixture Gunner");
+        let ty = sim.intern(type_name);
+        let mut entity = GameEntity::new_at_frame_zero_for_test(
+            id,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            Health::new(100),
+            ty,
+            EntityCategory::Unit,
+            0,
+            5,
+            false,
+        );
+        entity.lifecycle.set_object_alive_for_test(true);
+        entity.lifecycle.set_in_limbo_for_test(false);
+        entity.set_gunner_weapon(mode, ifv, rules.ares());
+        sim.entities_mut_for_test().insert(entity);
+    }
+    sim
+}
+
+fn ifv_click(rules: &RuleSet, sim: &Simulation, clicked: u64, client: bool) -> Vec<u64> {
+    compute_type_select_click_mutation_with_playfield(
+        sim.entities(),
+        &[1, 2, 3],
+        &[],
+        clicked,
+        false,
+        Some("me"),
+        Some(rules),
+        Some(sim.interner()),
+        client,
+        false,
+    )
+    .select
+}
+
+#[test]
+fn ifv_modes_are_separate_groups_only_when_both_switches_are_on() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = ifv_rules("yes", "");
+    let sim = ifv_scene(&rules, &[(1, 0), (2, 1), (3, 2)]);
+    assert!(rules.ares(), "fixture plays through Ares");
+    assert_eq!(
+        rules.type_selection_key(crate::rules::object_type::ObjectCategory::Vehicle, "IFV"),
+        "IFV_GROUP"
+    );
+    assert_eq!(
+        rules
+            .ifv_selection_group(
+                crate::rules::object_type::ObjectCategory::Vehicle,
+                "IFV",
+                0,
+                true,
+            )
+            .map(|group| group.into_owned())
+            .as_deref(),
+        Some("1")
+    );
+    assert!(sim.entities().get(1).unwrap().lifecycle.object_alive());
+
+    assert_eq!(ifv_click(&rules, &sim, 1, true), vec![1]);
+    assert_eq!(ifv_click(&rules, &sim, 2, true), vec![2]);
+
+    assert_eq!(
+        ifv_click(&rules, &sim, 1, false),
+        vec![1, 2, 3],
+        "the client switch off merges every default group"
+    );
+    let rules = ifv_rules("no", "");
+    assert_eq!(
+        ifv_click(&rules, &sim, 1, true),
+        vec![1, 2, 3],
+        "the rules switch off merges every default group"
+    );
+}
+
+#[test]
+fn ifv_weapon_group_as_labels_filter_even_when_the_defaults_are_disabled() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = ifv_rules("no", "WeaponGroupAs1=SHARED\nWeaponGroupAs2=SHARED\n");
+    let sim = ifv_scene(&rules, &[(1, 0), (2, 1), (3, 2)]);
+
+    // N is 1-based: mode 0 reads WeaponGroupAs1 and mode 1 reads
+    // WeaponGroupAs2. Both authored labels equal SHARED, so the two modes
+    // still select together while mode 2's default group 0 stays out.
+    assert_eq!(ifv_click(&rules, &sim, 1, true), vec![1, 2]);
+}
+
+#[test]
+fn ifv_group_filter_does_not_cross_ares_families() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=IFV_A\n1=IFV_B\n\
+         [General]\nTypeSelectUseIFVMode=yes\n\
+         [IFV_A]\nGunner=yes\nWeaponCount=2\nGroupAs=FAMILY_A\nWeaponGroupAs1=ONE\n\
+         [IFV_B]\nGunner=yes\nWeaponCount=2\nGroupAs=FAMILY_B\n",
+    ))
+    .unwrap();
+    let sim = ifv_scene_for(
+        &rules,
+        &[
+            (1, "IFV_A", 0),
+            (2, "IFV_B", 1),
+            (3, "IFV_A", 1),
+            (4, "IFV_B", 0),
+        ],
+    );
+    let tap = compute_type_select_tap_with_playfield(
+        sim.entities(),
+        &[1, 2, 3, 4],
+        &[1, 2, 3, 4],
+        &[1, 2],
+        None,
+        Some("me"),
+        Some(&rules),
+        Some(sim.interner()),
+        true,
+        false,
+        false,
+    );
+    // Mode 1 of IFV_A must not borrow IFV_B's default group "2", and mode 0
+    // of IFV_B must not borrow IFV_A's authored group "ONE".
+    assert!(
+        !tap.mutation.select.contains(&3),
+        "{:?}",
+        tap.mutation.select
+    );
+    assert!(
+        !tap.mutation.select.contains(&4),
+        "{:?}",
+        tap.mutation.select
+    );
+}
+
+#[test]
+fn ifv_group_as_does_not_filter_a_non_gunner_in_the_same_base_group() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = ifv_rules("yes", "WeaponGroupAs1=ONE\n");
+    let mut sim = ifv_scene(&rules, &[(1, 0), (2, 1)]);
+    let owner = sim.intern("me");
+    let tank = sim.intern("TANK");
+    let mut entity = GameEntity::new_at_frame_zero_for_test(
+        3,
+        10,
+        10,
+        0,
+        0,
+        owner,
+        Health::new(100),
+        tank,
+        EntityCategory::Unit,
+        0,
+        5,
+        false,
+    );
+    entity.lifecycle.set_object_alive_for_test(true);
+    entity.lifecycle.set_in_limbo_for_test(false);
+    sim.entities_mut_for_test().insert(entity);
+
+    // The candidate tank has no Gunner group, so Phobos' extra layer does not
+    // gate it; its Ares GroupAs key still matches the selected IFV.
+    assert_eq!(ifv_click(&rules, &sim, 1, true), vec![1, 3]);
+}
+
 fn shift_t_click_replaces_a_selected_enemy(ares_way: bool) {
     let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
     let rules = rules("no");
@@ -78,6 +265,7 @@ fn shift_t_click_replaces_a_selected_enemy(ares_way: bool) {
         Some("me"),
         Some(&rules),
         Some(sim.interner()),
+        false,
         false,
     );
     assert!(click.clear && click.deselect.is_empty());

@@ -48,6 +48,12 @@ pub struct PhobosGlobals {
     /// `DestroyAnim=` list takes a random entry; `no` selects by facing.
     /// A TechnoType's `DestroyAnim.Random` overrides this.
     pub destroy_anim_random: bool,
+    /// `[General] TypeSelectUseIFVMode=`, constructor default **no**
+    /// (`Ext/Rules/Body.h`): a Gunner unit's type-select key includes its
+    /// current weapon mode. The player's `[Phobos] TypeSelectUseIFVMode`
+    /// switch must also be on for the mode to become the default group;
+    /// explicit `WeaponGroupAsN` labels still separate modes.
+    pub type_select_use_ifv_mode: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -63,6 +69,7 @@ impl Default for PhobosGlobals {
             allow_beacon_hot_key_in_single_player: false,
             auto_remove_earliest_beacon: false,
             destroy_anim_random: true,
+            type_select_use_ifv_mode: false,
         }
     }
 }
@@ -152,6 +159,12 @@ impl PhobosGlobals {
             destroy_anim_random: general.map_or(defaults.destroy_anim_random, |section| {
                 section.read_bool("DestroyAnim.Random", defaults.destroy_anim_random)
             }),
+            type_select_use_ifv_mode: general.map_or(
+                defaults.type_select_use_ifv_mode,
+                |section| {
+                    section.read_bool("TypeSelectUseIFVMode", defaults.type_select_use_ifv_mode)
+                },
+            ),
         }
     }
 }
@@ -210,5 +223,17 @@ mod tests {
             PhobosGlobals::from_ini(&IniFile::from_str("")).destroy_anim_random,
             "the constructor default is yes"
         );
+    }
+
+    #[test]
+    fn general_type_select_use_ifv_mode_defaults_off() {
+        let plain = IniFile::from_str("[General]\nPhobos=yes\n");
+        assert!(!PhobosGlobals::from_ini(&plain).type_select_use_ifv_mode);
+
+        let yes = IniFile::from_str("[General]\nTypeSelectUseIFVMode=yes\n");
+        assert!(PhobosGlobals::from_ini(&yes).type_select_use_ifv_mode);
+
+        let no = IniFile::from_str("[General]\nTypeSelectUseIFVMode=no\n");
+        assert!(!PhobosGlobals::from_ini(&no).type_select_use_ifv_mode);
     }
 }
