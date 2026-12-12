@@ -5188,3 +5188,21 @@ fn next_gen_keeps_its_rally_near_home_after_capturing_a_remote_site() {
     };
     assert_eq!(rally_distance(&view, &tuning, (130, 10)), 10);
 }
+
+#[test]
+fn routine_rally_does_not_reverse_a_recent_interception() {
+    let mut unit = engineer_at(7, (35, 20));
+    unit.mission = Some(MissionType::Move);
+    let mut state = ArmyState::default();
+    state.orders.insert(7, LastOrder {
+        kind: ATTACK_MOVE, target: cell_key((45, 20)), frame: 100,
+    });
+    assert!(keep_heading(&state, &unit, (10, 20), 130));
+    assert!(!keep_heading(&state, &unit, (55, 25), 130));
+    assert!(!keep_heading(&state, &unit, (10, 20), 350));
+    unit.mission = Some(MissionType::Guard);
+    assert!(!keep_heading(&state, &unit, (10, 20), 130));
+    unit.mission = Some(MissionType::Move);
+    unit.cell = (43, 20);
+    assert!(!keep_heading(&state, &unit, (10, 20), 130));
+}

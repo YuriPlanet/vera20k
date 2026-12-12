@@ -681,6 +681,33 @@ fn cell_key(cell: (u16, u16)) -> u64 {
     (1 << 40) | (u64::from(cell.0) << 16) | u64::from(cell.1)
 }
 
+/// A routine regroup or a change of scout route can wait for a recent
+/// move to finish. Defense and retreat orders always take precedence.
+fn keep_heading(state: &ArmyState, unit: &Own, next: (u16, u16), frame: u32) -> bool {
+    let Some(last) = state.orders.get(&unit.id) else {
+        return false;
+    };
+    if !matches!(last.kind, MOVE | ATTACK_MOVE)
+        || frame.saturating_sub(last.frame) >= 210
+        || !matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
+    {
+        return false;
+    }
+    let prior = ((last.target >> 16) as u16, last.target as u16);
+    if distance_sq(prior, unit.cell) <= 25 {
+        return false;
+    }
+    let delta = |(x, y): (u16, u16)| {
+        (
+            i64::from(x) - i64::from(unit.cell.0),
+            i64::from(y) - i64::from(unit.cell.1),
+        )
+    };
+    let (a, b) = delta(prior);
+    let (c, d) = delta(next);
+    a * c + b * d < 0
+}
+
 /// The middle of `units`, stragglers left out.
 pub(crate) fn centroid(units: &[&Own]) -> Option<(u16, u16)> {
     let mean = |list: &[&Own]| -> Option<(u16, u16)> {
@@ -2129,7 +2156,16 @@ pub(crate) fn think(
                     })
                     && unit_reaches(sim, profiles, unit, cell, 4)
             });
-            pool.sort_by_key(|unit| (distance_sq(unit.cell, cell), unit.id));
+            pool.sort_by_key(|unit| {
+                let already_sent = tuning.next_gen
+                    && state.orders.get(&unit.id).is_some_and(|order| {
+                        order.kind == ATTACK_MOVE
+                            && frame.saturating_sub(order.frame) < 300
+                            && distance_sq(((order.target >> 16) as u16, order.target as u16), cell)
+                                <= 64
+                    });
+                (!already_sent, distance_sq(unit.cell, cell), unit.id)
+            });
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
             for &unit in &pool {
@@ -2867,6 +2903,7 @@ fn gather(
         .iter()
         .copied()
         .filter(|unit| distance_sq(unit.cell, post) > tuning.rally_radius * tuning.rally_radius)
+        .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, post, frame))
         .collect();
     orders.attack_move(state, &away, post);
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
@@ -2890,7 +2927,8 @@ fn gather(
             state.lean,
         )
     };
-    let mut target = choose(buildings);
+    let independent = choose(buildings);
+    let mut target = independent;
     let mut partner = None;
     if tuning.next_gen
         && !raided
@@ -2960,6 +2998,7 @@ fn gather(
         };
         // The enemy army it sees far from the target gets back too late to
         // defend it in full (`StrikeAway=`).
+        let approach_exposed = defense.is_empty();
         let away = if tuning.strike_away {
             let (there, away) =
                 groups::split_army(memory, profiles, &state.groups, frame, target.cell, center);
@@ -3032,7 +3071,17 @@ fn gather(
             force.value >= minimum && mobile >= 4 && (frame >= 3600 || force.value >= 2 * minimum);
         // A scouted gap or a counterattack can be worth moving before
         // the normal formation is ready. Don't wait forever on an island.
-        let opening = (away > defense.value
+        let exposed = frame >= 2700
+            && approach_exposed
+            && raw_odds >= 240
+            && memory.objects.get(&target.id).is_some_and(|site| {
+                frame.saturating_sub(site.seen) < 360
+                    && profiles
+                        .get(site.type_id)
+                        .is_some_and(|p| p.refinery || p.factory.is_some())
+            });
+        let opening = (exposed
+            || away > defense.value
             || (state.raid >= 2000 && frame.saturating_sub(state.raid_frame) < 1200))
             && raw_odds >= 170
             && force.value >= minimum * 3 / 4
@@ -3072,6 +3121,8 @@ fn gather(
                     mobile,
                     if !solo {
                         "allied opening"
+                    } else if exposed && opening {
+                        "scouted gap"
                     } else if opening {
                         "counterattack"
                     } else if siege {
@@ -3083,11 +3134,12 @@ fn gather(
             }
             if let Some(ally) = partner {
                 log.push(format!(
-                    "team attack: joins {} near {:?} with {} units (solo ready {})",
+                    "team attack: joins {} near {:?} with {} units (solo ready {}, changed target {})",
                     sim.interner().resolve(ally),
                     target.cell,
                     group.len(),
-                    solo
+                    solo,
+                    independent.is_some_and(|site| site.id != target.id)
                 ));
             }
             let flying = group.iter().filter(|unit| unit.kind == Kind::Air).count();
@@ -3505,13 +3557,28 @@ fn advance(
             .collect();
         let total = force_of(main, profiles).value;
         let lean = state.lean;
+        // After breaking into a base, finish reachable targets there before
+        // marching back to a newly discovered outpost across the map.
+        let nearby: Vec<_> = buildings
+            .iter()
+            .copied()
+            .filter(|&(_, site, _)| {
+                tuning.next_gen
+                    && state.target.is_some()
+                    && distance_sq(site, state.target_cell) <= 16 * 16
+            })
+            .collect();
         let next = choose_target(
             sim,
             rules,
             memory,
             profiles,
             tuning,
-            buildings,
+            if nearby.is_empty() {
+                buildings
+            } else {
+                &nearby
+            },
             &attacking,
             fliers,
             total,
@@ -3674,6 +3741,7 @@ fn advance(
         .filter(|unit| {
             distance_sq(unit.cell, state.rally) > tuning.rally_radius * tuning.rally_radius
         })
+        .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, state.rally, frame))
         .collect();
     orders.attack_move(state, &away, state.rally);
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
@@ -3693,6 +3761,12 @@ fn advance(
                 way.lost
             ));
         }
+    }
+    if tuning.next_gen && new_way {
+        // The current waypoint belongs to the old objective. Rebase the
+        // column's next step on where it actually is after the fight.
+        state.step = toward(center, state.via.unwrap_or(target_cell), tuning.step_cells);
+        state.step_frame = frame;
     }
     // The enemy around the army that it sees: what it can hit, and what it
     // cannot, which only matters if it would wear the army down. An aircraft

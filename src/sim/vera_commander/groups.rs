@@ -537,7 +537,17 @@ pub(crate) fn hunt(
         let alive = memory
             .objects
             .get(&hunt.target)
-            .filter(|object| !object.lost);
+            .filter(|object| {
+                // A miner disappearing on a return trip is no reason to
+                // turn a column around twice. Check the last known field
+                // for a short time, without tracking a hidden miner.
+                !object.lost
+                    || (tuning.next_gen
+                        && frame.saturating_sub(object.seen) <= HUNT_FRESH
+                        && profiles.get(object.type_id).is_some_and(|p| p.kind == Kind::Harvester)
+                        && distance_sq(center, hunt.cell) > HUNT_GUARD * HUNT_GUARD
+                        && !dangers.is_some_and(|map| map.defended(hunt.cell)))
+            });
         match alive {
             Some(object) => hunt.cell = object.cell,
             None => {

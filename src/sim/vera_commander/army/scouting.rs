@@ -492,10 +492,16 @@ pub(super) fn scout(
         }
         (cell, way)
     };
-    let _ = tuning;
-    state.scout_cell = cell;
     let to = way
         .and_then(|way| way.next_from(scout.cell, ROUTE_NEAR))
         .unwrap_or(cell);
+    if tuning.next_gen
+        && !view.sight.sees(state.scout_cell)
+        && super::keep_heading(state, scout, to, frame)
+        && !dangers.is_some_and(|grid| grid.defended(state.scout_cell))
+    {
+        return;
+    }
+    state.scout_cell = cell;
     orders.move_to(state, &[scout], to);
 }
