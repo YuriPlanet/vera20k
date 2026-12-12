@@ -1,7 +1,7 @@
 //! `RuleSet::simulation_config_hash`: the compatibility identity of the
 //! loaded rules and the ART inputs bound to them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use crate::rules::object_type::ObjectCategory;
@@ -817,6 +817,40 @@ impl RuleSet {
         if self.phobos && !deploy_ammo.is_empty() {
             b"phobos-ammo-add-on-deploy-v1".hash(&mut hasher);
             deploy_ammo.hash(&mut hasher);
+        }
+        // Phobos `FootExt::CannotMove`: `Speed=0` makes a Vehicle stationary.
+        // Only a Phobos game reaches the behaviour, so a stock game keeps its
+        // earlier digest even when a retail type happens to have Speed 0.
+        let fixed_vehicles: BTreeSet<String> = self
+            .object_list
+            .iter()
+            .filter(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Vehicle
+                    && object.speed == 0
+            })
+            .map(|object| object.id.to_ascii_uppercase())
+            .collect();
+        if self.phobos && !fixed_vehicles.is_empty() {
+            b"phobos-fixed-vehicles-v1".hash(&mut hasher);
+            fixed_vehicles.hash(&mut hasher);
+        }
+        // Phobos `NoTurret.TrackTarget` is effective through the nullable
+        // VehicleType override and the global. Hash only effective overrides,
+        // and only while the extension switch is on.
+        let track_target: BTreeMap<String, bool> = self
+            .object_list
+            .iter()
+            .filter(|object| object.category == crate::rules::object_type::ObjectCategory::Vehicle)
+            .filter_map(|object| {
+                object
+                    .no_turret_track_target
+                    .map(|value| (object.id.to_ascii_uppercase(), value))
+            })
+            .collect();
+        if self.phobos && (self.general.no_turret_track_target || !track_target.is_empty()) {
+            b"phobos-no-turret-track-target-v1".hash(&mut hasher);
+            self.general.no_turret_track_target.hash(&mut hasher);
+            track_target.hash(&mut hasher);
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
@@ -1770,12 +1804,16 @@ impl RuleSet {
                 b"phobos-airburst-globals-v1".hash(&mut hasher);
                 self.phobos_airburst.hash(&mut hasher);
             }
-            if self.phobos_globals != Default::default() {
+            if !self.phobos_globals.rules_digest_default() {
                 // `PhobosGlobals` carries the shrapnel, invoker and laser
-                // defaults beside the beacon placement settings, so the tag
-                // names the whole struct rather than one feature.
+                // defaults beside the beacon placement settings. The
+                // per-mode IFV type-selection switch is a client input and
+                // stays out of this digest; hash it off so a game without it
+                // keeps the same digest for its other globals.
                 b"phobos-globals-v3".hash(&mut hasher);
-                self.phobos_globals.hash(&mut hasher);
+                let mut gameplay = self.phobos_globals;
+                gameplay.type_select_use_ifv_mode = false;
+                gameplay.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()

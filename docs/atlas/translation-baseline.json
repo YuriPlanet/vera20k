@@ -779,8 +779,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "4b81b82b33fbe62a3105d1ac05c63381b232404bcbac35427282aa3497a50dc1",
-      "translationHash": "e6aa22bad17101c895ad96651d07ba8e30123c84615aa5d215a4d4ccd656aa00"
+      "sourceHash": "f1e3a81b07d01273244d482da22e254f9fc0de206c674ef04c032c39d897f41b",
+      "translationHash": "3483efda72b0e81881b787a522db2cff65c3569b3b71861fca2765d9105d6f2b"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1774,8 +1774,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "4b81b82b33fbe62a3105d1ac05c63381b232404bcbac35427282aa3497a50dc1",
-      "translationHash": "cd3ea0ae272954ab91f28b9f543dabfddc1b28f3b9d4440926e93393dc19096e"
+      "sourceHash": "f1e3a81b07d01273244d482da22e254f9fc0de206c674ef04c032c39d897f41b",
+      "translationHash": "4e36d96d9432ebd950ac7f16c5367bd2cfcc26a78ad2ad3d20ac468a809ec40d"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -2056,6 +2056,26 @@
       "source": "en/phobos-spawner-controls.md",
       "sourceHash": "1bce79627ed55436e2f812fdcc9969150fde64009463a463c0e2da66cfc36007",
       "translationHash": "e3186a99e3b6e069890dca6e4748c0aef28f4801571bd3b060e7205e493131bd"
+    },
+    "de/phobos-fixed-vehicles.md": {
+      "source": "en/phobos-fixed-vehicles.md",
+      "sourceHash": "1181aeb6245cf8c921503bf4f257bbd123128226c2cb1c9c9a7aa17a552547b8",
+      "translationHash": "aec9e12e6e47cb82176b639537667a987b08fe03852a81731171dc5e3a7290c2"
+    },
+    "zh-CN/phobos-fixed-vehicles.md": {
+      "source": "en/phobos-fixed-vehicles.md",
+      "sourceHash": "1181aeb6245cf8c921503bf4f257bbd123128226c2cb1c9c9a7aa17a552547b8",
+      "translationHash": "2f120f6d60f5194d88bf7146916954382f9cbb02920957bedd576f4a7d347f3d"
+    },
+    "de/phobos-no-turret-track-target.md": {
+      "source": "en/phobos-no-turret-track-target.md",
+      "sourceHash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
+      "translationHash": "16d8103d2b16eb1b410c4b6872adf0a3f4ffc99eaa8dec18b6102093d0a5bca0"
+    },
+    "zh-CN/phobos-no-turret-track-target.md": {
+      "source": "en/phobos-no-turret-track-target.md",
+      "sourceHash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
+      "translationHash": "021932bb8a10b1cca0e62356e24e84c3c13e47e0ef6fd2f46b3bb656ce1a8a82"
     }
   }
 }

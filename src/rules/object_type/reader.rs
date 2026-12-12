@@ -1182,9 +1182,14 @@ impl ObjectType {
                     .read_phobos_nullable_int("CrashROT", None)
                     .unwrap_or(-1)
             }),
-            no_turret_track_target: phobos_read(|| {
-                section.read_phobos_nullable_bool("NoTurret.TrackTarget", None)
-            }),
+            // Phobos stores this in `UnitTypeExt`, so only a Vehicle type
+            // reads it; the same key on an Infantry or Aircraft type is not a
+            // Phobos input and does not turn the switch on.
+            no_turret_track_target: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_nullable_bool("NoTurret.TrackTarget", None))
+            } else {
+                None
+            },
 
             // Crush properties. `Crushable=` is the one key whose default is
             // category-dependent: the ObjectTypeClass constructor clears the

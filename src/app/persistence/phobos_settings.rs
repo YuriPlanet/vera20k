@@ -29,6 +29,10 @@ pub struct PhobosClientSettings {
     /// with `true`; the static initializer at `:71` is overwritten): the
     /// client half of the sidebar weed total.
     pub show_weeds_counter: bool,
+    /// `[Phobos] TypeSelectUseIFVMode=`, default `yes`: the client half of the
+    /// per-mode IFV type selection. `[General] TypeSelectUseIFVMode` must also
+    /// be on for an unlabelled mode to become its own group.
+    pub type_select_use_ifv_mode: bool,
 }
 
 impl Default for PhobosClientSettings {
@@ -42,6 +46,7 @@ impl Default for PhobosClientSettings {
             show_flash_on_selecting: false,
             show_power_plant_enhancer_range: false,
             show_weeds_counter: true,
+            type_select_use_ifv_mode: true,
         }
     }
 }
@@ -76,6 +81,8 @@ pub fn read(settings_dir: &Path) -> PhobosClientSettings {
             defaults.show_power_plant_enhancer_range,
         ),
         show_weeds_counter: section.read_bool("ShowWeedsCounter", defaults.show_weeds_counter),
+        type_select_use_ifv_mode: section
+            .read_bool("TypeSelectUseIFVMode", defaults.type_select_use_ifv_mode),
     }
 }
 
@@ -102,6 +109,17 @@ mod tests {
         assert_eq!(read(&missing), PhobosClientSettings::default());
         let dir = profile_with("[Options]\nGameSpeed=1\n");
         assert_eq!(read(&dir), PhobosClientSettings::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn type_select_use_ifv_mode_defaults_yes_and_reads_both_values() {
+        let dir = profile_with("[Phobos]\nTypeSelectUseIFVMode=no\n");
+        assert!(!read(&dir).type_select_use_ifv_mode);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let dir = profile_with("[Phobos]\nTypeSelectUseIFVMode=yes\n");
+        assert!(read(&dir).type_select_use_ifv_mode);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

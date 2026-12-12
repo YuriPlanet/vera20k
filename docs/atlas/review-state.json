@@ -962,6 +962,54 @@
       "updated": "2026-12-12T10:00:00Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-fixed-vehicles.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos FootExt::CannotMove, AssignDestination 0x741AA7 after the equal-target guard, RotationAI 0x736B60, FootClass/Unit Mission_Move and Mission_Hunt, TechnoTypeClass+0x678, the Vehicle-only Speed=0 rule, destination/facing/mission tests, config hash and docs",
+      "hash": "1181aeb6245cf8c921503bf4f257bbd123128226c2cb1c9c9a7aa17a552547b8",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-fixed-vehicles.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos FootExt::CannotMove, AssignDestination 0x741AA7 after the equal-target guard, RotationAI 0x736B60, FootClass/Unit Mission_Move and Mission_Hunt, TechnoTypeClass+0x678, the Vehicle-only Speed=0 rule, destination/facing/mission tests, config hash and docs",
+      "hash": "aec9e12e6e47cb82176b639537667a987b08fe03852a81731171dc5e3a7290c2",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-fixed-vehicles.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos FootExt::CannotMove, AssignDestination 0x741AA7 after the equal-target guard, RotationAI 0x736B60, FootClass/Unit Mission_Move and Mission_Hunt, TechnoTypeClass+0x678, the Vehicle-only Speed=0 rule, destination/facing/mission tests, config hash and docs",
+      "hash": "2f120f6d60f5194d88bf7146916954382f9cbb02920957bedd576f4a7d347f3d",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-no-turret-track-target.md": {
+      "status": "ok",
+      "note": "AI review: checked the 0x7410BB hook, U13's saved-error return at 0x741300, the Vehicle-only UnitTypeExt read, global/type fallback, OmniFire 0x736E6E, the fixed-Vehicle gate, config hash and tests",
+      "hash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-no-turret-track-target.md": {
+      "status": "ok",
+      "note": "AI review: checked the 0x7410BB hook, U13's saved-error return at 0x741300, the Vehicle-only UnitTypeExt read, global/type fallback, OmniFire 0x736E6E, the fixed-Vehicle gate, config hash and tests",
+      "hash": "16d8103d2b16eb1b410c4b6872adf0a3f4ffc99eaa8dec18b6102093d0a5bca0",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-no-turret-track-target.md": {
+      "status": "ok",
+      "note": "AI review: checked the 0x7410BB hook, U13's saved-error return at 0x741300, the Vehicle-only UnitTypeExt read, global/type fallback, OmniFire 0x736E6E, the fixed-Vehicle gate, config hash and tests",
+      "hash": "021932bb8a10b1cca0e62356e24e84c3c13e47e0ef6fd2f46b3bb656ce1a8a82",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }

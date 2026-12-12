@@ -55,6 +55,13 @@ pub struct GunnerTurrets {
     // fills them.
     extra_turrets: Vec<i32>,
     ui_names: Vec<Option<String>>,
+    /// Phobos `WeaponGroupAsN` labels for the IFV's weapon modes, indexed by
+    /// the zero-based `CurrentWeaponNumber` (`WeaponGroupAs1` is entry 0).
+    /// The process-resident reader fills these during Rules passes; `body`
+    /// keeps the final text, so a load rebinds them from there. They are
+    /// selection labels, not simulation state, and stay off the save wire.
+    #[serde(skip)]
+    weapon_group_as: Vec<String>,
 }
 
 impl Default for GunnerTurrets {
@@ -65,6 +72,7 @@ impl Default for GunnerTurrets {
             turrets: [-1; WEAPON_SLOT_COUNT],
             extra_turrets: Vec::new(),
             ui_names: Vec::new(),
+            weapon_group_as: Vec::new(),
         }
     }
 }
@@ -115,6 +123,39 @@ impl GunnerTurrets {
             .saturating_sub(WEAPON_SLOT_COUNT);
         self.extra_turrets.resize(extra, -1);
         self.ui_names.resize(extra, None);
+    }
+
+    /// Phobos `TechnoTypeExt::LoadFromINIFile` reads `WeaponGroupAs1..N` for a
+    /// `Gunner` type after the type body, where N is `WeaponCount`. Missing
+    /// keys keep the previous pass's label; an empty label falls back to the
+    /// mode default in [`Self::selection_group`].
+    pub(crate) fn read_weapon_group_as(&mut self, section: &IniSection, weapon_count: i32) {
+        if !self.gunner {
+            return;
+        }
+        let count = usize::try_from(weapon_count).unwrap_or(0);
+        self.weapon_group_as.resize(count, String::new());
+        for (idx, label) in self.weapon_group_as.iter_mut().enumerate() {
+            let key = format!("WeaponGroupAs{}", idx + 1);
+            *label = section.read_string(&key, label, 0x20);
+        }
+    }
+
+    /// Phobos `TechnoTypeExt::GetGunnerID`: an authored label wins even when
+    /// the two switches are off; otherwise the mode number (1-based) is the
+    /// group when both switches are on, and every disabled mode shares `0`.
+    pub fn selection_group(&self, weapon: i32, enabled: bool) -> std::borrow::Cow<'_, str> {
+        if let Ok(slot) = usize::try_from(weapon)
+            && let Some(label) = self.weapon_group_as.get(slot)
+            && !label.trim().is_empty()
+        {
+            return std::borrow::Cow::Borrowed(label);
+        }
+        std::borrow::Cow::Owned(if enabled {
+            weapon.saturating_add(1).to_string()
+        } else {
+            "0".to_string()
+        })
     }
 
     fn read_ares_mapping(&mut self, section: &IniSection, weapon_count: i32) {

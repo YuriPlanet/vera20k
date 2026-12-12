@@ -341,6 +341,11 @@ pub struct WeaponType {
     /// Phobos `WeaponTypeExt::Beam_IsHouseColor` (`Beam.IsHouseColor=`): a
     /// simulated child radiation beam takes the firing House's laser color.
     pub phobos_beam_is_house_color: bool,
+    /// Phobos `TurretRecoil.Suppress=` (`Ext/WeaponType/Body.cpp:138`,
+    /// `Valueable<bool>` default `false`): the shot skips the Techno recoil
+    /// arm (`Ext/Techno/Hooks.Firing.cpp:820-833`, hook `0x6FF0DD`), so the
+    /// firer's turret and barrel stay at rest. Only a Phobos game honors it.
+    pub phobos_turret_recoil_suppress: bool,
     /// Kratos `NoMoneyNoTalk` (`WeaponTypeExt::TypeData`): the shot needs this
     /// much available money (`can_fire` in `sim::combat::fire_error`); a
     /// negative value refuses while the house holds more than its magnitude.
@@ -430,6 +435,12 @@ impl WeaponType {
     pub fn laser_position_update_stop_on_firer_convert(&self, global: bool) -> bool {
         self.phobos_laser_position_update_stop_on_firer_convert
             .unwrap_or(global)
+    }
+
+    /// Phobos `TurretRecoil.Suppress=`: the shot leaves the firer's recoil
+    /// state clear. Only a Phobos game reads it.
+    pub const fn turret_recoil_suppressed(&self, phobos: bool) -> bool {
+        phobos && self.phobos_turret_recoil_suppress
     }
 
     pub fn ammo_cost(&self) -> i32 {
@@ -622,6 +633,9 @@ impl WeaponType {
                 crate::rules::ares_switch::not_ares_read(|| {
                     section.read_ares_bool("Beam.IsHouseColor", false)
                 })
+            }),
+            phobos_turret_recoil_suppress: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("TurretRecoil.Suppress", false)
             }),
 
             // The constructor's nulls and empty list (`0x00771C70`); the
