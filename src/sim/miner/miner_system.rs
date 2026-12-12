@@ -822,12 +822,9 @@ fn harvest_looking(
                         });
                     if rescan {
                         // `Scan_For_Tiberium(&cellBuffer, TiberiumLongScan /
-                        // LeptonsPerCell, 0)`.
-                        let range = super::ore_scan::scan_cells(super::ore_scan::harvester_value(
-                            object,
-                            super::ore_scan::HarvesterKey::LongScan,
-                            rules.tiberium_long_scan(),
-                        ));
+                        // LeptonsPerCell, 0)`: the hook reads the stock
+                        // RulesClass field, not Ares' `Harvester.LongScan`.
+                        let range = super::ore_scan::scan_cells(rules.tiberium_long_scan());
                         let field = harvest_field(interner, snap.type_id, rules);
                         return Ok(MinerAsk::HarvestCell {
                             native: super::ore_scan::scan_for_tiberium(
