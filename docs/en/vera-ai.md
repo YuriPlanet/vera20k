@@ -397,18 +397,40 @@ out before the usual formation is complete. It still checks local odds.
 When credits fall below 3,000, it defers new defenses after four sites,
 or seven after a major raid. It can replace destroyed defenses.
 
-Mutual allies can announce a scout destination, an attack area or a request
-for help. Commanders split their searches and can send mobile reserves.
-Another commander's advance can influence where and when an army attacks.
-Each commander needs its own sightings to target enemies. Only allies in
-sight at the fight contribute to the decision to stay or withdraw. These
-signals come from saved orders and require no new network messages.
+The opening scout may be a fast vehicle. If it is lost, the commander
+looks for an inexpensive replacement and keeps its remaining tanks. It
+defers that decision during a raid. A search guided by a recent sighting
+keeps a guard at home after a raid.
 
-The rally point stays near home even after a distant capture. Vehicles
-concentrate fire on threats in range and divide their shots between damaged
-targets. After a breakthrough the army looks for its next objective nearby.
-Routine regrouping can wait for a recent move to finish. A real withdrawal
-still takes priority, and searches respect the regrouping period.
+When a previously scouted base disappears from view, up to four free
+fliers can check different points around the last known production site.
+The search covers the shore as well as land. Each point needs actual
+sight, since an explored block can still hide a building along one edge.
+A sighting of an enemy building takes priority. Only movement
+destinations can be chosen this way. The search stops after covering
+the area or 4,500 frames.
+
+A long wait reduces the size required for an ordinary attack gradually. With
+recent income, a land route and a vehicle factory, it keeps at least
+three quarters of the usual strength threshold. A recent repulse makes
+it more cautious.
+
+Mutual allies can announce scout destinations, attack areas and requests
+for help. An allied attack can guide a search to a nearby public starting
+position. Each commander still needs its own sightings to target enemies.
+When several allies need help, it weighs the size of the raid, the urgency
+of the call, travel distance and whether a response is already underway.
+A reserve checks its speed and the time left on the request before
+setting out. Only allies visible at the fight contribute to the local odds.
+These signals use synchronized commander state and require no extra
+network messages.
+
+The rally point stays near home even after a distant capture. On long
+approaches, reinforcements follow the group at the next waypoint
+even if a detour leaves others behind. Distant units count less when the
+commander decides whether the front can fight safely. Vehicles concentrate
+fire on threats in range and divide their shots between damaged targets.
+After a breakthrough the army looks for its next objective nearby.
 
 ### Last stand
 
@@ -419,7 +441,9 @@ When several buildings fall in quick succession, the commander expects
 less time to finish production. It distinguishes units that threaten
 buildings from those that can only threaten the defending army.
 The collapse must persist across several decisions. A funded replacement
-yard or factory in the queue gives the commander time to recover.
+yard or factory in the queue gives the commander time to recover. A gap
+between deposits alone cannot trigger a last stand when the base can
+still collect and spend the next load.
 
 Once committed, the commander stops rebuilding and never recalls the army.
 It sells a Construction Yard first where the rules permit. A mobile MCV can
@@ -504,56 +528,68 @@ decision code.
 
 ### Next Gen evaluation
 
-The tested revision was `a6763bc67e`. A separate comparison build ran that
-commander and the archived Hard implementation and settings from
-`3aee81090f` on the same simulation. Only Next Gen lost 5% of its starting
-cash and harvester income. In each pair the commanders and handicap swapped
-seats while the map, seed and countries stayed fixed. All 24 scheduled games
-counted, including every game still undecided at 60,000 frames.
+A comparison build ran each candidate alongside the archived Hard commander
+and settings from `3aee81090f` in the same simulation. Only Next Gen lost
+5% of its starting cash and harvester income. In each pair the commanders
+and handicap swapped seats while the map, seed and countries stayed fixed.
+All scheduled games counted. Each round needed at least 13 wins.
+
+| Tested revision | Maps | Seeds | Wins | Losses | Draws | Timeouts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `a6763bc67e` | 8 | 2 | 12 | 8 | 0 | 4 |
+| `d174e3611e` | 8 | 2 | 10 | 9 | 0 | 5 |
+| `548a004f64` | 12 | 4 | 8 | 12 | 0 | 4 |
+
+Each revision was fixed before its held-out games began. The schedules
+changed between rounds, so the results do not isolate the effect of any
+one code change. The last round used six same-faction and six mixed pairs
+with seeds 7462925, 7761848, 8455673 and 7472263. Undecided games stopped
+at 60,000 frames. Results by faction for `548a004f64` follow.
 
 | Next Gen | Wins | Losses | Draws | Timeouts |
 | --- | ---: | ---: | ---: | ---: |
 | Allies | 3 | 3 | 0 | 2 |
-| Soviets | 5 | 1 | 0 | 2 |
-| Yuri | 4 | 4 | 0 | 0 |
-| Total | 12 | 8 | 0 | 4 |
+| Soviets | 2 | 5 | 0 | 1 |
+| Yuri | 3 | 4 | 0 | 1 |
 
-The result was 50%. The target required 13 wins. Seed 194631 covered six
-same-faction pairs and seed 713149 covered six mixed-faction pairs across
-eight maps in total. Both Tsunami games timed out. The two other timeouts
-were on Break and Bay of Pigs.
+The normal-economy comparison used the same rosters, seeds and windows
+for all commanders. Each entry below gives basic infantry trained around
+frame 2,700, samples of sustained pressure and samples of allied pressure,
+in that order.
 
-Three pairs of normal-economy recordings compared all-Hard games using
-the same rosters and seeds. Each pair used the same frame window.
+| Scenario | Frozen Hard | `a6763bc67e` | `d174e3611e` | `548a004f64` |
+| --- | ---: | ---: | ---: | ---: |
+| Dustbowl 1v1, seed 1094, 25,000 frames | 50 / 6 / 0 | 18 / 0 / 0 | 16 / 6 / 0 | 16 / 0 / 0 |
+| Irvine 2v2, seed 209, 21,000 frames | 84 / 46 / 0 | 20 / 5 / 0 | 17 / 22 / 0 | 21 / 0 / 0 |
+| Last Stand 6v6, seed 1460, 18,000 frames | 266 / 90 / 1 | 172 / 114 / 21 | 192 / 116 / 8 | 174 / 39 / 0 |
 
-| Scenario | Basic infantry trained by the opening sample, Hard / Next Gen | Sustained pressure samples, Hard / Next Gen | Shared front samples, Hard / Next Gen |
-| --- | ---: | ---: | ---: |
-| Dustbowl 1v1, seed 1094, 25,000 frames | 50 / 18 | 6 / 0 | 0 / 0 |
-| Irvine 2v2, seed 209, 21,000 frames | 84 / 20 | 46 / 5 | 0 / 0 |
-| Last Stand 6v6, seed 1460, 18,000 frames | 266 / 172 | 90 / 114 | 1 / 21 |
+Basic infantry counts completed GIs, Conscripts and Initiates. Pressure
+required at least three advancing units within 12 cells of visible buildings
+belonging to the same opponent. A sustained run covered at least five
+consecutive 90-frame samples. Allied pressure counted two allied commanders
+pressing the same opponent within 16 cells of each other's objectives.
 
-The opening sample counts GIs, Conscripts and Initiates completed by each
-commander's first think at or after frame 2,700. Pressure required at least
-three advancing units within 12 cells of visible buildings of the same
-opponent. A sustained run covered at least five consecutive 90-frame
-samples. A shared front counted two allies applying pressure to the same
-opponent within 16 cells of each other's objectives.
+On Irvine, `d174e3611e` split scouting assignments twice. Its armies never
+pressed the same opponent together there. In the 6v6 game six vehicles
+reached an ally's rally after a call for help, and two armies attacked
+the same front for eight consecutive samples. The later experiment had
+less sustained pressure in all three games. Although its advancing units
+received no flagged reversal orders on an unchanged objective, sampled
+vehicle trajectories still showed frequent turns. Over two consecutive
+180-frame intervals with at least six cells of displacement in each,
+the heading changed by at least 120 degrees in 289 of 1,809 observations,
+compared with 148 of 1,293 for Hard. This includes legitimate maneuvers.
+The order check flagged turns of at least 120 degrees within 300 frames
+when both destinations were at least six cells away and there had been
+no recent major raid.
 
-Next Gen sustained more pressure in the large team game and less in both
-smaller games. In 6v6 two commanders pressured the same enemy together
-in two stretches. In 2v2 two scouts investigated an ally's attack area
-but no two waves met the shared pressure threshold.
-
-Sharp reversals on the same advance rose from 5 to 14. This measure
-counts a change of at least 120 degrees within 300 frames, with both
-destinations still six or more cells away, the same objective and no
-recent major raid. Ten reversals came from one rally order on launch.
-The follow-up in `ac06bafdb6` separated those orders, checked local danger
-before launch, delayed empty last stands and revised water operations.
-Further changes addressed stalled scouts, searches with more than one
-possible enemy start, and last stands during rapid building losses.
-The measurements above predate all these changes. The follow-ups have
-focused test coverage only.
+The last experiment with direct rally moves, extra caution on searches
+and infantry weighting was withdrawn. The retained scouting changes from
+`65f0c1a9cf` won a diagnostic rematch on Break at frame 31,223 by finding
+a surviving naval yard. Two other previously seen cases remained losses.
+These three diagnostics are excluded from the table. The changes to relief
+timing and recovery after a gap in deposits have focused tests only.
+The current version has no held-out win rate or matched replay measurements.
 
 ### Earlier commander comparisons
 

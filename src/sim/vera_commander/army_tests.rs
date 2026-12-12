@@ -83,7 +83,7 @@ fn a_bridge_it_broke_stays_broken_by_its_huts() {
     assert!(!blew(&ArmyState::default(), (40, 40)));
 }
 
-fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
+pub(super) fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
     Own {
         id,
         type_id: InternedId::default(),
@@ -106,7 +106,7 @@ fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
     }
 }
 
-fn huts_view(frame: u32, own: Vec<Own>, huts: Vec<(u64, (u16, u16))>) -> View {
+pub(super) fn huts_view(frame: u32, own: Vec<Own>, huts: Vec<(u64, (u16, u16))>) -> View {
     View {
         sight: Default::default(),
         frame,

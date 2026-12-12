@@ -41,6 +41,7 @@ struct Recovery {
     yards: i64,
     factories: i64,
     income: bool,
+    can_collect: bool,
     replacement: bool,
     producers: i64,
 }
@@ -68,8 +69,12 @@ impl Recovery {
         {
             return true;
         }
-        let viable =
-            (can_build && funded) || (self.producers > 0 && (self.money >= 500 || self.income));
+        // A missed deposit does not mean the last miner is gone. Keep
+        // the base intact while it can collect and spend another load.
+        // Confirmed rapid destruction above still takes precedence.
+        let viable = (can_build && funded)
+            || (self.producers > 0 && (self.money >= 500 || self.income))
+            || ((can_build || self.producers > 0) && self.can_collect);
         !viable
             && ((danger >= 2000 && pressure >= 67)
                 || (!can_build && self.producers == 0 && force < 3500 && enemy > force)
@@ -182,25 +187,47 @@ pub(super) fn income_active(
     profiles: &Profiles,
     plan: &Strategy,
 ) -> bool {
+    income_sources(view, sim, rules, profiles, plan).active
+}
+
+#[derive(Default)]
+struct Income {
+    active: bool,
+    possible: bool,
+}
+
+fn income_sources(
+    view: &View,
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &Profiles,
+    plan: &Strategy,
+) -> Income {
     let miners = view.own.iter().any(|u| u.kind == Kind::Harvester);
-    view.own.iter().any(|u| {
+    let elapsed = view.frame.saturating_sub(plan.last_receipt);
+    let mut income = Income::default();
+    for u in &view.own {
         if !u.kind.building() || u.mission == Some(MissionType::Selling) {
-            return false;
+            continue;
         }
-        let elapsed = view.frame.saturating_sub(plan.last_receipt);
-        let passive = sim
-            .interner()
-            .object_type(u.type_id, rules)
-            .is_some_and(|ty| {
-                ty.produce_cash_amount > 0
-                    && elapsed < (ty.produce_cash_delay.max(750) as u32).saturating_mul(2)
-            });
-        passive
-            || (view.frame.saturating_sub(plan.last_receipt) < 1500
-                && profiles
-                    .get(u.type_id)
-                    .is_some_and(|p| p.mobile_refinery || (miners && p.refinery)))
-    })
+        if profiles
+            .get(u.type_id)
+            .is_some_and(|p| p.mobile_refinery || (miners && p.refinery))
+        {
+            income.possible = true;
+            income.active |= elapsed < 1500;
+        }
+        if let Some(ty) = sim.interner().object_type(u.type_id, rules)
+            && ty.produce_cash_amount > 0
+        {
+            income.possible = true;
+            income.active |= elapsed < (ty.produce_cash_delay.max(750) as u32).saturating_mul(2);
+        }
+        if income.active {
+            break;
+        }
+    }
+    income
 }
 
 pub(in super::super) fn assess(
@@ -245,7 +272,9 @@ pub(in super::super) fn assess(
     recovery.pressure = pressure;
     recovery.recent_loss = view.frame.saturating_sub(plan.last_loss) < 1200;
     recovery.money = money;
-    recovery.income = income_active(view, sim, rules, profiles, plan);
+    let income = income_sources(view, sim, rules, profiles, plan);
+    recovery.income = income.active;
+    recovery.can_collect = income.possible;
     for obj in &view.own {
         if obj.kind.fights() {
             outlook.force += strength(obj.type_id, obj.hp);
@@ -416,6 +445,73 @@ mod tests {
         outlook.update(&mut plan, 4200);
         assert_eq!(plan.approach, Approach::LastStand);
         Outlook::default().update(&mut plan, 9000);
+        assert_eq!(plan.approach, Approach::LastStand);
+    }
+
+    #[test]
+    fn next_gen_distinguishes_a_missing_deposit_from_a_missing_miner() {
+        use super::super::tests::{engineer_at, huts_view};
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=REF\n[REF]\nRefinery=yes\nStrength=500\nCost=1000\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules, 37);
+        sim.intern_rule_type_ids(&rules);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let refinery = Own {
+            kind: Kind::Building,
+            type_id: sim.interner().get("REF").unwrap(),
+            ..engineer_at(10, (21, 21))
+        };
+        let miner = Own {
+            kind: Kind::Harvester,
+            ..engineer_at(11, (19, 20))
+        };
+        let mut view = huts_view(6034, vec![refinery, miner], vec![]);
+        let mut plan = Strategy {
+            last_receipt: 4350,
+            ..Default::default()
+        };
+        let sources =
+            |view: &View, plan: &Strategy| income_sources(view, &sim, &rules, &profiles, plan);
+        let delayed = sources(&view, &plan);
+        assert!(delayed.possible && !delayed.active);
+        plan.last_receipt = 6000;
+        assert!(sources(&view, &plan).active);
+        view.own.pop();
+        assert!(!sources(&view, &plan).possible);
+    }
+
+    #[test]
+    fn next_gen_keeps_a_working_base_during_a_gap_in_deliveries() {
+        let mut situation = Outlook {
+            force: 100,
+            enemy: 4047,
+            recovery: Recovery {
+                losses: 1,
+                yards: 1,
+                producers: 2,
+                factories: 1,
+                can_collect: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut plan = Strategy::default();
+        for frame in [5854, 6034, 6904] {
+            situation.update(&mut plan, frame);
+            assert_eq!(plan.collapse_since, None);
+            assert_ne!(plan.approach, Approach::LastStand);
+        }
+        // A distant enemy cannot cause liquidation while income can
+        // resume, but a sustained local overrun still can.
+        situation.recovery.losses = 4;
+        situation.recovery.recent_loss = true;
+        situation.siege = 9000;
+        situation.danger = 9000;
+        situation.update(&mut plan, 7000);
+        situation.update(&mut plan, 7200);
         assert_eq!(plan.approach, Approach::LastStand);
     }
 

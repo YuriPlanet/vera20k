@@ -84,6 +84,17 @@ pub(super) fn rendezvous(
         .min_by_key(|&s| (distance_sq(s, front), s))
 }
 
+const REQUEST_FRAMES: u32 = 900;
+
+/// A request may already be old by the time the reserve is free.
+/// Estimate the trip to the edge of the fight. At speed six the observed
+/// response time is roughly ten frames per cell. Detours can take longer.
+fn can_arrive(from: (u16, u16), rally: (u16, u16), speed: i32, age: u32) -> bool {
+    let remaining = REQUEST_FRAMES.saturating_sub(age);
+    let distance = (isqrt(distance_sq(from, rally)) - 12).max(0);
+    remaining > 0 && distance * 60 <= remaining as i32 * speed.clamp(1, 12)
+}
+
 /// A severe raid warrants a longer trip. Discount calls with travel
 /// distance and prefer finishing a response to changing course.
 fn aid_priority(
@@ -93,7 +104,7 @@ fn aid_priority(
     answering: impl FnOnce() -> bool,
 ) -> i64 {
     let age = frame.saturating_sub(call.raid_frame);
-    if call.raid < 2000 || call.raid_frame == 0 || age >= 900 {
+    if call.raid < 2000 || call.raid_frame == 0 || age >= REQUEST_FRAMES {
         return 0;
     }
     let distance = i64::from(distance_sq(home, call.rally));
@@ -146,9 +157,18 @@ pub(super) fn reinforce<'a>(
                     .hunt
                     .as_ref()
                     .is_some_and(|hunt| hunt.units.contains(&unit.id))
-                && profiles
-                    .get(unit.type_id)
-                    .is_some_and(|p| p.speed >= 5 && p.hits_ground() && !p.parasite)
+                && profiles.get(unit.type_id).is_some_and(|p| {
+                    p.speed >= 5
+                        && p.hits_ground()
+                        && !p.parasite
+                        && (en_route(unit)
+                            || can_arrive(
+                                unit.cell,
+                                rally,
+                                p.speed,
+                                view.frame.saturating_sub(call.raid_frame),
+                            ))
+                })
                 && unit_reaches(sim, profiles, unit, rally, 4)
         })
         .collect();
@@ -198,6 +218,18 @@ mod tests {
         assert_eq!(rendezvous(home, (140, 50), &unchecked), None);
         assert_eq!(rendezvous(home, (71, 45), &unchecked), None);
         assert_eq!(rendezvous(home, (52, 65), &[]), None);
+    }
+
+    #[test]
+    fn next_gen_skips_relief_that_cannot_reach_the_fight_in_time() {
+        // A late alarm and a fresh but very distant one both sent
+        // reserves back home before they could reach the other base.
+        assert!(!can_arrive((65, 143), (133, 26), 6, 749));
+        assert!(!can_arrive((67, 143), (137, 29), 6, 29));
+        assert!(can_arrive((30, 30), (102, 30), 6, 30));
+        assert!(!can_arrive((30, 30), (102, 30), 6, 600));
+        assert!(can_arrive((30, 30), (102, 30), 12, 600));
+        assert!(!can_arrive((30, 30), (31, 30), 6, REQUEST_FRAMES));
     }
 
     #[test]
