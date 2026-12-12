@@ -404,6 +404,20 @@ impl Passage {
             let compact = formation.compact(count)
                 && line - formation.front >= RUN_UP
                 && lateral.abs() <= RADIUS / 2;
+            // The outside file may see only the nearer opening at the
+            // edge of its scan. Reconcile from the centre of the group
+            // before dividing up lanes, so the full frontage can be used.
+            if compact {
+                let middle = (formation.left + formation.right).div_euclid(2);
+                if middle != center {
+                    let mut extra = [0; 2 * RADIUS as usize];
+                    let n = axis.openings(grid, line, middle, &mut extra);
+                    if n > width {
+                        cells = extra;
+                        width = n;
+                    }
+                }
+            }
             if width <= 2 {
                 // A vehicle near the edge of a formation can miss the
                 // second opening on its first scan. Check again from the

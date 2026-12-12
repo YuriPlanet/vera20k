@@ -2420,7 +2420,13 @@ impl Simulation {
                 )
                 && let Some(unit) = self.substrate.entities.get(actor)
             {
-                batch.prepare_move(unit, self.map.resolved_terrain.as_ref());
+                batch.prepare_move(
+                    unit,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &self.interner,
+                    rules,
+                );
             }
         }
         result

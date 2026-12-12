@@ -172,8 +172,11 @@ impl Entry {
         let (a, b) = (self.files.left, self.files.right);
         self.matches(actor)
             && grid.is_walkable(self.files.crossing.0, self.files.crossing.1)
-            && grid.is_walkable(a.0, a.1)
-            && grid.is_walkable(b.0, b.1)
+            // The rest of a broad front can keep its service order
+            // when a different lane closes. The two sides of a paired
+            // merge depend on each other and must be released together.
+            && (self.files.approach != FileApproachKind::Pair
+                || (grid.is_walkable(a.0, a.1) && grid.is_walkable(b.0, b.1)))
             && frame.wrapping_sub(self.start) <= self.lifetime
             && actor
                 .position

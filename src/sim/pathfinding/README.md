@@ -167,6 +167,8 @@ still turn or wait, and two units can choose the same lane.
 Tracked and wheeled vehicles look for [passages](passage.rs) up to one
 movement queue ahead. When nearby vehicles of the same player have nearby
 destinations across a barrier, the search considers the openings together.
+A vehicle on the outside of a dense group also looks from the middle
+of the group for other openings that its own scan might have missed.
 It widens the zone corridor immediately and treats moving traffic ahead as
 a short wait. An immediate blockage at maximum urgency still carries the
 full cost of routing around it.
@@ -184,8 +186,8 @@ temporarily occupied by another vehicle of the same player.
 Opposing groups prefer separate openings. A central divider takes precedence
 over an even split, so an odd number of lanes can all carry traffic.
 Groups that already approach from different sides stay on those sides.
-Aligned traffic keeps left in each direction. A group
-still parked on the other side can also prompt a split. Sparse approaches
+Aligned traffic keeps left in each direction. A parked group on the
+other side can also prompt a split. Sparse approaches
 use destination order without staging departures. The search re-evaluates
 the approach on each request.
 
@@ -193,10 +195,14 @@ The movement pass gives the front of a file first use of newly freed cells.
 A follower stopped at a step boundary can keep the unspent part of that step
 until its next turn. Waiting adds no movement budget. Entry checks, speed,
 turns and sustained blockage retries still use the ordinary movement rules.
-The batch saves the order and drops it when the lane closes or orders change.
+When an opening closes, drivers using a separate opening keep their place.
+A two-lane merge releases both files when one lane closes. At a diagonal
+crossing, the vehicle already moving across the corner gets priority even
+when the other vehicle's destination cell is empty.
 
 A [formation arrival](../movement/formation_arrival.rs) keeps the original
-slot for a limited time if a driver has to give way near the destination.
+slot for drivers in files and for longer ground moves. It remains active
+for a limited time if a driver has to give way near the destination.
 When the cell opens, the idle vehicle can make a short ordinary move back.
 A new order cancels that return. The slot carries no exclusive cell claim.
 

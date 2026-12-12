@@ -955,6 +955,9 @@ impl PathBatch {
         &mut self,
         actor: &GameEntity,
         terrain: Option<&ResolvedTerrainGrid>,
+        frame: u32,
+        interner: &StringInterner,
+        rules: &RuleSet,
     ) {
         let Some(loco) = actor.locomotor.as_ref() else {
             return;
@@ -985,6 +988,25 @@ impl PathBatch {
         };
         let (start, goal) = super::movement_tick::core_search_cells(actor, dest, terrain);
         if start != goal && goal == (rx, ry) {
+            // Remember a long-distance order before its first partial
+            // route. By the time the group enters the last queue of
+            // cells it may have split up and lost its original files.
+            let distance = u32::from(start.0.abs_diff(rx).max(start.1.abs_diff(ry)));
+            let window = crate::sim::components::FIND_PATH_WINDOW_WORDS as u32;
+            if distance > window
+                && let Some(obj) = interner.object_type(actor.type_ref(), rules)
+                && !obj.is_train
+            {
+                let speed = crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed);
+                if speed > 0 {
+                    let travel = (distance + 2 * window).max(4 * window);
+                    let timeout = (travel * 256).div_ceil(speed as u32);
+                    self.arrivals.insert(
+                        actor.stable_id(),
+                        formation_arrival::Arrival::new(actor.owner(), goal, frame, timeout),
+                    );
+                }
+            }
             self.pending
                 .push((actor.stable_id(), WaitingRequest::NoQueue));
         }

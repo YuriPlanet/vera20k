@@ -510,6 +510,65 @@ fn opposing_vehicle_groups_take_separate_gaps_in_one_batch() {
 }
 
 #[test]
+fn the_outer_row_sees_the_far_gap_and_a_closure_releases_only_the_affected_files() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !matches!(y, 8 | 9 | 18..=20) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 5..=6 {
+        for y in 5..=10 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 20, y));
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .mission
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.files.len(), ids.len());
+    let far: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            batch.ready[id]
+                .answer
+                .as_ref()
+                .unwrap()
+                .files
+                .unwrap()
+                .crossing
+                .1
+                >= 18
+        })
+        .collect();
+    assert!(!far.is_empty() && far.len() < ids.len());
+    for y in [8, 9] {
+        spawn(&mut sim, &rules, "HUT", (16, y));
+    }
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let survivors: Vec<_> = sim
+        .path_batch
+        .as_ref()
+        .unwrap()
+        .files
+        .keys()
+        .copied()
+        .collect();
+    assert_eq!(survivors, far);
+}
+
+#[test]
 fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
     let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
     let (mut sim, _) = arena(&rules);

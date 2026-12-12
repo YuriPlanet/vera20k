@@ -1499,7 +1499,7 @@ pub(super) fn track_can_enter_with_facts(
 ) -> Result<u8, String> {
     let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
     let native_cell = terrain.native_cell_identity(cell);
-    foot_can_enter_with_facts(
+    let code = foot_can_enter_with_facts(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1525,7 +1525,65 @@ pub(super) fn track_can_enter_with_facts(
         },
         rules,
         facts,
-    )
+    )?;
+    // Two diagonals can intersect even if neither destination is
+    // occupied. Give the driver already on the crossing priority.
+    if code == 0
+        && rules.general.astar_corridor
+        && direction < 8
+        && direction % 2 != 0
+        && entities.get(id).is_some_and(|a| {
+            !a.on_bridge()
+                && a.unit_follower().is_none()
+                && a.locomotor.as_ref().is_some_and(|l| {
+                    l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Drive
+                })
+        })
+        && crossing_in_use(occupancy, entities, id, cell, direction)
+    {
+        return Ok(2);
+    }
+    Ok(code)
+}
+
+fn crossing_in_use(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    id: u64,
+    cell: (i16, i16),
+    direction: u8,
+) -> bool {
+    let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[usize::from(direction)];
+    let a = (cell.0.wrapping_sub(dx as i16), cell.1);
+    let b = (cell.0, cell.1.wrapping_sub(dy as i16));
+    let crossing = |from: (i16, i16), to: (i16, i16)| {
+        let Some(list) = occupancy.get(from.0 as u16, from.1 as u16) else {
+            return false;
+        };
+        list.iter_layer(MovementLayer::Ground).any(|p| {
+            if p.entity_id == id || p.is_building {
+                return false;
+            }
+            let Some(actor) = entities.get(p.entity_id) else {
+                return false;
+            };
+            let Some(loco) = actor.locomotor.as_ref() else {
+                return false;
+            };
+            let family = TrackFamily::Drive;
+            let (Some(track), Some(head)) = (loco.track_progress(family), loco.track_head(family))
+            else {
+                return false;
+            };
+            if track.turn_index() < 0 || actor.on_bridge() {
+                return false;
+            }
+            coord_cell(head) == to
+                || super::track_host::track_handoff_coord(family, &track, head, head.z)
+                    .is_some_and(|via| coord_cell(via) == to)
+        })
+    };
+    crossing(a, b) || crossing(b, a)
 }
 
 pub(super) fn track_object<'r>(
@@ -2215,6 +2273,55 @@ pub(super) fn fresh_heading_ready(body_facing: u16, direction: u8) -> bool {
 mod tests {
     use super::*;
     use crate::sim::mission::MissionId;
+
+    #[test]
+    fn a_crossing_diagonal_waits_only_for_a_committed_step() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[VehicleTypes]\n0=CAR\n[CAR]\nStrength=400\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        let other = sim
+            .spawn_object("CAR", "Americans", 10, 11, 0, &rules)
+            .unwrap();
+        let crossing = |sim: &Simulation| {
+            crossing_in_use(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                0,
+                (11, 11),
+                3,
+            )
+        };
+        assert!(!crossing(&sim));
+        let set = |sim: &mut Simulation, turn, cell: (i32, i32)| {
+            let loco = sim
+                .substrate
+                .entities
+                .get_mut(other)
+                .unwrap()
+                .locomotor
+                .as_mut()
+                .unwrap();
+            assert!(loco.ensure_installed_track_state());
+            assert!(loco.store_track_head(
+                TrackFamily::Drive,
+                Some(DriveCoord {
+                    x: cell.0 * 256 + 128,
+                    y: cell.1 * 256 + 128,
+                    z: 0
+                })
+            ));
+            loco.store_track_progress(
+                TrackFamily::Drive,
+                crate::sim::components::TrackProgress::for_test(turn, 1, false, 0),
+            );
+        };
+        set(&mut sim, 9, (11, 10));
+        assert!(crossing(&sim));
+        set(&mut sim, -1, (11, 10));
+        assert!(!crossing(&sim));
+        set(&mut sim, 18, (11, 11));
+        assert!(!crossing(&sim));
+    }
 
     #[test]
     fn train_extends_its_remaining_head_toward_the_original_destination() {
