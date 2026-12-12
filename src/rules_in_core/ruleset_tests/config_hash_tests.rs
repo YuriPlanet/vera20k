@@ -248,6 +248,10 @@ fn simulation_config_hash_covers_retained_references_and_range() {
             unit_edit(|unit| unit.destroy_anims = vec!["NAME".into()]),
         ),
         (
+            "DestroyAnim.Random",
+            unit_edit(|unit| unit.phobos_destroy_anim_random = Some(false)),
+        ),
+        (
             "DeadBodies",
             unit_edit(|unit| unit.dead_bodies = vec!["NAME".into()]),
         ),
@@ -755,6 +759,40 @@ fn simulation_config_hash_covers_phobos_create_unit_owner() {
         changed.simulation_config_hash(),
         "a CreateUnit owner changes the simulation config"
     );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_create_unit_inherit_facings() {
+    let make = |keys: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [Animations]\n0=A\n",
+        );
+        let art = IniFile::from_str(&format!("[A]\nCreateUnit=MTNK\n{keys}"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let base = make("");
+    for (label, keys) in [
+        ("CreateUnit.InheritFacings", "CreateUnit.InheritFacings=yes\n"),
+        (
+            "CreateUnit.InheritTurretFacings",
+            "CreateUnit.InheritTurretFacings=yes\n",
+        ),
+    ] {
+        let mut changed = make(keys);
+        changed.source_ini_hash = base.source_ini_hash;
+        assert_ne!(
+            base.simulation_config_hash(),
+            changed.simulation_config_hash(),
+            "{label} changes the death-unit facts in the simulation config"
+        );
+        assert!(
+            !changed.ares(),
+            "{label} is a Phobos input and must not turn Ares on"
+        );
+    }
 }
 
 #[test]

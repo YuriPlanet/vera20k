@@ -129,6 +129,17 @@ pub struct DeathAnimSpawn {
     pub draws: Option<crate::sim::anim_class::AnimConstructorDraws>,
     /// What the producer writes on the anim right after its constructor.
     pub follow_up: Option<DeathAnimFollowUp>,
+    /// Phobos `ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:52-70`): the
+    /// destroyed Techno whose owner/facing the anim stores. `Some` only for the
+    /// Unit `DestroyAnim=` producer.
+    pub invoker: Option<(u64, InternedId)>,
+    /// The victim House the anim's `CreateUnit.Owner` selector reads.
+    pub victim_house: Option<InternedId>,
+    /// The destroyed unit's body `DirType` (`Raw >> 8`).
+    pub death_facing: Option<u8>,
+    /// Whether the destroyed unit had a turret, and its secondary facing.
+    pub death_has_turret: bool,
+    pub death_turret_facing: Option<u16>,
 }
 
 impl DeathAnimSpawn {
@@ -139,6 +150,11 @@ impl DeathAnimSpawn {
             delay,
             draws: None,
             follow_up: None,
+            invoker: None,
+            victim_house: None,
+            death_facing: None,
+            death_has_turret: false,
+            death_turret_facing: None,
         }
     }
 }
@@ -467,6 +483,69 @@ pub(crate) fn admit_death_anim(
             }
         }
     }
+    // Phobos `AnimTypeExt::ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:52-70`)
+    // gives the Unit `DestroyAnim` its owner, invoker and death-unit facts.
+    // `SetAnimOwnerHouseKind(pAnim, pInvoker, pThis->Owner, true)` defaults
+    // to the victim House; a `CreateUnit=` type overrides the owner kind, and
+    // a `MakeInfantry=` type without it uses `MakeInfantryOwner`.
+    if let Some((invoker, invoker_house)) = spawn.invoker {
+        let victim = spawn.victim_house.or(Some(invoker_house));
+        let config = interner.anim_type_config(type_id, rules);
+        let create_unit = config.and_then(|config| config.phobos_create_unit);
+        // `SetAnimOwnerHouseKind` (Ext/Anim/Body.cpp:112-126) picks
+        // `CreateUnit.Owner` when present, else `MakeInfantryOwner` for a
+        // `MakeInfantry=` type, and prefers the remap each implies.
+        let (selector, remap) = if let Some((selector, remap)) = create_unit {
+            (selector, remap)
+        } else if let Some(config) = config.filter(|config| config.make_infantry > -1) {
+            (config.phobos_make_infantry_owner, true)
+        } else {
+            (crate::rules::ares_warhead::HouseSelector::Default, false)
+        };
+        let inherit_death_facings =
+            config.is_some_and(|config| config.phobos_create_unit_inherit_facings);
+        let inherit_turret_facings =
+            config.is_some_and(|config| config.phobos_create_unit_inherit_turret_facings);
+        let order = houses.order();
+        let random_house = (selector == crate::rules::ares_warhead::HouseSelector::Random
+            && !order.is_empty())
+        .then(|| {
+            let last = order.len() as i32 - 1;
+            let index = rng.next_range_i32_inclusive(0, last);
+            order.get(index as usize).copied()
+        });
+        let owner = house_kind(
+            &*interner,
+            &*houses,
+            selector,
+            victim,
+            None,
+            None,
+            victim,
+            rules,
+            random_house.flatten(),
+        )
+        .or(victim);
+        if let Some(owner) = owner {
+            substrate.set_anim_owner_house(anim, owner);
+            let defeated = houses.get(&owner).is_some_and(|state| state.is_defeated());
+            if remap && !defeated {
+                substrate.anims.set_anim_house_remap(anim, owner);
+            }
+        }
+        substrate.set_anim_invoker(anim, Some(invoker), Some(invoker_house));
+        substrate.set_anim_death_facts(
+            anim,
+            true,
+            inherit_death_facings
+                .then_some(spawn.death_facing)
+                .flatten(),
+            inherit_turret_facings && spawn.death_has_turret,
+            inherit_turret_facings
+                .then_some(spawn.death_turret_facing)
+                .flatten(),
+        );
+    }
     Some(anim)
 }
 
@@ -713,6 +792,18 @@ impl Simulation {
         let Some(object) = self.object_type(entity.type_ref(), rules) else {
             return;
         };
+        let owner_house = entity.owner();
+        let death_facing = rules
+            .phobos()
+            .then(|| entity.body_facing_byte(self.session.binary_frame()));
+        let death_turret_facing = (rules.phobos() && object.has_turret)
+            .then(|| {
+                entity
+                    .barrel_facing
+                    .as_ref()
+                    .map(|facing| facing.current(self.session.binary_frame()))
+            })
+            .flatten();
         let location = position_world_coord(&entity.position);
         let coord = AnimWorldCoord {
             x: location.x,
@@ -822,7 +913,49 @@ impl Simulation {
             }
         }
         if !object.destroy_anims.is_empty() {
-            let anim = pick_death_anim(&mut self.scenario_rng, &object.destroy_anims);
+            // Phobos `UnitClass_Destroy_DestroyAnim` (`0x738807`,
+            // `Ext/Anim/Hooks.AnimCreateUnit.cpp:22-29`) replaces the stock
+            // `Next() % count` pick with `AnimTypeExt::ProcessDestroyAnims`
+            // (`Ext/AnimType/Body.cpp:15-43`).
+            let anim = if rules.phobos() {
+                let list = object.destroy_anims.as_slice();
+                let random = object
+                    .phobos_destroy_anim_random
+                    .unwrap_or(rules.phobos_globals.destroy_anim_random);
+                let index = if random {
+                    if list.len() == 1 {
+                        0
+                    } else {
+                        self.scenario_rng
+                            .next_range_i32_inclusive(0, list.len() as i32 - 1)
+                            as usize
+                    }
+                } else if list.len() >= 8 {
+                    let last = list.len() - 1;
+                    if list.len() % 2 == 0 {
+                        (f64::from(death_facing.unwrap_or(0)) / 256.0 * last as f64) as usize
+                    } else {
+                        last
+                    }
+                } else {
+                    0
+                };
+                &list[index]
+            } else {
+                pick_death_anim(&mut self.scenario_rng, &object.destroy_anims)
+            };
+            let spawn = if rules.phobos() {
+                DeathAnimSpawn {
+                    invoker: Some((unit_id, owner_house)),
+                    victim_house: Some(owner_house),
+                    death_facing,
+                    death_has_turret: object.has_turret,
+                    death_turret_facing,
+                    ..DeathAnimSpawn::at(coord, 0)
+                }
+            } else {
+                DeathAnimSpawn::at(coord, 0)
+            };
             emit_death_anim(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -849,7 +982,7 @@ impl Simulation {
                 rules,
                 anims,
                 anim,
-                DeathAnimSpawn::at(coord, 0),
+                spawn,
             );
         }
     }
