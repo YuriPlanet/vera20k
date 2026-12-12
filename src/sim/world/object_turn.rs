@@ -1305,6 +1305,28 @@ impl Simulation {
                 if out {
                     process_tail = false;
                 }
+                // A follower can reach the end of a step just before
+                // the leader frees the next one. Leave the unused part of
+                // this step for the next turn. A full blocked turn still
+                // clears it, so waiting can never accumulate movement.
+                if retry
+                    && !out
+                    && sim
+                        .path_batch
+                        .as_ref()
+                        .is_some_and(|batch| batch.in_file(id))
+                    && let Some(actor) = sim.substrate.entities.get(id)
+                    && actor.locomotor.as_ref().is_some_and(|l| {
+                        l.track_progress(family)
+                            .is_some_and(|pr| pr.turn_index() == -1)
+                    })
+                    && sim
+                        .path_batch
+                        .as_ref()
+                        .is_some_and(|batch| batch.rolling_file(actor))
+                {
+                    break;
+                }
                 if !out
                     && sim
                         .substrate

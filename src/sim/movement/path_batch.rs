@@ -461,8 +461,8 @@ impl PassWindow {
     }
 }
 
-#[path = "two_files.rs"]
-mod two_files;
+#[path = "vehicle_files.rs"]
+mod vehicle_files;
 
 /// The path searches waiting for the next frame, and this frame's answers.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -470,7 +470,7 @@ pub struct PathBatch {
     /// Ordering for groups entering a two-cell opening. Unlike a ready
     /// answer, the order must survive across ticks and save/load.
     #[serde(default)]
-    files: BTreeMap<u64, two_files::Entry>,
+    files: BTreeMap<u64, vehicle_files::Entry>,
     /// Foots whose request waited this frame, and which request each repeats.
     pending: Vec<(u64, WaitingRequest)>,
     /// The urgency of each code-2 re-path the last pass left out, which the
@@ -1261,8 +1261,13 @@ impl Simulation {
                         && let Some(route) = &answer
                         && let Some(files) = route.files
                         && route.found.as_ref().is_ok_and(|steps| !steps.is_empty())
-                        && let Some(entry) =
-                            two_files::Entry::new(files, &route.key, frame, &self.interner, rules)
+                        && let Some(entry) = vehicle_files::Entry::new(
+                            files,
+                            &route.key,
+                            frame,
+                            &self.interner,
+                            rules,
+                        )
                         && entry.active(
                             &self.substrate.entities,
                             id,

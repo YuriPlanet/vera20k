@@ -166,22 +166,24 @@ It widens the zone corridor immediately and treats moving traffic ahead as
 a short wait. An immediate blockage at maximum urgency still carries the
 full cost of routing around it.
 
-For a single two-cell gap with no oncoming column, a group that spans the
-opening forms [two files](../movement/two_files.rs). The vehicles already
-lined up with the gap go first. Neighbouring files turn into place behind
-them, with a bounded wait based on column length and vehicle speed. Wide
-groups shorten the interval between pairs to keep their starts distinct. The
-movement pass processes the front of each file first so the next vehicle
-can use a cell released on that tick. A blocked vehicle retains its route
-until the normal blockage timer expires. The order is saved with the
-path batch and dropped if a lane closes or the destination changes.
+Compact groups approach a barrier in [files](../movement/vehicle_files.rs).
+At a single lane the aligned file starts first, followed by alternating
+files from either side. At two lanes they move in pairs. A wider approach
+uses the available lanes together. Vehicles keep their assigned destinations
+and spread out again beyond the exit. A long approach can keep a slot
+temporarily occupied by another vehicle of the same player.
 
-With at least three usable cells across the openings, vehicles sort by
-destination from left to right. Wider gaps get a larger share. When a
-column approaches from the other side, each direction favors its own
-left. A three-cell approach encourages vehicles to cross straight and
-leave room at the exit. Every search samples the current map and traffic
-again. No lane is reserved and the destination stays the same.
+Opposing groups prefer separate openings. A central divider takes precedence
+over an even split, so an odd number of lanes can all carry traffic. A group
+still parked on the other side can also prompt a split. Sparse approaches
+use destination order without staging departures. The search re-evaluates
+the approach on each request.
+
+The movement pass gives the front of a file first use of newly freed cells.
+A follower stopped at a step boundary can keep the unspent part of that step
+until its next turn. Waiting adds no movement budget. Entry checks, speed,
+turns and sustained blockage retries still use the ordinary movement rules.
+The batch saves the order and drops it when the lane closes or orders change.
 
 Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).
 The movement queue holds 24 directions. Beyond two queue lengths, the

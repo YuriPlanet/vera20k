@@ -117,18 +117,33 @@ impl Axis {
 struct Lane {
     axis: Axis,
     exit_distance: i32,
+    exit: (i32, i32),
+    lead: i32,
 }
 
-/// One pair of parallel files joins the opening at a time. The movement
-/// batch uses the same assignment that guided the vehicle's A* search.
+/// A file keeps its initial place in the merge even if neighbouring
+/// vehicles start moving before it. This is a priority, never a cell claim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FileApproach {
     pub left: Point,
     pub right: Point,
+    pub crossing: Point,
+    pub direction: (i8, i8),
     pub wave: u8,
     pub spacing: u8,
     pub forward: i32,
     pub side: i32,
+    pub behind: u8,
+    pub approach: Approach,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Approach {
+    Single,
+    Pair,
+    Counterflow,
+    Spread,
+    Offset,
 }
 
 #[derive(Default)]
@@ -152,39 +167,132 @@ impl Formation {
         count >= 4 && count * 2 >= area as u64
     }
 
-    /// Send the two files already facing the opening first, then the
-    /// closest files on either side. When the formation is off-center,
-    /// pair the remaining files on the longer side in lateral order.
-    fn pair(
-        &self,
-        axis: Axis,
-        line: i32,
-        left: i32,
-        right: i32,
-        goal: Point,
-        horizon: i32,
-    ) -> Option<(usize, FileApproach)> {
-        if self.left > left || self.right < right {
-            return None;
-        }
+    // Work outwards from the facing file, alternating sides until one
+    // side runs out. The remaining files join from the same side in order.
+    fn single(&self, lane: i32) -> i32 {
+        let center = lane.clamp(self.left, self.right);
+        let pairs = (center - self.left).min(self.right - center);
+        let distance = center.abs();
+        distance + distance.min(pairs) - i32::from(center > 0 && distance <= pairs)
+    }
+
+    fn pair(&self, left: i32, right: i32) -> (usize, i32, bool) {
         let balanced = (left - self.left).min(self.right - right);
         let on_right = right <= 0;
         let distance = if on_right { -right } else { left };
         let extra = (distance - balanced).max(0);
         let wave = distance.min(balanced) + (extra + 1) / 2;
-        // Fit all releases into a movement queue by bounding the interval.
-        // Clamping individual departure times would send several outer
-        // files into the same merge at once.
-        let intervals = ((self.right - self.left) / 2).max(1);
-        let spacing = (self.front - self.rear + 1).min((horizon / intervals).max(1));
         let paired = if on_right {
             self.right > 0
         } else {
             self.left < 0
         };
         let index = usize::from(on_right ^ (paired && extra % 2 == 1));
-        let left = axis.cell(line, left)?;
-        let right = axis.cell(line, right)?;
+        (index, wave, extra > 0 && on_right)
+    }
+
+    // Each lane gets a file before any gets a second. Give the remainder
+    // to the lanes closest to the middle of the incoming group. Keep the
+    // order lateral so cars do not weave across the approach.
+    fn distribute(&self, lanes: &[i32], counterflow: bool) -> (usize, i32, Approach) {
+        let row = (-self.left) as usize;
+        let rows = (self.right - self.left + 1) as usize;
+        let n = lanes.len();
+        let center = self.left + self.right;
+        let low = lanes[0];
+        let high = lanes[n - 1];
+        let detached = low > self.right || high < self.left;
+        let split = high - low + 1 > n as i32;
+        // A group approaching diagonally can feed all lanes together.
+        // Leave the straightest exit free for the next wave.
+        if !counterflow && rows >= n && detached && !split {
+            let from_right = high < self.left;
+            let wave = (if from_right { rows - 1 - row } else { row }) / n;
+            return (row % n, wave as i32, Approach::Offset);
+        }
+        let base = rows / n;
+        let extra = rows % n;
+        let mut start = 0;
+        let mut end = extra;
+        // The extra lanes form a contiguous interval in the sorted scan.
+        while end < n
+            && start < end
+            && (2 * lanes[end] - center).abs() < (2 * lanes[start] - center).abs()
+        {
+            start += 1;
+            end += 1;
+        }
+        if !counterflow && split && center > low + high {
+            return if row < base * n {
+                (row % n, (row / n) as i32, Approach::Spread)
+            } else {
+                (start + row - base * n, base as i32, Approach::Spread)
+            };
+        }
+        let mut first = 0;
+        for (index, &lane) in lanes.iter().enumerate() {
+            let size = base + usize::from((start..end).contains(&index));
+            if row < first + size {
+                let offset = row - first;
+                let wave = if counterflow && lane >= 0 {
+                    offset
+                } else {
+                    size - 1 - offset
+                };
+                return (
+                    index,
+                    wave as i32,
+                    if counterflow {
+                        Approach::Counterflow
+                    } else {
+                        Approach::Spread
+                    },
+                );
+            }
+            first += size;
+        }
+        unreachable!("the shares sum to the number of files")
+    }
+
+    fn assign(
+        &self,
+        axis: Axis,
+        line: i32,
+        lanes: &[i32],
+        goal: Point,
+        horizon: i32,
+        opposing: bool,
+    ) -> Option<(usize, FileApproach)> {
+        let first = *lanes.first()?;
+        let last = *lanes.last()?;
+        let (index, wave, reverse, approach) = if first == last {
+            (0, self.single(first), false, Approach::Single)
+        } else if first + 1 == last && self.left <= first && last <= self.right {
+            let (index, wave, reverse) = self.pair(first, last);
+            (
+                index,
+                wave,
+                reverse,
+                if opposing {
+                    Approach::Counterflow
+                } else {
+                    Approach::Pair
+                },
+            )
+        } else {
+            let (index, wave, kind) = self.distribute(lanes, opposing);
+            (index, wave, false, kind)
+        };
+        let intervals = ((self.right - self.left) / lanes.len() as i32).max(1);
+        let horizon = if approach == Approach::Single {
+            horizon * 2
+        } else {
+            horizon
+        };
+        let spacing = (self.front - self.rear + 1).min((horizon / intervals).max(1));
+        let left = axis.cell(line, first)?;
+        let right = axis.cell(line, last)?;
+        let crossing = axis.cell(line, lanes[index])?;
         let (forward, side) = Axis {
             origin: left,
             ..axis
@@ -195,14 +303,31 @@ impl Formation {
             FileApproach {
                 left,
                 right,
+                crossing,
+                direction: (axis.dx as i8, axis.dy as i8),
                 wave: wave as u8,
                 spacing: spacing as u8,
                 forward,
-                // When both files turn in from the right, the outside
-                // file goes first, just as on the left.
-                side: if extra > 0 && on_right { -side } else { side },
+                side: if reverse { -side } else { side },
+                behind: self.front as u8,
+                approach,
             },
         ))
+    }
+}
+
+/// Prefer whole openings to head-on traffic in a split passage. When
+/// there is no central divider each side takes the same number of lanes.
+fn left_capacity(lanes: &[i32]) -> usize {
+    let half = lanes.len() / 2;
+    if lanes.len() % 2 == 1
+        && half > 0
+        && lanes[half] == lanes[half - 1] + 1
+        && lanes[half + 1] > lanes[half] + 1
+    {
+        half + 1
+    } else {
+        half
     }
 }
 
@@ -276,52 +401,73 @@ impl Passage {
                 lane: None,
                 files: None,
             };
-            if width == 1 {
-                return Some(queue);
-            }
-            let double = width == 2;
-            if double {
+            let compact = formation.compact(count)
+                && line - formation.front >= RUN_UP
+                && lateral.abs() <= RADIUS / 2;
+            if width <= 2 {
                 // A vehicle near the edge of a formation can miss the
                 // second opening on its first scan. Check again from the
                 // gap itself before committing a group to just two files.
                 let mut nearby = [0; 2 * RADIUS as usize];
-                if cells[1] != cells[0] + 1
-                    || lateral.abs() > RADIUS / 2
-                    || line - formation.front < RUN_UP
-                    || !formation.compact(count)
-                    || axis.openings(grid, line, cells[0], &mut nearby) != 2
+                if !compact
+                    || (width == 2
+                        && (cells[1] != cells[0] + 1
+                            || formation.left > cells[0]
+                            || formation.right < cells[1]))
+                    || axis.openings(grid, line, cells[0], &mut nearby) != width
                 {
                     return Some(queue);
                 }
             }
+            // A formation still occupying our destination may start back
+            // towards us. Keep the opposite side clear when two openings
+            // would otherwise feed directly into one another.
+            let shared = width > 2 && cells[width - 1] - cells[0] >= width as i32;
             let mut oncoming = 0;
+            let mut stopped = 0;
             'opposite: for ahead in line + 1..=line + horizon {
                 for right in center - RADIUS..=center + RADIUS {
                     for (_, target) in peers(ahead, right) {
-                        if axis.project(target).0 < line {
+                        let (u, v) = axis.project(target);
+                        if u < line {
                             oncoming += 1;
                             if oncoming == 2 {
-                                width /= 2;
                                 break 'opposite;
                             }
+                        } else if shared
+                            && (u, v) == (ahead, right)
+                            && corridor::distance(target, goal) <= window / 2
+                        {
+                            stopped += 1;
                         }
                     }
                 }
             }
-            // Map the midpoint of each vehicle's share to one passable
-            // column. A wider opening receives proportionally more traffic.
-            let (index, files) = if double {
-                if oncoming != 0 {
-                    return Some(queue);
+            if width <= 2 && oncoming != 0 {
+                return Some(queue);
+            }
+            let opposing = oncoming >= 2 || stopped >= 4;
+            if opposing {
+                width = left_capacity(&cells[..width]);
+            }
+            let lanes = &cells[..width];
+            let mut lead = 0;
+            let (index, files) = if compact && (formation.rear < formation.front || width <= 2) {
+                let (index, files) =
+                    formation.assign(axis, line, lanes, goal, horizon, opposing)?;
+                // Let the first rows pull clear before cutting across into
+                // the shared approach. Keep room for the turn itself.
+                if opposing
+                    || (files.approach == Approach::Spread
+                        && formation.left + formation.right <= lanes[0] + lanes[width - 1])
+                {
+                    lead = 2.min((line - lanes[index].abs() - 1).max(0));
                 }
-                let Some((index, files)) =
-                    formation.pair(axis, line, cells[0], cells[1], goal, horizon)
-                else {
-                    return Some(queue);
-                };
                 (index, Some((files, start)))
-            } else {
+            } else if width > 1 {
                 (((2 * rank + 1) * width as u64 / (2 * count)) as usize, None)
+            } else {
+                return Some(queue);
             };
             let crossing = axis.cell(line, cells[index])?;
             return Some(Self {
@@ -332,6 +478,8 @@ impl Passage {
                         ..axis
                     },
                     exit_distance: i32::from(corridor::distance(crossing, goal)),
+                    exit: (depth - line, lateral - cells[index]),
+                    lead,
                 }),
             });
         }
@@ -347,14 +495,23 @@ impl Passage {
         };
         let (ahead, right) = lane.axis.project(cell);
         let side = right.abs();
-        if let Some((_, start)) = self.files {
+        if let Some((files, start)) = self.files {
             if ahead > 0 {
-                return (if ahead <= RUN_UP && side != 0 { 2 } else { 0 }, None);
+                if files.approach == Approach::Pair {
+                    return (if ahead <= RUN_UP && side != 0 { 2 } else { 0 }, None);
+                }
+                // First clear the mouth, then fan out towards the assigned
+                // slot. Directing everyone to the clicked cell here would
+                // cause another merge immediately behind the opening.
+                let (length, offset) = lane.exit;
+                let clear = (length / 2).clamp(1, 7);
+                let wanted = offset * (ahead - clear).max(0) / (length - clear).max(1);
+                return (3 * (right - wanted).abs().min(5), None);
             }
             // Merge at the first opportunity. A diagonal move into a busy
             // opening makes the following vehicle stop for the entire turn.
             let (begin, offset) = lane.axis.project(start);
-            let progress = (ahead - begin).max(0);
+            let progress = (ahead - begin - lane.lead).max(0);
             let wanted = offset.signum() * (offset.abs() - progress).max(0);
             let charge = 3 * (right - wanted).abs().min(2 * RUN_UP);
             return (charge, Some((lane.exit_distance - ahead + side) as u32));

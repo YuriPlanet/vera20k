@@ -83,6 +83,62 @@ fn single_file_queues_keep_immediate_avoidance_and_ignore_unrelated_orders() {
 }
 
 #[test]
+fn single_file_alternates_sides_and_yields_to_an_opposing_move() {
+    let mut grid = PathGrid::new(36, 36);
+    for y in 0..36 {
+        grid.set_blocked(18, y, y != 16);
+    }
+    let file = |row: u16, opposing: bool| {
+        Passage::for_group(&grid, (7, row), (28, row), 24, u64::from(row), |(x, y)| {
+            if x == 7 && (13..=18).contains(&y) {
+                Some((u64::from(y), (28, y)))
+            } else if opposing && (x, y) == (25, 16) {
+                Some((99, (7, 16)))
+            } else {
+                None
+            }
+            .into_iter()
+        })
+        .unwrap()
+        .files()
+    };
+    assert_eq!(
+        [16, 15, 17, 14, 18, 13].map(|y| file(y, false).unwrap().wave),
+        [0, 1, 2, 3, 4, 5]
+    );
+    assert!(file(16, true).is_none());
+}
+
+#[test]
+fn opposite_directions_use_whole_openings_in_an_uneven_split() {
+    let mut grid = PathGrid::new(40, 40);
+    for y in 0..40 {
+        grid.set_blocked(20, y, !matches!(y,14..=15|21..=23));
+    }
+    let groups = |x: u16| if x < 20 { 30 } else { 10 };
+    let id = |x: u16, y: u16| u64::from(x) * 40 + u64::from(y);
+    let at = |(x, y)| {
+        (matches!(x, 9 | 10 | 30 | 31) && (16..=21).contains(&y))
+            .then(|| (id(x, y), (groups(x), y)))
+            .into_iter()
+    };
+    let lanes = |x| {
+        (16..=21)
+            .map(|y| {
+                Passage::for_group(&grid, (x, y), (groups(x), y), 24, id(x, y), at)
+                    .unwrap()
+                    .files()
+                    .unwrap()
+                    .crossing
+                    .1
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(lanes(10), [14, 15].into());
+    assert_eq!(lanes(30), [21, 22, 23].into());
+}
+
+#[test]
 fn two_cells_pair_the_inner_files_then_fold_the_extra_rows_in_order() {
     let mut grid = PathGrid::new(32, 32);
     for y in 0..32 {

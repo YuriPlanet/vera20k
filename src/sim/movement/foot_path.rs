@@ -213,10 +213,12 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                         if peer.owner() != owner || peer.category() != EntityCategory::Unit {
                             return None;
                         }
-                        let NavTargetRef::Cell { rx, ry } = peer.navigation.nav_com()? else {
-                            return None;
+                        let target = match peer.navigation.nav_com() {
+                            Some(NavTargetRef::Cell { rx, ry }) => (rx, ry),
+                            None => (x, y),
+                            _ => return None,
                         };
-                        Some((member.entity_id, (rx, ry)))
+                        Some((member.entity_id, target))
                     })
             },
         )?;
@@ -2162,6 +2164,35 @@ pub(crate) fn find_path_redirect(
     match answer {
         6 => {
             let actor = entities.get(id).ok_or("retired Find_Path goal actor")?;
+            // A friendly vehicle on the far side can leave before we
+            // arrive. Retain the requested slot during a long approach.
+            // Admission and final short-distance stops still apply.
+            if rules.general.astar_corridor
+                && actor.category() == EntityCategory::Unit
+                && actor.mission.effective().known() == Some(crate::sim::mission::MissionType::Move)
+                && actor.unit_follower().is_none()
+                && !actor.on_bridge()
+                && actor
+                    .position
+                    .rx()
+                    .abs_diff(target.0 as u16)
+                    .max(actor.position.ry().abs_diff(target.1 as u16))
+                    > 8
+                && occupancy
+                    .get(target.0 as u16, target.1 as u16)
+                    .is_some_and(|cell| {
+                        cell.iter_layer(MovementLayer::Ground).any(|p| {
+                            !p.is_building
+                                && p.entity_id != id
+                                && entities.get(p.entity_id).is_some_and(|e| {
+                                    e.owner() == actor.owner()
+                                        && e.category() == EntityCategory::Unit
+                                })
+                        })
+                    })
+            {
+                return Ok(None);
+            }
             //0x4D3A30..0x4D3A57: a team member keeps a target within its
             //team's stray (TeamClass::Get_Stray 0x6F03B0), anyone else
             //within CloseEnough.

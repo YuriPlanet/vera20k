@@ -33,7 +33,7 @@ use std::cell::{Cell, RefCell};
 mod corridor;
 #[path = "passage.rs"]
 mod passage;
-pub use passage::{FileApproach, Passage};
+pub use passage::{Approach as FileApproachKind, FileApproach, Passage};
 
 /// Accepted native path descriptor (`gamemd.exe 42AA90` reads the parent descriptor's
 /// height into each outgoing-height slot). The selected cell/list is stamped
