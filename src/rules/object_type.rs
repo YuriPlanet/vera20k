@@ -2838,6 +2838,10 @@ pub struct ObjectType {
     pub powered: bool,
     /// BuildingType+1574, constructor45E051 and ReadBool46000A.
     pub powered_special: bool,
+    /// Phobos `[BuildingType] Powered.KillSpawns=`, default no. A powered
+    /// building whose owner loses power clears its spawn target and destroys
+    /// its attacking or returning aircraft.
+    pub phobos_powered_kill_spawns: bool,
 
     /// Whether this unit can use the disguise ability (Spy).
     /// Parsed from `CanDisguise=yes` in rules.ini. Enables `Disguise` cursor
