@@ -130,6 +130,10 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         engine: state.engine,
         activeMod: state.user.activeMod,
+        openMode: (id) => {
+          closeModal();
+          setTopSection(id);
+        },
         refreshGameRules: deps.refreshGameRules,
         get updateSummary() {
           return getPendingUpdateSummary().summaryText;

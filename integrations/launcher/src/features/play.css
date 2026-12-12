@@ -1,0 +1,187 @@
+/* Compact setup controls keep the mission and the launch action in view. */
+.campaign-setup {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  flex-shrink:0; gap:12px; padding:16px 21px; background:#050e1fb8;
+  border-top:1px solid #52a0f240;
+}
+.campaign-controls { display:flex; flex-wrap:wrap; gap:8px 19px; align-items:center; }
+.campaign-setup #launch-camp-mission-btn { margin-inline-start:auto; }
+.campaign-controls select.inline-select {
+  background-color:#06182d; border-color:#468ace77; padding-inline-start:9px;
+  min-width:105px; height:34px;
+}
+.campaign-controls .mode-check, .campaign-controls .mode-link { margin-top:17px; }
+.mode-check { display:inline-flex; gap:7px; align-items:center; cursor:pointer; font-size:14px; color:#c6e4ff; }
+.mode-check input { accent-color:#359cff; width:16px; height:16px; }
+.mode-link { font-size:13px; font-weight:600; color:#99caff; padding:6px; cursor:pointer; }
+.mode-link:hover, .mode-link:focus-visible { color:#fff; background:#306bb041; border-radius:3px; }
+.mode-presets { padding:7px 16px; font-size:14px; font-weight:600; cursor:pointer; border-radius:3px; }
+.mode-presets span { margin-inline-start:8px; color:#95cdff; }
+.rule-presets {
+  margin:auto; padding:0; border:1px solid #4487c9; border-radius:6px;
+  width:min(555px,92vw); max-height:86vh; color:#e7f5ff; background:#071427;
+  box-shadow:0 18px 70px #000b; font-size:14px;
+}
+.rule-presets[open] { display:flex; flex-direction:column; }
+.rule-presets::backdrop { background:rgba(1,7,17,.76); backdrop-filter:blur(4px); }
+.rule-presets header, .rule-presets footer, .rule-presets form div {
+  display:flex; justify-content:space-between; align-items:center; gap:12px;
+}
+.rule-presets header { padding:12px 20px; background:linear-gradient(100deg,#123563,#0a1e36); border-bottom:1px solid #3167a2; }
+.rule-presets h2 { font-size:16px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+.rule-presets section { overflow-y:auto; min-height:80px; padding:14px 18px 8px; }
+.rule-choice { display:flex; align-items:center; gap:8px; border-bottom:1px solid #254b73; }
+.rule-choice:last-child { border-bottom:0; }
+.rule-presets button { cursor:pointer; border-radius:3px; }
+.rule-presets button:disabled { opacity:.5; cursor:default; }
+.rule-choice [data-choose] { text-align:start; flex:1; min-width:0; padding:12px 10px; overflow-wrap:anywhere; }
+.rule-choice [data-choose]:is(:hover,:focus-visible):enabled { background:#143867; box-shadow:inset 3px 0 #75bcff; }
+.rule-choice [data-delete]:hover { color:#ffba87; }
+.rule-presets small { display:block; font-size:12px; margin-top:4px; color:#a3c6e8; }
+.rule-presets form { margin:0 18px; padding:14px; background:#040d1b; border:1px solid #254b73; border-radius:4px; }
+.rule-presets form label { font-weight:600; color:#d5ebff; }
+.rule-presets form div { margin-top:12px; }
+.rule-presets input { padding:9px; min-width:0; flex:1; }
+.rule-presets :is(.btn-cobalt,.btn-steel) { padding:9px 18px; font-weight:600; }
+.rule-presets footer { padding:14px 18px; }
+@media (max-height:780px) {
+  .campaign-setup { padding:10px 16px; gap:8px; }
+  [data-campaign-theater-hero] { height:clamp(170px,30vh,228px); }
+  .campaign-controls { column-gap:12px; }
+}
+
+/* All five destinations stay visible, even with sign-in and update buttons. */
+header.top-bar { height:clamp(58px,8.2vh,80px); padding-inline:clamp(10px,1.3vw,26px); gap:12px; }
+.top-bar > div:first-child { flex:1; container:topbar / inline-size; }
+.top-bar > div:last-child { gap:clamp(5px,.6vw,12px); }
+.top-bar #primary-nav { flex:1; min-width:0; }
+#brand-home-btn { padding-inline:5px clamp(9px,1.15vw,20px); flex-shrink:0; }
+#brand-home-btn img { height:clamp(28px,3vw,45px); }
+#brand-home-btn[aria-current=page] { background:radial-gradient(ellipse at bottom,#2378dd4d,transparent 70%); }
+#primary-nav .top-nav-tab.top-nav-tab {
+  flex:1 1 auto; min-width:0; padding:0 clamp(5px,.79vw,20px); font-size:clamp(13px,1.08vw,18px);
+  letter-spacing:.045em; overflow-wrap:anywhere; white-space:normal; line-height:1.2;
+}
+#sub-bar { height:clamp(38px,5.4vh,51px); padding-inline:clamp(14px,1.8vw,32px); }
+#sub-nav { gap:clamp(12px,2.1vw,38px); }
+#sub-nav .sub-nav-tab.sub-nav-tab { font-size:clamp(13px,1vw,16px); letter-spacing:.04em; }
+#account-top-btn #top-player-name { max-width:9ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.top-bar #top-auth-btn, .top-bar #update-badge-btn { font-size:13px; padding-inline:12px; }
+@media (max-width:1399px) {
+  #account-top-btn > :first-child { display:none; }
+  .top-bar > div:last-child > .btn-steel { width:38px; height:38px; }
+  .top-bar #lang-toggle-btn { width:51px; }
+  #account-top-btn .portrait-frame { width:41px; height:41px; }
+  .top-bar #top-auth-btn, .top-bar #update-badge-btn { padding-inline:7px; height:38px; }
+}
+@container topbar (max-width:750px) {
+  #primary-nav .top-nav-tab.top-nav-tab { font-size:13px; padding-inline:4px; letter-spacing:.01em; }
+}
+@container topbar (max-width:630px) {
+  #brand-home-btn { padding-inline:0 6px; }
+  #brand-home-btn img { height:26px; }
+  #primary-nav .top-nav-tab.top-nav-tab { font-size:12px; }
+}
+#main-stage .floating-glass { background-color:rgba(3,14,32,.68); }
+#main-stage { padding-block:clamp(12px,2vh,26px); padding-inline:clamp(20px,3.7vw,80px); }
+#main-stage .title-glow { font-size:clamp(22px,2vw,34px); }
+#main-stage button:focus-visible, .mode-link:focus-visible, .rule-presets button:focus-visible,
+#primary-nav button:focus-visible, #sub-nav button:focus-visible {
+  outline:2px solid #9ed5ff; outline-offset:-2px;
+}
+.play-home { display:flex; flex:1; overflow:auto; min-height:0; }
+.home-content { width:min(1130px,100%); margin:auto; padding-block:12px; color:#d5eaff; }
+.home-content > header, #preflight-setup-banner header, .setup-step, .home-content footer {
+  display:flex; align-items:center; flex-wrap:wrap; gap:9px;
+}
+.home-content > header { justify-content:space-between; margin-block-end:20px; }
+.home-content h1.title-glow { color:white; letter-spacing:.06em; text-transform:uppercase; font-weight:700; }
+.home-ready { background:#04152ae6; border:1px solid #3a7d8c; color:#c5f6e5; cursor:pointer; padding:6px 12px; font-size:14px; border-radius:4px; }
+.home-ready span { color:#6be5ba; font-weight:700; margin-inline-end:5px; }
+.play-modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(12px,1.4vw,25px); }
+.play-modes button {
+  position:relative; isolation:isolate; display:flex; align-items:flex-end; overflow:hidden; height:clamp(216px,37vh,388px);
+  border-radius:5px; border:1px solid #5587bb; background:#0a1c33; padding:clamp(18px,1.65vw,32px);
+  text-align:start; box-shadow:0 14px 28px #0007; cursor:pointer; transition:border-color .15s,box-shadow .15s;
+}
+.play-modes button::before, .play-modes img { position:absolute; inset:0; z-index:-1; width:100%; height:100%; object-fit:cover; }
+.play-modes button::before { content:''; background:linear-gradient(180deg,#0e264315 22%,#04152985 50%,#020d1cf5 84%); z-index:0; }
+.play-modes button > span { z-index:1; flex:1; min-width:0; }
+.play-modes button:is(:hover,:focus-visible) { border-color:#a1d3ff; box-shadow:0 0 0 1px #5ea7ff,0 8px 26px #085da894; }
+.play-modes img { transition:transform .28s,filter .28s; }
+.play-modes button:hover img { filter:brightness(1.15); }
+@media (prefers-reduced-motion:no-preference) { .play-modes button:hover img { transform:scale(1.035); } }
+.play-modes strong { color:white; font-size:clamp(19px,1.6vw,29px); text-transform:uppercase; letter-spacing:.05em; overflow-wrap:anywhere; }
+.play-modes small { display:block; font-size:clamp(14px,1.1vw,18px); margin-block-start:5px; color:#bddcfa; }
+.play-modes b { font-size:32px; z-index:1; color:#84bbf4; }
+.play-modes button:hover b { color:#ffd27c; }
+.home-content footer { margin-block-start:18px; padding:10px 12px; background:#041023db; border:1px solid #4671a565; border-radius:4px; }
+.home-content footer button { padding:9px 14px; cursor:pointer; font-size:14px; font-weight:600; }
+.home-content footer button:hover { color:white; background:#1b5084; }
+.home-content footer button:last-child { margin-inline-start:auto; }
+.home-content kbd { margin-inline-start:10px; padding:2px 6px; border:1px solid #6189b6; border-radius:4px; color:#9ccfff; }
+#preflight-setup-banner {
+  flex-shrink:0; padding:12px 18px; border-radius:5px; background:#081628f5; margin-bottom:16px;
+  color:#d1e6ff; border:1px solid #7ea0c6a1; font-size:14px;
+}
+#preflight-setup-banner strong { margin-inline-end:auto; font-size:17px; color:white; }
+#preflight-setup-banner button { cursor:pointer; font-size:13px; padding:6px 12px; border-radius:3px; }
+.setup-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr)); gap:13px; margin-block-start:10px; }
+.setup-step { padding:9px 12px; border:1px solid #2e527d; border-radius:4px; background:#061220; }
+.setup-step span:nth-child(2) { flex:1; min-width:85px; }
+.step-status { color:#ffbb69; font-weight:700; }
+.step-status.complete { color:#6deeb4; }
+#preflight-setup-banner p { margin-top:10px; color:#a0c9f5; font-size:13px; }
+.play-home #pf-dismiss-btn { display:none; }
+@media (max-height:750px) {
+  .play-modes button { height:clamp(170px,29vh,235px); }
+  .home-content { padding:0; }
+  .home-content footer, .home-content > header { margin-block:8px; }
+  #preflight-setup-banner { margin-bottom:10px; padding:9px 14px; }
+  .setup-step { padding:6px 9px; }
+  #main-stage { padding:10px 20px; }
+  #main-stage .title-glow { font-size:22px; }
+}
+
+.large-map-toggle {
+  position:absolute; bottom:6px; inset-inline-start:6px; z-index:4; padding:4px 8px; border-radius:3px;
+  color:#cee7ff; background:#051224e8; border:1px solid #6faef2; font-size:12px; cursor:pointer;
+}
+.large-map-toggle[aria-pressed=true] { color:#ffdd9e; border-color:#ffbf69; }
+#sk-expand-hd:focus-visible { opacity:1; }
+[data-scroll-key=sk-options-scroll], [data-scroll-key=room-options-scroll] { padding:14px; gap:11px; }
+[data-scroll-key=sk-options-scroll] .map-art-frame,
+[data-scroll-key=room-options-scroll] .map-art-frame { max-height:clamp(128px,24vh,285px); }
+[data-scroll-key=sk-options-scroll] .recessed-panel,
+[data-scroll-key=room-options-scroll] .recessed-panel { padding:11px; }
+[data-scroll-key=sk-options-scroll] .recessed-panel label,
+[data-scroll-key=room-options-scroll] .recessed-panel label { font-size:14px; }
+#skirmish-footer-actions { margin-top:14px; }
+#skirmish-footer-actions button { padding-inline:24px; font-size:15px; height:48px; }
+#sk-more-options-btn, #room-more-options-btn { color:#abd5ff; font-size:13px; font-weight:600; }
+.roster-row button[data-sk-rm] { opacity:.64; }
+.roster-row button[data-sk-rm]:hover { opacity:1; }
+@media (max-width:1230px) {
+  #sk-team-bar { padding:7px; }
+  #sk-team-bar .inline-select, .roster-row .inline-select { font-size:13px; max-width:110px; }
+  [data-scroll-key=sk-roster-scroll] { padding-inline:10px; }
+  [data-scroll-key=sk-roster-scroll] .roster-row {
+    height:auto; min-height:40px; padding:6px 9px; gap:3px; flex-wrap:wrap;
+  }
+  [data-scroll-key=sk-roster-scroll] .roster-row > :first-child { min-width:90px; }
+  [data-scroll-key=sk-roster-scroll] .roster-row > div { gap:5px; }
+  [data-scroll-key=sk-roster-scroll] .roster-row > div:nth-child(2) { margin-inline-start:auto; }
+  [data-scroll-key=sk-options-scroll] .recessed-panel .grid:first-child,
+  [data-scroll-key=room-options-scroll] .recessed-panel .grid:first-child { column-gap:10px; }
+  [data-scroll-key=sk-options-scroll] .inline-select, [data-scroll-key=room-options-scroll] .inline-select { font-size:13px; }
+  [data-scroll-key=sk-options-scroll] .recessed-panel label, [data-scroll-key=room-options-scroll] .recessed-panel label { font-size:13px; gap:4px; }
+}
+@media (max-height:750px) {
+  #skirmish-footer-actions { margin-top:9px; }
+  #skirmish-footer-actions button { padding-inline:18px; height:40px; font-size:14px; }
+  [data-scroll-key=sk-options-scroll], [data-scroll-key=room-options-scroll] { padding:9px; gap:6px; }
+  [data-scroll-key=sk-options-scroll] .map-art-frame,
+  [data-scroll-key=room-options-scroll] .map-art-frame { max-height:clamp(115px,20vh,148px); }
+  [data-scroll-key=sk-options-scroll] .recessed-panel,
+  [data-scroll-key=room-options-scroll] .recessed-panel { padding-block:6px; }
+}

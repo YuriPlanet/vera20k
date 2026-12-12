@@ -103,6 +103,16 @@ export const DEFAULT_AUDIO_CUE_EVENTS: AudioCueEvents = {
   roomAlert: true,
 };
 
+export interface PlayPreferences {
+  campaignSpeed?: number | null;
+  campaignDifficulty?: number | null;
+  campaignCheats?: boolean | null;
+  campaignScenario?: string | null;
+  skirmishCheats?: boolean | null;
+  hostRules?: unknown;
+  lastPage?: string | null;
+}
+
 export interface LauncherConfig {
   veraBin: string | null;
   ra2Dir: string | null;
@@ -120,6 +130,7 @@ export interface LauncherConfig {
   engineSettings?: EngineSettings;
   skirmishPresets?: SkirmishPreset[];
   skirmishSetup?: SavedSkirmishSetup | null;
+  playPreferences?: PlayPreferences;
   favoriteMaps?: string[];
   recentMaps?: string[];
   favoriteReplays?: string[];
@@ -488,6 +499,7 @@ export interface SkirmishLaunchPayload {
   playerName: string;
   gameMode: number;
   gameSpeed: number;
+  offlineCheats?: boolean;
   credits: number;
   unitCount: number;
   techLevel: number;
@@ -516,6 +528,7 @@ export interface CampaignLaunchPayload {
   scenario: string;
   difficulty: number;
   gameSpeed?: number | null;
+  offlineCheats?: boolean;
   modFolder: string | null;
 }
 

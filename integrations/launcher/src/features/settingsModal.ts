@@ -18,6 +18,8 @@ import {
 } from './menuMusic';
 
 import { mountGameOptions } from './gameOptions';
+import { playText } from './playText';
+import { acceptMatchDefaults } from '../state/matchDefaults';
 import { gameText } from './gameOptionsText';
 
 export type SettingsTab = 'install' | 'game' | 'engine' | 'launcher';
@@ -65,6 +67,7 @@ export interface SettingsModalContext {
   isTauri: boolean;
   openModal: (html: string) => HTMLElement;
   closeModal: () => void;
+  openMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer') => void;
   persistConfig: () => Promise<void>;
   clearHdPreviewFailed: () => void;
   renderAll: () => void;
@@ -221,6 +224,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
   const render = () => {
     const L = <T>(en: T, zh: T, de: T, th?: T, vi?: T): T => pickLang(ctx.lang, en, zh, de, th, vi);
     const ready = Boolean(ctx.engine.veraBin && ctx.engine.ra2Dir && ctx.engine.ra2Valid);
+    const text = (key: Parameters<typeof playText>[0]) => playText(key, ctx.lang);
     const es = ctx.engine.engineSettings;
     const dataDir = ctx.engine.veraDataDir;
     const fallbackPlaylist = getMenuMusicPlaylist(ctx.engine.menuMusicExtraTracks);
@@ -232,7 +236,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     };
 
     const tabBtn = (id: SettingsTab, label: string) => `
-      <button data-settings-tab="${id}" class="px-3.5 py-2 text-xs font-semibold uppercase tracking-wider cursor-pointer border-b-2 transition ${
+      <button data-settings-tab="${id}" aria-current="${activeTab === id ? 'page' : 'false'}" class="px-3.5 py-2 text-xs font-semibold uppercase tracking-wider cursor-pointer border-b-2 transition ${
         activeTab === id
           ? 'border-[#60b8ff] text-white bg-[#0d2240]/70'
           : 'border-transparent text-[#88b2dc] hover:text-white'
@@ -261,14 +265,19 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         : '';
 
     const installTabHtml = `
-      <div class="space-y-1.5">
-        <span class="text-[#94bce6]">${esc(L('Online Lobby Server URL (Protocol v4)', '在线大厅服务器地址 (Protocol v4)', 'Online-Lobby-Server-URL (Protokoll v4)', 'URL เซิร์ฟเวอร์ล็อบบี้ออนไลน์ (โปรโตคอล v4)', 'Địa chỉ máy chủ sảnh trực tuyến (Giao thức v4)'))}</span>
-        <input id="acc-lobby-url" value="${esc(ctx.online.lobbyUrl)}" placeholder="https://lobby.vera20k.org" class="sc-input w-full h-8 px-2.5 rounded-[2px] font-mono text-xs" />
+      <div class="recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2">
+        <span class="${ready ? 'text-[#5ef0a2]' : 'text-[#96bce6]'}">${esc(
+          ready ? '✓ ' + text('ready') : !ctx.engine.veraBin ? text('gameApp') + ' · ' + text('missing') : text('chooseFolder')
+        )}</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="acc-reprobe" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(text('retry'))}</button>
+          <button id="acc-autodetect" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Auto-Detect', '自动检测', 'Auto-Erkennung', 'ตรวจหาอัตโนมัติ', 'Tự động dò'))}</button>
+        </div>
       </div>
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[#94bce6]">${esc(L('VERA20k Executable (vera20k / vera20k.exe)', 'VERA20k 可执行文件 (vera20k / vera20k.exe)', 'VERA20k-Programmdatei (vera20k / vera20k.exe)', 'ไฟล์โปรแกรม VERA20k (vera20k / vera20k.exe)', 'Tệp thực thi VERA20k (vera20k / vera20k.exe)'))}</span>
+          <span class="text-[#94bce6]">${esc(text('gameApp'))}</span>
           <div class="flex items-center gap-1.5">
             ${ctx.engine.versionStr ? `<span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] bg-[#0e3622] text-[#5ef0a2]">${esc(ctx.shortVersionLabel())}</span>` : ''}
             ${ctx.engine.isAppBundle ? `<span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] bg-[#0e2340] text-[#84b8ee]">${esc(L('macOS .app', 'macOS 应用包', 'macOS .app', 'แอป macOS', 'macOS .app'))}</span>` : ''}
@@ -282,7 +291,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[#94bce6]">${esc(L("Retail Yuri's Revenge Folder (ra2_dir)", '原版《尤里的复仇》游戏目录 (ra2_dir)', 'Original-Ordner „Yuris Rache“ (ra2_dir)', "โฟลเดอร์เกมต้นฉบับ Yuri's Revenge (ra2_dir)", "Thư mục Yuri's Revenge gốc (ra2_dir)"))}</span>
+          <span class="text-[#94bce6]">${esc(text('gameFiles'))}</span>
           ${
             ctx.engine.ra2Dir
               ? `<span class="font-mono text-[11px] ${ctx.engine.ra2Valid ? 'text-[#5ef0a2]' : 'text-[#fbbf24]'}">${esc(
@@ -329,17 +338,13 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           : ''
       }
 
-      <div class="recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2">
-        <span class="${ready ? 'text-[#5ef0a2]' : 'text-[#96bce6]'}">${esc(
-          ready
-            ? L('Engine ready for -SPAWN and live --probe ✓', '引擎路径就绪，可直接运行 -SPAWN 与 --probe ✓', 'Engine bereit für -SPAWN und Live --probe ✓', 'เอนจินพร้อมสำหรับ -SPAWN และ --probe ✓', 'Engine sẵn sàng cho -SPAWN và --probe ✓')
-            : L('Configure vera20k binary and ra2_dir to launch real matches', '配置 vera20k 程序路径与 ra2_dir 即可启动真实对局', 'vera20k-Programm und ra2_dir konfigurieren, um echte Partien zu starten', 'ตั้งค่าไฟล์ vera20k และ ra2_dir เพื่อเริ่มแมตช์จริง', 'Hãy chọn tệp vera20k và thư mục ra2_dir để vào trận thật')
-        )}</span>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button id="acc-reprobe" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Re-probe', '重新探测', 'Neu prüfen', 'ตรวจใหม่', 'Quét lại'))}</button>
-          <button id="acc-autodetect" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Auto-Detect', '自动检测', 'Auto-Erkennung', 'ตรวจหาอัตโนมัติ', 'Tự động dò'))}</button>
-        </div>
+      <details class="settings-extra">
+        <summary>${esc(text('advanced'))}</summary>
+      <div class="space-y-1.5">
+        <span class="text-[#94bce6]">${esc(L('Online Lobby Server URL (Protocol v4)', '在线大厅服务器地址 (Protocol v4)', 'Online-Lobby-Server-URL (Protokoll v4)', 'URL เซิร์ฟเวอร์ล็อบบี้ออนไลน์ (โปรโตคอล v4)', 'Địa chỉ máy chủ sảnh trực tuyến (Giao thức v4)'))}</span>
+        <input id="acc-lobby-url" value="${esc(ctx.online.lobbyUrl)}" placeholder="https://lobby.vera20k.org" class="sc-input w-full h-8 px-2.5 rounded-[2px] font-mono text-xs" />
       </div>
+      </details>
     `;
 
     const engineTabHtml = `
@@ -841,15 +846,15 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <div class="px-5 pt-3.5 pb-0 border-b border-[#52a0f2]/30 bg-[#08162c]/85 shrink-0">
           <div class="flex items-center justify-between pb-2.5">
             <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(
-              L('VERA20k Control Center & Settings', 'VERA20k 控制中心与设置', 'VERA20k-Kontrollzentrum & Einstellungen', 'ศูนย์ควบคุม & การตั้งค่า VERA20k', 'Trung Tâm Điều Khiển & Cài Đặt VERA20k')
+              'VERA20k · ' + text('launcher')
             )}</h2>
             <button id="acc-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
           </div>
           <div class="control-center-tabs flex items-center gap-1 -mx-1 flex-wrap">
             ${tabBtn('game', gameText(ctx.lang, 'Game Options'))}
-            ${tabBtn('install', L('Install & Paths', '安装与路径', 'Installation & Pfade', 'การติดตั้ง & โฟลเดอร์', 'Cài Đặt & Đường Dẫn'))}
-            ${tabBtn('engine', L('Engine & Graphics', '引擎与画质', 'Engine & Grafik', 'เอนจิน & กราฟิก', 'Engine & Đồ Họa'))}
-            ${tabBtn('launcher', L('Launcher & Performance', '启动器与性能', 'Launcher & Leistung', 'ลอนเชอร์ & ประสิทธิภาพ', 'Trình Khởi Chạy & Hiệu Năng'))}
+            ${tabBtn('install', text('setup'))}
+            ${tabBtn('engine', text('advanced'))}
+            ${tabBtn('launcher', text('launcher'))}
           </div>
         </div>
 
@@ -875,6 +880,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       ? mountGameOptions(gameHost, {
           target: { veraBin: ctx.engine.veraBin, ra2Dir: ctx.engine.ra2Dir, modFolder: ctx.activeMod, lang: ctx.lang },
           running: Boolean(ctx.engine.running),
+          onMode: ctx.openMode,
+          onProfile: (target, snapshot) => {
+            acceptMatchDefaults(target, snapshot);
+            ctx.renderAll();
+          },
           refreshRules: ctx.refreshGameRules,
           onSetup: openInstall,
         })

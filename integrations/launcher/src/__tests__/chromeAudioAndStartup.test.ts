@@ -1090,12 +1090,12 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     app.openAccountModal('install');
     expect(document.getElementById('lang-menu-popover')).toBeNull();
     expect(langBtn.getAttribute('aria-expanded')).toBe('false');
-    expect(document.getElementById('modal-root')!.textContent).toContain('Installation & Pfade');
+    expect(document.getElementById('modal-root')!.textContent).toContain('Spiel einrichten');
     app.closeModal();
 
     // Engine settings tab + Create Room + Online Auth modals render cleanly in German
     app.openAccountModal('engine');
-    expect(document.getElementById('modal-root')!.textContent).toContain('Engine & Grafik');
+    expect(document.getElementById('modal-root')!.textContent).toContain('Erweitert');
     app.closeModal();
     app.openOnlineAuthModal('signin');
     expect(document.getElementById('modal-root')!.textContent).toContain('Protokoll v4');

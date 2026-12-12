@@ -95,3 +95,23 @@
   .go-nav button { padding-inline: 6px; }
   .go-footer, .go-key-tools { flex-wrap: wrap; }
 }
+
+.go-sidebar { display:flex; flex-direction:column; min-height:0; background:#061225cc; border-inline-end:1px solid var(--go-line); }
+.go-sidebar .go-nav { padding-block-start:5px; background:none; border:none; }
+[data-game-options] input.go-find {
+  border:1px solid #47709a; padding:8px; border-radius:4px;
+  min-width:0; font-size:13px; margin:12px 10px 4px; background:#040e20; color:white; cursor:text;
+}
+.go-find::placeholder { color:#b0c9e6; }
+.go-nav button { min-height:34px; padding-block:8px; }
+.go-play-links { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-block:12px; }
+.go-play-links span { width:100%; font-size:12px; color:#a0c9f5; }
+.go-play-links .go-secondary { font-size:11px; margin:0; padding:5px 8px; }
+.settings-extra { border:1px solid #27456b; padding:8px 14px; background:#061022; border-radius:4px; }
+.settings-extra summary { color:#91c9ff; cursor:pointer; font-size:14px; }
+.settings-extra[open] summary { margin-bottom:12px; }
+@media (max-height:740px) {
+  .go-main { height:min(440px,61vh); }
+  .go-footer { padding-block:8px; }
+  .control-center-tabs [data-settings-tab] { padding-block:7px; }
+}

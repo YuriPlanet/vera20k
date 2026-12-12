@@ -256,6 +256,13 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.activeRoom.options.superweaponLimit = 0;
   app.state.activeRoom.spectatorQueue = [];
   app.state.engine.veraBin = null;
+  app.state.engine.matchDefaults = null;
+  app.state.campaign.difficulty = null;
+  app.state.campaign.gameSpeed = null;
+  app.state.skirmish.gameSpeed = null;
+  app.state.skirmish.cheats = null;
+  app.state.campaign.cheats = null;
+  app.state.lastPage = null;
   app.state.engine.ra2Dir = null;
   app.state.engine.ra2Valid = false;
   app.state.engine.hideOnLaunch = false;

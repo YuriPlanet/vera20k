@@ -6,6 +6,7 @@ import { computeLiveHudModel } from '../features/liveHudAndQm';
 import { rankBadgeLabel, renderRankBadgeSvg, resolveRankBadge } from '../features/rankBadges';
 import { CHAT_TRANSLATION_LANGUAGES, normalizeTranslateLang } from '../features/rmgAndChat';
 import type { SettingsTab } from '../features/settingsModal';
+import { playText } from '../features/playText';
 import {
   DEFAULT_UI_LANG,
   UI_LANG_OPTIONS,
@@ -58,6 +59,7 @@ export function getSubTabsFor(
   getEvaluatedAchievements: ChromeViewContext['getEvaluatedAchievements']
 ): { id: string; label: string }[] {
   const s = tr().subNav;
+  if (section === 'home') return [{ id: 'home', label: playText('home') }];
   if (section === 'custom' || section === 'multiplayer') {
     const watchCount = isLiveOnline()
       ? state.online.liveMatches.length
@@ -633,6 +635,12 @@ export function renderChrome(ctx: ChromeViewContext): void {
     { id: 'library', label: t.nav.library },
     { id: 'replays', label: t.nav.replays },
   ];
+  const home = document.getElementById('brand-home-btn');
+  if (home) {
+    home.title = playText('home');
+    home.setAttribute('aria-label', home.title);
+    home.setAttribute('aria-current', state.topSection === 'home' ? 'page' : 'false');
+  }
   const pNav = document.getElementById('primary-nav');
   if (pNav) {
     wireOncePerElement(pNav, wiredPrimaryNavs, (el) => {
@@ -663,6 +671,9 @@ export function renderChrome(ctx: ChromeViewContext): void {
   }
 
   patchSubNavDom(ctx);
+  for (const item of document.querySelectorAll<HTMLElement>('#primary-nav [data-top], #sub-nav [data-sub]')) {
+    item.setAttribute('aria-current', item.classList.contains('active') ? 'page' : 'false');
+  }
 
   const ou = t.onlineUi;
   const topAuthBtn = document.getElementById('top-auth-btn');

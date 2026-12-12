@@ -253,6 +253,21 @@ pub struct SavedSkirmishSetup {
     pub seats: Vec<SavedSkirmishSeat>,
 }
 
+/// Remember choices for the next game independently of the engine profile.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PlayPreferences {
+    pub campaign_speed: Option<u32>,
+    pub campaign_difficulty: Option<u32>,
+    pub campaign_cheats: Option<bool>,
+    pub campaign_scenario: Option<String>,
+    pub skirmish_cheats: Option<bool>,
+    // The launcher validates individual rules against the room editor.
+    // Never persist a lobby snapshot, players, map, or session details here.
+    pub host_rules: Option<serde_json::Value>,
+    pub last_page: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherConfig {
@@ -285,6 +300,8 @@ pub struct LauncherConfig {
     pub skirmish_presets: Vec<SkirmishPreset>,
     #[serde(default)]
     pub skirmish_setup: Option<SavedSkirmishSetup>,
+    #[serde(default)]
+    pub play_preferences: PlayPreferences,
     #[serde(default)]
     pub favorite_maps: Vec<String>,
     #[serde(default)]
@@ -392,6 +409,7 @@ impl Default for LauncherConfig {
             window_bounds: None,
             skirmish_presets: Vec::new(),
             skirmish_setup: None,
+            play_preferences: PlayPreferences::default(),
             favorite_maps: Vec::new(),
             recent_maps: Vec::new(),
             favorite_replays: Vec::new(),
@@ -1037,6 +1055,7 @@ mod tests {
         assert!(cfg.window_bounds.is_none());
         assert!(cfg.skirmish_presets.is_empty());
         assert!(cfg.skirmish_setup.is_none());
+        assert!(cfg.play_preferences.campaign_speed.is_none());
         assert!(cfg.favorite_maps.is_empty());
         assert!(cfg.recent_maps.is_empty());
         assert!(cfg.favorite_replays.is_empty());

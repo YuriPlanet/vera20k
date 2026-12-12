@@ -1,3 +1,4 @@
+import { roomPreferences } from '../state/playPreferences';
 import {
   createLobbyRoom,
   downloadRoomMap,
@@ -1659,6 +1660,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
                 void publishHostOptions(true);
               }
             } else {
+              // Only seed newly created rooms. A reopened room already has
+              // the host's chosen speed, and Quick Match has its own rules.
+              if (ev.kind === 'created') r.options = roomPreferences(state.hostRules);
               void publishHostOptions(true);
             }
           }

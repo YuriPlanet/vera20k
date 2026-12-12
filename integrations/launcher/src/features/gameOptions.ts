@@ -4,9 +4,11 @@ import {
   type GameValue, type OptionsRequest, type OptionsTarget,
 } from '../backend/gameOptions';
 import { gameText } from './gameOptionsText';
+import { playText } from './playText';
+import { I18N } from '../i18n/translations';
 
 const pages = ['Quick settings', 'Display', 'Audio', 'Gameplay', 'Interface', 'Controls',
-  'Keyboard', 'General', 'Extensions', 'Experimental'] as const;
+  'Keyboard', 'offline', 'General', 'menu', 'Extensions', 'Experimental'] as const;
 type Page = typeof pages[number];
 const quick = ['Zoom', 'FullScreen', 'MouseWheelZoom', 'InGameMusic', 'Score', 'Sound', 'Voice'];
 const names = { Score: 'Music volume', Sound: 'Sound effects', Voice: 'Voice volume',
@@ -14,7 +16,8 @@ const names = { Score: 'Music volume', Sound: 'Sound effects', Voice: 'Voice vol
 
 function section(row: GameRow): Page {
   switch (row.id) {
-    case 'GameSpeed': return 'Gameplay';
+    case 'GameSpeed': case 'Difficulty': case 'AllowCheats': return 'menu';
+    case 'BuildingProductionQueue': case 'OriginalAi': case 'OriginalAI': return 'offline';
     case 'RenderInterpolation': return 'Display';
     case 'Ares': case 'Kratos': case 'Npatch': case 'Phobos': case 'CommanderFeedback':
     case 'CustomEndGameBanner': case 'CustomEndGameScore': case 'CustomEndGameMovie': return 'Extensions';
@@ -41,6 +44,8 @@ function button(parent: HTMLElement, label: string, action: () => void, classNam
 
 interface OptionsContext {
   target: OptionsTarget;
+  onMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer') => void;
+  onProfile?: (target: OptionsTarget, snapshot: GameOptions) => void;
   running: boolean;
   refreshRules: () => Promise<boolean>;
   onSetup: () => void;
@@ -48,9 +53,15 @@ interface OptionsContext {
 
 export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
   const t = (key: Parameters<typeof gameText>[1]) => gameText(ctx.target.lang, key);
+  const text = (key: Parameters<typeof playText>[0]) => playText(key, ctx.target.lang);
+  const pageTitle = (name: Page) => name === 'offline' || name === 'menu' ? text(name) : t(name);
+  const words = I18N[ctx.target.lang];
   const zh = ctx.target.lang.startsWith('zh');
   const msg = (english: string, chinese: string) => zh ? chinese : english;
   const title = (row: GameRow) => {
+    if (row.id === 'GameSpeed') return words.room.gameSpeed;
+    if (row.id === 'Difficulty') return words.engineUi.difficulty;
+    if (row.id === 'AllowCheats') return text('cheats');
     const key = names[row.id as keyof typeof names];
     return typeof key === 'string' ? t(key) : row.label;
   };
@@ -83,7 +94,22 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
   const value = (id: string) => edits.has(id) ? edits.get(id) : rows.get(id)?.value;
   const dirty = () => edits.size > 0 || resetKeys || assignments().length > 0;
   const main = element(host, 'div', 'go-main');
-  const nav = element(main, 'nav', 'go-nav');
+  const sidebar = element(main, 'aside', 'go-sidebar');
+  const search = element(sidebar, 'input', 'go-find');
+  search.disabled = true;
+  search.type = 'search';
+  search.placeholder = text('find');
+  search.setAttribute('aria-label', text('find'));
+  search.oninput = () => render();
+  search.onkeydown = e => {
+    if (e.key === 'Escape' && search.value) {
+      e.stopPropagation();
+      e.preventDefault();
+      search.value = '';
+      render();
+    }
+  };
+  const nav = element(sidebar, 'nav', 'go-nav');
   nav.setAttribute('aria-label', t('Game Options'));
   const contents = element(main, 'section', 'go-contents');
   const footer = element(host, 'footer', 'go-footer');
@@ -106,6 +132,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     discard.textContent = stale ? t('Reload') : t('Discard');
     apply.disabled = pending || running || stale || !snapshot?.installed || !dirty();
     main.toggleAttribute('inert', pending);
+    search.disabled = !snapshot || pending;
     for (const b of nav.querySelectorAll<HTMLButtonElement>('button')) {
       const current = b.dataset.page as Page;
       const changed = current === 'Keyboard' ? resetKeys || assignments().length > 0
@@ -127,6 +154,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
 
   function accept(result: GameOptions) {
     snapshot = result;
+    ctx.onProfile?.(ctx.target, result);
     savedBindings = result.keyboard;
     stale = false;
     rows.clear();
@@ -200,7 +228,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
 
   function pageRows(current: Page) {
     if (current === 'Quick settings') return quick.flatMap(id => rows.get(id) ?? []);
-    const items = [...rows.values()].filter(row => section(row) === current);
+    const items = [...rows.values()].filter(row => category(row) === current);
     if (current === 'Audio') {
       const order = ['AudioOutput','InGameMusic','Playback','Score','Sound','Voice'];
       items.sort((a,b) => order.indexOf(a.id) - order.indexOf(b.id));
@@ -247,7 +275,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
       element(label,'small','',s.width + ' × ' + s.height + ' · ' +
         (value('FullScreen') ? msg('Full screen','全屏') : msg('Windowed','窗口模式')));
     }
-    if (row.id === 'GameSpeed') element(label,'small','',msg('Match settings take priority','以对局设置为准'));
+    if (search.value.trim()) element(label, 'small', '', pageTitle(category(row)));
     if (row.id === 'HdLook' && row.disabled) element(label,'small','',msg('Requires HD artwork','需要高清素材包'));
     const field = element(line, 'div', 'go-field');
     if (row.kind === 'live') {
@@ -399,24 +427,56 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     }
   }
 
+  function category(row: GameRow): Page {
+    if (row.id === 'AllowCheats' && snapshot.matchDefaults?.offlineCheats === undefined) return 'offline';
+    return section(row);
+  }
+
+  function modeLinks() {
+    if (!ctx.onMode) return;
+    const group = element(contents, 'div', 'go-play-links');
+    element(group, 'span', '', text('settingsInMode'));
+    for (const id of ['campaign', 'skirmish', 'multiplayer'] as const) {
+      button(group, words.nav[id], () => {
+        if (dirty()) return message(msg('Apply or discard your changes first.', '请先应用或撤销更改。'), true);
+        ctx.onMode?.(id);
+      }, 'go-secondary');
+    }
+  }
+
   function render(scroll = 0) {
     serial++;
+    const query = search.value.trim().toLocaleLowerCase();
+    const previousTop = nav.scrollTop;
     nav.replaceChildren();
     contents.replaceChildren();
     for (const name of pages) {
-      if (name !== 'Keyboard' && !pageRows(name).length) continue;
-      const tab = button(nav,t(name),() => { page = name; render(); });
+      if (name !== 'Quick settings' && name !== 'Keyboard' && !pageRows(name).length) continue;
+      const tab = button(nav,pageTitle(name),() => { search.value = ''; page = name; render(); });
       tab.dataset.page = name;
-      tab.setAttribute('aria-current',name === page ? 'page' : 'false');
+      tab.setAttribute('aria-current',!query && name === page ? 'page' : 'false');
     }
-    element(contents,'h3','',t(page));
-    if (page === 'Keyboard') keyboard();
+    nav.scrollTop = previousTop;
+    if (query) {
+      const results = [...rows.values()].filter(row =>
+        [title(row), row.label, row.id, row.help, pageTitle(category(row))]
+          .some(label => label?.toLocaleLowerCase().includes(query)));
+      element(contents, 'h3', '', results.length ? text('find') : text('noResults'));
+      if (!results.length || results.some(row => category(row) === 'menu')) modeLinks();
+      for (const row of results) addRow(row);
+    } else if (page === 'Keyboard') keyboard();
     else {
+      element(contents,'h3','',pageTitle(page));
+      if (page === 'menu' || page === 'offline') {
+        element(contents, 'p', 'go-note', text(page === 'menu' ? 'direct' : 'sharedOffline'));
+        modeLinks();
+      }
       for (const row of pageRows(page)) {
         if (page === 'Quick settings' && row.id === 'Zoom') element(contents,'h4','',t('Display'));
         if (page === 'Quick settings' && row.id === 'InGameMusic') element(contents,'h4','',t('Audio'));
         addRow(row);
       }
+      if (page === 'Quick settings' || page === 'Gameplay') modeLinks();
     }
     contents.scrollTop = scroll;
     update();

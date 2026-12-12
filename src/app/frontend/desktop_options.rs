@@ -30,6 +30,8 @@ struct Request {
     #[serde(default)]
     keyboard: bool,
     #[serde(default)]
+    defaults_only: bool,
+    #[serde(default)]
     revision: Option<String>,
     #[serde(default)]
     changes: BTreeMap<String, Value>,
@@ -60,6 +62,10 @@ impl Request {
 
     fn validate(&self) -> Result<()> {
         ensure!(self.version == 1, "Unsupported options version");
+        ensure!(
+            !self.defaults_only || (!self.writing() && !self.keyboard),
+            "The defaults query is read-only"
+        );
         ensure!(
             !self.writing() || self.revision.is_some(),
             "Missing profile revision"
@@ -215,6 +221,15 @@ pub(super) fn run(
     let ini = IniFile::from_bytes(&bytes).map_err(|_| anyhow::anyhow!("Invalid VERA.INI"))?;
     let loaded = RetailOptionsLoad::from_ini_snapshot(&RetailStartupOptions::default(), Some(&ini));
     let before = loaded.retained_profile;
+    // The launcher needs two preferences on startup and after game exit.
+    // Skip device enumeration, localization and mod loading for this read.
+    if request.defaults_only {
+        return Ok(serde_json::to_string(&json!({
+            "version":1, "revision":revision(&config,&bytes), "installed":installed,
+            "matchDefaults":controls::match_defaults(&before),
+            "rows":[], "screens":[], "keyboard":null, "rulesChanged":false
+        }))?);
+    }
     config.use_ra2_mode(before.ra2_mode());
     crate::app::spawn_probe::init_probe_language(&dir, &before, lang);
     let active = mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?;
@@ -234,6 +249,7 @@ pub(super) fn run(
     let rules_changed = save && changes_rules(existing.then_some(&before), &after);
     let result = serde_json::to_string(&json!({
         "version": 1, "revision":revision(&config,&output), "rows":rows, "keyboard":keyboard,
+        "matchDefaults":controls::match_defaults(&after),
         "rulesChanged": rules_changed, "installed":installed, "screens":devices.screens,
     }))?;
     if save {

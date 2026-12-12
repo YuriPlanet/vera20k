@@ -1,4 +1,13 @@
 import {
+  campaignDifficulty,
+  campaignSpeed,
+  currentDefaults,
+  forgetMatchDefaults,
+  loadMatchDefaults,
+  offlineCheats,
+  skirmishSpeed,
+} from '../state/matchDefaults';
+import {
   exportDiagnosticsZip,
   isTauriRuntime,
   launchCampaign,
@@ -540,10 +549,15 @@ export function createEngineController(deps: EngineControllerDeps) {
       state.localMaps = mapsCat.maps;
       state.localMapsDirs = mapsCat.dirsScanned;
       if (!state.skirmish.mapPath && mapsCat.maps.length > 0) {
-        const preferredDefault =
-          findMatchingLocalMapForFeatured('heck') ||
-          findMatchingLocalMapForFeatured('arctic30') ||
-          mapsCat.maps[0];
+        // A two-player starter game should not open on a 120-player variant
+        // just because its file name also contains a featured map's name.
+        const seats = Math.max(2, state.skirmish.seats.length);
+        const featured = findMatchingLocalMapForFeatured('heck');
+        const fits = mapsCat.maps.filter(map => map.maxPlayers >= seats);
+        const preferredDefault = featured && featured.maxPlayers >= seats && featured.maxPlayers <= 8
+          ? featured
+          : fits.find(map => map.maxPlayers <= 4) ?? fits.find(map => map.maxPlayers <= 8)
+            ?? fits[0] ?? mapsCat.maps[0];
         setSkirmishMapPath(preferredDefault.path);
       } else if (state.skirmish.mapPath) {
         setSkirmishMapPath(state.skirmish.mapPath);
@@ -605,6 +619,7 @@ export function createEngineController(deps: EngineControllerDeps) {
 
   async function refreshEngineProbe(silent = false): Promise<void> {
     if (!state.engine.veraBin || !isTauriRuntime()) {
+      forgetMatchDefaults();
       activeEngineProbeSeq += 1;
       activeEngineProbePromise = null;
       const wasProbing = state.engine.probing;
@@ -630,6 +645,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     const seq = ++activeEngineProbeSeq;
     const probeBin = state.engine.veraBin;
     const probeLang = state.lang;
+    const defaultsRead = loadMatchDefaults(!silent);
     const run = (async () => {
       const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
       if (binChanged) {
@@ -704,6 +720,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       } catch (err) {
         if (seq === activeEngineProbeSeq && !silent) showToast(String(err), 'warning');
       } finally {
+        await defaultsRead;
         if (seq === activeEngineProbeSeq) {
           activeEngineProbePromise = null;
           state.engine.probing = false;
@@ -838,11 +855,12 @@ export function createEngineController(deps: EngineControllerDeps) {
         if (meta.mode === 'campaign' && meta.campaignScenario) {
           void triggerRealCampaignLaunch(
             meta.campaignScenario,
-            meta.campaignDifficulty ?? state.campaign.difficulty,
-            meta.mapName
+            meta.campaignDifficulty ?? campaignDifficulty(),
+            meta.mapName,
+            meta
           );
         } else {
-          void triggerRealSkirmishLaunch();
+          void triggerRealSkirmishLaunch(meta);
         }
       },
       onOpenFolder: async (path: string, createDir = false) => {
@@ -880,6 +898,10 @@ export function createEngineController(deps: EngineControllerDeps) {
 
   function handleEngineExit(ev: EngineExitEvent): void {
     state.engine.running = null;
+    // Game Options may have been explicitly edited in the game.
+    void loadMatchDefaults(true).then(() => {
+      if (!state.engine.probing && currentDefaults()) renderAll();
+    });
     state.engine.handoffPhase = null;
     state.engine.lastExit = ev;
     const launchMeta = state.engine.lastLaunchMeta;
@@ -908,7 +930,7 @@ export function createEngineController(deps: EngineControllerDeps) {
         state.campaign.medals = saveCampaignMedal(
           state.campaign.medals,
           launchMeta.campaignScenario,
-          launchMeta.campaignDifficulty ?? state.campaign.difficulty
+          launchMeta.campaignDifficulty ?? campaignDifficulty()
         );
         state.achievements.record = recordCampaignVictory(state.achievements.record, {
           durationSeconds: ev.durationSeconds,
@@ -1051,8 +1073,9 @@ export function createEngineController(deps: EngineControllerDeps) {
 
   async function triggerRealCampaignLaunch(
     scenario: string,
-    difficulty: number,
-    missionTitle?: string
+    difficulty: number | null,
+    missionTitle?: string,
+    rematch?: LastLaunchMeta
   ): Promise<void> {
     const flavor = getMissionFlavor(scenario);
     const displayName = resolveLocalizedMissionName(
@@ -1062,18 +1085,26 @@ export function createEngineController(deps: EngineControllerDeps) {
     );
     if (isTauriRuntime() && state.engine.veraBin && state.engine.ra2Dir) {
       try {
+        await loadMatchDefaults();
+        const effectiveDifficulty = difficulty ?? campaignDifficulty();
+        const gameSpeed = rematch?.gameSpeed ?? campaignSpeed();
+        const cheats = rematch?.offlineCheats ?? offlineCheats('campaign');
         const res = await launchCampaign({
           veraBin: state.engine.veraBin,
           ra2Dir: state.engine.ra2Dir,
           scenario,
-          difficulty,
+          difficulty: effectiveDifficulty,
+          gameSpeed,
+          offlineCheats: cheats,
           modFolder: state.user.activeMod,
         });
         state.engine.lastLaunchMeta = {
           mode: 'campaign',
           mapName: displayName,
           campaignScenario: scenario,
-          campaignDifficulty: difficulty,
+          campaignDifficulty: effectiveDifficulty,
+          gameSpeed,
+          offlineCheats: cheats,
           modFolder: state.user.activeMod,
           startedEpochMs: Date.now(),
         };
@@ -1106,7 +1137,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     openAccountModal();
   }
 
-  async function triggerRealSkirmishLaunch(): Promise<void> {
+  async function triggerRealSkirmishLaunch(rematch?: LastLaunchMeta): Promise<void> {
     if (!(await ensureSkirmishRulesReady())) {
       showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
       return;
@@ -1143,6 +1174,9 @@ export function createEngineController(deps: EngineControllerDeps) {
       state.engine.liveProbeJson?.game_modes?.find((m) => m.id === sk.gameMode)?.offline_rules_digest ?? null;
 
     try {
+      await loadMatchDefaults();
+      const gameSpeed = rematch?.gameSpeed ?? skirmishSpeed();
+      const cheats = rematch?.offlineCheats ?? offlineCheats('skirmish');
       const res = await launchSkirmish({
         veraBin: state.engine.veraBin,
         ra2Dir: state.engine.ra2Dir,
@@ -1150,7 +1184,8 @@ export function createEngineController(deps: EngineControllerDeps) {
         scenario: selectedMap?.name || selectedMap?.filename || 'Skirmish',
         playerName: state.user.name,
         gameMode: sk.gameMode,
-        gameSpeed: sk.gameSpeed,
+        gameSpeed,
+        offlineCheats: cheats,
         credits: sk.credits,
         unitCount: sk.unitCount,
         techLevel: sk.techLevel,
@@ -1186,6 +1221,8 @@ export function createEngineController(deps: EngineControllerDeps) {
       );
       state.engine.lastLaunchMeta = {
         mode: 'skirmish',
+        gameSpeed,
+        offlineCheats: cheats,
         expectedRulesDigest,
         mapPath: sk.mapPath,
         mapName: selectedMap?.name || selectedMap?.filename || 'Skirmish',

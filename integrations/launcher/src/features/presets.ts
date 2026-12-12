@@ -106,7 +106,10 @@ export interface SkirmishRulesShape {
   alliesAllowed: boolean;
 }
 
-export function applyPresetToSkirmish(target: SkirmishRulesShape, preset: SkirmishPreset): void {
+export function applyPresetToSkirmish(
+  target: Omit<SkirmishRulesShape, 'gameSpeed'> & { gameSpeed: number | null },
+  preset: SkirmishPreset,
+): void {
   target.gameMode = preset.gameMode;
   target.gameSpeed = preset.gameSpeed;
   target.credits = preset.credits;

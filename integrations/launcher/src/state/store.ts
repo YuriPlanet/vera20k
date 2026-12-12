@@ -1,5 +1,6 @@
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { LastLaunchMeta } from '../features/postMatch';
+import type { MatchDefaults } from '../backend/gameOptions';
 import { DEFAULT_MENU_MUSIC_VOLUME } from '../features/menuMusic';
 import type { UpdatesUiState } from '../features/updateModal';
 import { DEFAULT_UI_LANG, I18N, detectSystemUiLang, pickLang, type UiLang } from '../i18n/translations';
@@ -63,6 +64,7 @@ import {
 } from './catalog';
 
 export interface LauncherEngineState {
+  matchDefaults: (MatchDefaults & { target: string }) | null;
   veraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
@@ -208,7 +210,10 @@ export interface LauncherOnlineState {
 export interface LauncherCampaignState {
   selectedCampaignId: string;
   selectedScenario: string;
-  difficulty: number;
+  /** An unset choice is initialized once from the installed game. */
+  difficulty: number | null;
+  gameSpeed: number | null;
+  cheats: boolean | null;
   search: string;
   medals: CampaignMedalsMap;
 }
@@ -227,7 +232,8 @@ export interface LauncherSkirmishState {
   mapSort: MapSortMode;
   teamsCount: number;
   gameMode: number;
-  gameSpeed: number;
+  gameSpeed: number | null;
+  cheats: boolean | null;
   credits: number;
   unitCount: number;
   techLevel: number;
@@ -307,6 +313,38 @@ export interface ActiveRoomOptions {
   bans: ActiveRoomBans;
 }
 
+export function freshRoomOptions(): ActiveRoomOptions {
+  return {
+    speed: '60 FPS (Fast)',
+    credits: 10000,
+    unitCount: 10,
+    techLevel: 10,
+    shortGame: true,
+    superweapons: false,
+    superweaponLimit: 0,
+    mcvRepacks: true,
+    bases: true,
+    crates: false,
+    upgradeCrateLimit: 0,
+    extraUpgradeCrates: false,
+    fogOfWar: false,
+    buildOffAlly: true,
+    multiEngineer: false,
+    harvesterTruce: false,
+    bridgesDestroyable: true,
+    allyChangeAllowed: true,
+    noHarvesterAutoAttack: true,
+    terrainDeformation: true,
+    buildingQueue: false,
+    bans: {
+      yuri: false,
+      france: false,
+      spy: false,
+      stolenTech: false,
+    },
+  };
+}
+
 export interface ActiveRoomState {
   joined: boolean;
   id: string;
@@ -340,6 +378,7 @@ export interface LauncherState {
   subTab: string;
   inspectorTab: 'map' | 'mod';
   showSpawnOverlay: boolean;
+  showLargeMapStarts: boolean;
   planetView: boolean;
   chatOpen: boolean;
   playersOpen: boolean;
@@ -379,6 +418,8 @@ export interface LauncherState {
   mapFilter: LauncherMapFilterState;
   replayFilter: LauncherReplayFilterState;
   skirmishPresets: SkirmishPreset[];
+  hostRules: ActiveRoomOptions;
+  lastPage: string | null;
   favoriteMaps: string[];
   recentMaps: string[];
   favoriteReplays: string[];
@@ -411,6 +452,7 @@ export function createInitialLauncherState(): LauncherState {
     subTab: 'lobbies',
     inspectorTab: 'map',
     showSpawnOverlay: true,
+    showLargeMapStarts: false,
     planetView: false,
     chatOpen: false,
     playersOpen: false,
@@ -423,6 +465,7 @@ export function createInitialLauncherState(): LauncherState {
     pendingLocateName: null,
     lastMapId: 'heck',
     engine: {
+      matchDefaults: null,
       veraBin: null,
       ra2Dir: null,
       ra2Valid: false,
@@ -512,6 +555,8 @@ export function createInitialLauncherState(): LauncherState {
       onlyFavorites: false,
     },
     skirmishPresets: [],
+    hostRules: freshRoomOptions(),
+    lastPage: null,
     favoriteMaps: [],
     recentMaps: loadLocalRecentMaps(),
     favoriteReplays: [],
@@ -599,7 +644,9 @@ export function createInitialLauncherState(): LauncherState {
     campaign: {
       selectedCampaignId: 'ALL1',
       selectedScenario: 'ALL01UMD.MAP',
-      difficulty: 1,
+      difficulty: null,
+      gameSpeed: null,
+      cheats: null,
       search: '',
       medals: loadCampaignMedals(),
     },
@@ -616,7 +663,8 @@ export function createInitialLauncherState(): LauncherState {
       mapSort: 'name',
       teamsCount: 2,
       gameMode: 1,
-      gameSpeed: 0,
+      gameSpeed: null,
+      cheats: null,
       credits: 10000,
       unitCount: 10,
       techLevel: 10,
@@ -1117,35 +1165,7 @@ export function createInitialLauncherState(): LauncherState {
       ranked: true,
       watching: 'delayed',
       revision: 14,
-      options: {
-        speed: '60 FPS (Fast)',
-        credits: 10000,
-        unitCount: 10,
-        techLevel: 10,
-        shortGame: true,
-        superweapons: false,
-        superweaponLimit: 0,
-        mcvRepacks: true,
-        bases: true,
-        crates: false,
-        upgradeCrateLimit: 0,
-        extraUpgradeCrates: false,
-        fogOfWar: false,
-        buildOffAlly: true,
-        multiEngineer: false,
-        harvesterTruce: false,
-        bridgesDestroyable: true,
-        allyChangeAllowed: true,
-        noHarvesterAutoAttack: true,
-        terrainDeformation: true,
-        buildingQueue: false,
-        bans: {
-          yuri: false,
-          france: false,
-          spy: false,
-          stolenTech: false,
-        },
-      },
+      options: freshRoomOptions(),
       seats: [
         { id: 's1', name: 'Commander', isHost: true, isMe: true, isAi: false, os: 34.8, badge: 'Colonel', team: 0, country: 'America', colorIdx: 2, start: 1, ready: true },
         { id: 's2', name: 'Kironix', isHost: false, isMe: false, isAi: false, os: 47.2, badge: 'Commander in Chief', team: 0, country: 'Korea', colorIdx: 5, start: 2, ready: true },

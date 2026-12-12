@@ -197,7 +197,7 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     // Missing engine & RA2 shows in-stage preflight setup banner in Skirmish
     app.setTopSection('skirmish', 'skirmish');
     expect(document.getElementById('preflight-setup-banner')).not.toBeNull();
-    expect(document.getElementById('preflight-setup-banner')!.textContent).toContain('Missing vera20k');
+    expect(document.getElementById('preflight-setup-banner')!.textContent).toContain('VERA20k application');
 
     // Ready clears the setup banner
     app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';

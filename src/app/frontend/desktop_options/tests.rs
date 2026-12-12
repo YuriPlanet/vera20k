@@ -59,6 +59,61 @@ fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
 }
 
 #[test]
+fn match_defaults_follow_the_game_sliders_and_use_launch_codes() {
+    let dev = devices();
+    for (position, speed) in [6, 5, 4, 3, 2, 1, 8, 0].into_iter().enumerate() {
+        for difficulty in 0..=2 {
+            let changes = BTreeMap::from([
+                ("GameSpeed".into(), json!(position)),
+                ("Difficulty".into(), json!(difficulty)),
+            ]);
+            let before = read(b"");
+            let (after, _) = controls::edit(&before, &changes, &dev).unwrap();
+            let saved = read(&patch_options(&before, &after, b""));
+            assert_eq!(
+                controls::match_defaults(&saved),
+                json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":false})
+            );
+        }
+    }
+}
+
+#[test]
+fn spawned_match_values_survive_restart_but_never_replace_preferences() {
+    let mut profile = read(b"[Options]\nGameSpeed=8\nDifficulty=2\n");
+    profile.use_launch_speed(0);
+    profile.use_launch_difficulty(0);
+    profile.use_launch_cheats(Some(true));
+    assert!(profile.skirmish_cheats());
+    assert_eq!((profile.game_speed(), profile.difficulty()), (0, 0));
+    profile.choose_scroll_rate(5);
+    let saved = read(&profile.transform_settings(b""));
+    assert!(!saved.skirmish_cheats());
+    assert_eq!(
+        (saved.game_speed(), saved.difficulty(), saved.scroll_rate()),
+        (8, 2, 5)
+    );
+    profile.choose_game_speed(1);
+    profile.choose_difficulty(1);
+    let saved = read(&profile.transform_settings(b""));
+    assert_eq!((profile.game_speed(), profile.difficulty()), (1, 1));
+    assert_eq!((saved.game_speed(), saved.difficulty()), (1, 1));
+}
+
+#[test]
+fn defaults_query_rejects_profile_writes() {
+    let mut req = Request {
+        version: 1,
+        defaults_only: true,
+        ..Default::default()
+    };
+    assert!(req.validate().is_ok());
+    req.revision = Some("old".into());
+    req.changes.insert("GameSpeed".into(), json!(2));
+    assert!(req.validate().is_err());
+}
+
+#[test]
 fn game_lock_ends_with_the_session() {
     let directory = tempfile::tempdir().unwrap();
     let lock = hold_game_profile(directory.path()).unwrap();

@@ -1,4 +1,8 @@
 import { isTauriRuntime } from '../backend/tauriBridge';
+import { offlineCheats } from '../state/matchDefaults';
+import { persistConfig } from '../state/persistence';
+import { playText } from '../features/playText';
+import { difficultyChoices, offlineSpeedChoices } from '../ui/matchChoices';
 import {
   CAMPAIGN_THEATER_SCRIM_CSS,
   buildCampaignUiGroups,
@@ -23,7 +27,7 @@ export interface CampaignViewContext {
   renderAll: () => void;
   getPreflightSnapshot: () => PreflightEngineSnapshot;
   getPreflightBannerHandlers: () => PreflightBannerHandlers;
-  triggerRealCampaignLaunch: (scenario: string, difficulty: number, missionTitle: string) => Promise<void>;
+  triggerRealCampaignLaunch: (scenario: string, difficulty: number | null, missionTitle: string) => Promise<void>;
 }
 
 export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewContext): void {
@@ -57,7 +61,8 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   if (activeMission && state.campaign.selectedScenario !== activeMission.scenario) {
     state.campaign.selectedScenario = activeMission.scenario;
   }
-  const busy = Boolean(state.engine.running);
+  const busy = Boolean(state.engine.running) || state.engine.probing;
+  const cheats = offlineCheats('campaign');
   const faction = activeGroup?.faction || 'allied';
   const fStyle = getCampaignFactionStyle(faction, activeGroup?.label);
   const showSearch = missions.length > 8;
@@ -260,19 +265,22 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
           </div>
         </div>
 
-        <div class="shrink-0 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-[#52a0f2]/25 bg-[#050e1f]/65">
-          <div class="flex items-center gap-2 text-xs">
-            <span class="text-[#94bce6] uppercase font-semibold">${esc(eu.difficulty)}:</span>
-            ${[
-              { v: 0, label: eu.diffEasy },
-              { v: 1, label: eu.diffNormal },
-              { v: 2, label: eu.diffBrutal },
-            ]
-              .map(
-                (d) =>
-                  `<button data-camp-diff="${d.v}" class="${state.campaign.difficulty === d.v ? 'btn-cobalt' : 'btn-steel'} h-8 px-3 rounded-[2px] font-semibold cursor-pointer">${esc(d.label)}</button>`
-              )
-              .join('')}
+        <div class="campaign-setup">
+          <div class="campaign-controls">
+            <label class="flex flex-col gap-1">
+              <span class="text-[11px] text-[#94bce6] uppercase font-semibold tracking-wider">${esc(eu.difficulty)}</span>
+              <select id="camp-difficulty" class="inline-select h-7 pl-0 text-[14px] font-semibold cursor-pointer">
+                ${difficultyChoices()}
+              </select>
+            </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-[11px] text-[#94bce6] uppercase font-semibold tracking-wider">${esc(tr().room.gameSpeed)}</span>
+                <select id="camp-speed" class="inline-select h-7 pl-0 text-[14px] font-semibold cursor-pointer">
+                  ${offlineSpeedChoices(state.campaign.gameSpeed)}
+                </select>
+              </label>
+            ${cheats !== undefined ? `<label class="mode-check"><input id="camp-cheats" type="checkbox" ${cheats ? 'checked' : ''} />${esc(playText('cheats'))}</label>` : ''}
+            <button type="button" class="mode-link" id="camp-reset" title="${esc(playText('restore'))}">↺ ${esc(playText('reset'))}</button>
           </div>
           <button id="launch-camp-mission-btn" ${busy ? 'disabled' : ''} class="btn-amber h-10 px-6 rounded-[3px] text-xs font-bold uppercase cursor-pointer ${busy ? 'opacity-50 cursor-not-allowed' : ''}">${esc(eu.launchMissionBtn)}</button>
         </div>
@@ -283,6 +291,13 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   wirePreflightBanner(stage, ctx.getPreflightBannerHandlers());
 
   setStageDelegation(stage, {
+    onChange: (_e, target) => {
+      if (target instanceof HTMLInputElement && target.id === 'camp-cheats') state.campaign.cheats = target.checked;
+      else if (target instanceof HTMLSelectElement && target.id === 'camp-difficulty') state.campaign.difficulty = Number(target.value);
+      else if (target instanceof HTMLSelectElement && target.id === 'camp-speed') state.campaign.gameSpeed = Number(target.value);
+      else return;
+      void persistConfig();
+    },
     onInput: (_e, target) => {
       if (target.id === 'camp-mission-search') {
         state.campaign.search = (target as HTMLInputElement).value;
@@ -290,12 +305,19 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       }
     },
     onClick: (_e, target) => {
+      if (target.closest('#camp-reset')) {
+        Object.assign(state.campaign, { difficulty: 1, gameSpeed: 3, cheats: false });
+        void persistConfig();
+        ctx.renderAll();
+        return;
+      }
       const campBtn = target.closest<HTMLButtonElement>('[data-camp-id]');
       if (campBtn?.dataset.campId) {
         state.campaign.selectedCampaignId = campBtn.dataset.campId;
         state.campaign.search = '';
         const g = groups.find((x) => x.id === state.campaign.selectedCampaignId);
         state.campaign.selectedScenario = g?.missions[0]?.scenario || 'ALL01UMD.MAP';
+        void persistConfig();
         ctx.renderAll();
         return;
       }
@@ -307,12 +329,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       const scenBtn = target.closest<HTMLButtonElement>('[data-camp-scenario]');
       if (scenBtn?.dataset.campScenario) {
         state.campaign.selectedScenario = scenBtn.dataset.campScenario;
-        ctx.renderAll();
-        return;
-      }
-      const diffBtn = target.closest<HTMLButtonElement>('[data-camp-diff]');
-      if (diffBtn?.dataset.campDiff !== undefined) {
-        state.campaign.difficulty = Number(diffBtn.dataset.campDiff);
+        void persistConfig();
         ctx.renderAll();
         return;
       }

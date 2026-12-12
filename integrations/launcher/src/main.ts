@@ -1,4 +1,5 @@
 import './styles.css';
+import './features/play.css';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
   DEFAULT_ENGINE_SETTINGS,
@@ -62,6 +63,7 @@ import { updateLiveDownloadProgressDom } from './features/updateModal';
 import { detectSystemUiLang, normalizeUiLang, type UiLang } from './i18n/translations';
 import type { ChatMessage, HostMapDraft } from './state/catalog';
 import { hydrateSkirmishSetup, persistConfig, recordRecentMap } from './state/persistence';
+import { hydratePreferences, isPage, pages } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
@@ -134,6 +136,7 @@ import {
 import { renderReplays } from './views/replays';
 import { patchRoomStudioLiveDom, renderRoomStudio } from './views/roomStudio';
 import { renderSkirmishPreview } from './views/skirmish';
+import { renderHome } from './views/home';
 import { renderWatchLive, resetWatchLiveSpotlight } from './views/watchLive';
 
 let earthCtrl: EarthController | null = null;
@@ -295,6 +298,13 @@ function maybeVisitLobbyIfSeated(targetSub: string): void {
   }
 }
 
+function rememberPage(id: string) {
+  const page = id === 'room' ? 'lobbies' : id;
+  if (!isPage(page) || state.lastPage === page) return;
+  state.lastPage = page;
+  if (isTauriRuntime()) void persistConfig();
+}
+
 function setTopSection(section: string, preferredSub?: string): void {
   if (state.planetView) togglePlanetView();
   const norm = section === 'custom' ? 'multiplayer' : section;
@@ -303,6 +313,7 @@ function setTopSection(section: string, preferredSub?: string): void {
   const nextSub =
     preferredSub && subs.some((s) => s.id === preferredSub) ? preferredSub : subs[0].id;
   state.subTab = nextSub;
+  rememberPage(nextSub);
   if (nextSub === 'room') state.chatChannel = 'room';
   maybeVisitLobbyIfSeated(nextSub);
   if (nextSub === 'profile' || nextSub === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
@@ -311,6 +322,7 @@ function setTopSection(section: string, preferredSub?: string): void {
 }
 
 function setSubTab(id: string): void {
+  rememberPage(id);
   if (state.planetView) togglePlanetView();
   state.subTab = id;
   if (id === 'room') state.chatChannel = 'room';
@@ -911,7 +923,13 @@ function renderAll(): void {
     if (stage) {
       setStageDelegation(stage, {});
       clearTeamDragOnContainer(stage);
-      if (state.subTab === 'lobbies') {
+      if (state.subTab === 'home') {
+        renderHome(stage, getPreflightSnapshot(), getPreflightBannerHandlers(), {
+          setTopSection,
+          options: () => commandModals.openAccountModal(state.engine.ra2Valid && state.engine.veraBin ? 'game' : 'install'),
+          commands: () => commandModals.openCommandPalette(),
+        });
+      } else if (state.subTab === 'lobbies') {
         renderOpenLobbies(stage, {
           renderAll,
           closeModal,
@@ -1117,7 +1135,7 @@ function wireStaticListeners(): void {
   const stageRoot = document.getElementById('main-stage');
   if (!stageRoot || !wiredStaticStages.has(stageRoot)) {
     if (stageRoot) wiredStaticStages.add(stageRoot);
-  document.getElementById('brand-home-btn')?.addEventListener('click', () => setTopSection('multiplayer', 'lobbies'));
+  document.getElementById('brand-home-btn')?.addEventListener('click', () => setTopSection('home'));
   document.getElementById('menu-music-btn')?.addEventListener('click', () => audioCtrl.toggleMenuMusicMute());
   document.getElementById('audio-cues-btn')?.addEventListener('click', () => audioCtrl.toggleAudioCuesMute());
   document.getElementById('lang-toggle-btn')?.addEventListener('click', (e) => {
@@ -1312,6 +1330,7 @@ function wireStaticListeners(): void {
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (!document.getElementById('modal-root')?.classList.contains('hidden')) return;
         commandModals.openCommandPalette();
         return;
       }
@@ -1540,6 +1559,11 @@ async function boot(): Promise<void> {
     if (cfg.skirmishSetup) {
       hydrateSkirmishSetup(cfg.skirmishSetup);
     }
+    hydratePreferences(cfg.playPreferences);
+    if (!urlView && isPage(state.lastPage)) {
+      state.topSection = pages[state.lastPage];
+      state.subTab = state.lastPage;
+    }
     state.favoriteMaps = Array.isArray(cfg.favoriteMaps) ? cfg.favoriteMaps : [];
     state.recentMaps = Array.isArray(cfg.recentMaps)
       ? cfg.recentMaps.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
@@ -1591,6 +1615,10 @@ async function boot(): Promise<void> {
     audioCtrl.syncMenuMusicState();
   }
 
+  if (!urlView && isTauriRuntime() && !state.lastPage && !state.engine.running && !state.online.connected) {
+    state.topSection = 'home';
+    state.subTab = 'home';
+  }
   if (urlView === 'credits') {
     audioCtrl.openCreditsRoll();
   } else if (audioCtrl.creditsRollController.isOpen()) {

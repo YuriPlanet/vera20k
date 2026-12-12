@@ -16,6 +16,7 @@ fn sample_skirmish_req() -> SkirmishLaunchRequest {
         player_name: "Halvor".into(),
         game_mode: 1,
         game_speed: 0,
+        offline_cheats: None,
         credits: 10000,
         unit_count: 10,
         tech_level: 10,
@@ -128,6 +129,7 @@ fn campaign_spawn_ini_marks_single_player() {
         scenario: "ALL01UMD.MAP".into(),
         difficulty: 1,
         game_speed: Some(4),
+        offline_cheats: Some(true),
         mod_folder: None,
     });
     assert!(ini.contains("Scenario=ALL01UMD.MAP"));
@@ -135,6 +137,7 @@ fn campaign_spawn_ini_marks_single_player() {
     assert!(ini.contains("DifficultyModeHuman=1"));
     assert!(ini.contains("DifficultyModeComputer=1"));
     assert!(ini.contains("GameSpeed=4"));
+    assert!(ini.contains("OfflineCheats=Yes"));
 }
 
 #[test]
@@ -730,6 +733,7 @@ fn skirmish_spawn_ini_allows_up_to_120_houses_and_deduplicates_ai_spawns() {
         player_name: "Halvor".to_string(),
         game_mode: 1,
         game_speed: 8,
+        offline_cheats: None,
         credits: 100000,
         unit_count: 10,
         tech_level: 10,

@@ -791,9 +791,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       mocks.runVeraProbe.mockResolvedValue(sampleProbe());
     }
 
-    // Skirmish speed option renders localized Chinese label (`60 FPS（快速）`)
+    // Offline speed zero is Unlimited. The synchronized room setting is 60.
     app.setTopSection('skirmish', 'skirmish');
-    expect(document.getElementById('sk-speed')?.textContent).toContain('60 FPS（快速）');
+    expect(document.getElementById('sk-speed')?.textContent).toContain('无限制');
 
     // Localized `--probe --lang zh-CN` country labels preserve canonical Online Room sync, dropdown match, and bans
     app.state.engine.liveProbeJson = {
