@@ -80,7 +80,6 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       balanceOs: '⚖ Баланс по OS',
       teamStarts: 'Старты по командам',
       teamColors: 'Цвета по командам',
-      avgOs: 'Сред. OS',
       joinTeam: (title) => `Вступить: ${title}`,
       openSlot: 'Свободное место',
       takeSeat: 'Занять место',

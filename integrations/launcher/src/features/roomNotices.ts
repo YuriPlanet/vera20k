@@ -18,7 +18,7 @@ export function createRoomNotices(refresh: () => void) {
   let unrankedReason = '';
   let ranking: ChatMessage | undefined;
   let progress: ChatMessage | undefined;
-  const warnings = new Map<string, { problem: string; line: ChatMessage }>();
+  const versionWarnings = new Map<string, ChatMessage>();
 
   function remove(line?: ChatMessage) {
     if (!line) return;
@@ -27,8 +27,8 @@ export function createRoomNotices(refresh: () => void) {
   }
 
   function forget(name: string) {
-    remove(warnings.get(name)?.line);
-    warnings.delete(name);
+    remove(versionWarnings.get(name));
+    versionWarnings.delete(name);
   }
 
   function reset() {
@@ -38,7 +38,7 @@ export function createRoomNotices(refresh: () => void) {
     remove(ranking);
     remove(progress);
     ranking = progress = undefined;
-    for (const name of warnings.keys()) forget(name);
+    for (const name of versionWarnings.keys()) forget(name);
   }
 
   function add(notice: Tone, text: string, sentAt?: number, details?: string) {
@@ -104,7 +104,7 @@ export function createRoomNotices(refresh: () => void) {
       if (!current || current.kind !== next.kind || current.key !== next.key) return;
       remove(progress);
       if (current.kind === 'ready') {
-        for (const name of warnings.keys()) forget(name);
+        for (const name of versionWarnings.keys()) forget(name);
         announcedReady = current.key;
         progress = add('ready', playText('roomReady'));
       } else {
@@ -141,19 +141,14 @@ export function createRoomNotices(refresh: () => void) {
     }
     if (!noteCompatibility(room, payload)) return false;
     const name: string = phrases[0].values.name;
-    const problem = room.compatibility.get(name)!;
-    // A later report may identify the host instead of the first guest.
-    // Retire only the superseded notice, never a player's own words.
-    for (const [player, warning] of warnings) {
-      if (room.compatibility.get(player) !== warning.problem) forget(player);
-    }
-    if (warnings.has(name)) return true;
     if (progress?.notice === 'ready') remove(progress);
     announcedReady = '';
-    const rules = problem === 'rulesMismatch';
-    const text = playText(rules ? 'roomRules' : 'roomVersion').replace('{name}', () => name);
-    const line = add('warning', text, sentAt, details);
-    warnings.set(name, { problem, line });
+    // The lobby compares effective gameplay data, but its list of personal
+    // file changes predates applying the room's INIs. Keep the difference
+    // on the roster without blaming a file that may not be used.
+    if (room.compatibility.get(name) !== 'versionMismatch' || versionWarnings.has(name)) return true;
+    const text = playText('roomVersion').replace('{name}', () => name);
+    versionWarnings.set(name, add('warning', text, sentAt, details));
     return true;
   }
 

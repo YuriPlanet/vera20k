@@ -223,7 +223,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     }
   });
 
-  it('patches Room Studio ready, map_status, ladder rating/badge, start_rejected, and relay_renewed ticks in-place without tearing down seat DOM nodes', () => {
+  it('patches Room Studio ready, map_status, ladder badges, start_rejected, and relay_renewed ticks in-place without tearing down seat DOM nodes', () => {
     app.state.online.room.inRoom = true;
     app.state.online.room.isHost = true;
     app.state.online.room.hostName = 'Halvor';
@@ -276,6 +276,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     expect(tanyaRowBefore).not.toBeNull();
     expect(countrySelectBefore).not.toBeNull();
     expect(startBtnBefore.disabled).toBe(false);
+    expect(stage.textContent).not.toMatch(/Avg OS|24\.5/);
     expect(tanyaRowBefore.querySelector('[data-room-seat-ready]')?.classList.contains('bg-[#f59e0b]')).toBe(true);
     expect(stage.querySelector('[data-room-verified-count]')?.textContent).toBe('1/2 Ready');
     const status = tanyaRowBefore.querySelector<HTMLElement>('[data-room-status-for]')!;
@@ -306,7 +307,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     expect(status.textContent).toBe('');
     expect(tanyaRowBefore.querySelector('[data-room-seat-ready]')?.classList.contains('bg-[#36e388]')).toBe(true);
 
-    // 2. Live `ladder` response updates Tanya's OS rating, rank chevron SVG, team avg OS, and room odds in-place
+    // 2. Live ladder updates still inform team balancing and badges without exposing numeric ratings.
     app.applyLobbyEvents({
       cursor: 2,
       events: [
@@ -322,9 +323,10 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
 
     expect(stage.querySelector('[data-room-seat-row="human-Tanya"]')).toBe(tanyaRowBefore);
     expect(stage.querySelector('[data-seat-country="human-Halvor"]')).toBe(countrySelectBefore);
-    expect(tanyaRowBefore.querySelector('[data-room-seat-os]')?.textContent).toBe('41.2');
+    expect(app.state.activeRoom.seats[1].os).toBe(41.2);
     expect(tanyaRowBefore.querySelector('[data-room-seat-badge] svg')).not.toBeNull();
-    expect(stage.querySelector('[data-room-team-avg="1"]')?.textContent).toContain('41.2');
+    expect(stage.textContent).not.toMatch(/Avg OS|41\.2/);
+    expect(stage.querySelector('[data-room-seat-os], [data-room-team-avg]')).toBeNull();
 
     // 3. `start_rejected` resets `startPending` and re-enables `#room-start-btn` in-place
     app.state.online.room.startPending = true;
@@ -409,7 +411,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     );
   });
 
-  it('patches Quick Match matchbot ticks, Social List ratings, and Open Lobbies telemetry in-place', () => {
+  it('patches Quick Match matchbot ticks, Social List badges, and Open Lobbies telemetry in-place', () => {
     // 1. Quick Match live matchbot ticks preserve `#qm-radar-card`
     app.state.qm.searching = true;
     app.state.online.qm.inQueue = true;
@@ -431,7 +433,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     expect(document.getElementById('qm-in-queue-count')?.textContent).toContain('19');
     expect(document.getElementById('qm-status-lines')?.textContent).toContain('Expanding rating window to ±250');
 
-    // 2. Social List rating updates patch `[data-social-os]` and `[data-social-badge]` in-place
+    // 2. Social list badges update in place without adding a score.
     app.state.online.members = [
       { player_id: 'p1', name: 'Halvor', flags: 0 },
       { player_id: 'p2', name: 'NordicTank', flags: 0 },
@@ -455,7 +457,7 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     });
 
     expect(socialList.querySelector('[data-social-player="NordicTank"]')).toBe(nordicRowBefore);
-    expect(nordicRowBefore.querySelector('[data-social-os]')?.textContent).toBe('OS 33.7');
+    expect(nordicRowBefore.textContent).not.toContain('33.7');
     expect(nordicRowBefore.querySelector('[data-social-badge] svg')).not.toBeNull();
 
     const makeStats = (online: number, inGame: number, rttMs: number) => ({

@@ -520,7 +520,7 @@ export function renderChatDrawer(ctx: ChatDrawersContext): void {
 }
 
 /**
- * Targeted in-place rating/badge refresh on `#social-list` rows when `ladder` records arrive,
+ * Targeted in-place badge refresh on `#social-list` rows when `ladder` records arrive,
  * without replacing `#social-list` innerHTML or disturbing hover/scroll state.
  */
 export function patchSocialListRatingsDom(): boolean {
@@ -537,13 +537,6 @@ export function patchSocialListRatingsDom(): boolean {
     const badgeHost = row.querySelector<HTMLElement>('[data-social-badge]');
     if (badgeHost) {
       badgeHost.innerHTML = lad?.badge ? rankChevronSvg(lad.badge, 18) : '';
-    }
-    const osEl = row.querySelector<HTMLElement>('[data-social-os]');
-    if (osEl) {
-      const hasRanked = Boolean(lad && lad.rank > 0);
-      osEl.textContent = hasRanked && lad ? `OS ${lad.os.toFixed(1)}` : tr().online;
-      osEl.classList.toggle('text-[#7ec2ff]', hasRanked);
-      osEl.classList.toggle('text-[#6c92ba]', !hasRanked);
     }
   });
   return true;
@@ -617,7 +610,6 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
             ${m.clan_tag ? `<span class="text-[10.5px] font-mono text-[#7cb8ff]">[${esc(m.clan_tag)}]</span>` : ''}
             ${isBuddy ? `<span class="text-[#fbbf24] text-[11px]">★</span>` : ''}
           </div>
-          <span data-social-os class="font-mono text-[11px] shrink-0 ${lad && lad.rank > 0 ? 'text-[#7ec2ff]' : 'text-[#6c92ba]'}">${esc(lad && lad.rank > 0 ? `OS ${lad.os.toFixed(1)}` : tr().online)}</span>
         </div>
       `;
       })
@@ -647,7 +639,6 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
           <span class="font-medium text-[#eef6ff] truncate">${esc(p.name)}</span>
           ${p.buddy ? `<span class="text-[#fbbf24] text-[11px]">★</span>` : ''}
         </div>
-        <span class="font-mono text-[11px] text-[#7ec2ff] shrink-0">OS ${p.os.toFixed(1)}</span>
       </div>
     `
     )

@@ -327,7 +327,10 @@
 [data-room-seat-ready][data-readiness]:not([data-readiness=ready]) { background-color:currentColor; }
 #main-stage [data-room-seat-row] > :last-child > :last-child { width:26px; flex:none; }
 @container roster (width < 605px) {
-  #main-stage [data-room-seat-row] > :first-child { flex-basis:100%; min-width:0; }
+  /* Let the controls wrap only when they would crowd the name and badge. */
+  #main-stage [data-room-seat-row] > :first-child { min-width:min(185px, 100%); }
+  /* Computer seats use a short name and no rank badge. */
+  #main-stage [data-room-seat-row]:has([data-room-ai-diff]) > :first-child { min-width:min(136px, 100%); }
   #main-stage [data-room-seat-row] > :last-child { justify-content:flex-end; }
   #main-stage [data-room-seat-row] :is([data-seat-country],[data-room-ai-diff]) { width:92px; }
   #main-stage [data-room-seat-row] [data-seat-team] { width:44px; }

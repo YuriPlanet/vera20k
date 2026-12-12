@@ -125,13 +125,17 @@ function paintReadiness(stage: HTMLElement, live: boolean) {
     const ok = status === 'ready';
     label.dataset.readiness = status;
     label.textContent = ok ? '' : text;
+    const hint = status === 'rulesMismatch' ? playText('roomDataHint') : '';
+    label.title = hint;
     const dot = label.closest('[data-room-seat-row]')?.querySelector<HTMLElement>('[data-room-seat-ready]');
     if (dot) {
       dot.classList.toggle('bg-[#36e388]', ok);
       dot.classList.toggle('bg-[#f59e0b]', !ok);
       dot.dataset.readiness = status;
-      dot.title = text;
+      dot.title = hint || text;
       dot.setAttribute('aria-label', text);
+      if (hint) dot.setAttribute('aria-description', hint);
+      else dot.removeAttribute('aria-description');
     }
   });
   const guest = stage.querySelector<HTMLElement>('[data-room-guest-status]');
@@ -140,6 +144,7 @@ function paintReadiness(stage: HTMLElement, live: boolean) {
     if (guest.dataset.readiness !== self) {
       guest.dataset.readiness = self;
       guest.textContent = self === 'ready' ? guest.dataset.synced! : statusText(self);
+      guest.title = self === 'rulesMismatch' ? playText('roomDataHint') : '';
     }
   }
 }
@@ -218,7 +223,7 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
 
   paintReadiness(stage, liveRoom);
 
-  // 5. Per-seat rank badges and OS ratings
+  // 5. Per-seat rank badges
   for (const seat of r.seats) {
     const row = rowsBySeatId.get(seat.id);
     if (!row) continue;
@@ -237,11 +242,6 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
         nameBtn.title = seatBadge
           ? `${seat.name} · ${rankBadgeLabel(seatBadge, state.lang)}`
           : seat.name;
-      }
-      const osHost = row.querySelector<HTMLElement>('[data-room-seat-os]');
-      if (osHost) {
-        osHost.textContent = seat.os != null ? seat.os.toFixed(1) : '';
-        osHost.classList.toggle('hidden', seat.os == null);
       }
     }
   }
@@ -272,23 +272,7 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
     }
   });
 
-  // 6. Team average OS headers
-  const groups =
-    r.teamsCount === 0
-      ? [{ idx: -1, seats: r.seats }]
-      : Array.from({ length: r.teamsCount }, (_, i) => ({
-          idx: i,
-          seats: r.seats.filter((s) => s.team === i),
-        }));
-  for (const g of groups) {
-    const avgEl = stage.querySelector<HTMLElement>(`[data-room-team-avg="${g.idx}"]`);
-    if (avgEl && g.seats.length > 0) {
-      const avg = (g.seats.reduce((a, s) => a + (s.os ?? 16.67), 0) / g.seats.length).toFixed(1);
-      avgEl.textContent = `${t.avgOs} ${avg}`;
-    }
-  }
-
-  // 7. Start Match button state (`startPending`)
+  // 6. Start Match button state (`startPending`)
   const startBtn = document.getElementById('room-start-btn') as HTMLButtonElement | null;
   if (startBtn && isHost) {
     startBtn.disabled = rm.startPending;
@@ -513,9 +497,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         <div data-scroll-key="room-roster-scroll" class="flex-1 min-h-0 overflow-y-auto px-4 py-2.5 flex flex-col gap-2.5">
           ${groups
             .map((g) => {
-              const avg = g.seats.length
-                ? (g.seats.reduce((a, s) => a + (s.os ?? 16.67), 0) / g.seats.length).toFixed(1)
-                : '—';
               const canJoin = g.idx >= 0 && (!mySeat || mySeat.team !== g.idx) && (Boolean(mySeat) || roomOpenSeats > 0);
               const canAddAiHere = isHost && roomOpenSeats > 0 && roomOnlineMode.allowsAi;
               const isDropTarget = g.idx >= 0 && r.teamsCount > 0;
@@ -525,7 +506,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                   <div class="flex items-baseline gap-2.5">
                     <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#8bc2f5]">${esc(g.title)}</span>
                     <span class="text-[11px] font-mono text-[#6a90b8]">${g.seats.length}/${g.cap}</span>
-                    ${g.seats.length > 0 ? `<span data-room-team-avg="${g.idx}" class="text-[11px] font-mono text-[#6a90b8]">${esc(t.avgOs)} ${avg}</span>` : ''}
                   </div>
                   <div class="flex items-center gap-1">
                     ${canJoin ? `<button data-join-team="${g.idx}" class="ghost-action h-6 px-2 text-xs font-medium text-[#7ec6ff] cursor-pointer">${esc(L('Join', '加入', 'Beitreten', 'เข้าร่วม', 'Vào đội'))}</button>` : ''}
@@ -570,7 +550,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                               ${seat.isHost ? `<span class="text-[10px] font-mono uppercase tracking-wider text-[#72beff] shrink-0">${esc(t.hostBadge)}</span>` : ''}
                               ${seat.isAi
                                 ? `<span class="text-[10px] font-mono uppercase tracking-wider text-[#7a9ec4] shrink-0">${esc(L('AI', 'AI', 'KI', 'AI', 'AI'))}</span>`
-                                : `<span data-room-seat-os class="font-mono text-xs text-[#6f96be] shrink-0 ${seat.os == null ? 'hidden' : ''}">${seat.os != null ? seat.os.toFixed(1) : ''}</span>`}
+                                : ''}
                             </span>
                             ${!seat.isAi ? `<span data-room-status-for="${esc(seat.name)}"></span>` : ''}
                           </span>

@@ -71,16 +71,16 @@ describe('Room readiness', () => {
     event('chat', { ...rules, private: true });
     expect(label('Kironix')).toBe('');
     event('chat', rules);
-    expect(label('Kironix')).toBe('Rules differ');
-    expect(document.querySelector('[data-room-guest-status]')!.textContent).toBe('Rules differ');
+    expect(label('Kironix')).toBe('Game data differs');
+    expect(document.querySelector('[data-room-guest-status]')!.textContent).toBe('Game data differs');
     event('chat', notice('HostRulesMismatch', 'Halvor'));
-    expect(label('Halvor')).toBe('Rules differ');
+    expect(label('Halvor')).toBe('Game data differs');
     expect(label('Kironix')).toBe('');
     event('chat', notice('BuildMismatch', 'Observer_Kai'));
     expect(label('Observer_Kai')).toBe('Game version differs');
     expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('2/4 Ready');
     app.renderAll();
-    expect(label('Halvor')).toBe('Rules differ');
+    expect(label('Halvor')).toBe('Game data differs');
     event('member_left', { name: 'Observer_Kai' });
     expect(rm.compatibility.has('Observer_Kai')).toBe(false);
     event('host_changed', { member: { name: 'NordicTank' } });
@@ -235,7 +235,9 @@ describe('Room chat notices', () => {
     expect(mocks.sendLobbyChat).not.toHaveBeenCalled();
   });
 
-  it('keeps player messages, hides repeated odds and condenses trusted warnings with expandable file details', () => {
+  it('keeps verified gameplay differences in the roster without repeating file guesses in chat', () => {
+    const room = app.state.online.room;
+    room.officialRuleset = { version: 'yr-1.001-v1', source_sha256: 'b'.repeat(64) };
     const rules = {
       from: service, text: 'Guest has a different <rules.ini> file.',
       phrases: [{ key: 'RulesDifferFromHost', values: { name: 'Guest' } }, { key: 'OnlyHas' }],
@@ -249,12 +251,18 @@ describe('Room chat notices', () => {
     event('chat', rules);
     event('chat', rules);
     vi.advanceTimersByTime(2000);
-    expect(messages().map(line => line.text)).toEqual(['Are we good?', 'Guest has different rules. Check mods and INI files.']);
-    const detail = document.querySelector<HTMLDetailsElement>('[data-chat-notice=warning] details')!;
-    expect(detail.open).toBe(false);
-    expect(detail.querySelector('p')?.textContent).toBe(rules.text);
-    expect(detail.querySelector('p')?.children.length).toBe(0);
+    expect(messages().map(line => line.text)).toEqual(['Are we good?']);
     expect(document.querySelector('[data-chat-group-sender=host]')).toBe(playerLine);
+    const status = document.querySelector<HTMLElement>('[data-room-status-for=Guest]')!;
+    expect(status.textContent).toBe('Game data differs');
+    expect(status.title).toContain('start');
+    expect(status.title).not.toContain('rules.ini');
+    expect(document.querySelector('[data-room-verified-count]')?.textContent).toBe('2/3 Ready');
+    app.state.chatChannel = 'lobby';
+    app.state.chatUnread.room = false;
+    event('chat', { ...rules, phrases: [{ key: 'RulesMismatch', values: { name: 'Observer' } }] });
+    expect(app.state.chatUnread.room).toBe(false);
+    expect(messages()).toHaveLength(1);
     event('chat', { ...rules, from: { name: 'VERA20k', player_id: 'player' } });
     expect(messages().at(-1)?.system).toBeFalsy();
     expect(messages().at(-1)?.text).toBe(rules.text);
@@ -262,27 +270,43 @@ describe('Room chat notices', () => {
     expect(app.state.online.chatLines.at(-1)?.text).toBe(rules.text);
   });
 
-  it('corrects who needs to check their rules without removing player messages or private chat', () => {
+  it('moves a corrected mismatch to the host without an extra notification or a false ready message', () => {
     const report = (key: string, name: string) => ({
       from: service, text: name + ' has different rules.', phrases: [{ key, values: { name } }],
     });
+    ready('Guest');
+    ready('Observer');
+    vi.advanceTimersByTime(1000);
+    expect(messages().at(-1)?.notice).toBe('ready');
     const guest = report('RulesMismatch', 'Guest');
     event('chat', guest);
     event('chat', { from: { name: 'Observer' }, text: 'Which file?' });
     event('chat', { ...guest, private: true });
     event('chat', report('HostRulesMismatch', 'Host'));
-    expect(messages().map(line => line.text)).toEqual([
-      'Which file?', '[PM] Guest has different rules.', 'Host has different rules. Check mods and INI files.',
-    ]);
-    expect(document.querySelectorAll('[data-chat-notice=warning]')).toHaveLength(1);
-    event('chat', report('VersionMismatch', 'Observer'));
-    expect(messages().at(-1)?.text).toContain('Observer has a different game version');
+    vi.advanceTimersByTime(1000);
+    expect(messages().map(line => line.text)).toEqual(['Which file?', '[PM] Guest has different rules.']);
+    expect(document.querySelector('[data-room-status-for=Host]')?.textContent).toBe('Game data differs');
+    expect(document.querySelector<HTMLElement>('[data-room-status-for=Guest]')?.title).toBe('');
+    expect(document.querySelector('[data-chat-notice=ready]')).toBeNull();
+    expect(document.querySelector('[data-chat-notice=warning]')).toBeNull();
+  });
+
+  it('keeps one actionable version warning with expandable details, and retires it on departure', () => {
+    const version = {
+      from: service, text: 'Observer has <older version>.',
+      phrases: [{ key: 'VersionMismatch', values: { name: 'Observer' } }],
+    };
+    event('chat', version);
+    event('chat', version);
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].text).toContain('Observer has a different game version');
+    const detail = document.querySelector<HTMLDetailsElement>('[data-chat-notice=warning] details')!;
+    expect(detail.open).toBe(false);
+    expect(detail.querySelector('p')?.textContent).toBe(version.text);
+    expect(detail.querySelector('p')?.children.length).toBe(0);
     event('member_left', { name: 'Observer' });
-    expect(document.querySelectorAll('[data-chat-notice=warning]')).toHaveLength(1);
-    expect(messages()[0].text).toBe('Which file?');
-    event('chat', guest);
-    expect(messages().at(-1)?.text).toContain('Guest has different rules');
-    expect(document.querySelectorAll('[data-chat-notice=warning]')).toHaveLength(1);
+    expect(messages()).toHaveLength(0);
+    expect(document.querySelector('[data-chat-notice=warning]')).toBeNull();
   });
 
   it('preserves the unranked reason once and leaves replies to team commands intact', () => {
