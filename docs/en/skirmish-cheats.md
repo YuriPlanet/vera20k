@@ -13,10 +13,18 @@ already entered.
 | Command | Effect |
 | --- | --- |
 | `/money 10000` | Adds 10,000 credits to your current balance. |
+| `/ai easy` | Moves every computer player to that difficulty. |
+| `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |
 | `/spysat` | Reveals the map for your house once. A later shroud reset can hide terrain again. |
 | `/rhino 200` | Places up to 200 Rhino Tanks where you click. |
 | `/spawn ZEP 100` | Places up to 100 Kirov Airships where you click. |
 | `/help` | Lists the commands. |
+
+`/ai` applies at once: the house reads the selected row's combat multipliers
+and every difficulty-indexed AI table, and leaving Hard drops the Brutal VERA
+commander, a Hard-only seat. The change is a trainer write, so it needs
+**Allow cheat codes**, closes replay recording for the match, and never enters
+a network match.
 
 `/spawn` accepts infantry, vehicle, ship and aircraft IDs from the active rules,
 including units added by a mod. Both `/spawn` and `/rhino` accept 1 to 1,000

@@ -16,7 +16,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::in_game_dispatch::{chrome_mouse_button, minimap_mouse, tactical_mouse};
-use crate::app::input::chat::{self, ChatEffects, SkirmishCommand, parse_skirmish_command};
+use crate::app::input::chat::{self, AiLevel, ChatEffects, SkirmishCommand, parse_skirmish_command};
 use crate::app::input::dispatch::{clamp_tactical_drag_endpoint, is_shift_held};
 use crate::app::input::hotkeys;
 use crate::app::input::precedence::{ModalPage, modal_page};
@@ -608,6 +608,7 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::Apply(command) => {
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
+        SkirmishCommand::Ai { level, house } => skirmish_ai_difficulty(state, level, house),
         SkirmishCommand::Place(order) => {
             let rt = state
                 .match_state
@@ -629,6 +630,118 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
             *state.match_state.input.skirmish_spawn_slot_mut() = Some(order);
             Ok(prompt)
         }
+    }
+}
+
+/// `/ai` lists the computer houses or moves one (or all) to another
+/// difficulty. The change is a trainer write, so it needs the offline trainer
+/// gate and closes replay recording instead of entering the command stream.
+fn skirmish_ai_difficulty(
+    state: &mut AppState,
+    level: Option<AiLevel>,
+    house: Option<String>,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+    use crate::sim::house_state::HouseDifficulty;
+
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    if !offline_trainer_spawn_available(&state.match_state, &state.settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    // Read-only snapshot first: a bad target must not close replay recording.
+    let computers: Vec<(String, HouseDifficulty)> = {
+        let Some(home) = state.match_state.sim_runtime.home_runtime() else {
+            return Err("VERA:CheatUnavailable");
+        };
+        let sim = &home.simulation;
+        let policy = sim.session().rule_policy();
+        let mut computers = Vec::new();
+        for house in sim.houses().in_order() {
+            let id = house.name();
+            let name = sim.interner().resolve(id).to_owned();
+            if house.is_controlled_by_human(policy)
+                || house.is_defeated()
+                || house.multiplay_passive()
+                || sim.session().is_observer_house(id)
+                || matches!(
+                    name.as_str(),
+                    "Neutral" | "Civilian" | "Passive" | "Special"
+                )
+            {
+                continue;
+            }
+            computers.push((name, house.difficulty()));
+        }
+        computers
+    };
+    let Some(level) = level else {
+        if computers.is_empty() {
+            return Ok("AI: no computer players".to_owned());
+        }
+        let listing = computers
+            .iter()
+            .map(|(name, difficulty)| format!("{name}={}", difficulty_label(*difficulty)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Ok(format!("AI: {listing}"));
+    };
+    let difficulty = match level {
+        AiLevel::Easy => HouseDifficulty::Easy,
+        AiLevel::Normal => HouseDifficulty::Normal,
+        AiLevel::Hard => HouseDifficulty::Hard,
+    };
+    let targets: Vec<String> = computers
+        .into_iter()
+        .filter(|(name, _)| {
+            house
+                .as_deref()
+                .is_none_or(|target| name.eq_ignore_ascii_case(target))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if targets.is_empty() {
+        return Err("VERA:CheatUnavailable");
+    }
+    let modified = state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_modified());
+    if !modified {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_diagnostics,
+            state.match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    for target in &targets {
+        if let Err(error) =
+            rt.simulation
+                .trainer_set_ai_difficulty(target, difficulty, &rt.resources.rules)
+        {
+            log::warn!("AI difficulty change for {target} refused: {error}");
+            return Err("VERA:CheatUnavailable");
+        }
+    }
+    Ok(format!(
+        "AI difficulty: {} for {}",
+        difficulty_label(difficulty),
+        targets.join(", ")
+    ))
+}
+
+fn difficulty_label(difficulty: crate::sim::house_state::HouseDifficulty) -> &'static str {
+    use crate::sim::house_state::HouseDifficulty;
+    match difficulty {
+        HouseDifficulty::Easy => "easy",
+        HouseDifficulty::Normal => "normal",
+        HouseDifficulty::Hard => "hard",
     }
 }
 

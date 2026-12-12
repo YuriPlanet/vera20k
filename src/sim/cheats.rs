@@ -89,6 +89,10 @@ pub enum DebugToolsError {
     Unavailable,
     #[error("trainer requires the current living local human house")]
     NoLocalHouse,
+    #[error("trainer target is not a computer house")]
+    NotAiHouse,
+    #[error("trainer target house is not in this match")]
+    UnknownHouse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,6 +379,60 @@ impl Simulation {
             crate::sim::credit_income::add_credits(&mut self.houses, owner, delta);
         }
         Ok(self.houses[&owner].economy().credits())
+    }
+
+    /// Point one computer house at another difficulty while the match runs.
+    /// The row rewrites the house's live combat biases and every
+    /// difficulty-indexed AI table; leaving Hard also drops the Brutal VERA
+    /// commander, a Hard-only seat. This is a trainer write, so it is refused
+    /// outside an admitted offline session and closes replay recording instead
+    /// of entering the command stream.
+    pub fn trainer_set_ai_difficulty(
+        &mut self,
+        target: &str,
+        difficulty: crate::sim::house_state::HouseDifficulty,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<crate::sim::house_state::HouseDifficulty, DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let policy = self.session.rule_policy();
+        let target_id = self
+            .interner
+            .get(target)
+            .ok_or(DebugToolsError::UnknownHouse)?;
+        let name = self.interner.resolve(target_id).to_owned();
+        let (previous, country) = {
+            let house = self
+                .houses
+                .get(&target_id)
+                .ok_or(DebugToolsError::UnknownHouse)?;
+            if house.is_controlled_by_human(policy)
+                || house.is_defeated()
+                || house.multiplay_passive()
+                || !is_non_observer_house(&self.session, target_id)
+                || matches!(
+                    name.as_str(),
+                    "Neutral" | "Civilian" | "Passive" | "Special"
+                )
+            {
+                return Err(DebugToolsError::NotAiHouse);
+            }
+            (house.difficulty(), house.country())
+        };
+        if previous == difficulty {
+            return Ok(previous);
+        }
+        let country_biases = country.map_or_else(
+            crate::rules::ruleset::CountryDifficultyBiases::default,
+            |id| rules.country_difficulty_biases(self.interner.resolve(id)),
+        );
+        let Some(house) = self.houses.get_mut(&target_id) else {
+            return Err(DebugToolsError::UnknownHouse);
+        };
+        house.set_difficulty_live(difficulty, &rules.general, country_biases, policy);
+        self.debug_tools.owner = Some(owner);
+        self.debug_tools.modified = true;
+        self.note_revision();
+        Ok(previous)
     }
 
     fn resolve_trainer_spawn_houses(
@@ -1985,5 +2043,63 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             "direct Nuke payload projectile should be in flight"
         );
         let _ = nuke_sw;
+    }
+
+    fn with_computer() -> (Simulation, InternedId, InternedId) {
+        let (mut sim, owner) = offline();
+        let computer = sim.interner.intern("Computer1");
+        sim.houses
+            .register(HouseState::new(computer, 1, None, false, 0, 10));
+        (sim, owner, computer)
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_switches_a_computer_house_live() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, computer) = with_computer();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Normal);
+        let before = sim.state_hash();
+        let previous = sim
+            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules)
+            .unwrap();
+        assert_eq!(previous, HouseDifficulty::Normal);
+        assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Easy);
+        assert_ne!(sim.state_hash(), before);
+        assert!(trainer_modified(&sim.debug_tools));
+        // Repeating the same selection is a no-op, not a second write.
+        let repeated = sim
+            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules)
+            .unwrap();
+        assert_eq!(repeated, HouseDifficulty::Easy);
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_refuses_humans_and_unknown_houses() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, _computer) = with_computer();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Allies", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::NotAiHouse)
+        );
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Nobody", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::UnknownHouse)
+        );
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_needs_an_admitted_offline_session() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner) = simulation();
+        let computer = sim.interner.intern("Computer1");
+        sim.houses
+            .register(HouseState::new(computer, 1, None, false, 0, 10));
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::Unavailable)
+        );
     }
 }

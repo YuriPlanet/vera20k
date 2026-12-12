@@ -128,12 +128,24 @@ pub fn spawn_cancel_allowed(
         && !outcome_wait_pending
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiLevel {
+    Easy,
+    Normal,
+    Hard,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum SkirmishCommand {
     Help,
     TogglePanel,
     Apply(SkirmishCheat),
     Place(SpawnOrder),
+    /// `/ai [easy|normal|hard] [computer]`: no level lists the computers.
+    Ai {
+        level: Option<AiLevel>,
+        house: Option<String>,
+    },
 }
 
 pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
@@ -161,6 +173,20 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
         };
         let count = words.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?;
         SkirmishCommand::Place(SpawnOrder::new(type_id.to_owned(), count))
+    } else if name.eq_ignore_ascii_case("ai") {
+        let level = words
+            .next()
+            .map(|word| match word.to_ascii_lowercase().as_str() {
+                "easy" | "简单" => Ok(AiLevel::Easy),
+                "normal" | "普通" => Ok(AiLevel::Normal),
+                "hard" | "困难" => Ok(AiLevel::Hard),
+                _ => Err(USAGE),
+            })
+            .transpose()?;
+        SkirmishCommand::Ai {
+            level,
+            house: words.next().map(str::to_owned),
+        }
     } else {
         return Err(USAGE);
     };
@@ -1447,5 +1473,42 @@ mod tests {
             true,
             false
         ));
+    }
+
+    #[test]
+    fn ai_command_parses_a_level_and_an_optional_computer() {
+        assert_eq!(
+            parse_skirmish_command("/ai"),
+            Ok(SkirmishCommand::Ai {
+                level: None,
+                house: None
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai hard"),
+            Ok(SkirmishCommand::Ai {
+                level: Some(AiLevel::Hard),
+                house: None
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai EASY Computer1"),
+            Ok(SkirmishCommand::Ai {
+                level: Some(AiLevel::Easy),
+                house: Some("Computer1".to_owned())
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai 困难"),
+            Ok(SkirmishCommand::Ai {
+                level: Some(AiLevel::Hard),
+                house: None
+            })
+        );
+        assert_eq!(
+            parse_skirmish_command("/ai normal Computer1 extra"),
+            Err("VERA:CheatUsage")
+        );
+        assert_eq!(parse_skirmish_command("/ai brutal"), Err("VERA:CheatUsage"));
     }
 }
