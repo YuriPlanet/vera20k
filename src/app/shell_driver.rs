@@ -3520,7 +3520,7 @@ impl App {
         true
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
