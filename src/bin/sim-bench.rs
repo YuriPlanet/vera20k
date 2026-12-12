@@ -79,6 +79,10 @@
 //! Options' Fix Original Gameplay Bugs on (docs/en/original-bug-fixes.md), as
 //! an offline game whose player ticked it does.
 //!
+//! `--teams 1,1,2,2` assigns the computers to two teams in seat order (0
+//! means unteamed). Team, difficulty and country choices are part of the
+//! replay roster. The benchmark-only AI overrides below cannot be recorded.
+//!
 //! Two test-only handicaps (skirmish only) serve VERA AI's head-to-head runs:
 //! `--previous-vera 2` has computer house 2 play VERA AI without its
 //! commander, as VERA AI played before the commander came (`Brain=0`), and
@@ -203,7 +207,7 @@ use vera20k_core::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use vera20k_core::sim::scenario_session::ScenarioGameMode;
 use vera20k_core::sim::world::Simulation;
 use vera20k_core::skirmish_launch::{
-    AiDifficulty, LaunchCountry, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession,
+    AiDifficulty, LaunchCountry, LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession,
     computer_house_name,
 };
 
@@ -276,12 +280,14 @@ struct Args {
     country: Option<LaunchCountry>,
     /// `--countries`: each computer house's country, in seat order.
     countries: Vec<LaunchCountry>,
+    teams: Vec<LaunchTeam>,
     frame_hashes: Option<PathBuf>,
     client_timing: bool,
     presentation_frame: bool,
     threads: Option<usize>,
     battle_units: usize,
     skirmish_replay: Option<PathBuf>,
+    verify_recording: bool,
     isolation_report: Option<PathBuf>,
     prior_maps: Vec<String>,
     isolation_mode: Option<ScenarioGameMode>,
@@ -337,6 +343,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         income_cut: Vec::new(),
         difficulty: None,
         countries: Vec::new(),
+        teams: Vec::new(),
         country: None,
         frame_hashes: None,
         client_timing: false,
@@ -344,6 +351,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         threads: None,
         battle_units: BATTLE_UNITS,
         skirmish_replay: None,
+        verify_recording: false,
         isolation_report: None,
         prior_maps: Vec::new(),
         isolation_mode: None,
@@ -471,6 +479,17 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                     );
                 }
             }
+            "--teams" => {
+                for id in value()?.split(',') {
+                    let team = id
+                        .parse::<u8>()
+                        .map_err(|_| "--teams needs numbers like 1,1,2,2")?;
+                    args.teams.push(match team {
+                        0 => LaunchTeam::None,
+                        n => LaunchTeam::Team(n - 1),
+                    });
+                }
+            }
             // `--vera-ai-ini <path>`: VERA AI's values for this run, in place
             // of the built-in `vera_ai.ini` (tuning only).
             "--vera-ai-ini" => {
@@ -480,6 +499,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 args.vera_tuning = Some(text);
             }
             "--record-skirmish-replay" => args.skirmish_replay = Some(PathBuf::from(value()?)),
+            "--verify-recording" => args.verify_recording = true,
             "--frame-hashes" => args.frame_hashes = Some(PathBuf::from(value()?)),
             "--client-timing" => args.client_timing = true,
             "--serial-scans" => args.serial_scans = true,
@@ -525,18 +545,20 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         // Observers exist only in a network game.
         args.lan = true;
     }
-    let seats_ai = !args.original_ai.is_empty()
+    let overrides = !args.original_ai.is_empty()
         || !args.previous_vera.is_empty()
         || !args.income_cut.is_empty()
         || args.vera_tuning.is_some()
-        || !args.seat_vera.is_empty()
+        || !args.seat_vera.is_empty();
+    let seats_ai = overrides
+        || !args.teams.is_empty()
         || args.difficulty.is_some()
         || args.country.is_some()
         || !args.countries.is_empty()
         || args.fix_original_bugs;
     if seats_ai && args.scenario != ScenarioKind::Skirmish {
         return Err(
-            "--original-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty, --country and --fix-original-bugs are skirmish options"
+            "--original-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty, --country, --teams and --fix-original-bugs are skirmish options"
                 .to_string(),
         );
     }
@@ -563,18 +585,21 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     {
         return Err("state-isolation options need --state-isolation-report".into());
     }
+    if args.verify_recording && args.skirmish_replay.is_none() {
+        return Err("--verify-recording needs --record-skirmish-replay".into());
+    }
     if args.skirmish_replay.is_some()
         && (args.scenario != ScenarioKind::Skirmish
             || args.isolation_report.is_some()
-            || args.lan
+            || (args.lan && args.watchers == 0)
             || args.ticks.is_none())
     {
         return Err(
-            "--record-skirmish-replay needs --scenario skirmish and --ticks, offline".into(),
+            "--record-skirmish-replay needs --scenario skirmish and --ticks, offline or with --watchers".into(),
         );
     }
     // A replay records the roster's seats, not which of them play Original AI.
-    if args.skirmish_replay.is_some() && seats_ai {
+    if args.skirmish_replay.is_some() && overrides {
         return Err("--record-skirmish-replay records the roster's own computer seats".into());
     }
     Ok(args)
@@ -1084,6 +1109,9 @@ fn seat_computers(
     mut session: SkirmishLaunchSession,
     args: &Args,
 ) -> Result<SkirmishLaunchSession, String> {
+    if !args.teams.is_empty() && args.teams.len() != session.opponents.len() {
+        return Err("--teams needs one entry per computer".into());
+    }
     for &seat in &args.original_ai {
         let computer = session.opponents.get(seat - 1).ok_or(format!(
             "--original-ai {seat}: the match seats {} computer houses",
@@ -1099,6 +1127,9 @@ fn seat_computers(
         session.previous_vera_slots.push(computer.raw_slot_index);
     }
     for (seat, computer) in session.opponents.iter_mut().enumerate() {
+        if let Some(&team) = args.teams.get(seat) {
+            computer.team = team;
+        }
         if let Some(difficulty) = args.difficulty {
             computer.difficulty = difficulty;
         }
@@ -1108,6 +1139,45 @@ fn seat_computers(
         }
     }
     Ok(session)
+}
+
+fn skirmish_session(args: &Args, computers: usize) -> Result<SkirmishLaunchSession, String> {
+    let session = if args.watchers > 0 {
+        watched_session(&args.map, computers, args.watchers)?
+    } else {
+        battle_session(&args.map, &sim_bench_match::COMPUTER_ROSTER[..computers])
+    };
+    seat_computers(session, args)
+}
+
+fn load_skirmish(args: &Args, session: SkirmishLaunchSession) -> Result<HeadlessScenario, String> {
+    let mut launch = MatchLaunchDescriptor::from_resolved(session)
+        .map_err(|error| format!("resolve Battle launch: {error}"))?;
+    if args.watchers > 0 {
+        let mut scenario = headless_scenario::load_with_launch_and_ini(
+            &args.ra2_dir,
+            &args.map,
+            args.seed,
+            launch,
+            &Default::default(),
+            ScenarioGameMode::Lan,
+            None,
+            None,
+        )?;
+        // Record the same admitted timing as the watched match. A house
+        // that wins during the recording needs it for the result timer.
+        scenario
+            .runtime
+            .simulation
+            .install_network_timing(LAN_MAX_AHEAD);
+        return Ok(scenario);
+    }
+    if args.fix_original_bugs {
+        let mut rules = vera20k_core::rules::personal_rules::PersonalRules::default();
+        rules.set_fix_original_bugs(true);
+        launch.set_personal_rules(rules);
+    }
+    headless_scenario::load_with_launch(&args.ra2_dir, &args.map, args.seed, launch)
 }
 
 /// One line per computer house at the end of a skirmish: its AI, whether it
@@ -1448,12 +1518,12 @@ fn main() -> Result<(), String> {
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
                  [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
-                 [--difficulty hard|normal|easy (skirmish)] \
+                 [--difficulty hard|normal|easy (skirmish)] [--teams 1,1,2,2 (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
                  [--fix-original-bugs (skirmish)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] \
-                 [--record-skirmish-replay <new.json> (skirmish, --ticks)] \
+                 [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording]] \
                  [--state-isolation-report <new.json> --prior-map <map> \
                  --isolation-mode lan|wol --isolation-humans 1|2]"
             );
@@ -1482,9 +1552,8 @@ fn main() -> Result<(), String> {
     if let Some(output) = &args.skirmish_replay {
         // The verifier reconstructs the ordinary frame-zero world. Record before
         // the benchmark changes the local House or any simulation settings.
-        let launch = battle_session(&args.map, &sim_bench_match::COMPUTER_ROSTER[..computers]);
-        let mut scene =
-            headless_scenario::load_session(&args.ra2_dir, &args.map, args.seed, launch.clone())?;
+        let launch = skirmish_session(&args, computers)?;
+        let mut scene = load_skirmish(&args, launch.clone())?;
         let frames = args
             .ticks
             .and_then(|n| u32::try_from(n.get()).ok())
@@ -1499,8 +1568,21 @@ fn main() -> Result<(), String> {
         replay
             .write_json(&mut bytes)
             .map_err(|error| error.to_string())?;
-        return vera20k_core::util::file_system::write_new(output, &bytes)
-            .map_err(|error| format!("write replay {}: {error}", output.display()));
+        vera20k_core::util::file_system::write_new(output, &bytes)
+            .map_err(|error| format!("write replay {}: {error}", output.display()))?;
+        if args.verify_recording {
+            drop(scene);
+            let recorded = vera20k_core::sim::replay::ReplayLog::load(output)
+                .map_err(|error| error.to_string())?;
+            let checked =
+                headless_scenario::verify_replay(&args.ra2_dir, &recorded, Some(&args.map))
+                    .map_err(|error| error.to_string())?;
+            println!(
+                "verified {} hashes through tick {}: {:016x}",
+                checked.checked_hashes, checked.final_tick, checked.final_state_hash
+            );
+        }
+        return Ok(());
     }
     let load_started = Instant::now();
     let mut scenario = match args.scenario {
@@ -1514,32 +1596,8 @@ fn main() -> Result<(), String> {
                 sim_bench_match::session(&args.map, computers),
             )?
         }
-        ScenarioKind::Skirmish if args.watchers > 0 => headless_scenario::load_with_launch_and_ini(
-            &args.ra2_dir,
-            &args.map,
-            args.seed,
-            MatchLaunchDescriptor::from_resolved(seat_computers(
-                watched_session(&args.map, computers, args.watchers)?,
-                &args,
-            )?)
-            .map_err(|error| format!("resolve Battle launch: {error}"))?,
-            &Default::default(),
-            ScenarioGameMode::Lan,
-            None,
-            None,
-        )?,
         ScenarioKind::Skirmish | ScenarioKind::Battle => {
-            let mut launch = MatchLaunchDescriptor::from_resolved(seat_computers(
-                battle_session(&args.map, &sim_bench_match::COMPUTER_ROSTER[..computers]),
-                &args,
-            )?)
-            .map_err(|error| format!("resolve Battle launch: {error}"))?;
-            if args.fix_original_bugs {
-                let mut rules = vera20k_core::rules::personal_rules::PersonalRules::default();
-                rules.set_fix_original_bugs(true);
-                launch.set_personal_rules(rules);
-            }
-            headless_scenario::load_with_launch(&args.ra2_dir, &args.map, args.seed, launch)?
+            load_skirmish(&args, skirmish_session(&args, computers)?)?
         }
     };
     if !args.serial_paths {
@@ -1599,7 +1657,7 @@ fn main() -> Result<(), String> {
             (houses, 0, Plan::Battle(battle), ticks)
         }
     };
-    if args.lan {
+    if args.lan && args.watchers == 0 {
         // A LAN GameMode selects `Queue_AI_Multiplayer @ 0x006475F0`, whose
         // frames store the sync checksum; the admitted session has timing.
         let simulation = &mut scenario.runtime.simulation;
@@ -1868,6 +1926,66 @@ fn thread_cpu_time() -> Option<Duration> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod skirmish_roster_tests {
+    use super::*;
+
+    fn recording(flags: &[&str]) -> Result<Args, String> {
+        parse_args_from(
+            [
+                "--ra2-dir",
+                ".",
+                "--scenario",
+                "skirmish",
+                "--ticks",
+                "90",
+                "--record-skirmish-replay",
+                "test.json",
+            ]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .map(str::to_owned),
+        )
+    }
+
+    #[test]
+    fn watched_team_recordings_use_the_selected_roster() {
+        let args = recording(&[
+            "--watchers",
+            "1",
+            "--difficulty",
+            "hard",
+            "--teams",
+            "1,1,2,2",
+            "--countries",
+            "Russia,America,Yuri,Iraq",
+        ])
+        .unwrap();
+        let roster = skirmish_session(&args, 4).unwrap();
+        assert_eq!(roster.opponents[0].team, LaunchTeam::Team(0));
+        assert_eq!(roster.opponents[1].team, LaunchTeam::Team(0));
+        assert_eq!(roster.opponents[2].team, LaunchTeam::Team(1));
+        assert_eq!(roster.opponents[3].team, LaunchTeam::Team(1));
+        assert_eq!(roster.opponents[1].country, LaunchCountry::America);
+        assert!(
+            roster
+                .opponents
+                .iter()
+                .all(|ai| ai.difficulty == AiDifficulty::Hard)
+        );
+        assert!(skirmish_session(&args, 3).is_err());
+    }
+
+    #[test]
+    fn recording_refuses_non_replayable_overrides() {
+        for flag in ["--income-cut", "--original-ai", "--previous-vera"] {
+            let value = if flag == "--income-cut" { "1:5" } else { "1" };
+            assert!(recording(&[flag, value]).is_err());
+        }
+        assert!(recording(&["--teams", "1,A"]).is_err());
+    }
 }
 
 #[cfg(test)]

@@ -936,12 +936,15 @@ fn load_with_inputs(
         map_width: scenario_cell_extent,
         map_height: scenario_cell_extent,
         mp_start_waypoints: match &prefix {
-            FreshScenarioPrefix::StockOffline(bound) => waypoints::multiplayer_start_waypoints(
-                bound.projection().active_scenario_waypoints(),
-            )
-            .into_iter()
-            .map(|wp| (wp.index, (wp.rx, wp.ry)))
-            .collect(),
+            FreshScenarioPrefix::StockOffline(bound) => {
+                waypoints::multiplayer_start_waypoints_for_capacity(
+                    bound.projection().active_scenario_waypoints(),
+                    waypoints::skirmish_player_capacity(&map.ini),
+                )
+                .into_iter()
+                .map(|wp| (wp.index, (wp.rx, wp.ry)))
+                .collect()
+            }
             FreshScenarioPrefix::Campaign { .. } => Default::default(),
         },
         pixel_conversion_bounds: Default::default(),
