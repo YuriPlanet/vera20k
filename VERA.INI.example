@@ -1,0 +1,31 @@
+; Copy to VERA.INI in your working folder or use the game's settings folder.
+; GameDir is relative to this file unless absolute. Windows backslashes are literal.
+[Paths]
+GameDir=C:\Westwood\RA2
+; On first start, import the original game's options and hotkeys once.
+ImportSettings=yes
+; The Mods menu saves the selected folder name here. Blank means no mod.
+;Mod=MyMod
+
+; See docs/en/ini-roots.md. Custom requires Rules, Art and AI.
+[INI]
+Profile=yr
+;Rules=my-rules.ini
+;Art=my-art.ini
+;AI=my-ai.ini
+;Sound=my-sound.ini
+;EVA=my-eva.ini
+;Theme=my-theme.ini
+;Battle=my-campaigns.ini
+;Mission=my-missions.ini
+;MapSel=my-map-select.ini
+;Modes=my-modes.ini
+;MapCatalog=my-maps.pkt
+;TheaterSuffix=md
+
+[VERA]
+TranslucentFog=no
+HighTerrainBuildingLift=no
+InputDelayTicks=15
+PauseOnFocusLoss=no
+;PlayerName=Commander

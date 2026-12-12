@@ -88,26 +88,26 @@ Der Prozess-Asset-Eigentümer friert die ausgewählten Dateien und Archivnamen e
 
 ## Host-Konfiguration
 
-Ohne die `[Files]`-Deklaration eines Mods kann `config.toml` INI-Roots auswählen:
+Ohne die `[Files]`-Deklaration eines Mods kann `VERA.INI` INI-Roots auswählen:
 
-```toml
-[ini]
-profile = "custom"
-rules = "example-rules.ini"
-art = "example-art.ini"
-ai = "example-ai.ini"
-sound = "example-sound.ini"
-eva = "example-eva.ini"
-theater_suffix = "example"
-theme = "example-theme.ini"
-battle = "example-battle.ini"
-mission = "example-mission.ini"
-mapsel = "example-mapselect.ini"
-modes = "example-modes.ini"
-map_catalog = "example-maps.pkt"
+```ini
+[INI]
+Profile=custom
+Rules=example-rules.ini
+Art=example-art.ini
+AI=example-ai.ini
+Sound=example-sound.ini
+EVA=example-eva.ini
+TheaterSuffix=example
+Theme=example-theme.ini
+Battle=example-battle.ini
+Mission=example-mission.ini
+MapSel=example-mapselect.ini
+Modes=example-modes.ini
+MapCatalog=example-maps.pkt
 ```
 
-`yr` ist das Standardprofil und verwendet das Standard-Triplett. `custom` erfordert alle drei Regel-/Art-/KI-Namen. `auto` validiert das Stammtriplett; es wird kein Mod entdeckt. Die optionalen Einträge verwenden dieselben Standardeinstellungen und dieselben Validierungen wie `[Files]`. Host-`[ini]`-Einstellungen wählen keine Archivnamen aus.
+`yr` ist das Standardprofil und verwendet das Standard-Triplett. `custom` erfordert alle drei Regel-/Art-/KI-Namen. `auto` validiert das Stammtriplett; es wird kein Mod entdeckt. Die optionalen Einträge verwenden dieselben Standardeinstellungen und dieselben Validierungen wie `[Files]`. Host-`[INI]`-Einstellungen wählen keine Archivnamen aus.
 
 ## Inspektion
 
@@ -118,7 +118,7 @@ asset ini-roots --ra2-dir <game directory> --mod-dir <mod directory>
 asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <game directory> --mod-dir <mod directory>
 ```
 
-`--mod-dir` liest das `mod.ini` dieses Ordners, überlagert seine Dateien und wendet seine Erweiterungsanforderung an. Der ausgewählte Mod des Desktops wird nicht verwendet. Ohne sie verwenden INI-Befehle die `[ini]`-Einstellungen des Hosts, es sei denn, `--ini-profile yr|auto|custom` ersetzt sie als Einheit. Ein benutzerdefiniertes CLI-Profil muss `--rules-ini`, `--art-ini` und `--ai-ini` zusammen bereitstellen.
+`--mod-dir` liest das `mod.ini` dieses Ordners, überlagert seine Dateien und wendet seine Erweiterungsanforderung an. Der ausgewählte Mod des Desktops wird nicht verwendet. Ohne sie verwenden INI-Befehle die `[INI]`-Einstellungen des Hosts, es sei denn, `--ini-profile yr|auto|custom` ersetzt sie als Einheit. Ein benutzerdefiniertes CLI-Profil muss `--rules-ini`, `--art-ini` und `--ai-ini` zusammen bereitstellen.
 
 `ini-roots --all-mixes` bleibt eine explizite, nur auf Tools beschränkte, umfassendere Suche, nicht die Bereitstellungsrichtlinie des Spiels. Quellnamen und Hashes beschreiben verbrauchte Eingaben; Sie stellen keine Kompatibilität mit einem ganzen Mod her.
 

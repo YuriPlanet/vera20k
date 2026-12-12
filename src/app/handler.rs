@@ -411,7 +411,7 @@ impl App {
     /// The screen page's pointer route: a move (`edge` `None`) or a button
     /// edge. A page reading only the left button takes its moves as `None`
     /// and its left edges as `Some(pressed)`.
-    fn screen_pointer(
+    pub(super) fn screen_pointer(
         state: &mut AppState,
         screen: ScreenPage,
         edge: Option<(MouseButton, winit::event::ElementState)>,

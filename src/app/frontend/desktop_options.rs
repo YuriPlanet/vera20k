@@ -196,7 +196,6 @@ pub(super) fn run(
         config = config.with_retail_directory(dir.canonicalize()?)?;
     }
     let dir = config.paths.settings_dir().to_owned();
-    let path = profile_file::path(&dir);
     let installed = crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir);
     let _guard = if request.writing() {
         ensure!(installed, "Verify the game installation first");
@@ -207,14 +206,8 @@ pub(super) fn run(
     } else {
         None
     };
-    let (bytes, existing) = match fs::read(&path) {
-        Ok(bytes) => (bytes, true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && installed => {
-            (profile_file::legacy_snapshot(&config.paths)?, false)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
-        Err(e) => return Err(e).context("Cannot read game options"),
-    };
+    let (bytes, existing) = profile_file::options_snapshot(&config.paths, installed)
+        .context("Cannot read game options")?;
     if let Some(expected) = &request.revision {
         ensure!(expected == &revision(&config, &bytes), "PROFILE_CHANGED");
     }

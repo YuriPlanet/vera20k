@@ -38,7 +38,7 @@ fn retail_dustbowl_battle_fortress_boarded(riders: u16) -> Fortress {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             crate::test_fixture::game_config()
-                .expect("set RA2_DIR or provide config.toml for this ignored test")
+                .expect("set RA2_DIR or provide VERA.INI for this ignored test")
                 .paths
                 .ra2_dir
         });
@@ -205,7 +205,7 @@ fn distance(fortress: &Fortress, a: u64, b: u64) -> i32 {
 ///   caps its range at the riders' M60 (4 cells, `0x004D885C..0x004D88F4`).
 /// - A Stop clears the riders' targets with the Fortress's (`0x004C7650`).
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let mut fortress = retail_dustbowl_battle_fortress();
     let (x, y) = fortress.cell;
@@ -322,7 +322,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
 /// keep it and fire at it; a cell eight cells east is beyond it, so each
 /// rider drops it on its next AI pass (`0x006FAAEF`).
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_battle_fortress_riders_force_fire_at_the_ground() {
     let mut fortress = retail_dustbowl_battle_fortress();
     let (x, y) = fortress.cell;
@@ -377,7 +377,7 @@ fn retail_dustbowl_battle_fortress_riders_force_fire_at_the_ground() {
 /// coordinate frame after frame and leaves no infantry occupation on the cells
 /// it crossed: its walk does not carry on from inside the transport.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
     let mut fortress = retail_dustbowl_battle_fortress_boarded(0);
     let (x, y) = fortress.cell;
@@ -471,7 +471,7 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
 /// conceal an open-topped rider. Native Infantry fire admission reads that
 /// speed fraction; being hidden must not strand a moving-speed fire refusal.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_battle_fortress_player_boarding_retires_walking_speed() {
     for kind in ["E1", "GGI", "GHOST", "CLEG"] {
         let mut fortress = retail_dustbowl_battle_fortress_boarded(0);
@@ -503,7 +503,7 @@ fn retail_battle_fortress_player_boarding_retires_walking_speed() {
 /// Every armed, non-balloon, Size<=2 stock Infantry family with a permitted
 /// undeployed weapon is exercised, including campaign/civilian aliases.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_battle_fortress_permitted_stock_riders_emit_their_weapons() {
     let cases = [
         ("E1", "Para"),
@@ -642,7 +642,7 @@ fn retail_battle_fortress_permitted_stock_riders_emit_their_weapons() {
 /// TarCom but keeps a Guard rider's beam (not ordinary Attack->Idle->LetGo).
 /// Moving beyond OpenToppedWarpDistance releases it; otherwise it erases.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
     let control: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/temporal_stop.open_topped_guard.json",

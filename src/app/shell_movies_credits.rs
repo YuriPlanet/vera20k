@@ -19,6 +19,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::recent_replays::ReplayPage;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -433,6 +434,25 @@ pub fn open_replays(
     sync_replays_list(renderer, shell_layout, replays, dialogs);
 }
 
+/// Resume the Load browser with its selection and scroll position intact.
+/// Replays started from match results have no parent browser.
+pub fn commit_replays_back(
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    replays: &mut ReplayPage,
+    saved_games: &SavedGamesPage,
+) {
+    destroy_current_shell_dialog(chrome, main_menu, dialogs);
+    replays.close();
+    if saved_games.browser().is_some() {
+        let dialog = crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE.dialog;
+        show_shell_page(chrome, dialogs, ShellRoute::LoadSavedGame, dialog);
+    } else {
+        chrome.set_shell_route(ShellRoute::MainMenu);
+    }
+}
+
 fn sync_replays_list(
     renderer: &RendererState,
     shell_layout: &ShellLayout,
@@ -544,6 +564,59 @@ mod tests {
     use crate::render::bink_movie::BinkMovieSurface;
     use std::sync::Arc;
     use winit::keyboard::KeyCode;
+
+    #[test]
+    fn replay_back_resumes_load_only_when_opened_from_the_browser() {
+        use crate::app::persistence::SaveRepository;
+        use crate::ui::game_screen::GameScreen;
+        use crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE;
+        use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
+
+        let mut chrome = ShellChromeOwner::new(GameScreen::MainMenu, ShellRoute::MainMenu);
+        let mut menu = MainMenuOwner::default();
+        let mut dialogs = DialogController::default();
+        let mut replays = ReplayPage::default();
+        let mut saves = SavedGamesPage::default();
+        let repository = SaveRepository::at(
+            std::env::temp_dir().join(format!("vera20k-no-saves-{}", std::process::id())),
+        );
+        crate::app::shell_main_menu::open_single_player_shell(
+            &mut chrome,
+            &mut menu,
+            &mut dialogs,
+            &repository,
+        );
+        assert!(menu.single_player_shell_state().load_saved_game_enabled);
+        saves.show_rows(SavedSeedBrowserState::open_rows(
+            SavedSeedMode::Load,
+            vec![],
+            "".into(),
+            "".into(),
+            0,
+            5,
+        ));
+        let revision = saves.rows_revision();
+        show_shell_page(
+            &mut chrome,
+            &mut dialogs,
+            ShellRoute::Replays,
+            REPLAYS_DIALOG,
+        );
+        commit_replays_back(&mut chrome, &mut menu, &mut dialogs, &mut replays, &saves);
+        assert_eq!(chrome.shell_route(), ShellRoute::LoadSavedGame);
+        assert_eq!(dialogs.top_id(), Some(LOAD_SAVED_GAME_PAGE.dialog));
+        assert_eq!(saves.rows_revision(), revision);
+
+        saves.close();
+        show_shell_page(
+            &mut chrome,
+            &mut dialogs,
+            ShellRoute::Replays,
+            REPLAYS_DIALOG,
+        );
+        commit_replays_back(&mut chrome, &mut menu, &mut dialogs, &mut replays, &saves);
+        assert_eq!(chrome.shell_route(), ShellRoute::MainMenu);
+    }
 
     #[test]
     #[ignore = "requires installed retail movies and an offscreen GPU adapter"]

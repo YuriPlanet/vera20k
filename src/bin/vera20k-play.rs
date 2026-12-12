@@ -29,7 +29,7 @@ Defaults: Dustbowl.mmx, one normal opponent, seed 0, standard input.
 --spectate watches two or more opponents play each other.
 --bot N=FILE has bot module FILE (a .wasm file) play opponent N (1..7);
 every bot file must be in one folder.
-Retail files: --ra2-dir, RA2_DIR, or [paths] ra2_dir in config.toml.
+Retail files: --ra2-dir, RA2_DIR, or [Paths] GameDir in VERA.INI.
 ";
 
 struct Args {

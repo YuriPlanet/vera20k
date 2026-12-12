@@ -16,6 +16,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::pause_menu::{OptionsPageOutput, PauseMenuAction};
+use crate::app::input::precedence::ScreenPage;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -1365,26 +1366,31 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             }
             SavedGameEffect::RefreshMainMenuHover => {
                 if *state.frontend.chrome.screen() == GameScreen::MainMenu {
-                    let results = crate::app::shell_load_saved_game::handle_load_saved_game_mouse_move(
-                        &state.renderer.gpu,
-                        &mut state.frontend.chrome,
-                        &state.shell_layout,
-                        &state.match_state.input,
-                        &mut state.saved_games,
-                    );
-                    App::apply_saved_game_input(state, results);
+                    App::screen_pointer(state, ScreenPage::LoadSavedGame, None);
                 }
             }
-            SavedGameEffect::LeaveMainMenuLoadPage => {
+            SavedGameEffect::OpenReplays | SavedGameEffect::LeaveMainMenuLoadPage => {
                 let slide = crate::app::frontend::shell_transition::ShellSlideKind::LoadSavedGame;
-                App::leave_shell_dialog(state, slide, |state| {
-                    crate::app::shell_load_saved_game::commit_load_saved_game_back(
-                        &mut state.saved_games,
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &mut state.dialogs,
-                        &state.persistence.repository,
-                    )
+                let open_replays = matches!(effect, SavedGameEffect::OpenReplays);
+                App::leave_shell_dialog(state, slide, move |state| {
+                    if open_replays {
+                        crate::app::shell_movies_credits::open_replays(
+                            &state.renderer,
+                            &state.shell_layout,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.main_menu,
+                            &mut state.frontend.replays,
+                            &mut state.dialogs,
+                        );
+                    } else {
+                        crate::app::shell_load_saved_game::commit_load_saved_game_back(
+                            &mut state.saved_games,
+                            &mut state.frontend.chrome,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.persistence.repository,
+                        );
+                    }
                 });
             }
             SavedGameEffect::CloseInGameToMenu => {

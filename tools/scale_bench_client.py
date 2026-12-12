@@ -21,7 +21,7 @@ import subprocess
 import time
 from typing import Callable, Sequence
 
-from tools import scale_bench
+from tools import scale_bench, vera_ini
 
 ROOT = scale_bench.ROOT
 # The battle's first contacts and the frames timed after them, as sim-bench's
@@ -69,16 +69,10 @@ def launch_folder(folder: Path, map_path: Path, *, computers: int = COMPUTERS, s
     folder.mkdir(parents=True)
     (folder / 'spawn.ini').write_text(spawn_ini(computers, seed), encoding='ascii', newline='\n')
     shutil.copyfile(map_path, folder / 'spawnmap.ini')
-    (folder / 'config.toml').write_text(
-        f'[paths]\nra2_dir = {json.dumps(os.environ["RA2_DIR"])}\nsettings_dir = "."\n',
+    # Supply only the game directory. Captures must never import player options.
+    (folder / 'VERA.INI').write_text(
+        f'[Paths]\nGameDir={vera_ini.quote(os.environ["RA2_DIR"])}\n',
         encoding='utf-8', newline='\n')
-    # An empty profile, so every option is its default: with none, the game
-    # would import the retail folder's RA2MD.INI (`profile_file::import_legacy`).
-    # The picture is the hidden window's, 1024x768 at the default zoom: the
-    # window opens at VERA's launch size (`VERA_LAUNCH_WINDOW_SIZE`) and a match
-    # draws at its window's size. `[Video]` `ScreenWidth` and `ScreenHeight` do
-    # not size the window.
-    (folder / 'VERA.INI').write_bytes(b'')
     return folder
 
 

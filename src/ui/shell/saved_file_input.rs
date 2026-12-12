@@ -3,6 +3,7 @@
 //! measurement remain app-owned.
 
 use crate::ui::shell::page::{self, PageCue, PageEvent};
+use crate::ui::shell::saved_games::REPLAYS;
 use crate::ui::skirmish_shell::saved_seed_browser::{
     ACTION, BACK, BROWSER_DIALOG, CONVERT, DELETE, EDIT, LIST, LOAD, NO, PROMPT, PROMPT_DIALOG,
     TITLE, YES,
@@ -61,6 +62,7 @@ fn sync<I: Clone + PartialEq>(
             CONVERT => layout.convert,
             LOAD => layout.load,
             DELETE => layout.delete,
+            REPLAYS => layout.replays,
             BACK => Some(layout.back),
             TITLE => statics.then_some(layout.title),
             PROMPT => statics.then_some(layout.prompt),
@@ -119,6 +121,9 @@ fn take_events<I: Clone + PartialEq>(
                 .map(BrowserInputResult::Outcome),
             PageEvent::Submitted(EDIT, _) if browser.mode == SavedSeedMode::Save => {
                 browser.action_outcome().map(BrowserInputResult::Outcome)
+            }
+            PageEvent::Activated(REPLAYS) => {
+                Some(BrowserInputResult::Outcome(SavedSeedOutcome::OpenReplays))
             }
             PageEvent::Activated(BACK) => {
                 Some(BrowserInputResult::Outcome(SavedSeedOutcome::Close))
@@ -397,6 +402,32 @@ mod tests {
                 BrowserInputResult::Outcome(SavedSeedOutcome::Close)
             ]
         ));
+    }
+
+    #[test]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    fn replays_opens_even_with_no_saves_but_never_through_a_prompt() {
+        let (mut browser, seed_layout) = fixture(SavedSeedMode::Load, 0);
+        let layout = crate::ui::shell::saved_games::main_menu_saved_game_layout(
+            SavedSeedMode::Load,
+            800,
+            600,
+        )
+        .browser;
+        let button = layout.replays.unwrap();
+        let at = (button.x + 5, button.y + 5);
+        assert!(seed_layout.replays.is_none());
+        assert!(!browser.action_enabled());
+        assert!(matches!(
+            click(&mut browser, &layout, at).as_slice(),
+            [
+                BrowserInputResult::Cue(PageCue::Button),
+                BrowserInputResult::Outcome(SavedSeedOutcome::OpenReplays)
+            ]
+        ));
+        assert_eq!(browser.hovered_help(), Some("VERA:ReplaysHelp"));
+        browser.show_prompt(error());
+        assert!(click(&mut browser, &layout, at).is_empty());
     }
 
     #[test]

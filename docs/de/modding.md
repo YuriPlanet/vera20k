@@ -67,7 +67,7 @@ VERA20k verwendet zwei Ordner: seinen eigenen Ordner und den Spieleordner. Ihre 
 | Ein `Maps` Ordner mit `.yrm`, `.map` oder `.mpr` Dateien | Fügt Ihre Karten zu Skirmish hinzu. Mods mit ihrem eigenen Client-Katalog verwenden diesen Katalog. Erstellen Sie den Ordner, falls er nicht vorhanden ist. Hier finden Sie auch Karten, die Sie online herunterladen. |
 | `vera20k.<language>.ini` | Fügt eine Sprache hinzu oder ändert den Text des Spiels. Siehe [translating](../../src/i18n/README.md). |
 
-`config.toml` ist auch hier. Dort steht, wo sich der Spielordner befindet und welche Mod gespielt werden soll; das Mods-Menü schreibt den Mod für Sie. Das Spiel schreibt alles andere selbst, wie z. B. `VERA.INI` (Ihre Optionen und Hotkeys), `saves`, `replays` und `logs`.
+Hier speichert `VERA.INI` den Spielordner, die im Mods-Menü gewählte Mod, die Optionen und die Tastenkürzel.
 
 Kunst, Sounds und Dateien wie `rulesmd.ini` haben direkt in diesem Ordner keine Wirkung. Sie landen im Ordner eines Mods. Geben Sie diesen Ordner nicht an Dritte weiter, da er Ihre Online-Anmeldung enthält.
 
@@ -155,7 +155,7 @@ MoviePrefix=movies_example
 Ares=yes
 ```
 
-- `[Files]` benennt die INI-Roots und -Kataloge. Seine Präsenz beginnt bei Lagerausfällen; Ausgelassene Schlüssel behalten diese Standardwerte bei, anstatt benutzerdefinierte Hostdateinamen zu erben. Ohne den Abschnitt erbt der Mod die `[ini]` Einstellungen des Hosts.
+- `[Files]` benennt die INI-Roots und -Kataloge. Seine Präsenz beginnt bei Lagerausfällen; Ausgelassene Schlüssel behalten diese Standardwerte bei, anstatt benutzerdefinierte Hostdateinamen zu erben. Ohne den Abschnitt erbt der Mod die `[INI]` Einstellungen des Hosts.
 - `[Archives]` ersetzt Namen in vorhandenen Startup-Slots und behält deren Befehl und Fallback-Regeln bei. Ausgelassene Schlüssel behalten die Originalnamen bei. Es wird nicht nach anderen Archiven gesucht.
 - `[Extensions] Kratos=yes` lässt diesen Start Kratos spielen, als ob der Mod es geliefert hätte. Wenn der Spieler Kratos auf „Aus“ stellt, lehnt VERA20k den Mod ab und sagt, wie man Kratos wieder einschaltet.
 - `[Extensions] Ares=yes` erfordert, dass Ares vom Start aus liest. Wenn die Ares-Einstellung des Spielers auf „Auto“ eingestellt ist, wird dieser Messwert für diesen Start aktiviert, ohne dass die gespeicherte Einstellung geändert werden muss. Bei Aus lehnt VERA20k den Mod ab und sagt dem Spieler, wie er ihn aktivieren kann. `Ares=no`, die Standardeinstellung, deklariert keine Anforderung; es zwingt Ares nicht dazu, wegzugehen.
@@ -178,15 +178,15 @@ Ein extrahierter CnCNet-Client-Ordner kann direkt in `Mods` verschoben werden. L
 
 Dieser Import öffnet Offline-Skirmish mit den unterstützten Karten und Modi. Es wendet deren Plain-Mode-INIs an und nutzt die Spieloptionen von VERA. Nur für den Client geltende erzwungene Einstellungen, zufällige Karten, für den Client spezifische Kampagnen und Multiplayer über den importierten Katalog liegen nicht in diesem Pfad. Ein expliziter Ladeabschnitt in `mod.ini` hat Vorrang vor den Dateien des Client-Ordners.
 
-Das Menü speichert Ihre Auswahl in `config.toml` als `mod`-Zeile unter `[paths]` und erstellt die Datei neben dem Programm, falls noch keine vorhanden ist. Sie können die Zeile selbst schreiben:
+Das Menü speichert Ihre Auswahl in `VERA.INI` als `mod`-Zeile unter `[Paths]` und erstellt die Datei neben dem Programm, falls noch keine vorhanden ist. Sie können die Zeile selbst schreiben:
 
-```toml
-[paths]
-ra2_dir = "C:/Games/Red Alert 2"
-mod = "MyMod"
+```ini
+[Paths]
+GameDir=C:/Games/Red Alert 2
+Mod=MyMod
 ```
 
-Ein Schalter hinter dem Programmnamen wählt einen Mod für einen Start aus, egal, was `config.toml` sagt. Lege es auf eine Verknüpfung, um einen Mod mit einem Klick zu starten:
+Ein Schalter hinter dem Programmnamen wählt einen Mod für einen Start aus, egal, was `VERA.INI` sagt. Lege es auf eine Verknüpfung, um einen Mod mit einem Klick zu starten:
 
 | Schalter | Was es tut |
 | --- | --- |
@@ -222,13 +222,14 @@ Online-Spiele vertrauen niemals der Liste: Das Spiel vergleicht immer noch die D
 <a id="the-game-folder"></a>
 ### Der Spielordner
 
-Dies ist Ihr Ordner „Red Alert 2: Yuri's Revenge“, der die `.mix`-Dateien enthält. VERA20k liest es nur. Die Zeile `ra2_dir` in `config.toml` gibt an, wo es ist. Verwenden Sie dort Schrägstriche, auch unter Windows. Mit Backslashes kann das Spiel die Datei nicht lesen:
+Unter `[Paths]` in `VERA.INI` verweist `GameDir` auf den Spielordner mit den .mix-Dateien. Windows-Pfade dürfen einfache Rückstriche enthalten.
 
-```toml
-ra2_dir = "C:/Games/Red Alert 2"
+```ini
+[Paths]
+GameDir=C:/Games/Red Alert 2
 ```
 
-Die macOS-App und das Linux-AppImage tragen `ra2_dir` beim Start selbst ein, solange dort kein Spiel ist. Ein Spiel, das Sie in den Ordner `ra2` im VERA20k-Ordner kopieren oder in einen Ordner darin, wird ohne Rückfrage verwendet (unter Linux ist das `~/.local/share/VERA20k/ra2`). Sonst suchen sie das Spiel und bieten den ersten gefundenen Ordner an oder öffnen eine Ordnerauswahl. Unter Linux brauchen diese Fragen Zenity oder KDialog. Ohne beide nimmt das AppImage den ersten gefundenen Ordner, außer `ra2_dir` nennt schon einen anderen Ordner; den behält es. Hat es kein Spiel, bittet der Fehlerbildschirm, das Spiel in diesen Ordner `ra2` zu kopieren, mit Knöpfen, die VERA20k neu starten und den Ordner öffnen.
+Die macOS-App und das Linux-AppImage tragen `GameDir` beim Start selbst ein, solange dort kein Spiel ist. Ein Spiel, das Sie in den Ordner `ra2` im VERA20k-Ordner kopieren oder in einen Ordner darin, wird ohne Rückfrage verwendet (unter Linux ist das `~/.local/share/VERA20k/ra2`). Sonst suchen sie das Spiel und bieten den ersten gefundenen Ordner an oder öffnen eine Ordnerauswahl. Unter Linux brauchen diese Fragen Zenity oder KDialog. Ohne beide nimmt das AppImage den ersten gefundenen Ordner, außer `GameDir` nennt schon einen anderen Ordner; den behält es. Hat es kein Spiel, bittet der Fehlerbildschirm, das Spiel in diesen Ordner `ra2` zu kopieren, mit Knöpfen, die VERA20k neu starten und den Ordner öffnen.
 
 Sie müssen nichts in diesen Ordner einfügen. Eine Datei, die Sie dort ablegen, wie Sie es für das Originalspiel tun würden, wird mit jedem Mod und ohne einen verwendet.
 

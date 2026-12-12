@@ -107,6 +107,8 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "sim/world/world_commands/records.rs",
     "util/base64.rs",
     "util/config.rs",
+    "util/config/legacy.rs",
+    "util/config/profile.rs",
     "util/lcw.rs",
     "util/lzo.rs",
     "util/mod_package.rs",
@@ -694,12 +696,6 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
         "index",
         1,
         "6-bit masked lookups into the 64-character alphabet",
-    ),
-    (
-        "util/config.rs",
-        "index",
-        2,
-        "a line index from its own search, and a slice after an ASCII quote it found",
     ),
     (
         "util/lcw.rs",

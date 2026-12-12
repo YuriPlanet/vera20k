@@ -178,7 +178,7 @@ Both routes need the same free space and copy into a new
 `files/ra2-staging-*` folder while the old installation stays selected
 (`AssetImportJob.run`). The card counts the copied megabytes, reported in
 16 MB steps; Cancel waits until the partial copy is removed. Only a complete
-copy is renamed to `files/ra2-import-*` and then named in `config.toml`.
+copy is renamed to `files/ra2-import-*` and then named in `VERA.INI`.
 A process killed mid-import never removes its staging folder, so each import
 first deletes any `ra2-staging-*` folder (`removeAbandoned`), before it
 checks the free space; an installation never has that name. A folder a kill
@@ -276,7 +276,7 @@ own choice. Its intent carries the `org.vera20k.ENTRY` extra, which the
 activity hands over once (`VeraActivity.takeLaunchEntry`): `mod:<folder>`
 gives the choice `--mod <folder>` gives a desktop launch
 (`app::mods::launch_entry_switch`), so that folder loads for this launch only
-and `config.toml` keeps the player's `[paths] mod`.
+and `VERA.INI` keeps the player's `[Paths] Mod`.
 
 Add Desktop Entry pins `modid:<id>` instead. The id is the hex string in the
 folder's `.vera20k-mod-id`, written when a mod is made, imported or pinned;
@@ -438,7 +438,7 @@ A launcher that lives in the same APK (an application embedding the
 `:vera-activity` module, see below) starts one match like this. The launcher
 prepares a run directory the way the desktop launcher's `vera_spawn` does: an
 app-private folder holding `spawn.ini`, the scenario or map file it names, and
-optionally a `config.toml` (`[paths] ra2_dir = ...`, optional mod) naming the
+optionally a `VERA.INI` (`[Paths] GameDir = ...`, optional mod) naming the
 game folder. Then it starts:
 
 ```
@@ -451,13 +451,13 @@ Intent(action = "org.vera20k.action.SPAWN")
 - **Same launch as the desktop.** `VeraActivity.takeRunDir` hands the directory
   to `android_main` once, like `org.vera20k.ENTRY`. Rust makes it the working
   directory and parses `-SPAWN` with `parse_launch_args`, the desktop's own
-  parser, so `spawn.ini`, `config.toml` and the scenario are read from it and
+  parser, so `spawn.ini`, `VERA.INI` and the scenario are read from it and
   `spawn_result.json` and the crash report (`except.txt`) are written into it
-  ([External launches](spawn.md)). The settings folder, `VERA.INI` and the
-  logs stay in the app's data directory.
-- **Game folder.** `GameConfig` reads `config.toml` from the working directory
+  ([External launches](spawn.md)). A run with its own `VERA.INI` uses that
+  profile. Otherwise the app keeps its normal settings.
+- **Game folder.** `GameConfig` reads `VERA.INI` from the working directory
   first, then from the app's own data directory, so a run directory with a
-  `config.toml` plays the folder it names (the file must carry `ra2_dir`, as on
+  `VERA.INI` plays the folder it names (the file must carry `GameDir`, as on
   the desktop) and one without plays the folder the app imported.
 - **Accepted directories.** The activity honours the extra only for an
   explicit intent whose action is `org.vera20k.action.SPAWN` and whose
@@ -509,7 +509,7 @@ object org.vera20k.VeraHeadless {
   ([External launches](spawn.md)). Anything else throws
   `IllegalArgumentException`.
 - **`workDir`** is an absolute directory, the desktop command's working
-  directory: `config.toml` is read from it and `VERA.INI` lives there. The
+  directory: the engine reads `VERA.INI` there. The
   first `workDir` of a process also becomes its settings folder for good, so
   pass the same directory (the app's files directory) on every call.
 - **Result.** The single JSON line the desktop command prints on stdout. A
@@ -627,7 +627,7 @@ They have not been independently reproduced for the current code.
   again; exiting from the menu then tapping the icon is a cold start.
 - **A successful import was exercised.** With no installation the card offers
   Import Game Files; Choose Folder opens the system picker, the chosen tree is
-  copied into `files/ra2`, `files/config.toml` is written, the card names that
+  copied into `files/ra2`, `files/VERA.INI` is written, the card names that
   copy (`Game files: /data/user/0/org.vera20k/files/ra2`), and the next launch
   plays. A folder without `ra2md.mix`/`ra2.mix` was refused before copying. Failed
   and cancelled copies need device testing with the updated import flow.
