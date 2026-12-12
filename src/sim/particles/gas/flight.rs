@@ -84,7 +84,7 @@ pub(super) fn probe(
 
 #[derive(PartialEq)]
 struct Geometry {
-    occupants: u64,
+    building_entries: u64,
     terrain: (u64, u64),
     overlays: Option<u64>,
 }
@@ -96,7 +96,10 @@ impl Geometry {
         overlays: Option<&OverlayGrid>,
     ) -> Self {
         Self {
-            occupants: occupancy.generation(),
+            // Only ground buildings participate in this query. The planner
+            // rejected every occupied building cell, so a mobile casualty
+            // cannot invalidate the remaining answers.
+            building_entries: occupancy.building_entries(),
             terrain: (terrain.mutation_epoch(), terrain.cells_writes()),
             overlays: overlays.map(OverlayGrid::cell_writes),
         }

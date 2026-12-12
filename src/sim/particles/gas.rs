@@ -33,7 +33,7 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::logic_objects::retire_particle;
 use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
-use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, adjust_for_z_standard};
+use crate::util::native_x87::{MaskedX87Chop53 as X87, adjust_for_z_standard};
 use glam::IVec3;
 
 /// Setup684FF0..68503B constructs the literal GasCloudSys once after
