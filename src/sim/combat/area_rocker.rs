@@ -17,7 +17,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rocking::{RockerImpulse, apply_rocker_impulse};
-#[cfg(all(test, tests_sim_combat_a_c))]
+#[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 use crate::sim::world::Simulation;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::util::native_x87::{
@@ -215,7 +215,7 @@ fn words(entities: &EntityStore, id: u64) -> [u32; 4] {
         .map_or([0; 4], |state| state.native_bits())
 }
 
-#[cfg(all(test, tests_sim_combat_a_c))]
+#[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 mod tests {
     use super::*;
     use crate::sim::components::DriveCoord;

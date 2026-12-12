@@ -47,16 +47,27 @@ use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_object_admission::admit_projectile;
 
+#[cfg(all(test, tests_sim_world_c_o))]
 mod authority_order_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod base_reservation_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod detach_and_ownership_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod display_and_layers_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod pointer_expiry_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod projectile_logic_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod raw_occupation_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod reveal_placement_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod score_stats_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod teardown_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod wave_tests;
 
 pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: EntityCategory) {
@@ -405,12 +416,14 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(npatch: bool
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
     npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(true, false);
 }
 
 /// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn fix_original_bugs_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
     npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(false, true);
