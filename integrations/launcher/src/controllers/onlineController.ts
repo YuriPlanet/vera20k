@@ -157,6 +157,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   } = deps;
 
   let initialSnapshotSeq = 0;
+  let pendingLeaderboard: { url: string; season: number | null } | null = null;
   let watchLaunchPending = false;
 
   function requestLadderForNames(names: string[]): void {
@@ -2265,6 +2266,20 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } else if (ev.kind === 'ladder') {
         if ('season' in p) {
           const nextSeason = typeof p.season === 'number' ? p.season : null;
+          // A ladder event only lists some players. Fetch the full standings when
+          // a season changes or the first result makes the cached empty board stale.
+          const board = state.online.leaderboard;
+          const firstResult = board?.total === 0 && Array.isArray(p.records) && p.records.length > 0;
+          if (board && state.online.selectedSeason !== null) {
+            // Quick Match still needs the live season while these rows stay archived.
+            board.running = nextSeason;
+          } else if (board && (board.season !== nextSeason || firstResult) &&
+                     pendingLeaderboard?.season == null && isLiveOnline()) {
+            state.online.leaderboard = undefined;
+            void loadLeaderboard(null).then(() => {
+              if (state.subTab === 'leaderboard' || state.subTab === 'quickmatch') renderAll();
+            });
+          }
           if (nextSeason !== state.online.ladderSeason) {
             state.online.ladderSeason = nextSeason;
             state.online.ladderMap = {};
@@ -2698,16 +2713,33 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     renderAll();
   }
 
+  // Keep the season selector and its rows together, even if an earlier
+  // request finishes after the user has switched seasons.
+  async function loadLeaderboard(season: number | null): Promise<boolean | undefined> {
+    const request = { url: state.online.lobbyUrl, season };
+    pendingLeaderboard = request;
+    const board = await fetchLobbyLeaderboard(request.url, season).catch(() => null);
+    if (request !== pendingLeaderboard) return;
+    pendingLeaderboard = null;
+    if (request.url !== state.online.lobbyUrl) return;
+    if (board) {
+      state.online.leaderboard = board;
+      state.online.selectedSeason = season;
+    } else if (!state.online.leaderboard) {
+      state.online.leaderboard = null;
+    }
+    return !!board;
+  }
+
   async function refreshOnlinePublicData(): Promise<void> {
     if (!isTauriRuntime()) return;
     const url = state.online.lobbyUrl;
-    const [stats, lb, rem] = await Promise.all([
+    const [stats, rem] = await Promise.all([
       fetchLobbyStats(url).catch(() => null),
-      fetchLobbyLeaderboard(url, state.online.selectedSeason).catch(() => null),
       fetchRememberedAccount(url).catch(() => null),
+      loadLeaderboard(state.online.selectedSeason),
     ]);
     if (stats) state.online.stats = stats;
-    if (lb) state.online.leaderboard = lb;
     state.online.remembered = rem;
     void ensureOnlineMapCatalog(false, true);
     renderAll();
@@ -3037,6 +3069,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     ensureMyProfileLoaded,
     applyLobbyStatus,
     applyLobbySnapshot,
+    loadLeaderboard,
     refreshOnlinePublicData,
     ensureOnlineMapCatalog,
     performSignIn,

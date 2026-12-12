@@ -271,6 +271,11 @@ export interface Translations {
     title: string;
     subtitle: string;
     searchPlaceholder: string;
+    loading: string;
+    unavailable: string;
+    seasonLive: (season: number) => string;
+    firstMatch: string;
+    emptyArchive: string;
     trend: string;
     colRank: string;
     colCommander: string;
