@@ -15,6 +15,28 @@ use crate::sim::world::path_grid_snapshot;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
 impl Simulation {
+    /// Exercise the batch's correction decisions and the real destination
+    /// setter without running an unrelated movement tick.
+    fn apply_formation_requests(&mut self, rules: &RuleSet) {
+        let moves = self.path_batch.as_mut().unwrap().formation_moves(
+            &self.substrate.entities,
+            &self.substrate.occupancy,
+            self.map.path_grid.as_deref(),
+            &*self.team_script_vm,
+            self.session.binary_frame(),
+            rules,
+        );
+        for (id, target) in moves {
+            assert!(self.set_unit_destination(
+                id,
+                target,
+                rules,
+                false,
+                &mut FrameEffects::default()
+            ));
+        }
+    }
+
     /// A pass's searches alone, within `bounds`.
     fn answer_searches_within(&mut self, rules: &RuleSet, bounds: RepathBounds) {
         let nothing = (0, |_: &Simulation, _: usize| None::<()>);
@@ -724,7 +746,7 @@ fn returning_to_a_slot_waits_for_a_clear_line_and_survives_a_crossing() {
         .get_mut(crossing)
         .unwrap()
         .set_on_bridge(true);
-    sim.settle_formations(&rules, &mut FrameEffects::default());
+    sim.apply_formation_requests(&rules);
     let nav = |id| sim.substrate.entities.get(id).unwrap().navigation.nav_com();
     assert_eq!(nav(east), None);
     assert_eq!(nav(diagonal), None);
@@ -791,7 +813,7 @@ fn an_open_slot_gets_a_normal_move_but_a_new_order_cancels_the_return() {
         .unwrap()
         .navigation
         .nav_com();
-    sim.settle_formations(&rules, &mut FrameEffects::default());
+    sim.apply_formation_requests(&rules);
     let nav = |id| sim.substrate.entities.get(id).unwrap().navigation.nav_com();
     assert_eq!(nav(idle), Some(NavTargetRef::cell(10, 10)));
     assert_eq!(nav(blocked), None);
@@ -819,14 +841,14 @@ fn a_distant_driver_resumes_a_lost_order_but_respects_stop() {
         .assign_transition(MissionId::from_known(MissionType::Guard), frame);
     let slot = formation_arrival::Arrival::new(actor.owner(), (21, 10), frame, 100);
     sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
-    sim.settle_formations(&rules, &mut FrameEffects::default());
+    sim.apply_formation_requests(&rules);
     let actor = sim.substrate.entities.get(id).unwrap();
     assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(21, 10)));
     let batch = sim.path_batch.as_ref().unwrap();
     assert!(batch.pending_slot(actor, frame));
     assert!(!batch.pending_slot(actor, frame.wrapping_add(101)));
     assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
-    sim.settle_formations(&rules, &mut FrameEffects::default());
+    sim.apply_formation_requests(&rules);
     assert!(!sim.path_batch.as_ref().unwrap().arrivals.contains_key(&id));
     assert_eq!(
         sim.substrate.entities.get(id).unwrap().navigation.nav_com(),
@@ -853,7 +875,7 @@ fn an_isolated_driver_can_close_up_without_displacing_a_parked_row() {
         ids.push(id);
     }
     spawn(&mut sim, &rules, "TANK", (10, 14));
-    sim.settle_formations(&rules, &mut FrameEffects::default());
+    sim.apply_formation_requests(&rules);
     let nav = |i: usize| {
         sim.substrate
             .entities
@@ -890,7 +912,7 @@ fn an_open_slot_behind_a_parked_diagonal_can_be_approached_from_the_side() {
     }
     spawn(&mut sim, &rules, "TANK", (15, 5));
     spawn(&mut sim, &rules, "TANK", (27, 9));
-    sim.settle_formations(&rules, &mut FrameEffects::default());
+    sim.apply_formation_requests(&rules);
     let nav = |i: usize| {
         sim.substrate
             .entities

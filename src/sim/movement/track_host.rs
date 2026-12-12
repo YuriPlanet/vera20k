@@ -678,7 +678,29 @@ impl Simulation {
                 && track_merge::at_fork(sample.raw_index, sample.cursor)
                 && rules.general.astar_corridor
                 && let Some(direction) = candidate_direction
-                && self.try_file_merge(id, &mut call, live, direction, xy, paid_facing, rules)?
+                && track_merge::try_file_merge(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.map,
+                    self.path_batch.as_ref(),
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &*self.team_script_vm,
+                    &self.houses,
+                    &self.ares_firestorm,
+                    id,
+                    &mut call,
+                    live,
+                    direction,
+                    xy,
+                    paid_facing,
+                    rules,
+                )?
             {
                 chain_allowed = false;
             }

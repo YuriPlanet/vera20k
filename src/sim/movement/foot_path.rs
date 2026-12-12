@@ -81,6 +81,14 @@ use crate::util::direction_tables::dir_from_facing16;
 #[cfg(test)]
 use crate::util::fixed_math::SIM_ZERO;
 
+/// Facts the path batch needs when this search returns. Each search
+/// records its own observations, including any chosen approach.
+#[derive(Clone, Copy, Default)]
+struct SearchObservations {
+    read_own_cell: bool,
+    files: Option<crate::sim::pathfinding::FileApproach>,
+}
+
 /// AStar429F54's live Foot +1AC receiver: Infantry 0x0051BF90 or Unit
 /// 0x0073F0A0, the one class port behind `Simulation::foot_can_enter`, with
 /// the mover's own facts resolved once per search. The fifth native argument
@@ -112,7 +120,7 @@ struct FootSearchEntry<'a> {
     /// at the own cell exactly when it has that index
     /// ([`crate::map::resolved_terrain::ResolvedTerrainGrid::regular_cell_index`]).
     own_index: Option<usize>,
-    /// Whether the search asked about the own cell.
+    /// Whether this search asked about the own cell and which approach it chose.
     ///
     /// This and [`Self::previous`] are cells because the search can only
     /// share the entry: A* and path finishing hold the marker overlay that
@@ -122,14 +130,13 @@ struct FootSearchEntry<'a> {
     /// flood and A* each keep a `&dyn SearchFootEntry` copy of
     /// [`crate::sim::pathfinding::MoverSearchFacts`]. Each search builds its
     /// own entry on the thread that runs it, so no other thread sees them.
-    read_own_cell: std::cell::Cell<bool>,
+    observations: std::cell::Cell<SearchObservations>,
     /// The cell asked from: an expansion asks about up to eight neighbours
     /// from one cell.
     previous: LastRealCell,
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
-    files: std::cell::Cell<Option<crate::sim::pathfinding::FileApproach>>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
     /// The path batch's test whether a re-path goes on
@@ -141,7 +148,7 @@ struct FootSearchEntry<'a> {
 /// The last coordinate whose lookup found a real cell, with that cell. Such
 /// a lookup has no side effect, so it is not repeated; one that misses
 /// stamps the shared Dummy, so it is made at each ask. A cell for the reason
-/// at [`FootSearchEntry::read_own_cell`].
+/// at [`FootSearchEntry::observations`].
 #[derive(Default)]
 struct LastRealCell(std::cell::Cell<Option<((u16, u16), NativeCellIdentity)>>);
 
@@ -229,7 +236,10 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                 self,
             )
         {
-            self.files.set(passage.files());
+            self.observations.update(|seen| SearchObservations {
+                files: passage.files(),
+                ..seen
+            });
             return Some(passage);
         }
         let passage = crate::sim::pathfinding::Passage::for_group(
@@ -260,7 +270,10 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                     })
             },
         )?;
-        self.files.set(passage.files());
+        self.observations.update(|seen| SearchObservations {
+            files: passage.files(),
+            ..seen
+        });
         Some(passage)
     }
 
@@ -287,7 +300,10 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
             );
             debug_assert_eq!(at_own, terrain.native_cell_coord(candidate) == own);
             if at_own {
-                self.read_own_cell.set(true);
+                self.observations.update(|seen| SearchObservations {
+                    read_own_cell: true,
+                    ..seen
+                });
             }
         }
         receiver.can_enter(
@@ -314,7 +330,10 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         if let (Some(own_index), NativeCellIdentity::Real(index)) = (self.own_index, candidate)
             && index == own_index
         {
-            self.read_own_cell.set(true);
+            self.observations.update(|seen| SearchObservations {
+                read_own_cell: true,
+                ..seen
+            });
         }
         receiver.can_enter_step(
             candidate,
@@ -1628,13 +1647,12 @@ pub(super) fn foot_core_search(
             && object
                 .is_some_and(|ty| matches!(ty.speed_type, SpeedType::Track | SpeedType::Wheel)))
         .then_some((id, actor.owner())),
-        files: std::cell::Cell::new(None),
         unlisted,
         own_cell: unlisted.map(|_| (own_cell.0 as i16, own_cell.1 as i16)),
         own_index: unlisted
             .and(resolved_terrain)
             .and_then(|terrain| terrain.regular_cell_index((own_cell.0 as i16, own_cell.1 as i16))),
-        read_own_cell: std::cell::Cell::new(false),
+        observations: std::cell::Cell::new(SearchObservations::default()),
         previous: LastRealCell::default(),
         train_pose: is_train.then(|| TrainSearchPose {
             facing_octant: dir_from_facing16(actor.body_facing.current(frame)),
@@ -1705,7 +1723,8 @@ pub(super) fn foot_core_search(
     } else {
         searched
     };
-    (searched, entry.read_own_cell.get(), entry.files.get())
+    let seen = entry.observations.get();
+    (searched, seen.read_own_cell, seen.files)
 }
 
 /// The mover's terms of AStar's allowHS (`0x0042CACC..0x0042CAEC`): the

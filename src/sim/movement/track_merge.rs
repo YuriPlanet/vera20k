@@ -2,7 +2,16 @@
 //! When the second cell was busy at departure, a driver can still take
 //! the bend if that cell becomes free before the paths diverge.
 use super::super::{drive_track, foot_path::coord_cell, ground_pose, track_fresh, track_head};
-use super::{RuleSet, Simulation, TrackFamily, TrackProcess, TrackProgress, head, set_head};
+use super::{
+    Houses, ObjectSubstrate, PlayfieldBounds, RuleSet, ScenarioSession, Simulation, StringInterner,
+    TeamRoster, TerrainObjectStore, TrackFamily, TrackProcess, TrackProgress, WorldMap, head,
+    set_head,
+};
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::movement::path_batch::PathBatch;
+use crate::sim::vision::FogState;
+use crate::sim::world::gated::DebugTools;
 use crate::util::direction::{DIRECTION_DELTAS, direction_from_facing};
 
 const DIAGONAL: u8 = 2;
@@ -15,154 +24,159 @@ pub(super) fn at_fork(raw: u8, cursor: i32) -> bool {
     raw == DIAGONAL && cursor == i32::from(JOIN) - 1
 }
 
-impl Simulation {
-    pub(super) fn try_file_merge(
-        &mut self,
-        id: u64,
-        call: &mut TrackProcess,
-        mut state: TrackProgress,
-        d: u8,
-        xy: [i32; 2],
-        facing: Option<u8>,
-        rules: &RuleSet,
-    ) -> Result<bool, String> {
-        let family = TrackFamily::Drive;
-        let (Some(batch), Some(actor), Some(from), Some(grid), Some(terrain)) = (
-            self.path_batch.as_ref(),
-            self.substrate.entities.get(id),
-            call.chain_target_facing(),
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-        ) else {
-            return Ok(false);
-        };
-        if !at_fork(DIAGONAL, state.cursor())
-            || state.reversed()
-            || !actor.is_live_on_map()
-            || actor.on_bridge()
-            || !drive_track::turn_track_at(state.turn_index() as usize)
-                .is_some_and(|t| t.normal_track == DIAGONAL)
-            || ground_pose::position_world_xy(&actor.position) != xy
-            || d >= 8
-            || !batch.merging(actor, DIRECTION_DELTAS[d as usize])
-            || actor
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .first()
-                != Some(&d)
-            || actor.active_tube().is_some()
-            || actor.death.is_dying()
-            || actor.attack_target.target().is_some()
-            || actor.seldom.tether.partner().is_some()
-            || self
-                .interner
-                .object_type(actor.type_ref(), rules)
-                .is_none_or(|t| t.is_train)
-        {
-            return Ok(false);
-        }
-        let Some(selection) = drive_track::select_drive_track(from, d * 32, false) else {
-            return Ok(false);
-        };
-        let index = selection.turn_track_index;
-        let Some(turn) = drive_track::turn_track_at(index) else {
-            return Ok(false);
-        };
-        if turn.normal_track != BEND
-            || !matches!(d.wrapping_sub(direction_from_facing(from)) & 7, 1 | 7)
-        {
-            return Ok(false);
-        }
-        let old = head(actor, family);
-        let next = track_head::offset_head(old, d);
-        let p = drive_track::raw_track_points(BEND)[usize::from(JOIN)];
-        let (dx, dy, f) = drive_track::transform_track_point(p.x, p.y, p.facing, turn.flags);
-        let at = [
-            next.x.wrapping_add(i32::from(dx)),
-            next.y.wrapping_add(i32::from(dy)),
-        ];
-        if xy != at || facing != Some(f) {
-            return Ok(false);
-        }
-        let target = coord_cell(next);
-        let plain = |(x, y): (i16, i16)| {
-            let tile = grid.cell(u16::try_from(x).ok()?, u16::try_from(y).ok()?)?;
-            (tile.ground_walkable
-                && tile.slope_type == 0
-                && !tile.bridge_walkable
-                && !tile.has_structural_bridge()
-                && tile.tube_index.is_none()
-                && !tile.transition
-                && track_fresh::track_overlay(
-                    Some(terrain),
-                    self.map.overlay_grid.as_ref(),
-                    (x, y),
-                )
-                .is_none())
-            .then_some(tile.ground_level)
-        };
-        let Some(level) = plain(target) else {
-            return Ok(false);
-        };
-        if plain(coord_cell(old)) != Some(level) {
-            return Ok(false);
-        }
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let height = ground_pose::query_object_cell_height(&cells, old, false);
-        let entry = track_fresh::track_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            Some(terrain),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            rules,
-            target,
-            d,
-            height,
-        )?;
-        if entry != 0 || !call.accept_chain(&mut state, index as i32) {
-            return Ok(false);
-        }
-        state.install_chain_entry(index as i32, JOIN);
-        self.substrate.latch_foot_68b(id);
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("lost merging vehicle")?;
-        actor
-            .locomotor
-            .as_mut()
-            .ok_or("lost merging driver")?
-            .store_track_progress(family, state);
-        set_head(actor, family, Some(next));
-        actor.navigation.path_runtime_mut().clear_scold_latch();
-        actor.navigation.path_replay_mut().accept(target, 1);
-        Self::track_apply_occupation(
-            &mut self.substrate,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            id,
-            family,
-            true,
-            rules.ares_form(),
-        );
-        Ok(true)
+pub(super) fn try_file_merge(
+    playfield_bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    map: &WorldMap,
+    batch: Option<&PathBatch>,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &dyn TeamRoster,
+    houses: &Houses,
+    firestorm: &FirestormHouses,
+    id: u64,
+    call: &mut TrackProcess,
+    mut state: TrackProgress,
+    d: u8,
+    xy: [i32; 2],
+    facing: Option<u8>,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let family = TrackFamily::Drive;
+    let (Some(batch), Some(actor), Some(from), Some(grid), Some(terrain)) = (
+        batch,
+        substrate.entities.get(id),
+        call.chain_target_facing(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+    ) else {
+        return Ok(false);
+    };
+    if !at_fork(DIAGONAL, state.cursor())
+        || state.reversed()
+        || !actor.is_live_on_map()
+        || actor.on_bridge()
+        || !drive_track::turn_track_at(state.turn_index() as usize)
+            .is_some_and(|t| t.normal_track == DIAGONAL)
+        || ground_pose::position_world_xy(&actor.position) != xy
+        || d >= 8
+        || !batch.merging(actor, DIRECTION_DELTAS[d as usize])
+        || actor
+            .navigation
+            .path_replay()
+            .remaining_directions()
+            .first()
+            != Some(&d)
+        || actor.active_tube().is_some()
+        || actor.death.is_dying()
+        || actor.attack_target.target().is_some()
+        || actor.seldom.tether.partner().is_some()
+        || interner
+            .object_type(actor.type_ref(), rules)
+            .is_none_or(|t| t.is_train)
+    {
+        return Ok(false);
     }
+    let Some(selection) = drive_track::select_drive_track(from, d * 32, false) else {
+        return Ok(false);
+    };
+    let index = selection.turn_track_index;
+    let Some(turn) = drive_track::turn_track_at(index) else {
+        return Ok(false);
+    };
+    if turn.normal_track != BEND
+        || !matches!(d.wrapping_sub(direction_from_facing(from)) & 7, 1 | 7)
+    {
+        return Ok(false);
+    }
+    let old = head(actor, family);
+    let next = track_head::offset_head(old, d);
+    let p = drive_track::raw_track_points(BEND)[usize::from(JOIN)];
+    let (dx, dy, f) = drive_track::transform_track_point(p.x, p.y, p.facing, turn.flags);
+    let at = [
+        next.x.wrapping_add(i32::from(dx)),
+        next.y.wrapping_add(i32::from(dy)),
+    ];
+    if xy != at || facing != Some(f) {
+        return Ok(false);
+    }
+    let target = coord_cell(next);
+    let plain = |(x, y): (i16, i16)| {
+        let tile = grid.cell(u16::try_from(x).ok()?, u16::try_from(y).ok()?)?;
+        (tile.ground_walkable
+            && tile.slope_type == 0
+            && !tile.bridge_walkable
+            && !tile.has_structural_bridge()
+            && tile.tube_index.is_none()
+            && !tile.transition
+            && track_fresh::track_overlay(Some(terrain), map.overlay_grid.as_ref(), (x, y))
+                .is_none())
+        .then_some(tile.ground_level)
+    };
+    let Some(level) = plain(target) else {
+        return Ok(false);
+    };
+    if plain(coord_cell(old)) != Some(level) {
+        return Ok(false);
+    }
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let height = ground_pose::query_object_cell_height(&cells, old, false);
+    let entry = track_fresh::track_can_enter(
+        playfield_bounds,
+        placement_depth,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        &substrate.slave_managers,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        Some(terrain),
+        map.overlay_grid.as_ref(),
+        firestorm,
+        id,
+        rules,
+        target,
+        d,
+        height,
+    )?;
+    if entry != 0 || !call.accept_chain(&mut state, index as i32) {
+        return Ok(false);
+    }
+    state.install_chain_entry(index as i32, JOIN);
+    substrate.latch_foot_68b(id);
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("lost merging vehicle")?;
+    actor
+        .locomotor
+        .as_mut()
+        .ok_or("lost merging driver")?
+        .store_track_progress(family, state);
+    set_head(actor, family, Some(next));
+    actor.navigation.path_runtime_mut().clear_scold_latch();
+    actor.navigation.path_replay_mut().accept(target, 1);
+    Simulation::track_apply_occupation(
+        substrate,
+        &map.path_grid,
+        &map.resolved_terrain,
+        id,
+        family,
+        true,
+        rules.ares_form(),
+    );
+    Ok(true)
 }
 
 #[cfg(all(test, tests_sim_movement))]

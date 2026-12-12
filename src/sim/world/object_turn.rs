@@ -2956,7 +2956,28 @@ impl Simulation {
             scratch.clear();
             self.pass_scratch = scratch;
         }
-        self.settle_formations(rules, effects);
+        if let Some(batch) = self.path_batch.as_mut() {
+            use crate::sim::mission::{MissionId, MissionType};
+            let now = self.session.binary_frame();
+            let moves = batch.formation_moves(
+                &self.substrate.entities,
+                &self.substrate.occupancy,
+                self.map.path_grid.as_deref(),
+                &*self.team_script_vm,
+                now,
+                rules,
+            );
+            for (id, target) in moves {
+                if self.set_unit_destination(id, target, rules, false, effects)
+                    && let Some(actor) = self.substrate.entities.get_mut(id)
+                    && actor.mission.effective().known() == Some(MissionType::Guard)
+                {
+                    actor
+                        .mission
+                        .assign_transition(MissionId::from_known(MissionType::Move), now);
+                }
+            }
+        }
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
         // A module that claimed a house during the pass seats it now, with

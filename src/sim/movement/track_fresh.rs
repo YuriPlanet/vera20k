@@ -350,52 +350,20 @@ impl Simulation {
         } else {
             None
         };
-        match head {
-            //4B281C: the no-queue arm and its continuations (track_path).
-            None => self.track_no_queue_arm(call),
-            Some(direction) => self.track_fresh_arm(call, direction),
+        if let Some(direction) = head {
+            return self.track_fresh_arm(call, direction);
         }
-    }
-
-    /// 0x4B281C..0x4B2845 then track_path's request and continuations. A found
-    /// route resumes head selection in the same call (0x4B3282..0x4B3298).
-    fn track_no_queue_arm(&mut self, call: &mut FreshCall<'_>) -> Result<bool, String> {
-        let id = call.id;
-        let frame = self.session.binary_frame() as i32;
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Drive/Ship no-queue owner")?;
-        //4B281C..4B2845: the Foot+640 exact-zero wait.
-        if !actor
-            .navigation
-            .path_runtime()
-            .movement_timer()
-            .expired(frame)
-        {
-            return Ok(false);
-        }
-        let destination = track_destination(actor).ok_or("no-queue arm without destination")?;
-        // A batched request (outer no-queue, retry recursion, or second-stage
-        // code-4/5 re-entry) waits for the next frame's batch as if the timer
-        // still ran (`path_batch`, a sim-scale deviation), unless it heads for
-        // the Foot's own cell. A recursion registers as that recursion, and
-        // the request that takes its answer resumes with the recursion's
-        // arguments.
-        let resumed = answered_recursion(self.path_batch.as_ref(), id)
-            .and_then(ProcessMovementArgs::of_recursion);
-        if Self::defer_path_search(
+        let Some((destination, args)) = track_no_queue_arm(
             &mut self.path_batch,
-            &self.map.resolved_terrain,
-            &self.map.overlay_grid,
             &self.substrate.entities,
+            &self.map,
+            self.session.binary_frame() as i32,
             id,
-            call.args.waiting_request(),
-        ) {
+            call.args,
+        )?
+        else {
             return Ok(false);
-        }
-        let args = resumed.unwrap_or(call.args);
+        };
         let call = &mut call.with_args(args);
         let request = track_path_request(
             self.playfield_bounds(),
@@ -425,6 +393,50 @@ impl Simulation {
             }
         }
     }
+}
+
+/// A driver with no directions can wait, register a search, or resume
+/// with the arguments saved when its request was deferred.
+fn track_no_queue_arm(
+    batch: &mut Option<super::path_batch::PathBatch>,
+    entities: &EntityStore,
+    map: &WorldMap,
+    frame: i32,
+    id: u64,
+    args: ProcessMovementArgs,
+) -> Result<Option<(DriveCoord, ProcessMovementArgs)>, String> {
+    let actor = entities
+        .get(id)
+        .ok_or("retired Drive/Ship no-queue owner")?;
+    //4B281C..4B2845: the Foot+640 exact-zero wait.
+    if !actor
+        .navigation
+        .path_runtime()
+        .movement_timer()
+        .expired(frame)
+    {
+        return Ok(None);
+    }
+    let destination = track_destination(actor).ok_or("no-queue arm without destination")?;
+    // A batched request (outer no-queue, retry recursion, or second-stage
+    // code-4/5 re-entry) waits for the next frame's batch as if the timer
+    // still ran (`path_batch`, a sim-scale deviation), unless it heads for
+    // the Foot's own cell. A recursion registers as that recursion, and
+    // the request that takes its answer resumes with the recursion's
+    // arguments.
+    let resumed =
+        answered_recursion(batch.as_ref(), id).and_then(ProcessMovementArgs::of_recursion);
+    if super::path_batch::defer_path_search_in(
+        batch,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        entities,
+        id,
+        args.waiting_request(),
+    ) {
+        return Ok(None);
+    }
+    Ok(Some((destination, resumed.unwrap_or(args))))
 }
 
 fn track_path_request(

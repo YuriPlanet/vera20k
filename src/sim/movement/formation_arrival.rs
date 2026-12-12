@@ -3,11 +3,10 @@
 //! still uses a normal move through the pathfinder.
 
 use super::{
-    GameEntity, InternedId, LocomotorKind, MissionId, MissionType, NavTargetRef, PathBatch,
-    RuleSet, Simulation,
+    EntityStore, GameEntity, InternedId, LocomotorKind, MissionId, MissionType, NavTargetRef,
+    OccupancyGrid, PathBatch, PathGrid, RuleSet, TeamRoster,
 };
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::world::FrameEffects;
 use std::collections::BTreeSet;
 
 type Point = (u16, u16);
@@ -153,33 +152,39 @@ pub(in crate::sim::movement) fn parking_detour(
     true
 }
 
-impl Simulation {
-    pub(crate) fn settle_formations(&mut self, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
-        let Some(batch) = self.path_batch.as_mut() else {
-            return;
-        };
-        if batch.arrivals.is_empty() {
-            return;
+impl PathBatch {
+    /// Select corrections from one occupancy snapshot. The object pass
+    /// applies them through the ordinary destination setter in this order.
+    pub(crate) fn formation_moves(
+        &mut self,
+        entities: &EntityStore,
+        occupancy: &OccupancyGrid,
+        grid: Option<&PathGrid>,
+        teams: &dyn TeamRoster,
+        now: u32,
+        rules: &RuleSet,
+    ) -> Vec<(u64, NavTargetRef)> {
+        if self.arrivals.is_empty() {
+            return Vec::new();
         }
         if !rules.general.astar_corridor {
-            batch.arrivals.clear();
-            return;
+            self.arrivals.clear();
+            return Vec::new();
         }
-        let now = self.session.binary_frame();
         let interval =
             (rules.general.blockage_path_delay_ticks.max(2) as u32).saturating_mul(3) / 4;
         if !now.is_multiple_of(interval) {
-            return;
+            return Vec::new();
         }
         // All observations precede all writes. Stable id breaks a tie
         // between two formation orders which happen to share a slot.
         let mut claimed = BTreeSet::new();
         let mut moves = Vec::new();
-        batch.arrivals.retain(|&id, slot| {
-            let Some(actor) = self.substrate.entities.get(id) else {
+        self.arrivals.retain(|&id, slot| {
+            let Some(actor) = entities.get(id) else {
                 return false;
             };
-            if !slot.eligible(actor, now) || self.team_script_vm.team_of(id).is_some() {
+            if !slot.eligible(actor, now) || teams.team_of(id).is_some() {
                 return false;
             }
             let (x, y) = slot.goal;
@@ -194,7 +199,7 @@ impl Simulation {
                 return false;
             }
             let taken = |x, y| {
-                self.substrate.occupancy.get(x, y).is_some_and(|c| {
+                occupancy.get(x, y).is_some_and(|c| {
                     c.iter_layer(MovementLayer::Ground)
                         .any(|p| p.entity_id != id)
                 })
@@ -217,7 +222,7 @@ impl Simulation {
             if distance == 0 || actor.mission.queued() != MissionId::NONE {
                 return true;
             }
-            let Some(grid) = self.map.path_grid.as_deref() else {
+            let Some(grid) = grid else {
                 return true;
             };
             let (a, b) = (actor.position.rx(), actor.position.ry());
@@ -271,18 +276,9 @@ impl Simulation {
                 return true;
             }
             slot.attempts += 1;
-            moves.push((id, destination));
+            moves.push((id, NavTargetRef::cell(destination.0, destination.1)));
             true
         });
-        for (id, (x, y)) in moves {
-            if self.set_unit_destination(id, NavTargetRef::cell(x, y), rules, false, effects)
-                && let Some(actor) = self.substrate.entities.get_mut(id)
-                && actor.mission.effective().known() == Some(MissionType::Guard)
-            {
-                actor
-                    .mission
-                    .assign_transition(MissionId::from_known(MissionType::Move), now);
-            }
-        }
+        moves
     }
 }
