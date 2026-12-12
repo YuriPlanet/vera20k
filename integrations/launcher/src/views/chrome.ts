@@ -692,7 +692,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
   if (topSettingsBtn) {
     topSettingsBtn.title = L('Settings & Engine', '设置与引擎路径', 'Einstellungen & Engine', 'ตั้งค่า & เอนจิน', 'Cài đặt & Engine');
     topSettingsBtn.setAttribute('aria-label', topSettingsBtn.title);
-    topSettingsBtn.onclick = () => ctx.openAccountModal('install');
+    topSettingsBtn.onclick = () => ctx.openAccountModal(state.engine.ra2Valid && state.engine.veraBin ? 'game' : 'install');
   }
 
   const topAvatar = document.getElementById('account-top-avatar') as HTMLImageElement | null;

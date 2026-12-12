@@ -35,8 +35,10 @@ import {
 import type { PendingUpdateSummary } from "../chrome";
 import type { OnlineAuthTab } from "./authAndPlayerModals";
 import { closeModal, openModal } from "./modalHost";
+import { gameText } from "../../features/gameOptionsText";
 
 export interface CommandAndSettingsModalsDeps {
+  refreshGameRules: () => Promise<boolean>;
   renderAll: () => void;
   setTopSection: (section: string, preferredSub?: string) => void;
   openActiveRoom: () => void;
@@ -127,6 +129,8 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
           return { lobbyUrl: state.online.lobbyUrl };
         },
         engine: state.engine,
+        activeMod: state.user.activeMod,
+        refreshGameRules: deps.refreshGameRules,
         get updateSummary() {
           return getPendingUpdateSummary().summaryText;
         },
@@ -385,6 +389,11 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         label: L('Settings: Install & Paths', '设置：安装与路径', 'Einstellungen: Installation & Pfade', 'ตั้งค่า: การติดตั้ง & โฟลเดอร์', 'Cài đặt: Cài Đặt & Đường Dẫn'),
         hint: L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'),
         fn: () => { closeModal(); openAccountModal('install'); },
+      },
+      {
+        label: gameText(state.lang, 'Game Options'),
+        hint: L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'),
+        fn: () => { closeModal(); openAccountModal('game'); },
       },
       {
         label: L('Settings: Engine & Graphics (config.toml)', '设置：引擎与画质 (config.toml)', 'Einstellungen: Engine & Grafik (config.toml)', 'ตั้งค่า: เอนจิน & กราฟิก (config.toml)', 'Cài đặt: Engine & Đồ Họa (config.toml)'),

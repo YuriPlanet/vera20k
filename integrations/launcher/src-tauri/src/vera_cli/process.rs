@@ -304,7 +304,7 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn new_headless_command(exe: &str) -> Command {
+pub(super) fn new_headless_command(exe: &str) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(exe);
     #[cfg(windows)]
@@ -415,7 +415,7 @@ fn run_probe_with_options(
 
     let clean_lang = validate_probe_lang(lang)?;
     let run_once = |with_lang: Option<&str>| -> Result<(bool, String, String), String> {
-        let mut cmd = new_headless_command(vera_bin);
+        let mut cmd = super::options::probe_command(vera_bin);
         cmd.arg("--probe");
         if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--ra2-dir", dir]);
@@ -752,16 +752,15 @@ pub fn spawn_engine_managed_with_room(
             let dir = runs_root.join(format!("spawn-{}", now_unix_ms()));
             fs::create_dir_all(&dir).map_err(|e| format!("Failed to create run dir: {e}"))?;
             prune_old_runs(&runs_root, "spawn-", KEPT_RUNS);
-            fs::write(
-                dir.join("config.toml"),
-                build_config_toml_with_settings(
-                    ra2_dir,
-                    mod_folder,
-                    Some(&launcher_cfg.player_name),
-                    &launcher_cfg.engine_settings,
-                ),
-            )
-            .map_err(|e| format!("Failed to write run config.toml: {e}"))?;
+            let mut config = build_config_toml_with_settings(
+                ra2_dir,
+                mod_folder,
+                Some(&launcher_cfg.player_name),
+                &launcher_cfg.engine_settings,
+            );
+            super::options::inherit_profile(vera_bin, &mut config)?;
+            fs::write(dir.join("config.toml"), config)
+                .map_err(|e| format!("Failed to write run config.toml: {e}"))?;
             Ok(dir)
         })()
     };
