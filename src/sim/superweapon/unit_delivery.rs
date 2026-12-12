@@ -88,6 +88,7 @@ impl UnitDeliveryState {
 }
 
 #[cfg(test)]
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn a_game_without_ares_rejects_pending_unit_delivery_state() {
     let mut sim = Simulation::with_seed(0);

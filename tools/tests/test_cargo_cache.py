@@ -87,6 +87,65 @@ class CacheTests(unittest.TestCase):
         self.assertTrue(receipt['dry_run'])
         self.assertEqual(receipt['state'], 'planned')
 
+    def test_prebuild_preview_checks_space_without_joining_queue_or_creating_target(self):
+        os.environ['CARGO_TARGET_DIR'] = str(self.root / 'new-target')
+        stdout = io.StringIO()
+        with patch.object(Path, 'cwd', return_value=self.root), \
+             patch.object(cargo_run, 'build_lock', side_effect=AssertionError('joined the queue')), \
+             patch.object(cache, 'trim_locked', side_effect=AssertionError('inventoried cache')), \
+             redirect_stdout(stdout):
+            status = cargo_run.main(['--trim-cache', '--dry-run', '--if-low-space', '--min-free-gib', '0'])
+        check = json.loads(stdout.getvalue())
+        self.assertEqual(status, 0)
+        self.assertEqual(check['state'], 'reserve_met')
+        self.assertEqual(check['min_free_bytes'], 0)
+        self.assertEqual(set(check['free_bytes']), {'target', 'store'})
+        self.assertFalse((self.root / 'new-target').exists())
+        self.assertFalse(self.store.exists())
+
+    def test_prebuild_preview_remeasures_both_volumes_after_waiting(self):
+        policy = cache.CachePolicy(0, 0, 100)
+        for before in ((99, 100), (100, 99)):
+            with self.subTest(before=before), \
+                 patch.object(cache, '_free_bytes', side_effect=[*before, 100, 100]) as measure, \
+                 patch.object(cargo_run, 'build_lock', wraps=cargo_run.build_lock) as lock, \
+                 patch.object(cache, 'trim_locked', side_effect=AssertionError('already recovered')):
+                check = cache.trim(self.root, policy, 0, dry_run=True, if_low_space=True)
+                self.assertEqual(check['state'], 'reserve_met')
+                self.assertEqual([call.args[0] for call in measure.call_args_list], [self.target, self.store] * 2)
+                lock.assert_called_once()
+
+    def test_prebuild_preview_short_reserve_runs_full_plan_and_apply_rechecks(self):
+        orphan = self.write('debug/deps/orphan.rcgu.o')
+        policy = cache.CachePolicy(0, 0, 100, 0)
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=99)):
+            plan = cache.trim(self.root, policy, 0, dry_run=True, if_low_space=True)
+        self.assertEqual(plan['state'], 'planned', plan)
+        self.assertEqual(plan['prebuild_check']['state'], 'reserve_short')
+        self.assertEqual(plan['selected_files'], [str(orphan)])
+        self.assertTrue(orphan.exists())
+        self.label()
+        applied = self.trim(dependencies=lambda _: {orphan})
+        self.assertEqual(applied['state'], 'trimmed', applied)
+        self.assertTrue(orphan.exists())
+        self.assertEqual(applied['removed_files'], [])
+
+    def test_prebuild_preview_fails_closed_on_measurement_error_and_cannot_apply(self):
+        with patch.object(cache.shutil, 'disk_usage', side_effect=PermissionError('unreadable')), \
+             patch.object(cache, 'trim_locked', side_effect=AssertionError('unexpected trim')):
+            with self.assertRaises(PermissionError):
+                cache.trim(self.root, cache.CachePolicy(), 0, dry_run=True, if_low_space=True)
+            with self.assertRaises(ValueError):
+                cache.trim(self.root, cache.CachePolicy(), 0, if_low_space=True)
+
+    def test_prebuild_preview_reports_shortfall_even_for_an_unregistered_volume(self):
+        os.environ['CARGO_TARGET_DIR'] = str(self.root / 'new-target')
+        with patch.object(cache, '_free_bytes', side_effect=[80, 110, 90, 110]):
+            plan = cache.trim(self.root, cache.CachePolicy(0, 0, 100), 0, dry_run=True, if_low_space=True)
+        self.assertEqual(plan['roots'], [])
+        self.assertEqual(plan['prebuild_check']['free_bytes'], {'target': 90, 'store': 110})
+        self.assertEqual(plan['prebuild_check']['state'], 'reserve_short')
+
     def test_labelled_libtest_preserves_required_object_and_all_other_inputs(self):
         binary, manifest = self.label()
         dependency = self.write('debug/deps/required.rcgu.o')
@@ -150,6 +209,46 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(second['degraded_debug_inputs'], {})
         self.assertNotIn(str(missing), second['selected_files'])
         self.assertEqual(second['inspection_cache']['hits'], 1)
+
+    def test_inspector_versions_reuse_only_their_own_references_and_stay_bounded(self):
+        binary, _ = self.label()
+        objects = {rev: self.write(f'debug/deps/{rev}.rcgu.o') for rev in 'abc'}
+        legacy = self.store / 'inspections' / (hashlib.sha256(str(binary).encode()).hexdigest() + '.json')
+        for revision, hits in [('a', 0), ('b', 0), ('a', 1), ('b', 1), ('c', 0), ('a', 0)]:
+            with self.subTest(revision=revision), patch.object(cache, '_inspection_revision', return_value=revision):
+                result = self.trim(dry_run=True, dependencies=lambda _: {objects[revision]})
+                self.assertEqual(result['state'], 'planned', result)
+                self.assertEqual(result['inspection_cache']['hits'], hits)
+                self.assertEqual(set(result['selected_files']),
+                                 {str(path) for name, path in objects.items() if name != revision})
+                # A checkout using the old format still replaces its own record.
+                legacy.write_text(json.dumps({'binary': str(binary), 'revision': 'legacy'}))
+
+    def test_full_preview_builds_matching_digest_without_a_second_directory_walk(self):
+        self.label()
+        self.write('debug/incremental/crate-1/s-final/object.o')
+        self.write('debug/deps/orphan.rcgu.o')
+        with patch.object(cache, '_cache_state', side_effect=AssertionError('walked the cache twice')):
+            preview = self.trim(dry_run=True)
+        self.assertEqual(preview['state'], 'planned', preview)
+        self.assertEqual(preview['cache_state'], cache._cache_state(self.root, self.store))
+        self.write('debug/deps/new.rcgu.o')
+        self.assertNotEqual(preview['cache_state'], cache._cache_state(self.root, self.store))
+
+    def test_changed_label_checksum_invalidates_both_inspector_results(self):
+        binary, manifest = self.label()
+        orphan = self.write('debug/deps/orphan.rcgu.o')
+        for revision in ('a', 'b'):
+            with patch.object(cache, '_inspection_revision', return_value=revision):
+                self.assertEqual(self.trim(dry_run=True)['state'], 'planned')
+        changed = json.loads(manifest.read_text())
+        changed['artifacts'][0]['sha256'] = '0' * 64
+        manifest.write_text(json.dumps(changed))
+        for revision in ('a', 'b'):
+            with patch.object(cache, '_inspection_revision', return_value=revision):
+                result = self.trim()
+            self.assert_blocked(result, orphan, binary)
+            self.assertIn('SHA-256 mismatch', result['errors'][0])
 
     def test_missing_dependency_appearing_during_inspection_blocks_deletion(self):
         binary, _ = self.label()
@@ -757,6 +856,19 @@ class CacheTests(unittest.TestCase):
         for path, contents in kept.items():
             self.assertEqual(path.read_bytes(), contents)
         self.assertEqual(dependency.stat().st_nlink, 1)
+
+    def test_same_session_hardlinks_release_once_in_plan_and_actual_trim(self):
+        obj = self.write('debug/incremental/crate-1/s-final/first.o')
+        os.link(obj, obj.with_name('second.o'))
+        size = cache._allocated(obj.stat())
+        plan = self.trim(dry_run=True)
+        self.assertEqual(plan['projected_removed_allocated_bytes'], size)
+        self.assertEqual(plan['projected_remaining_incremental_bytes'], 0)
+        self.assertEqual(plan['projected_remaining_cache_bytes'], 0)
+        actual = self.trim()
+        self.assertEqual(actual['removed_files'], plan['selected_files'])
+        self.assertEqual(actual['removed_allocated_bytes'], size)
+        self.assertEqual(actual['remaining_incremental_allocated_bytes'], 0)
 
     def test_known_hardlinks_release_allocation_only_after_last_alias(self):
         first = self.write('debug/deps/first.rcgu.o', age=10)
@@ -1407,6 +1519,9 @@ class CacheTests(unittest.TestCase):
 
     def test_cli_rejects_ambiguous_retention_and_build_or_resolve_requests(self):
         for arguments in (
+            ['--if-low-space', '--', 'build'],
+            ['--trim-cache', '--if-low-space'],
+            ['--retire-label', 'old', '--dry-run', '--if-low-space'],
             ['--dry-run', '--', 'build'],
             ['--retire-label', 'old', '--', 'build'],
             ['--retire-label', 'old', '--cache-gib', '0'],

@@ -1164,6 +1164,7 @@ pub fn check_initialized_unit_paid_reissues(produce: GroundCommandProducer) {
 /// The original input emitted this Move before the explicit Unit6E0 prior
 /// changed. Decoded commands retain the Event prefix and reach the void
 /// Unit setter's refusal without re-running physical input admission.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn initialized_unit_delayed_move_reaches_original_class_refusal() {
     let corpus = ground_command_corpus();
@@ -1214,6 +1215,7 @@ fn initialized_unit_delayed_move_reaches_original_class_refusal() {
 /// An actual70C610(Cell) call supplies the retained Archive prior. Real
 /// ordinary input/Event then clears it at4C7448 before the class destination.
 /// This is a free-GI component prior, not replay of the early factory rally.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn initialized_gi_move_clears_original_archive_before_destination() {
     let corpus = ground_command_corpus();
@@ -1285,6 +1287,7 @@ fn initialized_gi_move_clears_original_archive_before_destination() {
 /// Actual4D3CC7/4D3DF9 redirects from the initialized original GI. Compare
 /// the real target CanEnter, FNPC selection and class return. The subsequent
 /// AStar path and the unrelated factory map objects are not replayed here.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 #[ignore = "slow; run when changing what it covers"]
 fn initialized_gi_findpath_redirects_match_original_class_returns() {
@@ -1370,6 +1373,7 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
 /// Original Type+EC8=0 is a component contrast after retail initialization.
 /// With Doing27, the input query can emit Move while the independent human
 /// destination-class guard refuses. Compare the actual Event/class outcome.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
@@ -1434,6 +1438,7 @@ fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
 /// The same original DoAction-produced prior at the class boundary has no
 /// Event prelude. House50B730 decides the class's independent human guard.
 /// The setter is void; compare true-RET8 state rather than incidental EAX.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 #[ignore = "slow; run when changing what it covers"]
 fn initialized_gi_deploy_class_contexts_match_original_returns() {
@@ -1662,6 +1667,7 @@ enum OutputRoute {
 /// appends PLACE: the already admitted player event must reach the tail
 /// first, and Exit443C60 copies the new Archive to the retained GI instead of
 /// its previous value.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn two_paid_gi_walk_out_without_a_rally_or_with_one_set_before_place() {
@@ -1673,6 +1679,7 @@ fn two_paid_gi_walk_out_without_a_rally_or_with_one_set_before_place() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 #[ignore = "slow; run when changing what it covers"]
 fn rally_two_paid_gi_consume_archive_walk_to_rally_and_settle() {

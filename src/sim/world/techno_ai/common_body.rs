@@ -2173,6 +2173,98 @@ pub(in crate::sim::world) fn behind_indicator_cell(
         .zip(u16::try_from(coord.y / 256).ok())
 }
 
+/// Return the indicator position only when its cell hides the object.
+#[allow(clippy::too_many_arguments)]
+fn hiding_coord(
+    hidden_occupation: &HiddenOccupationGrid,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    entity: &GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+) -> Option<crate::sim::anim_class::AnimWorldCoord> {
+    behind_indicator_coord(
+        hidden_occupation,
+        entities,
+        terrain_objects,
+        terrain,
+        id,
+        entity,
+        object,
+    )
+    .filter(|&coord| {
+        behind_indicator_cell(coord)
+            .is_some_and(|(rx, ry)| hidden_occupation.cell_hides_objects(occupancy, rx, ry))
+    })
+}
+
+/// A hidden object needs the configured `[General] Behind=` animation
+/// only when it has normal visibility and no indicator of its own.
+fn behind_indicator_type<'r>(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    entity: &GameEntity,
+    rules: &'r RuleSet,
+) -> Option<&'r str> {
+    if entity.behind_anim().is_some()
+        || screen_visual_character(interner, session, fog, alliances, entity, rules) != 0
+    {
+        return None;
+    }
+    rules.general.behind.as_deref()
+}
+
+/// Whether the next indicator update can change state without a wake.
+/// Each failed attempt to create the animation consumes an object ID.
+/// A change in the hidden count wakes the building. At a count of one,
+/// ground occupancy also matters. An Ares custom foundation can leave the
+/// building's reference cell empty, allowing another building to enter or
+/// leave that cell without waking this one.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sim::world) fn behind_indicator_may_act(
+    hidden_occupation: &HiddenOccupationGrid,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    id: u64,
+    entity: &GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    let Some((rx, ry)) = behind_indicator_coord(
+        hidden_occupation,
+        entities,
+        terrain_objects,
+        terrain,
+        id,
+        entity,
+        object,
+    )
+    .and_then(behind_indicator_cell) else {
+        return entity.behind_anim().is_some();
+    };
+    if hidden_occupation.count(rx, ry) == 1
+        && occupancy.listed_layer(rx, ry, id)
+            != Some(crate::sim::movement::locomotor::MovementLayer::Ground)
+    {
+        return true;
+    }
+    if hidden_occupation.cell_hides_objects(occupancy, rx, ry) {
+        behind_indicator_type(interner, session, fog, alliances, entity, rules).is_some()
+    } else {
+        entity.behind_anim().is_some()
+    }
+}
+
 /// `TechnoClass::AI_Update @ 0x006FA24A..0x006FA30C`, before the allied
 /// target drop: an object whose type has `CanBeHidden=` (TechnoType `+0x724`)
 /// and that is not an Aircraft (vt+0x2C 2), standing on a Cell that hides it
@@ -2203,6 +2295,7 @@ pub(in crate::sim::world) fn behind_indicator_cell(
 /// RESIDUAL: when BEHIND's art never bound, the spawn takes a native unique
 /// ID and fails each frame; native instead constructs a default-type Anim
 /// that expires and is rebuilt. Neither draws. No RNG draws or timer writes.
+/// A building that fails it stays awake ([`behind_indicator_may_act`]).
 pub(super) fn behind_indicator_step(
     object_placement_scope_depth: u32,
     substrate: &mut crate::sim::world::ObjectSubstrate,
@@ -2238,8 +2331,9 @@ pub(super) fn behind_indicator_step(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    let coord = behind_indicator_coord(
+    let coord = hiding_coord(
         &substrate.hidden_occupation,
+        &substrate.occupancy,
         &substrate.entities,
         &*terrain_objects,
         resolved_terrain.as_ref(),
@@ -2247,10 +2341,7 @@ pub(super) fn behind_indicator_step(
         entity,
         object,
     );
-    let hidden = coord
-        .and_then(behind_indicator_cell)
-        .is_some_and(|(rx, ry)| substrate.cell_hides_objects(rx, ry));
-    if !hidden {
+    let Some(coord) = coord else {
         // A quiet unit holds no Behind anim (`world::quiet_units`).
         if !substrate.entities.is_quiet(id)
             && let Some(anim) = substrate
@@ -2287,13 +2378,9 @@ pub(super) fn behind_indicator_step(
             );
         }
         return;
-    }
-    if screen_visual_character(&*interner, session, &*fog, alliances, entity, rules) != 0
-        || entity.behind_anim().is_some()
-    {
-        return;
-    }
-    let (Some(name), Some(coord)) = (rules.general.behind.as_deref(), coord) else {
+    };
+    let Some(name) = behind_indicator_type(&*interner, session, &*fog, alliances, entity, rules)
+    else {
         return;
     };
     let type_name = interner.intern(name);

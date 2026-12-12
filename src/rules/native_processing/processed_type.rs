@@ -597,6 +597,11 @@ pub struct ProcessedType {
 /// `0x007480D0`, AnimTypes `0x00428B80`, ParticleSystemTypes `0x00644890`).
 /// Each list is a ReadString into 0x80 bytes whose nonempty read replaces the
 /// list with the non-null answers for its `strtok` tokens. The constructors
+/// `serde(default = "yes")` for Phobos keys that default on.
+fn yes() -> bool {
+    true
+}
+
 /// leave every pointer null and every list empty.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TechnoTypeReferences {
@@ -680,6 +685,30 @@ pub struct TechnoTypeReferences {
     pub(super) convert_water: Option<crate::rules::superweapon_type::DeliveryType>,
     #[serde(default)]
     pub(super) convert_land: Option<crate::rules::superweapon_type::DeliveryType>,
+    /// Phobos `[VehicleType] DeployingAnims=`; a present key replaces the list.
+    #[serde(default)]
+    pub(super) deploying_anims: Vec<String>,
+    /// Phobos `DeployingAnim.KeepUnitVisible=`; default no.
+    #[serde(default)]
+    pub(super) deploying_anim_keep_unit_visible: bool,
+    /// Phobos `DeployingAnim.ReverseForUndeploy=`; default yes.
+    #[serde(default = "yes")]
+    pub(super) deploying_anim_reverse_for_undeploy: bool,
+    /// Phobos `DeployingAnim.UseUnitDrawer=`; default yes.
+    #[serde(default = "yes")]
+    pub(super) deploying_anim_use_unit_drawer: bool,
+    /// Phobos `DeployingAnim.AllowAnyDirection=`; default no.
+    #[serde(default)]
+    pub(super) deploying_anim_allow_any_direction: bool,
+    /// Phobos `[VehicleType] DeployDir=`: `0..7`, or `-1` to disable it.
+    #[serde(default)]
+    pub(super) deploy_dir: Option<i32>,
+    /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
+    #[serde(default)]
+    pub(super) is_simple_deployer_consider_pathfinding: bool,
+    /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: `LandType` bits.
+    #[serde(default)]
+    pub(super) is_simple_deployer_disallowed_land_types: Option<u16>,
 }
 
 impl TechnoTypeReferences {
@@ -703,6 +732,14 @@ impl TechnoTypeReferences {
             unloading_class: None,
             water_image: None,
             deploying_anim: None,
+            deploying_anims: Vec::new(),
+            deploying_anim_keep_unit_visible: false,
+            deploying_anim_reverse_for_undeploy: true,
+            deploying_anim_use_unit_drawer: true,
+            deploying_anim_allow_any_direction: false,
+            deploy_dir: None,
+            is_simple_deployer_consider_pathfinding: false,
+            is_simple_deployer_disallowed_land_types: None,
             enslaves: None,
             spawns: None,
             occupy_weapon: None,
@@ -745,6 +782,16 @@ impl TechnoTypeReferences {
         object.unloading_class.clone_from(&self.unloading_class);
         object.bind_water_image(self.water_image.as_deref());
         object.deploying_anim.clone_from(&self.deploying_anim);
+        object.deploying_anims.clone_from(&self.deploying_anims);
+        object.deploying_anim_keep_unit_visible = self.deploying_anim_keep_unit_visible;
+        object.deploying_anim_reverse_for_undeploy = self.deploying_anim_reverse_for_undeploy;
+        object.deploying_anim_use_unit_drawer = self.deploying_anim_use_unit_drawer;
+        object.deploying_anim_allow_any_direction = self.deploying_anim_allow_any_direction;
+        object.deploy_dir = self.deploy_dir;
+        object.is_simple_deployer_consider_pathfinding =
+            self.is_simple_deployer_consider_pathfinding;
+        object.is_simple_deployer_disallowed_land_types =
+            self.is_simple_deployer_disallowed_land_types;
         object.enslaves.clone_from(&self.enslaves);
         object.spawns.clone_from(&self.spawns);
         object.occupy_weapon.clone_from(&self.occupy_weapon);

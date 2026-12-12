@@ -888,6 +888,10 @@ pub struct RuleSet {
     /// `FlyNoWobbles` overrides. `None` keeps the retail rule, where
     /// `IsDropship` alone disables the Fly wobble.
     fly_no_wobbles: Option<bool>,
+    /// Phobos `[General] AircraftFiringForceScatter=`: the default an
+    /// AircraftType's `FiringForceScatter` overrides. True keeps retail's
+    /// forced Scatter on the target cell.
+    aircraft_firing_force_scatter: bool,
     /// Phobos `[AudioVisual] ShowPowerPlantEnhancerRange=`: the rules switch
     /// for the placement-time enhancer rings.
     pub power_plant_enhancer: crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals,

@@ -703,3 +703,50 @@ fn retail_computer_sends_its_spy_plane_past_the_enemy_base() {
         Some(TargetKind::Cell(TARGET.0 + 2, TARGET.1 + 2))
     );
 }
+
+#[test]
+fn phobos_spawn_distance_height_and_target_facing() {
+    let Some(mut rules) = retail_rules() else {
+        return;
+    };
+    rules.set_phobos_for_test(true);
+    {
+        let ty = rules.object_mut_for_test("SPYP").expect("SPYP type");
+        ty.spawn_distance_from_target = Some(2 * 256);
+        ty.spawn_height = Some(1200);
+    }
+    let (rules, mut sim, americans) = world(rules);
+    charge_super(&mut sim, americans, SPY_PLANE);
+    click(&mut sim, &rules, americans, SPY_PLANE, TARGET);
+
+    let [plane] = spy_planes(&sim)[..] else {
+        panic!("one plane");
+    };
+    let entity = sim.substrate.entities.get(plane).unwrap();
+    let coord = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        sim.map.resolved_terrain.as_ref(),
+    );
+    let target = [
+        i32::from(TARGET.0) * 256 + 128,
+        i32::from(TARGET.1) * 256 + 128,
+    ];
+    let dx = i64::from(coord.x) - i64::from(target[0]);
+    let dy = i64::from(coord.y) - i64::from(target[1]);
+    let distance = ((dx * dx + dy * dy) as f64).sqrt();
+    assert!(
+        (distance - 512.0).abs() <= 2.0,
+        "spawn is two cells from the target, got {distance}"
+    );
+    assert_eq!(
+        crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            sim.map.resolved_terrain.as_ref()
+        ),
+        1200
+    );
+    assert_eq!(
+        entity.body_facing.destination(),
+        crate::util::direction_tables::facing16_between([coord.x, coord.y], target)
+    );
+}

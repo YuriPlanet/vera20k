@@ -1017,6 +1017,7 @@ mod perma_disguise_tests;
 #[path = "building_start_facing_tests.rs"]
 mod building_start_facing_tests;
 
+#[cfg(tests_sim_world_t_z)]
 #[test]
 fn sparse_building_facts_keep_the_original_type_facts_wire_layout() {
     #[derive(serde::Serialize, serde::Deserialize)]
@@ -1077,6 +1078,7 @@ fn sparse_building_facts_keep_the_original_type_facts_wire_layout() {
 }
 
 #[cfg(test)]
+#[cfg(tests_sim_world_t_z)]
 #[test]
 fn zero_speed_infantry_keeps_walk_instance_through_spawn_and_save() {
     use crate::rules::ruleset::RuleSet;
@@ -1127,6 +1129,7 @@ fn zero_speed_infantry_keeps_walk_instance_through_spawn_and_save() {
 /// VERA's old zero-speed gate left it out and a chrono reinforcement then
 /// panicked on the missing instance.
 #[cfg(test)]
+#[cfg(tests_sim_world_t_z)]
 #[test]
 fn zero_speed_jumpjet_unit_keeps_its_constructed_locomotor() {
     use crate::rules::locomotor_type::LocomotorKind;

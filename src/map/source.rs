@@ -1393,6 +1393,20 @@ pub mod test_support {
 mod tests {
     use super::test_support::{TestDirectory, make_new_format_mix_bytes};
 
+    #[cfg(all(unix, not(target_os = "horizon")))]
+    #[test]
+    fn map_readers_reject_symlinks_for_regular_files() {
+        let dir = TestDirectory::new("regular-file");
+        dir.write("real.map", b"map");
+        let file = dir.path().join("real.map");
+        let link = dir.path().join("link.map");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(super::cache::open_regular(&file, false, false).is_ok());
+        assert!(crate::util::file_system::regular_file(&file).is_ok());
+        assert!(super::cache::open_regular(&link, false, false).is_err());
+        assert!(crate::util::file_system::regular_file(&link).is_err());
+    }
+
     #[test]
     fn replay_finds_recorded_bytes_behind_a_mods_same_named_map() {
         let retail = TestDirectory::new("retail-recorded-scenario");

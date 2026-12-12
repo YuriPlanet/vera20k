@@ -559,6 +559,30 @@ impl RuleSet {
         }
     }
 
+    /// Phobos `FootExt::CannotMove` treats a VehicleType whose `Speed` is zero
+    /// as permanently stationary (`src/Ext/Foot/Body.cpp`). The game reads
+    /// `TechnoTypeClass+0x678`; the movement hooks are
+    /// `UnitClass_AssignDestination_DisallowMoving @ 0x00741AA7` and
+    /// `UnitClass_RotationAI_DisallowMoving @ 0x00736B60`. The Phobos switch
+    /// gates the behaviour, but this keyless feature has no own key.
+    pub fn fixed_vehicle_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Vehicle
+            && ty.speed == 0
+    }
+
+    /// Phobos `NoTurret.TrackTarget`: the VehicleType's nullable override, then
+    /// `[General]`, effective only while the Phobos switch is on. The two
+    /// consumers are `UnitClass_GetFireError @ 0x007410BB` and
+    /// `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E`.
+    pub fn no_turret_track_target_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Vehicle
+            && ty
+                .no_turret_track_target
+                .unwrap_or(self.general.no_turret_track_target)
+    }
+
     /// Phobos `ApproachTarget.PursuitTarget`: the type's value, effective
     /// only while the Phobos switch is on.
     pub fn approach_target_pursuit_for(&self, ty: &ObjectType) -> bool {
@@ -698,6 +722,20 @@ impl RuleSet {
             ty.fly_no_wobbles(),
             self.fly_no_wobbles,
             ty.is_dropship(),
+        )
+    }
+
+    /// Phobos `FiringForceScatter`, resolved the way the Mission_Attack hooks
+    /// at `0x0041847E`, `0x004186DD`, `0x0041882C`, `0x0041893B`,
+    /// `0x00418A4A` and `0x00418B46` resolve it: the AircraftType's own
+    /// value, then `[General] AircraftFiringForceScatter`, whose constructor
+    /// default is true. `false` skips the forced Scatter; Phobos off keeps
+    /// retail.
+    pub fn firing_force_scatter_for(&self, ty: &ObjectType) -> bool {
+        crate::rules::phobos_firing_force_scatter::resolve(
+            self.phobos(),
+            ty.firing_force_scatter(),
+            self.aircraft_firing_force_scatter,
         )
     }
 

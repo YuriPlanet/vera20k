@@ -1376,6 +1376,53 @@ pub fn techno_can_fire_at_target(
     })
 }
 
+/// [`techno_can_fire_at_target`] with a caller-chosen weapon record, the
+/// shape Phobos' `KeepTargetOnMove` needs after it temporarily adds its
+/// `ExtraDistance` to `WeaponType::Range`. The source, target class and every
+/// other InRange gate stay the same owner as the ordinary check; only the
+/// weapon argument differs, so a caller must have resolved it through
+/// `GetWeapon`/`SelectWeapon` first.
+pub(crate) fn in_range_with_weapon(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    interner: &StringInterner,
+    attacker_id: u64,
+    target: &TargetKind,
+    terrain: &ResolvedTerrainGrid,
+    los: &line_of_fire::LineOfFireInputs<'_>,
+    weapon: &WeaponType,
+    rules: &RuleSet,
+) -> bool {
+    let Some(attacker) = entities.get(attacker_id) else {
+        return false;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let target = RangeTarget::from_target(target, entities, terrain_objects, terrain);
+    let mut memo = RangeMemo::default();
+    let Some(source) = fire_source_for_target(
+        attacker,
+        target,
+        weapon,
+        &cells,
+        (rules, interner),
+        &mut memo,
+    ) else {
+        return false;
+    };
+    compute_range_target(
+        attacker,
+        source,
+        target,
+        weapon,
+        rules,
+        interner,
+        &cells,
+        los,
+        Some(entities),
+        &mut memo,
+    )
+}
+
 /// CanFireAtTarget6F7780 with an explicit native map-query identity. This is
 /// the same selected-weapon/source/InRange chain for simulation and input.
 /// Ordinary callers select against `Some(target)`; the deployed Unit action

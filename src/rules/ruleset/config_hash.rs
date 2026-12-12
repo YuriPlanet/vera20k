@@ -1,7 +1,7 @@
 //! `RuleSet::simulation_config_hash`: the compatibility identity of the
 //! loaded rules and the ART inputs bound to them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use crate::rules::object_type::ObjectCategory;
@@ -377,6 +377,10 @@ impl RuleSet {
             }
         }
         if self.phobos {
+            if !self.combat_damage.phobos_missile_spawn_attack_cell {
+                b"phobos-missile-spawn-attack-cell-off-v1".hash(&mut hasher);
+                false.hash(&mut hasher);
+            }
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.
@@ -457,6 +461,46 @@ impl RuleSet {
                         (
                             (object.category, object.id.to_ascii_uppercase()),
                             object.phobos_parasite_allow_water_exit,
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
+            // Phobos crush tilt and slowdown keys change vehicle motion and
+            // the crush speed cap. Fold them only when a game authors a global
+            // or type key, so a stock game keeps its old digest.
+            let crush_tilt_changed = self.general.crush_slowdown_multiplier.is_some()
+                || self.general.skip_crush_slowdown.is_some()
+                || self.object_list.iter().any(|object| {
+                    object.phobos_tilts_when_crushes_vehicles.is_some()
+                        || object.phobos_tilts_when_crushes_overlays.is_some()
+                        || object.phobos_crush_forward_tilt_per_frame.is_some()
+                        || object.phobos_crush_overlay_extra_forward_tilt.is_some()
+                        || object.phobos_crush_slowdown_multiplier.is_some()
+                        || object.phobos_skip_crush_slowdown.is_some()
+                });
+            if crush_tilt_changed {
+                b"phobos-crush-tilt-v1".hash(&mut hasher);
+                (
+                    self.general.crush_slowdown_multiplier.map(f64::to_bits),
+                    self.general.skip_crush_slowdown,
+                )
+                    .hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.phobos_tilts_when_crushes_vehicles,
+                                object.phobos_tilts_when_crushes_overlays,
+                                object.phobos_crush_forward_tilt_per_frame.map(f64::to_bits),
+                                object
+                                    .phobos_crush_overlay_extra_forward_tilt
+                                    .map(f64::to_bits),
+                                object.phobos_crush_slowdown_multiplier.map(f64::to_bits),
+                                object.phobos_skip_crush_slowdown,
+                            ),
                         )
                     })
                     .collect::<BTreeMap<_, _>>()
@@ -712,32 +756,75 @@ impl RuleSet {
             // ApproachTarget.PursuitTarget and StopWhenInRange change where a
             // mover ends up and when it stops; hash only authored values so a
             // Phobos game without them keeps its earlier digest.
-            let approach_targets: BTreeMap<
-                (crate::rules::object_type::ObjectCategory, String),
-                _,
-            > = self
-                .object_list
-                .iter()
-                .filter(|object| {
-                    object.approach_target_pursuit_target()
-                        || object.approach_target_stop_when_in_range().is_some()
-                })
-                .map(|object| {
-                    (
-                        (object.category, object.id.to_ascii_uppercase()),
+            let approach_targets: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.approach_target_pursuit_target()
+                            || object.approach_target_stop_when_in_range().is_some()
+                    })
+                    .map(|object| {
                         (
-                            object.approach_target_pursuit_target(),
-                            object.approach_target_stop_when_in_range(),
-                        ),
-                    )
-                })
-                .collect();
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.approach_target_pursuit_target(),
+                                object.approach_target_stop_when_in_range(),
+                            ),
+                        )
+                    })
+                    .collect();
             if self.general.approach_target_stop_when_in_range || !approach_targets.is_empty() {
                 b"phobos-approach-target-v1".hash(&mut hasher);
                 self.general
                     .approach_target_stop_when_in_range
                     .hash(&mut hasher);
                 approach_targets.hash(&mut hasher);
+            }
+            // KeepTargetOnMove changes whether a mover keeps firing at what it
+            // already had; hash only types that author it.
+            let keep_targets: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| object.keep_target_on_move)
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.keep_target_on_move_weapon,
+                                object.keep_target_on_move_no_more_pursuit,
+                                object.keep_target_on_move_extra_distance,
+                            ),
+                        )
+                    })
+                    .collect();
+            if !keep_targets.is_empty() {
+                b"phobos-keep-target-on-move-v1".hash(&mut hasher);
+                keep_targets.hash(&mut hasher);
+            }
+            // FiringForceScatter changes whether an aircraft's attack pushes
+            // the target cell's units to move. The stock and global-true
+            // answers add nothing; otherwise hash the global and the authored
+            // aircraft values that resolve against it.
+            let scatter_values: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                            && object.firing_force_scatter().is_some()
+                    })
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            object.firing_force_scatter(),
+                        )
+                    })
+                    .collect();
+            if !self.aircraft_firing_force_scatter
+                || scatter_values.values().any(|value| *value == Some(false))
+            {
+                b"phobos-firing-force-scatter-v1".hash(&mut hasher);
+                self.aircraft_firing_force_scatter.hash(&mut hasher);
+                scatter_values.hash(&mut hasher);
             }
         }
         // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
@@ -755,6 +842,62 @@ impl RuleSet {
         if self.phobos && !deploy_ammo.is_empty() {
             b"phobos-ammo-add-on-deploy-v1".hash(&mut hasher);
             deploy_ammo.hash(&mut hasher);
+        }
+        // Phobos `FootExt::CannotMove`: `Speed=0` makes a Vehicle stationary.
+        // Only a Phobos game reaches the behaviour, so a stock game keeps its
+        // earlier digest even when a retail type happens to have Speed 0.
+        let fixed_vehicles: BTreeSet<String> = self
+            .object_list
+            .iter()
+            .filter(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Vehicle
+                    && object.speed == 0
+            })
+            .map(|object| object.id.to_ascii_uppercase())
+            .collect();
+        if self.phobos && !fixed_vehicles.is_empty() {
+            b"phobos-fixed-vehicles-v1".hash(&mut hasher);
+            fixed_vehicles.hash(&mut hasher);
+        }
+        // Phobos `NoTurret.TrackTarget` is effective through the nullable
+        // VehicleType override and the global. Hash only effective overrides,
+        // and only while the extension switch is on.
+        let track_target: BTreeMap<String, bool> = self
+            .object_list
+            .iter()
+            .filter(|object| object.category == crate::rules::object_type::ObjectCategory::Vehicle)
+            .filter_map(|object| {
+                object
+                    .no_turret_track_target
+                    .map(|value| (object.id.to_ascii_uppercase(), value))
+            })
+            .collect();
+        if self.phobos && (self.general.no_turret_track_target || !track_target.is_empty()) {
+            b"phobos-no-turret-track-target-v1".hash(&mut hasher);
+            self.general.no_turret_track_target.hash(&mut hasher);
+            track_target.hash(&mut hasher);
+        }
+        // Phobos `AircraftTypeExt::SpawnDistanceFromTarget` and `SpawnHeight`
+        // move and raise reinforcement aircraft. Hash only authored values,
+        // and only while the extension switch is on, so a stock game or a
+        // Phobos game that authors neither key keeps its earlier digest.
+        let reinforcement_aircraft: BTreeMap<String, (Option<i32>, Option<i32>)> = self
+            .object_list
+            .iter()
+            .filter(|object| object.category == crate::rules::object_type::ObjectCategory::Aircraft)
+            .filter(|object| {
+                object.spawn_distance_from_target.is_some() || object.spawn_height.is_some()
+            })
+            .map(|object| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    (object.spawn_distance_from_target, object.spawn_height),
+                )
+            })
+            .collect();
+        if self.phobos && !reinforcement_aircraft.is_empty() {
+            b"phobos-reinforcement-aircraft-spawn-v1".hash(&mut hasher);
+            reinforcement_aircraft.hash(&mut hasher);
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
@@ -1573,6 +1716,23 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        b"vehicle-deploy-settings-v1".hash(&mut hasher);
+        Self::by_upper_id(self.object_list.iter().map(|object| {
+            (
+                &object.id,
+                (
+                    object.deploy_dir,
+                    &object.deploying_anims,
+                    object.deploying_anim_keep_unit_visible,
+                    object.deploying_anim_reverse_for_undeploy,
+                    object.deploying_anim_use_unit_drawer,
+                    object.deploying_anim_allow_any_direction,
+                    object.is_simple_deployer_consider_pathfinding,
+                    object.is_simple_deployer_disallowed_land_types,
+                ),
+            )
+        }))
+        .hash(&mut hasher);
         Self::by_upper_id(
             self.projectile_entries()
                 .map(|(id, projectile)| (id, &projectile.shrapnel_weapon)),
@@ -1691,12 +1851,16 @@ impl RuleSet {
                 b"phobos-airburst-globals-v1".hash(&mut hasher);
                 self.phobos_airburst.hash(&mut hasher);
             }
-            if self.phobos_globals != Default::default() {
+            if !self.phobos_globals.rules_digest_default() {
                 // `PhobosGlobals` carries the shrapnel, invoker and laser
-                // defaults beside the beacon placement settings, so the tag
-                // names the whole struct rather than one feature.
+                // defaults beside the beacon placement settings. The
+                // per-mode IFV type-selection switch is a client input and
+                // stays out of this digest; hash it off so a game without it
+                // keeps the same digest for its other globals.
                 b"phobos-globals-v3".hash(&mut hasher);
-                self.phobos_globals.hash(&mut hasher);
+                let mut gameplay = self.phobos_globals;
+                gameplay.type_select_use_ifv_mode = false;
+                gameplay.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()
@@ -2141,6 +2305,10 @@ impl RuleSet {
         if self.general.per_factory_queues {
             b"per-factory-queues".hash(&mut hasher);
         }
+        // Routes and the number of re-paths answered in a frame can change.
+        if self.general.astar_corridor {
+            b"astar-corridor-v17".hash(&mut hasher);
+        }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.
         if !self.general.collapse_isolated_fences {
@@ -2332,6 +2500,24 @@ impl RuleSet {
             if !crate_goodie_rerolls.is_empty() {
                 b"phobos-crate-goodie-reroll-v1".hash(&mut hasher);
                 crate_goodie_rerolls.hash(&mut hasher);
+            }
+            let sinking_globals = (
+                self.general.sinkable,
+                self.general.sink_speed,
+                self.general.sinkable_squid_grab,
+            );
+            let sinking_types = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let value = (
+                    object.sinkable,
+                    object.sink_speed,
+                    object.sinkable_squid_grab,
+                );
+                (value != (None, None, None)).then_some((&object.id, value))
+            }));
+            if sinking_globals != (None, 5, true) || !sinking_types.is_empty() {
+                b"phobos-sinking-v1".hash(&mut hasher);
+                sinking_globals.hash(&mut hasher);
+                sinking_types.hash(&mut hasher);
             }
         }
         self.combat_damage.splash_list.hash(&mut hasher);
@@ -2689,12 +2875,17 @@ impl RuleSet {
 
     /// The picture-only AnimTypes a simulation owner waits on, which
     /// [`Self::file_inputs_hash`] folds with the ones that affect play: each
-    /// unit's `DeployingAnim=`, the Psychic Dominator's two and the Lightning
-    /// Storm's clouds.
+    /// unit's `DeployingAnim=` and `DeployingAnims=`, the Psychic Dominator's
+    /// two and the Lightning Storm's clouds.
     fn paced_anims(&self) -> impl Iterator<Item = &str> {
         self.object_list
             .iter()
             .filter_map(|object| object.deploying_anim.as_deref())
+            .chain(
+                self.object_list
+                    .iter()
+                    .flat_map(|object| object.deploying_anims.iter().map(String::as_str)),
+            )
             .chain([
                 self.general.dominator_first_anim.as_str(),
                 self.general.dominator_second_anim.as_str(),
@@ -2796,6 +2987,10 @@ impl RuleSet {
             name.hash(hasher);
             object.powered.hash(hasher);
             object.powered_special.hash(hasher);
+            if self.phobos() && object.phobos_powered_kill_spawns {
+                b"phobos-powered-kill-spawns-v1".hash(hasher);
+                true.hash(hasher);
+            }
             let entry = self
                 .art_registry
                 .resolve_metadata_entry(&object.id, &object.image);

@@ -823,6 +823,107 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
 }
 
 #[test]
+fn build_area_origin_cells_match_the_placement_proximity_query() {
+    let rules = placement_radius_rules();
+    let mut sim = placement_sim();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    spawn_structure(&mut sim, &rules, 2, "Americans", "GACNST", 14, 10);
+    for provider in [1, 2] {
+        sim.remove_entity_occupancy(provider);
+        stamp_type_foundation(&mut sim, &rules, provider);
+        assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
+    }
+    let owner = sim.interner.get("Americans").unwrap();
+    let obj = rules.object("GAPOWR").unwrap();
+    let origins: std::collections::BTreeSet<_> = sim
+        .build_area_origin_cells(&rules, owner, obj)
+        .into_iter()
+        .collect();
+    assert!(origins.contains(&(12, 10)), "overlapping areas merge");
+    assert!(!origins.contains(&(10, 10)), "the provider footprint is excluded");
+    assert!(!origins.contains(&(20, 10)));
+    for ry in 4..=22 {
+        for rx in 4..=24 {
+            assert_eq!(
+                origins.contains(&(rx, ry)),
+                sim.is_within_build_area(&rules, "Americans", obj, rx, ry),
+                "origin ({rx}, {ry})"
+            );
+        }
+    }
+}
+
+#[test]
+fn build_area_perimeter_cells_include_the_whole_foundation() {
+    let rules = placement_radius_rules();
+    let mut sim = placement_sim();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    sim.remove_entity_occupancy(1);
+    stamp_type_foundation(&mut sim, &rules, 1);
+    assert!(sim.mark_entity_put(1, crate::sim::world::UninitContext::new(&rules)));
+    let owner = sim.interner.get("Americans").unwrap();
+    let obj = rules.object("GAPOWR").unwrap();
+    let origins = sim.build_area_origin_cells(&rules, owner, obj);
+    let southern_origin = origins
+        .iter()
+        .copied()
+        .max_by_key(|&(_, ry)| ry)
+        .expect("a provider admits origins");
+    let (width, height) = obj.foundation.dimensions();
+    assert!(height > 1, "GAPOWR must exercise a multi-row foundation");
+    let bottom_right = (
+        southern_origin.0 + width - 1,
+        southern_origin.1 + height - 1,
+    );
+    assert!(
+        !origins.contains(&bottom_right),
+        "the origin grid stops above the southern foundation edge"
+    );
+
+    let terrain = sim.resolved_terrain().unwrap();
+    let area: std::collections::BTreeSet<_> = crate::sim::production::build_area_foundation_cells(
+        obj,
+        &origins,
+        terrain.width(),
+        terrain.height(),
+    )
+    .into_iter()
+    .collect();
+    assert!(
+        area.contains(&bottom_right),
+        "the perimeter must include the southernmost foundation's bottom row"
+    );
+}
+
+#[test]
+fn build_area_foundation_cells_keep_custom_shapes_and_map_edges() {
+    let rules = placement_radius_rules();
+    let obj = rules.object("GAPOWR").unwrap();
+    assert_eq!(
+        crate::sim::production::build_area_foundation_cells(obj, &[(62, 62)], 64, 64),
+        vec![(62, 62), (62, 63), (63, 62), (63, 63)],
+        "a foundation at the map edge is clipped to the map"
+    );
+    assert_eq!(
+        crate::sim::production::build_area_foundation_cells(obj, &[(63, 63)], 64, 64),
+        vec![(63, 63)],
+        "cells beyond the map are not part of the perimeter"
+    );
+
+    let row = crate::rules::foundation::custom_tests::native_rows()
+        .into_iter()
+        .find(|row| row["name"] == "sparse_holes")
+        .unwrap();
+    let rules = crate::rules::foundation::custom_tests::rules(&row);
+    let obj = rules.object("CUSTOM_TEST").unwrap();
+    assert_eq!(
+        crate::sim::production::build_area_foundation_cells(obj, &[(10, 10)], 64, 64),
+        vec![(9, 10), (10, 10), (10, 11), (11, 11)],
+        "a custom foundation keeps its holes rather than filling its bounding box"
+    );
+}
+
+#[test]
 fn wall_preview_hides_the_connecting_line_when_the_origin_is_blocked() {
     let ini = IniFile::from_str(
         "[Countries]\n0=Americans\n[BuildingTypes]\n0=GACNST\n1=GAWALL\n\
@@ -980,6 +1081,14 @@ fn base_normal_false_structures_do_not_extend_build_area() {
         stamp_type_foundation(&mut sim, &rules, provider);
         assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
     }
+    let owner = sim.interner.get("Americans").unwrap();
+    let obj = rules.object("GAPOWR").unwrap();
+    let origins: std::collections::BTreeSet<_> = sim
+        .build_area_origin_cells(&rules, owner, obj)
+        .into_iter()
+        .collect();
+    assert!(!origins.contains(&(12, 10)), "BaseNormal=no lends no area");
+    assert!(origins.contains(&(52, 50)), "the real yard still lends area");
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
     let preview = preview_at(&sim, &rules, "Americans", "GAPOWR", (12, 10), None);
@@ -1012,6 +1121,13 @@ fn build_off_ally_lends_an_eligible_allied_provider_only_while_enabled() {
             stamp_type_foundation(&mut sim, &rules, provider);
             assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
         }
+        let owner = sim.interner.get("Americans").unwrap();
+        let obj = rules.object("GAPOWR").unwrap();
+        let origins: std::collections::BTreeSet<_> = sim
+            .build_area_origin_cells(&rules, owner, obj)
+            .into_iter()
+            .collect();
+        assert_eq!(origins.contains(&(12, 10)), admitted);
         ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
         let placed = place_building(&mut sim, &rules, "Americans", "GAPOWR", (12, 10), None);

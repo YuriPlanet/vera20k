@@ -457,11 +457,12 @@ pub(crate) fn omni_fire_turn(
     if !matches!(code, FireError::Ok | FireError::Rearm) {
         return None;
     }
-    if code == FireError::Rearm
-        && !obj
-            .no_turret_track_target
-            .unwrap_or(rules.general.no_turret_track_target)
-    {
+    // Phobos `FootExt::CannotMove`: a stationary Vehicle turns neither its
+    // hull nor a Jumpjet's locomotion facing, even for OmniFire.
+    if rules.fixed_vehicle_for(obj) {
+        return None;
+    }
+    if code == FireError::Rearm && !rules.no_turret_track_target_for(obj) {
         return None;
     }
     let weapon = selected?.weapon;
@@ -1275,6 +1276,7 @@ fn compute_pure_unit(
         obj.turret_rot,
         binary_frame,
         view.rules.ra2(),
+        view.rules.fixed_vehicle_for(obj),
     );
     // A Drive or Ship unit whose hull turns is moving
     // (`DriveLocomotionClass::Is_Moving_Now`), and a mover is not ready to

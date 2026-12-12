@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::FacingClass;
+use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::rng::SimRng;
 use crate::sim::world::cell_objects;
 use crate::sim::world::map_size_diamond;
@@ -32,6 +33,7 @@ RefundPercent=50%
 5=SHIP
 6=SKIFF
 7=SUB
+8=EQUALSHIP
 [AircraftTypes]
 0=JET
 [BuildingTypes]
@@ -81,6 +83,15 @@ SpeedType=Float
 MovementZone=Water
 Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}
 Weight=4
+Explosion=EXPA,EXPB,EXPC
+[EQUALSHIP]
+Strength=100
+Naval=yes
+Speed=6
+SpeedType=Float
+MovementZone=Water
+Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}
+Weight=3
 Explosion=EXPA,EXPB,EXPC
 [SKIFF]
 Strength=100
@@ -1792,4 +1803,178 @@ fn stock_destroy_anim_pick_keeps_its_one_draw_and_no_death_facts() {
     assert_eq!(anim.invoker(), None);
     assert!(!anim.from_death_unit());
     assert_eq!(anim.death_unit_facing(), None);
+}
+
+/// Phobos `UnitTypeExt::Sinkable` overrides the stock type gate at
+/// `0x737DE2`: `yes` lets a non-Naval, under-weight vehicle sink on Water,
+/// while `no` makes a stock deep-draught ship use `Death_Explosion`.
+#[test]
+fn phobos_sinkable_overrides_the_stock_type_gate() {
+    let text = RULES
+        .replace(
+            "[PLAIN]\nStrength=100\n",
+            "[PLAIN]\nStrength=100\nSpeedType=Float\nMovementZone=Water\nSinkable=yes\n",
+        )
+        .replace(
+            "[SHIP]\nStrength=100\n",
+            "[SHIP]\nStrength=100\nSinkable=no\n",
+        );
+    let rules = rules_from(&text);
+    assert!(rules.phobos(), "a Sinkable key turns Phobos on");
+
+    let mut sim = water_cell_sim(&rules, true);
+    let plain = spawn(&mut sim, &rules, "PLAIN", 12, 12);
+    kill(&mut sim, &rules, plain);
+    assert!(
+        anims(&sim).is_empty(),
+        "Sinkable=yes bypasses Naval/Weight and plays no explosion"
+    );
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(plain)
+            .unwrap()
+            .sinking
+            .is_active()
+    );
+
+    let mut sim = water_cell_sim(&rules, true);
+    let ship = spawn(&mut sim, &rules, "SHIP", 12, 12);
+    kill(&mut sim, &rules, ship);
+    assert!(
+        !anims(&sim).is_empty(),
+        "Sinkable=no suppresses a stock ship's sinking path"
+    );
+    assert!(
+        !sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .sinking
+            .is_active()
+    );
+}
+
+/// With Phobos on and no `Sinkable=` key, Phobos's strict `Weight >` default
+/// applies; the stock gate keeps `>=` when Phobos is off.
+#[test]
+fn phobos_sinkable_default_uses_the_phobos_strict_weight_gate() {
+    let stock = rules_from(RULES);
+    assert!(!stock.phobos());
+    let phobos = rules_from(&RULES.replace(
+        "[General]\n",
+        "[General]\nPhobos=yes\n",
+    ));
+    assert!(phobos.phobos(), "the explicit switch turns Phobos on");
+
+    let mut sim = water_cell_sim(&stock, true);
+    let stock_ship = spawn(&mut sim, &stock, "EQUALSHIP", 12, 12);
+    kill(&mut sim, &stock, stock_ship);
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(stock_ship)
+            .unwrap()
+            .sinking
+            .is_active(),
+        "the stock `>=` gate sinks a hull at the exact threshold"
+    );
+    assert!(anims(&sim).is_empty());
+
+    let mut sim = water_cell_sim(&phobos, true);
+    let phobos_ship = spawn(&mut sim, &phobos, "EQUALSHIP", 12, 12);
+    kill(&mut sim, &phobos, phobos_ship);
+    assert!(
+        !sim.test_parts()
+            .substrate
+            .entities
+            .get(phobos_ship)
+            .unwrap()
+            .sinking
+            .is_active(),
+        "Phobos's strict `Weight >` default explodes a hull at the exact threshold"
+    );
+    assert!(
+        !anims(&sim).is_empty(),
+        "the no-sink path plays the ordinary death explosion"
+    );
+}
+
+/// `[General] Sinkable=` supplies the default, and a per-type key wins.
+#[test]
+fn phobos_global_sinkable_default_yields_to_the_type() {
+    let text = RULES
+        .replace("[General]\n", "[General]\nSinkable=yes\n")
+        .replace(
+            "[PLAIN]\nStrength=100\n",
+            "[PLAIN]\nStrength=100\nSpeedType=Float\nMovementZone=Water\n",
+        )
+        .replace(
+            "[SKIFF]\nStrength=100\n",
+            "[SKIFF]\nStrength=100\nSinkable=no\n",
+        );
+    let rules = rules_from(&text);
+    assert!(rules.phobos());
+
+    let mut sim = water_cell_sim(&rules, true);
+    let global = spawn(&mut sim, &rules, "PLAIN", 12, 12);
+    kill(&mut sim, &rules, global);
+    assert!(
+        anims(&sim).is_empty(),
+        "the global default lets a non-Naval vehicle sink"
+    );
+
+    let mut sim = water_cell_sim(&rules, true);
+    let local = spawn(&mut sim, &rules, "SKIFF", 12, 12);
+    kill(&mut sim, &rules, local);
+    assert!(
+        !anims(&sim).is_empty(),
+        "the per-type Sinkable=no wins over the global yes"
+    );
+}
+
+/// Phobos `0x7364DC` replaces the native five-lepton step with the type's
+/// `SinkSpeed=`, defaulting to `[General] SinkSpeed=` (5).
+#[test]
+fn phobos_sink_speed_changes_the_per_frame_descent() {
+    let text = RULES.replace(
+        "[SHIP]\nStrength=100\n",
+        "[SHIP]\nStrength=100\nSinkSpeed=11\n",
+    );
+    let rules = rules_from(&text);
+    let mut sim = water_cell_sim(&rules, true);
+    let ship = spawn(&mut sim, &rules, "SHIP", 12, 12);
+    kill(&mut sim, &rules, ship);
+    let before = position_world_coord(
+        &sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .position,
+    )
+    .z;
+    sim.tick_ship_sinking(
+        ship,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let after = position_world_coord(
+        &sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .position,
+    )
+    .z;
+    assert_eq!(
+        after,
+        before - 11,
+        "SinkSpeed=11 replaces the stock five-lepton descent"
+    );
 }

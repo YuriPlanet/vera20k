@@ -251,6 +251,14 @@ pub struct GeneralRules {
     /// parasite let go in water may exit. `None` keeps the original answer,
     /// the owner type's `Naval=` byte; a type's own key overrides this value.
     pub parasite_allow_water_exit: Option<bool>,
+    /// Phobos `[General] CrushSlowdownMultiplier=` (nullable, default 0.2):
+    /// the speed-fraction cap while a `MovementZone=CrusherAll` vehicle slows
+    /// down for a crush. A vehicle type's own key overrides it.
+    pub crush_slowdown_multiplier: Option<f64>,
+    /// Phobos `[General] SkipCrushSlowdown=` (nullable, default false):
+    /// whether a crushing vehicle skips the crush speed cap entirely. A
+    /// vehicle type's own key overrides it.
+    pub skip_crush_slowdown: Option<bool>,
     /// Phobos `[AudioVisual] Pips.SelfHeal.Infantry=` — the PIPS.SHP frame
     /// pair: X is the infantry self-heal arm, Y the vehicle arm.
     pub self_heal_pips_infantry: [i32; 2],
@@ -513,6 +521,14 @@ pub struct GeneralRules {
     /// for a non-retail INI missing the key. A type's own `FlightLevel=`
     /// overrides it through `ObjectType::flight_level`.
     pub flight_level: i32,
+    /// Phobos `[General] ExtendedAircraftMissions=` (default false): aircraft
+    /// accept planning waypoints, attack-move, area guard and the rest of the
+    /// extended mission family.
+    pub extended_aircraft_missions: bool,
+    /// Phobos `[General] ExtendedAircraftMissions.UnlandDamage=` (default
+    /// -1): damage an airborne `AirportBound=` aircraft takes every four
+    /// frames while it has no dock. Negative values crash it immediately.
+    pub extended_aircraft_missions_unland_damage: i32,
     /// `[General] AttackingAircraftSightRange=` (`Rules+0x18`, ReadInt at
     /// `0x00670F2E` over the constructor's 5, `0x00665682`): the radius
     /// `AircraftClass::Fire_At` reveals around the current player's shooting
@@ -1613,6 +1629,9 @@ pub struct GeneralRules {
     /// each player factory building (Construction Yard, Barracks, War Factory,
     /// Airbase, Naval Yard) maintains its own independent production queue.
     pub per_factory_queues: bool,
+    /// Experimental `[General] AStarCorridor=yes` keeps the A* frontier
+    /// when a mover needs a detour outside its initial corridor.
+    pub astar_corridor: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
     /// match admits (`0x00732C61..0x00732C83`). Read in every build as a Phobos
@@ -1790,6 +1809,21 @@ pub struct GeneralRules {
     /// (`0x00737E00..0x00737E16`). Parsed like `Weight=` so the two compare
     /// as native doubles do on stock values (3.0 against 1..5).
     pub ship_sinking_weight: SimFixed,
+    /// Phobos `RulesExt::Sinkable` (`[General] Sinkable=`, `Nullable<bool>`):
+    /// the game-wide default for `UnitTypeExt::Sinkable`. Unset keeps the
+    /// original gate (`Weight >= ShipSinkingWeight`, `Naval=`, not
+    /// `Underwater=` and not `Organic=`); `yes` lets any vehicle on Water enter
+    /// the sinking death path. Per-type `Sinkable=` wins.
+    pub sinkable: Option<bool>,
+    /// Phobos `RulesExt::SinkSpeed` (`[General] SinkSpeed=`, `Valueable<int>`):
+    /// leptons per frame a surface vehicle falls while sinking. The native
+    /// subtraction is 5; Phobos replaces the difference from that default.
+    /// `UnitTypeExt::SinkSpeed` wins per type.
+    pub sink_speed: i32,
+    /// Phobos `RulesExt::Sinkable_SquidGrab` (`[General] Sinkable.SquidGrab=`,
+    /// `Valueable<bool>`): the game-wide default for whether a Giant Squid cull
+    /// sinks its victim directly. The per-type key wins.
+    pub sinkable_squid_grab: bool,
 
     // -- Cliff/slope movement coefficients ([General]) --
     // Rules +0x768/+0x770/+0x778/+0x780, each `ReadDouble` over its current
@@ -2268,9 +2302,7 @@ pub(crate) fn default_missing_cameo() -> String {
 /// ceil(rate × 900), taken at full double precision (no tenths rounding).
 /// Clamped to `u16::MAX` to keep the frame threshold in range.
 pub(crate) fn dump_gate_frames(rate_minutes: f64) -> u16 {
-    (rate_minutes * 900.0)
-        .clamp(0.0, u16::MAX as f64)
-        .ceil() as u16
+    (rate_minutes * 900.0).clamp(0.0, u16::MAX as f64).ceil() as u16
 }
 
 impl Default for GeneralRules {
@@ -2333,6 +2365,8 @@ impl Default for GeneralRules {
             explodes_kill_passengers: true,
             explodes_during_buildup: true,
             parasite_allow_water_exit: None,
+            crush_slowdown_multiplier: None,
+            skip_crush_slowdown: None,
             self_heal_pips_infantry: [13, 20],
             self_heal_pips_units: [13, 20],
             self_heal_pips_buildings: [13, 20],
@@ -2398,6 +2432,8 @@ impl Default for GeneralRules {
             line_trail_color_override: [0; 3],
             chrono_beam_color: [0; 3],
             flight_level: 500,
+            extended_aircraft_missions: false,
+            extended_aircraft_missions_unland_damage: -1,
             attacking_aircraft_sight_range: 5,
             display_cruise_height: 400, // Rules constructor665C3A
             jumpjet_defaults: JumpjetDefaults::default(),
@@ -2666,6 +2702,7 @@ impl Default for GeneralRules {
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
             per_factory_queues: false,
+            astar_corridor: false,
             building_type_selectable: false,
             ai_fire_sale: true,
             ai_fire_sale_delay: 0,
@@ -2708,6 +2745,9 @@ impl Default for GeneralRules {
                 0x3fe0_0000_0000_0000,
             ),
             ship_sinking_weight: SimFixed::lit("3.0"),
+            sinkable: None,
+            sink_speed: 5,
+            sinkable_squid_grab: true,
             // RulesClass constructor 0x6660BE..0x6660ED.
             tracked_uphill: NativeF64Bits::ONE,
             tracked_downhill: NativeF64Bits::ONE,
@@ -3555,6 +3595,12 @@ impl GeneralRules {
             parasite_allow_water_exit: phobos_read(|| {
                 general.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),
+            crush_slowdown_multiplier: phobos_read(|| {
+                general.read_phobos_nullable_double("CrushSlowdownMultiplier", None)
+            }),
+            skip_crush_slowdown: phobos_read(|| {
+                general.read_phobos_nullable_bool("SkipCrushSlowdown", None)
+            }),
             // Phobos reads these Point2D values from `[AudioVisual]`.
             self_heal_pips_infantry: phobos_read(|| {
                 audio_visual.read_phobos_int_pair(
@@ -3686,6 +3732,12 @@ impl GeneralRules {
             subterranean_height: phobos_read(|| general.read_int("SubterraneanHeight", -0x100)),
             subterranean_speed: phobos_read(|| general.read_speed_double("SubterraneanSpeed", 19)),
             flight_level: general.read_int("FlightLevel", 500),
+            extended_aircraft_missions: phobos_read(|| {
+                general.read_bool("ExtendedAircraftMissions", false)
+            }),
+            extended_aircraft_missions_unland_damage: phobos_read(|| {
+                general.read_int("ExtendedAircraftMissions.UnlandDamage", -1)
+            }),
             attacking_aircraft_sight_range: general.read_int(
                 "AttackingAircraftSightRange",
                 defaults.attacking_aircraft_sight_range,
@@ -4058,6 +4110,7 @@ impl GeneralRules {
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
             per_factory_queues: general.read_bool("PerFactoryQueues", false),
+            astar_corridor: general.read_bool("AStarCorridor", false),
             building_type_selectable: phobos_read(|| {
                 general.read_bool("BuildingTypeSelectable", false)
             }),
@@ -4092,7 +4145,9 @@ impl GeneralRules {
             approach_target_reset_multiplier: general.read_int("ApproachTargetResetMultiplier", 1),
             chrono_harv_too_far_distance: general.read_int("ChronoHarvTooFarDistance", 50),
             harvester_load_rate: general.read_int("HarvesterLoadRate", 2),
-            harvester_dump_frames: dump_gate_frames(general.read_double("HarvesterDumpRate", 0.016)),
+            harvester_dump_frames: dump_gate_frames(
+                general.read_double("HarvesterDumpRate", 0.016),
+            ),
             phobos_harvester_dump_amount: phobos_read(|| {
                 general.read_phobos_double("HarvesterDumpAmount", 0.0) as f32
             }),
@@ -4141,6 +4196,13 @@ impl GeneralRules {
                 general.read_double("ShipSinkingWeight", defaults.ship_sinking_weight.to_num())
                     as f32,
             ),
+            sinkable: phobos_read(|| {
+                general.read_phobos_nullable_bool("Sinkable", defaults.sinkable)
+            }),
+            sink_speed: phobos_read(|| general.read_phobos_int("SinkSpeed", defaults.sink_speed)),
+            sinkable_squid_grab: phobos_read(|| {
+                general.read_bool("Sinkable.SquidGrab", defaults.sinkable_squid_grab)
+            }),
             tracked_uphill: general.read_double_bits("TrackedUphill", defaults.tracked_uphill),
             tracked_downhill: general
                 .read_double_bits("TrackedDownhill", defaults.tracked_downhill),

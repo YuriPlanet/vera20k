@@ -686,6 +686,19 @@ impl HiddenOccupationGrid {
         self.cells.get(&(rx, ry)).copied().unwrap_or(0)
     }
 
+    /// A positive hidden count hides objects unless a ground building stands
+    /// on the cell and accounts for its only contribution. Only a count of
+    /// one needs the ground occupancy lookup.
+    pub(crate) fn cell_hides_objects(&self, occupancy: &OccupancyGrid, rx: u16, ry: u16) -> bool {
+        match self.count(rx, ry) {
+            0 => false,
+            1 => occupancy
+                .first_building_on_layer(rx, ry, MovementLayer::Ground)
+                .is_none(),
+            _ => true,
+        }
+    }
+
     /// Apply the post-object-list enter contribution for one building.
     /// `ares` is the caller's `rules.ares_form()`, for the guarded decrement.
     pub(crate) fn enter_building(

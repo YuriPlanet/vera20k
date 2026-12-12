@@ -145,7 +145,8 @@ mod platform {
     }
 }
 
-#[cfg(unix)]
+// Horizon's newlib bindings expose the monotonic clock but no CPU clocks.
+#[cfg(all(unix, not(target_os = "horizon")))]
 mod platform {
     /// https://man7.org/linux/man-pages/man3/clock_gettime.3.html
     fn clock_ns(clock: libc::clockid_t) -> Option<u64> {
@@ -169,7 +170,7 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, unix)))]
+#[cfg(any(target_os = "horizon", not(any(windows, unix))))]
 mod platform {
     pub(super) fn thread_cpu_ns() -> Option<u64> {
         None
@@ -219,7 +220,7 @@ mod tests {
     /// The platform's clocks through the sampler: the 20 ms this thread
     /// works between two samples are in its load.
     #[test]
-    #[cfg(any(windows, unix))]
+    #[cfg(any(windows, all(unix, not(target_os = "horizon"))))]
     fn the_sampler_reads_the_calling_threads_own_work() {
         let clock = || super::platform::thread_cpu_ns().expect("a thread clock");
         let mut sampler = ThreadLoadSampler::default();

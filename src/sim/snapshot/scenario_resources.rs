@@ -12,6 +12,9 @@ use crate::map::resolved_terrain::{SavedTerrainError, SavedTerrainTemplate, Shar
 use crate::rules::native_processing::ProcessedRulesLayers;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::runtime::SimResources;
+// The static-sound node, which the audio crate saves and restores, kept in
+// `vera20k-sim-world` so it does not depend on the simulation runtime.
+pub use vera20k_sim_world::sim::snapshot::static_sound::SavedStaticSound;
 
 /// Frozen inputs for rebuilding a saved world's resident resources. Caches,
 /// process identities, RNG streams and GPU objects are deliberately absent,
@@ -164,16 +167,6 @@ pub struct SavedMapMetadata {
     radar_pause_credit: bool,
     /// VocSave751620's static-sound nodes. The live list remains in audio.
     static_sounds: Vec<SavedStaticSound>,
-}
-
-/// One node of `VocClass::SaveStaticSounds @ 0x00751620`: the sound and the
-/// Coord of a retained `VocClass::PlayAtCoord @ 0x00750E20` request. Native
-/// writes the sound's vector index; VERA carries its canonical name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedStaticSound {
-    pub sound_id: String,
-    /// Signed native XYZ in leptons (node `+0x20..+0x28`).
-    pub coordinate: [i32; 3],
 }
 
 impl SavedMapMetadata {

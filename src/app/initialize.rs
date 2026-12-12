@@ -1263,6 +1263,8 @@ impl App {
                                     show_power_plant_enhancer_range: phobos_client
                                         .show_power_plant_enhancer_range,
                                     show_weeds_counter: phobos_client.show_weeds_counter,
+                                    type_select_use_ifv_mode: phobos_client
+                                        .type_select_use_ifv_mode,
                                     superweapon_sidebar_required_significance: phobos_client
                                         .superweapon_sidebar_required_significance,
                                     software_cursor,
