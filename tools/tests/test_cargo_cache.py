@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tools import _cargo_cache as cache
-from tools import cargo_run
+from tools import cargo_run, storage_maintenance
 
 
 class CacheTests(unittest.TestCase):
@@ -565,6 +565,65 @@ class CacheTests(unittest.TestCase):
             required, label, linked, linked_object, sidecar, active, running)))
         # No empty fingerprint tree is left to pass for a seed source (_cargo_seed).
         self.assertFalse((self.target / 'debug' / '.fingerprint').exists())
+
+    def test_idle_maintenance_preserves_whole_recent_checkout_and_saved_inputs(self):
+        old = self.write('debug/deps/libold.rlib')
+        needed = self.write('debug/deps/saved.rcgu.o')
+        self.write('debug/.fingerprint/crate/fingerprint')
+        self.used('debug', 7200)
+        label, _ = self.label()
+        active, target = self.worktree('active')
+        cached = [self.put(target, 'debug/deps/orphan.rcgu.o'), *self.sessions(target, 'debug')]
+        self.used('debug', 20, checkout=active, target=target)
+        self.put(target, 'debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(cache, '_dependencies', side_effect=lambda binary: {needed}):
+            preview = storage_maintenance.maintain(self.root, dry_run=True)
+            self.assertEqual(preview['state'], 'planned', preview)
+            self.assertTrue(old.exists())
+            result = storage_maintenance.maintain(self.root)
+            self.assertEqual(result['state'], 'trimmed', result)
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'cooldown')
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in [label, needed, *cached]))
+        self.assertIsNone(cache._last_applied_pass(self.store))
+        self.assertEqual(json.loads(Path(result['receipt']).read_text())['removed_count'], 2)
+
+    def test_idle_maintenance_never_queues_or_scans_above_trigger(self):
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=30_000_000_000)), \
+                patch.object(cargo_run, 'build_store', side_effect=AssertionError):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'reserve_met')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                cargo_run.file_lock(self.store / 'cargo.lock', time.monotonic() + 1):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'busy')
+            self.assertFalse(list((self.store / 'cargo.waiters').glob('*.wait')))
+        with patch.object(cache.shutil, 'disk_usage', side_effect=[
+                SimpleNamespace(free=1), SimpleNamespace(free=30_000_000_000)]):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'reserve_met')
+
+    def test_maintenance_joins_fifo_only_with_sustained_pressure_and_cold_cache(self):
+        self.used('debug', 7200)
+        self.write('debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=25_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(cargo_run, 'build_processes', return_value=['cargo']), \
+                patch.object(cargo_run, 'build_lock', side_effect=TimeoutError) as lock:
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'busy')
+            lock.assert_not_called()
+            self.assertEqual(storage_maintenance.maintain(self.root, sustained=True)['state'], 'busy')
+            lock.assert_called_once_with(self.store / 'cargo.lock', 600)
+
+    def test_idle_maintenance_skips_open_and_locked_caches(self):
+        self.used('debug', 7200)
+        file = self.write('debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                patch.object(storage_maintenance, '_open_roots', return_value={self.target}):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'no_idle_cache')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                cargo_run.file_lock(self.store / 'checkouts' / f'{self.namespace}.lock', time.monotonic() + 1):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'no_idle_cache')
+        self.assertTrue(file.exists())
 
     def test_a_cleared_profile_leaves_no_directory_so_its_next_build_seeds(self):
         # rustc keeps a lock file beside each session, and a stopped build leaves

@@ -789,3 +789,43 @@ It checks both copies against the linked checkout's Git blob and keeps the
 checkout's timestamps and permissions. Clones have separate inodes and edits
 stay private. Linked, modified and already shared files are skipped. The sum
 is logical bytes, measure real savings with free space on the volume.
+
+### Optional macOS storage maintenance
+
+On a busy development Mac, run from a trusted checkout using a persistent
+Python 3.11+ installation. Supply the physical primary checkout, even when
+installing from a linked worktree. The dry run is a single visit.
+
+```sh
+python -m tools.storage_maintenance /path/to/primary --dry-run
+python -m tools.storage_hooks /path/to/primary
+python -m tools.storage_hooks /path/to/primary --remove
+```
+
+Installation starts one low-priority worker. Local `post-checkout`,
+`post-commit` and `post-merge` hooks restart it after logout or a crash.
+Only the initial checkout shares static assets. Hooks run a fixed copy of the
+tools under the common Git directory. Installation refuses existing hooks
+and custom hooks paths. Removal checks hook contents before disabling them.
+A visit already underway can finish.
+
+The worker checks the primary volume once per minute. At 30 GB free or
+more, it skips the cache inventory. Below 30 GB it seeks another 6 GiB of
+headroom from idle caches. It uses the build queue, existing ownership checks,
+binary dependency inspection, fresh free-space readings and a ten-minute
+cooldown between passes. It skips busy builds and tests. After three minutes
+of continuous contention below 26 GB with a cold cache available, it can wait
+its turn behind existing requests for up to ten minutes. The ordinary Cargo
+admission threshold stays at 12 GiB.
+
+Only registered caches in the primary target directory, unused for at
+least an hour and without open files or a build owner, enter this sweep.
+Live checkouts additionally require a recorded host profile use. The sweep
+cannot select recent incremental sessions to reach its target. If nothing
+qualifies, free space may remain below 30 GB. No user files, worktrees,
+saved labels or external archives are managed by the worker.
+
+Inspect `.git/vera20k-storage/status.json` for the latest check and
+`.git/owned-builds/idle-sweep.json` for the most recent pass. A preview
+writes `idle-preview.json` if it reaches inventory. These summaries replace
+their predecessors and do not postpone normal Cargo retention.

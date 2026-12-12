@@ -893,8 +893,13 @@ class _Eviction:
         return True
 
 
-def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) -> dict:
-    """Called ONLY while cargo_run holds its build lock; never apply an old plan."""
+def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
+                idle_roots: set[Path] | None = None) -> dict:
+    """Called ONLY while cargo_run holds its build lock; never apply an old plan.
+
+    An optional background sweep may narrow deletion to idle, unlocked caches.
+    Still inspect every live binary, including those outside the sweep.
+    """
     from tools.cargo_run import build_processes
     receipt = {'schema': 1, 'started_unix': time.time(), 'dry_run': dry_run,
                'policy': asdict(policy), 'state': 'blocked', 'errors': [], 'notes': [],
@@ -904,6 +909,8 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
     receipt['inspection_cache'] = {'hits': 0, 'misses': 0, 'failure_hits': 0}
     try:
         abandoned = _abandoned_roots(root, store)
+        if idle_roots is not None:
+            abandoned &= idle_roots
         receipt['abandoned_roots'] = sorted(map(str, abandoned))
         if not dry_run:
             # Only resolve_binary reads a latest record, for its live checkout.
@@ -979,6 +986,12 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 store, roots, profiles, inventory, links, binaries - published)
             outputs, output_locked = _idle_outputs(
                 store, roots, profiles, inventory, used, idle_before) if short else ({}, set())
+            if idle_roots is not None:
+                # A warm profile's older binaries also stay and protect their inputs.
+                # Cold profiles already leave as a unit, including superseded binaries.
+                superseded = set()
+                outputs = {profile: files for profile, files in outputs.items()
+                           if profile.parent in idle_roots and profile in uses}
             idle = {path: profile for profile, paths in outputs.items() for path in paths}
             receipt['superseded_executables'] = sorted(map(str, superseded))
             # The checkouts whose held lock alone kept an otherwise reclaimable
@@ -1089,6 +1102,11 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                     paths.sort(key=lambda path: (path not in binaries, str(path)))
                     groups.append(_Group(paths, False, max(inventory[path].st_mtime_ns for path in paths),
                                          WORKING_SET, frozenset(), profile, True))
+            if idle_roots is not None:
+                # No orphan or incremental eviction in a working checkout, even
+                # under extreme pressure. A group never crosses a profile boundary.
+                groups = [group for group in groups
+                          if group.kind == ABANDONED or group.paths[0] in idle]
             # Disposable files go oldest first; an object an older executable names
             # sorts after it, never alone first. Working sets follow, whole cache
             # profiles least recently used first.
@@ -1131,6 +1149,8 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             # cooperating tasks; stat checks also detect external mutation.
             if build_processes():
                 raise ValueError('Unwrapped Cargo/rustc became active; no deletion')
+            if idle_roots is not None and any(_checkout_running(store, path.name) for path in idle_roots):
+                raise ValueError('A build requested an idle cache during inspection; no deletion')
             # A cache abandoned since inventory waits for the next pass.
             if not abandoned <= _abandoned_roots(root, store):
                 raise ValueError('Abandoned cache ownership changed during inspection')
@@ -1285,6 +1305,18 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             for device, count in measured.items()}
     receipt['finished_unix'] = time.time()
     receipt['notes'] = list(dict.fromkeys(receipt['notes']))
+    if idle_roots is not None:
+        # A restricted sweep says nothing about whether a normal pass is due.
+        # Keep a bounded summary outside the build runner's receipt history.
+        path = store / ('idle-preview.json' if dry_run else 'idle-sweep.json')
+        summary = {k: v for k, v in receipt.items()
+                   if k not in ('selected_files', 'removed_files', 'notes', 'degraded_debug_inputs')}
+        summary.update(selected_count=len(receipt.get('selected_files', ())),
+                       removed_count=len(receipt['removed_files']),
+                       degraded_count=len(receipt['degraded_debug_inputs']))
+        _write(path, summary)
+        receipt['receipt_path'] = str(path)
+        return receipt
     path = store / 'retention' / f'{time.time_ns()}-{uuid.uuid4().hex[:8]}.json'
     _write(path, receipt)
     receipt['receipt_path'] = str(path)

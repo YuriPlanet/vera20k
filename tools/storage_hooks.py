@@ -1,0 +1,149 @@
+"""Install or remove local, opt-in VERA20k storage maintenance on macOS."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import time
+
+from tools import _cargo_cache as cache
+from tools import cargo_run, share_worktree_assets, storage_maintenance
+
+HOOKS = ('post-checkout', 'post-commit', 'post-merge')
+MODULES = ('_cargo_cache', '_cargo_macho', '_cargo_pe', '_cargo_queue', 'cargo_run',
+           'share_worktree_assets', 'storage_maintenance', 'storage_hooks')
+MARKER = '# VERA20k local storage maintenance v1'
+
+
+def _worker(root: Path, folder: Path):
+    # Keep one low-priority process across worktrees. Never hold a build lock
+    # while sleeping. The next Git event restarts it after logout or a crash.
+    os.nice(10)
+    busy_since = None
+    with cargo_run.file_lock(folder / 'worker.lock', time.monotonic()):
+        while ((folder / 'enabled').is_file() and
+               cache._json(folder / 'enabled')['version'] == Path(__file__).parents[1].name):
+            try:
+                sustained = busy_since is not None and time.monotonic() - busy_since >= 180
+                status = storage_maintenance.maintain(root, sustained=sustained)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                status = {'state': 'error', 'error': str(error)[:500]}
+            if status['state'] == 'busy' and status['free_bytes'] < 26_000_000_000:
+                busy_since = busy_since or time.monotonic()
+            else:
+                busy_since = None
+            cache._write(folder / 'status.json', dict(status, pid=os.getpid(), checked_unix=time.time()))
+            time.sleep(20 if status['state'] == 'busy' else 60)
+
+
+def _wake(root: Path, folder: Path):
+    try:
+        with cargo_run.file_lock(folder / 'worker.lock', time.monotonic()):
+            pass
+    except TimeoutError:
+        return
+    # A worker must not inherit Git's per-command repository or index, a
+    # developer's Cargo overrides, file descriptors, or the branch's Python path.
+    subprocess.Popen([*_command(Path(__file__).resolve().parents[1], root), 'worker'],
+                     cwd='/', env={'HOME': str(Path.home()), 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'},
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+def _command(snapshot: Path, root: Path) -> list[str]:
+    return [sys.executable, '-I', '-S', '-B', '-c',
+            'import sys; sys.path.insert(0,sys.argv.pop(1)); from tools.storage_hooks import dispatch; dispatch()',
+            str(snapshot), str(root)]
+
+
+def dispatch():
+    root, action, *args = sys.argv[1:]
+    root = Path(root)
+    folder = root / '.git' / 'vera20k-storage'
+    if action == 'worker':
+        _worker(root, folder)
+        return
+    _wake(root, folder)
+    if (action == 'post-checkout' and len(args) == 3 and args[2] == '1'
+            and args[0] in ('0' * 40, '0' * 64)):
+        # Git uses a null previous ref for the initial checkout. Never rescan
+        # on branch changes, path restores, commits, or periodic visits.
+        share_worktree_assets.share(Path.cwd(), apply=True)
+
+
+def configure(root: Path, *, remove=False):
+    common = cargo_run.common_git_dir(root)
+    if common != root / '.git' or common.is_symlink() or sys.platform != 'darwin':
+        raise ValueError('Run on macOS with the primary repository path')
+    config = subprocess.run(['git', '-C', root, 'config', '--get', 'core.hooksPath'],
+                            capture_output=True)
+    if config.returncode != 1:
+        raise ValueError('Cannot install over a custom Git hooks path')
+    hooks = common / 'hooks'
+    folder = common / 'vera20k-storage'
+    hooks.mkdir(exist_ok=True)
+    cache._plain(hooks)
+    installed_hashes = cache._json(folder / 'enabled')['hooks'] if remove else {}
+    for name in HOOKS:
+        path = hooks / name
+        if os.path.lexists(path):
+            cache._regular(path)
+            if hashlib.sha256(path.read_bytes()).hexdigest() != installed_hashes.get(name):
+                raise ValueError(f'Leaving existing hook alone: {path}')
+    if remove:
+        (folder / 'enabled').unlink()
+        for name in HOOKS:
+            (hooks / name).unlink(missing_ok=True)
+        return
+    # Use a private, fixed snapshot. Git can check out arbitrary branches
+    # after installation. No hook or recurring visit imports code from them.
+    modules = {name + '.py': Path(__file__).with_name(name + '.py').read_bytes() for name in MODULES}
+    folder.mkdir(mode=0o700, exist_ok=True)
+    cache._plain(folder)
+    version = hashlib.sha256(b''.join(modules.values())).hexdigest()[:16]
+    snapshot = folder / version
+    snapshot.mkdir(mode=0o700, exist_ok=True)
+    cache._plain(snapshot)
+    tools = snapshot / 'tools'
+    tools.mkdir(mode=0o700, exist_ok=True)
+    cache._plain(tools)
+    for name, data in {'__init__.py': b'', **modules}.items():
+        path = tools / name
+        if os.path.lexists(path):
+            cache._regular(path)
+            if path.read_bytes() != data:
+                raise ValueError(f'Unexpected installed module: {path}')
+        else:
+            with path.open('xb') as handle:
+                handle.write(data)
+    installed = []
+    try:
+        for name in HOOKS:
+            path = hooks / name
+            command = shlex.join([*_command(snapshot, root), name])
+            with path.open('x') as handle:
+                installed.append(path)
+                handle.write(f'#!/bin/sh\n{MARKER}\n{command} "$@" || :\n')
+            path.chmod(0o700)
+        cache._write(folder / 'enabled', {
+            'version': version,
+            'hooks': {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in installed},
+        })
+    except BaseException:
+        for path in installed:
+            path.unlink()
+        raise
+    subprocess.run([hooks / 'post-merge', '0'], cwd=root, check=True)
+    print(f'Installed {version} in {folder}. Status is recorded in status.json.')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('primary', type=Path)
+    parser.add_argument('--remove', action='store_true')
+    options = parser.parse_args()
+    configure(options.primary.resolve(strict=True), remove=options.remove)
