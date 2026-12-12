@@ -868,6 +868,53 @@ impl ObjectType {
             spawned: section.read_bool("Spawned", false),
             refinery: section.read_bool("Refinery", false),
             weeder: section.read_bool("Weeder", false),
+            harvester_can_guard_area: category == ObjectCategory::Vehicle
+                && crate::rules::phobos_switch::phobos_read(|| {
+                    section
+                        .read_phobos_nullable_bool("Harvester.CanGuardArea", Some(false))
+                        .unwrap_or(false)
+                }),
+            harvester_can_guard_area_require_target: category == ObjectCategory::Vehicle
+                && crate::rules::phobos_switch::phobos_read(|| {
+                    section
+                        .read_phobos_nullable_bool(
+                            "Harvester.CanGuardArea.RequireTarget",
+                            Some(false),
+                        )
+                        .unwrap_or(false)
+                }),
+            harvester_scan_after_unload: if category == ObjectCategory::Vehicle {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool("HarvesterScanAfterUnload", None)
+                })
+            } else {
+                None
+            },
+            harvester_load_rate: if category == ObjectCategory::Vehicle {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_int("HarvesterLoadRate", None)
+                })
+            } else {
+                None
+            },
+            harvester_dump_frames: if category == ObjectCategory::Vehicle {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("HarvesterDumpRate", None)
+                        .map(crate::rules::ruleset::general::dump_gate_frames)
+                })
+            } else {
+                None
+            },
+            harvester_dump_amount: if category == ObjectCategory::Vehicle {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("HarvesterDumpAmount", None)
+                        .map(|amount| amount as f32)
+                })
+            } else {
+                None
+            },
             dock_unload: section.read_bool("DockUnload", false),
             bib: section.read_bool("Bib", false),
             gate: section.read_bool("Gate", false),

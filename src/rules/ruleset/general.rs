@@ -1696,6 +1696,17 @@ pub struct GeneralRules {
     /// (`0x006673CD..0x006673DC`) and ReadDouble at `0x00670CD4` keeps it when
     /// the key is absent, as it is in retail RULESMD.INI.
     pub harvester_dump_frames: u16,
+    /// Phobos `[General] HarvesterDumpAmount=` (`RulesExt::HarvesterDumpAmount`,
+    /// `Valueable<float>` default 0.0): the amount one unload gate may drain,
+    /// and the fallback a VehicleType's own `HarvesterDumpAmount=` inherits.
+    /// A value <= 0 drains the whole slot
+    /// (`UnitClass_Mission_Unload_DumpAmount`, `0x73E411`).
+    pub phobos_harvester_dump_amount: f32,
+    /// Phobos `[General] HarvesterScanAfterUnload=` (`Valueable<bool>` default
+    /// false): after unloading, a harvester rescans its long-scan range and
+    /// heads for a nearer ore cell instead of the cell it recorded when full
+    /// (`UnitClass_MissionHarvest_HarvesterScanAfterUnload`, `0x73E730`).
+    pub phobos_harvester_scan_after_unload: bool,
 
     // -- Chrono warp delay constants --
     /// Post-warp lock duration in game frames (ChronoDelay= in [General]).
@@ -2218,6 +2229,17 @@ pub(crate) fn default_missing_cameo() -> String {
     DEFAULT_MISSING_CAMEO.to_owned()
 }
 
+/// `HarvesterDumpRate=` in minutes as the whole-frame gate gamemd crosses.
+/// gamemd reads it with ReadDouble and gates on `rate × 900 <= accumulator`;
+/// the accumulator is integer-stepped, so the first crossing is
+/// ceil(rate × 900), taken at full double precision (no tenths rounding).
+/// Clamped to `u16::MAX` to keep the frame threshold in range.
+pub(crate) fn dump_gate_frames(rate_minutes: f64) -> u16 {
+    (rate_minutes * 900.0)
+        .clamp(0.0, u16::MAX as f64)
+        .ceil() as u16
+}
+
 impl Default for GeneralRules {
     fn default() -> Self {
         let (ambient_change_rate_nonzero, ambient_change_interval_frames, ambient_change_step) =
@@ -2626,6 +2648,8 @@ impl Default for GeneralRules {
             chrono_harv_too_far_distance: 50,
             harvester_load_rate: 2,
             harvester_dump_frames: 15,
+            phobos_harvester_dump_amount: 0.0,
+            phobos_harvester_scan_after_unload: false,
             chrono_delay: 60,
             chrono_reinf_delay: 180,
             chrono_distance_factor: 48,
@@ -4025,15 +4049,15 @@ impl GeneralRules {
             approach_target_reset_multiplier: general.read_int("ApproachTargetResetMultiplier", 1),
             chrono_harv_too_far_distance: general.read_int("ChronoHarvTooFarDistance", 50),
             harvester_load_rate: general.read_int("HarvesterLoadRate", 2),
-            harvester_dump_frames: {
-                // gamemd reads HarvesterDumpRate with ReadDouble and gates on
-                // `rate × 900 <= accumulator`; the accumulator is integer-stepped,
-                // so the first crossing is ceil(rate × 900). Take the ceiling at
-                // full double precision to match that crossing exactly (no tenths
-                // rounding). Clamp to u16::MAX to keep the frame threshold in range.
-                let rate = general.read_double("HarvesterDumpRate", 0.016);
-                (rate * 900.0).clamp(0.0, u16::MAX as f64).ceil() as u16
-            },
+            harvester_dump_frames: dump_gate_frames(general.read_double("HarvesterDumpRate", 0.016)),
+            phobos_harvester_dump_amount: phobos_read(|| {
+                general.read_phobos_double("HarvesterDumpAmount", 0.0) as f32
+            }),
+            phobos_harvester_scan_after_unload: phobos_read(|| {
+                general
+                    .read_phobos_nullable_bool("HarvesterScanAfterUnload", Some(false))
+                    .unwrap_or(false)
+            }),
             chrono_delay: general.read_int("ChronoDelay", 60),
             chrono_reinf_delay: general.read_int("ChronoReinfDelay", 180),
             chrono_distance_factor: general.read_int("ChronoDistanceFactor", 48),

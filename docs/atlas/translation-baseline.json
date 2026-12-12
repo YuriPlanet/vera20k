@@ -694,8 +694,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "6780584de92abe0a1fe4e5bfbdc589a6a2d0a2c22db5da3dab6d39c6826a71e8",
-      "translationHash": "eeebd208df96b7db0176fd49b82476d5ad0630390f1822a77bc6a10225698d68"
+      "sourceHash": "e850ca821b929f25f0b8dc8ebbea9e27942dbdd2cd940113d01ea048558342eb",
+      "translationHash": "a2aa6ba3a0f74d3d2e5961223a717c7db1d15e3b9d1193b7d33a5aa57aa4578e"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1599,8 +1599,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "6780584de92abe0a1fe4e5bfbdc589a6a2d0a2c22db5da3dab6d39c6826a71e8",
-      "translationHash": "7e198d37135df28905415b102956c7e1021e4e5b154cde5a08e18af2c9f05b22"
+      "sourceHash": "e850ca821b929f25f0b8dc8ebbea9e27942dbdd2cd940113d01ea048558342eb",
+      "translationHash": "af7a410112f8e5920b99a1528d6236081619815e68e17f7103769be9196bc0d5"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -1926,6 +1926,16 @@
       "source": "en/phobos-custom-wake.md",
       "sourceHash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
       "translationHash": "9fa1347ad3cdbb6a6e63c09d97f0b0d6c8348ca65dd11fb454397e2dc7d3498a"
+    },
+    "de/phobos-harvester.md": {
+      "source": "en/phobos-harvester.md",
+      "sourceHash": "20e8c419664f5077b8e9b80ae5d5753de806fcbcb6f224b36ac51e662fd26583",
+      "translationHash": "6bbf08932e09eb51ac8626f762667e8f8b367c25442d255a0b148f6d637b3d7d"
+    },
+    "zh-CN/phobos-harvester.md": {
+      "source": "en/phobos-harvester.md",
+      "sourceHash": "20e8c419664f5077b8e9b80ae5d5753de806fcbcb6f224b36ac51e662fd26583",
+      "translationHash": "979ce64464b4a87734fa1e8a2e6aea46097d73c5b62af5bb8e7f994371f49094"
     },
     "de/phobos-team-member-considered-as.md": {
       "source": "en/phobos-team-member-considered-as.md",

@@ -630,3 +630,53 @@ fn a_semantic_warhead_locomotor_alias_turns_phobos_on() {
     );
     assert!(!wh.locomotor_alias);
 }
+
+/// Every harvester key the Phobos harvester block adds is Phobos' own input,
+/// and its value reaches the type or the rules.
+#[test]
+fn the_harvester_keys_select_phobos_and_read_their_values() {
+    for key in [
+        "Harvester.CanGuardArea=yes",
+        "Harvester.CanGuardArea.RequireTarget=yes",
+        "HarvesterScanAfterUnload=yes",
+        "HarvesterLoadRate=5",
+        "HarvesterDumpRate=0.01",
+        "HarvesterDumpAmount=3",
+    ] {
+        let rules = rules_with(&format!(
+            "[VehicleTypes]\n0=HARV\n[HARV]\nStrength=300\nHarvester=yes\n{key}\n"
+        ));
+        assert!(rules.phobos(), "{key} is Phobos' own harvester key");
+    }
+
+    let rules = rules_with(
+        "[General]\nHarvesterScanAfterUnload=yes\nHarvesterDumpAmount=2.5\n\
+         [VehicleTypes]\n0=HARV\n[HARV]\nStrength=300\nHarvester=yes\n\
+         Harvester.CanGuardArea=yes\nHarvester.CanGuardArea.RequireTarget=yes\n\
+         HarvesterScanAfterUnload=yes\nHarvesterLoadRate=5\n\
+         HarvesterDumpRate=0.01\nHarvesterDumpAmount=3\n",
+    );
+    let harv = rules.object("HARV").expect("HARV is listed");
+    assert!(harv.harvester_can_guard_area);
+    assert!(harv.harvester_can_guard_area_require_target);
+    assert_eq!(harv.harvester_scan_after_unload, Some(true));
+    assert_eq!(harv.harvester_load_rate, Some(5));
+    assert_eq!(harv.harvester_dump_frames, Some(9));
+    assert_eq!(harv.harvester_dump_amount, Some(3.0));
+    assert_eq!(rules.general.phobos_harvester_dump_amount, 2.5);
+    assert!(rules.general.phobos_harvester_scan_after_unload);
+
+    // Stock data reads none of it: the type inherits the global harvester
+    // values and keeps the two globals off.
+    let stock = rules_with("[VehicleTypes]\n0=HARV\n[HARV]\nStrength=300\nHarvester=yes\n");
+    let harv = stock.object("HARV").expect("HARV is listed");
+    assert!(!stock.phobos());
+    assert!(!harv.harvester_can_guard_area);
+    assert!(!harv.harvester_can_guard_area_require_target);
+    assert_eq!(harv.harvester_scan_after_unload, None);
+    assert_eq!(harv.harvester_load_rate, None);
+    assert_eq!(harv.harvester_dump_frames, None);
+    assert_eq!(harv.harvester_dump_amount, None);
+    assert_eq!(stock.general.phobos_harvester_dump_amount, 0.0);
+    assert!(!stock.general.phobos_harvester_scan_after_unload);
+}
