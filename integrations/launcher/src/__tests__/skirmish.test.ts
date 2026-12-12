@@ -628,7 +628,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     runTeamTool('colors');
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(4);
 
-    // Core YR match options stay inline while mode header, tech level, and niche toggles live in More Options modal
+    // Core match options stay inline while mode and additional rules live in More Options.
     for (const hiddenInlineId of [
       'sk-mode-sel',
       'sk-tech',
@@ -651,22 +651,20 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(document.querySelector<HTMLElement>('[data-scroll-key="sk-roster-scroll"]')!.scrollTop).toBe(185);
     expect(document.querySelector<HTMLElement>('[data-scroll-key="sk-options-scroll"]')!.scrollTop).toBe(92);
 
-    // Open More Options covering the entire right panel (including the map) to adjust Tech Level and Additional Rules
+    // An older preset can still supply a tech level without exposing an editor.
+    app.state.skirmish.techLevel = 8;
     document.getElementById('sk-more-options-btn')!.click();
     assertNoDuplicateIds('skirmish-more-options-inline');
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('.map-art-frame')).toBeNull();
-    const techSel = document.querySelector<HTMLSelectElement>('.recessed-panel #sk-tech')!;
-    expect(techSel).not.toBeNull();
-    techSel.value = '8';
-    techSel.dispatchEvent(new Event('change'));
-    expect(app.state.skirmish.techLevel).toBe(8);
+    expect(document.getElementById('sk-tech')).toBeNull();
+    expect(document.getElementById('sk-mode-sel')).not.toBeNull();
     const fogCb = document.querySelector<HTMLInputElement>('.recessed-panel #sk-opt-fog')!;
     fogCb.checked = true;
     fogCb.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.fogOfWar).toBe(true);
     document.getElementById('sk-more-options-back')!.click();
-    expect(document.getElementById('sk-tech')).toBeNull();
+    expect(document.getElementById('sk-mode-sel')).toBeNull();
     expect(document.querySelector('.map-art-frame')).not.toBeNull();
     // The first active rule remains visible alongside the count of other changes.
     const pillTexts = Array.from(document.querySelectorAll<HTMLElement>('[data-sk-open-more]')).map((el) =>
@@ -701,6 +699,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
         buildOffAlly: true,
         crates: true,
         superweapons: true,
+        techLevel: 8,
       })
     );
   });

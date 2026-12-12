@@ -796,20 +796,12 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                 </div>`
               : ''
           }
-          <div class="recessed-panel rounded-[3px] p-3 space-y-2">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+          <div class="recessed-panel rounded-[3px] p-3">
+            <div class="grid grid-cols-1">
               <label class="flex items-center justify-between gap-2 min-w-0 text-[#98bce4]">
                 <span class="truncate font-medium">${esc(tr().engineUi.gameModeLabel)}</span>
                 <select id="room-mode-sel" ${!isHost ? 'disabled' : ''} class="game-select h-7 pl-2 rounded-[3px] text-xs font-semibold text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
                   ${roomModeOptions.map((m) => `<option value="${m.id}" ${roomMode.id === m.id ? 'selected' : ''}>${esc(tr().gameModes[m.id] || m.label)}</option>`).join('')}
-                </select>
-              </label>
-              <label class="flex items-center justify-between gap-2 min-w-0 text-[#98bce4]">
-                <span class="truncate font-medium">${esc(tr().engineUi.techLabel)}</span>
-                <select id="room-tech-sel" ${!isHost ? 'disabled' : ''} class="game-select h-7 pl-2 rounded-[3px] text-xs font-mono text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                  ${Array.from({ length: 10 }, (_, i) => i + 1)
-                    .map((v) => `<option value="${v}" ${r.options.techLevel === v ? 'selected' : ''}>TL ${v}</option>`)
-                    .join('')}
                 </select>
               </label>
             </div>
@@ -949,15 +941,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-mode-sel') {
         if (liveRoom && !isHost) return;
         setActiveRoomGameMode(Number(sel.value));
-        ctx.renderAll();
-        syncAfterRoomEdit(false);
-        return;
-      }
-      if (sel.id === 'room-tech-sel') {
-        if (liveRoom && !isHost) return;
-        state.activeRoom.options.techLevel = Number(sel.value);
-        rememberRules();
-        state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
         return;

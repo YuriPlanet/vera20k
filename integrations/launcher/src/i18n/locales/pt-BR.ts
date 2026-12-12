@@ -333,7 +333,6 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
       aiTag: 'IA',
       gameModeLabel: 'Modo',
       unitsLabel: 'Unidades',
-      techLabel: 'Nível tec.',
       optBases: 'Bases',
       optCrates: 'Caixas',
       optBridgeDestroy: 'Pontes destrutíveis',

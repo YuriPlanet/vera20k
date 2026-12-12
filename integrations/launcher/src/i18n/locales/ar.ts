@@ -333,7 +333,6 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       aiTag: 'ذكاء اصطناعي',
       gameModeLabel: 'الوضع',
       unitsLabel: 'الوحدات',
-      techLabel: 'التقنية',
       optBases: 'القواعد',
       optCrates: 'الصناديق',
       optBridgeDestroy: 'جسور قابلة للتدمير',

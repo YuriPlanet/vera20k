@@ -333,7 +333,6 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       aiTag: 'YZ',
       gameModeLabel: 'Mod',
       unitsLabel: 'Birimler',
-      techLabel: 'Teknoloji',
       optBases: 'Üsler',
       optCrates: 'Kasalar',
       optBridgeDestroy: 'Yıkılabilir Köprüler',

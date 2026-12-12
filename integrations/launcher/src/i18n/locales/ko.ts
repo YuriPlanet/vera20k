@@ -333,7 +333,6 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       aiTag: 'AI',
       gameModeLabel: '모드',
       unitsLabel: '유닛',
-      techLabel: '기술',
       optBases: '기지',
       optCrates: '상자',
       optBridgeDestroy: '다리 파괴 가능',

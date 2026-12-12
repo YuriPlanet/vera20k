@@ -333,7 +333,6 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       aiTag: 'AI',
       gameModeLabel: '模式',
       unitsLabel: '初始單位',
-      techLabel: '科技等級',
       optBases: '基地',
       optCrates: '隨機寶箱',
       optBridgeDestroy: '橋梁可摧毀',

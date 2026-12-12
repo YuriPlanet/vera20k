@@ -333,7 +333,6 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       aiTag: 'ИИ',
       gameModeLabel: 'Режим',
       unitsLabel: 'Войска',
-      techLabel: 'Технологии',
       optBases: 'Базы',
       optCrates: 'Ящики',
       optBridgeDestroy: 'Разрушаемые мосты',

@@ -333,7 +333,6 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       aiTag: 'AI',
       gameModeLabel: 'Läge',
       unitsLabel: 'Enheter',
-      techLabel: 'Teknivå',
       optBases: 'Baser',
       optCrates: 'Lådor',
       optBridgeDestroy: 'Förstörbara broar',

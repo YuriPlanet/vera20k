@@ -452,7 +452,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
               </div>` : ''}
               ${cheats !== undefined ? renderSkSwitch('sk-cheats', playText('cheats'), cheats) : ''}
             </div>` : ''}
-          <div class="recessed-panel rounded-[3px] p-3.5 space-y-2.5">
+          <div class="recessed-panel rounded-[3px] p-3.5">
             <label class="flex items-center justify-between gap-3 min-w-0 text-[#98bce4]">
               <span class="truncate font-medium">${esc(eu.gameModeLabel)}</span>
               <select id="sk-mode-sel" class="game-select h-7 pl-2.5 rounded-[3px] text-xs font-semibold text-white cursor-pointer shrink-0">
@@ -461,14 +461,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                     (m) =>
                       `<option value="${m.id}" ${sk.gameMode === m.id ? 'selected' : ''}>${esc(tr().gameModes[m.id] || `Mode ${m.id}`)}</option>`
                   )
-                  .join('')}
-              </select>
-            </label>
-            <label class="flex items-center justify-between gap-3 min-w-0 text-[#98bce4]">
-              <span class="truncate font-medium">${esc(eu.techLabel)}</span>
-              <select id="sk-tech" class="game-select h-7 pl-2.5 rounded-[3px] text-xs font-mono text-white cursor-pointer shrink-0">
-                ${Array.from({ length: 10 }, (_, i) => i + 1)
-                  .map((v) => `<option value="${v}" ${sk.techLevel === v ? 'selected' : ''}>TL ${v}</option>`)
                   .join('')}
               </select>
             </label>
@@ -735,14 +727,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     modeSel.onchange = (e) => {
       sk.gameMode = Number((e.target as HTMLSelectElement).value);
       alignSkirmishTeams();
-      scheduleSkirmishPersist();
-      renderAll();
-    };
-  }
-  const techSel = document.getElementById('sk-tech') as HTMLSelectElement | null;
-  if (techSel) {
-    techSel.onchange = (e) => {
-      sk.techLevel = Number((e.target as HTMLSelectElement).value);
       scheduleSkirmishPersist();
       renderAll();
     };

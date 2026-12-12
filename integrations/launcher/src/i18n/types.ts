@@ -387,7 +387,6 @@ export interface Translations {
     aiTag: string;
     gameModeLabel: string;
     unitsLabel: string;
-    techLabel: string;
     optBases: string;
     optCrates: string;
     optBridgeDestroy: string;
