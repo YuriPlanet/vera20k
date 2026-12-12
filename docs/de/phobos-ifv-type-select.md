@@ -33,7 +33,8 @@ TypeSelectUseIFVMode=yes         ; Boolean, Standard yes (RA2MD.INI, Client-Teil
 wenn beide an sind, verwendet ein Modus ohne eigenen Eintrag seine Modusnummer
 als Gruppe; sonst teilen alle unbenannten Modi die Gruppe `0`. Ein eingetragenes
 `WeaponGroupAsN` hat in beiden Fällen Vorrang, getrennte Labels trennen die
-Modi also immer.
+Modi also immer. Der Client-Schalter ist eine lokale Eingabe und geht nicht in
+den Mehrspieler-Regel-Digest ein.
 
 `WeaponGroupAsN` wird nur für einen `Gunner=yes`-Typ nach `WeaponCount`
 gelesen. `N` ist 1-basiert: `WeaponGroupAs1` gehört zu Modus 0,
@@ -42,9 +43,12 @@ Standard zurück; Labels werden wie bei Phobos nach 31 Byte abgeschnitten.
 
 Bei der Auswahl liefern die gewählten oder im Rahmen erfassten Gunner ihre
 aktuellen Modusgruppen. Ein Gunner-Kandidat muss zusätzlich zum Ares-`GroupAs`-
-Schlüssel eine dieser Gruppen treffen. Ein Nicht-Gunner-Kandidat wird von
-dieser Ebene nicht gefiltert. Dieselbe Prüfung gilt für `T`-Tippen, Klick,
-Rahmen und VERA's Rechtsklick-Doppelklick.
+Schlüssel eine dieser Gruppen treffen. Die Modusgruppen gehören zur gesamten
+Auswahl, nicht zu einer einzelnen Basis-`GroupAs`-Gruppe: Ein Kandidat aus einer
+anderen Familie wird aufgenommen, wenn seine Modusgruppe in dieser Menge liegt,
+wie bei Phobos' `IFVGroups`. Ein Nicht-Gunner-Kandidat wird von dieser Ebene
+nicht gefiltert. Dieselbe Prüfung gilt für `T`-Tippen, Klick, Rahmen und VERA's
+Rechtsklick-Doppelklick.
 
 Das Merkmal braucht Ares: Ist `RuleSet::ares()` aus, bleibt die exakte
 Retail-Typauswahl, und `WeaponGroupAsN` trennt nichts. Bei ausgeschaltetem

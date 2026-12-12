@@ -152,7 +152,7 @@ impl GunnerTurrets {
             return std::borrow::Cow::Borrowed(label);
         }
         std::borrow::Cow::Owned(if enabled {
-            (weapon.max(0) + 1).to_string()
+            weapon.saturating_add(1).to_string()
         } else {
             "0".to_string()
         })

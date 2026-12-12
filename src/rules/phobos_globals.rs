@@ -167,6 +167,15 @@ impl PhobosGlobals {
             ),
         }
     }
+
+    /// Whether the gameplay inputs in this block differ from their defaults.
+    /// `TypeSelectUseIFVMode` is a client input switch, so it is not part of
+    /// the simulation rules digest.
+    pub(crate) fn rules_digest_default(&self) -> bool {
+        let mut gameplay = *self;
+        gameplay.type_select_use_ifv_mode = Self::default().type_select_use_ifv_mode;
+        gameplay == Self::default()
+    }
 }
 
 #[cfg(all(test, tests_rules_o_z))]

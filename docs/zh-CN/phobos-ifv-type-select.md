@@ -31,7 +31,7 @@ TypeSelectUseIFVMode=yes         ; 布尔值，默认 yes（RA2MD.INI 用户端�
 no；`[Phobos]` 是玩家的用户开关，默认 yes。只有两者同时开启时，没有
 显式标签的模式才会用模式号作为组名；任一关闭时，所有未标注模式都归入
 组 `0`。显式写入的 `WeaponGroupAsN` 在任一情况下都优先，因此手写标签
-始终能分隔模式。
+始终能分隔模式。用户开关只属于本地输入，不进入多人规则摘要。
 
 `WeaponGroupAsN` 只为 `Gunner=yes` 的类型读取，并读取在 `WeaponCount`
 之后。`N` 从 1 开始：`WeaponGroupAs1` 对应模式 0，`WeaponGroupAs2` 对应
@@ -39,9 +39,10 @@ no；`[Phobos]` 是玩家的用户开关，默认 yes。只有两者同时开启
 截断到 31 字节。
 
 选择时，已选中或被框选的 Gunner 会贡献当前模式组。候选 Gunner 除了要
-匹配 Ares `GroupAs` 键，还必须匹配其中一个模式组。非 Gunner 候选不受
-这一层过滤。`T` 点按、单击和框选路径，以及 VERA 的右键双击类型选择，
-共用同一套比较。
+匹配 Ares `GroupAs` 键，还必须匹配其中一个模式组。模式组属于整次选择，
+而不是某个基础 `GroupAs` 组；其他基础组的候选只要其模式组在该集合内就会
+被选中，这与 Phobos 的 `IFVGroups` 一致。非 Gunner 候选不受这一层过滤。
+`T` 点按、单击和框选路径，以及 VERA 的右键双击类型选择，共用同一套比较。
 
 该功能需要 Ares：`RuleSet::ares()` 关闭时，类型选择仍使用原版的精确
 类型键，`WeaponGroupAsN` 不会分隔任何单位。Phobos 开关关闭时这些键不会

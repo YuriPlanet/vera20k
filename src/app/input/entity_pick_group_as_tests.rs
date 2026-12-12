@@ -175,7 +175,32 @@ fn ifv_weapon_group_as_labels_filter_even_when_the_defaults_are_disabled() {
 }
 
 #[test]
-fn ifv_group_filter_does_not_cross_ares_families() {
+fn ifv_t_tap_selects_units_in_the_same_mode_group() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = ifv_rules("yes", "");
+    let sim = ifv_scene(&rules, &[(1, 0), (2, 0), (3, 1)]);
+    let tap = compute_type_select_tap_with_playfield(
+        sim.entities(),
+        &[1, 2, 3],
+        &[1, 2, 3],
+        &[1],
+        None,
+        Some("me"),
+        Some(&rules),
+        Some(sim.interner()),
+        true,
+        false,
+        false,
+    );
+    assert_eq!(
+        tap.mutation.select,
+        vec![1, 2],
+        "mode 0 must add its same-mode unit and leave mode 1 out"
+    );
+}
+
+#[test]
+fn ifv_group_filter_matches_the_phobos_global_ifv_groups() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=IFV_A\n1=IFV_B\n\
@@ -206,10 +231,11 @@ fn ifv_group_filter_does_not_cross_ares_families() {
         false,
         false,
     );
-    // Mode 1 of IFV_A must not borrow IFV_B's default group "2", and mode 0
-    // of IFV_B must not borrow IFV_A's authored group "ONE".
+    // `IFVGroups` is one set for the whole operation: IFV_A's default mode
+    // group "2" matches IFV_B's contribution, while IFV_B's mode 0 group "1"
+    // matches neither "ONE" nor "2".
     assert!(
-        !tap.mutation.select.contains(&3),
+        tap.mutation.select.contains(&3),
         "{:?}",
         tap.mutation.select
     );

@@ -1731,12 +1731,16 @@ impl RuleSet {
                 b"phobos-airburst-globals-v1".hash(&mut hasher);
                 self.phobos_airburst.hash(&mut hasher);
             }
-            if self.phobos_globals != Default::default() {
+            if !self.phobos_globals.rules_digest_default() {
                 // `PhobosGlobals` carries the shrapnel, invoker and laser
-                // defaults beside the beacon placement settings, so the tag
-                // names the whole struct rather than one feature.
+                // defaults beside the beacon placement settings. The
+                // per-mode IFV type-selection switch is a client input and
+                // stays out of this digest; hash it off so a game without it
+                // keeps the same digest for its other globals.
                 b"phobos-globals-v3".hash(&mut hasher);
-                self.phobos_globals.hash(&mut hasher);
+                let mut gameplay = self.phobos_globals;
+                gameplay.type_select_use_ifv_mode = false;
+                gameplay.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()

@@ -1070,15 +1070,16 @@ impl TypeSelectionCriteria {
         if self.ifv_groups.is_empty() {
             return true;
         }
-        // Pair the group with the same base match: a group contributed by a
-        // different `GroupAs` family must not admit this candidate.
-        self.seeds.iter().any(|seed| {
-            base_type_selection_matches(seed, candidate, rules, interner)
-                && seed
-                    .ifv_group
-                    .as_deref()
-                    .is_some_and(|known| known.eq_ignore_ascii_case(group))
-        })
+        // `TechnoClass_IDMatches` compares the candidate's current-mode group
+        // against the operation's whole `IFVGroups` set, after the base match.
+        if self
+            .ifv_groups
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(group))
+        {
+            return true;
+        }
+        false
     }
 }
 

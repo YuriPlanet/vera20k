@@ -32,7 +32,8 @@ and defaults to no. The `[Phobos]` key is the player's client half and defaults
 to yes. Only when both are on does a mode without an authored label use its
 mode number as its group; when either is off, every unlabelled mode uses group
 `0`. An authored `WeaponGroupAsN` wins in either case, so explicit labels
-always separate modes.
+always separate modes. The client switch is a local input and does not enter
+the multiplayer rules digest.
 
 `WeaponGroupAsN` is read only for a `Gunner=yes` type, after its `WeaponCount`.
 `N` is one-based: `WeaponGroupAs1` belongs to mode 0, `WeaponGroupAs2` to mode
@@ -41,9 +42,12 @@ are truncated at 31 bytes like Phobos' fixed string.
 
 At selection time the selected or banded Gunners contribute their current
 mode groups. A candidate `Gunner` must match one of those groups, in addition
-to matching the Ares `GroupAs` key. A non-Gunner candidate is not filtered by
-the mode layer. The same comparison drives the `T` tap, the click and band
-paths, and VERA's right-click double-click type select.
+to matching the Ares `GroupAs` key. The group set belongs to the whole
+selection, not to one base `GroupAs` family: a candidate from another family
+is admitted when its mode group is in that set, as Phobos' `IFVGroups` does.
+A non-Gunner candidate is not filtered by the mode layer. The same comparison
+drives the `T` tap, the click and band paths, and VERA's right-click
+double-click type select.
 
 The feature needs Ares: with `RuleSet::ares()` off, type select keeps the
 retail exact-type key and `WeaponGroupAsN` does not separate anything. With the
