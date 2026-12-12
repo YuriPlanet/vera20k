@@ -337,6 +337,14 @@ pub fn passive_acquire_step(
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
 ) {
+    if sim
+        .substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| attack_move_paused(sim, entity, rules))
+    {
+        return;
+    }
     let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
@@ -348,6 +356,37 @@ pub fn passive_acquire_step(
             passive_target_acquire(sim, id, rules, ctx);
         }
     }
+}
+
+/// Phobos `TechnoClass_Update_AttackMovePaused` (`0x6FA68B`): an extended
+/// mission aircraft in attack-move enters the Arrival_Target_Handler arm only
+/// while it is in the air with rounds. A docked or empty aircraft skips the
+/// passive block, which keeps a loop-waypoint aircraft from searching at its
+/// airport.
+fn attack_move_paused(
+    sim: &Simulation,
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: &RuleSet,
+) -> bool {
+    if entity.category() != EntityCategory::Aircraft || !entity.seldom.mega_mission.is_attack_move()
+    {
+        return false;
+    }
+    let extended = sim
+        .interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| {
+            object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+        });
+    if !extended {
+        return false;
+    }
+    let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
+    let in_air = crate::sim::movement::air_movement::current_fly_height(
+        entity,
+        sim.map.resolved_terrain.as_ref(),
+    ) > 0;
+    ammo == 0 || !in_air
 }
 
 /// Where the passive block goes ([`targeting_slot`]).
@@ -2806,5 +2845,87 @@ mod tests {
             compared.push(name);
         }
         assert_eq!(compared.len(), 35, "{compared:?}");
+    }
+
+    #[test]
+    fn attack_move_paused_skips_docked_or_empty_extended_aircraft() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::ammo::TechnoAmmo;
+        use crate::sim::game_entity::GameEntity;
+        use crate::sim::mission::mega_mission::MegaMission;
+
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[General]\nExtendedAircraftMissions=yes\n\
+                 [AircraftTypes]\n0=ORCA\n\
+                 [ORCA]\nStrength=150\nSpeed=8\nAmmo=1\nAirportBound=yes\n\
+                 ExtendedAircraftMissions=yes\n\
+                 Locomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\n",
+            ),
+            &IniFile::from_str(""),
+        )
+        .unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
+            &IniFile::from_str(""),
+        ));
+        assert!(
+            rules.object("ORCA").is_some_and(|object| {
+                object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+            }),
+            "the test type carries ExtendedAircraftMissions"
+        );
+        let mut sim = Simulation::new();
+        let type_ref = sim.interner.intern("ORCA");
+        let mut aircraft = GameEntity::test_default_of_category(
+            1,
+            "ORCA",
+            "Americans",
+            10,
+            10,
+            EntityCategory::Aircraft,
+        );
+        aircraft.set_type_ref_for_test(type_ref);
+        aircraft.install_ammo_for_test(Some(TechnoAmmo::new(4)));
+        aircraft.ammo_mut().unwrap().set_current_for_test(0);
+        aircraft.seldom.mega_mission = MegaMission::attack_move(Some(TargetKind::Cell(1, 1)));
+        aircraft.position.set_exact_z_leptons_for_test(Some(1000));
+        sim.substrate.entities.insert(aircraft);
+
+        let entity = sim.substrate.entities.get(1).unwrap();
+        assert!(
+            entity.seldom.mega_mission.is_attack_move(),
+            "the fixture is an attack-move"
+        );
+        assert_eq!(entity.ammo().map(|ammo| ammo.current()), Some(0));
+        assert!(
+            sim.interner
+                .object_type(entity.type_ref(), &rules)
+                .is_some_and(|object| object
+                    .extended_aircraft_missions(rules.general.extended_aircraft_missions)),
+            "the simulator interner resolves the extended type"
+        );
+        assert!(attack_move_paused(&sim, entity, &rules), "empty");
+
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .ammo_mut()
+            .unwrap()
+            .set_current_for_test(1);
+        let entity = sim.substrate.entities.get(1).unwrap();
+        assert!(
+            !attack_move_paused(&sim, entity, &rules),
+            "airborne with rounds"
+        );
+
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(0));
+        let entity = sim.substrate.entities.get(1).unwrap();
+        assert!(attack_move_paused(&sim, entity, &rules), "grounded");
     }
 }
