@@ -51,19 +51,28 @@ use crate::ui::skirmish_shell::SavedSeedMode;
 pub struct InternetPauseControls {
     /// Trackbar values in [`InternetSlider`] order.
     pub positions: [i32; 2],
+    /// The match may change while this local menu is open. Resume only
+    /// sends changes the player made on the Internet controls.
+    opened: [i32; 2],
 }
 
 impl InternetPauseControls {
     /// Initialize connection and speed trackbars from live match values.
     pub fn open(latency_fudge: i32, game_speed: i32) -> Self {
+        let positions = [
+            InternetSlider::Connection.range().set_up(3 - latency_fudge),
+            InternetSlider::Speed.range().set_up(
+                crate::ui::shell::game_speed::SpeedContext::Network.visual_position(game_speed),
+            ),
+        ];
         Self {
-            positions: [
-                InternetSlider::Connection.range().set_up(3 - latency_fudge),
-                InternetSlider::Speed.range().set_up(
-                    crate::ui::shell::game_speed::SpeedContext::Network.visual_position(game_speed),
-                ),
-            ],
+            positions,
+            opened: positions,
         }
+    }
+
+    fn moved(&self, slider: InternetSlider) -> bool {
+        self.positions[slider as usize] != self.opened[slider as usize]
     }
 
     /// Label key and fallback for the slider's right-hand value readout.
@@ -1004,7 +1013,7 @@ pub fn internet_resume(
         return out;
     }
     let fudge = 3 - controls.positions[InternetSlider::Connection as usize];
-    if fudge != latency_fudge {
+    if controls.moved(InternetSlider::Connection) && fudge != latency_fudge {
         if limiters.latency.remaining(now_bucket) == 0 {
             limiters.latency =
                 WallBucketTimer::start(now_bucket, PauseEventLimiters::COOLDOWN_BUCKETS);
@@ -1015,7 +1024,7 @@ pub fn internet_resume(
     }
     let speed = crate::ui::shell::game_speed::SpeedContext::Network
         .stored_speed(controls.positions[InternetSlider::Speed as usize]);
-    if speed != game_speed {
+    if controls.moved(InternetSlider::Speed) && speed != game_speed {
         if limiters.speed.remaining(now_bucket) == 0 {
             limiters.speed =
                 WallBucketTimer::start(now_bucket, PauseEventLimiters::COOLDOWN_BUCKETS);
@@ -1236,6 +1245,24 @@ mod tests {
         assert_eq!(
             controls.value_caption(InternetSlider::Connection).0,
             "TXT_WORST_CONNECTION"
+        );
+    }
+
+    #[test]
+    fn resume_does_not_restore_stale_values_from_unedited_internet_sliders() {
+        let mut controls = InternetPauseControls::open(1, 3);
+        let mut limiters = PauseEventLimiters::default();
+        assert_eq!(
+            internet_resume(&controls, 2, 1, &mut limiters, 100, false),
+            InternetResume::default()
+        );
+        controls.set(InternetSlider::Connection, 3);
+        assert_eq!(
+            internet_resume(&controls, 2, 1, &mut limiters, 100, false),
+            InternetResume {
+                latency_fudge: Some(0),
+                game_speed: None
+            }
         );
     }
 
