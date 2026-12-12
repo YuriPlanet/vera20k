@@ -56,15 +56,9 @@ impl SimTeamCoordinateMove for Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let vm = self.team_script_vm_mut().vm_mut();
-        let Some(team) = vm.teams.get_mut(&team_id) else {
+        let Some(team) = vm.teams.focused_team(team_id, true) else {
             return;
         };
-        if team.members.is_empty() {
-            return;
-        }
-        if team.focus.is_none() {
-            team.focus = team.mission_target;
-        }
         let Some(focus) = team.focus else {
             return;
         };
@@ -359,9 +353,9 @@ impl SimTeamCoordinateMove for Simulation {
                     }
                 }
             }
-            if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
-                && found
+            if found
                 && finished
+                && let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
                 && team.formed
             {
                 team.advance_pending = true;

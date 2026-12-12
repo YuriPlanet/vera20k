@@ -327,11 +327,12 @@ impl SimTeamActions for Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let vm = self.team_script_vm_mut().vm_mut();
-        let Some(team) = vm.teams.get_mut(&team_id) else {
+        let Some(team) = vm.teams.get(&team_id) else {
             return false;
         };
         let mut first = false;
         if team.advance_pending {
+            let team = vm.teams.get_mut(&team_id).expect("live script team");
             team.advance_pending = false;
             first = true;
             team.cursor = team.cursor.wrapping_add(1);
@@ -368,17 +369,22 @@ impl SimTeamActions for Simulation {
             if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                 team.focus = None;
             }
-        } else if team.focus.is_none() {
-            team.focus = team.mission_target;
+        } else if team.focus.is_none() && team.mission_target.is_some() {
+            vm.teams.focused_team(team_id, false);
         }
-        // `0x006E940F..0x006E942F`: `Coordinate_Attack`'s restart.
         if self
-            .team_script_vm_mut()
-            .vm_mut()
+            .team_script_vm()
+            .vm()
             .teams
-            .get_mut(&team_id)
-            .is_some_and(|team| std::mem::take(&mut team.retarget))
+            .get(&team_id)
+            .is_some_and(|team| team.retarget)
         {
+            self.team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&team_id)
+                .expect("live team requesting restart")
+                .retarget = false;
             first = true;
             self.team_assign_mission_target(team_id, None, rules);
             self.apply_call_follow_ups(rules, frame_effects);
@@ -2353,7 +2359,7 @@ pub(super) fn patrol_scan_due(
 /// [`attack_check_frame`]). A team that updates on its own turn (a
 /// sim-scale deviation, [`Simulation::team_ai_pass`]) checks on its own
 /// turn when such a frame fell since its last one.
-fn team_attack_check_due(scans_batched: bool, binary_frame: u32, team_id: u64) -> bool {
+pub(super) fn team_attack_check_due(scans_batched: bool, binary_frame: u32, team_id: u64) -> bool {
     let frame = binary_frame as i32;
     let Some(turns) = team_update_period(scans_batched) else {
         return attack_check_frame(frame);

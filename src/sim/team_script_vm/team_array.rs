@@ -208,6 +208,28 @@ impl TeamArray {
         Some((slot.team.as_ref()?, slot.written.max(self.all_written)))
     }
 
+    /// Reacquire the mission target only when the old focus was lost.
+    /// A read of an existing focus does not invalidate the team's plans
+    /// or queue a pointer-index refresh.
+    pub(super) fn focused_team(
+        &mut self,
+        id: u64,
+        require_member: bool,
+    ) -> Option<&TeamScriptState> {
+        let slot = &mut self.slots[*self.slot_of.get(&id)? as usize];
+        let team = slot.team.as_mut()?;
+        if require_member && team.members.is_empty() {
+            return None;
+        }
+        if team.focus.is_none() && team.mission_target.is_some() {
+            team.focus = team.mission_target;
+            self.writes += 1;
+            slot.written = self.writes;
+            self.named.mark(id, self.slot_of.len());
+        }
+        Some(team)
+    }
+
     /// The center pass owns just these two fields. A move between cells
     /// invalidates prior decisions, but leaves the object index intact.
     pub(super) fn publish_center(
@@ -559,6 +581,25 @@ mod tests {
     /// A team's write stamp changes with every way to it for writing, even
     /// one that changes nothing, and with nothing else: a read and another
     /// team's write leave it.
+    #[test]
+    fn retaining_focus_does_not_invalidate_team_turns() {
+        let mut array = TeamArray::default();
+        let mut patrol = team(1);
+        patrol.mission_target = Some(TeamTarget::Object(17));
+        array.insert(1, patrol);
+        let before = array.writes();
+        assert!(array.focused_team(1, true).is_none());
+        assert_eq!(array.writes(), before);
+        for _ in 0..3 {
+            assert_eq!(
+                array.focused_team(1, false).unwrap().focus,
+                Some(TeamTarget::Object(17))
+            );
+            assert_eq!(array.writes(), before + 1);
+            assert_eq!(array.naming(17, false), [1]);
+        }
+    }
+
     #[test]
     fn center_writes_only_invalidate_the_dependencies_they_change() {
         let mut array = TeamArray::default();

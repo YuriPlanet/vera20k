@@ -462,7 +462,7 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
     let Some(team) = view.teams.teams.get(&id) else {
         return false;
     };
-    let Some(TeamTarget::Cell { x, y }) = team.focus else {
+    let Some(focus) = team.focus else {
         return false;
     };
     if team.members.is_empty()
@@ -488,9 +488,33 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
         return false;
     };
     // Invalid cell references can write the shared off-map cell.
-    if terrain.native_fixed_cell_index(x, y).is_none()
-        || terrain.native_fixed_cell_index(wx, wy).is_none()
-    {
+    if terrain.native_fixed_cell_index(wx, wy).is_none() {
+        return false;
+    }
+    let TeamTarget::Cell { x, y } = focus else {
+        // An engaged patrol keeps any existing attack order. The leader's
+        // periodic legality check, a fresh target and a join all still run
+        // in order, as does any aircraft or transport-specific work.
+        if !view.rules.ra2()
+            && super::actions::team_attack_check_due(true, view.session.binary_frame(), id)
+        {
+            return false;
+        }
+        return team.members.iter().all(|member| {
+            let Some((actor, core, mission)) = view.entities.get_with_core_and_mission(member.id)
+            else {
+                return false;
+            };
+            matches!(
+                actor.category(),
+                EntityCategory::Unit | EntityCategory::Infantry
+            ) && member_is_live_joined(actor, core.status(), core.health(), member.initiated, false)
+                && !actor.is_warping_in()
+                && core.attack_target().target().is_some()
+                && mission.effective().known() == Some(MissionType::Attack)
+        });
+    };
+    if terrain.native_fixed_cell_index(x, y).is_none() {
         return false;
     }
     // For ordinary moving units with a live cell destination, neither
@@ -1338,6 +1362,51 @@ mod tests {
         sim.answer_team_patrol_scans(&[], &rules, None);
         assert!(!ongoing(&prepare(&sim), &sim));
         assert!(!take(prepare(&sim), &sim).patrol_continues);
+
+        let enemy = sim
+            .spawn_object("HTNK", "Russians", 23, 22, 0, &rules)
+            .unwrap();
+        sim.team_script_vm_mut()
+            .vm_mut()
+            .teams
+            .get_mut(&id)
+            .unwrap()
+            .focus = Some(TeamTarget::Object(enemy));
+        sim.entities_mut_for_test()
+            .mission_mut_for_test(member)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(member)
+            .unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(enemy)));
+        let attack_frame = |due| {
+            (1..=1000)
+                .find(|&at| {
+                    team_own_turn(true, at, id)
+                        && patrol_scan_due(period, true, at, id) == Some(false)
+                        && super::super::actions::team_attack_check_due(true, at, id) == due
+                })
+                .unwrap()
+        };
+        sim.session_mut_for_test()
+            .set_binary_frame_for_test(attack_frame(false));
+        sim.answer_team_patrol_scans(&[], &rules, None);
+        let decision = prepare(&sim);
+        assert!(ongoing(&decision, &sim));
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(member)
+            .unwrap()
+            .set_for_test(None);
+        assert!(!ongoing(&decision, &sim));
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(member)
+            .unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(enemy)));
+        sim.session_mut_for_test()
+            .set_binary_frame_for_test(attack_frame(true));
+        sim.answer_team_patrol_scans(&[], &rules, None);
+        assert_eq!(ongoing(&prepare(&sim), &sim), rules.ra2());
     }
 
     /// The precompute's answer to whether a team updates this frame holds
