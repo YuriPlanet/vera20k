@@ -687,7 +687,7 @@ pub(super) fn jumpjet_foot_destination(
     true
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_motion))]
 mod tests {
     use super::*;
     use crate::map::resolved_terrain::ResolvedTerrainGrid;

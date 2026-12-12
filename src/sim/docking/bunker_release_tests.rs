@@ -115,6 +115,7 @@ fn release_head() -> DriveCoord {
     }
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed() {
     let mut sim = release_fixture();
@@ -211,6 +212,7 @@ fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed
 /// The forced head leaves `CellClass::PickupCrate` from `Force_Track`
 /// (`0x004B0D1B`) for the world, with the frame's OverlayType table, so a
 /// crate on the bunker's exit cell is picked up when the world applies it.
+#[cfg(tests_sim_c_g)]
 #[test]
 fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
     let mut sim = release_fixture();
@@ -260,6 +262,7 @@ fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
 
 /// `EmptyBunker`'s destination (`0x004597FA`) is the Unit setter, so the Foot
 /// setter's tail (`0x004D96C2..0x004D9707`) restarts both path timers.
+#[cfg(tests_sim_c_g)]
 #[test]
 fn normal_release_runs_the_foot_setters_timer_tail() {
     let mut sim = release_fixture();
@@ -295,6 +298,7 @@ fn normal_release_runs_the_foot_setters_timer_tail() {
     );
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn normal_release_clears_unit_first_and_assigns_destination_without_teleport() {
     let mut sim = release_fixture();
@@ -344,6 +348,7 @@ fn normal_release_clears_unit_first_and_assigns_destination_without_teleport() {
     );
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
     let mut sim = release_fixture();
@@ -397,6 +402,7 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
     );
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn empty_slot_zero_does_not_scan_later_contacts() {
     let mut sim = release_fixture();
@@ -444,6 +450,7 @@ fn empty_slot_zero_does_not_scan_later_contacts() {
     assert!(crate::sim::radio::take_test_trace().is_empty());
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn nonunit_link_does_not_release_or_reset_bunker() {
     for normal in [false, true] {
