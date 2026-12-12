@@ -3077,17 +3077,19 @@ pub(crate) fn projectile_final_snap_admitted(
 }
 
 /// Live Rules +16B8 or the Phobos `[Projectile] Gravity=` bits, with the Type
-/// +295 Floater override (4671B9/48ACF0). A non-finite authored value falls
-/// back to Rules gravity: Phobos accepts the binary32-cast infinity, while
-/// VERA's x87 subset has no infinities.
+/// +295 Floater override (4671B9/48ACF0). A non-finite authored value is
+/// clamped to [`crate::rules::projectile_type::PHOBOS_GRAVITY_CLAMP`], the
+/// finite stand-in for the infinity Phobos accepts but VERA's x87 subset
+/// cannot carry.
 pub fn projectile_gravity(
     rules_gravity: i32,
     type_gravity: Option<crate::util::native_x87::NativeF64Bits>,
     floater: bool,
 ) -> crate::util::native_x87::NativeF64Bits {
     use crate::util::native_x87::{NativeF64Bits, X87Chop53};
-    let gravity = match type_gravity.filter(|bits| bits.is_finite()) {
-        Some(bits) => X87Chop53::load_f64(bits).expect("a filtered finite Phobos Gravity= loads"),
+    let gravity = match type_gravity {
+        Some(bits) => X87Chop53::load_f64(crate::rules::projectile_type::runtime_gravity(bits))
+            .expect("the runtime Gravity= value is finite"),
         None => X87Chop53::load_i32(rules_gravity),
     };
     let gravity = if floater {
@@ -3503,21 +3505,21 @@ mod tests {
         assert_eq!(fall(true), -3.0);
     }
 
-    /// A `Gravity=` the binary32 reader casts to infinity has no finite x87
-    /// representation in VERA, so every consumer keeps `[AudioVisual] Gravity=`
-    /// (and still halves it for a Floater), as `weapon_speed_tests` does for
-    /// the rules-time speed.
+    /// A `Gravity=` the binary32 reader casts to infinity is clamped to the
+    /// finite runtime stand-in, and still halves it for a Floater.
     #[test]
-    fn non_finite_type_gravity_keeps_the_rules_value() {
+    fn non_finite_type_gravity_clamps_to_the_runtime_value() {
+        use crate::rules::projectile_type::PHOBOS_GRAVITY_CLAMP;
         use crate::util::native_x87::NativeF64Bits;
         let infinity = Some(NativeF64Bits::from_bits(f64::INFINITY.to_bits()));
+        let clamp = f64::from_bits(PHOBOS_GRAVITY_CLAMP.bits());
         assert_eq!(
             f64::from_bits(projectile_gravity(6, infinity, false).bits()),
-            6.0
+            clamp
         );
         assert_eq!(
             f64::from_bits(projectile_gravity(6, infinity, true).bits()),
-            3.0
+            clamp / 2.0
         );
     }
 

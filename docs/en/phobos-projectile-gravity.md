@@ -73,8 +73,10 @@ refused with the rules part that differs.
   type gravity. Units' barrels are likewise presentation-only and out of this
   feature's simulation chain.
 - A `Gravity=` that the binary32 cast makes infinite (such as `1e39`) stays in
-  the configuration hash but counts as unset in every simulation path. Phobos
-  would carry the infinity through its x87 arithmetic; VERA20K's finite x87
-  subset cannot store it, so it keeps `[AudioVisual] Gravity=` (halved for a
-  Floater) instead of producing a non-finite projectile state. This is a
-  deliberate safety deviation, not a missing reader.
+  the configuration hash. VERA20K clamps it to `i32::MAX` (`2147483647`,
+  binary64 `0x41df_ffff_ffc0_0000`, halved for a Floater) in every simulation
+  path, rather than treating it as unset. Phobos would carry the infinity
+  through its x87 arithmetic; the finite x87 subset cannot store it, so the
+  clamp keeps the authored extreme finite and deterministic instead of
+  producing a non-finite projectile state. This is a deliberate numeric policy,
+  not a missing reader.

@@ -81,9 +81,10 @@ verschiedenen Werten mit dem abweichenden Regelteil abgelehnt werden.
   die Typschwerkraft bereits. Einheitenrohre sind ebenfalls reine Darstellung und
   nicht Teil der Simulationskette dieser Funktion.
 - Ein `Gravity=`, das die binäre32-Konvertierung unendlich macht (etwa `1e39`),
-  bleibt im Konfigurationshash, gilt aber in jedem Simulationspfad als ungesetzt.
-  Phobos würde die Unendlichkeit durch seine x87-Arithmetik tragen; die endliche
-  x87-Teilmenge von VERA20K kann sie nicht speichern und behält deshalb
-  `[AudioVisual] Gravity=` (für einen Floater halbiert), statt einen
-  nicht-endlichen Projektilzustand zu erzeugen. Das ist eine bewusste
-  Sicherheitsabweichung, kein fehlender Leser.
+  bleibt im Konfigurationshash. VERA20K klemmt es in jedem Simulationspfad auf
+  `i32::MAX` (`2147483647`, binary64 `0x41df_ffff_ffc0_0000`, für einen Floater
+  halbiert), statt es als ungesetzt zu behandeln. Phobos würde die Unendlichkeit
+  durch seine x87-Arithmetik tragen; die endliche x87-Teilmenge kann sie nicht
+  speichern, daher hält die Klemmung den Autorwert endlich und deterministisch,
+  statt einen nicht-endlichen Projektilzustand zu erzeugen. Das ist eine
+  bewusste Zahlenpolitik, kein fehlender Leser.
