@@ -156,7 +156,7 @@ describe('Independent mode preferences', () => {
     search.value = 'music';
     search.dispatchEvent(new Event('input'));
     expect(document.getElementById('go-Score')).not.toBeNull();
-    search.value = '';
+    search.value = 'speed';
     search.dispatchEvent(new Event('input'));
     const link = () => document.querySelectorAll<HTMLButtonElement>('.go-play-links button')[1];
     link().click();
@@ -195,6 +195,13 @@ describe('Independent mode preferences', () => {
     expect(document.querySelector('#pf-download-vera-btn')).not.toBeNull();
     expect(document.querySelector('#pf-pick-ra2-btn')).not.toBeNull();
     expect(document.querySelector('#preflight-setup-banner')?.textContent).toContain('ra2md.mix');
+    app.openAccountModal('install');
+    for (const id of ['acc-vera-bin', 'acc-ra2-dir']) {
+      const field = document.getElementById(id) as HTMLInputElement;
+      expect(field.closest('details')).toBeNull();
+      expect(field.placeholder).not.toMatch(/[\\/]/);
+    }
+    app.closeModal();
     document.querySelector<HTMLButtonElement>('[data-go="skirmish"]')!.click();
     expect(app.state.subTab).toBe('skirmish');
     expect(playPreferences().lastPage).toBe('skirmish');
@@ -346,6 +353,69 @@ describe('Independent mode preferences', () => {
     expect(app.state.leaderboardSearch).toBe('');
   });
 
+  it('shows only one launcher category and keeps rarely used controls behind their labels', () => {
+    app.openAccountModal('launcher');
+    const active = () => [...document.querySelectorAll<HTMLElement>('[data-launcher-panel]')]
+      .filter(panel => !panel.hidden).map(panel => panel.dataset.launcherPanel);
+    expect(active()).toEqual(['appearance']);
+    expect(document.querySelector<HTMLDetailsElement>('.launcher-locales')!.open).toBe(false);
+    for (const page of ['alerts', 'updates', 'discord', 'music']) {
+      document.querySelector<HTMLButtonElement>(`[data-launcher-page="${page}"]`)!.click();
+      expect(active()).toEqual([page]);
+    }
+    expect(document.querySelector('#ln-music-vol')!.closest('[data-launcher-panel="music"]')).toBeTruthy();
+    expect(document.getElementById('acc-launch-direct')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-settings-tab="install"]')!.click();
+    expect(document.querySelector('#acc-custom-maps')!.closest('details')?.open).toBe(false);
+    expect(document.getElementById('acc-launch-direct')).toBeTruthy();
+    app.closeModal();
+  });
+
+  it('asks for a room password only while the host requires one and clears it on return to public', () => {
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.openCreateRoomModal();
+    const password = document.querySelector<HTMLInputElement>('#cr-pass')!;
+    const access = document.getElementById('cr-private')!;
+    expect(password.disabled && password.hidden).toBe(true);
+    expect(select('cr-max').value).toBe('30');
+    expect(document.querySelector<HTMLInputElement>('#cr-allow-spec')!.checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('#cr-ranked')!.checked).toBe(true);
+    access.click();
+    expect(password.required).toBe(true);
+    expect(password.hidden || password.disabled).toBe(false);
+    password.value = 'local-test';
+    access.click();
+    expect(password.value).toBe('');
+    expect(password.required).toBe(false);
+    expect(password.disabled && password.hidden).toBe(true);
+    app.closeModal();
+  });
+
+  it('opens on the current map until the player moves to another row and confirms the preview', () => {
+    app.state.localMaps = ['One', 'Two'].map(name => ({
+      name, path: name + '.map', filename: name + '.map', theater: 'Snow', maxPlayers: 2,
+      sizeBytes: 120, modifiedEpochMs: 1, source: 'custom',
+    }));
+    for (const map of app.state.localMaps) {
+      app.state.hdPreviews[map.path] = {
+        sha256: 'a'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true, markers: [],
+      };
+    }
+    app.state.skirmish.mapPath = 'One.map';
+    app.setTopSection('skirmish');
+    document.getElementById('sk-change-map')!.click();
+    const highlighted = () => document.querySelector<HTMLElement>('[data-sk-hover-map].selected')?.dataset.skHoverMap;
+    const other = document.querySelector<HTMLElement>('[data-sk-hover-map="Two.map"]')!;
+    other.dispatchEvent(new Event('mouseenter'));
+    expect(highlighted()).toBe('One.map');
+    other.dispatchEvent(new Event('pointermove'));
+    expect(highlighted()).toBe('Two.map');
+    expect(document.getElementById('skmp-preview-pane')!.textContent).toContain('Two');
+    expect(app.state.skirmish.mapPath).toBe('One.map');
+    document.getElementById('picker-confirm-btn')!.click();
+    expect(app.state.skirmish.mapPath).toBe('Two.map');
+  });
+
   it('lets players inspect a crowded map before showing all 120 starts', () => {
     const path = '/maps/large.map';
     app.state.localMaps = [{
@@ -360,6 +430,11 @@ describe('Independent mode preferences', () => {
     app.state.showLargeMapStarts = false;
     app.setTopSection('skirmish');
     document.getElementById('sk-change-map')!.click();
+    choose('picker-players', '2');
+    expect(document.getElementById('picker-confirm-btn')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-clear-map-search]')!.click();
+    expect(select('picker-players').value).toBe('all');
+    expect(document.querySelector('[data-sk-map]')?.textContent).not.toContain('KB');
     const pins = () => document.querySelectorAll('#skmp-preview-pane .spawn-pin');
     expect(pins()).toHaveLength(0);
     document.querySelector<HTMLButtonElement>('[data-picker-starts]')!.click();

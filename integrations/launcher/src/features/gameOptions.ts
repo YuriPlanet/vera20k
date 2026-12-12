@@ -450,17 +450,38 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     }
   }
 
+  let moreOpen = false;
+  const secondary: readonly Page[] = ['offline', 'menu', 'Extensions', 'Experimental'];
+
   function render(scroll = 0) {
     serial++;
     const query = search.value.trim().toLocaleLowerCase();
     const previousTop = nav.scrollTop;
     nav.replaceChildren();
     contents.replaceChildren();
-    for (const name of pages) {
-      if (name !== 'Quick settings' && name !== 'Keyboard' && !pageRows(name).length) continue;
-      const tab = button(nav,pageTitle(name),() => { search.value = ''; page = name; render(); });
+    const available = pages.filter(name =>
+      name === 'Quick settings' || name === 'Keyboard' || pageRows(name).length);
+    function addTab(parent: HTMLElement, name: Page) {
+      const tab = button(parent, pageTitle(name), () => {
+        search.value = '';
+        page = name;
+        if (!secondary.includes(name)) moreOpen = false;
+        render();
+      });
       tab.dataset.page = name;
       tab.setAttribute('aria-current',!query && name === page ? 'page' : 'false');
+    }
+    for (const name of available) if (!secondary.includes(name)) addTab(nav, name);
+    if (available.some(name => secondary.includes(name))) {
+      const more = element(nav, 'details', 'go-more');
+      element(more, 'summary', '', text('moreSettings'));
+      more.open = moreOpen || (!query && secondary.includes(page));
+      more.ontoggle = () => {
+        if (!more.isConnected) return;
+        if (more.open && !moreOpen) nav.scrollTop = nav.scrollHeight;
+        moreOpen = more.open;
+      };
+      for (const name of available) if (secondary.includes(name)) addTab(more, name);
     }
     nav.scrollTop = previousTop;
     if (query) {
@@ -482,7 +503,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
         if (page === 'Quick settings' && row.id === 'InGameMusic') element(contents,'h4','',t('Audio'));
         addRow(row);
       }
-      if (page === 'Quick settings' || page === 'Gameplay') modeLinks();
+      if (page === 'Gameplay') modeLinks();
     }
     contents.scrollTop = scroll;
     update();

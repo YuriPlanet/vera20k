@@ -30,6 +30,14 @@ actions (Ctrl+K or ⌘K) opens a searchable list of destinations and commands.
 The launcher remembers the last page opened.
 Hosts return to the lobby list after restarting, never to a stale room.
 
+Launcher settings group appearance, menu music, alerts, updates and Discord
+separately. Game setup expands paths when files are missing. Search in Game
+Options includes the categories under More settings.
+
+Both map pickers filter by player count. Hover over a row or focus it with
+the keyboard to preview a map, then select it. A room password is optional.
+Turning off Require password clears the entry before creating the room.
+
 * **Campaign** remembers the mission selection, speed, difficulty and cheats.
 * **Skirmish** keeps its own speed, rules, map, roster and cheats. More Options
   includes Original AI when supported by the game. Presets apply match rules
