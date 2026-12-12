@@ -517,6 +517,12 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     seatMenu.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.length).toBe(12);
     expect(app.state.skirmish.seats.slice(2).every((s) => s.isAi && s.aiDifficulty === 0)).toBe(true);
+    const first = document.querySelector<HTMLSelectElement>(`[data-sk-diff="${app.state.skirmish.seats[1].id}"]`)!;
+    expect(first.querySelector('option[value="3"]')?.textContent).toBe('VERA AI');
+    first.value = '3';
+    first.dispatchEvent(new Event('change'));
+    expect(app.state.skirmish.seats[1].aiDifficulty).toBe(3);
+    expect(app.state.skirmish.seats[2].aiDifficulty).toBe(0);
     // All 12 seats get distinct colors from the extended palette
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(12);
 

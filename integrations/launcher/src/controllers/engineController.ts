@@ -64,7 +64,7 @@ import {
   computeColorsByTeam,
   computePresetTeams,
   computeStartsByTeam,
-  drawRandomDifficulty,
+  fillDifficulty,
   pickFreeColorIndex,
   skirmishSeatStrength,
   teamsInUse,
@@ -223,19 +223,12 @@ export function createEngineController(deps: EngineControllerDeps) {
       action === 'fill-easy' ||
       action === 'fill-normal' ||
       action === 'fill-hard' ||
+      action === 'fill-vera' ||
       action === 'fill-random'
     ) {
       const targetFill = Math.max(2, Math.min(maxSeats, mapWaypoints));
       const open = sk.seats.length < targetFill ? targetFill - sk.seats.length : Math.min(4, maxSeats - sk.seats.length);
-      addBatch(open, () =>
-        action === 'fill-easy'
-          ? 2
-          : action === 'fill-normal'
-            ? 1
-            : action === 'fill-hard'
-              ? 0
-              : drawRandomDifficulty()
-      );
+      addBatch(open, () => fillDifficulty(action));
     }
   }
 
@@ -402,6 +395,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       action === 'fill-easy' ||
       action === 'fill-normal' ||
       action === 'fill-hard' ||
+      action === 'fill-vera' ||
       action === 'fill-random' ||
       action === 'add-4-ai' ||
       action === 'add-8-ai'
@@ -413,14 +407,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       if (toAdd === 0) return;
       let nextNum = nextAiNumber(r.seats.map((s) => s.name));
       for (let i = 0; i < toAdd; i++) {
-        const diff: AiDifficultyCode =
-          action === 'fill-easy'
-            ? 2
-            : action === 'fill-normal' || action === 'add-4-ai' || action === 'add-8-ai'
-              ? 1
-              : action === 'fill-hard'
-                ? 0
-                : drawRandomDifficulty();
+        const diff = fillDifficulty(action);
         const colorIdx = pickFreeColorIndex(
           r.seats.map((s) => s.colorIdx),
           palette,

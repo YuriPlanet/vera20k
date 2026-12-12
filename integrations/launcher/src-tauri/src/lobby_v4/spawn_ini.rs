@@ -89,6 +89,7 @@ fn parse_ai_difficulty(val: Option<&Value>) -> i64 {
         Some("Hard") | Some("Brutal") => 0,
         Some("Medium") | Some("Normal") => 1,
         Some("Easy") => 2,
+        Some("Vera") => 3,
         _ => val.and_then(|v| v.as_i64()).unwrap_or(1),
     }
 }

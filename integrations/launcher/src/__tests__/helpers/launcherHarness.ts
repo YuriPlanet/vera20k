@@ -239,7 +239,9 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.members = [];
   app.state.online.liveMatches = [];
   app.state.online.liveRunning = [];
-  app.state.online.leaderboard = null;
+  app.state.online.leaderboard = undefined;
+  app.state.online.selectedSeason = null;
+  app.state.leaderboardSearch = '';
   app.state.online.features = [];
   app.state.online.room.inRoom = false;
   resetRoomReports(app.state.online.room);

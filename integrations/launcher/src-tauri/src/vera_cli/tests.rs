@@ -59,6 +59,16 @@ fn sample_skirmish_req() -> SkirmishLaunchRequest {
 }
 
 #[test]
+fn vera_seat_writes_the_launcher_extension_without_clamping_to_easy() {
+    let mut req = sample_skirmish_req();
+    req.seats[1].ai_difficulty = 3;
+    let ini = build_skirmish_spawn_ini_with_seed(&req, 42).unwrap();
+    assert!(ini.contains("[HouseHandicaps]\nMulti2=3"));
+    req.seats[1].ai_difficulty = 4;
+    assert!(build_skirmish_spawn_ini_with_seed(&req, 42).is_err());
+}
+
+#[test]
 fn skirmish_spawn_ini_emits_required_flags_teams_and_spawns() {
     let req = sample_skirmish_req();
     let ini = build_skirmish_spawn_ini_with_seed(&req, 42).unwrap();

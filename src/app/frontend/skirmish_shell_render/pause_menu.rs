@@ -21,8 +21,8 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::pause_menu::{
     FOOTER, INTERNET_CAPTIONS, INTERNET_GROUP, INTERNET_GROUP_LABEL, INTERNET_VALUES,
-    InternetSlider, KEYBOARD_LABEL, PAUSE_MENU_FOOTER, PauseMenuButton, PauseMenuButtonState,
-    PauseMenuTemplate, TITLE,
+    InternetSlider, PAUSE_MENU_FOOTER, PauseMenuButton, PauseMenuButtonStates, PauseMenuTemplate,
+    TITLE,
 };
 
 /// The app supplies every button state, including Load/Delete eligibility.
@@ -51,7 +51,7 @@ pub fn render_pause_menu_shell(
     cursor_ctx: ShellCursorContext,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
-    buttons: [PauseMenuButtonState; 8],
+    buttons: PauseMenuButtonStates,
 ) -> anyhow::Result<()> {
     let (layout, page_layout) = crate::app::input::pause_menu::sync(
         platform,
@@ -107,7 +107,6 @@ pub fn render_pause_menu_shell(
                     PauseMenuButton::Resume if shared_pause.is_some() => {
                         crate::i18n::tr("VERA:ReturnToGame")
                     }
-                    PauseMenuButton::Keyboard => caption(KEYBOARD_LABEL),
                     _ => caption(template.control(button)?.caption()),
                 });
             }
@@ -118,7 +117,10 @@ pub fn render_pause_menu_shell(
                 return Some(caption(pause.value_caption(slider)));
             }
             match id {
-                TITLE => Some(caption(template.title().caption())),
+                TITLE => Some(match &page_layout {
+                    Some(layout) => caption((layout.page_heading(layout.category), "Game Controls")),
+                    None => caption(template.title().caption()),
+                }),
                 // The common handler shows the hovered control's 6040B0 help
                 // in 0x695.
                 FOOTER => Some(
@@ -166,12 +168,8 @@ pub fn render_pause_menu_shell(
         );
         let page = menus.options_page();
         if let (Some(page_layout), Some(page)) = (&page_layout, page) {
-            // The page's sidebar buttons, Options or the Options column, are the
-            // menu's own buttons, on this side's art; the page that shows is
-            // lit. Its own controls paint only with the control art
-            // (switching YR Original Style failed to rebuild it); the menu's
-            // own buttons still work. The open list paints after every
-            // control and text.
+            // The settings column uses the match sidebar art, with a popup
+            // list drawn above the other controls.
             let column = launcher_options::ColumnArt::Side(paint.side_buttons());
             let mut widgets = launcher_options::paint_page(
                 ime,
@@ -181,7 +179,7 @@ pub fn render_pause_menu_shell(
                 rules,
                 strings,
                 &page.dialog,
-                page_layout.scale,
+                page_layout,
                 column,
                 &[],
             );

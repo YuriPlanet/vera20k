@@ -681,6 +681,15 @@ impl ThemeRuntime {
         }
     }
 
+    /// The Themes list uses the same bounds and eligibility as in-match
+    /// playback. Keep each song's actual index even when rows are filtered.
+    pub fn selectable_tracks(&self) -> impl Iterator<Item = (i32, &ThemeEntry)> {
+        let (lo, hi) = self.in_match_playlist();
+        (lo..hi)
+            .filter(|&index| self.is_allowed(index))
+            .filter_map(|index| self.entry(index).map(|entry| (index, entry)))
+    }
+
     fn next_song(&self, prev: i32, draw_main: &mut impl FnMut(i32, i32) -> i32) -> i32 {
         let (lo, hi) = self.in_match_playlist();
         self.next_song_in(prev, lo, hi, draw_main)
@@ -1161,12 +1170,16 @@ fn prepare_track(
     None
 }
 
-/// Whether a file's bytes decode through the same path the engine plays
-/// them with ([`prepare_file`]). `custom_music::load` calls this so only
-/// indexed, playable files enter the custom playlist; a non-audio file in
-/// `musics/` is silently skipped.
-pub fn track_bytes_loadable(bytes: &SharedBytes, opus: bool) -> bool {
-    prepare_file("", bytes, opus).is_some()
+/// Validate a custom track through the playback decoder and read its length
+/// once while indexing. AUD is already decoded to stereo at this point.
+pub(super) fn custom_track_duration(bytes: &SharedBytes, opus: bool) -> Option<u32> {
+    let track = prepare_file("", bytes, opus)?;
+    let seconds = match track.stream {
+        Some(TrackStream::Opus { .. }) => opus_file::duration_seconds(bytes),
+        Some(TrackStream::Wav(_)) => WavFile::parse(bytes)?.native_duration_seconds(),
+        None => u32::try_from((track.pcm.len() / 2).checked_div(track.sample_rate as usize)?).ok(),
+    };
+    Some(seconds.unwrap_or(0))
 }
 
 /// The first piece of a player's music file: Ogg Opus for a `.opus` file

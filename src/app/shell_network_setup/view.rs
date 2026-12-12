@@ -497,6 +497,7 @@ pub fn view(
                             item(4, label(strings, "GUI:AIEasy")),
                             item(5, label(strings, "GUI:AINormal")),
                             item(6, label(strings, "GUI:AIHard")),
+                            item(8, label(strings, "VERA:DifficultyVera")),
                         ],
                         list_w: 0,
                     });
@@ -544,6 +545,7 @@ pub fn view(
                 AiDifficulty::Easy => 4,
                 AiDifficulty::Normal => 5,
                 AiDifficulty::Hard => 6,
+                AiDifficulty::Vera => 8,
             }
         } else {
             match vacancy.unwrap_or(NetworkVacancy::Closed) {
@@ -571,12 +573,18 @@ pub fn view(
                         4 => "GUI:AIEasy",
                         5 => "GUI:AINormal",
                         6 => "GUI:AIHard",
+                        8 => "VERA:DifficultyVera",
                         7 => "GUI:OpenObserver",
                         _ => "GUI:Waiting",
                     },
                 )
             });
-        let ai_choices = [(4, "GUI:AIEasy"), (5, "GUI:AINormal"), (6, "GUI:AIHard")];
+        let ai_choices = [
+            (4, "GUI:AIEasy"),
+            (5, "GUI:AINormal"),
+            (6, "GUI:AIHard"),
+            (8, "VERA:DifficultyVera"),
+        ];
         let mut players = Vec::new();
         if several {
             // VERA's host kicks a person to an Open seat, puts an AI in an

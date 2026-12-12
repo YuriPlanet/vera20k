@@ -271,6 +271,11 @@ export interface Translations {
     title: string;
     subtitle: string;
     searchPlaceholder: string;
+    loading: string;
+    unavailable: string;
+    seasonLive: (season: number) => string;
+    firstMatch: string;
+    emptyArchive: string;
     trend: string;
     colRank: string;
     colCommander: string;
@@ -509,6 +514,7 @@ export interface Translations {
     fillEasyAi: string;
     fillNormalAi: string;
     fillHardAi: string;
+    fillVeraAi: string;
     fillRandomAi: string;
     add4Ai: string;
     add8Ai: string;

@@ -490,7 +490,7 @@ export interface SkirmishSeatPayload {
   colorIndex: number;
   team: number;
   start: number;
-  /** `0` = Brutal, `1` = Medium, `2` = Easy. */
+  /** `0` = Brutal, `1` = Medium, `2` = Easy, `3` = VERA AI. */
   aiDifficulty: number;
 }
 

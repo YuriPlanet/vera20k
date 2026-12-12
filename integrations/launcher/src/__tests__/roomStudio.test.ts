@@ -563,6 +563,11 @@ describe('Online Room Studio & protocol parity', () => {
     roomSeatMenu3.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.seats.length).toBe(app.state.activeRoom.maxUsers);
     expect(app.state.activeRoom.seats.filter((s) => s.isAi).every((s) => s.aiDifficulty === 0)).toBe(true);
+    const first = document.querySelector<HTMLSelectElement>('[data-room-ai-diff]')!;
+    expect(first.querySelector('option[value="3"]')?.textContent).toBe('VERA AI');
+    first.value = '3';
+    first.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.seats.find((s) => s.isAi)?.aiDifficulty).toBe(3);
 
     // Quick Team Preset: Players vs AI
     const roomTeamMenu = document.querySelector<HTMLSelectElement>('#room-team-menu')!;

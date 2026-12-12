@@ -32,7 +32,7 @@ use crate::net::live_commands::{LiveCommandSession, MultiplayerPauseStatus};
 use crate::rules::ruleset::RuleSet;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_dialogs::OptionsDialogState;
-use crate::ui::main_menu_dialogs::options::shell::{IN_GAME_KEYBOARD_HELP, LauncherOptionsLayout};
+use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
 use crate::ui::main_menu_dialogs::options::{
     Category, LauncherCheckboxId, LauncherOptionsEvent, LauncherOptionsPacked,
     LauncherParentResult, LauncherTrackbarId,
@@ -41,8 +41,8 @@ use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::in_game_options_state::InGameOptionsState;
 use crate::ui::shell::page::{PageCue, PageEvent};
 use crate::ui::shell::pause_menu::{
-    self, InternetSlider, PauseMenuButton, PauseMenuButtonState, PauseMenuLayout,
-    PauseMenuTemplate, pause_menu_layout,
+    self, InternetSlider, PauseMenuButton, PauseMenuButtonState, PauseMenuButtonStates,
+    PauseMenuLayout, PauseMenuTemplate, pause_menu_layout,
 };
 use crate::ui::skirmish_shell::SavedSeedMode;
 
@@ -51,19 +51,28 @@ use crate::ui::skirmish_shell::SavedSeedMode;
 pub struct InternetPauseControls {
     /// Trackbar values in [`InternetSlider`] order.
     pub positions: [i32; 2],
+    /// The match may change while this local menu is open. Resume only
+    /// sends changes the player made on the Internet controls.
+    opened: [i32; 2],
 }
 
 impl InternetPauseControls {
     /// Initialize connection and speed trackbars from live match values.
     pub fn open(latency_fudge: i32, game_speed: i32) -> Self {
+        let positions = [
+            InternetSlider::Connection.range().set_up(3 - latency_fudge),
+            InternetSlider::Speed.range().set_up(
+                crate::ui::shell::game_speed::SpeedContext::Network.visual_position(game_speed),
+            ),
+        ];
         Self {
-            positions: [
-                InternetSlider::Connection.range().set_up(3 - latency_fudge),
-                InternetSlider::Speed.range().set_up(
-                    crate::ui::shell::game_speed::SpeedContext::Network.visual_position(game_speed),
-                ),
-            ],
+            positions,
+            opened: positions,
         }
+    }
+
+    fn moved(&self, slider: InternetSlider) -> bool {
+        self.positions[slider as usize] != self.opened[slider as usize]
     }
 
     /// Label key and fallback for the slider's right-hand value readout.
@@ -130,7 +139,7 @@ pub enum PauseMenuAction {
     AbortConfirm,
     OpenSurrender,
     OpenSavedGame(SavedSeedMode),
-    OpenKeyboard,
+    OpenControls,
 }
 
 /// Host effects emitted by one pointer message on the in-game pause menu.
@@ -215,19 +224,16 @@ pub fn current_layout(
         shell.button_size,
         current_template(menus),
     );
-    if multiplayer_control(sim_runtime, live_network).is_some() {
+    let category = menus.options_page().map(|page| page.dialog.category());
+    if category.is_some() {
+        layout.show_options_column();
+    } else if multiplayer_control(sim_runtime, live_network).is_some() {
         layout.enable_shared_pause();
     }
-    let category = menus.options_page().map(|page| page.dialog.category());
-    match category {
-        Some(Category::GameControls) | None => layout.add_options_button(),
-        Some(_) => layout.show_options_column(),
-    }
-    match category {
-        _ if relay_match_speed(live_network) => layout.internet = None,
-        Some(Category::Gameplay) => layout.raise_internet_group(),
-        Some(_) => layout.internet = None,
-        None => {}
+    if category == Some(Category::Gameplay) && !relay_match_speed(live_network) {
+        layout.raise_internet_group();
+    } else {
+        layout.internet = None;
     }
     Some(layout)
 }
@@ -272,10 +278,9 @@ pub fn options_page_layout(
             (shell.width, shell.height),
             menu.page_column(),
             page.dialog.category(),
-            current_template(menus) == PauseMenuTemplate::Internet,
+            menu.template,
             menu.internet.is_some(),
             page.game_speed_shown,
-            menu.button(PauseMenuButton::Keyboard).is_none(),
             (renderer.gpu.config().width, renderer.gpu.config().height),
         )
         .with_battle_frame((battle.src_width, battle.src_height))
@@ -298,8 +303,7 @@ fn drain_options_page(menus: &mut MatchMenusState) -> Option<OptionsPageOutput> 
             LauncherOptionsEvent::InGameSoundRequested => Some(InGameMenuState::Sound),
             _ => None,
         })
-        .or((output.result == Some(LauncherParentResult::Keyboard))
-            .then_some(InGameMenuState::Keyboard));
+        .or((output.result == Some(LauncherParentResult::Back)).then_some(InGameMenuState::Menu));
     let refit = output.events.iter().any(|event| {
         matches!(
             event,
@@ -339,13 +343,10 @@ pub fn refresh_options_page_after_language(
     let labels = launcher_options_labels(shell_route, strings);
     let choices = crate::i18n::choices();
     let selected = crate::i18n::selected_language();
-    let (speed_caption, speed_names, sound_label) =
-        in_game_options_labels(in_game_options, strings);
     if let Some(page) = menus.options_page_mut() {
         page.dialog.set_labels(labels);
         page.dialog.set_languages(choices, selected);
-        page.dialog
-            .set_in_game_labels(speed_caption, speed_names, sound_label);
+        refresh_in_game_options_labels(in_game_options, &mut page.dialog, strings);
     }
 }
 
@@ -563,29 +564,38 @@ fn current_game_speed(sim_runtime: &SimHost) -> i32 {
 fn in_game_options_labels(
     options: &InGameOptionsState,
     strings: &Strings,
-) -> (String, Vec<String>, String) {
+) -> (String, Vec<String>) {
     let context = options.speed_context;
     let label = |key: &str, fallback: &str| strings.label(key, fallback);
     let speed_names = (0..=options.game_speed_fastest as i32)
         .map(|position| label(context.label_key(context.stored_speed(position)), ""))
         .collect();
     let speed_caption = label("GUI:GameSpeed", "Game Speed");
-    let sound_label = label("GUI:Sound", "Sound");
-    (speed_caption, speed_names, sound_label)
+    (speed_caption, speed_names)
 }
 
-/// Re-resolve the open in-game Options dialog's Game Speed and Sound labels.
+/// Re-resolve the open in-game Options dialog's Game Speed labels.
 pub fn refresh_in_game_options_labels(
     options: &InGameOptionsState,
     dialog: &mut OptionsDialogState,
     strings: &Strings,
 ) {
-    let (speed_caption, speed_names, sound_label) = in_game_options_labels(options, strings);
-    dialog.set_in_game_labels(speed_caption, speed_names, sound_label);
+    let (speed_caption, speed_names) = in_game_options_labels(options, strings);
+    dialog.set_in_game_labels(speed_caption, speed_names);
 }
 
-/// Initialize the pause menu template, online sliders, and embedded Options page on open.
-pub fn on_open(
+/// The root menu needs no display or audio device enumeration. The online
+/// sliders remain staged across visits to Game Controls until Resume.
+pub fn on_open(session: &MatchSession, sim_runtime: &SimHost, menus: &mut MatchMenusState) {
+    menus.set_pause_menu_template(select_template(session, sim_runtime));
+    menus.set_internet_pause(InternetPauseControls::open(
+        session.latency_fudge(),
+        current_game_speed(sim_runtime),
+    ));
+}
+
+/// Open Game Controls or restore the page that opened Keyboard or Themes.
+pub fn open_controls(
     platform: &PlatformState,
     performance_overlay: &PerformanceOverlay,
     shell_route: ShellRoute,
@@ -598,11 +608,6 @@ pub fn on_open(
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
 ) {
-    menus.set_pause_menu_template(select_template(session, sim_runtime));
-    menus.set_internet_pause(InternetPauseControls::open(
-        session.latency_fudge(),
-        current_game_speed(sim_runtime),
-    ));
     let category = menus
         .options_page_category()
         .unwrap_or(Category::GameControls);
@@ -618,7 +623,7 @@ pub fn on_open(
     let options = presentation.in_game_options();
     let game_speed_shown = !options.game_speed_hidden;
     let speed_position = u8::try_from(options.game_speed_position()).unwrap_or(0);
-    let (speed_caption, speed_names, sound_label) = in_game_options_labels(options, strings);
+    let (speed_caption, speed_names) = in_game_options_labels(options, strings);
     let mut dialog = launcher_options_from_state(
         platform,
         performance_overlay,
@@ -627,7 +632,7 @@ pub fn on_open(
         launcher_audio_available,
         options_profile,
     );
-    dialog.set_in_game_controls(speed_caption, speed_names, speed_position, sound_label);
+    dialog.set_in_game_controls(speed_caption, speed_names, speed_position);
     dialog.select_category(category);
     let opened = dialog.pack();
     let opened_profile = options_profile.clone();
@@ -739,16 +744,13 @@ pub fn button_states(
     presentation: &MatchPresentationState,
     live_network: Option<&LiveCommandSession>,
     menus: &MatchMenusState,
-) -> [PauseMenuButtonState; 8] {
+) -> PauseMenuButtonStates {
     let ui = presentation.dialog_ui();
     let template = current_template(menus);
     let has_saves = menus.pause_menu_has_saves();
-    let controls_page = menus
-        .options_page()
-        .is_some_and(|page| page.dialog.category() == Category::GameControls);
     PauseMenuButton::ALL.map(|button| PauseMenuButtonState {
         pressed: super::dialog_page::pressed(ui, template.id(button)),
-        highlighted: button == PauseMenuButton::GameControls && controls_page,
+        highlighted: false,
         enabled: if button == PauseMenuButton::SharedPause {
             multiplayer_control(sim_runtime, live_network).is_some_and(|control| control.enabled)
         } else {
@@ -775,7 +777,7 @@ fn sync_values(
     gui: &mut vera20k_gui::Gui,
     root: vera20k_gui::NodeId,
     template: PauseMenuTemplate,
-    states: &[PauseMenuButtonState; 8],
+    states: &PauseMenuButtonStates,
     positions: [i32; 2],
 ) {
     use crate::ui::shell::page::set;
@@ -805,7 +807,7 @@ pub fn sync(
     menus: &mut MatchMenusState,
     rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
-    states: &[PauseMenuButtonState; 8],
+    states: &PauseMenuButtonStates,
 ) -> Option<(PauseMenuLayout, Option<LauncherOptionsLayout>)> {
     let layout = current_layout(
         platform,
@@ -837,7 +839,7 @@ pub fn sync(
     super::dialog_page::sync_dialog(
         presentation.dialog_ui_mut(),
         template.dialog(),
-        || pause_menu::spec(template, positions, IN_GAME_KEYBOARD_HELP),
+        || pause_menu::spec(template, positions),
         |id| layout.rect(id),
         |gui, root| sync_values(gui, root, template, states, positions),
     );
@@ -915,7 +917,7 @@ pub fn pointer(
     let events = super::dialog_page::route(
         ui,
         template.dialog(),
-        || pause_menu::spec(template, positions, IN_GAME_KEYBOARD_HELP),
+        || pause_menu::spec(template, positions),
         rect,
         |gui, root| sync_values(gui, root, template, &states, positions),
         event,
@@ -932,7 +934,6 @@ pub fn pointer(
                         sim_runtime,
                         live_network,
                         match_ending,
-                        menus,
                         button,
                     )
                 {
@@ -966,16 +967,10 @@ fn activate(
     sim_runtime: &SimHost,
     live_network: &mut Option<LiveCommandSession>,
     match_ending: bool,
-    menus: &mut MatchMenusState,
     button: PauseMenuButton,
 ) -> Option<PauseMenuAction> {
     match button {
-        PauseMenuButton::GameControls => {
-            if let Some(page) = menus.options_page_mut() {
-                page.dialog.select_category(Category::GameControls);
-            }
-            None
-        }
+        PauseMenuButton::GameControls => Some(PauseMenuAction::OpenControls),
         PauseMenuButton::Resume => Some(PauseMenuAction::Resume),
         PauseMenuButton::Abort => {
             if sim_runtime
@@ -994,7 +989,6 @@ fn activate(
             toggle_multiplayer_pause(window, sim_runtime, live_network, match_ending);
             None
         }
-        PauseMenuButton::Keyboard => Some(PauseMenuAction::OpenKeyboard),
     }
 }
 
@@ -1019,7 +1013,7 @@ pub fn internet_resume(
         return out;
     }
     let fudge = 3 - controls.positions[InternetSlider::Connection as usize];
-    if fudge != latency_fudge {
+    if controls.moved(InternetSlider::Connection) && fudge != latency_fudge {
         if limiters.latency.remaining(now_bucket) == 0 {
             limiters.latency =
                 WallBucketTimer::start(now_bucket, PauseEventLimiters::COOLDOWN_BUCKETS);
@@ -1030,7 +1024,7 @@ pub fn internet_resume(
     }
     let speed = crate::ui::shell::game_speed::SpeedContext::Network
         .stored_speed(controls.positions[InternetSlider::Speed as usize]);
-    if speed != game_speed {
+    if controls.moved(InternetSlider::Speed) && speed != game_speed {
         if limiters.speed.remaining(now_bucket) == 0 {
             limiters.speed =
                 WallBucketTimer::start(now_bucket, PauseEventLimiters::COOLDOWN_BUCKETS);
@@ -1127,13 +1121,13 @@ mod tests {
         assert_eq!(page.moved_speed_position(), None);
 
         page.dialog
-            .set_in_game_controls(String::new(), Vec::new(), 6, String::new());
+            .set_in_game_controls(String::new(), Vec::new(), 6);
         assert_eq!(page.moved_speed_position(), Some(6));
         page.game_speed_shown = false;
         assert_eq!(page.moved_speed_position(), None);
         page.game_speed_shown = true;
         page.dialog
-            .set_in_game_controls(String::new(), Vec::new(), 0, String::new());
+            .set_in_game_controls(String::new(), Vec::new(), 0);
 
         page.dialog.select_category(Category::Display);
         assert!(page.untouched(&profile), "a page only shows other controls");
@@ -1148,10 +1142,9 @@ mod tests {
             (800, 600),
             &column,
             Category::Display,
-            false,
+            PauseMenuTemplate::Offline,
             false,
             true,
-            false,
             (800, 600),
         );
         let detail = layout
@@ -1252,6 +1245,24 @@ mod tests {
         assert_eq!(
             controls.value_caption(InternetSlider::Connection).0,
             "TXT_WORST_CONNECTION"
+        );
+    }
+
+    #[test]
+    fn resume_does_not_restore_stale_values_from_unedited_internet_sliders() {
+        let mut controls = InternetPauseControls::open(1, 3);
+        let mut limiters = PauseEventLimiters::default();
+        assert_eq!(
+            internet_resume(&controls, 2, 1, &mut limiters, 100, false),
+            InternetResume::default()
+        );
+        controls.set(InternetSlider::Connection, 3);
+        assert_eq!(
+            internet_resume(&controls, 2, 1, &mut limiters, 100, false),
+            InternetResume {
+                latency_fudge: Some(0),
+                game_speed: None
+            }
         );
     }
 

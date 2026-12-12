@@ -1,6 +1,6 @@
 //! The in-game projection of the `[Options]` values gamemd's Game Controls
 //! (BBB) edits, which their live consumers read. App/ui-level only, never sim/.
-//! VERA shows those settings as the in-game menu's first page
+//! VERA shows those settings on the Game Controls page
 //! (`app::input::pause_menu`), which writes here as it commits.
 //!
 //! Stored native values remain unchanged. GameSpeed adds VERA's value 8 for

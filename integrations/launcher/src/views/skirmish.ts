@@ -267,6 +267,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                                   <option value="2" ${seat.aiDifficulty === 2 ? 'selected' : ''}>${esc(eu.diffEasy)}</option>
                                   <option value="1" ${seat.aiDifficulty === 1 ? 'selected' : ''}>${esc(eu.diffNormal)}</option>
                                   <option value="0" ${seat.aiDifficulty === 0 ? 'selected' : ''}>${esc(eu.diffBrutal)}</option>
+                                  <option value="3" ${seat.aiDifficulty === 3 ? 'selected' : ''}>VERA AI</option>
                                 </select>`
                               : ''
                           }

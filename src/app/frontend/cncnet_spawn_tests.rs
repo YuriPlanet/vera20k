@@ -36,6 +36,18 @@ HouseAllyOne=0
 ";
 
 #[test]
+fn vera_seat_from_launcher_preserves_brutal_and_rejects_unknown_codes() {
+    let text = SKIRMISH.replace("Multi3=2", "Multi3=3");
+    let SpawnGame::Skirmish(session) = SpawnRequest::parse(&text).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert_eq!(session.opponents[0].difficulty, AiDifficulty::Hard);
+    assert_eq!(session.opponents[1].difficulty, AiDifficulty::Vera);
+    assert_eq!(session.opponents[1].difficulty.as_i32(), 0);
+    assert!(SpawnRequest::parse(&SKIRMISH.replace("Multi3=2", "Multi3=4")).is_err());
+}
+
+#[test]
 fn offline_cheats_are_explicit_and_optional() {
     assert_eq!(SpawnRequest::parse(SKIRMISH).unwrap().offline_cheats, None);
     for (flag, value) in [("Yes", true), ("No", false)] {

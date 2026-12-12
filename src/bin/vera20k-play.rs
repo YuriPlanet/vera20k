@@ -20,7 +20,7 @@ const COUNTRIES: [LaunchCountry; 7] = [
 ];
 const USAGE: &str = "\
 Usage: vera20k-play [--ra2-dir DIR] [--map NAME_OR_PATH] [--script FILE]
-                    [--opponents 0..7] [--difficulty easy|normal|hard]
+                    [--opponents 0..7] [--difficulty easy|normal|hard|vera]
                     [--seed NUMBER] [--max-ticks NUMBER] [--spectate]
                     [--bot N=FILE]...
 
@@ -105,7 +105,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                     "easy" => AiDifficulty::Easy,
                     "normal" => AiDifficulty::Normal,
                     "hard" => AiDifficulty::Hard,
-                    _ => return Err("--difficulty must be easy, normal or hard".into()),
+                    "vera" => AiDifficulty::Vera,
+                    _ => return Err("--difficulty must be easy, normal, hard or vera".into()),
                 }
             }
             "--seed" => {

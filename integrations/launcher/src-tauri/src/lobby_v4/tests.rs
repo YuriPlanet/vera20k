@@ -298,6 +298,18 @@ fn builds_player_relay_spawn_ini_with_teams_spawns_spectators_ai_and_federation(
     assert!(ini.contains("[Other2]\nName=ObserverKai\nSide=0\nColor=8\nSourceIndex=2"));
     assert!(ini.contains("[IsSpectator]\nMulti3=yes"));
     assert!(ini.contains("[HouseHandicaps]\nMulti4=0"));
+    let mut adaptive = host_options.clone();
+    adaptive["launch"]["opponents"][0]["difficulty"] = serde_json::json!("Vera");
+    let vera_ini = build_player_relay_spawn_ini(
+        &game_started,
+        &adaptive,
+        "pid-me",
+        "Halvor",
+        "https://lobby.example.org",
+        "test",
+    )
+    .unwrap();
+    assert!(vera_ini.contains("[HouseHandicaps]\nMulti4=3"));
     assert!(ini.contains("[SpawnLocations]\nMulti1=2\nMulti2=1\nMulti3=-2\nMulti4=-2"));
     assert!(ini.contains("[HouseTeams]\nMulti1=1\nMulti2=0\nMulti4=1"));
     assert!(ini.contains("Federation=VO1F_test_roster"));

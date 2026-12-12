@@ -1469,6 +1469,8 @@ export function formatSeatActionLabel(action: SeatActionId): string {
       return tt.fillNormalAi;
     case 'fill-hard':
       return tt.fillHardAi;
+    case 'fill-vera':
+      return tt.fillVeraAi;
     case 'fill-random':
       return tt.fillRandomAi;
     case 'add-4-ai':
