@@ -588,7 +588,9 @@ fn refresh_single_player_load_state(
     single_player_shell_state: &mut SinglePlayerShellState,
     repository: &SaveRepository,
 ) {
-    single_player_shell_state.load_saved_game_enabled = repository.has_browser_entry();
+    // Replay history is reachable here even when the player has never saved a game.
+    single_player_shell_state.load_saved_game_enabled =
+        crate::app::recent_replays::AVAILABLE || repository.has_browser_entry();
 }
 
 pub fn open_single_player_shell(
