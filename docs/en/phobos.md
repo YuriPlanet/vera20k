@@ -103,6 +103,7 @@ Supported extensions:
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` for `Locomotor=Fly`, per type and globally)
+- [Sinking rules](phobos-sinking.md) (`Sinkable`, `SinkSpeed` and `Sinkable.SquidGrab` for dying surface vehicles)
 - [DestroyAnim pick](phobos-destroy-anim-random.md) (`DestroyAnim.Random` chooses a destroyed vehicle's death animation by facing or by one Scenario draw)
 - [Repair step cost](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` shares a repair step's cost over the fractional `Strength / RepairStep` count)
 - [Ready-to-next-mission moving check](phobos-ready-to-next-mission-moving-check.md) (`ReadyToNextMission.MovingCheck` lets a moving unit take its next mission)

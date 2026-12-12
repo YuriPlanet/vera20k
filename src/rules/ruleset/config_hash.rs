@@ -2373,6 +2373,24 @@ impl RuleSet {
                 b"phobos-crate-goodie-reroll-v1".hash(&mut hasher);
                 crate_goodie_rerolls.hash(&mut hasher);
             }
+            let sinking_globals = (
+                self.general.sinkable,
+                self.general.sink_speed,
+                self.general.sinkable_squid_grab,
+            );
+            let sinking_types = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let value = (
+                    object.sinkable,
+                    object.sink_speed,
+                    object.sinkable_squid_grab,
+                );
+                (value != (None, None, None)).then_some((&object.id, value))
+            }));
+            if sinking_globals != (None, 5, true) || !sinking_types.is_empty() {
+                b"phobos-sinking-v1".hash(&mut hasher);
+                sinking_globals.hash(&mut hasher);
+                sinking_types.hash(&mut hasher);
+            }
         }
         self.combat_damage.splash_list.hash(&mut hasher);
         self.combat_damage.death_weapon.hash(&mut hasher);

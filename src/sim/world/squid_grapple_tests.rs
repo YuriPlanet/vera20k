@@ -895,6 +895,52 @@ fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
 }
 
 #[test]
+fn phobos_squid_grab_replaces_the_living_sink_with_fatal_c4_damage() {
+    let Some(mut scene) = Encounter::retail(false) else {
+        return;
+    };
+    {
+        let dest = scene
+            .rules
+            .object_mut_for_test("DEST")
+            .expect("retail DEST type");
+        dest.set_phobos_sinking_for_test(Some(false), None, Some(false));
+    }
+    scene.rules.set_phobos_for_test(true);
+    scene
+        .sim
+        .substrate
+        .entities
+        .get_mut(scene.ship)
+        .unwrap()
+        .health
+        .set_for_test(150);
+    scene.attach_after_actual_shot();
+    let mut killed = false;
+    for _ in 0..180 {
+        scene.step();
+        let target = scene
+            .sim
+            .substrate
+            .entities
+            .get(scene.ship)
+            .expect("the victim remains represented until the delete drain");
+        if target.health.current() == 0 {
+            assert!(
+                !target.sinking.is_active(),
+                "fatal C4 follows Sinkable=no instead of forcing the living sink"
+            );
+            killed = true;
+            break;
+        }
+    }
+    assert!(
+        killed,
+        "Sinkable.SquidGrab=no must let the cull's fatal C4 damage kill the ship"
+    );
+}
+
+#[test]
 fn stock_squid_paralysis_refuses_an_ordinary_ship_move_command() {
     let Some(mut scene) = Encounter::retail(false) else {
         return;

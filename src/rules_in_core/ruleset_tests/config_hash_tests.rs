@@ -888,6 +888,48 @@ fn simulation_config_hash_covers_mind_control_enhancements() {
 }
 
 #[test]
+fn simulation_config_hash_covers_phobos_sinking_rules() {
+    let make = |general: &str, unit: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{general}\n[VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=100\n{unit}\n"
+        )))
+        .unwrap()
+    };
+    let base = make("Sinkable=yes\n", "");
+    let mut per_type = make(
+        "Sinkable=yes\n",
+        "Sinkable=no\nSinkSpeed=9\nSinkable.SquidGrab=no\n",
+    );
+    let mut speed_only = make("", "SinkSpeed=9\n");
+    let mut globals = make("Sinkable=yes\nSinkSpeed=9\nSinkable.SquidGrab=no\n", "");
+    per_type.source_ini_hash = base.source_ini_hash;
+    speed_only.source_ini_hash = base.source_ini_hash;
+    globals.source_ini_hash = base.source_ini_hash;
+    assert!(base.phobos(), "the base key turns Phobos on");
+    assert!(
+        speed_only.phobos(),
+        "a vehicle SinkSpeed key alone turns Phobos on"
+    );
+    assert!(per_type.phobos(), "a vehicle Sinkable key turns Phobos on");
+    assert!(globals.phobos(), "a global Sinkable key turns Phobos on");
+    assert_ne!(
+        base.simulation_config_hash(),
+        per_type.simulation_config_hash(),
+        "per-type sinking keys change the simulation config"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        speed_only.simulation_config_hash(),
+        "a per-type SinkSpeed alone changes the simulation config"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        globals.simulation_config_hash(),
+        "[General] sinking defaults change the simulation config"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_phobos_alternate_flh_gates() {
     let make = |general: &str, art: &str| {
         let ini = IniFile::from_str(&format!(
