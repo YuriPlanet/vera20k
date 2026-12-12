@@ -2628,7 +2628,7 @@ impl SkirmishCapture {
             Target::Options => Some(("Options", LauncherButton::InGameOptions)),
             Target::Sidebar => Some(("Sidebar", LauncherButton::Category(Category::Interface))),
             Target::Keyboard => Some(("Keyboard", LauncherButton::InGameKeyboard)),
-            Target::Sound => Some(("Themes", LauncherButton::InGameSound)),
+            Target::Sound => Some(("Sound", LauncherButton::InGameSound)),
             _ => None,
         };
         if let Some((action, button)) = link {

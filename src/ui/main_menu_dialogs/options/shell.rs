@@ -316,6 +316,46 @@ pub struct LauncherOptionsLayout {
     surface: OptionsSurface,
 }
 
+/// Game Controls has its own layout. Keep the two speed rows level with
+/// their captions and put Tooltips beside Target Lines. Units are dialog units.
+pub(super) const GAME_CONTROLS: [(Setting, [i32; 4]); 5] = {
+    use LauncherCheckboxId as Check;
+    use LauncherTrackbarId as Slider;
+    [
+        (Setting::Slider(Slider::GameSpeed), [144, 100, 128, 13]),
+        (Setting::Slider(Slider::Scroll), [144, 131, 128, 13]),
+        (Setting::Checkbox(Check::TargetLines), [89, 206, 119, 10]),
+        (Setting::Checkbox(Check::Tooltips), [214, 206, 127, 10]),
+        (Setting::Checkbox(Check::ShowHidden), [89, 224, 160, 10]),
+    ]
+};
+
+fn game_controls(
+    out: &mut Vec<(Control, RectPx)>,
+    game_speed: bool,
+    px: impl Fn(RectPx) -> RectPx,
+) {
+    for (setting, [x, y, w, h]) in GAME_CONTROLS {
+        if let Setting::Slider(id) = setting {
+            if id == LauncherTrackbarId::GameSpeed && !game_speed {
+                continue;
+            }
+            let caption = Control::Label(PageLabel::Caption(setting));
+            let step = Control::Label(PageLabel::Step(id));
+            out.push((caption, px(dlu_rect(61, y - 1, 78, 15))));
+            out.push((step, px(dlu_rect(278, y - 1, 88, 15))));
+        }
+        out.push((Control::Setting(setting), px(dlu_rect(x, y, w, h))));
+    }
+    // Keep VERA's extra settings one click away without using sidebar rows.
+    for (x, link) in [
+        (81, LauncherButton::Category(Category::Interface)),
+        (249, LauncherButton::InGameOptions),
+    ] {
+        out.push((Control::Button(link), px(dlu_rect(x, 270, 83, 15))));
+    }
+}
+
 /// The rows of `settings` from `first_row` DLUs down, each authored rect put
 /// on screen by `px`; returns where a further row would start, in DLUs.
 fn page_rows(
@@ -559,12 +599,7 @@ impl LauncherOptionsLayout {
         let px = |rect: RectPx| in_game_shell::ordinary_child_rect(rect, width, height);
         let mut controls = Vec::new();
         if let Some((&back, rows)) = column.split_last() {
-            let quick = [
-                LauncherButton::InGameSound,
-                LauncherButton::InGameKeyboard,
-                LauncherButton::Category(Category::Interface),
-                LauncherButton::InGameOptions,
-            ];
+            let quick = [LauncherButton::InGameSound, LauncherButton::InGameKeyboard];
             let categories = Category::ALL.map(LauncherButton::Category);
             let links = if category == Category::GameControls {
                 quick.as_slice()
@@ -576,62 +611,7 @@ impl LauncherOptionsLayout {
             }
             controls.push((Control::Button(LauncherButton::InGameBack), back));
         }
-        let first_row = match category {
-            Category::Gameplay if ff_group => IN_GAME_FIRST_ROW_UNDER_FF_GROUP,
-            // Centre the short stack and keep trackbar heights on the authored grid.
-            Category::GameControls => IN_GAME_FIRST_ROW + if game_speed { 56 } else { 72 },
-            _ => IN_GAME_FIRST_ROW,
-        };
-        let settings: Vec<Setting> = category
-            .settings()
-            .into_iter()
-            .filter(|setting| match setting {
-                Setting::Slider(LauncherTrackbarId::GameSpeed) => game_speed,
-                // The clips play in a skirmish only (`app::commander_feedback`),
-                // Original AI changes only offline games (docs/en/vera-ai.md),
-                // and Allow cheat codes applies only to offline Skirmish/Campaign;
-                // under FF's group a 640x480 page has no row left for offline boxes.
-                Setting::Checkbox(
-                    LauncherCheckboxId::CommanderFeedback
-                        | LauncherCheckboxId::OriginalAi
-                        | LauncherCheckboxId::AllowCheats,
-                ) => !internet,
-                _ => true,
-            })
-            .collect();
-        let page_rect = |rect: RectPx| {
-            if category == Category::GameControls {
-                // Centre the 120-unit speed tracks in the area left of the sidebar.
-                px(rect.translate(316 - dlu_rect(ROW_X + 60, 0, 0, 0).x, 0))
-            } else {
-                px(rect)
-            }
-        };
-        let end = page_rows(&mut controls, &settings, first_row, page_rect);
-        controls.extend(page_button(category, end, page_rect));
-        // The experimental features' page, beside Check for Updates.
-        if category == Category::General {
-            let x = ROW_X + 90 * i32::from(HAS_CHECK_FOR_UPDATES);
-            let link = Control::Button(LauncherButton::InGameExperimental);
-            controls.push((link, px(dlu_rect(x, end + 6, 83, 15))));
-        }
-        let shortcut = match category {
-            Category::Controls => Some(LauncherButton::InGameKeyboard),
-            Category::Audio => Some(LauncherButton::InGameSound),
-            Category::GameControls if HAS_SET_WINDOW_SIZE => {
-                let caption = Control::Label(PageLabel::Localized(SET_WINDOW_SIZE_LABEL));
-                controls.push((caption, page_rect(dlu_rect(ROW_X, end + 3, 83, 10))));
-                Some(LauncherButton::SetWindowSize)
-            }
-            _ => None,
-        };
-        if let Some(id) = shortcut {
-            controls.push((
-                Control::Button(id),
-                page_rect(dlu_rect(ROW_X, end + 13, 83, 15)),
-            ));
-        }
-        Self {
+        let mut layout = Self {
             category,
             title: nothing,
             warning: nothing,
@@ -642,7 +622,59 @@ impl LauncherOptionsLayout {
             battle_frame: window,
             density_percent: 100,
             surface: OptionsSurface::InGame,
+        };
+        let controls = &mut layout.controls;
+        if category == Category::GameControls {
+            game_controls(controls, game_speed, px);
+            return layout;
         }
+        let first_row = if ff_group && category == Category::Gameplay {
+            IN_GAME_FIRST_ROW_UNDER_FF_GROUP
+        } else {
+            IN_GAME_FIRST_ROW
+        };
+        let settings: Vec<Setting> = category
+            .settings()
+            .into_iter()
+            .filter(|setting| match setting {
+                // The clips play in a skirmish only (`app::commander_feedback`),
+                // Original AI changes only offline games (docs/en/vera-ai.md),
+                // and Allow cheat codes applies only to offline Skirmish/Campaign;
+                // under FF's group a 640x480 page has no row left for offline boxes.
+                Setting::Checkbox(
+                    LauncherCheckboxId::CommanderFeedback
+                    | LauncherCheckboxId::OriginalAi
+                    | LauncherCheckboxId::AllowCheats,
+                ) => !internet,
+                _ => true,
+            })
+            .collect();
+        let end = page_rows(controls, &settings, first_row, px);
+        controls.extend(page_button(category, end, px));
+        if category == Category::Display && HAS_SET_WINDOW_SIZE {
+            // Reserve a second column beside Zoom even at 640x480.
+            let caption = Control::Label(PageLabel::Localized(SET_WINDOW_SIZE_LABEL));
+            controls.push((caption, px(dlu_rect(230, first_row, 130, 10))));
+            controls.push((
+                Control::Button(LauncherButton::SetWindowSize),
+                px(dlu_rect(230, first_row + 10, 83, 15)),
+            ));
+        }
+        // The experimental features' page, beside Check for Updates.
+        if category == Category::General {
+            let x = ROW_X + 90 * i32::from(HAS_CHECK_FOR_UPDATES);
+            let link = Control::Button(LauncherButton::InGameExperimental);
+            controls.push((link, px(dlu_rect(x, end + 6, 83, 15))));
+        }
+        let shortcut = match category {
+            Category::Controls => Some(LauncherButton::InGameKeyboard),
+            Category::Audio => Some(LauncherButton::InGameSound),
+            _ => None,
+        };
+        if let Some(id) = shortcut {
+            controls.push((Control::Button(id), px(dlu_rect(ROW_X, end + 13, 83, 15))));
+        }
+        layout
     }
 
     /// Fit the settings between the top of the Allied box and its action row.
@@ -889,14 +921,15 @@ impl OptionsDialogState {
         Some(self.shell.gui.combo_drop_down(node)?.popup.rect)
     }
 
-    /// The launcher volume captions center over their tracks on the 4:3
-    /// page, where they stand side by side. Slider step
-    /// names align to the right, and other labels align to the left.
+    /// Game Controls places each speed between its caption and value.
+    /// The launcher's volume captions sit above their tracks.
     fn page_label(
         &self,
         layout: &LauncherOptionsLayout,
         label: PageLabel,
     ) -> (Cow<'_, str>, ShellAlign) {
+        let inline =
+            layout.surface == OptionsSurface::InGame && layout.category == Category::GameControls;
         let text = match label {
             PageLabel::Heading => self.text(layout.category.heading()),
             PageLabel::Section(category) => self.text(category.heading()),
@@ -912,10 +945,22 @@ impl OptionsDialogState {
             }
             PageLabel::Caption(setting) => self.text(setting.text().0),
             PageLabel::Localized(key) => tr(key).into(),
-            PageLabel::Step(id) => return (self.slider_step(id), ShellAlign::H_RIGHT),
+            PageLabel::Step(id) => {
+                let align = if inline {
+                    ShellAlign::V_CENTER
+                } else {
+                    ShellAlign::H_RIGHT
+                };
+                return (self.slider_step(id), align);
+            }
             PageLabel::Blank => self.labels.get("GUI:Blank").into(),
         };
-        (text, ShellAlign::NONE)
+        let align = if inline && matches!(label, PageLabel::Caption(_)) {
+            ShellAlign::H_RIGHT | ShellAlign::V_CENTER
+        } else {
+            ShellAlign::NONE
+        };
+        (text, align)
     }
 
     /// The step name a plaque-less slider prints; a plaque slider shows its
@@ -979,6 +1024,7 @@ impl OptionsDialogState {
                 let (width, height) = self.launch_window_size;
                 return Cow::Owned(format!("{width}x{height}"));
             }
+            LauncherButton::InGameSound if self.category == Category::GameControls => "GUI:Sound",
             LauncherButton::InGameSound => "VERA:Themes",
             LauncherButton::InGameExperimental => Category::Experimental.heading(),
         })
@@ -1962,6 +2008,14 @@ mod tests {
         };
         let quick = in_game((640, 480), Category::GameControls, false);
         assert!(quick.trackbar_rect(LauncherTrackbarId::Score).is_none());
+        let sidebar: Vec<_> = quick
+            .buttons()
+            .filter_map(|(id, _)| (!id.on_page(quick.category)).then_some(id))
+            .collect();
+        assert_eq!(sidebar, [B::InGameSound, B::InGameKeyboard, B::InGameBack]);
+        assert_eq!(dialog.shell_button_label(B::InGameSound), "Sound");
+        assert_eq!(dialog.shell_button_label(B::InGameKeyboard), "Keyboard");
+        assert!(quick.button_rect(B::SetWindowSize).is_none());
         assert_eq!(button(&quick, B::InGameSound).y, 227);
         assert_eq!(button(&quick, B::InGameKeyboard).y, 252);
         assert_eq!(
@@ -1988,6 +2042,12 @@ mod tests {
 
         click(&mut dialog, B::InGameOptions);
         assert_eq!(dialog.category(), Category::Display);
+        if HAS_SET_WINDOW_SIZE {
+            assert_eq!(
+                click(&mut dialog, B::SetWindowSize).events,
+                [Event::SetWindowSizeRequested]
+            );
+        }
         click(&mut dialog, B::Category(Category::Controls));
         assert_eq!(
             click(&mut dialog, B::InGameKeyboard).events,
@@ -2003,6 +2063,46 @@ mod tests {
             click(&mut dialog, B::InGameBack).result,
             Some(LauncherParentResult::Back)
         );
+    }
+
+    #[test]
+    fn game_controls_keep_speed_labels_inline_and_hide_the_entire_unavailable_row() {
+        use LauncherCheckboxId as Check;
+        use LauncherTrackbarId as Slider;
+        let size = (640, 480);
+        let menu = in_game_menu(size, Category::GameControls, true);
+        for show_speed in [true, false] {
+            let layout = LauncherOptionsLayout::in_game(
+                size,
+                menu.page_column(),
+                Category::GameControls,
+                true,
+                false,
+                show_speed,
+                (640, 480),
+            );
+            for id in [Slider::GameSpeed, Slider::Scroll] {
+                let setting = Setting::Slider(id);
+                let caption = layout.rect(Control::Label(PageLabel::Caption(setting)));
+                let value = layout.rect(Control::Label(PageLabel::Step(id)));
+                let track = layout.trackbar_rect(id);
+                if id == Slider::GameSpeed && !show_speed {
+                    assert_eq!((caption, track, value), (None, None, None));
+                    continue;
+                }
+                let (left, track, right) = (caption.unwrap(), track.unwrap(), value.unwrap());
+                assert!(left.x + left.w <= track.x && track.x + track.w <= right.x);
+                assert!(left.y <= track.y && track.y < left.y + left.h);
+                assert_eq!(left.y, right.y);
+                assert!(left.x >= 0 && right.x + right.w <= size.0 - 168);
+            }
+            let lines = checkbox(&layout, Check::TargetLines);
+            let tips = checkbox(&layout, Check::Tooltips);
+            let hidden = checkbox(&layout, Check::ShowHidden);
+            assert_eq!(lines.y, tips.y);
+            assert_eq!(lines.x, hidden.x);
+            assert!(lines.x < tips.x && lines.y < hidden.y);
+        }
     }
 
     /// A skirmish's Game Options page keeps the Commander Clips and Original

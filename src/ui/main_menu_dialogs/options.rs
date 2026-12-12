@@ -25,6 +25,7 @@ pub const LAUNCHER_LABEL_SPECS: &[(&str, &str)] = &[
     ("GUI:OptionsMenu", "Options"),
     ("GUI:MainMenu", "Main Menu"),
     ("GUI:Keyboard", "Keyboard"),
+    ("GUI:Sound", "Sound"),
     ("GUI:DisplayOptions", "Display Options"),
     ("GUI:GameOptions", "Game Options"),
     ("GUI:UIOptions", "UI Options"),
@@ -277,7 +278,7 @@ pub struct AudioOutputChoice {
 pub enum LauncherButton {
     /// Keyboard, Mods or Main Menu: one of gamemd's parent exits.
     Exit(LauncherParentResult),
-    /// A category in the right-hand column: shows that category's page.
+    /// Show a settings category, including the Sidebar shortcut on Game Controls.
     Category(Category),
     /// Show all settings categories from Game Controls.
     InGameOptions,
@@ -304,7 +305,9 @@ impl LauncherButton {
     pub fn on_page(self, category: Category) -> bool {
         match self {
             Self::InGameKeyboard | Self::InGameSound => category != Category::GameControls,
-            Self::CheckForUpdates
+            Self::Category(Category::Interface) => category == Category::GameControls,
+            Self::InGameOptions
+            | Self::CheckForUpdates
             | Self::EditLayout
             | Self::SetWindowSize
             | Self::InGameExperimental => true,
@@ -1565,19 +1568,6 @@ pub const ROWS: &[Row] = {
     ]
 };
 
-/// Quick settings on Game Controls. The volume sliders live on Themes and Audio.
-const GAME_CONTROLS: [Setting; 5] = {
-    use LauncherCheckboxId as Check;
-    use LauncherTrackbarId as Slider;
-    [
-        Setting::Slider(Slider::GameSpeed),
-        Setting::Slider(Slider::Scroll),
-        Setting::Checkbox(Check::TargetLines),
-        Setting::Checkbox(Check::ShowHidden),
-        Setting::Checkbox(Check::Tooltips),
-    ]
-};
-
 /// The dialog's pages, top to bottom in the right-hand column under retail's
 /// Keyboard. Picking a page swaps the controls in place; one set of values
 /// covers them all, and the in-game menu shows the same pages.
@@ -1611,14 +1601,12 @@ impl Category {
 
     /// The page's controls, top to bottom: the build's own.
     pub fn settings(self) -> Vec<Setting> {
-        let rows = ROWS
-            .iter()
-            .filter(|row| row.page == self && self != Self::GameControls)
-            .map(|row| row.setting);
-        let game_controls = GAME_CONTROLS
-            .into_iter()
-            .filter(|_| self == Self::GameControls);
-        rows.chain(game_controls)
+        if self == Self::GameControls {
+            return shell::GAME_CONTROLS.map(|(setting, _)| setting).to_vec();
+        }
+        ROWS.iter()
+            .filter(|row| row.page == self)
+            .map(|row| row.setting)
             .filter(|setting| setting.available())
             .collect()
     }

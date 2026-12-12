@@ -129,11 +129,12 @@ Unter Windows wählt die Grafik-API-Liste der Anzeigeseite oder `GraphicsAPI=` u
 ```
 In a match
 ├─ In-game menu (Esc or the sidebar Options tab; pauses the local game while open)
-│   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips, Set Window Size (desktop)
-│   │   ├─ Themes → music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
+│   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips
+│   │   ├─ Sound → Themes, music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
 │   │   ├─ Keyboard → key bindings
 │   │   ├─ Sidebar → UI Options, including size, columns and Edit Layout
 │   │   ├─ Options → the six pages above, with Keyboard under Controls and Themes under Audio Options
+│   │   │   ├─ Display → Set Window Size beside Zoom (desktop)
 │   │   │   └─ Game Options → Connection and Game Speed in non-relay Internet matches (sent on Resume)
 │   │   └─ Back → pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
@@ -176,7 +177,7 @@ Entfernen Sie hier ein Element, sobald es repariert ist.
 
 - Die drei Lautstärkeregler finden Sie unter „Audiooptionen“, „Musiktitel“ und in den Soundoptionen von WOL.
 - Scrollrate, Ziellinien, Versteckte Objekte anzeigen und Tooltips werden sowohl auf der Spielsteuerung als auch auf einer Optionsseite angezeigt.
-- Unter „Spielsteuerung“ erreichen Sie „Tastatur“ und „Musiktitel“ direkt. Sie finden diese Seiten auch über „Steuerung“ und „Audiooptionen“.
+- Unter „Spielsteuerung“ stehen rechts „Sound“ und „Tastatur“. „Sound“ öffnet „Musiktitel“. Sie finden diese Seiten auch über „Steuerung“ und „Audiooptionen“.
 - Vollbild, Leistungsstatistiken und Sprache finden Sie sowohl im Front-End-Esc-Menü als auch in den Optionen.
 - Bei Online-Spielen gibt es zwei Schieberegler für die Spielgeschwindigkeit, die unterschiedlich wirken und unterschiedliche Bereiche haben.
 

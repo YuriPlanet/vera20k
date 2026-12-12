@@ -135,11 +135,12 @@ The Audio page's Output Device list picks where the music and sound play. Its fi
 ```
 In a match
 ├─ In-game menu (Esc or the sidebar Options tab; pauses the local game while open)
-│   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips, Set Window Size (desktop)
-│   │   ├─ Themes → music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
+│   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips
+│   │   ├─ Sound → Themes, music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
 │   │   ├─ Keyboard → key bindings
 │   │   ├─ Sidebar → UI Options, including size, columns and Edit Layout
 │   │   ├─ Options → the six pages above, with Keyboard under Controls and Themes under Audio Options
+│   │   │   ├─ Display → Set Window Size beside Zoom (desktop)
 │   │   │   └─ Game Options → Connection and Game Speed in non-relay Internet matches (sent on Resume)
 │   │   └─ Back → pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
@@ -182,7 +183,7 @@ Remove an item here once it is fixed.
 
 - Audio Options, Themes and WOL Sound Options share the three volume sliders.
 - Scroll Rate, Target Lines, See Hidden Objects and Tooltips appear on both Game Controls and an Options page.
-- Game Controls links directly to Keyboard and Themes. The Controls and Audio Options pages also open them.
+- Game Controls has Sound and Keyboard on the right. Sound opens Themes. The Controls and Audio Options pages also link to Keyboard and Themes.
 - Full Screen, Performance Stats and Language are in both the front-end Esc menu and Options.
 - Online matches have two Game Speed sliders that apply differently and have different ranges.
 
