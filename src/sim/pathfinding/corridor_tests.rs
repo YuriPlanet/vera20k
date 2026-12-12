@@ -451,3 +451,156 @@ fn a_tube_is_offered_once_even_when_its_entrance_is_on_the_boundary() {
     assert_eq!(tube.0.get(), 1);
     assert_ne!(path[1].ry, 1);
 }
+
+mod bridge {
+    use super::*;
+    use crate::map::bridge_facts::{BridgeAnchorRelation, BridgeStampFamily, BridgeStampSlot};
+    use crate::map::resolved_terrain::test_flat_cell;
+
+    type Point = (u16, u16);
+
+    struct Traffic(Vec<(Point, MovementLayer, Point)>);
+
+    impl SearchFootEntry for Traffic {
+        fn bridge_lanes(&self) -> bool {
+            true
+        }
+
+        fn bridge_peer(&self, pos: Point, layer: MovementLayer) -> Option<Point> {
+            self.0
+                .iter()
+                .find_map(|&(at, plane, goal)| (at == pos && plane == layer).then_some(goal))
+        }
+
+        fn classify(&self, _query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(0)
+        }
+    }
+
+    fn crossing(vertical: bool) -> (PathGrid, ResolvedTerrainGrid) {
+        let mut cells = Vec::new();
+        let mut terrain = Vec::new();
+        for y in 0..18 {
+            for x in 0..18 {
+                let mut tile = test_flat_cell(x, y);
+                let mut cell = DEFAULT_WALKABLE_CELL;
+                let (along, side) = if vertical { (y, x) } else { (x, y) };
+                if (5..=12).contains(&along) && (8..=10).contains(&side) {
+                    cell.bridge_walkable = true;
+                    cell.bridge_structural = true;
+                    cell.bridge_marker_0x80 = side == 9;
+                    cell.bridge_deck_level = 4;
+                    cell.transition = true;
+                    tile.bridge_facts.anchor = Some(BridgeAnchorRelation {
+                        anchor: if vertical { (9, y) } else { (x, 9) },
+                        direction: if vertical { 6 } else { 0 },
+                        family: if vertical {
+                            BridgeStampFamily::Nwse
+                        } else {
+                            BridgeStampFamily::Nesw
+                        },
+                        slot: match side {
+                            8 => BridgeStampSlot::Forward1,
+                            9 => BridgeStampSlot::Anchor,
+                            _ => BridgeStampSlot::Opposite,
+                        },
+                    });
+                } else {
+                    cell.ground_level = 4;
+                    tile.level = 4;
+                }
+                cells.push(cell);
+                terrain.push(tile);
+            }
+        }
+        (
+            PathGrid::from_cells(cells, 18, 18),
+            ResolvedTerrainGrid::from_cells(18, 18, terrain),
+        )
+    }
+
+    #[test]
+    fn lane_changes_cost_more_than_merging_and_do_not_close_a_blocked_lane() {
+        let (grid, terrain) = crossing(true);
+        let traffic = Traffic(Vec::new());
+        let mut guide = bridge_route::Guide::new(&grid, &terrain, &traffic, (9, 15));
+        let straight = guide.cost((9, 8), (9, 9), true, true);
+        let merge = guide.cost((8, 4), (9, 5), false, true);
+        let change = guide.cost((8, 8), (9, 9), true, true);
+        assert_eq!(straight, 0.0);
+        assert!(straight < merge && merge < change);
+        assert!(change < CODE2_MULT_ROUTE_AROUND as f32);
+        assert_eq!(guide.cost((9, 12), (10, 13), true, false), merge);
+    }
+
+    #[test]
+    fn approaching_groups_split_the_deck_but_ignore_traffic_under_it() {
+        let (grid, terrain) = crossing(false);
+        let first = (2, 9);
+        let last = (15, 9);
+        let mut traffic = Traffic(vec![
+            (first, MovementLayer::Ground, last),
+            (last, MovementLayer::Ground, first),
+        ]);
+        for (start, goal) in [(first, last), (last, first)] {
+            for x in [start.0 - 1, start.0] {
+                for y in 8..=10 {
+                    if (x, y) != start {
+                        traffic.0.push(((x, y), MovementLayer::Ground, goal));
+                    }
+                }
+            }
+        }
+        let files = |start, goal| {
+            Passage::for_bridge(&grid, &terrain, start, goal, 24, &traffic)
+                .unwrap()
+                .files()
+                .unwrap()
+        };
+        let a = files(first, last);
+        let b = files(last, first);
+        assert_eq!((a.left, a.right), ((5, 8), (5, 8)));
+        assert_eq!((b.left, b.right), ((12, 10), (12, 9)));
+
+        let mut beneath = Traffic(vec![((8, 9), MovementLayer::Ground, first)]);
+        let split = |t: &Traffic| {
+            bridge_route::Span::inspect(&grid, &terrain, (5, 9), last, t)
+                .unwrap()
+                .entrance((1, 0))
+        };
+        assert!(split(&beneath).is_none());
+        beneath.0[0].1 = MovementLayer::Bridge;
+        assert!(split(&beneath).is_some());
+        // A new order in the same lane is visible to the next search.
+        beneath.0[0].2 = last;
+        assert!(split(&beneath).is_none());
+    }
+
+    #[test]
+    fn level_landings_keep_traffic_on_successive_spans_in_the_same_lanes() {
+        let (mut grid, terrain) = crossing(false);
+        for y in 8..=10 {
+            grid.set_cell_for_test(8, y, 4, false, false);
+        }
+        let traffic = Traffic(vec![((10, 9), MovementLayer::Bridge, (2, 9))]);
+        let span = bridge_route::Span::inspect(&grid, &terrain, (5, 9), (15, 9), &traffic).unwrap();
+        assert_eq!(span.entrance((1, 0)), Some(((5, 9), 7, 1)));
+        let landed = Traffic(vec![((8, 9), MovementLayer::Ground, (2, 9))]);
+        let span = bridge_route::Span::inspect(&grid, &terrain, (5, 9), (15, 9), &landed).unwrap();
+        assert_eq!(span.entrance((1, 0)), Some(((5, 9), 7, 1)));
+    }
+
+    #[test]
+    fn an_interrupted_span_does_not_consult_the_disconnected_deck() {
+        let (mut grid, terrain) = crossing(false);
+        let t = Traffic(vec![((11, 9), MovementLayer::Bridge, (2, 9))]);
+        let inspect = |g: &PathGrid| {
+            bridge_route::Span::inspect(g, &terrain, (5, 9), (15, 9), &t)
+                .unwrap()
+                .entrance((1, 0))
+        };
+        assert!(inspect(&grid).is_some());
+        grid.set_cell_for_test(8, 9, 0, false, false);
+        assert!(inspect(&grid).is_none());
+    }
+}

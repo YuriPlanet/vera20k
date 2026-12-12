@@ -119,6 +119,7 @@ struct Lane {
     exit_distance: i32,
     exit: (i32, i32),
     lead: i32,
+    deck: i32,
 }
 
 /// A file keeps its initial place in the merge even if neighbouring
@@ -345,6 +346,100 @@ impl Passage {
         self.files.map(|(files, _)| files)
     }
 
+    /// Before opposing columns meet, put their files in the lanes the
+    /// deck search will use. A single stream can take the whole width.
+    pub fn for_bridge<E: super::SearchFootEntry + ?Sized>(
+        grid: &PathGrid,
+        terrain: &super::ResolvedTerrainGrid,
+        start: Point,
+        goal: Point,
+        window: u16,
+        entry: &E,
+    ) -> Option<Self> {
+        if !grid.has_structural_bridges() {
+            return None;
+        }
+        let origin = grid.cell(start.0, start.1)?;
+        if origin.has_structural_bridge() || grid.cell(goal.0, goal.1)?.has_structural_bridge() {
+            return None;
+        }
+        let axis = Axis::toward(start, goal);
+        let (depth, lateral) = axis.project(goal);
+        if depth <= i32::from(corridor::POSITIONING_RADIUS) {
+            return None;
+        }
+        let horizon = i32::from(window);
+        // Probe at lane-width intervals. Looking on the incoming level
+        // prevents a road beneath the deck from joining its queue.
+        for line in 1..=horizon.min(depth - 1) {
+            let middle = lateral * line / depth;
+            for probe in [0, -3, 3, -6, 6] {
+                let Some(pos) = axis.cell(line, middle + probe) else {
+                    continue;
+                };
+                let Some(cell) = grid.cell(pos.0, pos.1) else {
+                    continue;
+                };
+                if !cell.has_structural_bridge()
+                    || !cell.bridge_walkable
+                    || cell.bridge_deck_level != origin.ground_level
+                {
+                    continue;
+                }
+                let span = super::bridge_route::Span::inspect(grid, terrain, pos, goal, entry)?;
+                let (center, length, width) = span.entrance((axis.dx, axis.dy))?;
+                let (at, side) = axis.project(center);
+                if at != line || side.abs() > RADIUS / 2 {
+                    return None;
+                }
+                let mut form = Formation::default();
+                let mut count = 1;
+                for ahead in -RADIUS..=RADIUS.min(at - 1) {
+                    for right in -RADIUS..=RADIUS {
+                        let Some(p) = axis.cell(ahead, right) else {
+                            continue;
+                        };
+                        let Some(target) = entry.bridge_peer(p, super::MovementLayer::Ground)
+                        else {
+                            continue;
+                        };
+                        if axis.project(target).0 > at + length
+                            && i32::from(corridor::distance(target, goal)) <= RADIUS
+                        {
+                            form.include(ahead, right);
+                            count += 1;
+                        }
+                    }
+                }
+                if !form.compact(count) || form.rear == form.front {
+                    return None;
+                }
+                let available = [side - 1, side];
+                let (index, mut files) =
+                    form.assign(axis, at, &available[..width], goal, horizon, true)?;
+                let across = available[index];
+                // Allow the last driver to clear the merge before the
+                // next file starts. Spread out only beyond the far ramp.
+                files.spacing = files.spacing.saturating_add(1);
+                let portal = axis.cell(at + length, across)?;
+                return Some(Self {
+                    files: Some((files, start)),
+                    lane: Some(Lane {
+                        axis: Axis {
+                            origin: files.crossing,
+                            ..axis
+                        },
+                        exit_distance: length + i32::from(corridor::distance(portal, goal)),
+                        exit: (depth - at - length, lateral - across),
+                        lead: 0,
+                        deck: length,
+                    }),
+                });
+            }
+        }
+        None
+    }
+
     /// Look one movement queue ahead. Only consult traffic when a cross
     /// section actually contains a bounded gap with a clear entrance and exit.
     pub fn for_group<I: Iterator<Item = (u64, Point)>>(
@@ -535,6 +630,7 @@ impl Passage {
                     exit_distance: i32::from(corridor::distance(crossing, goal)),
                     exit: (depth - line, lateral - cells[index]),
                     lead,
+                    deck: 0,
                 }),
             });
         }
@@ -555,6 +651,10 @@ impl Passage {
                 // First clear the mouth, then fan out towards the assigned
                 // slot. Directing everyone to the clicked cell here would
                 // cause another merge immediately behind the opening.
+                let ahead = ahead - lane.deck;
+                if ahead <= 0 {
+                    return (0, None);
+                }
                 let (length, offset) = lane.exit;
                 let run = if files.approach == Approach::Pair {
                     i32::from(files.spacing).clamp(RUN_UP, i32::from(corridor::POSITIONING_RADIUS))

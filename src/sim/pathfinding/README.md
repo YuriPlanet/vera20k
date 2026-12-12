@@ -218,10 +218,32 @@ sparse column is close to an entrance on a long route, local search
 finishes the approach. Vehicles leaving the column no longer change
 the tail's choice of entrance just by dropping out of the scan.
 
-Trains, units leading followers, movers actively avoiding threats, trips
-starting or ending on a bridge deck and searches without a zone route
-keep the stock planner. An approach that intersects a bridge keeps the
-layered corridor search without flat-ground lane guidance.
+## High bridges
+
+[Bridge guidance](bridge_route.rs) reads the intact span and its ramps
+from the current map. Tracked and wheeled drivers prefer to line up on
+the approach. A diagonal merge at the ramp costs less than changing lanes
+on the deck. A driver expects moving traffic ahead to clear its lane.
+A stationary obstacle can still force a lane change. The driver follows
+the same tracks and pays the same turning time as on other moves.
+
+The search checks for traffic on the deck and up to eight cells past the
+far ramp. Aligned spans with up to three cells of flat road at deck
+height share this check. On the landing it checks ground traffic. A
+broken span over lower ground ends the scan. A column waiting at the
+opposite ramp can receive an order after the first group starts moving.
+With opposing traffic both groups keep left.
+The group travelling toward lower map coordinates also gets the middle
+lane. Compact groups merge in files before reaching the deck and start
+spreading out beyond the far ramp. Traffic underneath the bridge stays
+on the ground layer and does not claim deck lanes.
+
+Each search reads the current orders and bridge geometry. The planner
+does not cache lane ownership across searches. The ordinary layer, height
+and cell entry rules still decide whether a step is possible. A trip
+starting on the deck can use lane costs without partial refinement.
+Trains, leaders with followers, movers actively avoiding threats and
+orders to a cell on the deck keep their ordinary route search.
 
 ## The mass order, and what a shared field would change
 

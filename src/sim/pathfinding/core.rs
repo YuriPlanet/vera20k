@@ -29,6 +29,8 @@ use crate::util::native_x87::{
 };
 use std::cell::{Cell, RefCell};
 
+#[path = "bridge_route.rs"]
+mod bridge_route;
 #[path = "corridor.rs"]
 mod corridor;
 #[path = "passage.rs"]
@@ -837,6 +839,17 @@ pub trait SearchFootEntry {
         None
     }
 
+    /// Tracked and wheeled drivers can line up on a high bridge.
+    fn bridge_lanes(&self) -> bool {
+        false
+    }
+
+    /// Destination of a friendly driver on this layer. A stationary
+    /// driver without an order reports its own cell.
+    fn bridge_peer(&self, _pos: (u16, u16), _layer: MovementLayer) -> Option<(u16, u16)> {
+        None
+    }
+
     /// Vehicle groups may widen the corridor early at a shared opening.
     fn passage(&self, _grid: &PathGrid, _start: (u16, u16), _goal: (u16, u16)) -> Option<Passage> {
         None
@@ -920,6 +933,14 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_window(&self) -> Option<u16> {
         (**self).corridor_window()
+    }
+    #[inline]
+    fn bridge_lanes(&self) -> bool {
+        (**self).bridge_lanes()
+    }
+    #[inline]
+    fn bridge_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+        (**self).bridge_peer(pos, layer)
     }
     #[inline]
     fn passage(&self, grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option<Passage> {
@@ -1296,6 +1317,11 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
             .and_then(ResolvedTerrainGrid::interior_cells);
         let has_tubes = resolved_terrain.is_some_and(ResolvedTerrainGrid::has_tubes);
         let has_bridges = grid.has_structural_bridges();
+        let mut bridge_guide = resolved_terrain
+            .filter(|_| {
+                has_bridges && foot_entry.bridge_lanes() && !goal_cell.has_structural_bridge()
+            })
+            .map(|terrain| bridge_route::Guide::new(grid, terrain, foot_entry, goal));
         let reconstruct = |ground: &ClosedLayer, bridge: &ClosedLayer, tail: AStarNode| {
             reconstruct_path_dual(
                 ground,
@@ -1590,20 +1616,27 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // local steering range is unlikely to be there by
                     // the time the vehicle catches up. Keep full
                     // avoidance on nearby cells during a retry.
+                    // Only deck travel and the edges joining its ramps
+                    // get lane costs. Ground traffic under the span is independent.
+                    let deck = (on_bridge || neighbor_use_bridge) && bridge_guide.is_some();
+                    // A driver already moving in a deck lane is expected
+                    // to clear it. A retry behind that driver must not
+                    // mistake the whole file for a stationary obstacle.
                     let queued = cost_class == 2
-                        && ((approach.is_some()
-                            && passage::wait_for_traffic(urgency, c_idx == start_idx))
+                        && (deck
+                            || (approach.is_some()
+                                && passage::wait_for_traffic(urgency, c_idx == start_idx))
                             || (WIDEN
                                 && urgency != 0
                                 && refine.is_some()
                                 && corridor::distance(start, (nx, ny))
                                     > corridor::POSITIONING_RADIUS));
                     let mut cost = CLASS_BASE[usize::from(cost_class)];
-                    // A queued vehicle pays for one step of delay. Charging
-                    // the peer's predicted path as well can send the next
-                    // vehicle back out of the queue.
+                    // File and deck approaches already account for traffic.
+                    // Elsewhere, charge one step for a moving blocker. Adding
+                    // its predicted path too can send a follower back out.
                     if queued {
-                        if !approach.is_some_and(|p| p.files().is_some()) {
+                        if !deck && !approach.is_some_and(|p| p.files().is_some()) {
                             cost += 1;
                         }
                     } else if cost_class == 2 {
@@ -1627,6 +1660,11 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // fraction of one step, so an open lane still wins.
                     if previous.is_some_and(|prev| prev + n_idx != 2 * c_idx) {
                         edge = chop_sum_f32(edge, corridor::TURN_COST);
+                    }
+                    if (on_bridge || neighbor_use_bridge)
+                        && let Some(guide) = &mut bridge_guide
+                    {
+                        edge += guide.cost((cx, cy), (nx, ny), on_bridge, neighbor_use_bridge);
                     }
                     if let Some(passage) = approach {
                         let (lane_cost, estimate) = passage.approach((nx, ny));

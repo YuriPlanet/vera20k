@@ -185,6 +185,33 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         self.corridor_window
     }
 
+    fn bridge_lanes(&self) -> bool {
+        self.corridor_vehicle.is_some() && self.corridor_window.is_some()
+    }
+
+    fn bridge_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+        use crate::sim::components::NavTargetRef;
+        let id = self.corridor_vehicle?;
+        let owner = self.entities.get(id)?.owner();
+        self.occupancy
+            .get(pos.0, pos.1)?
+            .iter_layer(layer)
+            .find_map(|m| {
+                if m.entity_id == id || m.is_building {
+                    return None;
+                }
+                let e = self.entities.get(m.entity_id)?;
+                if e.category() != EntityCategory::Unit || e.owner() != owner {
+                    return None;
+                }
+                match e.navigation.nav_com() {
+                    Some(NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                    None => Some(pos),
+                    _ => None,
+                }
+            })
+    }
+
     fn passage(
         &self,
         grid: &crate::sim::pathfinding::PathGrid,
@@ -194,6 +221,19 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         use crate::sim::components::NavTargetRef;
         let id = self.corridor_vehicle?;
         let owner = self.entities.get(id)?.owner();
+        if let Some(terrain) = self.terrain
+            && let Some(passage) = crate::sim::pathfinding::Passage::for_bridge(
+                grid,
+                terrain,
+                start,
+                goal,
+                self.corridor_window?,
+                self,
+            )
+        {
+            self.files.set(passage.files());
+            return Some(passage);
+        }
         let passage = crate::sim::pathfinding::Passage::for_group(
             grid,
             start,
