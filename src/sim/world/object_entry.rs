@@ -785,7 +785,11 @@ impl<'a> EntryReadContext<'a> {
         cell: Cell,
         args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
     ) -> Result<u8, String> {
-        debug_assert_eq!(self.entities.id_at_slot(slot), Some(actor.stable_id()));
+        debug_assert!(
+            self.entities
+                .get_slot(slot)
+                .is_some_and(|stored| std::ptr::eq(stored, actor))
+        );
         if !matches!(
             actor.category(),
             EntityCategory::Infantry | EntityCategory::Unit
