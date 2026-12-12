@@ -635,6 +635,24 @@ fn code2_urgency(&(id, request): &(u64, WaitingRequest)) -> Option<(u64, u8)> {
     }
 }
 
+/// Keep independent searches in flight while an expensive detour works
+/// toward its expansion budget. Issuing all urgent detours first lets
+/// several workers start searches that the earliest detours will exclude.
+/// Each queue stays in service order. Returned indices address the original
+/// turn, which still determines eligibility, cuts and commit order.
+fn search_order(total: usize, repaths: [usize; 2]) -> Vec<usize> {
+    let mut urgent = 0..repaths[0];
+    let mut normal = repaths[0]..repaths[0] + repaths[1];
+    let mut fresh = normal.end..total;
+    let mut order = Vec::with_capacity(total);
+    while order.len() < total {
+        order.extend(urgent.by_ref().take(1));
+        order.extend(normal.by_ref().take(4));
+        order.extend(fresh.by_ref().take(5));
+    }
+    order
+}
+
 /// Whether a re-path falls past its turn's cut whatever it makes: the
 /// counts of the re-paths `before` it in its turn reach `budget`. Each count
 /// is one its re-path has reached, never more than its search makes in all,
@@ -1472,11 +1490,7 @@ impl Simulation {
         // through some other owner.
         #[cfg(any(test, feature = "test-support"))]
         let rng = crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        // Urgency-2 re-paths route around every moving friendly and cost the
-        // most by far (match bench: a median of ~720 expansions against ~70
-        // for the rest), so they start first, then the urgency-1 ones, each
-        // turn in its order, and none runs alone at the end. An answer
-        // depends on its request alone, so the order changes none. `made`
+        // A search depends only on its own request and the snapshot. `made`
         // holds each re-path's expansions so far, which it publishes as it
         // searches: one whose predecessors in its turn reach the budget falls
         // past the cut below whatever it makes, so it does not start, or
@@ -1557,14 +1571,17 @@ impl Simulation {
             made[index].store(counted, Ordering::Relaxed);
             Some((answer, counted, end.get(), steps))
         };
-        // Every thread starts on the searches, in their order, and goes on
-        // to `beside`'s indices once none is left.
+        let order = search_order(turn.len(), repaths);
         let (mut searched, beside) = crate::sim::parallel::map_in_order_then_filter_map_indices(
-            turn,
-            search_one,
+            &order,
+            |_, &index| search_one(index, &turn[index]),
             beside_len,
             |index| beside(sim, index),
         );
+        let mut result_index = vec![0; turn.len()];
+        for (result, &index) in order.iter().enumerate() {
+            result_index[index] = result;
+        }
         #[cfg(any(test, feature = "test-support"))]
         assert_eq!(
             rng,
@@ -1587,7 +1604,8 @@ impl Simulation {
                 .map(|made| made.load(Ordering::Relaxed))
                 .sum();
             let mut steps = 0;
-            for searched in &mut searched[start..end] {
+            for &index in &result_index[start..end] {
+                let searched = &mut searched[index];
                 if steps < budget {
                     let &(_, made, how, _) = searched
                         .as_ref()
@@ -1604,9 +1622,9 @@ impl Simulation {
             }
             start = end;
         }
-        let turns = searched
+        let turns = result_index
             .into_iter()
-            .map(|searched| match searched {
+            .map(|index| match searched[index].take() {
                 None => Turn::OverBudget,
                 Some((_, _, SearchEnd::AtLimit, _)) => Turn::Capped,
                 Some((answer, ..)) => Turn::Searched(answer),

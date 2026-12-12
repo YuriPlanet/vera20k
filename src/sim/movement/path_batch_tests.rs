@@ -845,6 +845,23 @@ fn a_saved_reentry_runs_the_new_route_straight() {
     assert!(sim.path_batch.as_ref().unwrap().pending.is_empty());
 }
 
+#[test]
+fn interleaved_searches_keep_each_request_once_in_its_own_queue_order() {
+    for urgent in [0, 1, 13, SEARCHES_PER_PASS] {
+        for normal in [0, 1, 17, SEARCHES_PER_PASS] {
+            for fresh in [0, 1, 23, SEARCHES_PER_PASS] {
+                let total = urgent + normal + fresh;
+                let schedule = search_order(total, [urgent, normal]);
+                assert_eq!(schedule.len(), total);
+                for queue in [0..urgent, urgent..urgent + normal, urgent + normal..total] {
+                    let actual = schedule.iter().copied().filter(|i| queue.contains(i));
+                    assert!(actual.eq(queue.clone()));
+                }
+            }
+        }
+    }
+}
+
 /// Over the cap a pass takes the registrations from the next turn on,
 /// wrapping round to the lowest ids, and moves the turn to the first one it
 /// leaves out; under it a pass takes them all and keeps the turn.
