@@ -119,6 +119,75 @@ fn make_entity(id: u64) -> GameEntity {
     GameEntity::test_default(id, "HTNK", "Americans", 10, 10)
 }
 
+#[test]
+fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
+    use crate::rules::object_type::BuildingHiddenOccupancyProfile;
+    use crate::sim::occupancy::HiddenOccupationGrid;
+
+    let mut store = EntityStore::new();
+    for (id, x, y) in [(1, 10, 10), (2, 9, 9), (3, 7, 9), (4, 9, 10), (5, 6, 9)] {
+        let mut unit = make_entity(id);
+        unit.position.put_world_xy([x * 256 + 128, y * 256 + 128]);
+        store.insert(unit);
+        store.set_steady(id);
+    }
+    // A building's centre can be in a different cell than its origin.
+    let mut structure = GameEntity::test_default_of_category(
+        6,
+        "BASE",
+        "Americans",
+        8,
+        8,
+        EntityCategory::Structure,
+    );
+    structure
+        .position
+        .put_world_xy([8 * 256 + 128, 8 * 256 + 128]);
+    structure
+        .seldom
+        .type_facts
+        .set_foundation_for_test("3x3".into());
+    store.insert(structure);
+    store.sleep_until(6, 100, 1);
+    store.owe_visit(6);
+    let visits = store.mission_ai_counter(6);
+    store.begin_pass();
+
+    let mut grid = HiddenOccupationGrid::new();
+    let mut profile = BuildingHiddenOccupancyProfile {
+        occupy_height: 3,
+        ..BuildingHiddenOccupancyProfile::default()
+    };
+    profile.add_occupy[0] = Some((-3, -1));
+    profile.remove_occupy[1] = Some((-4, -1));
+    let foundation = "1x1".into();
+    let affected = grid
+        .enter_building((10, 10), &foundation, profile, Some((32, 32)), true)
+        .unwrap();
+    store.wake_hidden_cells(&affected);
+    assert!(!store.is_steady(1));
+    assert!(!store.is_steady(2));
+    assert!(!store.is_steady(3));
+    assert!(store.is_steady(4));
+    assert!(!store.is_steady(5));
+    assert_eq!(store.sleeps_until(6), None);
+    assert_eq!(store.mission_ai_counter(6), visits);
+    assert!(!store.written_this_pass(4));
+
+    for id in 1..=5 {
+        store.set_steady(id);
+    }
+    let affected = grid
+        .exit_building((10, 10), &foundation, profile, Some((32, 32)), true)
+        .unwrap();
+    store.wake_hidden_cells(&affected);
+    assert!(!store.is_steady(1));
+    assert!(!store.is_steady(2));
+    assert!(!store.is_steady(3));
+    assert!(store.is_steady(4));
+    assert!(store.is_steady(5), "the removal offset runs only on entry");
+}
+
 /// The owner walk on the worker pool picks what the owner walk on this
 /// thread selects, in the same ascending order: only the owners kept,
 /// an owner change seen, removed entities passed over.

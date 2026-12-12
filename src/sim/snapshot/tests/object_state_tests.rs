@@ -1681,7 +1681,7 @@ fn gsi_04_05_hidden_snapshot_and_hash_preserve_counter_and_exit_profile() {
     // hidden-occupation persistence on that same post-load cursor.
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
-    sim.substrate.hidden_occupation.exit_building(
+    let _ = sim.substrate.hidden_occupation.exit_building(
         (10, 10),
         &"4x3".into(),
         profile,
@@ -1689,7 +1689,7 @@ fn gsi_04_05_hidden_snapshot_and_hash_preserve_counter_and_exit_profile() {
         false,
     );
     assert_ne!(sim.state_hash(), expected_hash);
-    sim.substrate.hidden_occupation.enter_building(
+    let _ = sim.substrate.hidden_occupation.enter_building(
         (10, 10),
         &"4x3".into(),
         profile,

@@ -1071,10 +1071,37 @@ impl EntityStore {
     }
 
     /// Wake every object: for a change that sleeping objects read without
-    /// being written (a house's power, a cell's hidden state).
+    /// being written, such as a change in terrain height.
     pub(crate) fn wake_all(&mut self) {
         for slot in 0..self.cols.sleep.len() {
             self.wake_slot(slot);
+        }
+    }
+
+    /// Sleeping and steady actors depend on the hidden count at their
+    /// centre. The occupancy list can omit an actor in transit or place a
+    /// building in several cells, so use the same coordinates as the
+    /// behind indicator. A change must also wake an actor newly in view.
+    pub(crate) fn wake_hidden_cells(&mut self, cells: &BTreeSet<(u16, u16)>) {
+        let (Some(&(first, _)), Some(&(last, _))) = (cells.first(), cells.last()) else {
+            return;
+        };
+        for slot in 0..self.cols.sleep.len() {
+            let sleep = self.cols.sleep[slot];
+            if sleep.marks == 0 && sleep.wake_at == 0 && sleep.fit_until == 0 && sleep.owed == 0 {
+                continue;
+            }
+            let Some(entity) = self.cols.entities[slot].as_ref() else {
+                continue;
+            };
+            let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
+            let x = x / 256;
+            if (i32::from(first)..=i32::from(last)).contains(&x)
+                && let Ok(y) = u16::try_from(y / 256)
+                && cells.contains(&(x as u16, y))
+            {
+                self.wake_slot(slot);
+            }
         }
     }
 

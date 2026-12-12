@@ -485,7 +485,7 @@ fn finish_building_put(
             LifecycleTestEvent::RawOccupationListLinked,
         );
         if layer == crate::sim::movement::locomotor::MovementLayer::Ground
-            && hidden_profile.is_some_and(|profile| {
+            && let Some(affected) = hidden_profile.and_then(|profile| {
                 hidden_occupation.enter_building(
                     current_cell,
                     &foundation,
@@ -495,9 +495,7 @@ fn finish_building_put(
                 )
             })
         {
-            // A sleeping object reads its cell's hidden state only in a
-            // turn (`world::idle_sleep`).
-            entities.wake_all();
+            entities.wake_hidden_cells(&affected);
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut *lifecycle_test_events,
@@ -1031,7 +1029,7 @@ pub(crate) fn unmark_entity_remove(
             LifecycleTestEvent::RawOccupationListUnlinked,
         );
         if layer == crate::sim::movement::locomotor::MovementLayer::Ground
-            && hidden_profile.is_some_and(|profile| {
+            && let Some(affected) = hidden_profile.and_then(|profile| {
                 substrate.hidden_occupation.exit_building(
                     current_cell,
                     &foundation,
@@ -1041,7 +1039,7 @@ pub(crate) fn unmark_entity_remove(
                 )
             })
         {
-            substrate.entities.wake_all();
+            substrate.entities.wake_hidden_cells(&affected);
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut *lifecycle_test_events,

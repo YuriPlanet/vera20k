@@ -47,7 +47,8 @@
 //! reads the object's own state and type, the frame only where a later frame
 //! cannot turn a step on again (a spent curtain stays spent), and the
 //! hidden-object count of its Cell, which only a building's arrival or
-//! departure changes, and those wake every object. The next turn's head
+//! departure changes. Each wakes actors centred in the cells it touches.
+//! The next turn's head
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
 //! count, its target's owner, on a sixteenth frame whether it may fire on

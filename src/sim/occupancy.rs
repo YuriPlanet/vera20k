@@ -687,7 +687,9 @@ impl HiddenOccupationGrid {
         self.cells.get(&(rx, ry)).copied().unwrap_or(0)
     }
 
-    /// Apply the post-object-list enter contribution for one building.
+    /// Apply the building's contribution. Return every cell we visited,
+    /// including any explicit additions or removals, so the caller can
+    /// invalidate the sleep decisions that read those cells.
     /// `ares` is the caller's `rules.ares_form()`, for the guarded decrement.
     pub(crate) fn enter_building(
         &mut self,
@@ -696,27 +698,30 @@ impl HiddenOccupationGrid {
         profile: crate::rules::object_type::BuildingHiddenOccupancyProfile,
         map_size: Option<(u16, u16)>,
         ares: bool,
-    ) -> bool {
+    ) -> Option<BTreeSet<(u16, u16)>> {
         if !profile.can_hide_things {
-            return false;
+            return None;
         }
 
-        for cell in hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size) {
+        let mut affected = hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size);
+        for &cell in &affected {
             self.increment(cell);
         }
         for slot in 0..crate::rules::object_type::HIDDEN_OCCUPY_SLOT_COUNT {
             if let Some(offset) = profile.add_occupy[slot]
                 && let Some(cell) = hidden_offset_cell(origin, offset, map_size)
             {
+                affected.insert(cell);
                 self.increment(cell);
             }
             if let Some(offset) = profile.remove_occupy[slot]
                 && let Some(cell) = hidden_offset_cell(origin, offset, map_size)
             {
+                affected.insert(cell);
                 self.decrement_guarded(cell, ares);
             }
         }
-        true
+        Some(affected)
     }
 
     /// Reverse the post-object-list contribution for one building. RemoveOccupy
@@ -729,20 +734,22 @@ impl HiddenOccupationGrid {
         profile: crate::rules::object_type::BuildingHiddenOccupancyProfile,
         map_size: Option<(u16, u16)>,
         ares: bool,
-    ) -> bool {
+    ) -> Option<BTreeSet<(u16, u16)>> {
         if !profile.can_hide_things {
-            return false;
+            return None;
         }
 
-        for cell in hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size) {
+        let mut affected = hidden_diagonal_cells(origin, foundation, profile.occupy_height, map_size);
+        for &cell in &affected {
             self.decrement_guarded(cell, ares);
         }
         for offset in profile.add_occupy.into_iter().flatten() {
             if let Some(cell) = hidden_offset_cell(origin, offset, map_size) {
+                affected.insert(cell);
                 self.decrement_guarded(cell, ares);
             }
         }
-        true
+        Some(affected)
     }
 
     fn increment(&mut self, cell: (u16, u16)) {

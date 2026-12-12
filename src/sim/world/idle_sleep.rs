@@ -13,7 +13,7 @@
 //! - nothing has been handed it for writing since (`EntityStore` wakes it on
 //!   every mutable hand-out, settling the owed counters first);
 //! - nothing it reads outside itself has changed: the client's pending voice
-//!   set and its cell's hidden state (the Mark owners wake every object, and
+//!   set and its cell's hidden state (building changes wake affected actors, and
 //!   an infantryman never sleeps on a cell that could hide him, where the
 //!   Behind indicator reads how the screen shows him); a
 //!   building's owner's power (the note compared at each visit); a ground
