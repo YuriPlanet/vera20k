@@ -731,6 +731,34 @@ pub(crate) fn centroid(units: &[&Own]) -> Option<(u16, u16)> {
     mean(&near).or(Some(first))
 }
 
+/// On a long detour a slower second group can pull the mean all the
+/// way back to its side of the obstacle. Reinforce a viable column that
+/// reached the waypoint. Never let a lone scout tow the whole army.
+fn column_center(
+    group: &[&Own],
+    step: (u16, u16),
+    target: (u16, u16),
+    advancing: bool,
+) -> Option<(u16, u16)> {
+    let bulk = centroid(group)?;
+    if !advancing || group.len() < 4 || distance_sq(bulk, step) <= 24 * 24 {
+        return Some(bulk);
+    }
+    let near: Vec<_> = group
+        .iter()
+        .copied()
+        .filter(|u| distance_sq(u.cell, step) <= 20 * 20)
+        .collect();
+    if near.len() >= 3
+        && near.len() * 4 >= group.len()
+        && let Some(front) = centroid(&near)
+        && distance_sq(front, target) < distance_sq(bulk, target)
+    {
+        return Some(front);
+    }
+    Some(bulk)
+}
+
 /// Where a ground unit can go: its `MovementZone=` and the connected zone of
 /// its cell, as the path finder's zone map has them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2932,9 +2960,10 @@ fn gather(
     let independent = choose(buildings);
     let mut target = independent;
     let mut partner = None;
-    if tuning.next_gen
-        && !raided
-        && let Some((ally, cell)) = cooperation::offensive(sim, view)
+    let front = (tuning.next_gen && !raided)
+        .then(|| cooperation::offensive(sim, view))
+        .flatten();
+    if let Some((ally, cell)) = front
         && let Some(own) = target
     {
         let nearby: Vec<_> = buildings
@@ -2954,8 +2983,16 @@ fn gather(
     let rested =
         state.retreat_frame == 0 || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
     let main_force = force_of(main, profiles);
-    let lead = if tuning.next_gen && buildings.is_empty() && unexplored.len() > 1 {
-        scouting::likely_start(view.base_center, frame, &state.groups, unexplored)
+    let searching = buildings.is_empty() && !unexplored.is_empty();
+    let meeting = front.filter(|_| searching).and_then(|(ally, cell)| {
+        cooperation::rendezvous(view.base_center, cell, unexplored).map(|site| (ally, site))
+    });
+    let lead = if tuning.next_gen && searching {
+        meeting.map(|(_, site)| site).or_else(|| {
+            (unexplored.len() > 1)
+                .then(|| scouting::likely_start(view.base_center, frame, &state.groups, unexplored))
+                .flatten()
+        })
     } else {
         None
     };
@@ -3073,8 +3110,31 @@ fn gather(
                 && force.value >= i64::from(tuning.min_attack_value) / 2);
         let mobile = group.iter().filter(|u| u.kind != Kind::Infantry).count();
         let minimum = i64::from(tuning.min_attack_value);
-        let prepared =
-            force.value >= minimum && mobile >= 4 && (frame >= 3600 || force.value >= 2 * minimum);
+        let prepared = || {
+            // The nominal gathering time alone says little about the
+            // reinforcements a wave can expect. Check that the home front
+            // still has a land route, recent receipts and a vehicle factory.
+            let supplied = state.land_reach != Some(false)
+                && frame.saturating_sub(state.strategy.last_receipt) < 1500
+                && view.own.iter().any(|u| {
+                    u.kind.building()
+                        && u.mission != Some(MissionType::Selling)
+                        && profiles.get(u.type_id).is_some_and(|p| {
+                            p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
+                                && !p.naval_factory
+                        })
+                });
+            (frame >= 3600 || force.value >= 2 * minimum)
+                && strategy::formation_ready(
+                    force.value,
+                    mobile,
+                    minimum,
+                    gathered,
+                    gather_frames,
+                    state.distrust,
+                    supplied,
+                )
+        };
         // A scouted gap or a counterattack can be worth moving before
         // the normal formation is ready. Don't wait forever on an island.
         let counter = state.strategy.approach == Approach::Counter
@@ -3105,7 +3165,7 @@ fn gather(
                 .count()
                 == 2;
         let solo = if tuning.next_gen {
-            opening || siege || (ready && (prepared || gathered >= gather_frames.saturating_mul(2)))
+            opening || siege || (ready && prepared())
         } else {
             ready
         };
@@ -3119,7 +3179,8 @@ fn gather(
             && !screening
             && (solo || reinforce)
             && (!tuning.next_gen
-                || !local_fight(view, profiles, tuning, &force, center, target.cell).withdraw);
+                || !local_fight(view, profiles, tuning, &group, &force, center, target.cell)
+                    .withdraw);
         if go {
             if tuning.next_gen
                 && let Some(site) = memory.objects.get(&target.id)
@@ -3284,13 +3345,24 @@ fn gather(
         match search {
             Some(cell)
                 if tuning.next_gen
-                    && local_fight(view, profiles, tuning, &ready, center, cell).withdraw => {}
+                    && local_fight(view, profiles, tuning, searchers, &ready, center, cell)
+                        .withdraw => {}
             Some(cell) => {
+                if let Some((ally, _)) = meeting {
+                    log.push(format!(
+                        "team support: {} units head for {:?} near {}'s advance",
+                        searchers.len(),
+                        cell,
+                        sim.interner().resolve(ally)
+                    ));
+                }
                 log.push(format!(
                     "army {} sweeps for the enemy towards {:?}{}",
                     ready.value,
                     cell,
-                    if lead.is_some() {
+                    if meeting.is_some() {
+                        " in support of an ally"
+                    } else if lead.is_some() {
                         " after nearby sightings"
                     } else {
                         ""
@@ -3579,10 +3651,28 @@ fn local_fight(
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
+    group: &[&Own],
     force: &Force,
     center: (u16, u16),
     target_cell: (u16, u16),
 ) -> LocalFight {
+    // Trailing reinforcements can catch up but cannot win a fight that
+    // has already started on the far side of the map.
+    let present = (tuning.next_gen
+        && group.iter().any(|u| distance_sq(u.cell, center) > 40 * 40)
+        && view
+            .seen
+            .iter()
+            .any(|u| distance_sq(u.cell, center) <= 15 * 15))
+    .then(|| {
+        let close: Vec<_> = group
+            .iter()
+            .copied()
+            .filter(|u| distance_sq(u.cell, center) <= 40 * 40)
+            .collect();
+        force_of(&close, profiles)
+    });
+    let force = present.as_ref().unwrap_or(force);
     // The enemy around the army that it sees: what it can hit, and what it
     // cannot, which only matters if it would wear the army down. An aircraft
     // that reloads at an airfield strikes once and flies home, and falling
@@ -3830,7 +3920,8 @@ fn advance(
     state
         .wave
         .retain(|id| group.iter().any(|unit| unit.id == *id));
-    let Some(wave_center) = centroid(&group) else {
+    let on_route = tuning.next_gen && !new_way;
+    let Some(wave_center) = column_center(&group, state.step, target_cell, on_route) else {
         log.push("attack spent: none of its units are left, regrouping".to_owned());
         set_mode(state, Mode::Gather, frame);
         return;
@@ -3894,7 +3985,7 @@ fn advance(
         .collect();
     orders.attack_move(state, &away, state.rally);
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
-    let center = centroid(&group).unwrap_or(wave_center);
+    let center = column_center(&group, state.step, target_cell, on_route).unwrap_or(wave_center);
     if new_way
         && state.target.is_some()
         && let Some(way) = dangers
@@ -3923,7 +4014,7 @@ fn advance(
         met,
         odds,
         withdraw,
-    } = local_fight(view, profiles, tuning, &force, center, target_cell);
+    } = local_fight(view, profiles, tuning, &group, &force, center, target_cell);
     if withdraw {
         log.push(format!(
             "retreat: {} units worth {} meet {} near {:?} (odds {}%: {}), and {} they cannot hit",

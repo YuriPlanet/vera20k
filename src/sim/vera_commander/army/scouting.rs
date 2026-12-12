@@ -498,6 +498,7 @@ pub(super) fn scout(
         (Some(dangers), Some(own)) => dangers.fire_at(profiles, own),
         _ => Vec::new(),
     };
+    let mut assignment = None;
     let (cell, way) = if finding {
         if tuning.cheap_scout {
             let mut starts: Vec<(u16, u16)> = unexplored
@@ -556,7 +557,7 @@ pub(super) fn scout(
                 && cell != state.scout_cell
                 && distance_sq(cell, site) <= 16 * 16
             {
-                log.push(format!(
+                assignment = Some(format!(
                     "team scout: checking {:?} near {}'s advance",
                     cell,
                     sim.interner().resolve(ally)
@@ -567,7 +568,7 @@ pub(super) fn scout(
                 && assigned.contains(&other)
                 && !assigned.contains(&cell)
             {
-                log.push(format!(
+                assignment = Some(format!(
                     "team scout: checks {:?} while an ally covers {:?}",
                     cell, other
                 ));
@@ -656,7 +657,13 @@ pub(super) fn scout(
         return;
     }
     state.scout_cell = cell;
+    let before = orders.groups.len();
     orders.move_to(state, &[scout], to);
+    if orders.groups.len() != before
+        && let Some(message) = assignment
+    {
+        log.push(message);
+    }
 }
 
 #[cfg(all(test, tests_sim_commander))]

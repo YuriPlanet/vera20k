@@ -46,7 +46,7 @@ pub(super) fn offensive(sim: &Simulation, view: &View) -> Option<(InternedId, (u
     let active: Vec<_> = partners(sim, view.owner)
         .filter(|(_, army)| {
             army.mode == Mode::Advance
-                && army.attack.is_some()
+                // A searching wave can find a real target after launch.
                 && army.target.is_some()
                 && army.wave.len() >= 3
                 && view.frame.saturating_sub(army.progress_frame) <= 900
@@ -64,6 +64,45 @@ pub(super) fn offensive(sim: &Simulation, view: &View) -> Option<(InternedId, (u
         .min_by_key(|(_, cell)| distance_sq(view.base_center, *cell))
 }
 
+/// Meet an allied advance at a public start when that fits the search.
+/// A distant partner should not pull the army clear across the map.
+/// This is a place to investigate, never permission to target an object.
+pub(super) fn rendezvous(
+    base: (u16, u16),
+    front: (u16, u16),
+    unchecked: &[(u16, u16)],
+) -> Option<(u16, u16)> {
+    let nearest = unchecked
+        .iter()
+        .map(|&s| isqrt(distance_sq(base, s)))
+        .min()?;
+    let limit = (nearest + 36).min(100);
+    unchecked
+        .iter()
+        .copied()
+        .filter(|&s| distance_sq(s, front) <= 16 * 16 && distance_sq(base, s) <= limit * limit)
+        .min_by_key(|&s| (distance_sq(s, front), s))
+}
+
+/// A severe raid warrants a longer trip. Discount calls with travel
+/// distance and prefer finishing a response to changing course.
+fn aid_priority(
+    call: &ArmyState,
+    home: (u16, u16),
+    frame: u32,
+    answering: impl FnOnce() -> bool,
+) -> i64 {
+    let age = frame.saturating_sub(call.raid_frame);
+    if call.raid < 2000 || call.raid_frame == 0 || age >= 900 {
+        return 0;
+    }
+    let distance = i64::from(distance_sq(home, call.rally));
+    let severity =
+        call.raid.min(6000) + 1000 * i64::from(call.strategy.approach == Approach::Defend);
+    let urgency = severity * 10000 / (10000 + distance);
+    urgency + 800 * i64::from(answering())
+}
+
 /// Send a mobile reserve to a nearby base under heavy pressure. Keep the
 /// same responders until the alarm expires or the sender needs them more.
 pub(super) fn reinforce<'a>(
@@ -75,24 +114,25 @@ pub(super) fn reinforce<'a>(
     units: &[&'a Own],
     log: &mut Vec<String>,
 ) -> Vec<&'a Own> {
-    let Some((ally, call)) = partners(sim, view.owner)
-        .filter(|(_, army)| {
-            army.raid >= 2000
-                && army.raid_frame != 0
-                && view.frame.saturating_sub(army.raid_frame) < 900
-                && distance_sq(army.rally, view.base_center) <= 90 * 90
+    let sent = |unit: &Own, rally| {
+        unit.kind == Kind::Vehicle
+            && state
+                .orders
+                .get(&unit.id)
+                .is_some_and(|last| last.kind == ATTACK_MOVE && last.target == cell_key(rally))
+    };
+    let Some((_, ally, call)) = partners(sim, view.owner)
+        .filter_map(|(id, army)| {
+            let answering = || units.iter().any(|u| sent(u, army.rally));
+            let score = aid_priority(army, view.base_center, view.frame, answering);
+            (score >= 1000).then_some((score, id, army))
         })
-        .min_by_key(|(_, army)| distance_sq(army.rally, view.base_center))
+        .max_by_key(|(score, _, _)| *score)
     else {
         return Vec::new();
     };
     let rally = call.rally;
-    let en_route = |unit: &Own| {
-        state
-            .orders
-            .get(&unit.id)
-            .is_some_and(|last| last.kind == ATTACK_MOVE && last.target == cell_key(rally))
-    };
+    let en_route = |unit: &Own| sent(unit, rally);
     let mut available: Vec<_> = units
         .iter()
         .copied()
@@ -113,7 +153,20 @@ pub(super) fn reinforce<'a>(
         })
         .collect();
     available.sort_by_key(|u| (!en_route(u), distance_sq(u.cell, rally), u.id));
-    let count = (available.len() / 2)
+    // Keep a mobile guard at home. If the base also has a substantial
+    // screen, three mobile units can spare a pair for an emergency.
+    let spare_pair = available.len() == 3
+        && (en_route(available[1])
+            || (call.strategy.approach == Approach::Defend
+                && units
+                    .iter()
+                    .filter(|u| {
+                        u.kind != Kind::Vehicle && distance_sq(u.cell, view.base_center) <= 24 * 24
+                    })
+                    .take(6)
+                    .count()
+                    == 6));
+    let count = if spare_pair { 2 } else { available.len() / 2 }
         .min(6)
         .min((call.raid / 750).max(2) as usize);
     if count < 2 {
@@ -131,4 +184,37 @@ pub(super) fn reinforce<'a>(
     }
     orders.attack_move(state, &available, rally);
     available
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_gen_rendezvous_requires_a_nearby_unchecked_start() {
+        let home = (10, 10);
+        let unchecked = [(40, 10), (48, 60), (140, 50)];
+        assert_eq!(rendezvous(home, (52, 65), &unchecked), Some((48, 60)));
+        assert_eq!(rendezvous(home, (140, 50), &unchecked), None);
+        assert_eq!(rendezvous(home, (71, 45), &unchecked), None);
+        assert_eq!(rendezvous(home, (52, 65), &[]), None);
+    }
+
+    #[test]
+    fn next_gen_distress_can_justify_a_longer_relief_trip_until_the_call_expires() {
+        let mut call = ArmyState {
+            rally: (130, 10),
+            raid: 2100,
+            raid_frame: 3000,
+            ..Default::default()
+        };
+        let score = |army: &ArmyState, answering| aid_priority(army, (10, 10), 3100, || answering);
+        assert!(score(&call, false) < 1000);
+        call.strategy.approach = Approach::Defend;
+        assert!(score(&call, false) >= 1000);
+        assert!(score(&call, true) > score(&call, false));
+        assert_eq!(aid_priority(&call, (10, 10), 3900, || true), 0);
+        call.rally = (310, 10);
+        assert!(score(&call, false) < 1000);
+    }
 }

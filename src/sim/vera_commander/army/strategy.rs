@@ -145,6 +145,34 @@ impl Outlook {
     }
 }
 
+/// Waiting is costly, but it doesn't make a tiny squad stronger. While
+/// replacements can reach the front, gradually trade formation size for
+/// time. A commander surprised by recent losses gives up less margin.
+pub(super) fn formation_ready(
+    value: i64,
+    mobile: usize,
+    minimum: i64,
+    waited: u32,
+    gather: u32,
+    distrust: i64,
+    replenishing: bool,
+) -> bool {
+    if value >= minimum && mobile >= 4 {
+        return true;
+    }
+    if waited < gather {
+        return false;
+    }
+    if !replenishing {
+        // Don't wait indefinitely for units that cannot join this army.
+        return waited >= gather.saturating_mul(2);
+    }
+    let urgency = share(i64::from(waited - gather), i64::from(gather));
+    let discount = urgency * (100 - distrust.clamp(0, 100)) / 400;
+    let enough = value * 100 >= minimum * (100 - discount);
+    enough && (mobile >= 3 || value >= minimum * 2 || urgency >= 75)
+}
+
 /// Receipts are observable even when all income is spent between thinks.
 /// A building sale during a last stand is not evidence of working miners.
 pub(super) fn income_active(
@@ -319,6 +347,22 @@ pub(in super::super) fn assess(
 #[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_gen_waiting_relaxes_formation_requirements_when_reinforcements_are_scarce() {
+        let ready = |worth, mobile, waited, distrust, replenishing| {
+            formation_ready(worth, mobile, 5400, waited, 2700, distrust, replenishing)
+        };
+        assert!(ready(5400, 4, 0, 0, true));
+        assert!(!ready(2900, 3, 5400, 0, true));
+        assert!(!ready(2900, 3, 27000, 0, true));
+        assert!(!ready(4800, 3, 2800, 0, true));
+        assert!(ready(4800, 3, 5400, 0, true));
+        assert!(!ready(4800, 3, 5400, 50, true));
+        assert!(!ready(4800, 2, 5400, 0, true));
+        assert!(ready(4800, 2, 10800, 0, true));
+        assert!(ready(2900, 3, 5400, 0, false));
+    }
 
     #[test]
     fn next_gen_reconsiders_after_the_threat_passes_and_after_a_repulse() {

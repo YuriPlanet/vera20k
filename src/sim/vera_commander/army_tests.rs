@@ -5136,6 +5136,24 @@ fn next_gen_search_respects_alarms_and_regrouping() {
 }
 
 #[test]
+fn next_gen_relief_follows_the_column_over_a_long_detour() {
+    let mut units: Vec<_> = (0..12).map(|id| engineer_at(id, (40, 50))).collect();
+    let at = |units: &[Own], target, enabled| {
+        let group: Vec<_> = units.iter().collect();
+        column_center(&group, (130, 50), target, enabled).unwrap()
+    };
+    units[0].cell = (125, 50);
+    assert_eq!(at(&units, (160, 50), true), (40, 50));
+    units[1].cell = (126, 50);
+    units[2].cell = (127, 50);
+    assert_eq!(at(&units, (160, 50), true), (126, 50));
+    assert_ne!(at(&units, (160, 50), false), (126, 50));
+    // A turn that has taken the main body closer to the new target
+    // cannot be reversed by a detachment on the old waypoint.
+    assert_ne!(at(&units, (30, 50), true), (126, 50));
+}
+
+#[test]
 fn next_gen_joins_only_live_mutual_allied_attacks() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
@@ -5166,6 +5184,13 @@ fn next_gen_joins_only_live_mutual_allied_attacks() {
     sim.house_alliances_mut_for_test()
         .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
     assert_eq!(cooperation::offensive(&sim, &view), Some((ally, (18, 19))));
+    // A search that has since made contact can also ask for support.
+    let army = &mut sim.vera_commander_mut(ally).unwrap().army;
+    army.attack = None;
+    assert_eq!(cooperation::offensive(&sim, &view), Some((ally, (18, 19))));
+    sim.vera_commander_mut(ally).unwrap().army.target = None;
+    assert!(cooperation::offensive(&sim, &view).is_none());
+    sim.vera_commander_mut(ally).unwrap().army.target = Some(54);
     view.frame = 7500;
     assert!(cooperation::offensive(&sim, &view).is_none());
     view.frame = 6010;
