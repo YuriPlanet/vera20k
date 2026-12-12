@@ -2908,8 +2908,6 @@ fn gather(
         .filter(|unit| distance_sq(unit.cell, post) > tuning.rally_radius * tuning.rally_radius)
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, post, frame))
         .collect();
-    orders.attack_move(state, &away, post);
-    hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     // Choose the target and weigh the attack.
     let total = force_of(main, profiles).value;
     let choose = |sites: &[(u64, (u16, u16), InternedId)]| {
@@ -3110,7 +3108,13 @@ fn gather(
             partner.is_some() && raw_odds >= 85 && force.value >= minimum * 3 / 4 && mobile >= 3;
         let screening = state.strategy.approach == Approach::Defend
             && force.value < i64::from(tuning.full_attack_value);
-        let go = !tuning.turtle && rested && !raided && !screening && (solo || reinforce);
+        let go = !tuning.turtle
+            && rested
+            && !raided
+            && !screening
+            && (solo || reinforce)
+            && (!tuning.next_gen
+                || !local_fight(view, profiles, tuning, &force, center, target.cell).withdraw);
         if go {
             if tuning.next_gen
                 && let Some(site) = memory.objects.get(&target.id)
@@ -3258,6 +3262,17 @@ fn gather(
             )
         };
         match search {
+            Some(cell)
+                if tuning.next_gen
+                    && local_fight(
+                        view,
+                        profiles,
+                        tuning,
+                        &main_force,
+                        centroid(main).unwrap_or(state.rally),
+                        cell,
+                    )
+                    .withdraw => {}
             Some(cell) => {
                 log.push(format!(
                     "army {} sweeps for the enemy towards {:?}",
@@ -3286,6 +3301,21 @@ fn gather(
             main.len(),
             buildings.len()
         ));
+    }
+    // Decide first, then give exactly one destination. Sending the rally
+    // order before launch turns the entire wave home for one think.
+    if tuning.next_gen && state.mode == Mode::Advance {
+        let launched = |unit: &&Own| state.wave.contains(&unit.id);
+        let marching: Vec<_> = main.iter().copied().filter(launched).collect();
+        let reserve: Vec<_> = away.into_iter().filter(|u| !launched(u)).collect();
+        let cut_off: Vec<_> = elsewhere.into_iter().filter(|u| !launched(u)).collect();
+        orders.attack_move(state, &reserve, post);
+        hold_elsewhere(sim, profiles, state, orders, &cut_off, tuning);
+        let step = state.step;
+        orders.attack_move(state, &marching, step);
+    } else {
+        orders.attack_move(state, &away, post);
+        hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     }
 }
 
@@ -3515,6 +3545,95 @@ fn flank(
         }
     }
     choices[lean_pick(lean, 4, choices.len() as u64) as usize]
+}
+
+/// A gathering army should not set out into a fight it would immediately
+/// withdraw from. Use the same sightings and estimate in both decisions.
+struct LocalFight {
+    local: Force,
+    beyond: Force,
+    met: Vec<(InternedId, i32)>,
+    odds: i64,
+    withdraw: bool,
+}
+
+fn local_fight(
+    view: &View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    force: &Force,
+    center: (u16, u16),
+    target_cell: (u16, u16),
+) -> LocalFight {
+    // The enemy around the army that it sees: what it can hit, and what it
+    // cannot, which only matters if it would wear the army down. An aircraft
+    // that reloads at an airfield strikes once and flies home, and falling
+    // back does not outrun it, so it counts for neither.
+    let mut local = Force::default();
+    let mut beyond = Force::default();
+    // The enemy units there, for the place an attack is beaten back.
+    let mut met: Vec<(InternedId, i32)> = Vec::new();
+    for enemy in &view.seen {
+        if (enemy.kind.fights() || enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
+            && distance_sq(enemy.cell, center) <= 15 * 15
+            && let Some(profile) = profiles.get(enemy.type_id)
+            && !profile.airport_bound
+        {
+            let hit = force
+                .parts()
+                .any(|(own, _, _)| profiles.part(own).is_some_and(|p| p.rate_vs(profile) > 0));
+            if hit {
+                local.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
+            } else if !tuning.group_forces
+                || !profile.naval
+                || distance_sq(enemy.cell, target_cell) <= 15 * 15
+            {
+                beyond.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
+            }
+            if enemy.kind.fights() && met.len() < REPULSE_UNITS {
+                met.push((enemy.type_id, enemy.hp));
+            }
+        }
+    }
+    let mut odds = ratio(force, &local, profiles);
+    if tuning.next_gen && !local.is_empty() && !view.allies.is_empty() {
+        // Give partial credit only to friendly units actually at this fight.
+        // A declared attack alone is no reason to stay outnumbered.
+        let mut together = force.clone();
+        for ally in &view.allies {
+            if distance_sq(ally.cell, center) <= 10 * 10
+                && view.sight.sees(ally.cell)
+                && let Some(p) = profiles.get(ally.type_id)
+                && p.kind.fights()
+                && !p.airport_bound
+            {
+                together.add_weighted(ally.type_id, p, p.hp, 50);
+            }
+        }
+        odds = odds.max(ratio(&together, &local, profiles));
+    }
+    let harm = beyond.rate_vs(force, profiles) * HARM_FRAMES / 1000;
+    let worn = harm * 100 > force.hp * HARM_PERCENT;
+    // A massive assaulting wave that more than doubles the local defenders'
+    // credit value presses through garrison/defense pockets instead of turning
+    // tail at borderline odds.
+    let retreat_floor = if tuning.group_forces
+        && force.value >= i64::from(tuning.full_attack_value) / 2
+        && force.value >= local.value * 2
+    {
+        7000
+    } else {
+        10000
+    };
+    let withdraw =
+        (!local.is_empty() && odds * i64::from(tuning.retreat_percent) < retreat_floor) || worn;
+    LocalFight {
+        local,
+        beyond,
+        met,
+        odds,
+        withdraw,
+    }
 }
 
 #[allow(
@@ -3772,67 +3891,14 @@ fn advance(
         state.step = toward(center, state.via.unwrap_or(target_cell), tuning.step_cells);
         state.step_frame = frame;
     }
-    // The enemy around the army that it sees: what it can hit, and what it
-    // cannot, which only matters if it would wear the army down. An aircraft
-    // that reloads at an airfield strikes once and flies home, and falling
-    // back does not outrun it, so it counts for neither.
-    let mut local = Force::default();
-    let mut beyond = Force::default();
-    // The enemy units there, for the place an attack is beaten back.
-    let mut met: Vec<(InternedId, i32)> = Vec::new();
-    for enemy in &view.seen {
-        if (enemy.kind.fights() || enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
-            && distance_sq(enemy.cell, center) <= 15 * 15
-            && let Some(profile) = profiles.get(enemy.type_id)
-            && !profile.airport_bound
-        {
-            let hit = force
-                .parts()
-                .any(|(own, _, _)| profiles.part(own).is_some_and(|p| p.rate_vs(profile) > 0));
-            if hit {
-                local.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
-            } else if !tuning.group_forces
-                || !profile.naval
-                || distance_sq(enemy.cell, target_cell) <= 15 * 15
-            {
-                beyond.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
-            }
-            if enemy.kind.fights() && met.len() < REPULSE_UNITS {
-                met.push((enemy.type_id, enemy.hp));
-            }
-        }
-    }
-    let mut odds = ratio(&force, &local, profiles);
-    if tuning.next_gen && !local.is_empty() && !view.allies.is_empty() {
-        // Give partial credit only to friendly units actually at this fight.
-        // A declared attack alone is no reason to stay outnumbered.
-        let mut together = force.clone();
-        for ally in &view.allies {
-            if distance_sq(ally.cell, center) <= 10 * 10
-                && view.sight.sees(ally.cell)
-                && let Some(p) = profiles.get(ally.type_id)
-                && p.kind.fights()
-                && !p.airport_bound
-            {
-                together.add_weighted(ally.type_id, p, p.hp, 50);
-            }
-        }
-        odds = odds.max(ratio(&together, &local, profiles));
-    }
-    let harm = beyond.rate_vs(&force, profiles) * HARM_FRAMES / 1000;
-    let worn = harm * 100 > force.hp * HARM_PERCENT;
-    // A massive assaulting wave that more than doubles the local defenders'
-    // credit value presses through garrison/defense pockets instead of turning
-    // tail at borderline odds.
-    let retreat_floor = if tuning.group_forces
-        && force.value >= i64::from(tuning.full_attack_value) / 2
-        && force.value >= local.value * 2
-    {
-        7000
-    } else {
-        10000
-    };
-    if (!local.is_empty() && odds * i64::from(tuning.retreat_percent) < retreat_floor) || worn {
+    let LocalFight {
+        local,
+        beyond,
+        met,
+        odds,
+        withdraw,
+    } = local_fight(view, profiles, tuning, &force, center, target_cell);
+    if withdraw {
         log.push(format!(
             "retreat: {} units worth {} meet {} near {:?} (odds {}%: {}), and {} they cannot hit",
             group.len(),

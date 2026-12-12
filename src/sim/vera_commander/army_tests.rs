@@ -5032,7 +5032,7 @@ fn next_gen_search_respects_alarms_and_regrouping() {
             kind: Kind::Vehicle,
             hp: 300,
             category: crate::map::entities::EntityCategory::Unit,
-            ..engineer_at(id, (10, 10))
+            ..engineer_at(id, (21, 10))
         })
         .collect();
     let mut view = huts_view(6500, tanks, vec![]);
@@ -5044,7 +5044,7 @@ fn next_gen_search_respects_alarms_and_regrouping() {
         next_gen: true,
         ..Default::default()
     };
-    let run = |raided, since, retreat_frame| {
+    let run = |view: &View, raided, since, retreat_frame| {
         let mut state = ArmyState {
             rally: (10, 10),
             mode_frame: since,
@@ -5052,15 +5052,16 @@ fn next_gen_search_respects_alarms_and_regrouping() {
             ..Default::default()
         };
         let empty = Force::default();
+        let mut orders = Orders::new(view.owner, 6500, 6500);
         gather(
             &sim,
             &rules,
-            &view,
+            view,
             &Memory::default(),
             &profiles,
             &tuning,
             &mut state,
-            &mut Orders::new(view.owner, 6500, 6500),
+            &mut orders,
             &units,
             &bands,
             &[],
@@ -5073,12 +5074,41 @@ fn next_gen_search_respects_alarms_and_regrouping() {
             None,
             &mut Vec::new(),
         );
+        if state.mode == Mode::Advance {
+            assert!(state.step.0 > 21);
+            assert_eq!(
+                orders.groups.iter().map(Vec::len).sum::<usize>(),
+                units.len()
+            );
+            assert!(
+                units
+                    .iter()
+                    .all(|u| state.orders[&u.id].target == cell_key(state.step))
+            );
+        }
         state.mode
     };
-    assert_eq!(run(true, 0, 0), Mode::Gather);
-    assert_eq!(run(false, 0, 6400), Mode::Gather);
-    assert_eq!(run(false, 6200, 6000), Mode::Gather);
-    assert_eq!(run(false, 0, 0), Mode::Advance);
+    assert_eq!(run(&view, true, 0, 0), Mode::Gather);
+    assert_eq!(run(&view, false, 0, 6400), Mode::Gather);
+    assert_eq!(run(&view, false, 6200, 6000), Mode::Gather);
+    assert_eq!(run(&view, false, 0, 0), Mode::Advance);
+
+    // A force already facing hopeless odds must not launch this frame
+    // and be recalled by exactly the same observation on the next think.
+    view.seen = (100..140)
+        .map(|id| Seen {
+            id,
+            owner: sim.interner().get("Americans").unwrap(),
+            type_id: units[0].type_id,
+            kind: Kind::Vehicle,
+            cell: (23, 10),
+            hp: 300,
+            on_bridge: false,
+            cargo: vec![],
+            invulnerable: false,
+        })
+        .collect();
+    assert_eq!(run(&view, false, 0, 0), Mode::Gather);
 }
 
 #[test]
@@ -5228,7 +5258,7 @@ fn next_gen_new_crews_join_a_committed_wave_without_retreating() {
         kind: Kind::Infantry,
         ..engineer_at(id, (10, 10))
     };
-    let mut view = huts_view(3000, vec![crew(1)], vec![]);
+    let mut view = huts_view(3000, vec![], vec![]);
     view.owner = sim.interner().get("Americans").unwrap();
     view.seen.push(Seen {
         id: 100,
@@ -5248,8 +5278,11 @@ fn next_gen_new_crews_join_a_committed_wave_without_retreating() {
     };
     state.strategy.approach = Approach::LastStand;
     state.strategy.since = 3000;
-    for frame in [3000, 3180, 3390] {
+    for frame in [3000, 3060, 3180, 3390] {
         view.frame = frame;
+        if frame == 3060 {
+            view.own.push(crew(1));
+        }
         if frame == 3390 {
             view.own.push(crew(2));
         }
@@ -5267,7 +5300,7 @@ fn next_gen_new_crews_join_a_committed_wave_without_retreating() {
         );
         assert_eq!(state.scout, None);
         assert_eq!(plan.reserve, 0);
-        if frame == 3000 {
+        if frame < 3180 {
             assert_eq!(state.mode, Mode::Gather);
         } else {
             assert_eq!(state.mode, Mode::Advance);

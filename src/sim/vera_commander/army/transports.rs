@@ -8,6 +8,27 @@ fn aboard(sim: &Simulation, id: u64, transport: u64) -> bool {
         .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(transport))
 }
 
+fn departure(
+    tuning: &BrainTuning,
+    value: i64,
+    all_ready: bool,
+    boarding: bool,
+    waited: u32,
+) -> bool {
+    let full = i64::from(tuning.min_attack_value);
+    if !tuning.next_gen {
+        return !boarding && (value >= full || all_ready || waited > 1800);
+    }
+    // A costly convoy can leave sooner. Give a partial load time to
+    // assemble, with a bounded wait even after losing every other boat.
+    let fraction = value.max(0).saturating_mul(100) / full.max(1);
+    let need = 100 - fraction.min(100);
+    let delay = need * need * 1800 / 10_000;
+    (value >= full && (!boarding || waited >= 450))
+        || (all_ready && i64::from(waited) >= delay)
+        || waited > 1800
+}
+
 /// Transports carry land units over the water to the enemy: each one at
 /// home boards the strongest units that fit, they cross together once the
 /// landing force is worth sending, unload at a landing place on the
@@ -268,10 +289,9 @@ pub(super) fn ferry(
         .max()
         .unwrap_or(0);
     let all_loaded = transports.iter().all(|transport| {
-        state
-            .trips
-            .iter()
-            .any(|trip| trip.transport == transport.id)
+        state.trips.iter().any(|trip| {
+            trip.transport == transport.id && (!tuning.next_gen || trip.leg == Leg::Ready)
+        })
     });
     // The landing force against what it knows near the landing: one too
     // weak to win there waits at home for more, or for the ships and
@@ -289,12 +309,11 @@ pub(super) fn ferry(
     let defense = enemy_near(memory, profiles, landing, tuning.guard_radius, true);
     let odds = ratio(&landing_force, &defense, profiles);
     let strong = !tuning.ferry_odds || odds >= i64::from(tuning.attack_percent);
-    // A landing force smaller than an attack only feeds the enemy one load
-    // at a time, so the transports wait for each other.
+    // A returning or already departed boat cannot reinforce this landing.
+    // Once a complete wave is ready, a late straggler need not pin it.
     if !ready.is_empty()
-        && !still_boarding
         && strong
-        && (ready_value >= i64::from(tuning.min_attack_value) || all_loaded || waited > 1800)
+        && departure(tuning, ready_value, all_loaded, still_boarding, waited)
     {
         log.push(format!(
             "ferry: {} transports carry units worth {} to {:?} (odds {}% against {} there)",
@@ -2012,4 +2031,29 @@ fn drop_landing_excluding(
         }
     }
     best.map(|(_, cell)| cell)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod departure_tests {
+    use super::*;
+
+    #[test]
+    fn next_gen_ferries_give_partial_loads_time_but_release_a_ready_wave() {
+        let t = BrainTuning {
+            next_gen: true,
+            min_attack_value: 6000,
+            ..Default::default()
+        };
+        assert!(!departure(&t, 300, true, false, 30));
+        assert!(departure(&t, 4500, true, false, 150));
+        assert!(!departure(&t, 4500, false, false, 150));
+        assert!(departure(&t, 6100, false, true, 600));
+        assert!(departure(&t, 300, false, true, 1801));
+        let old = BrainTuning {
+            next_gen: false,
+            ..t
+        };
+        assert!(departure(&old, 300, true, false, 30));
+        assert!(!departure(&old, 6100, false, true, 600));
+    }
 }

@@ -86,6 +86,7 @@ pub(in super::super) fn run(
         && (0..4).any(|slot| !plan.choices_for_slot(slot).is_empty());
     let troops = fighters(view, profiles, mining);
     let mustering = state.mode == Mode::Gather;
+    let assembling = mustering && frame.saturating_sub(state.strategy.since) < ASSEMBLE;
     // A mobile MCV has no direct sell order. Deploy solely to sell it,
     // respecting placement, deployment and Short Game restrictions.
     for mcv in view
@@ -145,20 +146,25 @@ pub(in super::super) fn run(
         profiles,
         &mut plan,
         &mut state.strategy,
-        mustering || !troops.is_empty() || unloading,
+        assembling || !troops.is_empty() || unloading,
         orders,
         log,
     );
-    if mustering
-        && frame.saturating_sub(state.strategy.since) < ASSEMBLE
-        && view
-            .seen
-            .iter()
-            .filter(|e| e.kind.fights() && near_base(view, e.cell))
-            .take(3)
-            .count()
-            < 3
-    {
+    // The first crew can appear several thinks after a sale. Keep
+    // financing the attack without sending an empty wave or counting
+    // imaginary fighters for Short Game.
+    if troops.is_empty() {
+        state.wave.clear();
+        return plan;
+    }
+    let breached = view
+        .seen
+        .iter()
+        .filter(|e| e.kind.fights() && near_base(view, e.cell))
+        .take(3)
+        .count()
+        == 3;
+    if assembling && (troops.len() < 3 || !breached) {
         // Muster reinforcements without recalling anyone already fighting.
         let home: Vec<_> = troops
             .iter()
