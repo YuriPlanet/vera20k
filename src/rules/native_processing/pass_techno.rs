@@ -1075,6 +1075,15 @@ impl RulesPassProcessor {
             }
         }
         self.family_mut(family)[index].weapon_slots = slots;
+        // Phobos `TechnoTypeExt::LoadFromINIFile` reads `WeaponGroupAs1..N`
+        // after the type body's `WeaponCount`; only a `Gunner` type reads
+        // them, so a stock type records no key.
+        let weapon_count = self.family_mut(family)[index].weapon_slots.weapon_count;
+        crate::rules::phobos_switch::phobos_read(|| {
+            self.family_mut(family)[index]
+                .gunner_turrets
+                .read_weapon_group_as(raw, weapon_count)
+        });
 
         // Ares reads Dock at 0x7125DF instead (above).
         if !ares_way

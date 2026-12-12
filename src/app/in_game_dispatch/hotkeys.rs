@@ -164,6 +164,10 @@ pub(crate) fn execute_type_select_tap(
                 match_state.sim_runtime.rules(),
             ),
             Some(sim.interner()),
+            match_state
+                .match_presentation
+                .toggles()
+                .type_select_use_ifv_mode(),
             match_state.input.type_select().across_map(),
             sim.playfield_bounds().is_some(),
         )
