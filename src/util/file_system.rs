@@ -49,7 +49,9 @@ pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     }
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
+    // The Switch SD filesystem has no symbolic links or O_NOFOLLOW.
+    // Keep the regular-file checks on both the entry and the open handle.
+    #[cfg(all(unix, not(target_os = "horizon")))]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
