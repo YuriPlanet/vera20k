@@ -1,4 +1,4 @@
-"""Reclaim APFS blocks without discarding rustc's finalized graphs or libraries.
+"""Reclaim APFS blocks without discarding rustc's finalized incremental data or libraries.
 
 Only a private copy is passed to the compressor. A short, nonblocking admission
 check protects the snapshot and another protects publication. No build waits
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import ctypes
+from functools import lru_cache
 import hashlib
 import mmap
 import os
@@ -34,7 +35,7 @@ LIBRARY = re.compile(r'lib([A-Za-z0-9_]+)-([0-9a-f]{16})\.(?:rlib|rmeta)')
 # more disk space after compression, even with an excellent ratio.
 PRIVATE_SIZE = struct.pack('=HH5I', 5, 0, 0, 0, 0, 0, 8)
 MIN_AGE = 10 * 60
-MIN_BYTES = 8 * 1024**2
+MIN_BYTES = 1024**2
 UF_COMPRESSED = 0x20
 STAGING_RESERVE = cache.CachePolicy().min_free_bytes + cache.GIB
 # Do not spend each visit retrying already compressed bitcode or other
@@ -49,6 +50,51 @@ def _private(path: Path, size: int) -> bool:
         return False
     length, private = struct.unpack('=IQ', buf.raw)
     return length == len(buf) and private >= size
+
+
+# A name in a completed rustc work-products index is just a hint. If rustc
+# changes the framing or naming, skip objects in that session. Never infer
+# ownership from the file extension or search arbitrary directory trees.
+OBJECT_RECORD = re.compile(rb'\x1b([0-9a-z]{25}\.o)\xc1')
+
+
+def _products(index: Path) -> bytes:
+    info = index.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024
+            or info.st_mtime > time.time() - 2 * MIN_AGE):
+        return b''
+    with index.open('rb') as handle:
+        data = handle.read(64 * 1024 + 1)
+    return data if len(data) == info.st_size and data.startswith(b'RSIC') else b''
+
+
+@lru_cache(maxsize=2048)
+def _large_objects(index: Path, identity: tuple) -> tuple[Path, ...]:
+    # Avoid a stat per tiny object on every visit. Never cache approval to
+    # change a file. The index, header, locks and file identity are rechecked.
+    result = []
+    for name in OBJECT_RECORD.findall(_products(index)):
+        path = index.with_name(name.decode('ascii'))
+        try:
+            if path.lstat().st_size >= MIN_BYTES:
+                result.append(path)
+        except FileNotFoundError:
+            pass
+    return tuple(result)
+
+
+def _listed_object(path: Path) -> bool:
+    # Apple's mach-o/loader.h, little-endian MH_MAGIC_64 and MH_OBJECT.
+    # An executable or dynamic library named like an object is not eligible.
+    with path.open('rb') as handle:
+        header = handle.read(16)
+    if len(header) != 16:
+        return False
+    magic, _, _, filetype = struct.unpack('<4I', header)
+    if magic != 0xfeedfacf or filetype != 1:
+        return False
+    index = path.with_name('work-products.bin')
+    return os.fsencode(path.name) in OBJECT_RECORD.findall(_products(index))
 
 
 def _outputs(profile: Path):
@@ -84,6 +130,15 @@ def _outputs(profile: Path):
             if SESSION.fullmatch(session.name) and not session.is_symlink() and session.is_dir():
                 for filename in METADATA:
                     yield session / filename, MIN_AGE
+                index = session / 'work-products.bin'
+                try:
+                    info = index.lstat()
+                    if stat.S_ISREG(info.st_mode) and info.st_mtime <= time.time() - 2 * MIN_AGE:
+                        identity = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                        for path in _large_objects(index, identity):
+                            yield path, 2 * MIN_AGE
+                except FileNotFoundError:
+                    continue
 
 
 def _candidates(root: Path, store: Path, now: float):
@@ -127,7 +182,8 @@ def _candidates(root: Path, store: Path, now: float):
                         and MIN_BYTES <= info.st_size <= cache.GIB
                         and info.st_mtime <= now - age and _private(path, info.st_size)):
                     if path not in _skipped or _skipped[path] != cache._identity(path):
-                        yield info.st_mtime_ns, path, target, entry
+                        # Use short gaps between jobs for the largest savings first.
+                        yield -info.st_size, info.st_mtime_ns, path, target, entry
 
 
 @contextmanager
@@ -152,16 +208,19 @@ def _digest(path: Path):
 
 
 def _compress(store: Path, scratch: Path, candidate) -> int:
-    stamp, path, target, entry = candidate
+    negative_size, stamp, path, target, entry = candidate
     with tempfile.TemporaryDirectory(dir=scratch) as work:
         copy = Path(work) / 'metadata'
         with _guard(store, target, entry):
             cache._regular(path)
             before = path.lstat()
-            if (before.st_mtime_ns != stamp or before.st_flags or before.st_nlink != 1
+            if (before.st_mtime_ns != stamp or before.st_size != -negative_size
+                    or before.st_flags or before.st_nlink != 1
                     or before.st_uid != os.getuid() or before.st_mode != (stat.S_IFREG | 0o644)
                     or before.st_dev != scratch.stat().st_dev
                     or shutil.disk_usage(scratch).free < STAGING_RESERVE + 2 * before.st_size):
+                return 0
+            if path.suffix == '.o' and not _listed_object(path):
                 return 0
             if path.suffix in ('.rlib', '.rmeta'):
                 with path.open('rb') as handle:
@@ -181,7 +240,7 @@ def _compress(store: Path, scratch: Path, candidate) -> int:
         after = copy.lstat()
         saved = cache._allocated(before) - cache._allocated(after)
         if saved <= 0 or not after.st_flags & UF_COMPRESSED:
-            if len(_skipped) >= 512:
+            if len(_skipped) >= 4096:
                 _skipped.pop(next(iter(_skipped)))
             _skipped[path] = identity
             return 0
@@ -193,7 +252,8 @@ def _compress(store: Path, scratch: Path, candidate) -> int:
         with _guard(store, target, entry):
             cache._regular(path)
             if (cache._identity(path) != identity or cache._identity(copy) != verified
-                    or not _private(path, before.st_size)):
+                    or not _private(path, before.st_size)
+                    or (path.suffix == '.o' and not _listed_object(path))):
                 return 0
             os.replace(copy, path)
         return saved
@@ -202,7 +262,9 @@ def _compress(store: Path, scratch: Path, candidate) -> int:
 def compact(root: Path, scratch: Path, goal: int, *, seconds=20) -> dict:
     """One bounded, low-priority batch. A busy checkout or changed session waits."""
     summary = {'files': 0, 'saved_allocated_bytes': 0}
-    if sys.platform != 'darwin' or not COMPRESSOR.is_file() or shutil.disk_usage(root).free >= goal:
+    if sys.platform != 'darwin' or not COMPRESSOR.is_file():
+        return summary
+    if not STAGING_RESERVE + 2 * MIN_BYTES <= shutil.disk_usage(root).free < goal:
         return summary
     store = root / '.git' / 'owned-builds'
     cache._plain(scratch)

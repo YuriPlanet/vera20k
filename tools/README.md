@@ -839,9 +839,13 @@ writes `idle-preview.json` if it reaches inventory. These summaries replace
 their predecessors and do not postpone normal Cargo retention.
 
 When Homebrew's `/opt/homebrew/bin/afsctool` is available, a short reserve
-also enables transparent APFS compression for large, finalized rustc dependency
-graphs and query caches untouched for ten minutes. Debug workspace libraries and metadata with
-matching Cargo units qualify after twenty minutes. Other host libraries
+also enables transparent APFS compression from 1 MiB, largest files first.
+Finalized rustc dependency graphs and query caches qualify after ten
+minutes. Debug workspace libraries and metadata with matching Cargo units
+qualify after twenty minutes. So do private Mach-O object files listed in
+a finalized session's work-products index when both are old enough. The
+worker ignores unknown index formats and verifies the object type before
+publishing. Other host libraries
 require an hour, a matching Cargo library fingerprint and, for `shipping`,
 a Cargo profile lock file. Only private, single-link files in registered,
 unlocked caches qualify. Executables, linked files and shared clones are

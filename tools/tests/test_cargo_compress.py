@@ -143,3 +143,79 @@ class Graphs(unittest.TestCase):
                 self.visit()
         self.assertEqual(self.graph.stat().st_ino, self.info.st_ino)
         self.assertEqual(comp._digest(self.graph), digest)
+
+    def test_prioritize_large_files_then_compact_smaller_metadata(self):
+        smaller = self.graph.with_name('query-cache.bin')
+        smaller.write_bytes(b'Q' * (2 * 1024**2))
+        os.utime(smaller, (self.old - 10, self.old - 10))
+        order = []
+        compress = comp._compress
+        def track(store, folder, candidate):
+            order.append(candidate[2])
+            return compress(store, folder, candidate)
+        with patch.object(comp, '_compress', side_effect=track):
+            self.assertEqual(self.visit()['files'], 2)
+        self.assertEqual(order, [self.graph, smaller])
+
+    def test_staging_shortfall_skips_inventory(self):
+        with patch.object(comp.shutil, 'disk_usage', return_value=SimpleNamespace(free=comp.STAGING_RESERVE)), \
+                patch.object(comp, '_candidates') as scan:
+            self.assertEqual(self.visit()['files'], 0)
+            scan.assert_not_called()
+
+    def test_finalized_objects_require_record_and_header_and_still_link(self):
+        os.utime(self.graph, None)
+        obj = self.graph.with_name('8s8kqvj6ixcxt76vu1ys1h9s6.o')
+        index = obj.with_name('work-products.bin')
+        record = b'RSIC\x00\x1b' + os.fsencode(obj.name) + b'\xc1'
+        def write_index(data):
+            index.write_bytes(data)
+            os.utime(index, (self.old, self.old))
+
+        # File type MH_EXECUTE is never eligible, even if the name matches.
+        write_index(record)
+        obj.write_bytes(b'\xcf\xfa\xed\xfe' + bytes(8) + b'\x02' + bytes(2 * 1024**2))
+        os.utime(obj, (self.old, self.old))
+        self.assertEqual(self.visit()['files'], 0)
+        index.unlink()
+        source = b'const unsigned char a[2100000] = {23,41}; int main(void) {return a[1] != 41;}'
+        subprocess.run(['/usr/bin/cc', '-x', 'c', '-c', '-', '-o', obj], input=source, check=True)
+        os.utime(obj, (self.old, self.old))
+        initial = obj.stat()
+        checksum = comp._digest(obj)
+        self.assertEqual(self.visit()['files'], 0)
+        write_index(b'RSIC\x00')
+        self.assertEqual(self.visit()['files'], 0)
+        write_index(record)
+        os.link(obj, self.root / 'alias')
+        self.assertEqual(self.visit()['files'], 0)
+        (self.root / 'alias').unlink()
+        os.utime(index, None)
+        self.assertEqual(self.visit()['files'], 0)
+        write_index(record)
+        self.assertEqual(self.visit()['files'], 1)
+        self.assertEqual(checksum, comp._digest(obj))
+        self.assertEqual(initial.st_mtime_ns, obj.stat().st_mtime_ns)
+        executable = self.root / 'linked'
+        subprocess.run(['/usr/bin/cc', obj, '-o', executable], check=True)
+        subprocess.run([executable], check=True)
+
+    def test_refreshed_product_index_prevents_object_publication(self):
+        os.utime(self.graph, None)
+        obj = self.graph.with_name('3qxkut7bupc6lihp7ze0b6bj0.o')
+        obj.write_bytes(b'\xcf\xfa\xed\xfe' + bytes(8) + b'\x01' + bytes(2 * 1024**2))
+        index = obj.with_name('work-products.bin')
+        index.write_bytes(b'RSIC\x00\x1b' + os.fsencode(obj.name) + b'\xc1')
+        for path in (obj, index):
+            os.utime(path, (self.old, self.old))
+        before = obj.stat()
+        run = subprocess.run
+        def intervening_build(command, **kwargs):
+            result = run(command, **kwargs)
+            if command[0] == comp.COMPRESSOR:
+                os.utime(index, None)
+            return result
+        with patch.object(subprocess, 'run', side_effect=intervening_build):
+            self.assertEqual(self.visit()['files'], 0)
+        self.assertGreater(index.stat().st_mtime, self.old)
+        self.assertEqual(obj.stat().st_ino, before.st_ino)
