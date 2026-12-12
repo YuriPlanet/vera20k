@@ -33,9 +33,9 @@ ground type is ignored and does not turn Phobos on. `[General] Phobos=no` keeps
 retail behaviour even when both keys ask for `no`.
 
 The attack mission calls `CellClass::Scatter_Objects @ 0x00481670` on the
-struck cell after the state-4 burst and after every shot of the strafe and
-last-bomb states, always with the aircraft's `Location` as the source and force
-set. Phobos patches six sites around those calls (`0x0041847E`, `0x004186DD`,
+struck cell after the state-4 burst, after the state-5 follow-up shot, and
+after every shot of the strafe and last-bomb states, always with the aircraft's
+`Location` as the source and force set. Phobos patches six sites around those calls (`0x0041847E`, `0x004186DD`,
 `0x0041882C`, `0x0041893B`, `0x00418A4A`, `0x00418B46`) with
 `AircraftClass_MissionAttack_ScatterCell1/2`; they return past the calls when
 `AircraftTypeExt::FiringForceScatter.Get(RulesExt::Global()->

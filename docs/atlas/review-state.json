@@ -6,7 +6,7 @@
     "en/phobos-firing-force-scatter.md": {
       "status": "ok",
       "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
-      "hash": "d8b9b4b3ef2f46f5450534551a91d8c66d34ebe6ff49f5fc6755b4fdff90827c",
+      "hash": "4f5c36c6ca19745acedb91c5ff451c772f12afd002f918befa086f55ccf19b17",
       "updated": "2026-12-12T10:57:53Z",
       "ai": true,
       "human": false
@@ -14,7 +14,7 @@
     "de/phobos-firing-force-scatter.md": {
       "status": "ok",
       "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
-      "hash": "19e8e8ba1db9d5cda698acf1d738ffec64670b2bc547c8504b0653d7d2d74550",
+      "hash": "d52e5547565791e2dde25c7c64a89c3a045cd0286f7afab87ca014beacff4a52",
       "updated": "2026-12-12T10:57:53Z",
       "ai": true,
       "human": false
@@ -22,7 +22,7 @@
     "zh-CN/phobos-firing-force-scatter.md": {
       "status": "ok",
       "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
-      "hash": "0f866ef7c2579dc8f9f9e03f5645b2c612cfcbf98a95d283bfc5d4dff7a62bf7",
+      "hash": "223d52d6ff17e776077f59cd5bd8713e5a58edc23aa46a851002ef7310392509",
       "updated": "2026-12-12T10:57:53Z",
       "ai": true,
       "human": false

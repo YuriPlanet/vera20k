@@ -35,9 +35,9 @@ ignoriert und schaltet Phobos nicht ein. `[General] Phobos=no` hält das
 Originalverhalten, auch wenn beide Schlüssel `no` verlangen.
 
 Die Angriffsmission ruft `CellClass::Scatter_Objects @ 0x00481670` auf der
-getroffenen Zelle nach dem Burst in State 4 und nach jedem Schuss der Strafe-
-und letzten Bomben-States auf, stets mit der `Location` des Flugzeugs als
-Quelle und gesetztem force-Flag. Phobos patcht sechs Stellen um diese Aufrufe
+getroffenen Zelle nach dem Burst in State 4, nach dem Folgeschuss in State 5
+und nach jedem Schuss der Strafe- und letzten Bomben-States auf, stets mit der
+`Location` des Flugzeugs als Quelle und gesetztem force-Flag. Phobos patcht sechs Stellen um diese Aufrufe
 (`0x0041847E`, `0x004186DD`, `0x0041882C`, `0x0041893B`, `0x00418A4A`,
 `0x00418B46`) mit `AircraftClass_MissionAttack_ScatterCell1/2`; sie kehren
 hinter die Aufrufe zurück, wenn
