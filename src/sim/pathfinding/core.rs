@@ -33,7 +33,7 @@ use std::cell::{Cell, RefCell};
 mod corridor;
 #[path = "passage.rs"]
 mod passage;
-pub use passage::Passage;
+pub use passage::{FileApproach, Passage};
 
 /// Accepted native path descriptor (`gamemd.exe 42AA90` reads the parent descriptor's
 /// height into each outgoing-height slot). The selected cell/list is stamped
@@ -1594,7 +1594,9 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // the peer's predicted path as well can send the next
                     // vehicle back out of the queue.
                     if queued {
-                        cost += 1;
+                        if !approach.is_some_and(|p| p.files().is_some()) {
+                            cost += 1;
+                        }
                     } else if cost_class == 2 {
                         let list = if neighbor_use_bridge {
                             MovementLayer::Bridge

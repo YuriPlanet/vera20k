@@ -426,6 +426,13 @@ impl Simulation {
             );
             return Ok(false);
         }
+        if self
+            .path_batch
+            .as_ref()
+            .is_some_and(|batch| batch.file_waiting(actor, frame))
+        {
+            return Ok(false);
+        }
         //4B345B..4B34D1: Mark0, Unit+1AC(cell, dir, height, 0, 1), Mark1.
         // The pair scopes the entry question to the candidate Cell. When that
         // Cell is not the one the mark holds, nothing reads the unmarked
@@ -744,6 +751,17 @@ impl Simulation {
         //4B36BC..4B36EF / 4B39D1..4B3A0E: urgency 2 once the latched
         //blockage timer expired, else 1; Find_Path(cell(destination), 0, u).
         let urgency = runtime.code2_urgency(frame);
+        // Keep the queued directions while the file is moving. A sustained
+        // blockage still escalates to the normal urgent re-path.
+        if urgency == 1
+            && self
+                .path_batch
+                .as_ref()
+                .is_some_and(|batch| batch.follows_file(actor))
+        {
+            self.substrate.track_first_rejected_tail(id);
+            return Ok(false);
+        }
         let destination = super::path_batch::code2_ladder_destination(actor)
             .ok_or("Drive/Ship code-2 ladder without a track locomotor")?;
         // A batched re-path waits for the next frame's batch as if the timer

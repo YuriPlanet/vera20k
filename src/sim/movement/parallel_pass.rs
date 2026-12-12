@@ -399,6 +399,14 @@ pub(crate) fn compute_movement_batch(
                 view.entities.warm_at_slot(ahead.slot);
             }
             let candidate = candidates[idx];
+            // These vehicles need to see the cell just released by the
+            // vehicle in front of them during the ordered movement commit.
+            if view
+                .path_batch
+                .is_some_and(|batch| batch.in_file(candidate.id))
+            {
+                return MovePlan::Deferred;
+            }
             let (plan, stamped) = detached.scope_stamps(|| compute_one_mover(view, candidate));
             if stamped { MovePlan::Deferred } else { plan }
         },

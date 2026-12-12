@@ -129,6 +129,7 @@ struct FootSearchEntry<'a> {
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<u64>,
+    files: std::cell::Cell<Option<crate::sim::pathfinding::FileApproach>>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
     /// The path batch's test whether a re-path goes on
@@ -193,7 +194,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         use crate::sim::components::NavTargetRef;
         let id = self.corridor_vehicle?;
         let owner = self.entities.get(id)?.owner();
-        crate::sim::pathfinding::Passage::for_group(
+        let passage = crate::sim::pathfinding::Passage::for_group(
             grid,
             start,
             goal,
@@ -218,7 +219,9 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                         Some((member.entity_id, (rx, ry)))
                     })
             },
-        )
+        )?;
+        self.files.set(passage.files());
+        Some(passage)
     }
 
     fn train_pose(&self) -> Option<TrainSearchPose> {
@@ -1496,6 +1499,7 @@ pub(super) fn foot_core_search(
 ) -> (
     Result<Vec<i32>, super::movement_path::MovePathFailure>,
     bool,
+    Option<crate::sim::pathfinding::FileApproach>,
 ) {
     let id = request.entity_id;
     let frame = session.binary_frame();
@@ -1578,6 +1582,7 @@ pub(super) fn foot_core_search(
             && object
                 .is_some_and(|ty| matches!(ty.speed_type, SpeedType::Track | SpeedType::Wheel)))
         .then_some(id),
+        files: std::cell::Cell::new(None),
         unlisted,
         own_cell: unlisted.map(|_| (own_cell.0 as i16, own_cell.1 as i16)),
         own_index: unlisted
@@ -1616,7 +1621,7 @@ pub(super) fn foot_core_search(
         ),
         threat_memo,
     );
-    (searched, entry.read_own_cell.get())
+    (searched, entry.read_own_cell.get(), entry.files.get())
 }
 
 /// The mover's terms of AStar's allowHS (`0x0042CACC..0x0042CAEC`): the

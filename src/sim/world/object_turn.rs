@@ -1809,9 +1809,38 @@ impl Simulation {
         let mut walked = Ok(());
         if !self.turn_streams || self.idle_sleep.check {
             let mut walk = super::sim_object_admission::LiveObjectWalk::default();
-            while let Some(stable_id) =
-                next_live_object(&self.substrate.logic, &self.substrate.entities, &mut walk)
-            {
+            // Match the movement pass's order even if some vehicles have
+            // already parked. Only participating slots change places. An
+            // object removed and reinserted takes its new slot normally.
+            let mark = self.substrate.logic.append_watermark();
+            let mut files = self
+                .path_batch
+                .as_ref()
+                .map(|batch| batch.file_turns())
+                .unwrap_or_default();
+            loop {
+                let logic = &self.substrate.logic;
+                let slot = next_live_object(logic, &self.substrate.entities, &mut walk);
+                let present = |id| logic.first_append_number(id).is_some_and(|n| n < mark);
+                let stable_id = match (slot, self.path_batch.as_ref()) {
+                    (Some(id), Some(batch)) if batch.in_file(id) && present(id) => {
+                        let Some(next) = files.take_slot(batch, id) else {
+                            continue;
+                        };
+                        if !present(next) {
+                            continue;
+                        }
+                        next
+                    }
+                    (Some(id), _) => id,
+                    (None, _) => {
+                        let Some(next) = files.remaining() else { break };
+                        if !present(next) {
+                            continue;
+                        }
+                        next
+                    }
+                };
                 #[cfg(any(test, feature = "test-support"))]
                 let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                 // The slot's visit, and everything it calls, draws from its
@@ -2385,7 +2414,7 @@ impl Simulation {
                         movement::parallel_pass::compute_movement_batch(&view, &candidates)
                     };
                     let mut move_stats = movement::MovementTickStats::default();
-                    let (mut admitted, deferred) =
+                    let (mut admitted, mut deferred) =
                         movement::parallel_pass::apply_pure_movement_batch(
                             &mut self.substrate.entities,
                             &mut self.substrate.occupancy,
@@ -2402,6 +2431,9 @@ impl Simulation {
                             &candidates,
                             &plans,
                         );
+                    if let Some(batch) = &self.path_batch {
+                        batch.order_files(&mut deferred, |idx| candidates[idx].id);
+                    }
                     let mut ended = vec![false; candidates.len()];
                     for (turn, &idx) in deferred.iter().enumerate() {
                         // VERA-only (sim-scale, results unchanged): ask for the

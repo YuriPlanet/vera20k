@@ -119,15 +119,101 @@ struct Lane {
     exit_distance: i32,
 }
 
+/// One pair of parallel files joins the opening at a time. The movement
+/// batch uses the same assignment that guided the vehicle's A* search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct FileApproach {
+    pub left: Point,
+    pub right: Point,
+    pub wave: u8,
+    pub depth: u8,
+    pub forward: i32,
+    pub side: i32,
+}
+
+#[derive(Default)]
+struct Formation {
+    front: i32,
+    rear: i32,
+    left: i32,
+    right: i32,
+}
+
+impl Formation {
+    fn include(&mut self, forward: i32, side: i32) {
+        self.front = self.front.max(forward);
+        self.rear = self.rear.min(forward);
+        self.left = self.left.min(side);
+        self.right = self.right.max(side);
+    }
+
+    fn compact(&self, count: u64) -> bool {
+        let area = (self.front - self.rear + 1) * (self.right - self.left + 1);
+        count >= 4 && count * 2 >= area as u64
+    }
+
+    /// Send the two files already facing the opening first, then the
+    /// closest files on either side. When the formation is off-center,
+    /// pair the remaining files on the longer side in lateral order.
+    fn pair(
+        &self,
+        axis: Axis,
+        line: i32,
+        left: i32,
+        right: i32,
+        goal: Point,
+    ) -> Option<(usize, FileApproach)> {
+        if self.left > left || self.right < right {
+            return None;
+        }
+        let balanced = (left - self.left).min(self.right - right);
+        let on_right = right <= 0;
+        let distance = if on_right { -right } else { left };
+        let extra = (distance - balanced).max(0);
+        let wave = distance.min(balanced) + (extra + 1) / 2;
+        let paired = if on_right {
+            self.right > 0
+        } else {
+            self.left < 0
+        };
+        let index = usize::from(on_right ^ (paired && extra % 2 == 1));
+        let left = axis.cell(line, left)?;
+        let right = axis.cell(line, right)?;
+        let (forward, side) = Axis {
+            origin: left,
+            ..axis
+        }
+        .project(goal);
+        Some((
+            index,
+            FileApproach {
+                left,
+                right,
+                wave: wave as u8,
+                depth: (self.front - self.rear + 1) as u8,
+                forward,
+                // When both files turn in from the right, the outside
+                // file goes first, just as on the left.
+                side: if extra > 0 && on_right { -side } else { side },
+            },
+        ))
+    }
+}
+
 /// The queue cost applies even at a single opening too narrow to sort into
 /// lanes. This hint lives for just one search, so changed openings and orders
 /// are visible on the next search.
 #[derive(Clone, Copy)]
 pub struct Passage {
     lane: Option<Lane>,
+    files: Option<(FileApproach, Point)>,
 }
 
 impl Passage {
+    pub fn files(self) -> Option<FileApproach> {
+        self.files.map(|(files, _)| files)
+    }
+
     /// Look one movement queue ahead. Only consult traffic when a cross
     /// section actually contains a bounded gap with a clear entrance and exit.
     pub fn for_group<I: Iterator<Item = (u64, Point)>>(
@@ -161,6 +247,7 @@ impl Passage {
             // approaching the same line with nearby goals on the far side.
             let peers = |ahead, right| axis.cell(ahead, right).into_iter().flat_map(&peers_at);
             let (mut rank, mut count) = (0_u64, 1_u64);
+            let mut formation = Formation::default();
             for ahead in -RADIUS..=RADIUS.min(line - 1) {
                 for right in -RADIUS..=RADIUS {
                     for (other, target) in peers(ahead, right) {
@@ -170,6 +257,7 @@ impl Passage {
                         let (forward, side) = axis.project(target);
                         if forward > line {
                             count += 1;
+                            formation.include(ahead, right);
                             rank += u64::from((side, forward, other) < (lateral, depth, id));
                         }
                     }
@@ -178,8 +266,27 @@ impl Passage {
             if count == 1 {
                 return None;
             }
-            if width <= 2 {
-                return Some(Self { lane: None });
+            let queue = Self {
+                lane: None,
+                files: None,
+            };
+            if width == 1 {
+                return Some(queue);
+            }
+            let double = width == 2;
+            if double {
+                // A vehicle near the edge of a formation can miss the
+                // second opening on its first scan. Check again from the
+                // gap itself before committing a group to just two files.
+                let mut nearby = [0; 2 * RADIUS as usize];
+                if cells[1] != cells[0] + 1
+                    || lateral.abs() > RADIUS / 2
+                    || line - formation.front < RUN_UP
+                    || !formation.compact(count)
+                    || axis.openings(grid, line, cells[0], &mut nearby) != 2
+                {
+                    return Some(queue);
+                }
             }
             let mut oncoming = 0;
             'opposite: for ahead in line + 1..=line + horizon {
@@ -197,9 +304,21 @@ impl Passage {
             }
             // Map the midpoint of each vehicle's share to one passable
             // column. A wider opening receives proportionally more traffic.
-            let index = (2 * rank + 1) * width as u64 / (2 * count);
-            let crossing = axis.cell(line, cells[index as usize])?;
+            let (index, files) = if double {
+                if oncoming != 0 {
+                    return Some(queue);
+                }
+                let Some((index, files)) = formation.pair(axis, line, cells[0], cells[1], goal)
+                else {
+                    return Some(queue);
+                };
+                (index, Some((files, start)))
+            } else {
+                (((2 * rank + 1) * width as u64 / (2 * count)) as usize, None)
+            };
+            let crossing = axis.cell(line, cells[index])?;
             return Some(Self {
+                files,
                 lane: Some(Lane {
                     axis: Axis {
                         origin: crossing,
@@ -221,6 +340,18 @@ impl Passage {
         };
         let (ahead, right) = lane.axis.project(cell);
         let side = right.abs();
+        if let Some((_, start)) = self.files {
+            if ahead > 0 {
+                return (if ahead <= RUN_UP && side != 0 { 2 } else { 0 }, None);
+            }
+            // Merge at the first opportunity. A diagonal move into a busy
+            // opening makes the following vehicle stop for the entire turn.
+            let (begin, offset) = lane.axis.project(start);
+            let progress = (ahead - begin).max(0);
+            let wanted = offset.signum() * (offset.abs() - progress).max(0);
+            let charge = 3 * (right - wanted).abs().min(2 * RUN_UP);
+            return (charge, Some((lane.exit_distance - ahead + side) as u32));
+        }
         if ahead > 0 {
             return (i32::from(ahead <= RUN_UP && side != 0), None);
         }

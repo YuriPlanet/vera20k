@@ -83,6 +83,63 @@ fn single_file_queues_keep_immediate_avoidance_and_ignore_unrelated_orders() {
 }
 
 #[test]
+fn two_cells_pair_the_inner_files_then_fold_the_extra_rows_in_order() {
+    let mut grid = PathGrid::new(32, 32);
+    for y in 0..32 {
+        grid.set_blocked(16, y, !(13..=14).contains(&y));
+    }
+    let plan = |row: u16, opposing: bool| {
+        Passage::for_group(
+            &grid,
+            (6, row),
+            (25, row + 1),
+            24,
+            u64::from(row),
+            |(x, y)| {
+                if x == 6 && (10..16).contains(&y) {
+                    Some((u64::from(y), (25, y + 1)))
+                } else if opposing && x == 22 && y == 13 {
+                    Some((90, (5, 13)))
+                } else {
+                    None
+                }
+                .into_iter()
+            },
+        )
+        .unwrap()
+    };
+    let mut slots = Vec::new();
+    for row in 10..16 {
+        let approach = plan(row, false);
+        let lane = (13..=14)
+            .find(|&y| approach.approach((16, y)).0 == 0)
+            .unwrap();
+        slots.push((lane, approach.files().unwrap().wave));
+        assert!(plan(row, true).files().is_none());
+    }
+    assert_eq!(
+        slots,
+        [(13, 2), (14, 2), (13, 1), (13, 0), (14, 0), (14, 1)]
+    );
+}
+
+#[test]
+fn a_partial_view_of_two_openings_does_not_schedule_a_single_queue() {
+    let mut grid = PathGrid::new(40, 40);
+    for y in 0..40 {
+        grid.set_blocked(18, y, !matches!(y, 14..=15 | 25..=27));
+    }
+    // The projected strip from row 11 ends inside the second gap.
+    let hint = Passage::for_group(&grid, (4, 11), (30, 11), 24, 1, |(x, y)| {
+        (x == 4 && (12..=16).contains(&y))
+            .then_some((u64::from(y), (30, y)))
+            .into_iter()
+    })
+    .unwrap();
+    assert!(hint.files().is_none());
+}
+
+#[test]
 fn a_ground_approach_to_a_deck_keeps_the_layered_route() {
     let mut grid = PathGrid::new(32, 24);
     for y in 0..24 {

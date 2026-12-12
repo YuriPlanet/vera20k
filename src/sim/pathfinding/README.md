@@ -166,6 +166,15 @@ It widens the zone corridor immediately and treats moving traffic ahead as
 a short wait. An immediate blockage at maximum urgency still carries the
 full cost of routing around it.
 
+For a single two-cell gap with no oncoming column, a group that spans the
+opening forms [two files](../movement/two_files.rs). The vehicles already
+lined up with the gap go first. Neighbouring files turn into place behind
+them, with a bounded wait based on column length and vehicle speed. The
+movement pass processes the front of each file first so the next vehicle
+can use a cell released on that tick. A blocked vehicle retains its route
+until the normal blockage timer expires. The order is saved with the
+path batch and dropped if a lane closes or the destination changes.
+
 With at least three usable cells across the openings, vehicles sort by
 destination from left to right. Wider gaps get a larger share. When a
 column approaches from the other side, each direction favors its own

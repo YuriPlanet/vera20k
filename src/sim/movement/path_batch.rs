@@ -461,9 +461,16 @@ impl PassWindow {
     }
 }
 
+#[path = "two_files.rs"]
+mod two_files;
+
 /// The path searches waiting for the next frame, and this frame's answers.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PathBatch {
+    /// Ordering for groups entering a two-cell opening. Unlike a ready
+    /// answer, the order must survive across ticks and save/load.
+    #[serde(default)]
+    files: BTreeMap<u64, two_files::Entry>,
     /// Foots whose request waited this frame, and which request each repeats.
     pending: Vec<(u64, WaitingRequest)>,
     /// The urgency of each code-2 re-path the last pass left out, which the
@@ -535,6 +542,10 @@ impl std::hash::Hash for PathBatch {
         }
         if self.next_repath != [0; 2] {
             self.next_repath.hash(hasher);
+        }
+        if !self.files.is_empty() {
+            b"two-files".hash(hasher);
+            self.files.hash(hasher);
         }
     }
 }
@@ -680,6 +691,7 @@ struct ReadySlot {
 struct BatchedSearch {
     key: FootSearchKey,
     found: Result<Vec<i32>, MovePathFailure>,
+    files: Option<crate::sim::pathfinding::FileApproach>,
 }
 
 /// What a core search reads from its request and its mover besides the
@@ -1162,6 +1174,17 @@ impl Simulation {
         };
         let started = Instant::now();
         batch.ready.clear();
+        if !batch.files.is_empty() {
+            batch.files.retain(|&id, entry| {
+                rules.general.astar_corridor
+                    && entry.active(
+                        &self.substrate.entities,
+                        id,
+                        self.map.path_grid.as_deref(),
+                        frame,
+                    )
+            });
+        }
         #[cfg(any(test, feature = "test-support"))]
         batch.answered.clear();
         // Last pass's left-outs went into this frame's registrations.
@@ -1234,6 +1257,21 @@ impl Simulation {
         for (id, request) in turn {
             match turns.next().unwrap_or(Turn::Searched(None)) {
                 Turn::Searched(answer) => {
+                    if request == WaitingRequest::NoQueue
+                        && let Some(route) = &answer
+                        && let Some(files) = route.files
+                        && route.found.as_ref().is_ok_and(|steps| !steps.is_empty())
+                        && let Some(entry) =
+                            two_files::Entry::new(files, &route.key, frame, &self.interner, rules)
+                        && entry.active(
+                            &self.substrate.entities,
+                            id,
+                            self.map.path_grid.as_deref(),
+                            frame,
+                        )
+                    {
+                        batch.files.entry(id).or_insert(entry);
+                    }
                     let slot = ReadySlot {
                         claimed: false,
                         request,
@@ -1738,7 +1776,7 @@ fn batched_search(
         let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
         threat_memos.get_prepared(zones.hierarchy_generation(), &key)
     });
-    let (found, read_own_cell) = foot_core_search(
+    let (found, read_own_cell, files) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1778,6 +1816,7 @@ fn batched_search(
         return None;
     }
     Some(BatchedSearch {
+        files,
         key: foot_search_key(
             playfield_bounds,
             entities,

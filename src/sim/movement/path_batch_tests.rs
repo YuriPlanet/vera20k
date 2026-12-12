@@ -510,6 +510,68 @@ fn opposing_vehicle_groups_take_separate_gaps_in_one_batch() {
 }
 
 #[test]
+fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !(12..=13).contains(&y) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 5..=6 {
+        for y in 11..=14 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 18, y));
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .mission
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let check = |sim: &Simulation| {
+        let batch = sim.path_batch.as_ref().unwrap();
+        assert_eq!(batch.files.len(), ids.len());
+        let mut order: Vec<_> = (0..ids.len()).collect();
+        batch.order_files(&mut order, |i| ids[i]);
+        assert_eq!(order, [5, 6, 1, 2, 4, 7, 0, 3]);
+        let mut serial = batch.file_turns();
+        let mut served = Vec::new();
+        for &id in &ids {
+            if id != ids[3] {
+                served.push(serial.take_slot(batch, id).unwrap());
+            }
+        }
+        assert_eq!(
+            served,
+            order[..7].iter().map(|&i| ids[i]).collect::<Vec<_>>()
+        );
+        assert_eq!(serial.remaining(), Some(ids[3]));
+        assert!(serial.remaining().is_none());
+        let frame = sim.session.binary_frame();
+        let actor = sim.substrate.entities.get(ids[0]).unwrap();
+        assert!(batch.file_waiting(actor, frame));
+        assert!(!batch.file_waiting(actor, frame.wrapping_add(100)));
+        assert!(!batch.file_waiting(sim.substrate.entities.get(ids[1]).unwrap(), frame));
+    };
+    check(&sim);
+    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "files", 0);
+    let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
+        .unwrap()
+        .sim;
+    check(&restored);
+    spawn(&mut sim, &rules, "HUT", (16, 12));
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    assert!(sim.path_batch.as_ref().unwrap().files.is_empty());
+}
+
+#[test]
 fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
     let mut enabled = rules_with_general("[General]\nAStarCorridor=yes\n");
     assert!(enabled.general.astar_corridor);
