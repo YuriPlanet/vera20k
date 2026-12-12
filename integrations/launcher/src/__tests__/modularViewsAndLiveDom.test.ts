@@ -675,4 +675,26 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
       app.state.online.lobbyUrl = prevUrl;
     }
   });
+
+  it('preserves scroll positions across same-view renderAll updates and resets scroll when switching views', () => {
+    mocks.isTauriRuntime.mockReturnValue(false);
+    app.openActiveRoom();
+    const stage = document.getElementById('main-stage')!;
+    const roster = stage.querySelector<HTMLElement>('[data-scroll-key="room-roster-scroll"]')!;
+    const options = stage.querySelector<HTMLElement>('[data-scroll-key="room-options-scroll"]')!;
+    stage.scrollTop = 64;
+    roster.scrollTop = 240;
+    options.scrollTop = 140;
+
+    // Background same-view re-render preserves scroll positions instead of jumping to top
+    app.renderAll();
+    expect(stage.scrollTop).toBe(64);
+    expect(stage.querySelector<HTMLElement>('[data-scroll-key="room-roster-scroll"]')!.scrollTop).toBe(240);
+    expect(stage.querySelector<HTMLElement>('[data-scroll-key="room-options-scroll"]')!.scrollTop).toBe(140);
+
+    // Switching to another view resets stage scroll to the top
+    app.setTopSection('skirmish', 'skirmish');
+    expect(stage.scrollTop).toBe(0);
+    expect(stage.querySelector<HTMLElement>('[data-scroll-key="sk-roster-scroll"]')!.scrollTop).toBe(0);
+  });
 });

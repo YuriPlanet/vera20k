@@ -115,8 +115,18 @@ function setHighlight(nextIdx: number, scrollIntoView = true): void {
     btn.classList.toggle('is-highlighted', idx === highlightedIdx);
   });
   const activeBtn = activeOptionButtons[highlightedIdx];
-  if (scrollIntoView && activeBtn && typeof activeBtn.scrollIntoView === 'function') {
-    activeBtn.scrollIntoView({ block: 'nearest' });
+  if (scrollIntoView && activeBtn && menuEl) {
+    // Scroll only the dropdown menu itself — avoid Element.scrollIntoView() which can
+    // also shift ancestor scroll containers on WKWebView.
+    const itemTop = activeBtn.offsetTop;
+    const itemBottom = itemTop + activeBtn.offsetHeight;
+    const viewTop = menuEl.scrollTop;
+    const viewBottom = viewTop + menuEl.clientHeight;
+    if (itemTop < viewTop) {
+      menuEl.scrollTop = Math.max(0, itemTop - 4);
+    } else if (itemBottom > viewBottom) {
+      menuEl.scrollTop = itemBottom - menuEl.clientHeight + 4;
+    }
   }
 }
 
