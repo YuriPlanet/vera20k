@@ -380,7 +380,9 @@ const PHOBOS_DEPLOY_DIRECTION: u32 = 0x834E_7BFD;
 // Group arrival and approach orders survive a save between ticks.
 // Earlier path batches have neither kind of order.
 const ASTAR_CORRIDOR: u32 = 0xCC11_C32D;
-const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "files"]);
+// Older orders retain their arrivals and approach files with no pacing.
+const MOVE_TOGETHER: u32 = 0xBDCF_5E7F;
+const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "paced", "files"]);
 const PROCESSED_TYPE_DEPLOY_DIRECTION: (&str, &[&str]) = (
     "TechnoTypeReferences",
     &[
@@ -484,7 +486,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == ASTAR_CORRIDOR
+        && snapshot_layout() == MOVE_TOGETHER
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2503,7 +2505,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_KEEP_TARGET_ON_MOVE
         | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
         | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-        | PHOBOS_DEPLOY_DIRECTION => &[],
+        | PHOBOS_DEPLOY_DIRECTION
+        | ASTAR_CORRIDOR => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2512,7 +2515,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_DEPLOY_DIRECTION {
+    let common_absent_fields: &[(&str, &[&str])] = if source == ASTAR_CORRIDOR {
+        &[("PathBatch", &["paced"])]
+    } else if source == PHOBOS_DEPLOY_DIRECTION {
         &[PATH_BATCH_ORDERS]
     } else if source == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET {
         &[PROCESSED_TYPE_DEPLOY_DIRECTION, PATH_BATCH_ORDERS]
@@ -2727,6 +2732,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ("AnimRuntime", "is_veins", &[0]),
             ("TerrainObjectStore", "vein_anim_attached", EMPTY_MAP),
             ("PathBatch", "arrivals", EMPTY_MAP),
+            ("PathBatch", "paced", EMPTY_MAP),
             ("PathBatch", "files", EMPTY_MAP),
             (
                 "TechnoTypeReferences",
@@ -2772,7 +2778,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_DESTROY_ANIM
             | PHOBOS_KEEP_TARGET_ON_MOVE
             | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-            | PHOBOS_DEPLOY_DIRECTION => &[],
+            | PHOBOS_DEPLOY_DIRECTION
+            | ASTAR_CORRIDOR => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2828,7 +2835,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_DESTROY_ANIM
             | PHOBOS_KEEP_TARGET_ON_MOVE
             | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-            | PHOBOS_DEPLOY_DIRECTION => &[],
+            | PHOBOS_DEPLOY_DIRECTION
+            | ASTAR_CORRIDOR => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2853,7 +2861,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != ASTAR_CORRIDOR {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != MOVE_TOGETHER {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3002,7 +3010,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != ASTAR_CORRIDOR
+            || snapshot_layout() != MOVE_TOGETHER
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3107,7 +3115,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), ASTAR_CORRIDOR);
+        assert_eq!(snapshot_layout(), MOVE_TOGETHER);
     }
 
     #[test]
@@ -3120,15 +3128,18 @@ mod tests {
         // with a following field so a misplaced fill cannot pass unnoticed.
         let batch = (Some(PathBatch::default()), 729_u64);
         let current = save_codec::serialize(&batch).unwrap();
-        let old = save_codec::serialize_previous(&batch, &previous).unwrap();
-        assert_eq!(current.len(), old.len() + 2 * EMPTY_MAP.len());
-        let mut missing = Vec::new();
-        let (resumed, rest): ((Option<PathBatch>, u64), _) =
-            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
-        assert!(rest.is_empty());
-        assert_eq!(missing.len(), 2);
-        assert!(missing.iter().all(|&(_, bytes)| bytes == EMPTY_MAP));
-        assert_eq!(save_codec::serialize(&resumed).unwrap(), current);
+        for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 3), (ASTAR_CORRIDOR, 1)] {
+            let previous = previous_layout(writer).unwrap();
+            let old = save_codec::serialize_previous(&batch, &previous).unwrap();
+            assert_eq!(current.len(), old.len() + fields * EMPTY_MAP.len());
+            let mut missing = Vec::new();
+            let (resumed, rest): ((Option<PathBatch>, u64), _) =
+                save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+            assert!(rest.is_empty());
+            assert_eq!(missing.len(), fields);
+            assert!(missing.iter().all(|&(_, bytes)| bytes == EMPTY_MAP));
+            assert_eq!(save_codec::serialize(&resumed).unwrap(), current);
+        }
     }
 
     #[test]
@@ -3157,7 +3168,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                ASTAR_CORRIDOR
+                MOVE_TOGETHER
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -4503,7 +4514,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, ASTAR_CORRIDOR);
+            assert_eq!(migrated.layout, MOVE_TOGETHER);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4595,7 +4606,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != ASTAR_CORRIDOR
+            || snapshot_layout() != MOVE_TOGETHER
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
