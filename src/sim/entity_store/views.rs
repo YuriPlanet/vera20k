@@ -51,7 +51,7 @@ fn assert_live_slot(generations: &[Option<NonZeroU32>], slot: EntitySlot) -> usi
 pub struct ChecksumColumns<'a> {
     categories: &'a [EntityCategory],
     core: &'a [HotCore],
-    entities: &'a [Option<Box<GameEntity>>],
+    entities: &'a [Option<GameEntity>],
 }
 
 impl<'a> ChecksumColumns<'a> {
@@ -68,12 +68,12 @@ impl<'a> ChecksumColumns<'a> {
             .zip(self.entities)
             .filter(move |&((&stored, _), _)| stored == category)
             .filter_map(|((_, core), entity)| {
-                Some((core.body_facing(), core.health(), entity.as_deref()?))
+                Some((core.body_facing(), core.health(), entity.as_ref()?))
             })
     }
 
     /// Live entities' dense `Health` in exact ascending stable-ID order,
-    /// without dereferencing any cold `Box<GameEntity>`.
+    /// without dereferencing any cold `GameEntity`.
     #[inline]
     pub fn healths_sorted(self) -> impl Iterator<Item = Health> + 'a {
         self.core
@@ -363,7 +363,7 @@ impl PresentationHot {
 #[derive(Clone, Copy)]
 pub struct PresentationColumns<'a> {
     ids: &'a [u64],
-    entities: &'a [Option<Box<GameEntity>>],
+    entities: &'a [Option<GameEntity>],
     core: &'a [HotCore],
     aux: &'a [HotAux],
     missions: &'a [MissionCom],
@@ -402,7 +402,7 @@ impl<'a> PresentationColumns<'a> {
         work: impl Fn(u64, &'a GameEntity, PresentationHot) -> R + Sync,
     ) -> Vec<R> {
         crate::sim::parallel::filter_map_indices(self.ids.len(), |slot| {
-            let entity = self.entities[slot].as_deref()?;
+            let entity = self.entities[slot].as_ref()?;
             Some(work(self.ids[slot], entity, self.hot_at(slot)))
         })
     }
@@ -535,7 +535,7 @@ impl EntityStore {
     #[inline]
     pub fn get_with_core(&self, stable_id: u64) -> Option<(&GameEntity, HotCore)> {
         let slot = self.slot(stable_id)? as usize;
-        let entity = self.cols.entities[slot].as_deref()?;
+        let entity = self.cols.entities[slot].as_ref()?;
         Some((entity, self.cols.hot.core(slot)))
     }
 
@@ -544,7 +544,7 @@ impl EntityStore {
     #[inline]
     pub fn get_with_hot(&self, stable_id: u64) -> Option<(&GameEntity, HotRow)> {
         let slot = self.slot(stable_id)? as usize;
-        let entity = self.cols.entities[slot].as_deref()?;
+        let entity = self.cols.entities[slot].as_ref()?;
         Some((entity, self.cols.hot.row(slot)))
     }
 
@@ -553,7 +553,7 @@ impl EntityStore {
     #[inline]
     pub fn get_with_status(&self, stable_id: u64) -> Option<(&GameEntity, HotStatus)> {
         let slot = self.slot(stable_id)? as usize;
-        let entity = self.cols.entities[slot].as_deref()?;
+        let entity = self.cols.entities[slot].as_ref()?;
         Some((entity, self.cols.hot.status(slot)))
     }
 
@@ -616,7 +616,7 @@ impl EntityStore {
             return true;
         }
         self.cols.entities[idx]
-            .as_deref()
+            .as_ref()
             .is_some_and(|entity| entity.crash.is_crashing())
     }
 
@@ -661,7 +661,7 @@ impl EntityStore {
             .iter()
             .zip(&self.cols.entities)
             .zip(self.cols.hot.core_slice())
-            .filter_map(|((&id, entity), &core)| Some((id, entity.as_deref()?, core)))
+            .filter_map(|((&id, entity), &core)| Some((id, entity.as_ref()?, core)))
     }
 
     /// Iterate live entities paired with their complete [`HotRow`] in ascending
@@ -673,7 +673,7 @@ impl EntityStore {
             .ids
             .iter()
             .enumerate()
-            .filter_map(|(slot, &id)| Some((id, self.cols.entities[slot].as_deref()?, self.cols.hot.row(slot))))
+            .filter_map(|(slot, &id)| Some((id, self.cols.entities[slot].as_ref()?, self.cols.hot.row(slot))))
     }
 
     /// Iterate live entities paired with their packed [`HotStatus`] in
@@ -688,7 +688,7 @@ impl EntityStore {
             .iter()
             .zip(&self.cols.entities)
             .zip(self.cols.hot.core_slice())
-            .filter_map(|((&id, entity), core)| Some((id, entity.as_deref()?, core.status())))
+            .filter_map(|((&id, entity), core)| Some((id, entity.as_ref()?, core.status())))
     }
 
     /// Iterate live entity values paired with their packed [`HotStatus`] in
@@ -712,7 +712,7 @@ impl EntityStore {
             .zip(&self.cols.entities)
             .zip(self.cols.hot.core_slice())
             .filter(move |&((&stored, _), _)| stored == category)
-            .filter_map(|((_, entity), core)| Some((entity.as_deref()?, core.status())))
+            .filter_map(|((_, entity), core)| Some((entity.as_ref()?, core.status())))
     }
 
     /// Narrow slot-indexed column view for combat passes.

@@ -230,7 +230,7 @@ impl EntityStore {
         let slot = self.slot(stable_id)? as usize;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_deref_mut()?;
+        let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.mission_mut(slot)))
     }
 
@@ -244,7 +244,7 @@ impl EntityStore {
         let slot = self.slot(stable_id)? as usize;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_deref_mut()?;
+        let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.health_mut(slot)))
     }
 
@@ -258,7 +258,7 @@ impl EntityStore {
         let slot = self.slot(stable_id)? as usize;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_deref_mut()?;
+        let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.status_mut(slot)))
     }
 
@@ -271,14 +271,14 @@ impl EntityStore {
         admit: impl FnOnce(&GameEntity, HotStatus) -> bool,
     ) -> Option<(&mut GameEntity, &mut HotStatus)> {
         let slot = self.slot(stable_id)? as usize;
-        let entity = self.cols.entities[slot].as_deref()?;
+        let entity = self.cols.entities[slot].as_ref()?;
         let status = self.cols.hot.status(slot);
         if !admit(entity, status) {
             return None;
         }
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_deref_mut()?;
+        let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.status_mut(slot)))
     }
 
@@ -289,7 +289,7 @@ impl EntityStore {
         let slot = self.slot(stable_id)? as usize;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_deref_mut()?;
+        let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.hot_mut(slot)))
     }
 
@@ -381,7 +381,7 @@ impl<'a> EntryMut<'a> {
         store.note_hand_out(id, self.slot);
         store.wake_slot(self.slot);
         let entity = store.cols.entities[self.slot]
-            .as_deref_mut()
+            .as_mut()
             .expect("the walk visits filled slots only");
         (entity, store.cols.hot.hot_mut(self.slot))
     }
