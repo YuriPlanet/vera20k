@@ -213,7 +213,10 @@ cells toward the destination. If the first queue would leave the unit no
 closer, the search continues to the destination. The unit keeps its order
 and plans again as the queue runs out. A moving blocker outside the
 positioning radius costs a short wait on a partial route retry. The driver
-still pays the full avoidance cost at a nearby urgent blockage.
+still pays the full avoidance cost at a nearby urgent blockage. Once a
+sparse column is close to an entrance on a long route, local search
+finishes the approach. Vehicles leaving the column no longer change
+the tail's choice of entrance just by dropping out of the scan.
 
 Trains, units leading followers, movers actively avoiding threats, trips
 starting or ending on a bridge deck and searches without a zone route

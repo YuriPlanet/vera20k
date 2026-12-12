@@ -110,6 +110,24 @@ fn single_file_alternates_sides_and_yields_to_an_opposing_move() {
 }
 
 #[test]
+fn a_sparse_queue_on_a_long_trip_stops_redistributing_at_the_entrance() {
+    let mut grid = PathGrid::new(108, 40);
+    for y in 0..40 {
+        grid.set_blocked(16, y, !matches!(y, 14..=15 | 21..=23));
+    }
+    let plan = |x: u16, end: u16| {
+        Passage::for_group(&grid, (x, 14), (end, 14), 24, 1, |pos| {
+            (pos == (x - 1, 15))
+                .then_some((2, (end - 1, 15)))
+                .into_iter()
+        })
+    };
+    assert!(plan(5, 92).is_some());
+    assert!(plan(11, 92).is_none());
+    assert!(plan(11, 34).is_some());
+}
+
+#[test]
 fn opposite_directions_use_whole_openings_in_an_uneven_split() {
     let mut grid = PathGrid::new(40, 40);
     for y in 0..40 {

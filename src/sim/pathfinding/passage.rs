@@ -510,6 +510,20 @@ impl Passage {
             } else {
                 return Some(queue);
             };
+            // On a partial route, the last few vehicles can change
+            // rank as the vehicles ahead leave the scan. Once a sparse
+            // queue is lined up with an entrance, let the local search
+            // finish the approach. Switching to a different opening here
+            // would send the tail back across the occupied run-up.
+            if shared
+                && !opposing
+                && files.is_none()
+                && depth > 2 * i32::from(window)
+                && line <= 2 * RUN_UP
+                && lanes.iter().any(|side| side.abs() <= RUN_UP)
+            {
+                return None;
+            }
             let crossing = axis.cell(line, cells[index])?;
             return Some(Self {
                 files,
