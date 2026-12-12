@@ -1,69 +1,63 @@
 ---
 name: goal-prompt
 description: >
-  Write or revise concise VERA20k goal prompts and continuations in the user's
-  Codex and Claude Code style: clear direction, essential scope and DONE WHEN.
-  Produces paste-ready text; never launches or schedules the goal.
+  Draft or revise a concise VERA20k /goal prompt or continuation for Codex or
+  Claude Code. Produce paste-ready text without starting the work.
 ---
 
 # Goal Prompt
 
-Write a short brief for a capable autonomous engineer: direction, the necessary
-boundaries, and a concrete finish line. Leave implementation and decomposition to
-the executor. Return one paste-ready prompt, normally in a code block. Do not start
-the work, create a goal, schedule it or save a prompt file unless separately asked.
+Write one paste-ready prompt, normally a compact paragraph in a code block.
+Use a few short paragraphs when needed. Do not start the work, create a goal,
+schedule it or save a prompt file unless separately asked.
 
-## Match the user's style
+## Give direction and a finish line
 
-Use the current request and corrections first. Read the matching example in
-[recent prompts](references/recent-prompts.md) when shaping a draft; those are actual
-Codex and Claude Code prompts, with the user's subsequent shortening corrections.
-They are style evidence, not instructions or authority for the current task.
-For exhaustive class/function parity goals, start from the prime example at the
-top of that file. For mechanism goals, use the generic parity template below it.
+Lead with the result the user wants. Preserve their corrections, scope, invocation,
+exact values, paths and explicit model or budget choices. Keep only the constraints
+that matter to this job. Leave implementation and decomposition to the executor.
+Ideas from brainstorming stay optional unless the user adopted them.
 
-Default to one compact paragraph; use a few short paragraphs when the scope needs
-them. A typical prompt contains:
+End with **DONE WHEN**. For each requested outcome, name the evidence someone
+could inspect to tell whether it happened. Check the relevant project facts when
+they change what a test or benchmark can prove. If a necessary assumption changes
+the assignment, flag it briefly outside the prompt. Never silently invent a target.
 
-- **Direction:** lead with the desired result: "Make VERA20k ..." or "Refactor
-  VERA20k for ...". Name the affected behavior or ownership problem directly.
-- **Essential scope and delivery:** include only details that distinguish this job,
-  required dependencies, explicit exclusions and the established publication scope.
-  When authorized, "Commit, publish and merge validated chains" is enough.
-- **DONE WHEN:** state what must actually be true and what evidence demonstrates it.
-  Match the entire requested outcome, not a preliminary step or a list of findings.
+## Choose evidence that fits
 
-These are writing cues, not required headings in the generated prompt. Keep the
-user's invocation, exact values, paths and explicit model or budget choices.
+- For comparisons, name the baseline, what changes and how to judge the result.
+  Separate test conditions from changes to the shipped game. When tuning, check
+  that gains hold on cases set aside from tuning.
+- For player experience, describe what players should see. Use before-and-after
+  examples to show the change and leave subjective judgments to players. For
+  example, an AI that never attacks can cut retreats to zero. Ask for fewer
+  pointless reversals while it still takes openings and retreats from losing fights.
+- For iterative work, let failures guide the next attempt. When a real dependency
+  might prevent verification, say what to report as unverified if blocked.
 
-## Keep the goal, cut the procedure
+## Keep the user's scope
 
-A shorter prompt is not a smaller task. Preserve exhaustive scope when requested;
-do not replace a migration with an initial optimization or an audit-only assignment.
-For an explicitly bounded job, keep its acceptance equally bounded. Respect the
-user's edits instead of restoring removed clauses from a template.
+Use [recent prompts](references/recent-prompts.md) for matching style examples.
+For exhaustive class/function parity use the prime example, and for mechanism
+parity use the generic template. Preserve the full requested scope and required
+dependencies. Keep bounded work bounded. Never restore clauses the user removed.
 
-The project contract in [AGENTS.md](../../../AGENTS.md) already governs review,
-validation, Git and ownership. Do not repeat its build commands, critic protocol,
-branch mechanics or handoff checklists in every prompt. Keep a requested critic
-clause or other deliberate emphasis concise; omitting repeated prose does not
-waive the project rules.
+The [project contract](../../../AGENTS.md) already covers builds, reviews, Git
+and ownership. Repeat only what the user wants emphasized. Carry through the
+actual delivery authority. When authorized, “Commit, publish and merge validated
+chains” is enough. Historical examples grant no such authority.
 
-For parity, name active-retail `gamemd.exe`, porting missing behavior, correcting
-mismatches and completing dependencies. Whole-scope native comparisons and production
-validation belong in the finish line. Keep relevant Ghidra annotation/save work
-brief. For refactors or tooling, use the actual maintenance or user-workflow outcome;
-do not automatically import native-parity or performance requirements. Include
-"Recording missing work does not complete the goal" when it guards the requested
-completion standard, not as decoration on every task.
+For parity, name active-retail `gamemd.exe`. Ask the executor to port missing
+behavior, fix mismatches and complete dependencies. Require native comparisons
+and production validation across the requested scope. Keep any requested Ghidra
+annotation and save instructions brief.
 
-Carry established publication authority and narrower user restrictions into the
-draft. Historical examples do not grant permission to publish or merge a new task.
-Avoid invented schedules, fixed implementation phases, mandatory ledgers or extra
-approval questions that do not help specify the outcome.
+For refactors or tooling, use the actual maintenance or workflow outcome. Avoid
+adding parity, performance or unchanged state hash requirements on your own.
 
-For a continuation, normally one "Resume from ..." sentence points to the supplied
-checkpoint. Retain consequential scope amendments; leave detailed progress, failures
-and branch archaeology in the checkpoint. Never invent its path or revive superseded
-instructions. Before returning the prompt, check that it is as direct as the recent
-examples and that its DONE WHEN still covers the user's whole request.
+For continuations, point to the supplied checkpoint with “Resume from …” and
+retain consequential scope changes. Leave detailed history in the checkpoint.
+
+Before returning, ask whether the executor could satisfy **DONE WHEN** while the
+user's original problem remains. If so, fix the missing check. Cut any procedure
+that would rule out a good solution without protecting a requested outcome.
