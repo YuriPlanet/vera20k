@@ -36,6 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
+mod blocker_changes;
 mod components;
 mod ground_motion;
 mod hot_status;
@@ -115,6 +116,8 @@ pub struct EntityStore {
     /// and the name note the pointer-expiry index alone reads and forgets
     /// ([`Self::take_unread_names`]).
     touched: TouchLogs<{ TouchReader::COUNT }>,
+    /// Entry queries cache by slot. Their invalidations use the same domain.
+    blocker_changes: blocker_changes::BlockerChanges,
     /// Which entities may draw differently since the presentation last took
     /// the log ([`Self::take_looks`]): stored, or given a new owner, type or
     /// disguise. [`Self::insert`] and [`Self::change_owner`] note it, and the
@@ -656,12 +659,10 @@ pub(crate) enum TouchReader {
     /// The pointer-expiry broadcast's listener index, which re-reads only
     /// the noted entities among those logged ([`EntityStore::take_unread_names`]).
     ExpiryListeners = 1,
-    /// `EntryFacts::blockers` incremental invalidation across phases and ticks.
-    EntryBlockers = 2,
 }
 
 impl TouchReader {
-    const COUNT: usize = 3;
+    const COUNT: usize = 2;
 }
 
 impl Clone for EntityStore {
@@ -679,6 +680,7 @@ impl Clone for EntityStore {
             #[cfg(any(test, feature = "test-support"))]
             lookups: Default::default(),
             touched: TouchLogs::everything(),
+            blocker_changes: Default::default(),
             looks: TouchLogs::everything(),
             detached: self.detached,
             pass: 0,
@@ -771,6 +773,7 @@ impl EntityStore {
     /// takes it.
     #[inline]
     fn note_hand_out(&mut self, stable_id: u64, slot: usize) {
+        self.blocker_changes.mark(slot);
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
         self.touched
             .note_kind_at(stable_id, slot, broad, self.cols.slot_of.len());
@@ -790,27 +793,20 @@ impl EntityStore {
             broad,
             stored,
         );
-        self.touched.note_reader_kind_at(
-            TouchReader::EntryBlockers as usize,
-            stable_id,
-            slot,
-            broad,
-            stored,
-        );
+        self.blocker_changes.mark(slot);
     }
 
-    /// Note a mutable write to `stable_id` at `slot` for `TouchReader::EntryBlockers`
-    /// only (for SoA hot-column writers that affect `BlockerFacts`).
+    /// The hot column changed a fact used by movement entry queries.
     #[inline]
     fn note_entry_blocker_at(&mut self, stable_id: u64, slot: usize) {
-        let broad = self.cols.categories[slot] != EntityCategory::Structure;
-        self.touched.note_reader_kind_at(
-            TouchReader::EntryBlockers as usize,
-            stable_id,
-            slot,
-            broad,
-            self.cols.slot_of.len(),
-        );
+        debug_assert_eq!(self.cols.ids[slot], stable_id);
+        self.blocker_changes.mark(slot);
+    }
+
+    /// True asks for a full rebuild. The caller also discards its generation
+    /// on a layout change, so marks predating compaction can never be reused.
+    pub(crate) fn drain_blocker_changes(&mut self, invalidate: impl FnMut(usize)) -> bool {
+        self.blocker_changes.drain(invalidate)
     }
 
     /// The entities the pointer-expiry index must re-read (sim-scale;
@@ -1436,6 +1432,7 @@ impl EntityStore {
             #[cfg(any(test, feature = "test-support"))]
             lookups: Default::default(),
             touched: TouchLogs::everything(),
+            blocker_changes: Default::default(),
             looks: TouchLogs::everything(),
             detached: false,
             pass: 0,
@@ -1653,6 +1650,8 @@ impl EntityStore {
                 }
             }
         }
+        self.blocker_changes
+            .mark(self.cols.slot_of.get(&id).unwrap().index());
         id
     }
 
@@ -1660,6 +1659,7 @@ impl EntityStore {
     pub fn remove(&mut self, stable_id: u64) -> Option<GameEntity> {
         let slot = self.cols.slot_of.get(&stable_id)?.index();
         self.wake_slot(slot);
+        self.blocker_changes.mark(slot);
         self.cols.slot_of.remove(&stable_id);
         self.cols.generations[slot] = None;
         if self.cols.has_animation[slot] != 0 {
@@ -1974,15 +1974,17 @@ impl EntityStore {
         self.wake_all();
         let stored = self.len();
         self.touched.note(stable_id, stored);
-        for entity in self
-            .cols
-            .entities
-            .iter_mut()
-            .filter_map(Option::as_mut)
-        {
+        if let Some(slot) = self.cols.slot_of.get(&stable_id) {
+            self.blocker_changes.mark(slot.index());
+        }
+        for (index, entity) in self.cols.entities.iter_mut().enumerate() {
+            let Some(entity) = entity.as_mut() else {
+                continue;
+            };
             if entity.has_live_contact_with(stable_id)
                 || entity.seldom.tether.partner() == Some(stable_id)
             {
+                self.blocker_changes.mark(index);
                 self.touched.note(entity.stable_id(), stored);
             }
             entity.clear_live_contact_with(stable_id);
@@ -4077,6 +4079,7 @@ impl EntityStore {
     /// Iterate all entities mutably in stable_id order.
     pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut GameEntity> {
         self.touched.note_all();
+        self.blocker_changes.invalidate_all();
         self.looks.note_all();
         self.wake_all();
         self.cols
@@ -4129,6 +4132,7 @@ impl EntityStore {
         write: impl FnOnce(&mut GameEntity, AnimHolderAuthority) -> R,
     ) -> Option<R> {
         let slot = self.slot(holder)? as usize;
+        self.blocker_changes.mark(slot);
         self.touched.note(holder, self.cols.slot_of.len());
         self.wake_slot(slot);
         let entity = self.cols.entities[slot].as_mut()?;
@@ -4187,6 +4191,7 @@ impl EntityStore {
         self.touched.note(stable_id, self.len());
         if let Some(slot) = self.slot(stable_id) {
             let idx = slot as usize;
+            self.blocker_changes.mark(idx);
             self.wake_slot(idx);
             if let Some(e) = self.cols.entities[idx].as_mut()
                 && e.owner() != new_owner
@@ -4255,6 +4260,7 @@ impl EntityStore {
             return;
         };
         let idx = slot as usize;
+        self.blocker_changes.mark(idx);
         self.touched.note(stable_id, self.cols.slot_of.len());
         self.wake_slot(idx);
         let Some(entity) = self.cols.entities[idx].as_mut() else {

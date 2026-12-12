@@ -351,13 +351,15 @@ impl EntryFacts {
         }
 
         // --- 2. Reconcile blockers ---
-        let touched = entities.take_touched(crate::sim::entity_store::TouchReader::EntryBlockers);
-        let full_blockers_reset = !self.blockers_synced
+        let changed_layout = !self.blockers_synced
             || self.blockers_layout_version != entity_layout
-            || binary_frame < self.blockers_frame
-            || matches!(touched, crate::sim::touch_log::Touched::All);
-
-        if full_blockers_reset {
+            || binary_frame < self.blockers_frame;
+        let reset = entities.drain_blocker_changes(|index| {
+            if !changed_layout && let Some(slot) = self.blockers.get_mut(index) {
+                *slot.state.get_mut() = 0;
+            }
+        });
+        if changed_layout || reset {
             self.bump_blockers_generation();
             self.blockers.resize_with(slots_len, GenSlot::new);
             self.frame_sensitive_slots
@@ -370,16 +372,6 @@ impl EntryFacts {
                 self.blockers.resize_with(slots_len, GenSlot::new);
                 self.frame_sensitive_slots
                     .resize_with(slots_len.div_ceil(64), AtomicU64::default);
-            }
-            if let crate::sim::touch_log::Touched::Ids(ids) = touched {
-                for id in ids {
-                    if let Some(slot) = entities.slot_of(id) {
-                        let idx = slot.index();
-                        if idx < self.blockers.len() {
-                            *self.blockers[idx].state.get_mut() = 0;
-                        }
-                    }
-                }
             }
             if binary_frame > self.blockers_frame {
                 if *self.frame_sensitive_any.get_mut() {
