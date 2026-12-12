@@ -111,12 +111,12 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         state.set_mission_target_for_test(Some(TeamTarget::Cell { x: 25, y: 25 }));
         state.set_focus_for_test(state.mission_target_for_test());
         sim.team_coordinate_move(team, &rules, None, &mut FrameEffects::default());
-        let actor = sim.entities().get(source).unwrap();
+        let (actor, actor_hot) = sim.entities().get_with_hot(source).unwrap();
         if automatic {
-            assert_eq!(sim.entities().attack_target_of(source), None);
+            assert_eq!(actor_hot.attack_target().target(), None);
             assert!(!actor.tesla_charger_for_test().is_active());
             assert_eq!(
-                actor.mission.effective(),
+                actor_hot.mission().effective(),
                 MissionId::from_known(MissionType::Move)
             );
             assert!(actor.navigation.nav_com().is_some());
@@ -1292,9 +1292,10 @@ impl DeployTeam {
     /// Whether `id` was ordered to Unload: queued, or already its mission.
     fn unloading(&self, id: u64) -> bool {
         let unload = MissionId::from_known(MissionType::Unload);
-        self.sim.entities().get(id).is_some_and(|entity| {
-            entity.mission.queued() == unload || entity.mission.current() == unload
-        })
+        self.sim
+            .entities()
+            .mission(id)
+            .is_some_and(|mission| mission.queued() == unload || mission.current() == unload)
     }
 
     /// The cells of the yards standing.
@@ -2009,9 +2010,9 @@ fn phobos_move_nearest_farthest_and_allies_follow_find_best_object() {
         Some(TeamTarget::Object(enemy_near)),
         "enemy-closer must keep the closest enemy object"
     );
-    let hunter_entity = sim.entities().get(hunter).unwrap();
+    let (hunter_entity, hunter_hot) = sim.entities().get_with_hot(hunter).unwrap();
     assert_eq!(
-        hunter_entity.mission.queued(),
+        hunter_hot.mission().queued(),
         crate::sim::mission::MissionId::from_known(MissionType::Move),
         "SetDestination(cell, true) keeps the queued Move"
     );

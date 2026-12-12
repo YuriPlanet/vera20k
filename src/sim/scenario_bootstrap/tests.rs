@@ -234,21 +234,20 @@ fn ares_start_with_const_places_a_construction_yard_for_the_base_unit() {
         );
         assert_eq!(result.spawned_mcvs, 1);
         assert_eq!(sim.entities().len(), 1, "the yard replaces the MCV");
-        let yard = sim
+        let (yard_id, yard, yard_hot) = sim
             .substrate
             .entities
-            .values()
-            .find(|entity| entity.category() == EntityCategory::Structure)
+            .iter_with_hot()
+            .find(|(_, entity, _)| entity.category() == EntityCategory::Structure)
             .unwrap();
         assert_eq!(sim.interner.resolve(yard.type_ref()), "GACNST");
-        let yard_id = yard.stable_id();
         assert!(yard.building_art.actually_placed(), "the yard opened");
         assert_eq!(
-            yard.mission.current(),
+            yard_hot.mission().current(),
             MissionId::from_known(MissionType::Construction)
         );
         assert_eq!(
-            yard.mission.queued(),
+            yard_hot.mission().queued(),
             MissionId::from_known(MissionType::Guard)
         );
         let house = &sim.houses[&owner];

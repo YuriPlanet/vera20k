@@ -257,8 +257,8 @@ fn techno_playfield_action_40_exact_recompute_and_mobile_reveal_callback() {
         1,
         false,
     );
-    sim.substrate.entities.insert(mobile);
-    sim.substrate.entities.insert(building);
+    sim.substrate.entities.insert_pair(mobile);
+    sim.substrate.entities.insert_pair(building);
     for id in [1, 2] {
         let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_object_alive_for_test(true);
@@ -318,7 +318,7 @@ fn action40_objects(
         cells.iter().zip(objects).enumerate()
     {
         let type_ref = sim.interner.intern(type_name);
-        let entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             index as u64 + 1,
             rx,
             ry,
@@ -332,10 +332,10 @@ fn action40_objects(
             1,
             category == EntityCategory::Unit,
         );
-        let id = sim.substrate.entities.insert(entity);
-        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        let status = hot.status_mut_for_test();
         status.lifecycle_mut_for_test().set_object_alive_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        sim.substrate.entities.insert_pair((entity, hot));
     }
     cells
 }

@@ -25,7 +25,7 @@ fn an_owned_anim_leaves_display_as_construct_then_attach_does() {
                 let id = sim.substrate.allocate_stable_id();
                 sim.substrate
                     .entities
-                    .insert(GameEntity::new_at_frame_zero_for_test(
+                    .insert_pair(GameEntity::new_at_frame_zero_for_test(
                         id,
                         rx,
                         ry,
@@ -218,7 +218,7 @@ fn deployment_attachment_expiry_clears_only_the_matching_pointer() {
         let owner_id = 100;
         let owner = sim.interner.intern("Americans");
         let type_ref = sim.interner.intern("UNIT");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
             owner_id,
             10,
             10,
@@ -233,7 +233,7 @@ fn deployment_attachment_expiry_clears_only_the_matching_pointer() {
             true,
         );
         entity.set_unit_simple_deploy_for_test(false, true, false);
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, entity_hot));
         let type_id = sim.interner.intern("DEPLOY");
         let other = spawn_anim_object(
             sim.object_placement_scope_depth(),

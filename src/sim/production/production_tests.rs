@@ -775,8 +775,8 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
             7,
         )
         .unwrap();
-    let selected_mission = sim.substrate.entities.get(1).unwrap().mission.clone();
-    let other_mission = sim.substrate.entities.get(2).unwrap().mission.clone();
+    let selected_mission = sim.substrate.entities.mission(1).unwrap();
+    let other_mission = sim.substrate.entities.mission(2).unwrap();
     let mut blocker =
         crate::sim::game_entity::GameEntity::test_default(50, "DEST", "Soviet", 12, 14);
     blocker.set_category_for_test(crate::map::entities::EntityCategory::Unit);
@@ -832,20 +832,20 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
         !super::dispatch_production_changes_for_tests(&mut sim, &rules),
         "nonzero Unit CanEnter rejects the selected producer's one attempt"
     );
-    let selected = sim.substrate.entities.get(1).unwrap();
+    let selected_after = sim.substrate.entities.mission(1).unwrap();
     assert_eq!(
-        selected.mission.queued(),
+        selected_after.queued(),
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Unload),
         "444187 queues the selected yard's Unload before the later placement refusal"
     );
-    assert_eq!(selected.mission.current(), selected_mission.current());
+    assert_eq!(selected_after.current(), selected_mission.current());
     assert_eq!(
-        selected.mission.dispatch_timer(),
+        selected_after.dispatch_timer(),
         selected_mission.dispatch_timer(),
         "a refused product still leaves only a deferred producer request"
     );
     assert_eq!(
-        sim.substrate.entities.get(2).unwrap().mission,
+        sim.substrate.entities.mission(2).unwrap(),
         other_mission
     );
     assert!(!sim.substrate.entities.contains(held));
@@ -978,7 +978,7 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
         &mut sim, &rules
     ));
     assert_eq!(
-        sim.substrate.entities.get(1).unwrap().mission.queued(),
+        sim.substrate.entities.mission(1).unwrap().queued(),
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Unload),
         "444187 requests Unload even when the following FNPC finds no usable exit"
     );
@@ -1138,8 +1138,12 @@ fn an_infantry_corpse_in_the_rally_cell_refuses_the_naval_fast_path() {
     corpse.mission_leaf = crate::sim::mission::leaf::MissionLeafState::for_entity_category(
         crate::map::entities::EntityCategory::Infantry,
     );
-    corpse.health.set_for_test(0);
     sim.substrate.entities.insert(corpse);
+    sim.substrate
+        .entities
+        .health_mut_for_test(50)
+        .unwrap()
+        .set_for_test(0);
     sim.substrate.occupancy.add(
         14,
         12,
@@ -1220,7 +1224,11 @@ fn naval_delivery_success_uses_producer_rally_then_move_and_recentres() {
         Some((20, 10))
     );
     assert_eq!(
-        produced.mission.queued(),
+        sim.substrate
+            .entities
+            .mission(produced.stable_id())
+            .unwrap()
+            .queued(),
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
         "ExitObject queues Move with commence argument zero after assigning the target"
     );

@@ -122,9 +122,10 @@ pub(super) fn prepare(
     // both, plus Building IsPowerOnline4555D0 for inhibitors only.
     // Query XY is pure; coalescing the two scans draws no RNG and writes no
     // timer, detach, fog or cell state.
-    for (entity, status) in entities.values_with_status() {
+    for (_, entity, core) in entities.iter_with_core() {
+        let status = core.status();
         if !status.is_object_alive()
-            || entity.health.current() == 0
+            || core.health().current() == 0
             || status.in_limbo()
             || status.is_offline()
         {

@@ -575,11 +575,20 @@ impl Simulation {
                 &mut FrameEffects::default(),
             );
         } else {
-            let target_changed = self
+            let (target_changed, mission) = self
                 .substrate
                 .entities
-                .attack_target_of(stable_id)
-                .is_some();
+                .slot_of(stable_id)
+                .map_or((false, crate::sim::mission::MissionCom::default()), |slot| {
+                    (
+                        self.substrate
+                            .entities
+                            .attack_target_at(slot)
+                            .target()
+                            .is_some(),
+                        self.substrate.entities.mission_at(slot),
+                    )
+                });
             if let Some((entity, attack_target, passive_scan)) = self
                 .substrate
                 .entities
@@ -587,6 +596,7 @@ impl Simulation {
             {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    mission,
                     attack_target,
                     passive_scan,
                     None,

@@ -633,17 +633,22 @@ fn replay_hash_stable_through_slice6() {
             // committed toward its Move destination, on Move, with no `+0xB8`
             // bypass. So Attack stays queued, behind the Move committed at
             // frame 1, and Stop keeps it there.
-            let tank = parts.substrate.entities.get(1).expect("retasked tank lives");
+            let (tank, tank_hot) = parts
+                .substrate
+                .entities
+                .get_with_hot(1)
+                .expect("retasked tank lives");
+            let tank_mission = tank_hot.mission();
             assert_eq!(
-                tank.mission.current(),
+                tank_mission.current(),
                 MissionId::from_known(MissionType::Move)
             );
             assert_eq!(
-                tank.mission.queued(),
+                tank_mission.queued(),
                 MissionId::from_known(MissionType::Attack)
             );
-            assert_eq!(tank.mission.mission_start_frame(), 1);
-            assert_eq!(tank.mission.movement_bypass_latch(), 0);
+            assert_eq!(tank_mission.mission_start_frame(), 1);
+            assert_eq!(tank_mission.movement_bypass_latch(), 0);
             assert!(
                 !sim.mission_ready_to_commence_for_test(1, &rules),
                 "the queued Attack waits for the drive to stop"
@@ -732,9 +737,8 @@ fn replay_hash_stable_through_slice6() {
             sim_parts
                 .substrate
                 .entities
-                .get(id)
+                .health(id)
                 .expect("actor lives")
-                .health
                 .current(),
             health,
             "retask window must not turn into a combat/death fixture"

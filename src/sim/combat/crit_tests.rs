@@ -56,7 +56,7 @@ fn scene_with_firer(
 }
 
 fn health(sim: &Simulation, id: u64) -> i32 {
-    sim.entities().get(id).expect("entity").health.current()
+    sim.entities().health(id).expect("entity").current()
 }
 
 fn detonation(

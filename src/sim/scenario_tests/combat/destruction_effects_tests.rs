@@ -423,13 +423,14 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
                 assert_eq!(sim.test_parts().scenario_rng.state(), before, "no selection draw");
             }
             if kind == "ROCKET" && height > 0 {
-                let (entity, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
+                let (entity, hot) = sim.test_parts().substrate.entities.get_with_hot(id).unwrap();
+                let status = hot.status();
                 assert!(
                     entity.crash.is_crashing(),
                     "common Crashable tail follows splash"
                 );
                 assert!(status.is_object_alive());
-                assert_eq!(entity.health.current(), 0);
+                assert_eq!(hot.health().current(), 0);
                 assert!(!status.is_dying());
                 assert!(!sim.test_parts().substrate.pending_delete.contains_object(&id));
                 continue;
@@ -438,9 +439,9 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
             assert!(sim.test_parts().substrate.pending_delete.contains_object(&id));
         } else if kind == "SHIP" {
             assert!(played.is_empty(), "ship sinking precedes water splash");
-            let ship = sim.test_parts().substrate.entities.get(id).unwrap();
+            let (ship, ship_hot) = sim.test_parts().substrate.entities.get_with_hot(id).unwrap();
             assert!(ship.sinking.is_active());
-            assert_eq!(ship.health.current(), 1);
+            assert_eq!(ship_hot.health().current(), 1);
         } else {
             assert!(
                 played.len() >= 2,
@@ -647,14 +648,15 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             // Original Unit ReceiveDamage737E33..737E5E restores the ship
             // after the fatal receiver and retains it for Unit AI's sinking
             // suffix.
-            let (retained, retained_status) = sim
+            let (retained, retained_hot) = sim
                 .test_parts()
                 .substrate
                 .entities
-                .get_with_status(ship)
+                .get_with_hot(ship)
                 .expect("retained hull");
+            let retained_status = retained_hot.status();
             assert_eq!(
-                retained.health.current(),
+                retained_hot.health().current(),
                 1,
                 "a sinking hull retains native Health 1 until its terminal AI visit"
             );
@@ -694,9 +696,10 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 assert_eq!(rng, repeat["rng_before"][stream].as_str().unwrap());
             }
             let input = &repeat["input"];
-            let retained = sim.test_parts().substrate.entities.get(ship).unwrap();
+            let (retained, retained_hot) =
+                sim.test_parts().substrate.entities.get_with_hot(ship).unwrap();
             assert_eq!(
-                i64::from(retained.health.current()),
+                i64::from(retained_hot.health().current()),
                 input["initial_health"]
             );
             assert_eq!(
@@ -726,9 +729,10 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 direct_hit,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let (retained, retained_status) =
-                sim.test_parts().substrate.entities.get_with_status(ship).unwrap();
-            assert_eq!(i64::from(retained.health.current()), repeat["health"]);
+            let (retained, retained_hot) =
+                sim.test_parts().substrate.entities.get_with_hot(ship).unwrap();
+            let retained_status = retained_hot.status();
+            assert_eq!(i64::from(retained_hot.health().current()), repeat["health"]);
             assert_eq!(
                 u64::from(retained_status.is_object_alive()),
                 repeat["alive"]

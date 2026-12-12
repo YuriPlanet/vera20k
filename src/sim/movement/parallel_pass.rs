@@ -1344,17 +1344,15 @@ fn compute_track(
     let valid = loco.track_valid(family).unwrap_or(false);
     let destination = loco.track_destination(family);
     let current = super::ground_pose::position_world_coord(&entity.position);
-    if entity.mission.current().known() == Some(MissionType::Guard)
+    let movement = view.entities.movement_columns();
+    let entity_mission = movement.mission(slot);
+    if entity_mission.current().known() == Some(MissionType::Guard)
         && !valid
         && destination.is_some_and(|dest| dest == current)
     {
         return MovePlan::Deferred;
     }
-    let rotating = view
-        .entities
-        .movement_columns()
-        .body_facing(slot)
-        .is_rotating(frame);
+    let rotating = movement.body_facing(slot).is_rotating(frame);
     let mut latched = was_latched;
     let completed = super::track_turn::sample(&mut latched, rotating);
     let latch = (latched != was_latched).then_some(latched);
@@ -1383,7 +1381,7 @@ fn compute_track(
 
     // `track_movement_gates`.
     let moving = super::motion_query::is_moving(entity).unwrap_or(false);
-    let mission = entity.mission.effective().known();
+    let mission = entity_mission.effective().known();
     if (mission == Some(MissionType::Guard) && !moving) || mission == Some(MissionType::Unload) {
         return MovePlan::Pure {
             slot,
@@ -1782,7 +1780,7 @@ fn compute_walk_fresh_accept(
     if entity.category() != EntityCategory::Infantry
         || packed.0 < 0
         || packed.1 < 0
-        || [7, 8, 9, 11, 25].contains(&entity.mission.current().raw())
+        || [7, 8, 9, 11, 25].contains(&view.entities.movement_columns().mission(slot).current().raw())
         || entity.seldom.slave.owner().is_some()
     {
         return MovePlan::Deferred;
@@ -2155,6 +2153,7 @@ fn compute_track_fresh_accept(
     let status = movement.status(slot);
     let Some(fresh_target) = super::track_speed::fresh_track_target_pure(
         entity,
+        movement.health(slot),
         status.on_bridge(),
         object.strength,
         view.rules,

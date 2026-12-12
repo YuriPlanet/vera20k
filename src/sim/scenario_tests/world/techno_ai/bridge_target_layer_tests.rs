@@ -87,7 +87,7 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         let owner = sim.intern(owner);
         sim.test_parts_mut().houses
             .get_or_register_for_test(owner, || HouseState::new(owner, 0, None, true, 0, 10));
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             x,
             20,
@@ -103,16 +103,14 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         );
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.position.set_exact_z_leptons_for_test(Some(624));
-        sim.test_parts_mut().substrate.entities.insert(entity);
-        let status = sim
-            .test_parts_mut()
-            .substrate
-            .entities
-            .status_mut_for_test(id)
-            .unwrap();
+        let status = hot.status_mut_for_test();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
         status.set_in_playfield_for_test(true);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .insert_pair((entity, hot));
         let scan = sim
             .test_parts_mut().substrate
             .entities
@@ -239,11 +237,11 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
             ));
     }
     if let Some(health) = input["health"].as_i64() {
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .get_mut(2)
+            .health_mut_for_test(2)
             .unwrap()
-            .health
             .set_for_test(health as i32);
     }
 }
@@ -520,7 +518,7 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
                 after_hot.passive_scan().acquired()
             );
             assert_eq!(before_hot.estimated_health(), after_hot.estimated_health());
-            assert_eq!(before.health.current(), after.health.current());
+            assert_eq!(before_hot.health().current(), after_hot.health().current());
             assert_eq!(
                 before_hot.status().is_object_alive(),
                 after_hot.status().is_object_alive()

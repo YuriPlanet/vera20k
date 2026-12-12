@@ -280,7 +280,7 @@ mod tests {
             sim.houses
                 .register(HouseState::new(owner, 0, Some(owner), true, 5000, 10));
             let producer_type = sim.interner.intern("PRODUCER");
-            let mut producer = GameEntity::new_at_frame_zero_for_test(
+            let (mut producer, producer_hot) = GameEntity::new_at_frame_zero_for_test(
                 1,
                 5,
                 5,
@@ -299,7 +299,7 @@ mod tests {
                 rules.object("PRODUCER"),
                 &rules,
             );
-            sim.substrate.entities.insert(producer);
+            sim.substrate.entities.insert_pair((producer, producer_hot));
             sim.substrate
                 .entities
                 .status_mut_for_test(1)
@@ -354,7 +354,7 @@ mod tests {
                     let id = 1000 + index as u64;
                     sim.substrate
                         .entities
-                        .insert(GameEntity::new_at_frame_zero_for_test(
+                        .insert_pair(GameEntity::new_at_frame_zero_for_test(
                             id,
                             0,
                             0,

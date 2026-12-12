@@ -339,9 +339,10 @@ impl Simulation {
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         id: u64,
     ) -> bool {
-        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+        let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
             return false;
         };
+        let status = hot.status();
         if runtime(entity).is_none() {
             return false;
         }
@@ -354,7 +355,7 @@ impl Simulation {
                 .as_ref(),
         );
         let settled = matches!(
-            entity.mission.current().known(),
+            hot.mission().current().known(),
             Some(MissionType::Sleep | MissionType::Enter)
         );
         if powered && !settled {
@@ -1857,10 +1858,10 @@ fn hover_failed_path(
         );
         return Ok(());
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return Ok(());
     };
-    let mission = entity.mission.effective().known();
+    let mission = hot.mission().effective().known();
     let location = ground_pose::position_world_coord(&entity.position);
     //5166E7..5167BD: not Enter, close enough, Move or AreaGuard.
     if mission != Some(MissionType::Enter)

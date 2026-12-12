@@ -71,8 +71,12 @@ mod tests {
             if int(input, "falling", 1) == 0 {
                 entity.finish_fall();
             }
-            entity.health.set_for_test(int(input, "health", 100));
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(1)
+                .unwrap()
+                .set_for_test(int(input, "health", 100));
             sim.substrate
                 .entities
                 .status_mut_for_test(1)

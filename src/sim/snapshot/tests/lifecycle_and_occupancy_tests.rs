@@ -136,7 +136,7 @@ fn foot_air_distinct_native_caches_roundtrip_and_continue_notifications() {
     let id = sim.substrate.allocate_stable_id();
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("SHAD");
-    let entity = GameEntity::new_at_frame_zero_for_test(
+    let pair = GameEntity::new_at_frame_zero_for_test(
         id,
         10,
         10,
@@ -150,7 +150,7 @@ fn foot_air_distinct_native_caches_roundtrip_and_continue_notifications() {
         5,
         true,
     );
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(pair);
     sim.add_entity_occupancy(id);
     Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
     assert!(sim.substrate.set_cell_air_slot((10, 10), Some(id)));
@@ -247,7 +247,7 @@ fn foot_air_retired_cached_slot_survives_restore_until_physical_destruction() {
     let type_ref = sim.intern("SHAD");
     for rx in [10, 12] {
         let id = sim.substrate.allocate_stable_id();
-        let entity = GameEntity::new_at_frame_zero_for_test(
+        let pair = GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             10,
@@ -261,7 +261,7 @@ fn foot_air_retired_cached_slot_survives_restore_until_physical_destruction() {
             5,
             true,
         );
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair(pair);
         sim.add_entity_occupancy(id);
     }
     Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, 1);
@@ -325,7 +325,7 @@ fn cell_fog_sensor_and_cloak_state_roundtrips_with_hash() {
             .draw_objects_cloaked(Some(source_owner), source_owner, 7, 3, 3)
     );
     let entity_id = sim.substrate.allocate_stable_id();
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         entity_id,
         3,
         3,
@@ -342,7 +342,7 @@ fn cell_fog_sensor_and_cloak_state_roundtrips_with_hash() {
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
     entity.install_cloak(Some(Box::new(cloak)));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
     super::super::adopt_manager_caches_for_test(&mut sim);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // fog/sensor/cloak persistence on that same post-load cursor.

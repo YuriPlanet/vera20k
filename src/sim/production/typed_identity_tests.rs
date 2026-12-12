@@ -154,14 +154,14 @@ fn held(sim: &Simulation, owner: InternedId, category: ProductionCategory) -> Op
 
 fn assert_type(runtime: &SimRuntime, id: u64, family: ObjectCategory, name: &str) {
     let rules = &runtime.resources.rules;
-    let entity = runtime.simulation.entities().get(id).unwrap();
+    let (entity, core) = runtime.simulation.entities().get_with_core(id).unwrap();
     let object = rules.object_in_category(family, name).unwrap();
     assert_eq!(entity.category(), EntityCategory::from(family));
     assert!(std::ptr::eq(
         entity_object_type(&runtime.simulation.interner, entity, rules).unwrap(),
         object
     ));
-    assert_eq!(entity.health.current(), object.strength);
+    assert_eq!(core.health().current(), object.strength);
     assert_eq!(entity.seldom.crushable_facts.crushable(), object.crushable);
     assert_eq!(entity.ammo().map(|ammo| ammo.current()), Some(object.ammo));
     assert_eq!(entity.seldom.type_facts.foundation(), &object.foundation);

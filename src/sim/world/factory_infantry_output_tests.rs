@@ -310,14 +310,15 @@ fn ground_command_fixture(
         sim.substrate
             .mission_commence_exact(target, sim.session.binary_frame())
             .unwrap();
-        let (target_actor, target_status) = sim
+        let (target_actor, target_hot) = sim
             .substrate
             .entities
-            .get_with_status(target)
+            .get_with_hot(target)
             .unwrap();
+        let target_status = target_hot.status();
         assert_ne!(target_actor.owner(), owner);
         assert_eq!(
-            target_actor.health.current(),
+            target_hot.health().current(),
             prior["health"].as_i64().unwrap() as i32
         );
         assert_eq!(target_status.is_object_alive(), prior["alive"] != 0);
@@ -328,11 +329,11 @@ fn ground_command_fixture(
             target_location
         );
         assert_eq!(
-            target_actor.mission.current().raw(),
+            target_hot.mission().current().raw(),
             prior["mission"].as_i64().unwrap() as i32
         );
         assert_eq!(
-            target_actor.mission.queued().raw(),
+            target_hot.mission().queued().raw(),
             prior["queued"].as_i64().unwrap() as i32
         );
         sim.assign_target_represented(
@@ -371,8 +372,8 @@ fn ground_command_fixture(
             value[2].as_i64().unwrap().try_into().unwrap(),
         )
     };
-    let actor_status = sim.substrate.entities.status(id).unwrap();
-    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
+    let (actor, mut actor_hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+    let actor_status = actor_hot.status();
     assert_eq!(
         actor.locomotor.as_ref().unwrap().active_kind(),
         if unit {
@@ -381,7 +382,7 @@ fn ground_command_fixture(
             LocomotorKind::Walk
         }
     );
-    actor.mission.apply_test_fixture(MissionTestFixture {
+    actor_hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(state["mission"].as_i64().unwrap() as i32),
         suspended: state
             .get("suspended_mission")
@@ -413,7 +414,7 @@ fn ground_command_fixture(
             "stock MTNK has no producer for Foot+6AC"
         );
         assert_eq!(
-            actor.health.current(),
+            actor_hot.health().current(),
             state["health"].as_i64().unwrap() as i32
         );
         assert_eq!(actor_status.is_object_alive(), state["alive"] != 0);
@@ -437,7 +438,7 @@ fn ground_command_fixture(
     if let Some(context) = context {
         actor.berserk.set_active_for_test(context["berserk"] != 0);
     }
-    *stage = StageClass::from_native_fixture(
+    *actor_hot.stage_mut() = StageClass::from_native_fixture(
         state["stage_words"][0].as_i64().unwrap() as i32,
         state["stage_words"][1].as_u64().unwrap() as u8,
         timer(&state["sequence_timer"]),
@@ -562,18 +563,19 @@ fn ground_command_fixture(
         sim.substrate
             .mission_commence_exact(target, sim.session.binary_frame())
             .unwrap();
-        let (target_actor, target_status) = sim
+        let (target_actor, target_hot) = sim
             .substrate
             .entities
-            .get_with_status(target)
+            .get_with_hot(target)
             .unwrap();
+        let target_status = target_hot.status();
         let ambient = occupant
             .get("ambient")
             .expect("refreshed original redirect exports its live target inputs");
         assert_eq!(ambient["owner"], ambient["gi_owner"]);
         assert_eq!(target_actor.owner(), owner);
         assert_eq!(
-            target_actor.health.current(),
+            target_hot.health().current(),
             ambient["health"].as_i64().unwrap() as i32
         );
         assert_eq!(target_status.is_object_alive(), ambient["alive"] != 0);
@@ -585,11 +587,11 @@ fn ground_command_fixture(
             ambient["logic_registered"] != 0
         );
         assert_eq!(
-            target_actor.mission.current().raw(),
+            target_hot.mission().current().raw(),
             ambient["mission"].as_i64().unwrap() as i32
         );
         assert_eq!(
-            target_actor.mission.queued().raw(),
+            target_hot.mission().queued().raw(),
             ambient["queued"].as_i64().unwrap() as i32
         );
         assert_eq!(
@@ -701,7 +703,7 @@ fn ground_command_fixture(
 }
 
 fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &Value) {
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let walk = actor.locomotor.as_ref().unwrap();
     let context = row["name"].as_str().unwrap();
     assert_eq!(
@@ -710,12 +712,12 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
         "{context}: Location"
     );
     assert_eq!(
-        actor.mission.current().raw(),
+        actor_hot.mission().current().raw(),
         state["mission"].as_i64().unwrap() as i32,
         "{context}: current mission"
     );
     assert_eq!(
-        actor.mission.queued().raw(),
+        actor_hot.mission().queued().raw(),
         state["queued"].as_i64().unwrap() as i32,
         "{context}: queued mission"
     );
@@ -738,7 +740,7 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
             "{context}: force reassign"
         );
         assert_eq!(
-            actor.mission.suspended().raw(),
+            actor_hot.mission().suspended().raw(),
             state["suspended_mission"].as_i64().unwrap() as i32,
             "{context}: suspended mission"
         );
@@ -923,11 +925,11 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
         state["retry"].as_u64().unwrap() as u32
     );
     assert_eq!(
-        actor.mission.handler_state(),
+        actor_hot.mission().handler_state(),
         state["mission_status"].as_u64().unwrap() as u32,
         "{context}: mission status"
     );
-    let mission_timer = actor.mission.dispatch_timer();
+    let mission_timer = actor_hot.mission().dispatch_timer();
     assert_eq!(
         json!([mission_timer.start_frame(), mission_timer.delay()]),
         json!([state["mission_timer"][0], state["mission_timer"][2]]),
@@ -1594,15 +1596,15 @@ pub(super) fn install_ground(
 }
 
 fn local_state(sim: &Simulation, id: u64) -> Value {
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let p = ground_pose::position_world_coord(&entity.position);
     let walk = entity.locomotor.as_ref().unwrap();
     json!({
         "location": [p.x, p.y, p.z],
         "cell": [entity.position.rx(), entity.position.ry()],
-        "health": entity.health.current(),
-        "mission": entity.mission.current().raw(),
-        "queued": entity.mission.queued().raw(),
+        "health": hot.health().current(),
+        "mission": hot.mission().current().raw(),
+        "queued": hot.mission().queued().raw(),
         "nav_is_set": entity.navigation.nav_com().is_some(),
         "archive_is_set": entity.archive_target().is_some(),
         "tether": entity.seldom.tether.partner().is_some(),
@@ -1739,9 +1741,8 @@ fn joined_two_paid_gi(route: OutputRoute) {
         json!(
             sim.substrate
                 .entities
-                .get(producer)
+                .health(producer)
                 .unwrap()
-                .health
                 .current()
         ),
         native["producer_prior"]["health"]
@@ -1938,7 +1939,8 @@ fn joined_two_paid_gi(route: OutputRoute) {
             }
         }
         for (index, progress) in products.iter_mut().enumerate() {
-            let (entity, status) = sim.substrate.entities.get_with_status(progress.id).unwrap();
+            let (entity, entity_hot) = sim.substrate.entities.get_with_hot(progress.id).unwrap();
+            let status = entity_hot.status();
             if status.in_limbo() {
                 assert!(!entity.seldom.in_logic_vector.is_member() && !status.cell_marked());
                 continue;
@@ -2118,7 +2120,7 @@ fn joined_two_paid_gi(route: OutputRoute) {
                 && entity.navigation.nav_com().is_none()
                 && entity.archive_target().is_none()
                 && entity.locomotor.as_ref().unwrap().walk_is_moving() == Some(false)
-                && json!(entity.mission.current().raw()) == golden["terminal"]["mission"]
+                && json!(entity_hot.mission().current().raw()) == golden["terminal"]["mission"]
             {
                 if rally_cell.is_some() {
                     assert!(

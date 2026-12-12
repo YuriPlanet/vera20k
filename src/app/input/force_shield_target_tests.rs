@@ -49,7 +49,7 @@ fn pointer_scene(input: &serde_json::Value) -> (Simulation, InternedId, Option<u
             28 => EntityCategory::Unit,
             _ => panic!("unexpected native target class {kind}"),
         };
-        let entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -63,12 +63,12 @@ fn pointer_scene(input: &serde_json::Value) -> (Simulation, InternedId, Option<u
             5,
             false,
         );
-        sim.entities_mut_for_test().insert(entity);
-        let status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+        let status = hot.status_mut_for_test();
         status
             .lifecycle_mut_for_test()
             .set_object_alive_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
         1
     });
     (sim, viewer, picked)

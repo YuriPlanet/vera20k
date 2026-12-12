@@ -174,9 +174,6 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
         actor
             .position
             .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-        if let Some(health) = input["health"].as_i64() {
-            actor.health.set_for_test(health as i32);
-        }
         if let Some(phase) = input["rocket_phase"].as_i64() {
             let mut locomotor =
                 LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Rocket);
@@ -187,7 +184,15 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
             actor.locomotor = Some(locomotor);
         }
         let actor_id = sim.substrate.entities.insert(actor);
-        let status = sim.substrate.entities.status_mut_for_test(actor_id).unwrap();
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(actor_id)
+            .unwrap();
+        if let Some(health) = input["health"].as_i64() {
+            hot.health_mut().set_for_test(health as i32);
+        }
+        let status = hot.status_mut();
         status
             .lifecycle_mut_for_test()
             .set_cell_marked_for_test(input["marked"] == 1);

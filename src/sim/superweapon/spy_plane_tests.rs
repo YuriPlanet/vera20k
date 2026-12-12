@@ -377,13 +377,13 @@ fn send_spy_planes_matches_native() {
         let [id] = spy_planes(&sim)[..] else {
             panic!("one plane");
         };
-        let plane = sim.substrate.entities.get(id).unwrap();
+        let (plane, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         assert!(plane.is_mission_only());
         assert_eq!(
-            plane.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::SpyplaneApproach)
         );
-        assert_eq!(plane.mission.queued(), MissionId::NONE);
+        assert_eq!(hot.mission().queued(), MissionId::NONE);
         assert_eq!(
             sim.substrate.entities.attack_target_of(id),
             Some(TargetKind::Cell(TARGET.0, TARGET.1))
@@ -559,11 +559,11 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
     let [plane] = spy_planes(&sim)[..] else {
         panic!("one plane");
     };
-    let entity = sim.substrate.entities.get(plane).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(plane).unwrap();
     assert_eq!(entity.owner(), americans);
     assert!(entity.is_mission_only());
     assert_eq!(
-        entity.mission.current(),
+        hot.mission().current(),
         MissionId::from_known(MissionType::SpyplaneApproach)
     );
     assert_eq!(
@@ -587,13 +587,9 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
         step(&mut sim, &rules);
         frames += 1;
         snapshots += camera_sounds(&rules, &sim);
-        let current = sim.substrate.entities.get(plane).map(|entity| {
-            saw_body_counter_advance |= sim
-                .substrate
-                .entities
-                .body_frame_counter(plane)
-                .is_some_and(|c| c.get() != 0);
-            entity.mission.current()
+        let current = sim.substrate.entities.hot_of(plane).map(|hot| {
+            saw_body_counter_advance |= hot.body_frame_counter().get() != 0;
+            hot.mission().current()
         });
         if overfly.is_none() && current == Some(MissionId::from_known(MissionType::SpyplaneOverfly))
         {

@@ -15,10 +15,10 @@ fn building_destructor_power_owner_uses_unsampled_health_and_game_state_gate() {
         sim.houses
             .register(HouseState::new(owner, 0, None, true, 0, 10));
         insert_entity(&mut sim, 1, EntityCategory::Structure);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.health.set_for_test(100);
-        assert!(entity.sample_building_health_for_power());
-        entity.health.set_for_test(40);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(1).unwrap();
+        health.set_for_test(100);
+        assert!(entity.sample_building_health_for_power(*health));
+        health.set_for_test(40);
         sim.power_states
             .map_mut_for_test()
             .insert(owner, PowerState::settled_for_test());

@@ -117,10 +117,10 @@ impl Simulation {
         let admitted = self
             .substrate
             .entities
-            .get_with_status(id)
-            .is_some_and(|(entity, status)| {
-                status.is_object_alive()
-                    && entity.health.current() > 0
+            .get_with_core(id)
+            .is_some_and(|(entity, core)| {
+                core.status().is_object_alive()
+                    && core.is_alive()
                     && entity
                         .locomotor
                         .as_ref()

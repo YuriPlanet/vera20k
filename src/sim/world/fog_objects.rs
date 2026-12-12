@@ -155,6 +155,8 @@ pub(super) fn freeze_building_in_fog(
         type_ref: entity.type_ref(),
         frame: crate::sim::building_art::current_body_frame(
             entity,
+            entities.health_at(slot),
+            entities.mission_at(slot),
             entities.stage_at(slot).value(),
             object,
             rules,
@@ -365,9 +367,16 @@ mod tests {
                 z: 0,
             });
         sim.reveal_entity_with_rules(id, rules);
-        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-        entity.finish_building_construction_for_test(stage);
-        entity.seldom.selection.set_selected_for_test(true);
+        sim.substrate
+            .entities
+            .finish_building_construction_for_test(id);
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .seldom
+            .selection
+            .set_selected_for_test(true);
         id
     }
 
@@ -736,13 +745,15 @@ mod tests {
                 .is_selected()
         );
         assert!(sim.fog.is_object_fogged(viewer, id));
-        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-        entity.health.set(1);
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+        hot.health_mut().set(1);
         assert_ne!(
             record.drawing.as_ref().unwrap().records[0].frame,
             crate::sim::building_art::current_body_frame(
                 entity,
-                stage.value(),
+                hot.health(),
+                hot.mission(),
+                hot.stage().value(),
                 rules.object("DEPOT").unwrap(),
                 &rules,
                 0,

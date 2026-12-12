@@ -1941,8 +1941,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         let Some(strength) = self.child_type(child).map(|kind| kind.strength) else {
             return;
         };
-        if let Some(entity) = self.sim.substrate.entities.get_mut(child) {
-            entity.health.set(strength);
+        if let Some((entity, health)) = self.sim.substrate.entities.get_mut_with_health(child) {
+            health.set(strength);
             if let Some(ammo) = entity.ammo_mut() {
                 ammo.refill();
             }
@@ -2204,7 +2204,7 @@ impl<'r> ChildOrder<'r> {
 
 /// An object's Health (`+0x6C`), 0 once it is gone.
 fn object_health(entities: &crate::sim::entity_store::EntityStore, id: u64) -> i32 {
-    entities.get(id).map_or(0, |object| object.health.current())
+    entities.health(id).map_or(0, |health| health.current())
 }
 
 /// The pool's nodes are missiles ([`SpawnFill::pool_is_spawn_missile`]): the

@@ -290,9 +290,12 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
             entity.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
             // The native member-write body reads none of these admission
             // fields; a retained member is still flashed before retirement.
-            entity.health.set_for_test(0);
             let id = entity.stable_id();
             sim.entities_mut_for_test().insert(entity);
+            sim.entities_mut_for_test()
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(0);
             let status = sim.entities_mut_for_test().status_mut_for_test(id).unwrap();
             status.lifecycle_mut_for_test().set_object_alive_for_test(false);
             status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
@@ -847,13 +850,14 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             expected(&row["plane"]["xyz"]),
             "{input}"
         );
+        let plane_mission = sim.entities().mission(plane.stable_id()).unwrap();
         assert_eq!(
-            plane.mission.current().raw(),
+            plane_mission.current().raw(),
             int(&row["plane"]["mission"]),
             "{input}"
         );
         assert_eq!(
-            plane.mission.queued().raw(),
+            plane_mission.queued().raw(),
             int(&row["plane"]["queued"]),
             "{input}"
         );
@@ -1308,13 +1312,14 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
                 native["veterancy"].as_str().unwrap(),
                 "{input}"
             );
+            let entity_mission = sim.entities().mission(entity.stable_id()).unwrap();
             assert_eq!(
-                entity.mission.current().raw(),
+                entity_mission.current().raw(),
                 int(&native["mission"]),
                 "{input}"
             );
             assert_eq!(
-                entity.mission.queued().raw(),
+                entity_mission.queued().raw(),
                 int(&native["queued"]),
                 "{input}"
             );
@@ -1431,7 +1436,10 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
                 status
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(int(&state["limbo"]) != 0);
-                entity.health.set_for_test(int(&state["health"]));
+                sim.entities_mut_for_test()
+                    .health_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(int(&state["health"]));
                 id
             })
             .collect();
@@ -1583,10 +1591,10 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         .iter()
         .zip(row["members_after"].as_array().unwrap())
     {
-        let entity = sim.entities().get(member.id).unwrap();
+        let (entity, entity_hot) = sim.entities().get_with_hot(member.id).unwrap();
         assert_eq!(entity.native_unique_id(), int(&native["native_id"]));
-        assert_eq!(entity.mission.current().raw(), int(&native["mission"]));
-        assert_eq!(entity.mission.queued().raw(), int(&native["queued"]));
+        assert_eq!(entity_hot.mission().current().raw(), int(&native["mission"]));
+        assert_eq!(entity_hot.mission().queued().raw(), int(&native["queued"]));
         assert_eq!(
             entity.navigation.nav_com(),
             Some(crate::sim::components::NavTargetRef::Cell {

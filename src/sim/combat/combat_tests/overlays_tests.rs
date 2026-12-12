@@ -303,8 +303,7 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     let build = |veh_type: &str| -> Simulation {
         let mut sim = vehicle_on_overlay(&rules, veh_type, 2);
         let obj = rules.object(veh_type).expect("veh object");
-        let veh = sim.substrate.entities.get_mut(2).unwrap();
-        veh.health = Health::new(300);
+        *sim.substrate.entities.health_mut_for_test(2).unwrap() = Health::new(300);
         sim.substrate
             .entities
             .mover_facts_mut_for_test(2)
@@ -349,8 +348,8 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     assert!(
         sim.substrate
             .entities
-            .get(2)
-            .is_some_and(|e| e.health.current() == 300),
+            .health(2)
+            .is_some_and(|h| h.current() == 300),
         "crusher takes no damage from crushing the wall"
     );
     let walls_left = sim

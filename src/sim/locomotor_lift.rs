@@ -1206,7 +1206,7 @@ fn dropped_crush_damage(
     let warhead = interner.intern(&rules.bridge_warheads.crush_name);
     let receiver = match target {
         CellObjectMember::Entity(other) => {
-            let Some(health) = entities.get(other).map(|entity| entity.health.current()) else {
+            let Some(health) = entities.health(other).map(|health| health.current()) else {
                 return;
             };
             AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(

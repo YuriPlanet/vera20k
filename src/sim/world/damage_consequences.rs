@@ -629,7 +629,7 @@ mod muzzle_anim_tests {
         let id = sim.substrate.allocate_stable_id();
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 10,
                 10,

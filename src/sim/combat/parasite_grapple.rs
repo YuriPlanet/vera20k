@@ -757,16 +757,17 @@ fn grapple_cull_admitted(
     warhead: &crate::rules::warhead_type::WarheadType,
     rules: &RuleSet,
 ) -> bool {
-    let Some(target) = entities.get(victim) else {
+    let Some((target, target_core)) = entities.get_with_core(victim) else {
         return false;
     };
+    let target_health = target_core.health();
     let Some(kind) = interner.object_type(target.type_ref(), rules) else {
         return false;
     };
     // Ares ParasiteClass_UpdateSquiddy_Culling (10053AC0, hook 0x629BC0)
     // replaces the red/elite-at-yellow test with CanCull 10052590.
     let admitted = if rules.ares() {
-        let (health, strength) = (target.health, kind.strength);
+        let (health, strength) = (target_health, kind.strength);
         let Some(veterancy) = entities.get(owner).map(|source| source.veterancy.raw()) else {
             return false;
         };
@@ -781,7 +782,7 @@ fn grapple_cull_admitted(
         )
     } else {
         match crate::sim::combat::health_category(
-            target.health.current(),
+            target_health.current(),
             kind.strength,
             rules.general.condition_red,
             rules.general.condition_yellow,

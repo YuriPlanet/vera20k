@@ -320,12 +320,13 @@ pub(crate) fn apply_unpanic_force(obj: &ObjectType, entity: &mut GameEntity) {
 pub fn apply_fear_from_damage(
     obj: &ObjectType,
     entity: &mut GameEntity,
+    health: crate::sim::combat::Health,
     damage_landed: i32,
     damager_present: bool,
     condition_red_ratio: f64,
     condition_yellow_ratio: f64,
 ) {
-    if damage_landed == 0 || entity.health.current() == 0 {
+    if damage_landed == 0 || health.current() == 0 {
         return;
     }
     let latch = damager_present
@@ -356,7 +357,7 @@ pub fn apply_fear_from_damage(
     }
 
     let add = repeated_fear_add(
-        entity.health.ratio(obj.strength),
+        health.ratio(obj.strength),
         condition_red_ratio,
         condition_yellow_ratio,
     );
@@ -426,14 +427,14 @@ pub(crate) fn infantry_take_web(
     web: &crate::rules::warhead_type::WarheadWeb,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
-    let Some(target) = substrate.entities.get(id) else {
+    let Some((target, target_core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
     // VERA's receivers can find a man killed earlier in the same batch;
     // Firestorm's callers reach only one above zero strength
     // (`0x004467D6`), and a forced Struggle must not replace his death.
     if target.infantry.is_none()
-        || target.health.current() <= 0
+        || !target_core.is_alive()
         || interner
             .object_type(target.type_ref(), rules)
             .is_none_or(|object| object.is_web_immune)
@@ -1198,7 +1199,7 @@ mod tests {
         );
         house.set_player_control_for_test(input["player_control"].as_bool().unwrap_or(false));
         sim.houses.register(house);
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
+        let (mut actor, actor_hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             0,
             0,
@@ -1237,7 +1238,7 @@ mod tests {
                 .navigation
                 .set_nav_com_for_test(Some(NavTargetRef::cell(4, 4)));
         }
-        let actor_id = sim.substrate.entities.insert(actor);
+        let actor_id = sim.substrate.entities.insert_pair((actor, actor_hot));
         sim.substrate
             .entities
             .status_mut_for_test(actor_id)

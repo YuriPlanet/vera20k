@@ -792,13 +792,13 @@ impl Simulation {
                 let Some(slave) = node.slave else {
                     return Ok(());
                 };
-                let Some(entity) = self.substrate.entities.get(slave) else {
+                let Some((entity, hot)) = self.substrate.entities.get_with_hot(slave) else {
                     return Ok(());
                 };
                 let cell = (entity.position.rx(), entity.position.ry());
                 // 0x00522FC0: Get_Mission (vt+0x184 = 0x005B3040, the current
                 // mission, else the queued one) is Harvest.
-                let harvesting = entity.mission.effective().known() == Some(MissionType::Harvest);
+                let harvesting = hot.mission().effective().known() == Some(MissionType::Harvest);
                 if slave_is_full(&self.substrate.entities, &self.interner, slave, rules) {
                     // 0x006AF8F3: archive its cell and carry the load home.
                     if let Some(entity) = self.substrate.entities.get_mut(slave) {
@@ -874,10 +874,10 @@ impl Simulation {
                         .get(slave)
                         .and_then(|e| self.object_type(e.type_ref(), rules))
                         .map(|object| object.strength);
-                    if let (Some(strength), Some(entity)) =
-                        (strength, self.substrate.entities.get_mut(slave))
+                    if let (Some(strength), Some(health)) =
+                        (strength, self.substrate.entities.health_mut(slave))
                     {
-                        entity.health.set(strength);
+                        health.set(strength);
                         if let Some(est) = self.substrate.entities.estimated_health_mut(slave) {
                             est.reset(strength);
                         }
@@ -1048,15 +1048,16 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), TiberiumImageError> {
         let now = Self::now_frame(&self.session);
-        let Some(owner) = self.substrate.entities.get(master) else {
+        let Some((owner, owner_hot)) = self.substrate.entities.get_with_hot(master) else {
             return Ok(());
         };
+        let owner_mission = owner_hot.mission();
         let building = owner.category() == EntityCategory::Structure;
         let unit = owner.category() == EntityCategory::Unit;
         let driving = owner.navigation.nav_com().is_some();
         let deploy_pending = owner.seldom.mcv_deploy_pending.is_pending();
-        let guarding = owner.mission.current().known() == Some(MissionType::Guard);
-        let constructing_or_selling = owner.constructing_or_selling();
+        let guarding = owner_mission.current().known() == Some(MissionType::Guard);
+        let constructing_or_selling = owner_mission.is_constructing_or_selling();
         let built = !owner.in_construction_bstate();
         let Some(state) = self
             .substrate
@@ -1900,7 +1901,7 @@ pub(crate) fn slave_master_kick_due(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<Recall, TiberiumImageError> {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some(mission) = substrate.entities.mission(id) else {
         return Ok(Recall::Decided(false));
     };
     // The world table owns the manager record; a manager-less Unit answers
@@ -1908,7 +1909,7 @@ pub(crate) fn slave_master_kick_due(
     if substrate.slave_managers.get(id).is_none() {
         return Ok(Recall::Decided(false));
     }
-    let started = entity.mission.mission_start_frame() as i32;
+    let started = mission.mission_start_frame() as i32;
     // Ares 3.0 1004D5F0/1004D5A0 (hooks 0x74081F/0x74410D): the Unit's
     // Harvester.KickDelay; a negative delay never kicks.
     let delay = crate::sim::miner::ore_scan::harvester_value(
@@ -2864,7 +2865,7 @@ fn slave_dies_unfreed(
     slave: u64,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(slave).map(|entity| entity.health.current()) else {
+    let Some(health) = entities.health(slave).map(|health| health.current()) else {
         return;
     };
     let c4 = interner.intern(&rules.bridge_warheads.c4_name);
@@ -2978,16 +2979,20 @@ impl crate::sim::world::ObjectSubstrate {
         });
     }
     fn queue_slave_mission(&mut self, slave: u64, mission: MissionType) {
-        if let Some(entity) = self.entities.get_mut(slave) {
-            queue_entity_mission_deferred(entity, MissionId::from_known(mission));
+        if let Some((entity, entity_mission)) = self.entities.get_mut_with_mission(slave) {
+            queue_entity_mission_deferred(entity, entity_mission, MissionId::from_known(mission));
         }
     }
     /// `0x00522D00`: queue Harvest unless it is already the mission.
     fn slave_start_harvest(&mut self, slave: u64) {
-        if let Some(entity) = self.entities.get_mut(slave)
-            && entity.mission.current().known() != Some(MissionType::Harvest)
+        if let Some((entity, entity_mission)) = self.entities.get_mut_with_mission(slave)
+            && entity_mission.current().known() != Some(MissionType::Harvest)
         {
-            queue_entity_mission_deferred(entity, MissionId::from_known(MissionType::Harvest));
+            queue_entity_mission_deferred(
+                entity,
+                entity_mission,
+                MissionId::from_known(MissionType::Harvest),
+            );
         }
     }
 }

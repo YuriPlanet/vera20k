@@ -99,7 +99,7 @@ fn spawn(
 ) -> u64 {
     let id = sim.next_stable_object_id();
     let type_ref = sim.interner.intern(type_id);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let entity = GameEntity::new_at_frame_zero_for_test(
         id,
         10,
         10,
@@ -113,7 +113,7 @@ fn spawn(
         5,
         false,
     );
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(entity);
     let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
@@ -141,7 +141,8 @@ fn spawn_building(
 }
 
 fn selling(sim: &Simulation, id: u64) -> bool {
-    sim.substrate.entities.get(id).unwrap().building_down()
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    entity.building_down(hot.mission())
 }
 
 /// A computer house past the attack-suppression window, with one live
@@ -1352,7 +1353,7 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         let kind = sim.interner.intern(name);
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 rx,
                 ry,
@@ -1378,7 +1379,7 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
     // `ConYards` holds no units, so this must not count or become the centre.
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             3,
             5,
             5,

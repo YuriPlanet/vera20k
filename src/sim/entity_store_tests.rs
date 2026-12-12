@@ -445,7 +445,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     store.sleep_until(3, 80, 1);
     store.owe_visit(3);
     store.owe_visit(3);
-    let visits_before = store.get(3).unwrap().mission.ai_counter();
+    let visits_before = store.mission(3).unwrap().ai_counter();
     store.focus(3);
     store.body_frame_counter_mut(3).unwrap().set_for_test(33);
     store.last_fire_frame_mut(3).unwrap().set_for_test(333);
@@ -455,7 +455,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert!(store.sleeps_until(3).is_none());
     assert_eq!(store.owed_visits(3), 0);
     assert_eq!(
-        store.get(3).unwrap().mission.ai_counter(),
+        store.mission(3).unwrap().ai_counter(),
         visits_before + 2
     );
     store.focus(1);
@@ -893,7 +893,7 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     store.count_visit_and_tick_stage_at_slot(s20, 20, Some(18));
     assert_eq!(store.hand_outs(), hand_outs_before);
     assert_eq!(store.mission_ai_counter(20), Some(2));
-    assert_eq!(store.get(20).unwrap().mission.ai_counter(), 0);
+    assert_eq!(store.mission(20).unwrap().ai_counter(), 0);
     assert_eq!(store.stage(20).unwrap().value(), 6);
 
     // Reverting one visit decrements owed cleanly before any cold wake.
@@ -905,7 +905,7 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored.stage(20), store.stage(20));
     assert_eq!(restored.mission_ai_counter(20), Some(1));
-    assert_eq!(restored.get(20).unwrap().mission.ai_counter(), 1);
+    assert_eq!(restored.mission(20).unwrap().ai_counter(), 1);
 
     // Compaction keeps the dense stage aligned with the shifted slot.
     store.remove(10);
@@ -914,9 +914,9 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     assert_ne!(s20_after.index(), s20.index());
     assert_eq!(store.stage_at(s20_after).value(), 6);
 
-    // Waking via get_mut settles awake owed visits into GameEntity::mission.
-    let entity = store.get_mut(20).unwrap();
-    assert_eq!(entity.mission.ai_counter(), 1);
+    // Waking via get_mut settles awake owed visits into dense MissionCom.
+    let _ = store.get_mut(20).unwrap();
+    assert_eq!(store.mission(20).unwrap().ai_counter(), 1);
     assert_eq!(store.mission_ai_counter(20), Some(1));
 
     // Direct-slot estimated health recovery works with valid and stale slots.
@@ -942,12 +942,12 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     assert_eq!(store.sleeps_until_at(s30), None);
     assert_eq!(store.cell(30).unwrap().fit_until, 0);
     assert_eq!(store.mission_ai_counter(30), Some(3));
-    assert_eq!(store.get(30).unwrap().mission.ai_counter(), 0);
+    assert_eq!(store.mission(30).unwrap().ai_counter(), 0);
     // While awake (wake_at == 0), fit_until is preserved when a cold wake
     // settles owed visits.
     store.fit_to_sleep(30, 120);
-    let entity30 = store.get_mut(30).unwrap();
-    assert_eq!(entity30.mission.ai_counter(), 3);
+    let _ = store.get_mut(30).unwrap();
+    assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
     assert_eq!(store.cell(30).unwrap().fit_until, 121);
 }
 
@@ -1062,9 +1062,9 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     let obj = rules.object("MTNK").unwrap();
 
     let mut store = EntityStore::new();
-    let mut entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
-    entity.health.set_for_test(300);
+    let entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
     store.insert(entity);
+    store.health_mut_for_test(10).unwrap().set_for_test(300);
 
     let slot = store.slot_of(10).unwrap();
     let summary = SteadySummary::of(
@@ -1095,7 +1095,7 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     assert!(store.is_steady_at(slot));
     assert_eq!(
         store.steady_summary_at(slot).dispatch_timer(),
-        store.get_slot(slot).unwrap().mission.dispatch_timer()
+        store.mission_at(slot).dispatch_timer()
     );
 
     // Pure ground move onto a bridge syncs on_bridge and may_be_high_or_offmap.

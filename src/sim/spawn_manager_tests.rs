@@ -647,8 +647,11 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
                 child
             })
             .unwrap();
-        let aircraft = sim.substrate.entities.get_mut(child).unwrap();
-        aircraft.health.set_for_test(1);
+        sim.substrate
+            .entities
+            .health_mut_for_test(child)
+            .unwrap()
+            .set_for_test(1);
         *sim.substrate
             .entities
             .estimated_health_mut_for_test(child)
@@ -662,8 +665,7 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
             &mut crate::sim::world::FrameEffects::default(),
         );
 
-        let aircraft = sim.substrate.entities.get(child).unwrap();
-        assert_eq!(aircraft.health.current(), strength);
+        assert_eq!(sim.substrate.entities.health(child).unwrap().current(), strength);
         assert_eq!(
             sim.substrate
                 .entities

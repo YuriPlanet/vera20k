@@ -1572,9 +1572,9 @@ fn idle_service_art(
     depot: u64,
     clear_first: bool,
 ) {
-    let damaged = substrate.entities.get(depot).and_then(|e| {
+    let damaged = substrate.entities.get_with_core(depot).and_then(|(e, core)| {
         interner.object_type(e.type_ref(), rules).map(|o| {
-            e.health
+            core.health()
                 .compare_ratio(o.strength, rules.general.condition_yellow)
         })
     }) != Some(crate::util::native_x87::MaskedX87Ordering::Greater);
@@ -1849,16 +1849,16 @@ fn construction_yard_repair(
     yard: u64,
 ) -> i32 {
     let now = session.binary_frame();
-    let Some(building) = substrate.entities.get(yard) else {
+    let Some((building, hot)) = substrate.entities.get_with_hot(yard) else {
         return 1;
     };
-    match building.mission.handler_state() {
+    match hot.mission().handler_state() {
         0 => {
             let damaged = interner
                 .object_type(building.type_ref(), rules)
                 .is_some_and(|object| {
                     crate::sim::building_art::requested_damage_state(
-                        building.health,
+                        hot.health(),
                         object.strength,
                         rules.general.condition_yellow,
                     )
@@ -1899,8 +1899,8 @@ fn construction_yard_repair(
                 0,
                 rules,
             );
-            if let Some(building) = substrate.entities.get_mut(yard) {
-                building.mission.set_handler_state(2);
+            if let Some(mission) = substrate.entities.mission_mut(yard) {
+                mission.set_handler_state(2);
             }
         }
         2 if building.seldom.radio_contacts.is_empty() => {
@@ -2026,9 +2026,9 @@ pub(crate) fn mission_repair(
         let plain = !(object.unit_reload || object.hospital || object.armory());
         return plain.then_some(PLAIN_REPAIR_DELAY_FRAMES);
     }
-    let status = building.mission.handler_state();
-    let current = building
-        .mission
+    let depot_mission = sim.substrate.entities.mission(depot)?;
+    let status = depot_mission.handler_state();
+    let current = depot_mission
         .current()
         .known()
         .unwrap_or(MissionType::Repair);
@@ -2072,9 +2072,9 @@ pub(crate) fn mission_repair(
                 status != 1,
             );
         }
-        let building = sim.substrate.entities.get_mut(depot)?;
+        let (building, mission) = sim.substrate.entities.get_mut_with_mission(depot)?;
         if status == 2 {
-            building.mission.set_handler_state(1);
+            mission.set_handler_state(1);
         }
         // `0x0044C17D`: state1 waits for SpecialAnimThree (slot 12, +0x58C),
         // the one-shot anim raising the arm, to end before asking for Guard.
@@ -2135,8 +2135,7 @@ pub(crate) fn mission_repair(
         {
             sim.substrate
                 .entities
-                .get_mut(depot)?
-                .mission
+                .mission_mut(depot)?
                 .set_handler_state(1);
             return Some(3);
         }
@@ -2217,9 +2216,9 @@ pub(crate) fn mission_repair(
             }
             return Some(rate);
         }
-        let contact = sim.substrate.entities.get(unit)?;
+        let (contact, contact_core) = sim.substrate.entities.get_with_core(unit)?;
         let typ = sim.object_type(contact.type_ref(), rules)?;
-        let damaged = !contact.health.is_full(typ.strength);
+        let damaged = !contact_core.health().is_full(typ.strength);
         let manual_reload = typ.manual_reload;
         let reply =
             radio::transmit_to_contact(sim, depot, RadioMessage::RepairTick, rules, frame_effects);
@@ -2246,8 +2245,8 @@ pub(crate) fn mission_repair(
                 // `0x0044C4E1..C4EE`: reset the depot's handler cursor and
                 // mark its BuildingReady latch after On_Sold has removed the
                 // admitted contact, before returning through the common tail.
-                let building = sim.substrate.entities.get_mut(depot)?;
-                building.mission.set_handler_state(0);
+                let (building, mission) = sim.substrate.entities.get_mut_with_mission(depot)?;
+                mission.set_handler_state(0);
                 building.mission_leaf.set_building_ready_latch(1);
                 return Some(rate);
             }
@@ -2264,15 +2263,19 @@ pub(crate) fn mission_repair(
                 .emit(SimSoundEvent::Repairing { owner, type_id });
             sim.substrate
                 .entities
-                .get_mut(depot)?
-                .mission
+                .mission_mut(depot)?
                 .set_handler_state(2);
-            let damaged = sim.substrate.entities.get(depot).and_then(|e| {
-                sim.object_type(e.type_ref(), rules).map(|o| {
-                    e.health
-                        .compare_ratio(o.strength, rules.general.condition_yellow)
+            let damaged = sim
+                .substrate
+                .entities
+                .get_with_core(depot)
+                .and_then(|(e, core)| {
+                    sim.object_type(e.type_ref(), rules).map(|o| {
+                        core.health()
+                            .compare_ratio(o.strength, rules.general.condition_yellow)
+                    })
                 })
-            }) != Some(Ordering::Greater);
+                != Some(Ordering::Greater);
             set_building_anim_slot(
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
@@ -2336,10 +2339,10 @@ pub(crate) fn mission_repair(
                 .mission_leaf
                 .start_building_repair_progress(now as i32);
         } else {
-            let contact = sim.substrate.entities.get(unit)?;
+            let (contact, contact_core) = sim.substrate.entities.get_with_core(unit)?;
             let typ = sim.object_type(contact.type_ref(), rules)?;
             if matches!(
-                contact.health.compare_ratio(typ.strength, 1.0),
+                contact_core.health().compare_ratio(typ.strength, 1.0),
                 Ordering::Equal | Ordering::Unordered
             ) && contact.locomotor.as_ref().is_some_and(|l| !l.is_powered())
             {
@@ -2419,8 +2422,7 @@ pub(crate) fn mission_repair(
                 );
                 sim.substrate
                     .entities
-                    .get_mut(depot)?
-                    .mission
+                    .mission_mut(depot)?
                     .set_handler_state(1);
             }
             _ => {
@@ -2467,8 +2469,7 @@ pub(crate) fn mission_repair(
                 );
                 sim.substrate
                     .entities
-                    .get_mut(depot)?
-                    .mission
+                    .mission_mut(depot)?
                     .set_handler_state(1);
                 release_contact(sim, rules, depot, unit, false, frame_effects);
             }
@@ -2541,7 +2542,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default()
         ));
         assert_eq!(repair_request(&mut sim, &rules, 1), RadioResponse::Negatory);
-        assert_eq!(sim.substrate.entities.get(1).unwrap().health.current(), 100);
+        assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 100);
         assert_eq!(sim.houses[&owner].economy().credits(), 10_000);
         assert_eq!(sim.houses[&owner].economy().spent_credits(), 0);
     }
@@ -2618,7 +2619,7 @@ mod tests {
         let owner_id = interner.intern("Americans");
         let type_name = type_id;
         let type_id = interner.intern(type_id);
-        let mut ge = GameEntity::new_at_frame_zero_for_test(
+        let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
             sid,
             rx,
             ry,
@@ -2650,7 +2651,7 @@ mod tests {
                 CellListInsertion::PrependNonBuilding,
             );
         }
-        entities.insert(ge);
+        entities.insert_with_hot_for_test(ge, ge_hot);
         entities
             .status_mut_for_test(sid)
             .unwrap()
@@ -2778,8 +2779,7 @@ mod tests {
         );
 
         assert_eq!(response, RadioResponse::Roger);
-        let tank = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(tank.health.current(), 108);
+        assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 108);
         let house = sim.houses.get(&owner).unwrap();
         assert_eq!(house.economy().credits(), 9_998);
         assert_eq!(house.economy().spent_credits(), 2);
@@ -2797,8 +2797,12 @@ mod tests {
         sim.substrate
             .mission_assign_exact(DEPOT, MissionId::from_known(MissionType::Repair), 0)
             .unwrap();
-        let building = sim.substrate.entities.get_mut(DEPOT).unwrap();
-        building.mission.set_handler_state(2);
+        let (building, mission) = sim
+            .substrate
+            .entities
+            .get_mut_with_mission(DEPOT)
+            .unwrap();
+        mission.set_handler_state(2);
         building.mission_leaf.start_building_repair_progress(0);
         assert_eq!(
             mission_repair(
@@ -2837,9 +2841,8 @@ mod tests {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(DEPOT)
+                .mission(DEPOT)
                 .unwrap()
-                .mission
                 .handler_state(),
             2
         );
@@ -2918,12 +2921,12 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
 
-        let unit = sim.substrate.entities.get(1).unwrap();
+        let unit_mission = sim.substrate.entities.mission(1).unwrap();
         assert_eq!(
-            unit.mission.current(),
+            unit_mission.current(),
             MissionId::from_known(MissionType::Guard)
         );
-        assert_eq!(unit.mission.queued(), MissionId::NONE);
+        assert_eq!(unit_mission.queued(), MissionId::NONE);
         assert_eq!(delay, 27, "native Guard base26 plus seed1 draw1");
     }
 
@@ -2954,9 +2957,8 @@ mod tests {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(DEPOT)
+            .mission_mut_for_test(DEPOT)
             .unwrap()
-            .mission
             .set_handler_state(1);
         crate::sim::building_art::set_building_anim_slot(
             sim.object_placement_scope_depth(),
@@ -2992,7 +2994,7 @@ mod tests {
         .unwrap();
         let guard = MissionId::from_known(MissionType::Guard);
         let asked_for_guard = |sim: &Simulation| {
-            let mission = &sim.substrate.entities.get(DEPOT).unwrap().mission;
+            let mission = sim.substrate.entities.mission(DEPOT).unwrap();
             mission.queued() == guard || mission.current() == guard
         };
         let visit = |sim: &mut Simulation| {
@@ -3114,9 +3116,8 @@ mod tests {
         .unwrap();
         sim.substrate
             .entities
-            .get_mut(DEPOT)
+            .mission_mut_for_test(DEPOT)
             .unwrap()
-            .mission
             .set_handler_state(1);
         let rng = sim.scenario_rng.state();
         assert_eq!(

@@ -142,11 +142,11 @@ fn rad_damage_fires_on_application_delay_boundary_only() {
     assert_eq!(native_row(15, 5)["admitted"], false);
     rad_frame(&mut sim, &rules, 15);
     assert_eq!(
-        i64::from(sim.substrate.entities.get(inf).unwrap().health.current()),
+        i64::from(sim.substrate.entities.health(inf).unwrap().current()),
         native_row(15, 0)["final_health"].as_i64().unwrap()
     );
     assert_eq!(
-        i64::from(sim.substrate.entities.get(tank).unwrap().health.current()),
+        i64::from(sim.substrate.entities.health(tank).unwrap().current()),
         native_row(15, 5)["final_health"].as_i64().unwrap()
     );
 
@@ -157,8 +157,8 @@ fn rad_damage_fires_on_application_delay_boundary_only() {
     assert_eq!(native_row(16, 0)["admitted"], true);
     assert_eq!(native_row(16, 5)["admitted"], true);
     rad_frame(&mut sim, &rules, 16);
-    let inf_hp = sim.substrate.entities.get(inf).unwrap().health.current();
-    let tank_hp = sim.substrate.entities.get(tank).unwrap().health.current();
+    let inf_hp = sim.substrate.entities.health(inf).unwrap().current();
+    let tank_hp = sim.substrate.entities.health(tank).unwrap().current();
     assert_eq!(
         i64::from(inf_hp),
         native_row(16, 0)["final_health"].as_i64().unwrap()
@@ -175,11 +175,11 @@ fn rad_damage_fires_on_application_delay_boundary_only() {
     assert_eq!(native_row(17, 5)["admitted"], false);
     rad_frame(&mut sim, &rules, 17);
     assert_eq!(
-        sim.substrate.entities.get(inf).unwrap().health.current(),
+        sim.substrate.entities.health(inf).unwrap().current(),
         inf_hp
     );
     assert_eq!(
-        sim.substrate.entities.get(tank).unwrap().health.current(),
+        sim.substrate.entities.health(tank).unwrap().current(),
         tank_hp
     );
 }
@@ -200,9 +200,9 @@ fn gsi_04_07_damage_periodic_radiation_enters_direct_receiver_once() {
     irradiate(&mut sim, &rules, (5, 5), 500, 2);
 
     rad_frame(&mut sim, &rules, 16);
-    let target = sim.substrate.entities.get(tank).unwrap();
+    let target_health = sim.substrate.entities.health(tank).unwrap();
     assert_eq!(
-        target.health.current(),
+        target_health.current(),
         294,
         "raw 100 / VeteranArmor 1.5 = 66; ftol(66 x heavy 10%) = 6 once"
     );
@@ -270,7 +270,7 @@ fn radiation_skips_only_objects_in_the_air() {
             "Object AI descends before the radiation query"
         );
     }
-    let health = |id| sim.substrate.entities.get(id).unwrap().health.current();
+    let health = |id| sim.substrate.entities.health(id).unwrap().current();
     assert_eq!(health(high), 300, "in the air at 208");
     assert!(health(low) < 300, "not in the air below 208");
     assert!(
@@ -326,7 +326,7 @@ fn phobos_custom_radiation_type_damage_uses_the_bound_types_parameters() {
     irradiate_bound(&mut sim, &rules, (5, 5), 500, 2, Some("ToxicField"));
     rad_frame(&mut sim, &rules, 16);
     assert_eq!(
-        i64::from(sim.substrate.entities.get(bound).unwrap().health.current()),
+        i64::from(sim.substrate.entities.health(bound).unwrap().current()),
         50,
         "RadLevelMax=250 clamps the site level and RadLevelFactor=1.0 applies it"
     );
@@ -342,9 +342,8 @@ fn phobos_custom_radiation_type_damage_uses_the_bound_types_parameters() {
             stock
                 .substrate
                 .entities
-                .get(default)
+                .health(default)
                 .unwrap()
-                .health
                 .current()
         ),
         200,
@@ -369,7 +368,7 @@ fn phobos_independent_sites_at_one_center_damage_from_each_type() {
 
     rad_frame(&mut sim, &rules, 16);
     assert!(
-        sim.substrate.entities.get(victim).unwrap().health.current() < 300,
+        sim.substrate.entities.health(victim).unwrap().current() < 300,
         "both type groups commit damage at the shared cell"
     );
 }
@@ -391,15 +390,14 @@ fn phobos_building_radiation_uses_its_own_delay_and_immunity() {
     assert!(
         sim.substrate
             .entities
-            .get(building)
+            .health(building)
             .unwrap()
-            .health
             .current()
             < 750,
         "RadApplicationDelay.Building=16 applies on the frame boundary"
     );
     assert_eq!(
-        sim.substrate.entities.get(immune).unwrap().health.current(),
+        sim.substrate.entities.health(immune).unwrap().current(),
         750,
         "ImmuneToRadiation still skips the Phobos building path"
     );
@@ -418,7 +416,7 @@ fn phobos_type_application_delay_replaces_the_shared_foot_gate() {
     // The global gate is 16; this bound type asks for every frame.
     rad_frame(&mut sim, &rules, 5);
     assert_eq!(
-        i64::from(sim.substrate.entities.get(victim).unwrap().health.current()),
+        i64::from(sim.substrate.entities.health(victim).unwrap().current()),
         50,
         "ToxicField RadApplicationDelay=1 admits frame 5"
     );
@@ -438,9 +436,8 @@ fn phobos_zero_building_delay_keeps_buildings_immune() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(building)
+            .health(building)
             .unwrap()
-            .health
             .current(),
         750,
         "RadApplicationDelay.Building=0 leaves the building untouched"
@@ -467,7 +464,7 @@ fn phobos_radiation_skips_temporally_targeted_foot() {
 
     rad_frame(&mut sim, &rules, 16);
     assert_eq!(
-        i64::from(sim.substrate.entities.get(victim).unwrap().health.current()),
+        i64::from(sim.substrate.entities.health(victim).unwrap().current()),
         300,
         "TemporalTargetingMe skips the Foot radiation block"
     );
@@ -495,9 +492,8 @@ fn phobos_building_radiation_skips_temporally_targeted_structures() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(building)
+            .health(building)
             .unwrap()
-            .health
             .current(),
         750,
         "TemporalTargetingMe skips the Phobos building radiation branch"
@@ -515,7 +511,7 @@ fn phobos_detonate_warhead_no_full_still_applies_area_damage() {
 
     rad_frame(&mut sim, &rules, 16);
     assert_eq!(
-        i64::from(sim.substrate.entities.get(victim).unwrap().health.current()),
+        i64::from(sim.substrate.entities.health(victim).unwrap().current()),
         50,
         "Detonate=yes / Full=no commits the bare 250-point area call"
     );
@@ -532,7 +528,7 @@ fn phobos_detonate_warhead_with_zero_cell_spread_still_hits_the_target() {
 
     rad_frame(&mut sim, &rules, 16);
     assert_eq!(
-        i64::from(sim.substrate.entities.get(victim).unwrap().health.current()),
+        i64::from(sim.substrate.entities.health(victim).unwrap().current()),
         50,
         "DamageAreaWithTarget keeps the intended target when CellSpread=0"
     );
@@ -567,7 +563,7 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     // global target synthesizer. Its new Bullet takes the ordinary tail.
     let guard_visit = |sim: &mut crate::sim::world::Simulation, frame| {
         sim.session.set_binary_frame_for_test(frame);
-        let mission = &mut sim.substrate.entities.get_mut(deso).unwrap().mission;
+        let mission = sim.substrate.entities.mission_mut_for_test(deso).unwrap();
         mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Guard),
             suspended: mission.suspended(),
@@ -699,8 +695,8 @@ fn a_phobos_load_keeps_a_stock_field_hurting_and_fading() {
                 let health = sim
                     .substrate
                     .entities
-                    .get(victim)
-                    .map(|entity| i64::from(entity.health.current()));
+                    .health(victim)
+                    .map(|health| i64::from(health.current()));
                 assert_eq!(
                     health,
                     Some(200),

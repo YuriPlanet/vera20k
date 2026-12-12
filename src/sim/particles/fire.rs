@@ -628,15 +628,15 @@ fn damage_cell(
         let terrain = sim.map.resolved_terrain.as_ref();
         let receiver = match member {
             CellObjectMember::Entity(id) => {
-                sim.substrate.entities.get_with_status(id).map(|(entity, status)| {
+                sim.substrate.entities.get_with_core(id).map(|(entity, core)| {
                     let location = crate::sim::movement::ground_pose::object_location(
                         entity,
-                        status.on_bridge(),
+                        core.status().on_bridge(),
                         terrain,
                     );
                     (
                         [location.x, location.y, location.z],
-                        entity.health.current() > 0 && status.is_object_alive() && Some(id) != owner,
+                        core.is_alive() && core.status().is_object_alive() && Some(id) != owner,
                     )
                 })
             }

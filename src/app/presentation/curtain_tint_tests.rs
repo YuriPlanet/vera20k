@@ -875,9 +875,9 @@ fn ordinary_stock_gas_refresh_and_expiry_reach_the_infantry_shp_material() {
                 assert_eq!(sim.interner().resolve(shot.weapon_id), "ChaosAttack");
                 gas_shots.push(step);
             }
-            let entity = sim.entities().get(gi).expect("gas does not kill the GI");
+            let (entity, core) = sim.entities().get_with_core(gi).expect("gas does not kill the GI");
             assert_eq!(
-                entity.health.current(),
+                core.health().current(),
                 rules.object("E1").unwrap().strength
             );
             let now = entity.berserk.is_active();

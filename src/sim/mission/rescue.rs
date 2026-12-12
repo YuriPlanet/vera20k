@@ -61,7 +61,12 @@ pub(crate) fn mission_rescue(
     let Some(actor) = sim.substrate.entities.get(id) else {
         return 1;
     };
-    let state = actor.mission.handler_state();
+    let state = sim
+        .substrate
+        .entities
+        .mission(id)
+        .expect("Rescue receiver")
+        .handler_state();
     if state == 1 && actor.navigation.nav_com().is_none() {
         sim.substrate
             .entities
@@ -149,9 +154,8 @@ pub(crate) fn mission_rescue(
         }
         sim.substrate
             .entities
-            .get_mut(id)
+            .mission_mut(id)
             .expect("Rescue receiver")
-            .mission
             .set_handler_state(1);
         let owner = sim
             .substrate
@@ -191,8 +195,8 @@ pub(crate) fn mission_rescue(
     let mission = sim
         .substrate
         .entities
-        .get(id)
-        .and_then(|actor| actor.mission.current().known())
+        .mission(id)
+        .and_then(|mission| mission.current().known())
         .unwrap_or(MissionType::Rescue);
     rate_epilogue(rules, mission, &mut sim.scenario_rng)
 }

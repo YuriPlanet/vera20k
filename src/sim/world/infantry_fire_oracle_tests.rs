@@ -84,7 +84,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     row["rng_before"] = case["rng_initial"].clone();
     let mut fixture = SuppliedFootFixture::new(&row, rules);
     install_recorded_cell_coordinates(&mut fixture);
-    let (actor, mut hot) = fixture
+    let (_, mut hot) = fixture
         .sim
         .substrate
         .entities
@@ -99,7 +99,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         signed(&words[3]),
         signed(&words[4]),
     );
-    actor.health = Health::new(signed(&before["health"]));
+    *hot.health_mut() = Health::new(signed(&before["health"]));
     hot.status_mut()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(before["limbo"] != 0);
@@ -117,11 +117,11 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             signed(&before["rearm_timer_words"][2]),
         ));
     let target_id = fixture.id(&case["input"]["target"]).unwrap();
-    let (target, target_status) = fixture
+    let (target, mut target_hot) = fixture
         .sim
         .substrate
         .entities
-        .get_mut_with_status_for_test(target_id)
+        .hot_slot_mut_for_test(target_id)
         .unwrap();
     let before = &case["target_before"];
     let position = xyz(&before["position"]);
@@ -136,15 +136,21 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     target
         .position
         .set_exact_z_leptons_for_test(Some(position[2]));
-    target_status.set_on_bridge_for_test(before["on_bridge"] != 0);
-    target.health = Health::new(signed(&before["health"]));
-    target_status
+    target_hot
+        .status_mut()
+        .set_on_bridge_for_test(before["on_bridge"] != 0);
+    *target_hot.health_mut() = Health::new(signed(&before["health"]));
+    target_hot
+        .status_mut()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(before["limbo"] != 0);
-    target_status
+    target_hot
+        .status_mut()
         .lifecycle_mut_for_test()
         .set_object_alive_for_test(before["alive"] != 0);
-    target.mission.apply_test_fixture(MissionTestFixture {
+    target_hot
+        .mission_mut()
+        .apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(signed(&before["mission"])),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(signed(&before["queued"])),
@@ -196,14 +202,16 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
 }
 
 fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
-    let (actor, actor_status) = fixture
+    let (actor, actor_hot) = fixture
         .sim
         .substrate
         .entities
-        .get_with_status(fixture.actor)
+        .get_with_hot(fixture.actor)
         .unwrap();
+    let actor_status = actor_hot.status();
+    let actor_mission = actor_hot.mission();
     let leaf = actor.mission_leaf.as_infantry().unwrap();
-    let stage = fixture.sim.substrate.entities.stage(fixture.actor).unwrap();
+    let stage = actor_hot.stage();
     let words = &expected["stage_timer_words"];
     let position = position_world_coord(&actor.position);
     assert_eq!(
@@ -245,17 +253,17 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
     );
     // +104 is caller stack residue, excluded by the shared timer owner.
     assert_eq!(
-        actor.mission.current().raw(),
+        actor_mission.current().raw(),
         signed(&expected["mission"]),
         "{name}: mission"
     );
     assert_eq!(
-        actor.mission.queued().raw(),
+        actor_mission.queued().raw(),
         signed(&expected["queued"]),
         "{name}: queue"
     );
     assert_eq!(
-        actor.mission.handler_state(),
+        actor_mission.handler_state(),
         signed(&expected["status"]) as u32,
         "{name}: status"
     );
@@ -271,8 +279,8 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
     );
     assert_eq!(
         (
-            actor.mission.dispatch_timer().start_frame(),
-            actor.mission.dispatch_timer().delay()
+            actor_mission.dispatch_timer().start_frame(),
+            actor_mission.dispatch_timer().delay()
         ),
         (
             signed(&expected["dispatch_timer_words"][0]),
@@ -280,12 +288,6 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         ),
         "{name}: dispatch clock"
     );
-    let actor_hot = fixture
-        .sim
-        .substrate
-        .entities
-        .hot_of(fixture.actor)
-        .unwrap();
     assert_eq!(
         actor_hot.attack_target().target(),
         fixture.target(&expected["target"]),
@@ -340,7 +342,7 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: passive targeting"
     );
     assert_eq!(
-        actor.health.current(),
+        actor_hot.health().current(),
         signed(&expected["health"]),
         "{name}: HP"
     );
@@ -664,7 +666,8 @@ fn assert_memberships(sim: &Simulation, expected: &Value, ids: &BTreeMap<String,
 
 fn assert_target(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
     let id = fixture.id(&expected["pointer"]).unwrap();
-    let (target, target_status) = fixture.sim.substrate.entities.get_with_status(id).unwrap();
+    let (target, target_hot) = fixture.sim.substrate.entities.get_with_hot(id).unwrap();
+    let target_status = target_hot.status();
     let position = position_world_coord(&target.position);
     assert_eq!(
         [position.x, position.y, position.z],
@@ -672,17 +675,17 @@ fn assert_target(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: target XYZ"
     );
     assert_eq!(
-        target.health.current(),
+        target_hot.health().current(),
         signed(&expected["health"]),
         "{name}: MTNK damage"
     );
     assert_eq!(
-        target.mission.current().raw(),
+        target_hot.mission().current().raw(),
         signed(&expected["mission"]),
         "{name}: MTNK mission"
     );
     assert_eq!(
-        target.mission.queued().raw(),
+        target_hot.mission().queued().raw(),
         signed(&expected["queued"]),
         "{name}: MTNK queue"
     );
@@ -986,15 +989,15 @@ fn original_single_listener_expiry_clears_pending_shot_and_shortens_passive_time
                 assert_source(&fixture, &expiry["before"], name);
                 assert_rng(&fixture.sim, &expiry["rng_before"], name);
                 let target_id = fixture.id(&case["input"]["target"]).unwrap();
-                let (target, target_status) = fixture
+                let (target, target_hot) = fixture
                     .sim
                     .substrate
                     .entities
-                    .get_with_status(target_id)
+                    .get_with_hot(target_id)
                     .unwrap();
                 let owner = target.owner();
-                let health = target.health.current();
-                let alive = target_status.is_object_alive();
+                let health = target_hot.health().current();
+                let alive = target_hot.status().is_object_alive();
                 let xyz = xyz(&case["target_before"]["position"]);
                 // Original direct51AA10(control1), with the expired pointer
                 // STILL alive and registered. Do not substitute UnInit or a

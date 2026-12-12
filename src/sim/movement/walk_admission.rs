@@ -927,10 +927,10 @@ pub(super) fn walk_failed_path_receiver(
     id: u64,
     rules: &RuleSet,
 ) -> Result<(), String> {
-    let actor = entities
-        .get(id)
+    let mission = entities
+        .mission(id)
         .ok_or("retired Walk failed-path receiver")?;
-    if actor.mission.effective().raw() == 15 {
+    if mission.effective().raw() == 15 {
         crate::sim::mission::authority::leave_target_represented(
             entities,
             &mut *call_follow_ups,
@@ -1092,13 +1092,13 @@ mod tests {
             .expect("the response completes");
 
         assert!(retry.is_none());
-        let walker = sim.substrate.entities.get(id).unwrap();
+        let (walker, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         assert_eq!(
-            walker.mission.effective().known(),
+            hot.mission().effective().known(),
             Some(MissionType::Attack)
         );
         assert_eq!(
-            sim.substrate.entities.attack_target_of(id),
+            hot.attack_target().target(),
             Some(TargetKind::Entity(900))
         );
         assert_eq!(

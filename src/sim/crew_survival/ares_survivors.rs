@@ -346,8 +346,8 @@ impl Simulation {
                             effects,
                         )
                     {
-                        if let Some(pilot) = self.substrate.entities.get_mut(id) {
-                            pilot.health.set(saved.health().max(10) / 2);
+                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                            health.set(saved.health().max(10) / 2);
                             pilot.veterancy.inherit_raw(saved.experience());
                         }
                         let (point, spot) = ares_survivor_spot(
@@ -455,8 +455,8 @@ impl Simulation {
                             .entities
                             .get(unit_id)
                             .map(|unit| unit.veterancy.raw());
-                        if let Some(pilot) = self.substrate.entities.get_mut(id) {
-                            pilot.health.set(pilot.health.current() / 2);
+                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                            health.set(health.current() / 2);
                             if let Some(raw) = experience {
                                 pilot.veterancy.inherit_raw(raw);
                             }

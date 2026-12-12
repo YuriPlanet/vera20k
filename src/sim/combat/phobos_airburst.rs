@@ -222,15 +222,16 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             ext.targeting_distance_cylindrical(globals),
         );
         for techno_id in technos {
-            let Some((techno, status)) = world.substrate.entities.get_with_status(techno_id) else {
+            let Some((techno, core)) = world.substrate.entities.get_with_core(techno_id) else {
                 continue;
             };
+            let status = core.status();
             // `IsInPlayfield && IsOnMap && IsAlive && Health > 0 && !InLimbo
             // && !IsSinking`: a sinking ship keeps Health 1 and IsAlive.
             if !status.in_playfield()
                 || !status.cell_marked()
                 || !status.is_object_alive()
-                || techno.health.current() <= 0
+                || !core.is_alive()
                 || status.in_limbo()
                 || techno.sinking.is_active()
             {
@@ -909,10 +910,11 @@ fn cell_spread_technos(
         _ => Vec::new(),
     };
     for id in tracked {
-        let Some((entity, status)) = entities.get_with_status(id) else {
+        let Some((entity, core)) = entities.get_with_core(id) else {
             continue;
         };
-        if !status.is_object_alive() || !status.cell_marked() || entity.health.current() <= 0 {
+        let status = core.status();
+        if !status.is_object_alive() || !status.cell_marked() || !core.is_alive() {
             continue;
         }
         let mut location = crate::sim::movement::ground_pose::object_get_coords(
@@ -1190,7 +1192,7 @@ fn allowed_splits_target(
     target: u64,
     use_weapon_targeting: bool,
 ) -> bool {
-    let Some(entity) = entities.get(target) else {
+    let Some((entity, core)) = entities.get_with_core(target) else {
         return false;
     };
     if !use_weapon_targeting {
@@ -1252,7 +1254,7 @@ fn allowed_splits_target(
         cell_has_bridge_head(resolved_terrain, cell),
     ) || !super::crit::techno_eligible(entity.category(), targeting.can_target)
         || !super::health_in_threshold(
-            entity.health.current(),
+            core.health().current(),
             object.strength,
             targeting.min_health,
             targeting.max_health,

@@ -568,11 +568,11 @@ fn a_computer_spy_attacking_a_power_plant_goes_in() {
     let mut captured = false;
     assert!(
         run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
-            let Some((spy, status)) = sim.entities().get_with_status(spy) else {
+            let Some((_, spy_hot)) = sim.entities().get_with_hot(spy) else {
                 return true;
             };
-            captured |= spy.mission.current() == MissionId::from_known(MissionType::Capture);
-            !status.is_object_alive()
+            captured |= spy_hot.mission().current() == MissionId::from_known(MissionType::Capture);
+            !spy_hot.status().is_object_alive()
         }),
         "the spy never went in"
     );

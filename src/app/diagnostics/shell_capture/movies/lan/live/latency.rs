@@ -1051,7 +1051,7 @@ mod tests {
         let mut sim = crate::sim::world::Simulation::new();
         let owner = sim.intern("Human");
         let typ = sim.intern("MTNK");
-        let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             7,
             10,
             10,
@@ -1079,7 +1079,11 @@ mod tests {
         entity
             .foot_speed
             .set_speed_fraction_native_bits(fraction.to_bits());
-        crate::app::match_diagnostics::ActorMotionObservation::read(&sim, &entity)
+        sim.entities_mut_for_test().insert_pair((entity, hot));
+        crate::app::match_diagnostics::ActorMotionObservation::read(
+            &sim,
+            sim.entities().get(7).unwrap(),
+        )
     }
 
     #[test]

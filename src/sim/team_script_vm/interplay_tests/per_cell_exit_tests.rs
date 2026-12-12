@@ -44,9 +44,8 @@ fn grizzly(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
 /// blows it up before the Foot exit runs.
 fn retreat(sim: &mut Simulation, id: u64) {
     sim.entities_mut_for_test()
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Retreat), 0);
 }
 
@@ -150,10 +149,10 @@ fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
         if !sim.entities().contains(id) {
             break;
         }
-        let actor = sim.entities().get(id).unwrap();
+        let (actor, actor_hot) = sim.entities().get_with_hot(id).unwrap();
         let cell = (actor.position.rx(), actor.position.ry());
         moved |= cell != (12, 12);
-        last = Some((cell, actor.mission.current(), actor.navigation.nav_com()));
+        last = Some((cell, actor_hot.mission().current(), actor.navigation.nav_com()));
         let commands = sim.take_due_commands();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
     }

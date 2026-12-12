@@ -1212,14 +1212,14 @@ pub(crate) fn emit_bunker_wall_anim(
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = bunker_wall_events;
-    let Some(b) = substrate.entities.get(building_id) else {
+    let Some((b, b_core)) = substrate.entities.get_with_core(building_id) else {
         return;
     };
     let Some(object) = interner.object_type(b.type_ref(), rules) else {
         return;
     };
     let damaged = at_or_below_condition_yellow(
-        b.health.current(),
+        b_core.health().current(),
         object.strength,
         rules.general.condition_yellow,
     );
@@ -1311,7 +1311,7 @@ mod tests {
     ) {
         let owner_id = interner.intern(owner);
         let type_id = interner.intern("NATBNK");
-        let mut ge = GameEntity::new_at_frame_zero_for_test(
+        let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
             sid,
             10,
             10,
@@ -1326,7 +1326,7 @@ mod tests {
             false,
         );
         ge.building.bunker_runtime = Some(BunkerRuntime::idle());
-        entities.insert(ge);
+        entities.insert_with_hot_for_test(ge, ge_hot);
     }
 
     fn spawn_tank(
@@ -1349,7 +1349,7 @@ mod tests {
     ) {
         let owner_id = interner.intern(owner);
         let type_id = interner.intern(type_name);
-        let mut ge = GameEntity::new_at_frame_zero_for_test(
+        let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
             sid,
             rx,
             ry,
@@ -1372,7 +1372,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .ensure_installed_track_state();
-        entities.insert(ge);
+        entities.insert_with_hot_for_test(ge, ge_hot);
     }
 
     /// The install's +214 clear (`0x00459315`) also drops a network game's
@@ -1574,9 +1574,8 @@ mod tests {
             [crate::sim::world::LifecycleOutput::FollowReleased { stable_id: 1 }],
             "UpdateBunker clears membership before Deselect releases Follow"
         );
-        let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(
-            unit.mission.current(),
+            sim.substrate.entities.mission(1).unwrap().current(),
             MissionId::from_known(MissionType::Guard)
         );
 
@@ -1792,10 +1791,10 @@ mod tests {
             !sim.substrate.entities.is_object_alive(2),
             "the bunker dies to the splash"
         );
-        let (tank, tank_status) = sim.substrate.entities.get_with_status(1).unwrap();
-        assert!(tank_status.is_object_alive(), "the installed tank survives");
+        let (tank, tank_core) = sim.substrate.entities.get_with_core(1).unwrap();
+        assert!(tank_core.status().is_object_alive(), "the installed tank survives");
         assert_eq!(
-            tank.health.current(),
+            tank_core.health().current(),
             400,
             "the gate nullified, not reduced"
         );
@@ -1889,7 +1888,7 @@ mod tests {
         );
         // The rival-arena drive can leave fixture damage; only the splash's
         // own delta is asserted.
-        let tank_hp_before = sim.substrate.entities.get(tank).unwrap().health.current();
+        let tank_hp_before = sim.substrate.entities.health(tank).unwrap().current();
 
         // The shot's impact: the bunker's target coordinate.
         let impact = {
@@ -1942,13 +1941,13 @@ mod tests {
             !sim.substrate.entities.is_object_alive(bunker),
             "the bunker dies to the splash"
         );
-        let (tank_after, tank_after_status) = sim.substrate.entities.get_with_status(tank).unwrap();
+        let (tank_after, tank_after_core) = sim.substrate.entities.get_with_core(tank).unwrap();
         assert!(
-            tank_after_status.is_object_alive(),
+            tank_after_core.status().is_object_alive(),
             "the installed tank survives the splash"
         );
         assert_eq!(
-            tank_after.health.current(),
+            tank_after_core.health().current(),
             tank_hp_before,
             "the gate nullified the tank's record"
         );
@@ -2125,6 +2124,7 @@ mod tests {
         // again while the bunker is held stores the bunker again.
         for _ in 0..2 {
             let held = stored(&sim, 3, &rules);
+            let mission = sim.substrate.entities.mission(3).unwrap();
             let (receiver, attack_target, passive_scan) = sim
                 .substrate
                 .entities
@@ -2132,6 +2132,7 @@ mod tests {
                 .unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                 receiver,
+                mission,
                 attack_target,
                 passive_scan,
                 tank,

@@ -161,11 +161,11 @@ impl Simulation {
                 .and_then(|house| house.base_center())
                 .or_else(|| {
                     self.entities()
-                        .values_with_status()
-                        .find(|(e, status)| {
-                            e.owner() == owner && status.is_live_on_map(e.is_alive())
+                        .iter_with_core()
+                        .find(|(_, e, core)| {
+                            e.owner() == owner && core.status().is_live_on_map(core.is_alive())
                         })
-                        .map(|(e, _)| (e.position.rx(), e.position.ry()))
+                        .map(|(_, e, _)| (e.position.rx(), e.position.ry()))
                 })
                 .ok_or("VERA:CheatNoBase")?,
         };

@@ -512,8 +512,12 @@ pub(crate) fn spawn_parachuted(
     };
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::Queue(passenger, mission));
-    if let Some(rider) = sim.substrate.entities.get_mut(passenger) {
-        crate::sim::mission::authority::queue_entity_mission_deferred(rider, mission);
+    if let Some((rider, rider_mission)) = sim.substrate.entities.get_mut_with_mission(passenger) {
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            rider,
+            rider_mission,
+            mission,
+        );
     }
     if category != EntityCategory::Infantry {
         return Ok(());
@@ -853,7 +857,7 @@ mod tests {
             .unwrap()
             .snap(0x8000, 0);
 
-        let mut passenger = GameEntity::new_at_frame_zero_for_test(
+        let (mut passenger, passenger_hot) = GameEntity::new_at_frame_zero_for_test(
             passenger_id,
             50,
             20,
@@ -870,7 +874,9 @@ mod tests {
         passenger.set_is_voxel_for_test(false);
         passenger.set_sub_cell_for_test(Some(2));
         passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(aircraft_id, false));
-        sim.substrate.entities.insert(passenger);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(passenger, passenger_hot);
     }
 
     fn set_ammo(entities: &mut EntityStore, id: u64, ammo: i32) {
@@ -1293,7 +1299,7 @@ mod tests {
         let mut sim = Simulation::new();
         insert_loaded_paradrop_pair(&mut sim, 1, 2);
         sim.substrate.entities.remove(2);
-        let mut tank = GameEntity::new_at_frame_zero_for_test(
+        let (mut tank, tank_hot) = GameEntity::new_at_frame_zero_for_test(
             2,
             50,
             20,
@@ -1308,7 +1314,9 @@ mod tests {
             true,
         );
         tank.set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
-        sim.substrate.entities.insert(tank);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(tank, tank_hot);
         let plane_z = 1500;
         let plane = sim.substrate.entities.get_mut(1).unwrap();
         plane.position.put_world_xy([50 * 256 + 30, 20 * 256 + 200]);
@@ -1428,12 +1436,12 @@ mod tests {
                     .any(|call| matches!(call, Observed::DoAction(..))),
                 "a Unit plays no Paradrop action: {observed:?}"
             );
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let mission = sim.substrate.entities.mission(id).unwrap();
             assert!(
-                entity.mission.queued() == expected || entity.mission.current() == expected,
+                mission.queued() == expected || mission.current() == expected,
                 "{kind} human={human}: requested {expected:?}, current {:?}, queued {:?}",
-                entity.mission.current(),
-                entity.mission.queued()
+                mission.current(),
+                mission.queued()
             );
         }
     }
@@ -1558,7 +1566,7 @@ mod tests {
             "{observed:?}"
         );
         assert_eq!(
-            sim.substrate.entities.get(id).unwrap().mission.queued(),
+            sim.substrate.entities.mission(id).unwrap().queued(),
             MissionId::NONE
         );
     }

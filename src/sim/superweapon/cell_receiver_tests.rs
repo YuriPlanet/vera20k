@@ -201,13 +201,14 @@ fn held_infantry_survives_launch(name: &str) {
         .collect::<Vec<_>>();
     launch_command(&mut sim, &rules, name, 0, 0);
     for id in [held, twin] {
-        let (object, status) = sim
+        let (object, core) = sim
             .substrate
             .entities
-            .get_with_status(id)
+            .get_with_core(id)
             .expect("unmarked object retained");
+        let status = core.status();
         assert_eq!(
-            object.health.current(),
+            core.health().current(),
             100,
             "{name} must use marked cell membership: {id}"
         );
@@ -221,8 +222,8 @@ fn held_infantry_survives_launch(name: &str) {
     assert!(
         sim.substrate
             .entities
-            .get(marked)
-            .is_none_or(|object| object.health.current() == 0),
+            .health(marked)
+            .is_none_or(|health| health.current() == 0),
         "marked control receives the launch"
     );
     assert_eq!(
@@ -575,9 +576,8 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
     // Keep it alive through the nested DeathWeapon without setting IC first.
     sim.substrate
         .entities
-        .get_mut(tank)
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(10_000);
     let boomer = sim
         .construct_object_limbo_at_height(
@@ -641,13 +641,13 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         status.set_on_bridge_for_test(true);
     }
     launch_command(&mut sim, &rules, "IC", 5, 5);
-    let (current, current_status) = sim.substrate.entities.get_with_status(boomer).unwrap();
+    let current_core = sim.substrate.entities.core_of(boomer).unwrap();
     assert!(
-        current.health.current() == 0 && !current_status.on_bridge(),
+        current_core.health().current() == 0 && !current_core.status().on_bridge(),
         "nested fallout relayers the retained current receiver"
     );
-    let (recipient, recipient_status) = sim.substrate.entities.get_with_status(tank).unwrap();
-    assert!(!recipient_status.on_bridge() && recipient.health.current() > 0);
+    let (recipient, recipient_core) = sim.substrate.entities.get_with_core(tank).unwrap();
+    assert!(!recipient_core.status().on_bridge() && recipient_core.health().current() > 0);
     assert!(
         recipient.invulnerability.is_none(),
         "native deck traversal prepends tank after boomer; current boomer then has no successor"

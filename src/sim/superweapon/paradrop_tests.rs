@@ -557,13 +557,13 @@ fn send_paradrop_planes_matches_native() {
         let [plane] = planes(&sim)[..] else {
             panic!("one plane: {row}");
         };
-        let entity = sim.substrate.entities.get(plane).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(plane).unwrap();
         assert!(entity.is_mission_only());
         assert_eq!(
-            entity.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::ParadropApproach)
         );
-        assert_eq!(entity.mission.queued(), MissionId::NONE);
+        assert_eq!(hot.mission().queued(), MissionId::NONE);
         assert_eq!(
             sim.substrate.entities.attack_target_of(plane),
             Some(TargetKind::Cell(TARGET.0, TARGET.1))
@@ -678,8 +678,8 @@ fn spawn_parachuted_matches_native() {
             .collect();
         assert_eq!(after, expected, "{row}");
         if let Some(Observed::Queue(_, mission)) = expected.first() {
-            let entity = sim.substrate.entities.get(passenger).unwrap();
-            assert_eq!(entity.mission.queued(), *mission, "{row}");
+            let entity_mission = sim.substrate.entities.mission(passenger).unwrap();
+            assert_eq!(entity_mission.queued(), *mission, "{row}");
         }
     }
 }

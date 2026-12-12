@@ -1122,7 +1122,7 @@ fn a_unit_with_the_yard_flag_is_not_a_construction_yard() {
         ),
         (2, "YARDU", crate::map::entities::EntityCategory::Unit),
     ] {
-        sim.substrate.entities.insert(
+        sim.substrate.entities.insert_pair(
             crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                 id,
                 12,

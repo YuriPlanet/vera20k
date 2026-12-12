@@ -52,16 +52,16 @@ fn until(
         sim.session.binary_frame(),
         sim.substrate
             .entities
-            .values()
-            .map(|e| (
+            .iter_with_hot()
+            .map(|(_, e, hot)| (
                 sim.interner.resolve(e.type_ref()),
                 e.position,
-                e.mission.current(),
+                hot.mission().current(),
                 e.is_fully_deployed(),
                 e.unit_deploying(),
                 e.landing_for_deploy(),
                 e.navigation.nav_com(),
-                sim.substrate.entities.attack_target_of(e.stable_id())
+                hot.attack_target().target()
             ))
             .collect::<Vec<_>>()
     );

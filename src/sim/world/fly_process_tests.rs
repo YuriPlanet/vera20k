@@ -350,13 +350,17 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             .unwrap()
             .set_for_test(Some(TargetKind::Entity(TARGET)));
     }
-    let (entity, status) = sim
+    let (entity, mut hot) = sim
         .substrate
         .entities
-        .get_mut_with_status_for_test(AIRCRAFT)
+        .hot_slot_mut_for_test(AIRCRAFT)
         .unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
-    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     entity.position.set_rx_for_test(x as u16);
     entity.position.set_ry_for_test(y as u16);
     entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -364,9 +368,10 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     entity
         .position
         .set_exact_z_leptons_for_test(Some(int(input, "z", 1500) as i32));
-    entity.health.set_for_test(int(input, "health", 150) as i32);
+    hot.health_mut()
+        .set_for_test(int(input, "health", 150) as i32);
     entity.barrel_facing = Some(FacingClass::new(facing, rot));
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(int(input, "mission", 2) as i32),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(int(input, "queued", -1) as i32),
@@ -391,7 +396,8 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     if flag(input, "loaner", false) {
         entity.seldom.mission_only.mark();
     }
-    status.set_in_playfield_for_test(flag(input, "in_playfield", true));
+    hot.status_mut()
+        .set_in_playfield_for_test(flag(input, "in_playfield", true));
     entity
         .mission_leaf
         .set_aircraft_action_latch(flag(input, "locked", false));
@@ -441,7 +447,7 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let owner = sim.substrate.entities.get(AIRCRAFT).unwrap().owner();
     if input["target"].is_array() {
         let [tx, ty, tz] = ints(&input["target"], [0; 3]);
-        let mut target = GameEntity::new_at_frame_zero_for_test(
+        let (mut target, target_hot) = GameEntity::new_at_frame_zero_for_test(
             TARGET,
             (tx / 256) as u16,
             (ty / 256) as u16,
@@ -462,7 +468,9 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             .position
             .set_sub_y_for_test(SimFixed::from_num(ty % 256));
         target.position.set_exact_z_leptons_for_test(Some(tz));
-        sim.substrate.entities.insert(target);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(target, target_hot);
         sim.substrate
             .entities
             .status_mut_for_test(TARGET)
@@ -474,7 +482,7 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     if dock.is_object() {
         let [bx, by] = ints(&dock["origin"], [0, 0]);
         let [width, height] = ints(&dock["foundation"], [3, 2]);
-        let mut building = GameEntity::new_at_frame_zero_for_test(
+        let (mut building, building_hot) = GameEntity::new_at_frame_zero_for_test(
             DOCK,
             bx as u16,
             by as u16,
@@ -510,7 +518,9 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
                 .radio_contacts
                 .insert(DOCK);
         }
-        sim.substrate.entities.insert(building);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(building, building_hot);
         sim.substrate
             .entities
             .status_mut_for_test(DOCK)
@@ -561,7 +571,7 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         .enumerate()
     {
         let [x, y, z] = ints(&techno["xyz"], [0; 3]);
-        let mut unit = GameEntity::new_at_frame_zero_for_test(
+        let (mut unit, unit_hot) = GameEntity::new_at_frame_zero_for_test(
             10 + n as u64,
             (x / 256) as u16,
             (y / 256) as u16,
@@ -584,7 +594,9 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         unit.position
             .set_sub_y_for_test(SimFixed::from_num(y % 256));
         unit.position.set_exact_z_leptons_for_test(Some(z));
-        sim.substrate.entities.insert(unit);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(unit, unit_hot);
         {
             let status = sim
                 .substrate
@@ -608,7 +620,7 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         let [bx, by] = ints(&building["origin"], [0, 0]);
         let [width, height] = ints(&building["foundation"], [2, 2]);
         let kind = BUILDING_TYPES[int(building, "type", 0) as usize];
-        let mut structure = GameEntity::new_at_frame_zero_for_test(
+        let (mut structure, structure_hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             bx as u16,
             by as u16,
@@ -631,7 +643,9 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             .type_facts
             .set_foundation_for_test(format!("{width}x{height}").into());
         structure.position.set_exact_z_leptons_for_test(Some(0));
-        sim.substrate.entities.insert(structure);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(structure, structure_hot);
         sim.substrate
             .entities
             .status_mut_for_test(id)
@@ -667,8 +681,9 @@ fn frame_mismatch(
     expected: &serde_json::Value,
     idle_calls: u32,
 ) -> Option<String> {
-    let (entity, status) = sim.substrate.entities.get_with_status(AIRCRAFT)?;
-    let body_facing = sim.substrate.entities.body_facing(AIRCRAFT)?;
+    let (entity, hot) = sim.substrate.entities.get_with_hot(AIRCRAFT)?;
+    let status = hot.status();
+    let body_facing = hot.body_facing();
     let fly = entity.locomotor.as_ref()?.fly_runtime()?;
     let xyz = ground_pose::object_location(
         entity,
@@ -690,7 +705,7 @@ fn frame_mismatch(
             u8::from(fly.landing_effect_latched()),
         ],
         "cruise": u8::from(fly.cruise_mode()),
-        "mission": [entity.mission.current().raw(), entity.mission.queued().raw()],
+        "mission": [hot.mission().current().raw(), hot.mission().queued().raw()],
         "locked": entity.mission_leaf.as_aircraft()?.action_latch(),
         "in_playfield": u8::from(status.in_playfield()),
     });
@@ -862,12 +877,12 @@ fn fly_map_edge_gate_matches_native_rows() {
         let native = calls.iter().any(|call| call == "to_local");
         let mut sim = Simulation::with_seed(0);
         insert_entity(&mut sim, AIRCRAFT, EntityCategory::Aircraft);
-        let (entity, status) = sim
+        let (entity, mut hot) = sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(AIRCRAFT)
+            .hot_slot_mut_for_test(AIRCRAFT)
             .unwrap();
-        entity.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(int(input, "mission", 5) as i32),
             suspended: MissionId::NONE,
             queued: MissionId::from_raw(int(input, "queued_mission", -1) as i32),
@@ -880,7 +895,8 @@ fn fly_map_edge_gate_matches_native_rows() {
         if flag(input, "mission_only", true) {
             entity.seldom.mission_only.mark();
         }
-        status.set_in_playfield_for_test(flag(input, "in_playfield", true));
+        hot.status_mut()
+            .set_in_playfield_for_test(flag(input, "in_playfield", true));
         if flag(input, "target", false) {
             sim.substrate
                 .entities
@@ -901,7 +917,7 @@ fn fly_map_edge_gate_matches_native_rows() {
                 5,
                 true,
             );
-            sim.substrate.entities.insert(target);
+            sim.substrate.entities.insert_pair(target);
             sim.substrate
                 .entities
                 .status_mut_for_test(TARGET)
@@ -1033,8 +1049,11 @@ fn fly_death_stun_matches_native_rows() {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
         let (mut sim, rules) = stop_fixture(input);
-        let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
-        entity.health.set_for_test(0);
+        sim.substrate
+            .entities
+            .health_mut_for_test(AIRCRAFT)
+            .unwrap()
+            .set_for_test(0);
         if let Some(n) = input["target"].as_u64() {
             sim.substrate
                 .entities

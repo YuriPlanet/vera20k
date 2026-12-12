@@ -590,7 +590,11 @@ pub(super) fn foot_target_weapon<'r>(
         rules,
         actor,
         object,
-        &combat::combat_weapon::attacker_facts(actor, object),
+        &combat::combat_weapon::attacker_facts(
+            actor,
+            entities.mission(actor.stable_id()).unwrap_or_default(),
+            object,
+        ),
         Some(&target),
         entities,
         terrain_objects,
@@ -1286,7 +1290,7 @@ pub(crate) fn approach_target_is_noop(
             Some(&target),
         ),
     };
-    let mission = actor.mission.current().known();
+    let mission = entities.mission(id).and_then(|m| m.current().known());
     let human = houses
         .get(&actor.owner())
         .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
@@ -1464,7 +1468,11 @@ impl Simulation {
                 Some(&target),
             ),
         };
-        let mission = actor.mission.current().known();
+        let mission = self
+            .substrate
+            .entities
+            .mission(id)
+            .and_then(|m| m.current().known());
         let human = self
             .houses
             .get(&actor.owner())
@@ -2656,6 +2664,7 @@ fn build_approach_key(
     binary_frame: u32,
     actor: &crate::sim::game_entity::GameEntity,
     actor_status: crate::sim::entity_store::HotStatus,
+    actor_mission: crate::sim::mission::MissionCom,
     object: &crate::rules::object_type::ObjectType,
     id: u64,
     target: TargetKind,
@@ -2699,8 +2708,9 @@ fn build_approach_key(
     let (target_coord, target_on_bridge, target_owner, target_type_ref, target_cloaked) =
         match target {
             TargetKind::Entity(tid) => {
-                if let Some((t, t_status)) = entities.get_with_status(tid) {
-                    if !t.is_alive() || t_status.in_limbo() {
+                if let Some((t, t_core)) = entities.get_with_core(tid) {
+                    let t_status = t_core.status();
+                    if !t_core.is_alive() || t_status.in_limbo() {
                         return None;
                     }
                     (
@@ -2760,7 +2770,7 @@ fn build_approach_key(
         active_locomotor: actor.locomotor.as_ref().map(|l| l.active_kind()),
         is_high_flying,
         lift_target: actor.lift.target(),
-        mission: actor.mission.current().known(),
+        mission: actor_mission.current().known(),
         target,
         nav_com,
         nav_queue_empty: actor.navigation.nav_queue().is_empty(),
@@ -2936,7 +2946,8 @@ fn plan_foot_approach_readonly(
             Some(&target),
         ),
     };
-    let mission = actor.mission.current().known();
+    let actor_mission = entities.mission_at(slot);
+    let mission = actor_mission.current().known();
     let human = houses
         .get(&actor.owner())
         .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
@@ -2980,6 +2991,7 @@ fn plan_foot_approach_readonly(
         binary_frame,
         actor,
         actor_status,
+        actor_mission,
         object,
         id,
         target,
@@ -3353,9 +3365,10 @@ pub(crate) fn answer_batched_approaches(
         {
             continue;
         }
-        let mission = entity.mission.current().known();
-        let handler_due = entity.mission.queued() == MissionId::NONE
-            && entity.mission_handler_due_with(status, frame)
+        let actor_mission = entities.mission_at(slot);
+        let mission = actor_mission.current().known();
+        let handler_due = actor_mission.queued() == MissionId::NONE
+            && entities.mission_handler_due_at(slot, frame)
             && matches!(
                 mission,
                 Some(
@@ -3517,8 +3530,10 @@ fn take_validated_batched_approach(
     {
         return None;
     }
-    let (actor, actor_status) = entities.get_with_status(id)?;
-    let target = entities.attack_target_of(id)?;
+    let (actor, actor_hot) = entities.get_with_hot(id)?;
+    let actor_status = actor_hot.status();
+    let actor_mission = actor_hot.mission();
+    let target = actor_hot.attack_target().target()?;
     if actor.infantry_deploy_doing() {
         return None;
     }
@@ -3536,6 +3551,7 @@ fn take_validated_batched_approach(
         session.binary_frame(),
         actor,
         actor_status,
+        actor_mission,
         object,
         id,
         target,

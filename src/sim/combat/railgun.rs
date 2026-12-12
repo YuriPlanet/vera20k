@@ -119,10 +119,10 @@ pub(crate) fn line_damage(
                         continue;
                     }
                 };
-                let Some((entity, status)) = world.substrate.entities.get_with_status(id) else {
+                let Some((entity, core)) = world.substrate.entities.get_with_core(id) else {
                     continue;
                 };
-                if id == firer_id || !status.reachable_in_cell_list(entity.is_alive()) {
+                if id == firer_id || !core.status().reachable_in_cell_list(core.is_alive()) {
                     continue;
                 }
                 let is_target = target == TargetKind::Entity(id);

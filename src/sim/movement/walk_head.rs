@@ -800,7 +800,7 @@ mod tests {
                     y: 2688,
                     z: 260,
                 }));
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(input["mission"].as_i64().unwrap_or(1) as i32),
                 queued: MissionId::NONE,
                 suspended: MissionId::NONE,
@@ -1103,9 +1103,11 @@ pub(super) fn select_step_head_at(
     use super::locomotor::MovementLayer;
     use crate::map::entities::EntityCategory;
     use crate::rules::locomotor_type::LocomotorKind;
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return StepHead::Done(false);
     };
+    let status = hot.status();
+    let entity_mission = hot.mission();
     let Some(loco) = entity.locomotor.as_ref() else {
         return StepHead::Done(true);
     };
@@ -1136,7 +1138,7 @@ pub(super) fn select_step_head_at(
     // else queued); this reads current. They differ only while current is
     // NONE with one of these missions queued, before the first Commence
     // (rare): native already grants the target cell's priority, VERA waits.
-    if [7, 8, 9, 11, 25].contains(&entity.mission.current().raw()) {
+    if [7, 8, 9, 11, 25].contains(&entity_mission.current().raw()) {
         let target = match entity.navigation.nav_com() {
             Some(crate::sim::components::NavTargetRef::Object { id }) => entities.get(id),
             _ => None,

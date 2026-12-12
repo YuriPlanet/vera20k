@@ -99,8 +99,8 @@ fn store(attacker_type: &str, attacker_owner: &str) -> EntityStore {
 
 fn store_with_shield(attacker_type: &str, attacker_owner: &str) -> EntityStore {
     let mut store = store(attacker_type, attacker_owner);
-    let victim = store.get_mut(2).expect("victim");
-    victim.health.set_for_test(600);
+    let (victim, victim_health) = store.get_mut_with_health(2).expect("victim");
+    victim_health.set_for_test(600);
     victim.seldom.shield = Some(Box::new(ShieldState::new(
         "TestShield".to_owned(),
         100,
@@ -181,11 +181,13 @@ fn hit_records(
         &mut sound_sink,
     );
 
-    let victim = entities.get(2).expect("victim survives the fixture");
+    let (victim, victim_core) = entities
+        .get_with_core(2)
+        .expect("victim survives the fixture");
     Landed {
         cloak_state: victim.cloak().map_or(-1, |cloak| cloak.state()),
         sounds: collected,
-        victim_hp: victim.health.current(),
+        victim_hp: victim_core.health().current(),
     }
 }
 
@@ -206,9 +208,8 @@ fn a_hit_on_an_already_dead_cloaked_dolphin_never_reaches_the_uncloak() {
     let rules = dolphin_rules();
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(0);
     let landed = hit(&mut entities, &rules, "SonicWH", &HouseAllianceMap::new());
 
@@ -232,9 +233,8 @@ fn phobos_decloak_damaged_targets_no_keeps_a_surviving_cloaked_victim_hidden() {
     let rules = phobos_dolphin_rules();
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(600);
 
     let hidden = hit(
@@ -267,9 +267,8 @@ fn phobos_global_decloak_no_keeps_a_surviving_cloaked_victim_hidden() {
     let rules = dolphin_rules_with("DecloakDamagedTargets=no\n");
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(600);
 
     let hidden = hit(&mut entities, &rules, "SonicWH", &HouseAllianceMap::new());
@@ -289,9 +288,8 @@ fn stock_damage_still_uncloaks_against_a_phobos_no_warhead() {
     let rules = dolphin_rules_with("Phobos=no\n");
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(600);
 
     let surfaced = hit(

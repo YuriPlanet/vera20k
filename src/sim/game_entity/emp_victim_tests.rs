@@ -130,11 +130,8 @@ pub(super) fn fire(
 }
 
 pub(super) fn missions(sim: &Simulation, id: u64) -> (Option<MissionType>, Option<MissionType>) {
-    let entity = sim.entities().get(id).unwrap();
-    (
-        entity.mission.current().known(),
-        entity.mission.queued().known(),
-    )
+    let mission = sim.entities().mission(id).unwrap();
+    (mission.current().known(), mission.queued().known())
 }
 
 /// DisableEMPEffect100627F0's Unit Harvester/ResourceGatherer branch: a

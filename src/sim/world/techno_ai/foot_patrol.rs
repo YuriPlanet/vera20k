@@ -88,9 +88,8 @@ pub(super) fn mission_patrol(
     let state = sim
         .substrate
         .entities
-        .get(id)
+        .mission(id)
         .unwrap()
-        .mission
         .handler_state();
     match state {
         0 => {
@@ -317,10 +316,11 @@ pub(super) fn mission_patrol(
                             rules,
                             &mut ctx.effects,
                         );
-                        let actor = sim.substrate.entities.get_mut(id).unwrap();
+                        let (actor, mission) =
+                            sim.substrate.entities.get_mut_with_mission(id).unwrap();
                         actor.set_archive_target(None);
                         actor.seldom.patrol_post.cell = None;
-                        actor.mission.set_handler_state(0);
+                        mission.set_handler_state(0);
                         return 45;
                     }
                     return cadence(&sim.substrate, &mut sim.scenario_rng, id, rules);
@@ -585,10 +585,10 @@ pub(super) fn mission_patrol(
                     rules,
                     &mut ctx.effects,
                 );
-                let actor = sim.substrate.entities.get_mut(id).unwrap();
+                let (actor, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
                 actor.set_archive_target(None);
                 actor.seldom.patrol_post.cell = None;
-                actor.mission.set_handler_state(0);
+                mission.set_handler_state(0);
             }
         }
         3 => {
@@ -1019,9 +1019,9 @@ fn healthy_allied_building_for_engineer(
     let TargetKind::Entity(target) = target else {
         return false;
     };
-    let Some(building) = entities
-        .get(target)
-        .filter(|t| t.category() == EntityCategory::Structure)
+    let Some((building, building_core)) = entities
+        .get_with_core(target)
+        .filter(|(t, _)| t.category() == EntityCategory::Structure)
     else {
         return false;
     };
@@ -1037,17 +1037,16 @@ fn healthy_allied_building_for_engineer(
         .object_type(building.type_ref(), rules)
         .expect("Patrol building type")
         .strength;
-    building
-        .health
+    building_core
+        .health()
         .compare_ratio(strength, rules.general.condition_red)
         == crate::util::native_x87::MaskedX87Ordering::Greater
 }
 
 fn set_state(entities: &mut EntityStore, id: u64, state: u32) {
     entities
-        .get_mut(id)
+        .mission_mut(id)
         .unwrap()
-        .mission
         .set_handler_state(state);
 }
 

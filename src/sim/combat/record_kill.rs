@@ -512,10 +512,11 @@ fn record_kill_and_award(
         None
     };
     // 702FF0 awards experience before 703003..7031DC book the House fields.
-    if let Some(victim) = entities.get_mut(victim_id) {
+    if let Some((victim, victim_health)) = entities.get_mut_with_health(victim_id) {
         let count_killer = !victim.tracking_facts().dont_score();
         record_kill_credit(
             victim,
+            *victim_health,
             houses,
             killer_owner,
             points,
@@ -542,8 +543,8 @@ fn module_fatal_without_damage(
         return None;
     }
     let health = entities
-        .get(victim_id)
-        .map(|victim| victim.health.current())
+        .health(victim_id)
+        .map(super::Health::current)
         .filter(|&health| health > 0)?;
     let killer = match source {
         KillSource::Techno(Some(killer)) => killer,
@@ -930,6 +931,7 @@ pub use vera20k_sim_world::sim::combat::KillRecord;
 /// remains a separate presentation residual.
 fn record_kill_credit(
     victim: &mut crate::sim::game_entity::GameEntity,
+    victim_health: super::Health,
     houses: &mut crate::sim::houses::Houses,
     killer_owner: Option<InternedId>,
     points: i32,
@@ -938,7 +940,7 @@ fn record_kill_credit(
     callback: KillCallback,
 ) {
     let mark_recorded = callback == KillCallback::Terminal
-        || victim.health.current() == 0
+        || victim_health.current() == 0
         || killer_owner.is_some()
         || victim.crash.is_crashing();
     victim

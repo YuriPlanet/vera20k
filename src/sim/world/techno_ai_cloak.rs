@@ -335,7 +335,7 @@ fn stock_cloak_tick_facts(
         can_auto_cloak,
         should_uncloak,
         health_strictly_above_condition_red(
-            entity.health,
+            entities.health_at(slot),
             object.strength,
             rules.general.condition_red,
         ),
@@ -1108,7 +1108,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("A");
         let type_ref = sim.interner.intern("SUB");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             0,
             0,
@@ -1125,7 +1125,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
         entity.set_cloak_for_test(Some(Box::new(
             crate::sim::cloak_disguise::CloakRuntime::new(0),
         )));
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_with_hot_for_test(entity, hot);
         let facts = stock_cloak_tick_facts(
             &sim.substrate.occupancy,
             &sim.substrate.entities,

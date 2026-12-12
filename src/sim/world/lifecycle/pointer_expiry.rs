@@ -356,8 +356,10 @@ impl Simulation {
                     false
                 });
             // `0x0070D513..0x0070D532`, whatever the Restore did.
-            if let Some(listener) = self.substrate.entities.get_mut(listener_id) {
-                crate::sim::aircraft::restart_patrol_after_restore(listener);
+            if let Some((listener, mission)) =
+                self.substrate.entities.get_mut_with_mission(listener_id)
+            {
+                crate::sim::aircraft::restart_patrol_after_restore(listener, mission);
             }
 
             let target_cleared = listener_targets(
@@ -471,14 +473,14 @@ impl Simulation {
         let mut listeners =
             EntityStore::descending_ids(|category| category == EntityCategory::Infantry);
         while let Some(listener_id) = listeners.next(&self.substrate.entities) {
-            let Some((hut, hut_status)) = self.substrate.entities.get_with_status(hut_id) else {
+            let Some((hut, hut_hot)) = self.substrate.entities.get_with_hot(hut_id) else {
                 return;
             };
             let facts = (
                 object_get_coords_cell(hut),
-                hut_status.is_object_alive(),
-                hut.health.current(),
-                hut.mission.current().known() == Some(crate::sim::mission::MissionType::Selling),
+                hut_hot.status().is_object_alive(),
+                hut_hot.health().current(),
+                hut_hot.mission().current().known() == Some(crate::sim::mission::MissionType::Selling),
                 hut.owner(),
             );
             self.notify_entity_pointer_expired(
@@ -598,17 +600,17 @@ impl Simulation {
                 .unwrap()
                 .parachute_animation_expired(expired_id);
         }
-        let Some(listener) = self.substrate.entities.get(listener_id) else {
+        let Some((listener, listener_hot)) = self.substrate.entities.get_with_hot(listener_id) else {
             return;
         };
-        let current_target_matches = self
-            .substrate
-            .entities
-            .attack_target_of(listener_id)
+        let current_target_matches = listener_hot
+            .attack_target()
+            .target()
             .is_some_and(|target| matches!(target, TargetKind::Entity(id) if id == expired_id));
         let listener_owner = listener.owner();
+        let listener_mission = listener_hot.mission();
         let mission_is_suspended =
-            listener.mission.suspended() != crate::sim::mission::MissionId::NONE;
+            listener_mission.suspended() != crate::sim::mission::MissionId::NONE;
         // What the radio and cargo clears below would change. A listener is
         // handed out mutably only when something changes: every hand-out
         // enters the store's touch logs, and most listeners hold no
@@ -716,8 +718,10 @@ impl Simulation {
                     log::error!("expiry: listener {listener_id} kept its override: {error}");
                 }
                 // `0x00707A51..0x00707A6C`.
-                if let Some(listener) = self.substrate.entities.get_mut(listener_id) {
-                    crate::sim::aircraft::restart_patrol_after_restore(listener);
+                if let Some((listener, mission)) =
+                    self.substrate.entities.get_mut_with_mission(listener_id)
+                {
+                    crate::sim::aircraft::restart_patrol_after_restore(listener, mission);
                 }
             }
         }
@@ -779,7 +783,7 @@ impl Simulation {
         let retain_capture_nav = current_nav_matches
             && listener.category() == EntityCategory::Infantry
             && listener.seldom.removal_facts.occupier()
-            && listener.mission.current().known()
+            && listener_mission.current().known()
                 == Some(crate::sim::mission::MissionType::Capture)
             && expired_object_alive
             && expired_health > 0
@@ -1405,13 +1409,13 @@ impl Simulation {
         )) = self
             .substrate
             .entities
-            .get_with_status(expired_id)
-            .map(|(expired, status)| {
+            .get_with_hot(expired_id)
+            .map(|(expired, hot)| {
                 (
                     object_get_coords_cell(expired),
-                    status.is_object_alive(),
-                    expired.health.current(),
-                    expired.mission.current().known()
+                    hot.status().is_object_alive(),
+                    hot.health().current(),
+                    hot.mission().current().known()
                         == Some(crate::sim::mission::MissionType::Selling),
                     Some(expired.owner()),
                 )

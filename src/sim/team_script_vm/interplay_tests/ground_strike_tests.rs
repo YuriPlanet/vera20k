@@ -335,7 +335,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
                 paid.len(),
                 miners
                     .iter()
-                    .map(|id| sim.entities().get(*id).map(|actor| actor.health.current()))
+                    .map(|id| sim.entities().health(*id).map(|h| h.current()))
                     .collect::<Vec<_>>()
             );
         }

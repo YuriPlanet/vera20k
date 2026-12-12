@@ -631,10 +631,10 @@ fn assert_retail_wall_fire_profile(
         shots_at_removal,
         "the tank stops firing at the expired Cell target"
     );
-    let tank = scene.sim().entities().get(attacker_id).unwrap();
-    assert!(scene.sim().entities().attack_target_of(attacker_id).is_none());
+    let (_, tank_hot) = scene.sim().entities().get_with_hot(attacker_id).unwrap();
+    assert!(tank_hot.attack_target().target().is_none());
     assert_eq!(
-        tank.mission.current().known(),
+        tank_hot.mission().current().known(),
         Some(crate::rules::mission_data::MissionType::Guard)
     );
 }
@@ -1453,10 +1453,10 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         sounds, 2,
         "one sound at each actual admitted overlay callback"
     );
-    let actor = scene.sim().entities().get(1376).unwrap();
+    let (actor, actor_hot) = scene.sim().entities().get_with_hot(1376).unwrap();
     assert_eq!((actor.position.rx(), actor.position.ry()), (45, 81));
     assert_eq!(
-        actor.mission.current().known(),
+        actor_hot.mission().current().known(),
         Some(crate::rules::mission_data::MissionType::Guard)
     );
     println!("authored_fence_driveover clears={clears:?} sounds={sounds}");

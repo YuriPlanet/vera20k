@@ -259,13 +259,12 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
             .member_count(),
         0
     );
-    let defender = sim.entities().get(3).unwrap();
     assert_eq!(
         sim.entities().attack_target_of(3),
         Some(TargetKind::Entity(2))
     );
     assert_eq!(
-        defender.mission.queued().known(),
+        sim.entities().mission(3).unwrap().queued().known(),
         Some(crate::sim::mission::MissionType::Rescue)
     );
 }

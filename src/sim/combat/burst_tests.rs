@@ -70,6 +70,7 @@ fn npatch_an_interrupted_burst_resumes_instead_of_reloading_free() {
     let id = sim
         .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
         .unwrap();
+    let mission = sim.substrate.entities.mission(id).unwrap();
     let (entity, attack_target, passive_scan) = sim
         .substrate
         .entities
@@ -77,6 +78,7 @@ fn npatch_an_interrupted_burst_resumes_instead_of_reloading_free() {
         .unwrap();
     represented_assign_target(
         entity,
+        mission,
         attack_target,
         passive_scan,
         Some(TargetKind::Cell(5, 4)),
@@ -130,6 +132,7 @@ fn fix_original_bugs_resumes_an_interrupted_burst() {
         let id = sim
             .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
             .unwrap();
+        let mission = sim.substrate.entities.mission(id).unwrap();
         let (entity, attack_target, passive_scan) = sim
             .substrate
             .entities
@@ -137,6 +140,7 @@ fn fix_original_bugs_resumes_an_interrupted_burst() {
             .unwrap();
         represented_assign_target(
             entity,
+            mission,
             attack_target,
             passive_scan,
             Some(TargetKind::Cell(5, 4)),
@@ -287,10 +291,12 @@ fn target_burst_reset_matches_original_setter_and_callers() {
     // so each native row runs both ways.
     for (row, ares) in rows.iter().flat_map(|row| [(row, false), (row, true)]) {
         let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 4, 4);
+        let mission = crate::sim::mission::MissionCom::default();
         let mut attack_target = super::TarCom::default();
         let mut passive_scan = crate::sim::world::PassiveScan::default();
         represented_assign_target(
             &mut entity,
+            mission,
             &mut attack_target,
             &mut passive_scan,
             target(&row["previous"]),
@@ -303,6 +309,7 @@ fn target_burst_reset_matches_original_setter_and_callers() {
             .set_passively_acquired_target_for_test(row["passive"].as_u64().unwrap() != 0);
         represented_assign_target(
             &mut entity,
+            mission,
             &mut attack_target,
             &mut passive_scan,
             target(&row["requested"]),

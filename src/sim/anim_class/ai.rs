@@ -1204,9 +1204,12 @@ impl Simulation {
             .houses
             .get(&owner)
             .is_some_and(|house| house.is_human());
-        if !human && let Some(entity) = self.substrate.entities.get_mut(infantry) {
+        if !human
+            && let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(infantry)
+        {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                mission,
                 crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Hunt),
             );
         }

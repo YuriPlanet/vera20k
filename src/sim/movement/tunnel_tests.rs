@@ -25,7 +25,7 @@ fn fixture() -> (Simulation, RuleSet) {
     let mut sim = Simulation::new();
     let owner = sim.interner.intern("Americans");
     let type_id = sim.interner.intern("DIGR");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         DIGGER,
         10,
         10,
@@ -43,7 +43,7 @@ fn fixture() -> (Simulation, RuleSet) {
         rules.object("DIGR").expect("DIGR type"),
         0,
     ));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
     sim.substrate
         .entities
         .status_mut_for_test(DIGGER)

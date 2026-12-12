@@ -61,8 +61,11 @@ pub use vera20k_sim_world::sim::movement::state::ScatterFlags;
 
 /// The current mission's MissionControl `Scatter=` (`0x005B3A00`, `+9`). No
 /// mission (-1) reads it set.
-pub(super) fn mission_permits_scatter(entity: &GameEntity, rules: &RuleSet) -> bool {
-    crate::sim::mission::control::current_control(rules, &entity.mission)
+pub(super) fn mission_permits_scatter(
+    mission: crate::sim::mission::MissionCom,
+    rules: &RuleSet,
+) -> bool {
+    crate::sim::mission::control::current_control(rules, &mission)
         .is_none_or(|entry| entry.scatter)
 }
 
@@ -83,6 +86,7 @@ pub(super) fn mission_permits_scatter(entity: &GameEntity, rules: &RuleSet) -> b
 pub(super) fn unit_scatter_admitted(
     interner: &StringInterner,
     unit: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
     body_facing: super::FacingClass,
     flags: ScatterFlags,
     rules: &RuleSet,
@@ -92,7 +96,7 @@ pub(super) fn unit_scatter_admitted(
     if rules.ares_form() && unit.driver_killed() {
         return false;
     }
-    if matches!(unit.mission.effective().raw(), 0 | 6 | 16)
+    if matches!(mission.effective().raw(), 0 | 6 | 16)
         || interner
             .object_type_in_category(
                 unit.type_ref(),
@@ -107,7 +111,7 @@ pub(super) fn unit_scatter_admitted(
         return false;
     };
     locomotor.active_kind() != LocomotorKind::Teleport
-        && (flags.forced || mission_permits_scatter(unit, rules))
+        && (flags.forced || mission_permits_scatter(mission, rules))
         && !body_facing.is_rotating(binary_frame)
         && (flags.no_kidding || unit.navigation.nav_com().is_none())
         && !unit.is_deployed()
@@ -247,6 +251,7 @@ pub(crate) enum DamageRetaliation {
 /// draws RNG or writes state.
 fn receive_damage_scatter_admitted(
     entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
     has_target: bool,
     retaliation: DamageRetaliation,
     human: bool,
@@ -261,7 +266,7 @@ fn receive_damage_scatter_admitted(
     }
     let refused = retaliation == DamageRetaliation::Refused;
     if refused
-        && (!mission_permits_scatter(entity, rules)
+        && (!mission_permits_scatter(mission, rules)
             || entity.seldom.tether.partner().is_some()
             || super::motion_query::is_moving(entity)
                 .ok_or("damage Scatter requires an active locomotor Is_Moving")?)
@@ -312,7 +317,7 @@ pub(crate) fn receive_damage_scatter(
     retaliation: DamageRetaliation,
     rules: &RuleSet,
 ) -> Result<(), String> {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return Ok(());
     };
     // A Foot whose type the rules do not resolve owns no locomotor;
@@ -322,8 +327,16 @@ pub(crate) fn receive_damage_scatter(
         return Ok(());
     }
     let human = owner_is_human(session, houses, entity.owner());
-    let has_target = entities.attack_target_of(id).is_some();
-    if !receive_damage_scatter_admitted(entity, has_target, retaliation, human, rules, interner)? {
+    let has_target = hot.attack_target().target().is_some();
+    if !receive_damage_scatter_admitted(
+        entity,
+        hot.mission(),
+        has_target,
+        retaliation,
+        human,
+        rules,
+        interner,
+    )? {
         return Ok(());
     }
     call_follow_ups.scatter(id, None, RECEIVE_DAMAGE_SCATTER_FLAGS);
@@ -385,9 +398,10 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return Ok(false);
         };
+        let mission = hot.mission();
         let source = source.filter(|coord| *coord != super::foot_coordinate::NULL_COORD);
         match (entity.category(), source) {
             (EntityCategory::Unit, None) => {
@@ -458,7 +472,7 @@ impl Simulation {
                 Ok(false)
             }
             (EntityCategory::Aircraft, _) => {
-                if mission_permits_scatter(entity, rules) {
+                if mission_permits_scatter(mission, rules) {
                     crate::sim::aircraft::enter_idle_mode_for(self, id, rules, frame_effects);
                 }
                 Ok(false)
@@ -493,13 +507,14 @@ fn unit_scatter_null(
     flags: ScatterFlags,
     rules: &RuleSet,
 ) {
-    let Some(unit) = entities.get(id) else {
+    let Some((unit, hot)) = entities.get_with_hot(id) else {
         return;
     };
     if !unit_scatter_admitted(
         interner,
         unit,
-        entities.body_facing(id).unwrap_or_default(),
+        hot.mission(),
+        hot.body_facing(),
         flags,
         rules,
         binary_frame,
@@ -582,14 +597,16 @@ pub(super) fn unit_scatter_from(
         return Ok(());
     };
     let turret_latched = entities.turret_rotation_latch_at(unit_slot).is_set();
+    let unit_mission = entities.mission_at(unit_slot);
     if !unit_scatter_admitted(
         interner,
         unit,
+        unit_mission,
         entities.body_facing_at(unit_slot),
         flags,
         rules,
         session.binary_frame(),
-    ) || crate::sim::mission::control::current_control(rules, &unit.mission)
+    ) || crate::sim::mission::control::current_control(rules, &unit_mission)
         .is_some_and(|entry| entry.paralyzed)
         || miners.get(id).is_some_and(|miner| miner.unload_active())
         || (unit.navigation.nav_com().is_some() && turret_latched)
@@ -637,9 +654,10 @@ pub(super) fn unit_scatter_from(
     else {
         return Ok(());
     };
-    if let Some(unit) = entities.get_mut(id) {
+    if let Some((unit, mut hot)) = entities.hot_slot_mut(id) {
         crate::sim::mission::authority::queue_entity_mission_deferred(
             unit,
+            hot.mission_mut(),
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
         );
     }

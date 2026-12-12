@@ -262,16 +262,19 @@ fn supplied_world(
         )
         .expect("stock SHAD constructor");
     {
-        let (actor, status) = sim
+        let (actor, mut hot) = sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(id)
+            .hot_slot_mut_for_test(id)
             .unwrap();
-        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        actor.health.set_for_test(signed(&state["health"]));
-        status.set_on_bridge_for_test(state["on_bridge"].as_bool().unwrap());
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        hot.health_mut().set_for_test(signed(&state["health"]));
+        hot.status_mut()
+            .set_on_bridge_for_test(state["on_bridge"].as_bool().unwrap());
         actor.position.put_location(coordinate(&state["position"]));
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(signed(&state["mission"])),
             suspended: MissionId::NONE,
             queued: MissionId::from_raw(signed(&state["queued_mission"])),
@@ -388,16 +391,18 @@ fn supplied_world(
             )
             .expect("foreign supplied SHAD identity");
         {
-            let (foreign, status) = sim
+            let (foreign, mut hot) = sim
                 .substrate
                 .entities
-                .get_mut_with_status_for_test(other)
+                .hot_slot_mut_for_test(other)
                 .unwrap();
-            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            foreign
-                .health
+            hot.status_mut()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+            hot.health_mut()
                 .set_for_test(signed(&state["other"]["health"]));
-            status.set_on_bridge_for_test(state["other"]["on_bridge"].as_bool().unwrap());
+            hot.status_mut()
+                .set_on_bridge_for_test(state["other"]["on_bridge"].as_bool().unwrap());
             foreign
                 .position
                 .put_location(coordinate(&state["other"]["position"]));
@@ -425,7 +430,8 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         boundary["label"].as_str().unwrap()
     );
     let state = &boundary["state"];
-    let (actor, actor_status) = sim.substrate.entities.get_with_status(id).unwrap();
+    let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let actor_status = actor_hot.status();
     let runtime = actor.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
     // Keep the class result first: the original State1 callback publishes
     // destination/NavCom/timers before this Process returns, not next frame.
@@ -479,7 +485,7 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         "{label}: alive"
     );
     assert_eq!(
-        actor.health.current(),
+        actor_hot.health().current(),
         signed(&state["health"]),
         "{label}: health"
     );
@@ -489,17 +495,17 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         "{label}: OnBridge"
     );
     assert_eq!(
-        actor.mission.current().raw(),
+        actor_hot.mission().current().raw(),
         signed(&state["mission"]),
         "{label}: Mission"
     );
     assert_eq!(
-        actor.mission.queued().raw(),
+        actor_hot.mission().queued().raw(),
         signed(&state["queued_mission"]),
         "{label}: queued Mission"
     );
     assert_eq!(
-        actor.mission.handler_state(),
+        actor_hot.mission().handler_state(),
         signed(&state["mission_status"]) as u32,
         "{label}: Mission status"
     );
@@ -633,7 +639,8 @@ fn assert_world_boundary(
         }
     }
     if let Some(foreign) = foreign {
-        let (entity, status) = sim.substrate.entities.get_with_status(foreign).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(foreign).unwrap();
+        let status = hot.status();
         let native = &state["other"];
         let position = position_world_coord(&entity.position);
         assert_eq!(
@@ -642,7 +649,7 @@ fn assert_world_boundary(
             "{label}: foreign XYZ"
         );
         assert_eq!(
-            entity.health.current(),
+            hot.health().current(),
             signed(&native["health"]),
             "{label}: foreign health"
         );

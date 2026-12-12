@@ -30,7 +30,6 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
     let mut entity = GameEntity::test_default(1, "TEST", "Neutral", 10, 10);
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
-    entity.health.set_for_test(200);
     let shield = rules.shield_type("TestShield").expect("fixture type");
     entity.seldom.shield = Some(Box::new(ShieldState::new(
         "TestShield".to_owned(),
@@ -38,6 +37,11 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
         shield.strength(),
     )));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .health_mut_for_test(1)
+        .unwrap()
+        .set_for_test(200);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
@@ -279,7 +283,7 @@ fn tick_world(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     sim.commit_attach_effect_detonations(&detonations, rules, None, &mut effects);
 }
 fn health(sim: &Simulation) -> i32 {
-    sim.substrate.entities.get(1).unwrap().health.current()
+    sim.substrate.entities.health(1).unwrap().current()
 }
 
 #[test]
@@ -929,8 +933,12 @@ fn add_conversion_target(sim: &mut Simulation, id: u64, type_name: &str) {
     let mut entity = GameEntity::test_default(id, type_name, "Neutral", 11, 10);
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
-    entity.health.set_for_test(200);
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(200);
     let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status.lifecycle_mut_for_test().set_cell_marked_for_test(true);

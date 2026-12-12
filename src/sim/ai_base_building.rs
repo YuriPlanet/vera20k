@@ -2125,11 +2125,11 @@ fn place_building(
     // The choice clear at `0x0044531F` compares the product with the choice
     // the exit cleared at its start; nothing in between sets it.
     let now = sim.session.binary_frame();
-    if let Some(building) = sim.substrate.entities.get_mut(product)
-        && building.mission.current() == MissionId::NONE
-        && building.mission.queued() == MissionId::from_known(MissionType::Construction)
+    if let Some((building, mission)) = sim.substrate.entities.get_mut_with_mission(product)
+        && mission.current() == MissionId::NONE
+        && mission.queued() == MissionId::from_known(MissionType::Construction)
     {
-        crate::sim::mission::authority::commence_entity_mission(building, now);
+        crate::sim::mission::authority::commence_entity_mission(building, mission, now);
     }
     // Ares BuildingClass_KickOutUnit_Firewall (10014A50, hook 0x445355):
     // a firestorm wall section fills the gaps to the sections it links to.

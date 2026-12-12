@@ -134,9 +134,10 @@ impl GameEntity {
     pub fn is_power_plant_enhancer_active(
         &self,
         status: crate::sim::entity_store::HotStatus,
+        health: crate::sim::combat::Health,
     ) -> bool {
         status.is_active()
-            && self.health.current() > 0
+            && health.is_alive()
             && !status.in_limbo()
             && self.temporal.chain_head().is_none()
             && !status.is_warped_out()

@@ -1564,12 +1564,12 @@ impl Reader<'_> {
             });
         }
         Ok(match reference {
-            Ref::Object(id) => match self.entities.get_with_status(id) {
-                Some((entity, status)) => match name {
+            Ref::Object(id) => match self.entities.get_with_hot(id) {
+                Some((entity, hot)) => match name {
                     "Relation" => self.relation(entity.owner(), view),
-                    "Visible" => self.visible(entity, status, view),
+                    "Visible" => self.visible(entity, hot.status(), view),
                     "Engage" => self.engage(id, view),
-                    _ => self.object_property(entity, status, name),
+                    _ => self.object_property(entity, hot, name),
                 },
                 None if self.projectiles.get(id).is_some() => self.projectile_property(id, name),
                 None => match self.ext_modules.modifiers().get(id) {
@@ -1628,7 +1628,13 @@ impl Reader<'_> {
     }
 
     /// An object's property (appendix 7.1).
-    fn object_property(&self, entity: &GameEntity, status: HotStatus, name: &str) -> (i64, Status) {
+    fn object_property(
+        &self,
+        entity: &GameEntity,
+        hot: crate::sim::entity_store::HotRow,
+        name: &str,
+    ) -> (i64, Status) {
+        let status = hot.status();
         let object = || entity_object_type(self.interner, entity, self.rules);
         let value = match name {
             "Type" => match object().and_then(|o| self.rules.type_handle(&o.id)) {
@@ -1640,7 +1646,7 @@ impl Reader<'_> {
                 None => return (0, Status::Gone),
             },
             "Category" => category_value(entity.category()),
-            "Health" => i64::from(entity.health.current()),
+            "Health" => i64::from(hot.health().current()),
             "Strength" | "HealthPercent" => {
                 let Some(strength) = object().map(|o| o.strength) else {
                     return (0, Status::NotFound);
@@ -1648,7 +1654,7 @@ impl Reader<'_> {
                 if name == "Strength" {
                     i64::from(strength)
                 } else if strength > 0 {
-                    i64::from(entity.health.current()) * 100 / i64::from(strength)
+                    i64::from(hot.health().current()) * 100 / i64::from(strength)
                 } else {
                     0
                 }
@@ -1669,7 +1675,7 @@ impl Reader<'_> {
                 crate::sim::combat::veterancy::VeterancyRank::Elite => 2,
             },
             // `None` (255) for no mission (appendix 8.3).
-            "Mission" => match entity.mission.current().raw() {
+            "Mission" => match hot.mission().current().raw() {
                 -1 => 255,
                 raw => i64::from(raw),
             },

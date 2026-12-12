@@ -66,10 +66,6 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
         .veterancy
         .set_rank_for_test((case["veterancy"].as_u64().unwrap_or(0) * 100) as u16);
     source.install_ammo_for_test(Some(TechnoAmmo::new(2)));
-    source.mission.set_current_for_test(
-        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Attack),
-        3,
-    );
     source.locomotor = Some(LocomotorState::from_object_type(
         rules.object("ORCA").unwrap(),
         0,
@@ -114,6 +110,14 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
     sim.substrate.entities.insert(source);
     sim.substrate
         .entities
+        .mission_mut_for_test(source_id)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Attack),
+            3,
+        );
+    sim.substrate
+        .entities
         .attack_target_mut_for_test(source_id)
         .unwrap()
         .set_for_test(Some(match target {
@@ -135,8 +139,9 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
 
 fn assert_native_in_range_result(sim: &Simulation, row: &Value) {
     let aircraft = sim.substrate.entities.get(1).unwrap();
+    let mission = sim.substrate.entities.mission(1).unwrap();
     assert!(row["in_range"].as_bool().unwrap());
-    let Some(sub_state) = crate::sim::aircraft::attack_state(aircraft) else {
+    let Some(sub_state) = crate::sim::aircraft::attack_state(aircraft, mission) else {
         panic!("unexpected mission for {row}");
     };
     assert_eq!(sub_state, 4, "{row}");

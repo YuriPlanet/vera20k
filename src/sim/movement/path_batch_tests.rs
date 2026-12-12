@@ -229,13 +229,13 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
 fn redirected(
     rules: &RuleSet,
     batched: bool,
-    set: impl FnOnce(&mut GameEntity),
+    set: impl FnOnce(&mut crate::sim::entity_store::EntityStore, u64),
 ) -> (Simulation, u64) {
     let (mut sim, _) = arena(rules);
     let tank = spawn(&mut sim, rules, "TANK", (10, 10));
     send(&mut sim, rules, tank, (20, 10));
     spawn(&mut sim, rules, "HUT", (20, 10));
-    set(sim.substrate.entities.get_mut(tank).unwrap());
+    set(&mut sim.substrate.entities, tank);
     if batched {
         batch_path_searches(&mut sim.path_batch);
         register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
@@ -259,7 +259,7 @@ fn has_answer(sim: &Simulation, foot: u64) -> bool {
 fn a_redirected_request_takes_the_answer_its_own_search_finds() {
     let rules = rules();
     let run = |batched: bool| {
-        let (mut sim, tank) = redirected(&rules, batched, |_| {});
+        let (mut sim, tank) = redirected(&rules, batched, |_, _| {});
         if batched {
             assert!(has_answer(&sim, tank), "the pass answers the request");
         }
@@ -299,8 +299,10 @@ fn a_redirected_request_takes_the_answer_its_own_search_finds() {
 fn a_redirect_leaves_a_nav_com_readers_request_to_its_find_path() {
     let rules = rules();
     for (mission, enters) in [(MissionType::Enter, true), (MissionType::Guard, false)] {
-        let (sim, tank) = redirected(&rules, true, |foot| {
-            foot.mission
+        let (sim, tank) = redirected(&rules, true, |entities, tank| {
+            entities
+                .mission_mut_for_test(tank)
+                .unwrap()
                 .set_current_for_test(MissionId::from_known(mission), 0);
         });
         assert_eq!(has_answer(&sim, tank), !enters, "{mission:?}");
@@ -317,7 +319,7 @@ fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
     let rules = rules();
     crate::sim::parallel::on_single_worker_for_test(|| {
         fresh_oracle_seam::install_nearby_only(vec![None]);
-        let (sim, tank) = redirected(&rules, true, |_| {});
+        let (sim, tank) = redirected(&rules, true, |_, _| {});
         let (_, unused) = fresh_oracle_seam::finish();
         assert_eq!(unused, 0, "the pass asked for a nearby cell");
         assert!(!has_answer(&sim, tank));
@@ -334,7 +336,7 @@ fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
 fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
     let rules = rules();
     for repath in [CODE2, URGENT] {
-        let (mut sim, tank) = redirected(&rules, false, |_| {});
+        let (mut sim, tank) = redirected(&rules, false, |_, _| {});
         let plain = spawn(&mut sim, &rules, "TANK", (10, 14));
         send(&mut sim, &rules, plain, (20, 14));
         batch_path_searches(&mut sim.path_batch);
@@ -1189,30 +1191,30 @@ fn takes_answer_to(
 #[test]
 fn a_new_queued_mission_refuses_the_answer() {
     let rules = rules();
-    let queue = |mission| {
-        move |foot: &mut GameEntity| {
-            crate::sim::mission::authority::queue_entity_mission_deferred(
-                foot,
-                MissionId::from_known(mission),
-            );
-        }
+    let queue = |entities: &mut crate::sim::entity_store::EntityStore, id: u64, mission| {
+        let (foot, mut hot) = entities.hot_slot_mut_for_test(id).unwrap();
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            foot,
+            hot.mission_mut(),
+            MissionId::from_known(mission),
+        );
     };
-    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| {
-        foot.mission.set_current_for_test(MissionId::NONE, 0);
-        queue(MissionType::Guard)(foot);
-    });
-    assert!(!takes_answer(
-        &mut sim,
+    let (mut sim, infantry, _) = answered_as_store(
         &rules,
-        infantry,
-        queue(MissionType::AreaGuard)
-    ));
-    assert!(takes_answer(
-        &mut sim,
-        &rules,
-        infantry,
-        queue(MissionType::Guard)
-    ));
+        "E1",
+        WaitingRequest::NoQueue,
+        |entities, id, _| {
+            entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .set_current_for_test(MissionId::NONE, 0);
+            queue(entities, id, MissionType::Guard);
+        },
+    );
+    queue(&mut sim.substrate.entities, infantry, MissionType::AreaGuard);
+    assert!(!takes_answer(&mut sim, &rules, infantry, |_| {}));
+    queue(&mut sim.substrate.entities, infantry, MissionType::Guard);
+    assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
 }
 
 /// An AreaGuard escort refuses the cell of what its ArchiveTarget names
@@ -1222,11 +1224,21 @@ fn a_new_queued_mission_refuses_the_answer() {
 fn a_new_archive_target_refuses_only_an_escorts_answer() {
     let rules = rules();
     for (mission, escort) in [(MissionType::AreaGuard, true), (MissionType::Guard, false)] {
-        let (mut sim, tank, huts) = answered(&rules, "TANK", |foot, huts| {
-            foot.mission
-                .set_current_for_test(MissionId::from_known(mission), 0);
-            foot.set_archive_target(Some(TargetKind::Entity(huts[0])));
-        });
+        let (mut sim, tank, huts) = answered_as_store(
+            &rules,
+            "TANK",
+            WaitingRequest::NoQueue,
+            |entities, id, huts| {
+                entities
+                    .mission_mut_for_test(id)
+                    .unwrap()
+                    .set_current_for_test(MissionId::from_known(mission), 0);
+                entities
+                    .get_mut(id)
+                    .unwrap()
+                    .set_archive_target(Some(TargetKind::Entity(huts[0])));
+            },
+        );
         let guard = |hut| {
             move |foot: &mut GameEntity| {
                 foot.set_archive_target(Some(TargetKind::Entity(hut)));
@@ -1358,11 +1370,18 @@ fn a_new_nav_com_refuses_only_an_entering_units_answer() {
                     .set_nav_com_for_test(Some(NavTargetRef::object(hut)));
             }
         };
-        let (mut sim, tank, huts) = answered(&rules, "TANK", |foot, huts| {
-            foot.mission
-                .set_current_for_test(MissionId::from_known(mission), 0);
-            head_for(huts[0])(foot);
-        });
+        let (mut sim, tank, huts) = answered_as_store(
+            &rules,
+            "TANK",
+            WaitingRequest::NoQueue,
+            |entities, id, huts| {
+                entities
+                    .mission_mut_for_test(id)
+                    .unwrap()
+                    .set_current_for_test(MissionId::from_known(mission), 0);
+                head_for(huts[0])(entities.get_mut(id).unwrap());
+            },
+        );
         assert_eq!(
             takes_answer(&mut sim, &rules, tank, head_for(huts[1])),
             !enters,
@@ -1384,9 +1403,8 @@ fn a_new_target_refuses_only_an_engineers_answer() {
             WaitingRequest::NoQueue,
             |entities, id, huts| {
                 entities
-                    .get_mut(id)
+                    .mission_mut_for_test(id)
                     .unwrap()
-                    .mission
                     .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
                 entities
                     .attack_target_mut_for_test(id)

@@ -115,17 +115,19 @@ fn ready_and_place(
 
 fn set_ticks_until_completion(sim: &mut Simulation, stable_id: u64, ticks: u16) {
     let now = sim.session.binary_frame() as i32;
-    let (building, stage) = sim
+    let (building, mut hot) = sim
         .substrate
         .entities
-        .get_mut_with_stage(stable_id)
+        .hot_slot_mut_for_test(stable_id)
         .expect("placed building should have BuildingUp");
+    let (stage, mission) = hot.stage_and_mission_mut();
     assert!(
-        building.building_up(),
+        building.building_up(*mission),
         "placed building should have BuildingUp"
     );
     building.install_building_up(
         stage,
+        mission,
         BuildingUp::completing_in_ticks(i32::from(ticks), now),
         now,
     );
@@ -664,11 +666,11 @@ fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
     let tick = sim.advance_tick(&[place], Some(&rules), Some(&grid), None, 67);
     assert_eq!(tick.executed_commands, 1);
 
-    let placed = sim
+    let (_, placed, placed_hot) = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
+        .iter_with_hot()
+        .find(|(_, entity, _)| {
             entity.owner() == americans
                 && entity.type_ref() == gapowr
                 && entity.position.rx() == 12
@@ -676,7 +678,7 @@ fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
         })
         .expect("production command should place stock GAPOWR");
     assert!(
-        placed.building_up(),
+        placed.building_up(placed_hot.mission()),
         "power recovery must occur while the placement buildup is still active"
     );
 
@@ -686,9 +688,14 @@ fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
     // still active rather than certifying an unsupported one-frame claim.
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
     assert!(
-        sim.substrate.entities.values().any(|entity| {
-            entity.owner() == americans && entity.type_ref() == gapowr && entity.building_up()
-        }),
+        sim.substrate
+            .entities
+            .iter_with_hot()
+            .any(|(_, entity, hot)| {
+                entity.owner() == americans
+                    && entity.type_ref() == gapowr
+                    && entity.building_up(hot.mission())
+            }),
         "GAPOWR must still be in its visible buildup during reassessment"
     );
 
@@ -1141,7 +1148,15 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
             Some(airfield),
             "+0x6CC"
         );
-        assert_eq!(plane.mission.current().known(), Some(MissionType::Guard));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .mission(built)
+                .unwrap()
+                .current()
+                .known(),
+            Some(MissionType::Guard)
+        );
         let pad = sim.substrate.entities.get(airfield).unwrap();
         assert_eq!(pad.seldom.radio_contacts.slot(slot), Some(built));
     }

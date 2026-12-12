@@ -137,10 +137,18 @@ impl Simulation {
                 ),
             )
             .unwrap_or((0, 0));
-            crate::sim::mission::authority::queue_entity_mission_deferred(
-                self.substrate.entities.get_mut(plane).unwrap(),
-                MissionId::from_known(MissionType::Attack),
-            );
+            {
+                let (entity, mission) = self
+                    .substrate
+                    .entities
+                    .get_mut_with_mission(plane)
+                    .unwrap();
+                crate::sim::mission::authority::queue_entity_mission_deferred(
+                    entity,
+                    mission,
+                    MissionId::from_known(MissionType::Attack),
+                );
+            }
             self.assign_target_represented(plane, Some(target), rules, effects)
                 .expect("constructed aircraft target setter");
             let bracket = self.object_placement_scope.open();
@@ -160,10 +168,18 @@ impl Simulation {
                 result.count -= 1;
                 break;
             }
-            crate::sim::mission::authority::commence_entity_mission(
-                self.substrate.entities.get_mut(plane).unwrap(),
-                self.session.binary_frame(),
-            );
+            {
+                let (entity, mission) = self
+                    .substrate
+                    .entities
+                    .get_mut_with_mission(plane)
+                    .unwrap();
+                crate::sim::mission::authority::commence_entity_mission(
+                    entity,
+                    mission,
+                    self.session.binary_frame(),
+                );
+            }
             result.aircraft.push(plane);
             result.count += 1;
         }
@@ -220,7 +236,7 @@ mod tests {
         let first = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
         let position = (first.position.rx(), first.position.ry());
         for id in sortie.aircraft {
-            let (plane, plane_status) = sim.substrate.entities.get_with_status(id).unwrap();
+            let (plane, plane_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             assert_eq!(plane.owner(), owner);
             assert_eq!(plane.airstrike_link(), Some(boris));
             assert!(plane.seldom.spawn_owner_id.owner().is_none());
@@ -233,9 +249,9 @@ mod tests {
             // airborne loaner arm (417802..417A33), with ammo and no Team,
             // replaces the previously queued Attack with Hunt. Target stays
             // the designated Cell; CreateAir65EA5C's final Commence retains it.
-            assert_eq!(plane.mission.current().known(), Some(MissionType::Hunt));
+            assert_eq!(plane_hot.mission().current().known(), Some(MissionType::Hunt));
             assert_eq!((plane.position.rx(), plane.position.ry()), position);
-            assert!(!plane_status.in_limbo());
+            assert!(!plane_hot.status().in_limbo());
         }
     }
 
@@ -339,11 +355,9 @@ mod tests {
                 let id = sim
                     .spawn_object(name, "Russians", 30, 30, 0, &rules)
                     .unwrap();
-                let plane = sim.substrate.entities.get_mut(id).unwrap();
+                let (plane, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
                 assert!(plane.seldom.spawn_owner_id.owner().is_none());
-                plane
-                    .mission
-                    .set_current_for_test(MissionId::from_known(MissionType::Attack), 5);
+                mission.set_current_for_test(MissionId::from_known(MissionType::Attack), 5);
                 plane.ammo_mut().unwrap().set_current_for_test(2);
                 sim.substrate
                     .entities

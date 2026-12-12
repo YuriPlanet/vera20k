@@ -215,14 +215,14 @@ fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
     loop {
         let frame = sim.session().binary_frame();
         step(&mut sim, &rules, &grid);
-        let planter = sim.entities().get(tanya).unwrap();
-        let on_building = sim
-            .entities()
-            .attack_target_of(tanya)
+        let (planter, planter_hot) = sim.entities().get_with_hot(tanya).unwrap();
+        let on_building = planter_hot
+            .attack_target()
+            .target()
             .is_some_and(|attack| attack == crate::sim::combat::TargetKind::Entity(building));
-        overridden |= planter.mission.current() == attack && on_building;
+        overridden |= planter_hot.mission().current() == attack && on_building;
         sent_back |= overridden
-            && planter.mission.current() == SABOTAGE
+            && planter_hot.mission().current() == SABOTAGE
             && planter.navigation.nav_com() == Some(NavTargetRef::object(building));
         let gone = sim
             .entities()

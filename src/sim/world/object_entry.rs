@@ -174,6 +174,7 @@ impl<'a> EntryReadContext<'a> {
                         core.mover_facts(),
                         core.body_facing(),
                         core.status(),
+                        self.entities.mission_at(slot),
                         core.foot_occupation_enabled().get(),
                         frame,
                     ))
@@ -188,6 +189,7 @@ impl<'a> EntryReadContext<'a> {
                     core.mover_facts(),
                     core.body_facing(),
                     core.status(),
+                    self.entities.mission_at(slot),
                     core.foot_occupation_enabled().get(),
                     frame,
                 )
@@ -550,11 +552,12 @@ enum InfantryTargetAdmission {
 /// (524571/82596C). `ares` is [`RuleSet::ares`].
 pub(crate) fn infantry_mission_tests_targets(
     mover: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
     obj: &ObjectType,
     ares: bool,
 ) -> bool {
     // Get_Mission (vt+0x184, 0x005B3040): current, else the queued mission.
-    match mover.mission.effective().known() {
+    match mission.effective().known() {
         Some(MissionType::Enter | MissionType::Capture | MissionType::Eaten) => true,
         // Ares 3.0 InfantryClass_IsCellOccupied_C4Ability 10025580 (hook
         // 0x0051C325) also admits a rank holding the C4 ability.
@@ -1247,6 +1250,7 @@ struct EntryMover<'a> {
     owner: InternedId,
     asker_allies: crate::sim::house_diplomacy::AskerAllies<'a>,
     mission: Option<MissionType>,
+    mission_com: crate::sim::mission::MissionCom,
     nav_com: Option<NavTargetRef>,
     nav_com_cell: Option<Cell>,
     slave_owner: Option<u64>,
@@ -1271,8 +1275,12 @@ impl<'a> EntryMover<'a> {
             .and_then(|record| record.weapon(live.rules));
         let crusher = crate::sim::combat::veterancy::is_crusher(e.veterancy.rank_kind(), obj);
         let infantry = e.category() == EntityCategory::Infantry;
+        let mover_slot = live.entities.slot_of(id);
+        let mover_mission = mover_slot
+            .map(|slot| live.entities.mission_at(slot))
+            .unwrap_or_default();
         let infantry_tests_targets =
-            infantry && infantry_mission_tests_targets(e, obj, live.rules.ares());
+            infantry && infantry_mission_tests_targets(e, mover_mission, obj, live.rules.ares());
         let nav_com = e.navigation.nav_com();
         let nav_com_cell = if infantry_tests_targets {
             match (nav_com, live.terrain) {
@@ -1301,7 +1309,9 @@ impl<'a> EntryMover<'a> {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
         };
-        let mover_core = live.entities.core_of(id).unwrap_or_default();
+        let mover_core = mover_slot
+            .map(|slot| live.entities.core_at(slot))
+            .unwrap_or_default();
         let attack_target_entity = match mover_core.attack_target().target() {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
@@ -1311,7 +1321,7 @@ impl<'a> EntryMover<'a> {
         let has_tubes = live
             .terrain
             .is_some_and(|terrain| !terrain.tube_facts().is_empty());
-        let mission = e.mission.effective().known();
+        let mission = mover_mission.effective().known();
         let slave_owner = if infantry {
             e.seldom.slave.owner()
         } else {
@@ -1343,6 +1353,7 @@ impl<'a> EntryMover<'a> {
             owner: e.owner(),
             asker_allies: live.alliances.asker_allies(live.interner, e.owner()),
             mission,
+            mission_com: mover_mission,
             nav_com,
             nav_com_cell,
             slave_owner,
@@ -2070,7 +2081,7 @@ fn full_foot_entry<'a>(
                 let selected = combat_weapon::what_weapon_should_i_use(
                     live.rules,
                     obj,
-                    &combat_weapon::attacker_facts(e, obj),
+                    &combat_weapon::attacker_facts(e, mover.mission_com, obj),
                     Some(&combat_weapon::TargetFacts::Terrain),
                     |index| {
                         combat_weapon::get_weapon(
@@ -3307,8 +3318,8 @@ mod tests {
                      current: MissionType,
                      queued: Option<MissionType>,
                      target: Option<u64>| {
-            let entity = sim.substrate.entities.get_mut(mover).unwrap();
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            let (entity, mission) = sim.substrate.entities.get_mut_with_mission(mover).unwrap();
+            mission.apply_test_fixture(MissionTestFixture {
                 current: queued.map_or(MissionId::from_known(current), |_| MissionId::NONE),
                 suspended: MissionId::NONE,
                 queued: queued.map_or(MissionId::NONE, MissionId::from_known),

@@ -663,7 +663,7 @@ fn native_update_corpus() {
         // Enter_Idle_Mode(0, 1) on an Attack-mission Foot queues Guard.
         for &id in &own_idles {
             assert_eq!(
-                entity(&sim, id).mission.queued().known(),
+                sim.substrate.entities.mission(id).unwrap().queued().known(),
                 Some(MissionType::Guard),
                 "{name}: idle"
             );
@@ -837,7 +837,7 @@ fn pointer_expiry_passes_the_chain_on() {
     sim.uninit_with_rules(tank, &rules);
     assert_eq!(link(&sim, b).target, None);
     assert_eq!(
-        entity(&sim, b).mission.queued().known(),
+        sim.substrate.entities.mission(b).unwrap().queued().known(),
         Some(MissionType::Guard),
         "the target arm idles its attacker"
     );
@@ -1114,7 +1114,7 @@ fn only_temporal_fire_reaches_a_warped_target() {
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
     }
     assert_eq!(head_of(&sim, tank), Some(cleg), "still warped");
-    assert_eq!(entity(&sim, tank).health.current(), 400);
+    assert_eq!(sim.substrate.entities.health(tank).unwrap().current(), 400);
     assert!(
         sim.substrate
             .entities
@@ -1720,9 +1720,8 @@ fn native_first_head_building_warning_and_release_corpus() {
         for id in [target, attackers[0]] {
             sim.substrate
                 .entities
-                .get_mut(id)
+                .mission_mut_for_test(id)
                 .unwrap()
-                .mission
                 .write_dispatch_epilogue(
                     timer[0].as_i64().unwrap() as i32,
                     timer[2].as_i64().unwrap() as i32,
@@ -1815,7 +1814,7 @@ fn native_first_head_building_warning_and_release_corpus() {
                 ("target_dispatch", target),
                 ("firer_dispatch", attackers[0]),
             ] {
-                let timer = entity(&sim, id).mission.dispatch_timer();
+                let timer = sim.substrate.entities.mission(id).unwrap().dispatch_timer();
                 assert_eq!(
                     json!([timer.start_frame(), 0, timer.delay()]),
                     state["timers"][alias],

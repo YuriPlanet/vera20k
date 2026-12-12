@@ -202,7 +202,6 @@ fn a_struck_building_sounds_the_global_damage_cue_only_on_a_state_crossing() {
             .set_in_playfield_for_test(true);
         let mut victim = GameEntity::test_default(2, victim_type, "Soviet", 4, 7);
         victim.set_category_for_test(victim_category);
-        victim.health = Health::new(100);
         victim.position.put_location(coordinate);
         insert_live(&mut entities, victim);
         entities
@@ -254,7 +253,7 @@ fn a_struck_building_sounds_the_global_damage_cue_only_on_a_state_crossing() {
             &mut hooks,
             &mut sound_sink,
         );
-        let hp = entities.get(2).map_or(0, |victim| victim.health.current());
+        let hp = entities.health(2).map_or(0, Health::current);
         (collected, hp)
     };
 
@@ -391,7 +390,6 @@ fn a_techno_speaks_its_voice_feedback_only_on_the_half_strength_crossing() {
             .set_in_playfield_for_test(true);
         let mut victim = GameEntity::test_default(2, victim_type, "Soviet", 4, 7);
         victim.set_category_for_test(victim_category);
-        victim.health = Health::new(100);
         insert_live(&mut entities, victim);
         entities
             .status_mut_for_test(2)
@@ -468,7 +466,7 @@ fn a_techno_speaks_its_voice_feedback_only_on_the_half_strength_crossing() {
                 "other damage results and empty lists are silent"
             );
         }
-        let hp = entities.get(2).map_or(0, |victim| victim.health.current());
+        let hp = entities.health(2).map_or(0, Health::current);
         (collected, hp)
     };
 
@@ -731,7 +729,7 @@ fn unit_lost_events_come_from_damage_kills_of_unspawned_non_buildings() {
     .expect("rules parse");
 
     let mut main_rng = SimRng::new(1);
-    let mut run_kill = |victim: GameEntity| -> CombatTickResult {
+    let mut run_kill = |victim: TestEntity| -> CombatTickResult {
         let mut store = EntityStore::new();
         insert_live(&mut store, victim);
         let mut attacker = make_infantry_entity(1, "E1", 5, 5, 125);

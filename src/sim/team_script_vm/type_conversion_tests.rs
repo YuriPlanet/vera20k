@@ -49,8 +49,10 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
                 .unwrap()
         })
         .collect();
-    let actor = sim.entities_mut_for_test().get_mut(members[0]).unwrap();
-    actor.health.set_for_test(50);
+    sim.entities_mut_for_test()
+        .health_mut_for_test(members[0])
+        .unwrap()
+        .set_for_test(50);
     sim.entities_mut_for_test()
         .estimated_health_mut_for_test(members[0])
         .unwrap()
@@ -129,12 +131,12 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     assert_eq!(state.members().collect::<Vec<_>>(), members);
     assert!(state.advance_pending());
     assert_eq!(state.cursor(), 0);
-    let actor = sim.entities().get(members[0]).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(members[0]).unwrap();
     assert_eq!(sim.interner().resolve(actor.type_ref()), "NEW");
     assert_eq!(
         (
-            actor.health.current(),
-            sim.entities().estimated_health(members[0]).unwrap().get()
+            actor_hot.health().current(),
+            actor_hot.estimated_health().get()
         ),
         (100, 100)
     );
@@ -364,7 +366,7 @@ fn a_stock_game_keeps_script68_inert_without_type_or_count_writes() {
             .resolve(sim.entities().get(members[0]).unwrap().type_ref()),
         "OLD"
     );
-    assert_eq!(sim.entities().get(members[0]).unwrap().health.current(), 50);
+    assert_eq!(sim.entities().health(members[0]).unwrap().current(), 50);
     let state = sim.team_script_vm().vm().team(team).unwrap();
     assert_eq!(state.cursor(), 0);
     assert!(!state.advance_pending());

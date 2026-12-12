@@ -77,10 +77,11 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
 
     assert_eq!(result.immediate_uninit_ids, vec![1]);
     assert_eq!(result.despawned_ids, vec![1]);
-    let (dead, dead_status) = store
-        .get_with_status(1)
+    let (dead, dead_core) = store
+        .get_with_core(1)
         .expect("world must still be able to UnInit the victim");
-    assert_eq!(dead.health.current(), 0);
+    let dead_status = dead_core.status();
+    assert_eq!(dead_core.health().current(), 0);
     assert!(
         !dead_status.is_dying(),
         "immediate UnInit, not combat, owns the death gate"
@@ -153,9 +154,9 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
         carrier.passenger_role().cargo().unwrap().passengers(),
         vec![2]
     );
-    let (passenger, passenger_status) = store.get_with_status(2).unwrap();
-    assert_eq!(passenger.health.current(), 125);
-    assert!(!passenger_status.is_dying());
+    let (passenger, passenger_core) = store.get_with_core(2).unwrap();
+    assert_eq!(passenger_core.health().current(), 125);
+    assert!(!passenger_core.status().is_dying());
     assert_eq!(passenger.passenger_role().inside_transport_id(), Some(1));
     assert!(passenger.seldom.selection.is_selected());
     assert!(store.attack_target_of(2).is_some());
@@ -189,7 +190,7 @@ fn gsi_04_07_damage_wall_dies_in_the_tail_after_both_attackers_fire() {
     // target (`0x0070D4A0`) for its next AI.
     let mut second = make_entity(20, "MTNK", 4, 5, 300);
     set_mission(
-        &mut second,
+        second.hot.mission_mut_for_test(),
         MissionType::Attack,
         MissionId::from_known(MissionType::Guard),
     );
@@ -289,7 +290,7 @@ fn gsi_04_07_damage_repair_bullet_cellspread_zero_keeps_signed_area_record() {
 
     let mut entities = EntityStore::new();
     let mut target = make_entity(10, "TARGET", 8, 5, 180);
-    target.health.set_for_test(100);
+    target.hot.health_mut_for_test().set_for_test(100);
     insert_live(&mut entities, target);
     let mut interner = test_interner();
     let warhead_ref = interner.intern("Mechanical");
@@ -328,7 +329,7 @@ fn gsi_04_07_damage_repair_bullet_cellspread_zero_keeps_signed_area_record() {
     );
 
     // The detonation commits its receivers inline: one heal of 50.
-    assert_eq!(entities.get(10).unwrap().health.current(), 150);
+    assert_eq!(entities.health(10).unwrap().current(), 150);
 }
 
 /// `Apply_area_damage`'s dispatch skips an `InvisibleInGame=` building
@@ -386,8 +387,8 @@ fn gsi_04_07_area_dispatch_skips_an_invisible_in_game_building() {
         &mut fatal_lifecycle,
         &mut sound_sink,
     );
-    assert_eq!(entities.get(1).unwrap().health.current(), 6000);
-    assert_eq!(entities.get(2).unwrap().health.current(), 200);
+    assert_eq!(entities.health(1).unwrap().current(), 6000);
+    assert_eq!(entities.health(2).unwrap().current(), 200);
 }
 
 #[test]

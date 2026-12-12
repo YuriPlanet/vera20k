@@ -42,17 +42,18 @@ fn mem_i32(scene: &HeadlessScenario, at: usize) -> i32 {
 fn ground_object(scene: &HeadlessScenario) -> (u64, (u16, u16)) {
     let entities = scene.sim().entities();
     entities
-        .iter_sorted()
-        .find(|&(id, e)| {
+        .iter_with_hot()
+        .find(|&(_, e, hot)| {
+            let s = hot.status();
             matches!(
                 e.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
-            ) && e.health.current() > 50
-                && entities
-                    .status(id)
-                    .is_some_and(|s| s.is_object_alive() && s.cell_marked() && !s.in_limbo())
+            ) && hot.health().current() > 50
+                && s.is_object_alive()
+                && s.cell_marked()
+                && !s.in_limbo()
         })
-        .map(|(id, e)| (id, (e.position.rx(), e.position.ry())))
+        .map(|(id, e, _)| (id, (e.position.rx(), e.position.ry())))
         .expect("the map has a placed ground object")
 }
 
@@ -101,8 +102,7 @@ fn set_property_and_heal_write_health_through_its_owner() {
     scene.tick();
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
     assert_eq!([mem_i32(&scene, 0), mem_i32(&scene, 4)], [0, 0]);
-    let entity = scene.sim().entities().get(unit).expect("unit lives");
-    assert_eq!(entity.health.current(), 15);
+    assert_eq!(scene.sim().entities().health(unit).expect("unit lives").current(), 15);
 }
 
 /// A trigger's `Log` action logs the text `trigger_create` copied, after

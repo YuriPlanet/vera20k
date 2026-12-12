@@ -153,16 +153,16 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
                 (id == primary && input["target_impact"] == true)
                     .then(|| TargetKind::Cell(115, 59)),
             );
-        let (actor, status) = sim
+        let (actor, mut hot) = sim
             .test_parts_mut()
             .substrate
             .entities
-            .get_mut_with_status_for_test(id)
+            .hot_slot_mut_for_test(id)
             .unwrap();
-        status.set_on_bridge_for_test(false);
+        hot.status_mut().set_on_bridge_for_test(false);
         actor.navigation.set_nav_com_for_test(None);
         actor.navigation.set_suspended_nav_com_for_test(None);
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(initial["mission"].as_i64().unwrap() as i32),
             suspended: MissionId::from_raw(if id == primary {
                 initial["suspended"].as_i64().unwrap() as i32
@@ -257,24 +257,26 @@ fn snapshot(
     initial_losses: u32,
     other_active_units: i32,
 ) -> Value {
-    let (actor, actor_status) = sim
+    let (actor, actor_hot) = sim
         .test_parts()
         .substrate
         .entities
-        .get_with_status(actors[0])
+        .get_with_hot(actors[0])
         .unwrap();
+    let actor_status = actor_hot.status();
     let owner = actor.owner();
     let second = actors.get(1).map(|&id| {
-        let (member, member_status) = sim
+        let (_, member_hot) = sim
             .test_parts()
             .substrate
             .entities
-            .get_with_status(id)
+            .get_with_hot(id)
             .unwrap();
-        json!({"health":member.health.current(),"alive":u8::from(member_status.is_object_alive()),
+        let member_status = member_hot.status();
+        json!({"health":member_hot.health().current(),"alive":u8::from(member_status.is_object_alive()),
             "limbo":u8::from(member_status.in_limbo()),"marked":u8::from(member_status.cell_marked()),
             "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.test_parts().substrate.occupancy, &sim.test_parts().substrate.entities, &sim.test_parts().terrain_objects, sim.test_parts().map.resolved_terrain.as_ref(), CellObjectMember::Entity(id)),actors),
-            "target":target_name(sim.test_parts().substrate.entities.attack_target_of(id).as_ref())})
+            "target":target_name(member_hot.attack_target().target().as_ref())})
     });
     let current = (actor.position.rx(), actor.position.ry());
     let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
@@ -294,7 +296,7 @@ fn snapshot(
         .rearm_timer(actors[0])
         .unwrap();
     json!({
-        "second":second,"health":actor.health.current(),"alive":u8::from(actor_status.is_object_alive()),
+        "second":second,"health":actor_hot.health().current(),"alive":u8::from(actor_status.is_object_alive()),
         "marked":u8::from(actor_status.cell_marked()),"limbo":u8::from(actor_status.in_limbo()),
         "on_bridge":u8::from(actor_status.on_bridge()),"sink":u8::from(actor.sinking.is_active()),
         "ground_head":object_name(cell_objects(&sim.test_parts().substrate.occupancy, &sim.test_parts().terrain_objects, current,MovementLayer::Ground).next(),actors),
@@ -306,8 +308,8 @@ fn snapshot(
         "owner_active_units":sim.test_parts().houses[&owner].tracking().active_for_test().0-other_active_units,
         "current_land":terrain.cell(current.0,current.1).unwrap().land_type,
         "impact_land":terrain.cell(115,59).unwrap().land_type,
-        "target":target_name(sim.test_parts().substrate.entities.attack_target_of(actors[0]).as_ref()),
-        "mission":actor.mission.current().raw(),"suspended":actor.mission.suspended().raw(),
+        "target":target_name(actor_hot.attack_target().target().as_ref()),
+        "mission":actor_hot.mission().current().raw(),"suspended":actor_hot.mission().suspended().raw(),
         "suspended_target":target_name(actor.seldom.suspended_attack_target.target().as_ref()),
         "nav":if actor.navigation.nav_com().is_none(){"null"}else{"unexpected nav"},
         "head":head,"xyz":[xyz.x,xyz.y,xyz.z],

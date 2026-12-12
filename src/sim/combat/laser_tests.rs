@@ -685,7 +685,7 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
     sim.resolve_type_handles(&rules);
     sim.session.set_binary_frame_for_test(200);
     let to = ProjectileCoord::new(3600, 2700, 0);
-    let source = sim.substrate.entities.get_mut(tower).unwrap();
+    let (source, mission) = sim.substrate.entities.get_mut_with_mission(tower).unwrap();
     source
         .building
         .pending_building_fire
@@ -695,7 +695,7 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
         )));
     source.building.prism_support_count.set_for_test(2);
     source.mission_leaf.set_building_ready_latch(1);
-    source.mission.apply_test_fixture(MissionTestFixture {
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Guard),
         suspended: MissionId::NONE,
         queued: MissionId::NONE,

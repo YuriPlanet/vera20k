@@ -722,8 +722,8 @@ impl Run<'_, '_, '_, '_> {
                 let health = self
                     .sim
                     .entities()
-                    .get(id)
-                    .map_or(0, |entity| entity.health.current());
+                    .health(id)
+                    .map_or(0, |health| health.current());
                 let health = i64::from(health).saturating_add(self.params.value);
                 answer(self.host(|host| host.write_health(id, health)))
             }
@@ -1216,16 +1216,17 @@ impl Run<'_, '_, '_, '_> {
     /// `C4Warhead=` (stock action 32, `0x006E2050`), crediting the source.
     fn kill(&mut self, id: u64) -> Act<i64> {
         let rules = self.ctx.rules;
-        let Some(health) =
-            self.sim
-                .entities()
-                .get_with_status(id)
-                .and_then(|(entity, entity_status)| {
-                    (entity.health.current() > 0
-                        && entity_status.is_object_alive()
-                        && !entity_status.in_limbo())
-                    .then_some(entity.health.current())
-                })
+        let Some(health) = self
+            .sim
+            .entities()
+            .get_with_hot(id)
+            .and_then(|(_, hot)| {
+                let entity_status = hot.status();
+                (hot.health().current() > 0
+                    && entity_status.is_object_alive()
+                    && !entity_status.in_limbo())
+                .then_some(hot.health().current())
+            })
         else {
             return status(Status::Refused);
         };
@@ -1251,15 +1252,16 @@ impl Run<'_, '_, '_, '_> {
         if damage < 0 {
             return invalid(format!("negative damage {damage}"));
         }
-        let alive =
-            self.sim
-                .entities()
-                .get_with_status(id)
-                .is_some_and(|(entity, entity_status)| {
-                    entity.health.current() > 0
-                        && entity_status.is_object_alive()
-                        && !entity_status.in_limbo()
-                });
+        let alive = self
+            .sim
+            .entities()
+            .get_with_hot(id)
+            .is_some_and(|(_, hot)| {
+                let entity_status = hot.status();
+                hot.health().current() > 0
+                    && entity_status.is_object_alive()
+                    && !entity_status.in_limbo()
+            });
         if !alive {
             return status(Status::Refused);
         }

@@ -572,9 +572,8 @@ fn sell_self(
                 .is_some_and(|object| rules.has_buildup(&object.id))
     });
     if sellable {
-        let selling = substrate.entities.get(id).is_some_and(|entity| {
-            entity.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
-        });
+        let selling = substrate.entities.current_mission(id)
+            == Some(crate::sim::mission::MissionType::Selling);
         if !selling {
             crate::sim::production::begin_selling(
                 substrate,

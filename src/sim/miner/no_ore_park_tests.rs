@@ -43,7 +43,7 @@ fn a_computer_miner_that_finds_no_ore_parks_on_guard() {
         }
     };
     let mission = |sim: &crate::sim::world::Simulation| {
-        sim.substrate.entities.get(miner).unwrap().mission.current()
+        sim.substrate.entities.mission(miner).unwrap().current()
     };
     let guard = MissionId::from_known(MissionType::Guard);
 
@@ -220,11 +220,12 @@ fn failed_harvest_departure_still_assigns_the_zero_cell() {
         );
     }
     let unit = sim.substrate.entities.get(miner).unwrap();
-    assert_eq!(unit.mission.current().known(), Some(MissionType::Harvest));
-    assert_eq!(unit.mission.handler_state(), 4);
-    assert_eq!(unit.mission.dispatch_timer().delay(), 105);
+    let unit_mission = sim.substrate.entities.mission(miner).unwrap();
+    assert_eq!(unit_mission.current().known(), Some(MissionType::Harvest));
+    assert_eq!(unit_mission.handler_state(), 4);
+    assert_eq!(unit_mission.dispatch_timer().delay(), 105);
     assert!(
-        unit.mission
+        unit_mission
             .dispatch_timer()
             .due(sim.session.binary_frame())
     );
@@ -261,9 +262,10 @@ fn failed_harvest_departure_still_assigns_the_zero_cell() {
     )
     .unwrap();
     let unit = sim.substrate.entities.get(miner).unwrap();
+    let unit_mission = sim.substrate.entities.mission(miner).unwrap();
     assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(0, 0)));
-    assert_eq!(unit.mission.current().known(), Some(MissionType::Harvest));
-    assert_eq!(unit.mission.queued().known(), Some(MissionType::Guard));
+    assert_eq!(unit_mission.current().known(), Some(MissionType::Harvest));
+    assert_eq!(unit_mission.queued().known(), Some(MissionType::Guard));
 }
 
 /// Unit AI73690A uses the same failed search but owns a different mission
@@ -309,5 +311,8 @@ fn failed_pad_nudge_still_assigns_the_zero_cell() {
     let unit = sim.substrate.entities.get(miner).unwrap();
     assert!(unit.seldom.radio_contacts.is_empty());
     assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(0, 0)));
-    assert_eq!(unit.mission.effective().known(), Some(MissionType::Move));
+    assert_eq!(
+        sim.substrate.entities.mission(miner).unwrap().effective().known(),
+        Some(MissionType::Move)
+    );
 }

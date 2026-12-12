@@ -135,8 +135,8 @@ fn type_speed(sim: &Simulation, rules: &RuleSet, tank: u64) -> i32 {
 #[test]
 fn a_limpet_mine_limpets_a_vehicle_instead_of_shooting_it() {
     let (mut sim, rules, _, tank, americans) = limpeted();
-    let entity = sim.substrate.entities.get(tank).unwrap();
-    assert_eq!(entity.health.current(), 1000, "no damage");
+    let (entity, core) = sim.substrate.entities.get_with_core(tank).unwrap();
+    assert_eq!(core.health().current(), 1000, "no damage");
     assert!(entity.seldom.limpets.attached_by(americans));
     assert_eq!(type_speed(&sim, &rules, tank), 12);
     assert!(sim.fog.sight_is_latched(tank, americans));

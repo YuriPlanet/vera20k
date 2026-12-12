@@ -246,11 +246,12 @@ pub(crate) fn apply_unkillable_clamp(
     if !rules.phobos() {
         return false;
     }
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, target_core)) = entities.get_with_core(target_id) else {
         return false;
     };
+    let target_health = target_core.health().current();
     // With the Wasm module `Unkillable` modifiers composed on.
-    if !target.effect_unkillable() || target.health.current() <= 0 || input == 0 {
+    if !target.effect_unkillable() || target_health <= 0 || input == 0 {
         return false;
     }
     let Some(warhead) = interner.warhead_type(event.warhead_ref, rules) else {
@@ -283,13 +284,13 @@ pub(crate) fn apply_unkillable_clamp(
         session.no_damage(),
         rules.combat_damage.max_damage,
     );
-    if total < target.health.current() {
+    if total < target_health {
         return false;
     }
-    let target = entities
-        .get_mut(target_id)
-        .expect("the gated target still exists");
-    target.health.set(1);
+    entities
+        .health_mut(target_id)
+        .expect("the gated target still exists")
+        .set(1);
     entities
         .estimated_health_mut(target_id)
         .expect("the gated target still exists")

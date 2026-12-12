@@ -122,8 +122,8 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
         .spawn_object("MTNK", "Russians", 20, 16, 192, rules)
         .unwrap();
     sim.fog.mark_visible_for_owner(owner, 20, 16);
-    let actor = sim.substrate.entities.get(source).unwrap();
-    assert_eq!(actor.health.current(), cleg.strength);
+    let (actor, actor_core) = sim.substrate.entities.get_with_core(source).unwrap();
+    assert_eq!(actor_core.health().current(), cleg.strength);
     assert_eq!(
         actor.temporal.warp_target(),
         None,

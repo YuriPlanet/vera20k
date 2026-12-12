@@ -212,9 +212,8 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
         .sim
         .substrate
         .entities
-        .get(f.target)
+        .health(f.target)
         .unwrap()
-        .health
         .current();
     assert!(
         (f.sim.apply_command_with_overlays(
@@ -266,9 +265,8 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
         f.sim
             .substrate
             .entities
-            .get(f.target)
+            .health(f.target)
             .unwrap()
-            .health
             .current(),
         health
     );
@@ -354,9 +352,8 @@ fn retail_flare_starts_two_aircraft_and_preserves_special_damage_suppression() {
         .sim
         .substrate
         .entities
-        .get(f.target)
+        .health(f.target)
         .unwrap()
-        .health
         .current();
     f.hit(f.boris, f.target);
     let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
@@ -387,9 +384,8 @@ fn retail_flare_starts_two_aircraft_and_preserves_special_damage_suppression() {
         f.sim
             .substrate
             .entities
-            .get(f.target)
+            .health(f.target)
             .unwrap()
-            .health
             .current(),
         health
     );
@@ -661,9 +657,8 @@ fn a_dead_non_building_target_cancels_the_sortie() {
     f.sim
         .substrate
         .entities
-        .get_mut(unit)
+        .health_mut_for_test(unit)
         .unwrap()
-        .health
         .set(0);
     airstrike_pointer_expired(
         &mut f.sim.substrate,
@@ -743,9 +738,8 @@ fn live_target_expiry_preserves_strike_dead_target_expiry_cancels_it() {
     f.sim
         .substrate
         .entities
-        .get_mut(f.target)
+        .health_mut_for_test(f.target)
         .unwrap()
-        .health
         .set(0);
     airstrike_pointer_expired(
         &mut f.sim.substrate,

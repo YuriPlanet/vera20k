@@ -429,8 +429,8 @@ fn apply_damage(
         let coords = match member {
             CellObjectMember::Entity(id) => sim
                 .entities()
-                .get_with_status(id)
-                .filter(|(e, status)| status.is_object_alive() && e.health.current() > 0)
+                .get_with_core(id)
+                .filter(|(_, core)| core.status().is_object_alive() && core.is_alive())
                 .map(|(e, _)| crate::sim::movement::ground_pose::position_world_coord(&e.position)),
             CellObjectMember::Terrain(id) => sim
                 .terrain_objects
@@ -590,8 +590,8 @@ fn damage_in_range(
         let alive = match member {
             CellObjectMember::Entity(id) => sim
                 .entities()
-                .get_with_status(id)
-                .is_some_and(|(e, status)| status.is_object_alive() && e.health.current() > 0),
+                .core_of(id)
+                .is_some_and(|core| core.status().is_object_alive() && core.is_alive()),
             CellObjectMember::Terrain(id) => sim
                 .terrain_objects
                 .objects()

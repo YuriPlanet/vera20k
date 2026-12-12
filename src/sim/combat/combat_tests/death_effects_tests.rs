@@ -32,17 +32,19 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     let victim_owner = sim.substrate.entities.get(target_id).unwrap().owner();
     register_computer_houses(&mut sim.houses, &[source_owner, victim_owner]);
     let arm_source_target = |sim: &mut crate::sim::world::Simulation| {
-        let (source, attack_target) = sim
+        let (_, mut source_hot) = sim
             .substrate
             .entities
-            .get_mut_with_attack_target(source_id)
+            .hot_slot_mut_for_test(source_id)
             .unwrap();
         set_mission(
-            source,
+            source_hot.mission_mut(),
             MissionType::Attack,
             MissionId::from_known(MissionType::Guard),
         );
-        attack_target.set_for_test(Some(TargetKind::Entity(target_id)));
+        source_hot
+            .attack_target_mut()
+            .set_for_test(Some(TargetKind::Entity(target_id)));
     };
     arm_source_target(&mut sim);
     sim.substrate
@@ -83,8 +85,9 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     assert_eq!(pending.timer().start_frame(), 0);
     assert_eq!(pending.timer().duration(), 5);
     assert_eq!(pending.source_entity_id(), None);
-    let (target, target_status) = sim.substrate.entities.get_with_status(target_id).unwrap();
-    assert_eq!(target.health.current(), 1);
+    let (target, target_core) = sim.substrate.entities.get_with_core(target_id).unwrap();
+    let target_status = target_core.status();
+    assert_eq!(target_core.health().current(), 1);
     assert!(target_status.is_object_alive() && !target_status.in_limbo());
     assert!(target.seldom.in_logic_vector.is_member() && target_status.cell_marked());
     assert!(
@@ -98,8 +101,11 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
         None,
         "the synchronous callback consumes attribution before HP1 restore"
     );
-    let source = sim.substrate.entities.get(source_id).unwrap();
-    assert_eq!(source.mission.current().known(), Some(MissionType::Guard));
+    let source_mission = sim.substrate.entities.mission(source_id).unwrap();
+    assert_eq!(
+        source_mission.current().known(),
+        Some(MissionType::Guard)
+    );
     assert!(sim.substrate.entities.attack_target_of(source_id).is_none());
     assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 1);
     assert_eq!(sim.houses[&source_owner].stats().buildings_killed(), 1);
@@ -179,8 +185,9 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     arm_source_target(&mut sim);
     sim.clear_lifecycle_test_events_for_test();
     hit(&mut sim);
-    let (target, target_status) = sim.substrate.entities.get_with_status(target_id).unwrap();
-    assert_eq!(target.health.current(), 1);
+    let (target, target_core) = sim.substrate.entities.get_with_core(target_id).unwrap();
+    let target_status = target_core.status();
+    assert_eq!(target_core.health().current(), 1);
     assert_eq!(
         target.building.pending_c4_detonation.pending(),
         Some(original_pending)
@@ -429,7 +436,7 @@ fn an_inviso_death_weapon_scatters_its_anim_inside_the_receiver() {
     let result = tick(&mut store, &rules, &mut interner, 0, &mut scenario_rng);
 
     assert_eq!(scenario_rng.logical_state(), expected_rng.logical_state());
-    assert_eq!(store.get(2).unwrap().health.current(), 0);
+    assert_eq!(store.health(2).unwrap().current(), 0);
     let ucexplod = interner.intern("UCEXPLOD");
     let tankexp = interner.intern("TANKEXP");
     assert_eq!(
@@ -734,7 +741,10 @@ fn building_death_weapon_hits_victim(during_buildup: Option<bool>, mission: Miss
     let victim_owner = sim.substrate.entities.get(victim).unwrap().owner();
     register_computer_houses(&mut sim.houses, &[building_owner, victim_owner]);
     set_mission(
-        sim.substrate.entities.get_mut(building).unwrap(),
+        sim.substrate
+            .entities
+            .mission_mut_for_test(building)
+            .unwrap(),
         mission,
         MissionId::from_known(mission),
     );
@@ -751,8 +761,8 @@ fn building_death_weapon_hits_victim(during_buildup: Option<bool>, mission: Miss
 
     sim.substrate
         .entities
-        .get(victim)
-        .is_none_or(|entity| entity.health.current() <= 0)
+        .health(victim)
+        .is_none_or(|health| health.current() <= 0)
 }
 
 #[test]

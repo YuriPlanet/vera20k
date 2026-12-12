@@ -303,20 +303,24 @@ impl ScannerKey {
     ) -> Self {
         let position = &entity.position;
         let house = houses.get(&entity.owner());
+        let slot = entities.slot_of(entity.stable_id());
+        let entity_mission = slot
+            .map(|slot| entities.mission_at(slot))
+            .unwrap_or_default();
         Self {
             owner: entity.owner(),
             type_ref: entity.type_ref(),
             cell: (position.rx(), position.ry(), position.z()),
             exact_z: position.exact_z_leptons(),
             sub_cell: (position.sub_x(), position.sub_y()),
-            body_facing: entities
-                .body_facing(entity.stable_id())
+            body_facing: slot
+                .map(|slot| entities.body_facing_at(slot))
                 .unwrap_or_default(),
             barrel_facing: entity.barrel_facing,
-            mission: entity.mission.current(),
+            mission: entity_mission.current(),
             retarget_after_stop: entity.seldom.foot_retarget_after_stop,
             berserk: entity.berserk.is_active(),
-            facts: attacker_facts(entity, obj),
+            facts: attacker_facts(entity, entity_mission, obj),
             ranges: [0, 1].map(|index| weapon_range(entity, obj, index, entities, rules, interner)),
             transport_controller: controlled_transport_house(entities, rules, interner, entity),
             team: teams.team_for_member(entity.stable_id()),
@@ -367,7 +371,7 @@ impl ScannerKey {
                     let slot = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
                         rules,
                         obj,
-                        &attacker_facts(entity, obj),
+                        &attacker_facts(entity, entity_mission, obj),
                         None,
                         |slot| {
                             crate::sim::combat::combat_weapon::get_weapon(
@@ -461,8 +465,8 @@ impl PassScans<'_> {
                         debug_assert!(
                             !scan_may_be_due(
                                 entity,
-                                entities.status_at(slot),
-                                entities.attack_target_at(slot),
+                                entities.core_at(slot),
+                                entities.mission_at(slot),
                                 passive_scan,
                                 self.now,
                             ),
@@ -474,15 +478,11 @@ impl PassScans<'_> {
             }
         }
         let entity = entities.get_slot(slot)?;
-        let status = entities.status_at(slot);
+        let core = entities.core_at(slot);
+        let status = core.status();
+        let mission = entities.mission_at(slot);
         let quiet = entities.is_quiet_at(slot);
-        if !scan_may_be_due(
-            entity,
-            status,
-            entities.attack_target_at(slot),
-            passive_scan,
-            self.now,
-        ) {
+        if !scan_may_be_due(entity, core, mission, passive_scan, self.now) {
             return None;
         }
         self.scan(
@@ -534,6 +534,7 @@ impl PassScans<'_> {
                     id,
                     entity,
                     status,
+                    mission,
                     passive_scan,
                     quiet,
                     self.rules,
@@ -927,6 +928,7 @@ fn scan_ahead(
     id: u64,
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
     passive_scan: crate::sim::world::PassiveScan,
     quiet: bool,
     rules: &RuleSet,
@@ -963,6 +965,7 @@ fn scan_ahead(
     let unheld = entities.attack_target_of(id).is_none();
     let scans = match super::target_scan::targeting_slot(
         entity,
+        mission,
         passive_scan,
         session.binary_frame(),
     ) {
@@ -992,7 +995,7 @@ fn scan_ahead(
                     planning,
                     id,
                     rules,
-                    entity.passive_acquire_mission(),
+                    GameEntity::passive_acquire_mission(mission),
                 )
         }
     };
@@ -1319,25 +1322,27 @@ impl ScanBatch {
 /// lookups (VERA-only; the same answers).
 fn scan_may_be_due(
     entity: &GameEntity,
-    status: crate::sim::entity_store::HotStatus,
-    attack_target: crate::sim::combat::TarCom,
+    core: crate::sim::entity_store::HotCore,
+    mission: crate::sim::mission::MissionCom,
     passive_scan: crate::sim::world::PassiveScan,
     now: u32,
 ) -> bool {
     use crate::sim::mission::MissionType;
-    let unheld = attack_target.target().is_none();
+    let unheld = core.attack_target().target().is_none();
     let handler_scans = unheld
         && matches!(
-            entity.mission.current().known(),
+            mission.current().known(),
             Some(MissionType::AreaGuard | MissionType::Hunt)
         )
         && matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
         )
-        && entity.mission_handler_due_with(status, now);
+        && core.status().is_active()
+        && core.is_alive()
+        && mission.dispatch_timer().due(now);
     handler_scans
-        || match super::target_scan::targeting_slot(entity, passive_scan, now) {
+        || match super::target_scan::targeting_slot(entity, mission, passive_scan, now) {
             TargetingSlot::Skip => false,
             TargetingSlot::ArrivalHandler => true,
             TargetingSlot::PassiveAcquire => unheld,

@@ -264,7 +264,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     for (id, owner, x, y, hp) in [(1, "Americans", 10, 20, 200), (2, "Russians", 41, 41, 0)] {
         let owner = world.intern(owner);
         let type_ref = world.intern("FV");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut entity_hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             x,
             y,
@@ -280,10 +280,10 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         );
         entity.position.set_z_for_test(6);
         entity.position.set_exact_z_leptons_for_test(Some(624));
-        entity.health.set_for_test(hp);
+        entity_hot.health_mut_for_test().set_for_test(hp);
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.barrel_facing = Some(FacingClass::new(16383, 0));
-        let inserted = world.substrate.entities.insert(entity);
+        let inserted = world.substrate.entities.insert_pair((entity, entity_hot));
         let status = world.substrate.entities.status_mut_for_test(inserted).unwrap();
         status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
@@ -314,6 +314,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     let snapshot = super::super::build_attacker_snapshot(
         firer,
         world.substrate.entities.body_facing(1).unwrap(),
+        world.substrate.entities.mission(1).unwrap(),
         super::super::TargetKind::Entity(2),
         None,
     );
@@ -321,6 +322,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         entities: &world.substrate.entities,
         scanner: firer,
         scanner_status: world.substrate.entities.status(1).unwrap(),
+        scanner_mission: world.substrate.entities.mission(1).unwrap(),
         los: Default::default(),
         rules: &rules,
         interner,
@@ -393,7 +395,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             overlays: world.map.overlay_grid.as_ref(),
             power_states: &world.power_states,
         }),
-        scanner_facts: attacker_facts(firer, obj),
+        scanner_facts: attacker_facts(firer, world.substrate.entities.mission(1).unwrap(), obj),
         fixed_weapon: None,
         harvester_immune: false,
         harvester_unit_ids: Vec::new(),

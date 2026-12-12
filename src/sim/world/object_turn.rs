@@ -315,14 +315,15 @@ fn scatter_idle_infantry_from_building(
     use crate::sim::mission::MissionType;
     use crate::sim::movement::ScatterFlags;
 
-    let Some((infantry, status)) = entities.get_with_status(stable_id) else {
+    let Some((infantry, hot)) = entities.get_with_hot(stable_id) else {
         return Ok(());
     };
+    let status = hot.status();
     if infantry.category() != EntityCategory::Infantry
         || !status.is_object_alive()
         || status.in_limbo()
         || !matches!(
-            infantry.mission.effective().known(),
+            hot.mission().effective().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
         )
     {
@@ -335,13 +336,13 @@ fn scatter_idle_infantry_from_building(
     let Some(building_id) = ground_building_in_cell(occupancy, resolved_terrain, infantry) else {
         return Ok(());
     };
-    let Some(building) = entities.get(building_id) else {
+    let Some((building, building_hot)) = entities.get_with_hot(building_id) else {
         return Err("InfantryAI ground Building has a retired identity".into());
     };
     let Some(object) = interner.object_type(building.type_ref(), rules) else {
         return Err("InfantryAI ground Building has no type".into());
     };
-    if object.invisible_in_game || (object.gate && building.is_open_gate()) {
+    if object.invisible_in_game || (object.gate && building.is_open_gate(building_hot.mission())) {
         return Ok(());
     }
     // Ares 3.0 InfantryClass_Update 10014DB0 (hook 0x51BD4C): an `IsPassable`
@@ -2971,12 +2972,17 @@ fn visit_live_object(
     let (check, turn, debug_before) = match stage {
         VisitStage::Full | VisitStage::PreMovement { .. } => {
             #[cfg(feature = "debug-tools")]
-            let debug_before = sim.substrate.entities.get(stable_id).and_then(|entity| {
-                crate::sim::debug_event_log::DebugObservation::capture(
-                    entity,
-                    sim.substrate.miners.get(stable_id).is_some(),
-                )
-            });
+            let debug_before =
+                sim.substrate
+                    .entities
+                    .get_in_hot_slot(stable_id)
+                    .and_then(|(slot, entity)| {
+                        crate::sim::debug_event_log::DebugObservation::capture(
+                            entity,
+                            sim.substrate.entities.mission_at(slot),
+                            sim.substrate.miners.get(stable_id).is_some(),
+                        )
+                    });
             #[cfg(not(feature = "debug-tools"))]
             let debug_before = ();
             // A sleeping object's visit is counted, not run (`idle_sleep`),
@@ -3093,9 +3099,9 @@ fn visit_live_object(
     {
         let has_miner = sim.substrate.miners.get(stable_id).is_some();
         if let Some(before) = debug_before
-            && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
+            && let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(stable_id)
         {
-            before.record(entity, sim.session.binary_frame(), has_miner);
+            before.record(entity, *mission, sim.session.binary_frame(), has_miner);
         }
     }
     #[cfg(not(feature = "debug-tools"))]

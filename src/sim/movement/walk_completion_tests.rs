@@ -256,16 +256,6 @@ fn post_percell_completion_matches_original_setter_refusal_and_stop_order() {
             crate::sim::movement::ground_pose::position_world_coord(&actor.position),
             current
         );
-        actor.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_raw(i32_value(&input["mission"])),
-            queued: MissionId::from_raw(i32_value(&input["queued_mission"])),
-            suspended: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
         actor.mission_leaf = MissionLeafState::infantry_raw_for_test(0, i32_value(&input["doing"]));
         if input["contact"] == 1 {
             actor.seldom.radio_contacts.insert(2);
@@ -306,6 +296,20 @@ fn post_percell_completion_matches_original_setter_refusal_and_stop_order() {
         sim.houses
             .register(HouseState::new(owner, 0, None, input["human"] == 1, 0, 0));
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_raw(i32_value(&input["mission"])),
+                queued: MissionId::from_raw(i32_value(&input["queued_mission"])),
+                suspended: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
         let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
         status
             .lifecycle_mut_for_test()

@@ -65,21 +65,24 @@ fn world(row: &Value) -> Simulation {
     plane.position.set_sub_x_for_test(SimFixed::from_num(128));
     plane.position.set_sub_y_for_test(SimFixed::from_num(128));
     plane.position.set_exact_z_leptons_for_test(Some(1500));
-    plane.mission.apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_raw(int(&row["current"])),
-        suspended: MissionId::NONE,
-        queued: MissionId::from_raw(int(&row["queued"])),
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(0),
-    });
     if flag(row, "mission_only") {
         plane.seldom.mission_only.mark();
     }
     let mut sim = Simulation::with_seed(0);
     sim.entities_mut_for_test().insert(plane);
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(1)
+        .unwrap()
+        .apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_raw(int(&row["current"])),
+            suspended: MissionId::NONE,
+            queued: MissionId::from_raw(int(&row["queued"])),
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
     sim.entities_mut_for_test()
         .status_mut_for_test(1)
         .unwrap()
@@ -197,9 +200,8 @@ fn cleanup_world() -> (Simulation, RuleSet, u64) {
         .spawn_object_with_overlay_registry("HORNET", "Americans", 15, 15, 0, &rules, &registry)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(plane)
+        .mission_mut_for_test(plane)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::SpyplaneOverfly), 0);
     (sim, rules, plane)
 }
@@ -266,18 +268,21 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
 #[test]
 fn dummy_cleanup_rereads_the_target_after_idle_restores_a_mission() {
     let (mut sim, rules, plane) = cleanup_world();
-    let entity = sim.entities_mut_for_test().get_mut(plane).unwrap();
     let mission = MissionId::from_known(MissionType::SpyplaneOverfly);
-    entity.mission.apply_test_fixture(MissionTestFixture {
-        current: mission,
-        suspended: mission,
-        queued: MissionId::NONE,
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(0),
-    });
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(plane)
+        .unwrap()
+        .apply_test_fixture(MissionTestFixture {
+            current: mission,
+            suspended: mission,
+            queued: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
+    let entity = sim.entities_mut_for_test().get_mut(plane).unwrap();
     entity
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(700, 700)));
@@ -289,9 +294,9 @@ fn dummy_cleanup_rereads_the_target_after_idle_restores_a_mission() {
         .suspended_attack_target
         .set_for_test(Some(TargetKind::Cell(701, 701)));
     sim.cleanup_aircraft_dummy_cells_for_test(plane, &rules, &mut Default::default());
-    let entity = sim.entities().get(plane).unwrap();
-    assert_eq!(entity.mission.current(), mission);
-    assert_eq!(entity.mission.suspended(), MissionId::NONE);
+    let (entity, entity_hot) = sim.entities().get_with_hot(plane).unwrap();
+    assert_eq!(entity_hot.mission().current(), mission);
+    assert_eq!(entity_hot.mission().suspended(), MissionId::NONE);
     assert_eq!(
         entity.navigation.nav_com(),
         None,

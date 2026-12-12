@@ -1368,11 +1368,14 @@ impl Simulation {
                 None => false,
             };
             if !already_routed {
+                let (entity, mut hot) = self
+                    .substrate
+                    .entities
+                    .hot_slot_mut(id)
+                    .ok_or("retired Find_Path follower queue receiver")?;
                 crate::sim::mission::authority::queue_entity_mission_deferred(
-                    self.substrate
-                        .entities
-                        .get_mut(id)
-                        .ok_or("retired Find_Path follower queue receiver")?,
+                    entity,
+                    hot.mission_mut(),
                     MissionId::from_known(MissionType::Move),
                 );
                 let redirected = redirect_find_path_destination(
@@ -2647,13 +2650,14 @@ pub fn foot_allows_outside_playfield(
     id: u64,
     is_train: bool,
 ) -> Result<bool, String> {
-    let (actor, status) = entities
-        .get_with_status(id)
+    let (actor, hot) = entities
+        .get_with_hot(id)
         .ok_or("missing Foot edge receiver")?;
     Ok(actor_allows_outside_playfield(
         playfield_bounds,
         actor,
-        status,
+        hot.status(),
+        hot.mission(),
         session,
         teams,
         terrain,
@@ -2667,6 +2671,7 @@ fn actor_allows_outside_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
     actor: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
     session: &ScenarioSession,
     teams: &dyn TeamRoster,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -2676,7 +2681,7 @@ fn actor_allows_outside_playfield(
     if !status.in_playfield() {
         return false;
     }
-    if is_train || actor.is_mission_only() || actor.mission.effective().raw() == 4 {
+    if is_train || actor.is_mission_only() || mission.effective().raw() == 4 {
         return true;
     }
     teams.member_team_is_moving_outside_playfield(playfield_bounds, session, terrain, id)
@@ -2742,8 +2747,8 @@ pub fn foot_path_zone_precheck(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let (actor, status) = entities
-        .get_with_status(id)
+    let (actor, hot) = entities
+        .get_with_hot(id)
         .ok_or("missing Foot precheck actor")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
@@ -2763,7 +2768,8 @@ pub fn foot_path_zone_precheck(
         terrain,
         id,
         actor,
-        status,
+        hot.status(),
+        hot.mission(),
         object,
         destination,
     )
@@ -2785,8 +2791,8 @@ pub(crate) fn foot_can_reach_navigation_cell(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let (actor, status) = entities
-        .get_with_status(id)
+    let (actor, hot) = entities
+        .get_with_hot(id)
         .ok_or("missing Foot navigation reachability actor")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
@@ -2800,7 +2806,8 @@ pub(crate) fn foot_can_reach_navigation_cell(
         resolved_terrain,
         id,
         actor,
-        status,
+        hot.status(),
+        hot.mission(),
         object,
         destination,
     )
@@ -2818,6 +2825,7 @@ fn actor_can_reach_navigation_cell(
     id: u64,
     actor: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
     object: &crate::rules::object_type::ObjectType,
     destination: DriveCoord,
 ) -> Result<bool, String> {
@@ -2827,6 +2835,7 @@ fn actor_can_reach_navigation_cell(
         playfield_bounds,
         actor,
         status,
+        mission,
         session,
         teams,
         resolved_terrain,
@@ -3146,9 +3155,8 @@ mod tests {
                     .unwrap();
                 sim.substrate
                     .entities
-                    .get_mut(id)
+                    .mission_mut_for_test(id)
                     .unwrap()
-                    .mission
                     .apply_test_fixture(MissionTestFixture {
                         current: MissionId::from_known(MissionType::Move),
                         suspended: MissionId::NONE,
@@ -3192,8 +3200,9 @@ mod tests {
             .unwrap();
             let sent = !human && skirmish;
             let e = sim.substrate.entities.get(id).unwrap();
+            let mission = sim.substrate.entities.mission(id).unwrap();
             assert_eq!(
-                e.mission.queued().known(),
+                mission.queued().known(),
                 Some(if human {
                     MissionType::Guard
                 } else {

@@ -48,7 +48,8 @@ fn capture_probe(
         .is_ok()
     );
     let mut snapshot = zone_snapshot(sim, name);
-    let actor = sim.entities().get(engineer).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(engineer).unwrap();
+    let actor_status = actor_hot.status();
     let object = sim
         .test_parts().interner
         .object_type(actor.type_ref(), &resources.rules)
@@ -65,14 +66,13 @@ fn capture_probe(
         engineer,
     )
     .unwrap();
-    let actor_status = sim.test_parts().substrate.entities.status(engineer).unwrap();
     let query = json!({
         "actor": engineer, "hut":hut, "type":sim.test_parts().interner.resolve(actor.type_ref()),
         "movement_zone": object.movement_zone.matrix_row(), "speed_type":format!("{:?}",object.speed_type),
         "position":actor.position, "on_bridge":actor_status.on_bridge(), "in_playfield":actor_status.in_playfield(),
         "mission_only":actor.is_mission_only(), "lifecycle":actor_status.lifecycle(),
         "tube":actor.low_bridge_tube_state, "locomotor":actor.locomotor,
-        "mission":actor.mission, "navigation":actor.navigation,
+        "mission":actor_hot.mission(), "navigation":actor.navigation,
         "team_present":sim.test_parts().team_script_vm.team_for_member(engineer).is_some(),
         "navigation_coord":navigation_coord, "destination_coord":destination,
         "current_coord":crate::sim::movement::ground_pose::position_world_coord(&actor.position),
@@ -303,10 +303,11 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let actor = runtime.simulation.entities().get(engineer);
+        let actor = runtime.simulation.entities().get_with_hot(engineer);
         if approach_snapshot.is_none()
-            && actor.is_some_and(|e| (e.position.rx(), e.position.ry()) == (67, 75))
+            && actor.is_some_and(|(e, _)| (e.position.rx(), e.position.ry()) == (67, 75))
         {
+            let (e, hot) = actor.unwrap();
             approach_snapshot = Some((
                 GameSnapshot::save_validated(
                     &runtime.simulation,
@@ -315,13 +316,12 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
                     "Engineer approaching bridge hut",
                     0,
                 ),
-                engineer_navigation_state(actor.unwrap()),
+                engineer_navigation_state(e, hot.mission()),
             ));
         }
-        let actor_status = runtime.simulation.entities().status(engineer);
-        let mut state = actor.map_or(Value::Null, |e| {
+        let mut state = actor.map_or(Value::Null, |(e, hot)| {
             json!({
-                "position":e.position,"lifecycle":actor_status.unwrap().lifecycle(),"mission":e.mission,
+                "position":e.position,"lifecycle":hot.status().lifecycle(),"mission":hot.mission(),
                 "navigation":e.navigation,"locomotor":e.locomotor,
             })
         });
@@ -343,7 +343,7 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
             .unwrap()
             .bridge_facts
             .has_structural_bridge();
-        if repaired && actor_status.is_none_or(|status| !status.is_object_alive()) {
+        if repaired && actor.is_none_or(|(_, hot)| !hot.status().is_object_alive()) {
             break;
         }
     }
@@ -368,8 +368,9 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
     let first = restored_retail(&scenario, &pristine, &bytes);
     let mut second = restored_retail(&scenario, &pristine, &bytes);
     for restored in [&first, &second] {
+        let (e, hot) = restored.entities().get_with_hot(engineer).unwrap();
         assert_eq!(
-            engineer_navigation_state(restored.entities().get(engineer).unwrap()),
+            engineer_navigation_state(e, hot.mission()),
             saved_actor,
             "save/load retains the in-flight Engineer order, path and Walk head"
         );
@@ -406,9 +407,12 @@ fn retail_hills_engineer_enters_hut_and_repairs() {
     assert!(restored_repaired, "restored Engineer must enter and repair");
 }
 
-fn engineer_navigation_state(actor: &crate::sim::game_entity::GameEntity) -> Value {
+fn engineer_navigation_state(
+    actor: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::state::MissionCom,
+) -> Value {
     json!({
-        "position":actor.position, "mission":actor.mission,
+        "position":actor.position, "mission":mission,
         "navigation":actor.navigation, "locomotor":actor.locomotor,
     })
 }

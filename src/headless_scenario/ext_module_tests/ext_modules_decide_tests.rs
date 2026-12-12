@@ -101,9 +101,9 @@ pub(super) fn module(kind: i32, key: i32, target: i64) -> Vec<u8> {
 fn sturdy_object(scene: &HeadlessScenario) -> u64 {
     let entities = scene.sim().entities();
     entities
-        .iter_sorted()
-        .find(|&(id, e)| e.health.current() > 100 && !entities.in_limbo(id))
-        .map(|(id, _)| id)
+        .iter_with_hot()
+        .find(|&(_, _, hot)| hot.health().current() > 100 && !hot.status().in_limbo())
+        .map(|(id, _, _)| id)
         .expect("the map has a sturdy object")
 }
 
@@ -171,9 +171,8 @@ fn health(scene: &HeadlessScenario, id: u64) -> i32 {
     scene
         .sim()
         .entities()
-        .get(id)
+        .health(id)
         .expect("victim lives")
-        .health
         .current()
 }
 

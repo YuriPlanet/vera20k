@@ -61,8 +61,9 @@ fn assert_member(sim: &Simulation, id: u64, native: &Value) {
         native["being_warped"].as_bool().unwrap()
     );
     assert_eq!(actor.chrono_warp_delay_for_test(), number(&native["delay"]));
-    assert_eq!(actor.mission.current().raw(), number(&native["mission"]));
-    assert_eq!(actor.mission.queued().raw(), number(&native["queued"]));
+    let actor_mission = sim.entities().mission(actor.stable_id()).unwrap();
+    assert_eq!(actor_mission.current().raw(), number(&native["mission"]));
+    assert_eq!(actor_mission.queued().raw(), number(&native["queued"]));
     if native.get("target_id").is_some() {
         let expected = native["target_id"].as_i64().unwrap_or(0);
         let target = sim

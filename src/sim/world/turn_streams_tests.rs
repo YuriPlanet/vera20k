@@ -285,8 +285,8 @@ fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
         let standing = sim
             .substrate
             .entities
-            .values()
-            .filter(|entity| entity.owner() == russians && entity.health.current() > 0)
+            .iter_with_core()
+            .filter(|(_, entity, core)| entity.owner() == russians && core.health().current() > 0)
             .count();
         (frames, sim.gattling_tails_planned(), standing)
     };
@@ -490,15 +490,15 @@ fn recovering_estimates_stay_on_the_parallel_plan_with_the_same_frames() {
                     let fighters: Vec<(u64, i32)> = sim
                         .substrate
                         .entities
-                        .values()
-                        .filter(|entity| {
+                        .iter_with_core()
+                        .filter(|(_, entity, _)| {
                             matches!(
                                 entity.category(),
                                 crate::map::entities::EntityCategory::Unit
                                     | crate::map::entities::EntityCategory::Infantry
                             )
                         })
-                        .map(|entity| (entity.stable_id(), entity.health.current()))
+                        .map(|(id, _, core)| (id, core.health().current()))
                         .collect();
                     for (n, (id, health)) in fighters.into_iter().enumerate() {
                         let estimate = if n % 3 == 0 { health + 7 } else { health - 40 };

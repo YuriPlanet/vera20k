@@ -324,9 +324,9 @@ fn engineer_hut_click_fixture(
     let hut = sim
         .spawn_object("CABHUT", owner, 10, 10, 0, &rules)
         .unwrap();
-    sim.entity_mut_for_test(hut)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(hut)
         .unwrap()
-        .health
         .set_for_test(150);
     if relation == "allied" {
         sim.house_alliances_mut_for_test()

@@ -97,9 +97,9 @@ pub(crate) fn update_building_damage_fire(
     rules: &RuleSet,
 ) {
     let Some((current, type_ref, position, prior_state, category)) =
-        substrate.entities.get(building_id).map(|entity| {
+        substrate.entities.get_with_core(building_id).map(|(entity, core)| {
             (
-                entity.health.current(),
+                core.health().current(),
                 entity.type_ref(),
                 entity.position,
                 entity.damage_fires.active,

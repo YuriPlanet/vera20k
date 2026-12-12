@@ -137,16 +137,18 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
         let mut names = HashMap::from([(owner, "owner")]);
         for object in case["objects"].as_array().unwrap() {
             let id = place(&mut sim, &object["location"]);
-            let (entity, status) = sim
+            let (_, mut hot) = sim
                 .substrate
                 .entities
-                .get_mut_with_status_for_test(id)
+                .hot_slot_mut_for_test(id)
                 .unwrap();
             if let Some(strength) = object.get("strength") {
-                entity.health.set_for_test(int(strength));
+                hot.health_mut().set_for_test(int(strength));
             }
             if object.get("alive") == Some(&json!(false)) {
-                status.lifecycle_mut_for_test().set_object_alive_for_test(false);
+                hot.status_mut()
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(false);
             }
             names.insert(id, object["name"].as_str().unwrap());
         }

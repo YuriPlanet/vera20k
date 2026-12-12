@@ -182,9 +182,6 @@ pub struct GameEntity {
     /// `TechnoClass::ChangeOwner @ 0x007014A0` moves it; here only the store's
     /// owner-change path does ([`Self::set_owner_from_store`]).
     owner: InternedId,
-    /// The object's health (`ObjectClass+0x6C`), a [`Health`] that
-    /// `combat::object_health` owns.
-    pub health: Health,
     /// rules.ini section name (e.g., "HTNK", "E1", "GAPOWR") — interned for zero-cost clones.
     type_ref: InternedId,
     /// The concrete class (`AbstractClass::What_Am_I`): Unit, Infantry,
@@ -346,10 +343,6 @@ pub struct GameEntity {
     /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
     pub rocking: Option<Box<crate::sim::rocking::RockingState>>,
-    /// Exact native-width Mission state, owned by `sim::mission`: all writes
-    /// pass through a named legacy compatibility adapter or the dormant
-    /// exact-authority surface.
-    pub mission: MissionCom,
     /// Category-specific bytes read by Mission readiness and Aircraft policy.
     pub mission_leaf: MissionLeafState,
     /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
@@ -1623,10 +1616,9 @@ impl GameEntity {
         self.seldom.door.hash(hasher);
     }
 
-    ///Building4525F0: MissionClass owns Open24, DoorClass owns stable-open.
-    pub(crate) fn is_open_gate(&self) -> bool {
-        self.mission.effective().known() == Some(crate::sim::mission::MissionType::Open)
-            && self.door_phase() == crate::sim::door::DoorPhase::OpenStable
+    /// Gate open check: mission owns Open, door owns stable-open phase.
+    pub(crate) fn is_open_gate(&self, mission: MissionCom) -> bool {
+        mission.is_open() && self.door_phase() == crate::sim::door::DoorPhase::OpenStable
     }
 
     /// The pending entry (`Unit+0x500`); see [`PendingEntry`].
@@ -2300,9 +2292,10 @@ impl GameEntity {
     pub fn miner_state(
         &self,
         miner: Option<&crate::sim::miner::Miner>,
+        mission: MissionCom,
     ) -> Option<crate::sim::miner::MinerState> {
         miner.map(|_| {
-            crate::sim::miner::MinerState::from_cursor(self.mission.handler_state())
+            crate::sim::miner::MinerState::from_cursor(mission.handler_state())
                 .unwrap_or(crate::sim::miner::MinerState::SearchOre)
         })
     }
@@ -2347,13 +2340,11 @@ impl GameEntity {
         self.seldom.useless = useless;
     }
 
-    /// The committed mission read at TechnoAI6FA697, before its class's
-    /// subsequent Ready/Commence checkpoint. Clearing a target or destination
-    /// does not change this selector; only the mission owner can commence a
-    /// queued Guard. Native FV bridge-collapse execution at Logic45 rejects
-    /// Attack here and consumes no scan draw (`fv_cell_attack` continuation).
-    pub fn passive_acquire_mission(&self) -> MissionType {
-        self.mission.current().known().unwrap_or(MissionType::None)
+    /// The committed mission read before the class's subsequent Ready/Commence
+    /// checkpoint.
+    #[inline]
+    pub fn passive_acquire_mission(mission: MissionCom) -> MissionType {
+        mission.known_current()
     }
 
     /// Construct after the owning world funnel has resolved the explicit
@@ -2396,7 +2387,6 @@ impl GameEntity {
             emp: Default::default(),
             position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
             owner,
-            health,
             type_ref,
             category,
             veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
@@ -2442,7 +2432,6 @@ impl GameEntity {
                 None
             },
             rocking: None,
-            mission: MissionCom::at_frame(construction_frame),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
             parasite: crate::sim::combat::parasite::FootParasite::new(construction_frame),
@@ -2586,6 +2575,8 @@ impl GameEntity {
 
     /// Explicit zero-word constructor for tests that exercise construction
     /// frame anchoring without participating in gameplay RNG ownership.
+    /// Returns `(GameEntity, HotRow)` so custom health and facing are preserved
+    /// in the dense SoA columns.
     #[cfg(any(test, feature = "test-support"))]
     pub fn new_at_frame_for_test(
         stable_id: u64,
@@ -2601,11 +2592,7 @@ impl GameEntity {
         vision_range: u16,
         is_voxel: bool,
         construction_frame: u32,
-    ) -> Self {
-        assert_eq!(
-            facing, 0,
-            "use new_at_frame_with_hot_for_test + insert_with_hot_for_test for non-zero initial facing"
-        );
+    ) -> (Self, crate::sim::entity_store::HotRow) {
         Self::new_at_frame_with_hot_for_test(
             stable_id,
             rx,
@@ -2621,11 +2608,11 @@ impl GameEntity {
             is_voxel,
             construction_frame,
         )
-        .0
     }
 
     /// Explicit frame-zero constructor for tests that do not exercise
-    /// construction-time Mission timer anchoring.
+    /// construction-time Mission timer anchoring. Returns `(GameEntity, HotRow)`
+    /// so custom health and facing are preserved in the dense SoA columns.
     #[cfg(any(test, feature = "test-support"))]
     pub fn new_at_frame_zero_for_test(
         stable_id: u64,
@@ -2640,7 +2627,7 @@ impl GameEntity {
         veterancy: u16,
         vision_range: u16,
         is_voxel: bool,
-    ) -> Self {
+    ) -> (Self, crate::sim::entity_store::HotRow) {
         Self::new_at_frame_for_test(
             stable_id,
             rx,
@@ -2938,12 +2925,7 @@ impl GameEntity {
             5, // vision_range = 5 cells
             true,
         )
-    }
-
-    /// Whether this entity is alive (health > 0).
-    /// `Object+0x6C`, Health, above 0.
-    pub fn is_alive(&self) -> bool {
-        self.health.current() > 0
+        .0
     }
 
     /// The particle systems GetROF and FireAt test (`+0x304`, `+0x308`,
@@ -2967,27 +2949,11 @@ impl GameEntity {
         self.seldom.fire_particle_system.forget();
     }
 
-    /// Give a woken object the `owed` visits the live pass counted instead
-    /// of running (`EntityStore::wake_slot`): what an idle visit changes,
-    /// `TechnoClass::AI_Update`'s `+0xC4` increment (`0x006FA646`) once per
-    /// visit. A sleeping building's relight sample (`0x00450A47`) is current
-    /// (`BuildingArt::tint_sample_is_current`), which its visits keep as it is.
-    pub fn settle_sleep(&mut self, owed: u32) {
-        self.mission.add_owed_ai_visits(owed);
-    }
-
     /// Alive as per-object AI and unit firing evaluate it, joined with this
-    /// entity's dense [`HotStatus`] column.
+    /// entity's dense [`HotStatus`] and [`Health`] columns.
     #[inline]
-    pub fn is_ai_alive_with(&self, status: HotStatus) -> bool {
-        status.is_ai_alive(self.is_alive(), self.crash.is_crashing())
-    }
-
-    /// Mission handler dispatch gate, joined with this entity's dense
-    /// [`HotStatus`] column.
-    #[inline]
-    pub(crate) fn mission_handler_due_with(&self, status: HotStatus, now: u32) -> bool {
-        status.is_active() && self.mission.dispatch_timer().due(now) && self.health.current() > 0
+    pub fn is_ai_alive_with(&self, status: HotStatus, health: Health) -> bool {
+        status.is_ai_alive(health.is_alive(), self.crash.is_crashing())
     }
 
     /// Infantry522510's Doing27..30 deployment predicate. Undeploy31 already
@@ -3047,13 +3013,10 @@ impl GameEntity {
         self.seldom.native_crush_immunity = crate::sim::deploy::CrushImmunity::from_raw(raw);
     }
 
-    /// Native Get_Mission(vt184) reads current, otherwise queued. The
-    /// Construction and Selling producers publish that same authority.
-    pub(crate) fn constructing_or_selling(&self) -> bool {
-        matches!(
-            self.mission.effective().known(),
-            Some(MissionType::Construction | MissionType::Selling)
-        )
+    /// Effective construction or sale mission check.
+    #[inline]
+    pub(crate) fn constructing_or_selling(mission: MissionCom) -> bool {
+        mission.is_constructing_or_selling()
     }
 
     /// Native Building+534 is0, independent of mission status and ready byte.
@@ -3082,22 +3045,22 @@ impl GameEntity {
     }
 
     /// Whether [`Self::sample_building_health_for_power`] changes the sample.
-    pub(crate) fn building_health_sample_changes(&self) -> bool {
+    pub(crate) fn building_health_sample_changes(&self, health: Health) -> bool {
         self.category == EntityCategory::Structure
             && self
                 .building
                 .building_power_health_sample
-                .differs(self.health.current())
+                .differs(health.current())
     }
 
-    /// Building440042..440074: compare actual health, publish the new sample
-    /// and tell the host to invalidate the owning House's derived state.
-    pub fn sample_building_health_for_power(&mut self) -> bool {
+    /// Compare actual health, publish the new sample and tell the host to
+    /// invalidate the owning House's derived state.
+    pub fn sample_building_health_for_power(&mut self, health: Health) -> bool {
         self.category == EntityCategory::Structure
             && self
                 .building
                 .building_power_health_sample
-                .sample(self.health.current())
+                .sample(health.current())
     }
 
     /// A Building's reset at a successful ordinary Unlimbo (`0x00440D2D`).
@@ -3267,15 +3230,15 @@ mod lifecycle_tests {
             status
                 .death_mut_for_test()
                 .set_dying_for_test(bits & 0b01_0000 != 0);
-            e.health
-                .set_for_test(if bits & 0b10_0000 != 0 { 1 } else { 0 });
+            let mut health = Health::new(0);
+            health.set_for_test(if bits & 0b10_0000 != 0 { 1 } else { 0 });
 
             assert_eq!(status.is_object_alive(), bits & 0b00_0001 != 0);
             assert_eq!(status.in_limbo(), bits & 0b00_0010 != 0);
             assert_eq!(status.cell_marked(), bits & 0b00_0100 != 0);
             assert_eq!(e.seldom.in_logic_vector.is_member(), bits & 0b00_1000 != 0);
             assert_eq!(status.is_dying(), bits & 0b01_0000 != 0);
-            assert_eq!(e.is_alive(), bits & 0b10_0000 != 0);
+            assert_eq!(health.is_alive(), bits & 0b10_0000 != 0);
             assert_eq!(
                 status.is_active(),
                 status.lifecycle().object_alive() && !status.death().is_dying(),
@@ -3292,35 +3255,36 @@ mod mission_shadow_tests {
 
     #[test]
     fn mission_round_trips_through_serde() {
-        // Slice 6 un-skips the field so the queued/suspended interrupt stack +
-        // timer survive a save/load. (current/substate are also reconciled from
-        // the legacy machines on load; the rest persists as serialized.)
-        let mut e = GameEntity::test_default(1, "E1", "Americans", 3, 3);
-        e.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Attack),
-            suspended: MissionId::NONE,
-            queued: MissionId::from_known(MissionType::Guard),
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 99,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
-        let json = serde_json::to_string(&e).expect("serialize entity");
+        let e = GameEntity::test_default(1, "E1", "Americans", 3, 3);
+        let mut hot = crate::sim::entity_store::HotRow::constructed(0, 100);
+        hot.mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_known(MissionType::Attack),
+                suspended: MissionId::NONE,
+                queued: MissionId::from_known(MissionType::Guard),
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 99,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
+        let wire = GameEntityWireRef::from_parts(&e, hot, 0);
+        let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),
             "mission must round-trip — present in serialized form"
         );
-        let restored: GameEntity = serde_json::from_str(&json).expect("deserialize entity");
+        let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
+        let (_, restored_hot) = restored.into_parts();
         assert_eq!(
-            restored.mission.current(),
+            restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)
         );
         assert_eq!(
-            restored.mission.queued(),
+            restored_hot.mission().queued(),
             MissionId::from_known(MissionType::Guard)
         );
-        assert_eq!(restored.mission.ai_counter(), 99);
+        assert_eq!(restored_hot.mission().ai_counter(), 99);
     }
 }
 

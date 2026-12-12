@@ -306,7 +306,7 @@ fn phobos_discard_facts(
     rules: &crate::rules::ruleset::RuleSet,
     needs_range: bool,
 ) -> DiscardFacts {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return DiscardFacts::default();
     };
     use crate::map::entities::EntityCategory;
@@ -318,7 +318,7 @@ fn phobos_discard_facts(
     let is_building = category == EntityCategory::Structure;
     let frame = session.binary_frame();
     let (is_moving, is_really_moving) = if is_foot {
-        let body_facing = entities.body_facing(id).unwrap_or_default();
+        let body_facing = hot.body_facing();
         (
             crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false),
             crate::sim::movement::motion_query::is_really_moving_now(
@@ -377,7 +377,7 @@ fn phobos_discard_facts(
                 rules,
                 entity,
                 object,
-                &crate::sim::combat::combat_weapon::attacker_facts(entity, object),
+                &crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object),
                 Some(&target),
                 entities,
                 terrain_objects,
@@ -406,7 +406,7 @@ fn phobos_discard_facts(
             .cell(entity.position.rx(), entity.position.ry())
             .and_then(|cell| crate::rules::terrain_rules::LandType::from_index(cell.land_type))
     });
-    let mission = entity.mission.current().known();
+    let mission = hot.mission().current().known();
     let harvesting = is_foot
         && (miners.get(id).is_some_and(|miner| miner.is_harvesting())
             || entity.animation.as_ref().is_some_and(|animation| {
@@ -419,7 +419,7 @@ fn phobos_discard_facts(
     let strength = interner
         .object_type(entity.type_ref(), rules)
         .map_or(0, |object| object.strength);
-    let health = entity.health.current();
+    let health = hot.health().current();
     DiscardFacts {
         is_foot,
         is_building,
@@ -709,7 +709,7 @@ impl Simulation {
         if !rules.phobos() {
             return;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return;
         };
         if entity.phobos_attach_effects().is_empty() {
@@ -720,9 +720,9 @@ impl Simulation {
                 .interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.undeploys_into.is_some())
-                && entity.mission.current().known()
+                && hot.mission().current().known()
                     == Some(crate::rules::mission_data::MissionType::Selling)
-                && entity.mission.handler_state() == 2;
+                && hot.mission().handler_state() == 2;
             if undeploying {
                 return;
             }

@@ -63,9 +63,8 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
         .is_selected();
     sim.substrate
         .entities
-        .get_mut(1)
+        .health_mut_for_test(1)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.detach_all(1, true, UninitContext::default());
     assert!(

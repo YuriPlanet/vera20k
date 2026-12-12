@@ -140,11 +140,10 @@ pub(super) fn commit_web_burst(
                 if world
                     .substrate
                     .entities
-                    .get_with_status(id)
-                    .is_some_and(|(object, status)| {
-                        status.is_object_alive()
-                            && !status.in_limbo()
-                            && object.health.current() > 0
+                    .core_of(id)
+                    .is_some_and(|core| {
+                        let status = core.status();
+                        status.is_object_alive() && !status.in_limbo() && core.is_alive()
                     })
                 {
                     let hit = EntityDamageEvent::direct_receiver(

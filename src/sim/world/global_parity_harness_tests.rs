@@ -149,11 +149,10 @@ pub(super) fn print_replay_summary(name: &str, sim: &Simulation) {
         .keys_sorted()
         .into_iter()
         .map(|id| {
-            let e = parts.substrate.entities.get(id).unwrap();
-            let hot = parts.substrate.entities.hot_of(id).unwrap();
+            let (e, hot) = parts.substrate.entities.get_with_hot(id).unwrap();
             let scan = hot.passive_scan();
             serde_json::json!({"id":id,"type":sim.resolve(e.type_ref()),
-            "health":e.health.current(),"position":e.position,"mission":e.mission,
+            "health":hot.health().current(),"position":e.position,"mission":hot.mission(),
             "target":hot.attack_target(),"nav":e.navigation.nav_com(),
             "passive_timer":scan.timer(),"last_scan":scan.last_scan_frame(),
             "rearm":hot.rearm_timer().timer()})

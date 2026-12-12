@@ -16,9 +16,11 @@ fn infantry() -> GameEntity {
     e
 }
 
-fn set_mission(entity: &mut GameEntity, mission: MissionType) {
-    entity
-        .mission
+fn set_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
+    sim.substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
         .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
             current: MissionId::from_known(mission),
             suspended: MissionId::NONE,
@@ -76,7 +78,6 @@ fn player_scatter_event_gates_and_rng_prefix_match_native_gi() {
             let before = &boundary["before"];
             let actor = &before["actors"]["E1"];
             let mut man = infantry();
-            set_mission(&mut man, MissionType::Guard);
             man.mission_leaf
                 .set_infantry_doing_verified(actor["doing"].as_i64().unwrap() as i32)
                 .unwrap();
@@ -89,6 +90,7 @@ fn player_scatter_event_gates_and_rng_prefix_match_native_gi() {
             );
             man.locomotor = Some(loco);
             let mut sim = sim_with(man);
+            set_mission(&mut sim, 1, MissionType::Guard);
             let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
             status
                 .lifecycle_mut_for_test()
@@ -180,13 +182,13 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
+    set_mission(&mut sim, id, MissionType::Guard);
     let (actor, status) = sim
         .substrate
         .entities
         .get_mut_with_status_for_test(id)
         .unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    set_mission(actor, MissionType::Guard);
     assert!(
         actor.infantry.is_some(),
         "fixture must reach the Infantry setter"
@@ -253,7 +255,6 @@ fn forced_gates_and_draw_match_original_hut_caller() {
         )))
         .unwrap();
         let mut man = infantry();
-        set_mission(&mut man, MissionType::Guard);
         man.mission_leaf
             .set_infantry_doing_verified(input["doing"].as_i64().unwrap() as i32)
             .unwrap();
@@ -261,6 +262,7 @@ fn forced_gates_and_draw_match_original_hut_caller() {
         loco.set_walk_destination(flag("moving").then(|| DriveCoord::cell(6, 5, 0)));
         man.locomotor = Some(loco);
         let mut sim = sim_with(man);
+        set_mission(&mut sim, 1, MissionType::Guard);
         if flag("attack") {
             sim.substrate
                 .entities
@@ -321,14 +323,6 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
             )))
             .unwrap();
             let mut man = infantry();
-            set_mission(
-                &mut man,
-                if flag("mission_scatter") {
-                    MissionType::Move
-                } else {
-                    MissionType::Sleep
-                },
-            );
             let mut loco = LocomotorState::for_test_kind(kind);
             if let Some(state) = loco.jumpjet_runtime_mut() {
                 *state = state
@@ -341,6 +335,15 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
             man.locomotor = Some(loco);
             let before = serde_json::to_value(&man).unwrap();
             let mut sim = sim_with(man);
+            set_mission(
+                &mut sim,
+                1,
+                if flag("mission_scatter") {
+                    MissionType::Move
+                } else {
+                    MissionType::Sleep
+                },
+            );
             if flag("has_target") {
                 sim.substrate
                     .entities

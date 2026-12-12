@@ -100,8 +100,9 @@ fn return_exceeds_too_far_threshold(
     threshold_cells: i32,
 ) -> Option<bool> {
     let (miner, miner_status) = entities.get_with_status(miner_sid)?;
-    let (refinery, refinery_status) = entities.get_with_status(refinery_sid)?;
-    if refinery_status.is_dying() || refinery.health.current() == 0 {
+    let (refinery, refinery_core) = entities.get_with_core(refinery_sid)?;
+    let refinery_status = refinery_core.status();
+    if refinery_status.is_dying() || refinery_core.health().current() == 0 {
         return None;
     }
 
@@ -278,7 +279,8 @@ pub(super) fn build_miner_snapshot(
     miners: &crate::sim::miner::MinerStore,
     id: u64,
 ) -> Option<MinerSnapshot> {
-    let (entity, status) = entities.get_with_status(id)?;
+    let (entity, hot) = entities.get_with_hot(id)?;
+    let status = hot.status();
     // A Dying miner corpse (sold/captured this tick, awaiting the end-of-tick
     // drain) must not move, harvest, or deposit.
     if status.is_dying() {
@@ -290,12 +292,12 @@ pub(super) fn build_miner_snapshot(
         return None;
     }
     let miner = miners.get(id)?;
-    let cursor = MinerState::from_cursor(entity.mission.handler_state());
+    let cursor = MinerState::from_cursor(hot.mission().handler_state());
     debug_assert!(
         cursor.is_some(),
         "miner {} carries an out-of-vocabulary Harvest cursor {:#x}",
         id,
-        entity.mission.handler_state(),
+        hot.mission().handler_state(),
     );
     Some(MinerSnapshot {
         entity_id: id,
@@ -320,16 +322,16 @@ pub(super) fn commit_miner_snapshot(substrate: &mut ObjectSubstrate, snap: Miner
     }
     // The owner takes the working copy back onto its record.
     substrate.install_miner_record(snap.entity_id, snap.miner);
-    if let Some(entity) = substrate.entities.get_mut(snap.entity_id) {
-        entity.mission.set_handler_state(snap.state.cursor());
+    if let Some(mission) = substrate.entities.mission_mut(snap.entity_id) {
+        mission.set_handler_state(snap.state.cursor());
     }
 }
 
 /// Whether the unit's mission is Harvest, as `UnitClass::AI` asks it at
 /// `0x007365CD`: `MissionClass::Get_Mission` (`0x005B3040`), the current
 /// mission, else the queued one.
-pub(crate) fn native_mission_is_harvest(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    entity.mission.effective().known() == Some(MissionType::Harvest)
+pub(crate) fn native_mission_is_harvest(mission: crate::sim::mission::MissionCom) -> bool {
+    mission.effective().known() == Some(MissionType::Harvest)
 }
 
 /// `UnitClass::AI` once `FootClass::AI` returns (`0x007365BB..0x007365D8`):
@@ -344,11 +346,11 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
     }
     let clears = substrate
         .entities
-        .get_with_status(id)
-        .is_some_and(|(entity, status)| {
-            !status.is_dying()
+        .get_with_hot(id)
+        .is_some_and(|(entity, hot)| {
+            !hot.status().is_dying()
                 && entity.category() == EntityCategory::Unit
-                && !native_mission_is_harvest(entity)
+                && !native_mission_is_harvest(hot.mission())
                 && substrate
                     .miners
                     .get(id)
@@ -396,7 +398,7 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
     let frame = session.binary_frame();
@@ -407,7 +409,7 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
         || houses
             .get(&entity.owner())
             .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
-        || (frame as i32).wrapping_sub(entity.mission.mission_start_frame() as i32) <= 300
+        || (frame as i32).wrapping_sub(hot.mission().mission_start_frame() as i32) <= 300
         || crate::sim::movement::motion_query::is_moving(entity) != Some(false)
     {
         return;
@@ -2264,16 +2266,17 @@ fn scan_docking_type(
     let mut found: Option<u64> = None;
     let mut nearest = -1_i64;
     for &sid in &buildings {
-        let Some((entity, status)) = substrate.entities.get_with_status(sid) else {
+        let Some((entity, core)) = substrate.entities.get_with_core(sid) else {
             continue;
         };
+        let status = core.status();
         let e_type = interner.resolve(entity.type_ref());
         if !e_type.eq_ignore_ascii_case(dock_type) || status.in_limbo() {
             continue;
         }
         // gamemd removes a dead building from the house list through
         // Limbo; VERA keeps the entity through its death animation.
-        if status.is_dying() || entity.health.current() == 0 {
+        if status.is_dying() || core.health().current() == 0 {
             continue;
         }
         if !wide && !entity.seldom.radio_contacts.has_free_or(requester) {
@@ -2459,8 +2462,10 @@ pub(crate) fn count_purifiers_for_owner(
     owner: InternedId,
 ) -> i32 {
     entities
-        .values_with_status()
-        .filter(|&(e, status)| e.owner() == owner && counts_as_purifier(interner, rules, e, status))
+        .iter_with_hot()
+        .filter(|&(_, e, hot)| {
+            e.owner() == owner && counts_as_purifier(interner, rules, e, hot.status(), hot.mission())
+        })
         .count() as i32
 }
 
@@ -2471,13 +2476,14 @@ pub(crate) fn counts_as_purifier(
     rules: &RuleSet,
     e: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
 ) -> bool {
     // A Dying purifier corpse (sold/destroyed this tick) must not keep paying
     // its deposit bonus until the end-of-tick drain; a limbo'd one already
     // took the native Limbo `DEC`.
     !status.is_dying()
         && !status.in_limbo()
-        && !e.building_up()
+        && !e.building_up(mission)
         && e.category() == EntityCategory::Structure
         && interner
             .object_type(e.type_ref(), rules)

@@ -129,7 +129,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                     .then_some(art.map_or(9, |entry| entry.building_gate_stages)),
                 occupants: object.can_be_occupied.then_some(occupants as i32),
                 tech_level: sim.object_tech_level(object),
-                selling: entity.building_down(),
+                selling: entity.building_down(hot.mission()),
                 buildup: [0, 1],
                 ordinary: art.map_or([[0, 1]; 4], |entry| {
                     entry
@@ -137,7 +137,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                         .map(|[start, count, _]| [start, count])
                 }),
             },
-            entity.health,
+            hot.health(),
             object.strength,
             rules.general.condition_yellow,
             rules.general.condition_red,

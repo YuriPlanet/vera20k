@@ -108,7 +108,7 @@ fn fixture(case: &Value) -> Simulation {
                 0,
                 false,
             );
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_pair(entity);
             sim.occupancy_mut().add(
                 0,
                 0,

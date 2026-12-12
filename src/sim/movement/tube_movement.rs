@@ -1303,12 +1303,12 @@ mod tests {
         )
     }
 
-    fn unit(id: u64) -> GameEntity {
+    fn unit(id: u64) -> (GameEntity, crate::sim::entity_store::HotRow) {
         unit_of(id, "MTNK")
     }
 
-    fn unit_of(id: u64, kind: &str) -> GameEntity {
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+    fn unit_of(id: u64, kind: &str) -> (GameEntity, crate::sim::entity_store::HotRow) {
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             0,
             0,
@@ -1330,7 +1330,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .ensure_installed_track_state();
-        entity
+        (entity, hot)
     }
 
     /// One walking infantryman (id 1, `Americans` `E1`) at the end of
@@ -1352,7 +1352,7 @@ mod tests {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("Americans");
         let kind = sim.interner.intern("E1");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             2,
             0,
@@ -1385,7 +1385,7 @@ mod tests {
             2,
             spot,
         )));
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
         let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status
@@ -1508,7 +1508,7 @@ mod tests {
         let (mut sim, rules) = infantry_walking_into(0);
         let owner = sim.interner.intern("Americans");
         let kind = sim.interner.intern("E1");
-        let mut friend = GameEntity::new_at_frame_zero_for_test(
+        let (mut friend, hot) = GameEntity::new_at_frame_zero_for_test(
             2,
             2,
             0,
@@ -1528,7 +1528,7 @@ mod tests {
         friend.locomotor = Some(LocomotorState::for_test_kind(
             crate::rules::locomotor_type::LocomotorKind::Walk,
         ));
-        sim.substrate.entities.insert(friend);
+        sim.substrate.entities.insert_pair((friend, hot));
         sim.add_entity_occupancy(2);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
@@ -1629,10 +1629,10 @@ mod tests {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("Americans");
         let kind = sim.interner.intern("APC");
-        let mut vehicle = unit(1);
+        let (mut vehicle, mut hot) = unit(1);
         vehicle.set_owner_for_test(owner);
         vehicle.set_type_ref_for_test(kind);
-        vehicle.mission.set_current_for_test(
+        hot.mission_mut_for_test().set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
             0,
         );
@@ -1646,7 +1646,7 @@ mod tests {
         let locomotor = vehicle.locomotor.as_mut().unwrap();
         locomotor.store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(rx, 0, 0)));
         locomotor.store_track_valid(TrackFamily::Drive, true);
-        sim.substrate.entities.insert(vehicle);
+        sim.substrate.entities.insert_pair((vehicle, hot));
         let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status

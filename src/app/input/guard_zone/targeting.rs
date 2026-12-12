@@ -105,8 +105,9 @@ pub(super) fn guard_unit_alive<'a>(
     id: u64,
     owner: InternedId,
 ) -> Option<(&'a GameEntity, &'a ObjectType)> {
-    let (entity, status) = sim.entities().get_with_status(id)?;
-    if !entity.is_alive()
+    let (entity, core) = sim.entities().get_with_core(id)?;
+    let status = core.status();
+    if !core.is_alive()
         || status.is_dying()
         || status.in_limbo()
         || !control.can_order_from(entity.owner(), owner)
@@ -238,7 +239,11 @@ fn actor_weapon_against<'r>(
     actor: ActorRef<'r>,
     target_id: u64,
 ) -> Option<&'r WeaponType> {
-    let facts = combat_weapon::attacker_facts(actor.entity, actor.object);
+    let facts = combat_weapon::attacker_facts(
+        actor.entity,
+        sim.entities().mission(actor.id).unwrap_or_default(),
+        actor.object,
+    );
     let target_kind = TargetKind::Entity(target_id);
     if let Some((_, Some(selected))) = combat_weapon::select_weapon_against_in_query(
         rules,
@@ -331,10 +336,11 @@ pub(super) fn visible_hostile_in_radius<'a>(
     center: Cell,
     radius_cells: i64,
 ) -> Option<(&'a ObjectType, Cell)> {
-    let Some(status) = ctx.sim.entities().status(candidate.stable_id()) else {
+    let Some((_, core)) = ctx.sim.entities().get_with_core(candidate.stable_id()) else {
         return None;
     };
-    if !candidate.is_alive()
+    let status = core.status();
+    if !core.is_alive()
         || status.is_dying()
         || status.in_limbo()
         || candidate.passenger_role().is_inside_transport()
@@ -553,8 +559,7 @@ pub(super) fn find_guard_enemy(
         search.guard_kind == GuardKind::Ground && search.profile.is_ranged_standoff();
     let mut best: Option<CandidateRank> = None;
 
-    for candidate in ctx.sim.entities().values() {
-        let candidate_id = candidate.stable_id();
+    for (candidate_id, candidate, candidate_core) in ctx.sim.entities().iter_with_core() {
         if !enemy_valid_in_radius(ctx, actor, candidate_id, search.center, search.radius_cells) {
             continue;
         }
@@ -566,7 +571,7 @@ pub(super) fn find_guard_enemy(
             continue;
         };
 
-        let hp = candidate.health.current().max(1);
+        let hp = candidate_core.health().current().max(1);
         let (soft_cap, hard_cap) = overkill_caps(hp, search.finite_ammo_air);
         let already = assigned_damage.get(&candidate_id).copied().unwrap_or(0);
 
@@ -656,9 +661,10 @@ pub(super) fn find_friendly_dock(
     }
     let ac_cell = (aircraft.entity.position.rx(), aircraft.entity.position.ry());
     let mut best: Option<((bool, i64, u64), u64)> = None;
-    for (candidate, status) in sim.entities().values_with_status() {
+    for (_, candidate, core) in sim.entities().iter_with_core() {
+        let status = core.status();
         if candidate.category() != EntityCategory::Structure
-            || !candidate.is_alive()
+            || !core.is_alive()
             || status.is_dying()
             || status.in_limbo()
             || candidate.owner() != aircraft.entity.owner()

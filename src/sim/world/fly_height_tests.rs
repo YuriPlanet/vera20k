@@ -106,16 +106,16 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
             .unwrap()
             .set_passenger_role_for_test(PassengerRole::transport(cargo));
     }
-    let (entity, status) = sim
+    let (entity, mut hot) = sim
         .substrate
         .entities
-        .get_mut_with_status_for_test(1)
+        .hot_slot_mut_for_test(1)
         .unwrap();
     entity
         .position
         .set_exact_z_leptons_for_test(Some(integer("z", 0)));
-    status.set_on_bridge_for_test(flag("on_bridge"));
-    entity.health.set_for_test(integer("health", 100));
+    hot.status_mut().set_on_bridge_for_test(flag("on_bridge"));
+    hot.health_mut().set_for_test(integer("health", 100));
     let loco = entity.locomotor.as_mut().unwrap();
     if flag("landing") {
         loco.begin_fly_landing();
@@ -300,9 +300,9 @@ fn landing_base_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     for id in holes {
         slots.remove(id);
     }
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
     *entity.seldom.radio_contacts = slots;
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(input["current"].as_i64().unwrap_or(7) as i32),
         queued: MissionId::from_raw(input["queued"].as_i64().unwrap_or(-1) as i32),
         suspended: MissionId::NONE,
@@ -1118,11 +1118,11 @@ fn fly_production_process_resets_enter_mode_using_native_mission_precedence() {
     assert_eq!(rows.len(), 30);
     for row in rows {
         let (mut sim, rules) = fixture(&serde_json::json!({"input":{"z":900,"target":900}}));
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        let mut mission = serde_json::to_value(entity.mission.clone()).unwrap();
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        let mut mission = serde_json::to_value(hot.mission()).unwrap();
         mission["current"] = row["current"].clone();
         mission["queued"] = row["queued"].clone();
-        entity.mission = serde_json::from_value(mission).unwrap();
+        *hot.mission_mut() = serde_json::from_value(mission).unwrap();
         // Not ready (`+0x6D4`): Process's Commence (`0x004CCB84`) would
         // promote the queued mission before the Enter test.
         entity.mission_leaf.set_aircraft_transition_ready(0);

@@ -99,16 +99,6 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
     actor.set_owner_for_test(owner);
     actor.position.set_sub_x_for_test(SimFixed::from_num(128));
     actor.position.set_sub_y_for_test(SimFixed::from_num(128));
-    actor.mission.apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_raw(signed(&before["mission"])),
-        queued: MissionId::from_raw(signed(&before["queued"])),
-        suspended: MissionId::NONE,
-        movement_bypass_latch: u8::from(before["ready"] == true),
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(now as u32),
-    });
     actor
         .mission_leaf
         .set_unit_deploy_begin_active(u8::from(input["deploying"] == true));
@@ -145,10 +135,22 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
             .install_record_for_test(ACTOR, manager);
     }
     sim.substrate.entities.insert(actor);
-    sim.substrate
+    let (_, mut hot) = sim
+        .substrate
         .entities
-        .status_mut_for_test(ACTOR)
-        .unwrap()
+        .hot_slot_mut_for_test(ACTOR)
+        .unwrap();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
+        current: MissionId::from_raw(signed(&before["mission"])),
+        queued: MissionId::from_raw(signed(&before["queued"])),
+        suspended: MissionId::NONE,
+        movement_bypass_latch: u8::from(before["ready"] == true),
+        handler_state: 0,
+        mission_start_frame: 0,
+        ai_counter: 0,
+        dispatch_timer: MissionDispatchTimer::at_frame(now as u32),
+    });
+    hot.status_mut()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
     sim.scenario_rng = SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
@@ -156,7 +158,7 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
 }
 
 fn state(sim: &Simulation) -> Value {
-    let actor = sim.entities().get(ACTOR).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(ACTOR).unwrap();
     let drive = actor
         .locomotor
         .as_ref()
@@ -172,9 +174,9 @@ fn state(sim: &Simulation) -> Value {
         [coord.x, coord.y, coord.z]
     };
     json!({
-        "mission": actor.mission.current().raw(),
-        "queued": actor.mission.queued().raw(),
-        "ready": actor.mission.movement_bypass_latch() != 0,
+        "mission": actor_hot.mission().current().raw(),
+        "queued": actor_hot.mission().queued().raw(),
+        "ready": actor_hot.mission().movement_bypass_latch() != 0,
         "nav": nav,
         "destination": xyz(drive.destination()),
         "head": xyz(drive.head_to()),

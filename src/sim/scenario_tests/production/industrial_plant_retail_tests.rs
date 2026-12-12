@@ -359,7 +359,7 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                 }
             }
             if step >= 12400 {
-                if let Some(entity) = sim.entities().get(plant.unwrap()) {
+                if let Some((_, plant_hot)) = sim.entities().get_with_hot(plant.unwrap()) {
                     assert_eq!(
                         cost_of(
                             &sim.test_parts().interner,
@@ -372,7 +372,7 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                     );
                     if sell {
                         assert_eq!(
-                            entity.mission.effective().known(),
+                            plant_hot.mission().effective().known(),
                             Some(MissionType::Selling)
                         );
                     }
@@ -404,15 +404,14 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                     if crew.insert(id) {
                         assert!(sell);
                         assert_eq!(sim.test_parts().interner.resolve(entity.type_ref()), "E2");
+                        let crew_hot = sim.entities().get_with_hot(id).unwrap().1;
                         assert!(
-                            entity.is_alive()
-                                && sim
-                                    .entities()
-                                    .status(id)
-                                    .is_some_and(|s| !s.in_limbo() && !s.on_bridge())
+                            crew_hot.is_alive()
+                                && !crew_hot.status().in_limbo()
+                                && !crew_hot.status().on_bridge()
                         );
                         assert_eq!(
-                            entity.health.current(),
+                            crew_hot.health().current(),
                             rules.object("E2").unwrap().strength
                         );
                         assert_eq!(entity.position.exact_z_leptons(), Some(416));
@@ -426,22 +425,23 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
         for id in [first.unwrap().0, second.unwrap().0] {
             assert!(sim.entities().get(id).is_none());
         }
-        let (tank, tank_status) = sim.entities().get_with_status(delivered.unwrap()).unwrap();
+        let (tank, tank_hot) = sim.entities().get_with_hot(delivered.unwrap()).unwrap();
+        let tank_status = tank_hot.status();
         assert!(
-            tank_status.is_active() && tank.is_alive() && !tank_status.in_limbo(),
+            tank_status.is_active() && tank_hot.is_alive() && !tank_status.in_limbo(),
             "sell={sell}, factory={:?}",
             sim.test_parts().production
                 .factories()
                 .factory(FactoryHolder::House(owner, CATEGORY)),
         );
         assert_eq!(sim.test_parts().interner.resolve(tank.type_ref()), "HTNK");
-        assert_eq!(tank.health.current(), 400);
+        assert_eq!(tank_hot.health().current(), 400);
         assert_eq!(sim.entities().get(plant.unwrap()).is_none(), sell);
         for id in crew {
             assert!(
                 sim.entities()
-                    .get_with_status(id)
-                    .is_some_and(|(entity, status)| status.is_active() && entity.is_alive())
+                    .get_with_hot(id)
+                    .is_some_and(|(_, hot)| hot.status().is_active() && hot.is_alive())
             );
         }
     }

@@ -81,12 +81,12 @@ fn script31_uses_fatal_damage_and_finishes_the_death_weapon_chain() {
     for member in members {
         assert!(
             sim.entities()
-                .get(member)
-                .is_none_or(|e| e.health.current() <= 0)
+                .health(member)
+                .is_none_or(|h| h.current() <= 0)
         );
     }
     assert!(
-        sim.entities().get(neighbor).unwrap().health.current() < 500,
+        sim.entities().health(neighbor).unwrap().current() < 500,
         "the script must run DeathWeapon, rather than dispose of the unit"
     );
     let state = sim.team_script_vm().vm().team(team).unwrap();
@@ -134,13 +134,9 @@ fn script31_skips_unmarked_and_limbo_members_and_still_advances() {
 
     sim.team_step_script(team, &rules, None, &mut Default::default());
 
-    assert!(
-        sim.entities()
-            .get(live)
-            .is_none_or(|e| e.health.current() <= 0)
-    );
-    assert_eq!(sim.entities().get(unmarked).unwrap().health.current(), 200);
-    assert_eq!(sim.entities().get(limbo).unwrap().health.current(), 200);
+    assert!(sim.entities().health(live).is_none_or(|h| h.current() <= 0));
+    assert_eq!(sim.entities().health(unmarked).unwrap().current(), 200);
+    assert_eq!(sim.entities().health(limbo).unwrap().current(), 200);
     assert!(
         sim.team_script_vm()
             .vm()
@@ -250,13 +246,14 @@ fn script37_caches_native_next_and_uses_ordered_limbo_uninit_before_drain() {
         }
         assert_eq!(limbos, members.len());
         for &member in &members {
-            let (entity, status) = sim
+            let (_, core) = sim
                 .entities()
-                .get_with_status(member)
+                .get_with_core(member)
                 .expect("physical removal is deferred");
+            let status = core.status();
             assert!(status.in_limbo() && !status.is_object_alive());
             assert_eq!(
-                entity.health.current(),
+                core.health().current(),
                 200,
                 "Script37 is not a damage/RecordKill caller"
             );

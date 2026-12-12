@@ -95,8 +95,12 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
         entity
             .position
             .set_exact_z_leptons_for_test(Some(position.z));
-        entity.health.set_for_test(100);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(100);
         roles.insert(row["role"].as_str().unwrap().to_owned(), id);
     }
     // These actors are constructor/coordinate priors, not live Unit AI.
@@ -411,13 +415,14 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
         .unwrap()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
-    let actor = sim.entities().get(roles["owner"]).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(roles["owner"]).unwrap();
     let object = rules.object("FV").unwrap();
     let target = TargetKind::Entity(roles["target"]);
     let shot = AdmittedFire {
         snap: build_attacker_snapshot(
             actor,
-            sim.entities().body_facing(roles["owner"]).unwrap(),
+            actor_hot.body_facing(),
+            actor_hot.mission(),
             target,
             None,
         ),
@@ -889,9 +894,11 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
         let mut weapon = rules.weapon("RepairBullet").unwrap().clone();
         weapon.use_spark_particles = row["input"]["use_spark_particles"].as_bool().unwrap();
         let object = rules.object("FV").unwrap();
+        let (owner_entity, owner_hot) = sim.substrate.entities.get_with_hot(owner).unwrap();
         let snap = build_attacker_snapshot(
-            sim.substrate.entities.get(owner).unwrap(),
-            sim.substrate.entities.body_facing(owner).unwrap(),
+            owner_entity,
+            owner_hot.body_facing(),
+            owner_hot.mission(),
             TargetKind::Entity(roles["target"]),
             None,
         );

@@ -326,10 +326,13 @@ impl View {
                     && object.category() == EntityCategory::Structure
                     && !object.status().in_limbo()
                 {
+                    if !object.hot().is_alive() {
+                        continue;
+                    }
                     let Some(entity) = object.entity() else {
                         continue;
                     };
-                    if !entity.is_alive() || profiles.get(entity.type_ref()).is_none() {
+                    if profiles.get(entity.type_ref()).is_none() {
                         continue;
                     }
                     if let Some(gap) =
@@ -344,12 +347,13 @@ impl View {
             if status.in_limbo() {
                 continue;
             }
+            let hot = object.hot();
+            if !hot.is_alive() {
+                continue;
+            }
             let Some(entity) = object.entity() else {
                 continue;
             };
-            if !entity.is_alive() {
-                continue;
-            }
             let Some(profile) = profiles.get(entity.type_ref()) else {
                 continue;
             };
@@ -368,8 +372,8 @@ impl View {
                     profile.kind
                 },
                 cell,
-                hp: entity.health.current(),
-                mission: entity.mission.effective().known(),
+                hp: hot.health().current(),
+                mission: hot.mission().effective().known(),
                 in_team: crate::sim::commander_bridge::in_team(sim, entity.stable_id()),
                 category: entity.category(),
                 ammo_full: entity
@@ -461,10 +465,11 @@ impl View {
             if status.in_limbo() {
                 return None;
             }
-            let entity = object.entity()?;
-            if !entity.is_alive() {
+            let hot = object.hot();
+            if !hot.is_alive() {
                 return None;
             }
+            let entity = object.entity()?;
             let cell = (entity.position.rx(), entity.position.ry());
             let allied = relations.allied(ent_owner);
             let in_sight = sight.sees(cell);
@@ -525,7 +530,7 @@ impl View {
                 type_id: entity.type_ref(),
                 kind: profile.kind,
                 cell,
-                hp: entity.health.current(),
+                hp: hot.health().current(),
                 on_bridge: status.on_bridge(),
                 cargo: if profile.occupy_fire
                     && garrisons
@@ -764,9 +769,9 @@ impl View {
             // unit was captured or mind-controlled into our own/visible-allied
             // force, drop the stale enemy sighting without crediting a
             // permanent kill (temporary mind control can revert).
-            if let Some((entity, status)) = sim.entities().get_with_status(id)
-                && entity.is_alive()
-                && !status.in_limbo()
+            if let Some((entity, core)) = sim.entities().get_with_core(id)
+                && core.is_alive()
+                && !core.status().in_limbo()
                 && (entity.owner() == self.owner
                     || (sim.house_alliances().is_allied(
                         sim.interner(),

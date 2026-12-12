@@ -191,6 +191,7 @@ pub(super) fn overfly(
 /// queued.
 fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
     let before = module_target_before(&sim.substrate.entities, &sim.trigger_runtime, id);
+    let mission = sim.substrate.entities.mission(id).unwrap_or_default();
     if let Some((entity, attack_target, passive_scan)) = sim
         .substrate
         .entities
@@ -199,6 +200,7 @@ fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut F
         entity.mission_leaf.set_aircraft_action_latch(false);
         crate::sim::mission::concrete_effects::represented_assign_target(
             entity,
+            mission,
             attack_target,
             passive_scan,
             None,

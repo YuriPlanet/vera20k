@@ -25,6 +25,7 @@ fn sonic_active_wave_gate_precedes_target_resolution_and_all_shot_work() {
     let snap = build_attacker_snapshot(
         entities.get(1).expect("Dolphin"),
         entities.body_facing(1).unwrap(),
+        entities.mission(1).unwrap(),
         TargetKind::Entity(999),
         None,
     );
@@ -91,9 +92,8 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(tank)
+            .mission_mut_for_test(tank)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
         assert!(install_entity_attack_target_for_test(
             &mut sim.substrate.entities,
@@ -136,7 +136,7 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
         } else {
             assert!(rearm_after.duration() > 0, "Speed={speed}: the GI fired");
         }
-        let tank = sim.substrate.entities.get(tank).unwrap();
+        let (tank, tank_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
         if scatters {
             assert!(
                 matches!(
@@ -147,12 +147,12 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
                 tank.navigation.nav_com()
             );
             assert_eq!(
-                tank.mission.queued(),
+                tank_hot.mission().queued(),
                 MissionId::from_known(MissionType::Move)
             );
         } else {
             assert_eq!(tank.navigation.nav_com(), None);
-            assert_eq!(tank.mission.queued(), MissionId::NONE);
+            assert_eq!(tank_hot.mission().queued(), MissionId::NONE);
         }
     }
 }
@@ -177,7 +177,7 @@ fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
             .foot_firing_sequence_latch(),
         1
     );
-    store.get_mut(2).unwrap().health.set_for_test(0);
+    store.health_mut_for_test(2).unwrap().set_for_test(0);
     set_infantry_stage(&mut store, 1, 2);
 
     let result = tick(&mut store, &rules, &mut interner, 1, &mut main_rng);
@@ -190,7 +190,7 @@ fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
             .foot_firing_sequence_latch(),
         0
     );
-    assert_eq!(store.get(2).unwrap().health.current(), 0);
+    assert_eq!(store.health(2).unwrap().current(), 0);
     assert!(result.consequences.fire_events().is_empty());
     assert!(
         store.attack_target_of(1).is_none(),
@@ -242,7 +242,7 @@ fn an_unseen_target_is_fired_at() {
     );
 
     assert!(!result.consequences.fire_events().is_empty());
-    assert!(store.get(2).expect("target alive").health.current() < 300);
+    assert!(store.health(2).expect("target alive").current() < 300);
 }
 
 /// A terrain-free Guard scan's pick between an enemy one cell away and one
@@ -310,7 +310,7 @@ fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
     .expect("guard scan rules");
     let mut store = EntityStore::new();
     let mut scanner = make_entity_owned(10, "ART", 5, 5, 300, "Americans");
-    scanner.mission.set_current_for_test(
+    scanner.hot.mission_mut_for_test().set_current_for_test(
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
         0,
     );
@@ -438,7 +438,14 @@ fn selected_weapon_range(
         rules,
         attacker,
         obj,
-        &combat_weapon::attacker_facts(attacker, obj),
+        &combat_weapon::attacker_facts(
+            attacker,
+            sim.substrate
+                .entities
+                .mission(attacker.stable_id())
+                .unwrap_or_default(),
+            obj,
+        ),
         Some(target),
         &sim.substrate.entities,
         &sim.terrain_objects,

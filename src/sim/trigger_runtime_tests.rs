@@ -502,9 +502,8 @@ pub(super) fn sparse_line_ingress_fixture() -> (
     sim.session.set_map_height_for_test(5);
     sim.substrate
         .entities
-        .get_mut(actor)
+        .mission_mut_for_test(actor)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Retreat),
             0,
@@ -635,9 +634,8 @@ fn object_damage_tags_spring_before_techno_and_reread_the_source_house_index() {
     let source = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (17, 15));
     sim.substrate
         .entities
-        .get_mut(victim)
+        .health_mut_for_test(victim)
         .unwrap()
-        .health
         .set_for_test(80);
     install_event_ingress_map(
         &mut sim,
@@ -672,7 +670,7 @@ fn object_damage_tags_spring_before_techno_and_reread_the_source_house_index() {
         &mut FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate.entities.get(victim).unwrap().health.current(),
+        sim.substrate.entities.health(victim).unwrap().current(),
         79
     );
     assert_eq!(
@@ -786,7 +784,7 @@ fn spawn_type(sim: &mut Simulation, type_id: &str) -> u64 {
     let sid = sim.substrate.allocate_stable_id();
     let owner_id = sim.interner.intern("Neutral");
     let type_id_interned = sim.interner.intern(type_id);
-    let ge = GameEntity::new_at_frame_zero_for_test(
+    let pair = GameEntity::new_at_frame_zero_for_test(
         sid,
         0,
         0,
@@ -800,7 +798,7 @@ fn spawn_type(sim: &mut Simulation, type_id: &str) -> u64 {
         5,
         false,
     );
-    sim.substrate.entities.insert(ge);
+    sim.substrate.entities.insert_pair(pair);
     sid
 }
 

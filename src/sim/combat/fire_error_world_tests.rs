@@ -41,11 +41,10 @@ fn spawn(
 ) {
     let mut entity = GameEntity::test_default(id, type_name, owner, at.0, at.1);
     entity.set_category_for_test(category);
-    entity.health.set_for_test(300);
     store.insert(entity);
-    store
-        .status_mut_for_test(id)
-        .unwrap()
+    let (_, mut hot) = store.hot_slot_mut_for_test(id).unwrap();
+    hot.health_mut().set_for_test(300);
+    hot.status_mut()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
 }
@@ -254,7 +253,7 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
         "Americans",
         (10, 10),
     );
-    let mut rider = GameEntity::test_default_of_category(
+    let rider = GameEntity::test_default_of_category(
         2,
         "RIDER",
         "Americans",
@@ -262,7 +261,6 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
         10,
         EntityCategory::Infantry,
     );
-    rider.health.set_for_test(100);
     sim.substrate.entities.insert(rider);
     sim.substrate
         .entities

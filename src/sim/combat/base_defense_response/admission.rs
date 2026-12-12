@@ -126,6 +126,7 @@ pub(super) fn candidate_admitted(
     power_states: &PowerStates,
     rules: &RuleSet,
     candidate: &GameEntity,
+    candidate_mission: crate::sim::mission::MissionCom,
     candidate_object: &ObjectType,
     victim: &GameEntity,
     attacker_id: u64,
@@ -140,7 +141,7 @@ pub(super) fn candidate_admitted(
         || !candidate.seldom.base_defense_response.recruitable_b()
         || !is_armed(candidate, candidate_object, entities, rules, interner)
         || (requires_recruitable_mission
-            && !crate::sim::mission::control::current_control(rules, &candidate.mission)
+            && !crate::sim::mission::control::current_control(rules, &candidate_mission)
                 .is_some_and(|entry| entry.recruitable))
     {
         return false;

@@ -42,6 +42,8 @@ const EXTRACTED_HOT_COLUMNS: &[&str] = &[
     "on_bridge",
     "deactivated",
     "being_warped_out",
+    "health",
+    "mission",
 ];
 
 /// Narrow-component ECS modules and parallel pass phases that must never take

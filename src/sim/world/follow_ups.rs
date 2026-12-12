@@ -1639,8 +1639,8 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::MissionState { id, state } => {
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.mission.set_handler_state(state);
+                    if let Some(mission) = self.substrate.entities.mission_mut(id) {
+                        mission.set_handler_state(state);
                     }
                 }
                 CallFollowUp::NullDestination { id } => self.assign_null_destination(id, rules),
@@ -1779,8 +1779,8 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::MissionTimer { id, start, delay } => {
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.mission.write_dispatch_epilogue(start, delay);
+                    if let Some(mission) = self.substrate.entities.mission_mut(id) {
+                        mission.write_dispatch_epilogue(start, delay);
                     }
                 }
                 CallFollowUp::Commence { id } => {

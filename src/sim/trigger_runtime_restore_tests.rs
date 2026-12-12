@@ -273,9 +273,8 @@ fn restore126_always_constructs_a_new_unit_even_when_the_original_is_present() {
     let old = spawn(&mut sim, &rules, houses[0], "TAGUNIT", (15, 15));
     sim.substrate
         .entities
-        .get_mut(old)
+        .health_mut_for_test(old)
         .unwrap()
-        .health
         .set_for_test(7);
     crate::sim::world::Simulation::retain_initial_house_technos(&sim.substrate, &mut sim.houses);
     install(&mut sim, &rules, 0);
@@ -291,9 +290,9 @@ fn restore126_always_constructs_a_new_unit_even_when_the_original_is_present() {
     let new = restored.iter().find(|row| row.0 != old).unwrap();
     assert_eq!(new.1, "TAGUNIT");
     assert_eq!(new.3, (15, 15));
-    assert_eq!(sim.substrate.entities.get(old).unwrap().health.current(), 7);
+    assert_eq!(sim.substrate.entities.health(old).unwrap().current(), 7);
     assert_eq!(
-        sim.substrate.entities.get(new.0).unwrap().health.current(),
+        sim.substrate.entities.health(new.0).unwrap().current(),
         rules.object("TAGUNIT").unwrap().strength
     );
     assert_eq!(sim.houses[&houses[0]].initial_techno_record_count(), 1);
@@ -306,15 +305,13 @@ fn restore130_still_repairs_only_existing_buildings() {
     let unit = spawn(&mut sim, &rules, houses[0], "TAGUNIT", (16, 15));
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(7);
     sim.substrate
         .entities
-        .get_mut(unit)
+        .health_mut_for_test(unit)
         .unwrap()
-        .health
         .set_for_test(7);
     crate::sim::world::Simulation::retain_initial_house_technos(&sim.substrate, &mut sim.houses);
     let live = install(&mut sim, &rules, 0);
@@ -331,14 +328,13 @@ fn restore130_still_repairs_only_existing_buildings() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(building)
+            .health(building)
             .unwrap()
-            .health
             .current(),
         rules.object("CABHUT").unwrap().strength
     );
     assert_eq!(
-        sim.substrate.entities.get(unit).unwrap().health.current(),
+        sim.substrate.entities.health(unit).unwrap().current(),
         7
     );
 }

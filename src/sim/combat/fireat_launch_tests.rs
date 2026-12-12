@@ -568,24 +568,19 @@ impl Duel {
     }
 
     fn actor_state(&self, id: u64) -> String {
-        let Some(actor) = self.sim.substrate.entities.get(id) else {
+        let Some((actor, hot)) = self.sim.substrate.entities.get_with_hot(id) else {
             return format!("{id}: retired");
         };
         format!(
             "{id}: location={:?}, health={}, mission={:?}, target={:?}, nav={:?}, moving={:?}, fraction={:?}, last_fire={}",
             self.location(id),
-            actor.health.current(),
-            actor.mission,
-            self.sim.substrate.entities.attack_target(id).unwrap(),
+            hot.health().current(),
+            hot.mission(),
+            hot.attack_target(),
             actor.navigation.nav_com(),
             crate::sim::movement::motion_query::is_moving(actor),
             actor.foot_speed.applied_fraction(),
-            self.sim
-                .substrate
-                .entities
-                .last_fire_frame(actor.stable_id())
-                .unwrap()
-                .frame(),
+            hot.last_fire_frame().frame(),
         )
     }
 

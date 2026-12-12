@@ -19,6 +19,7 @@ use crate::util::native_x87::{NativeF64Bits, sqrt_approx_length};
 /// `next_cell` (`track_fresh`), with Road's row when `road` is set.
 pub(super) fn fresh_track_target_pure(
     entity: &GameEntity,
+    health: crate::sim::combat::Health,
     on_bridge: bool,
     strength: i32,
     rules: &RuleSet,
@@ -32,7 +33,7 @@ pub(super) fn fresh_track_target_pure(
     let loco = entity.locomotor.as_ref()?;
     let speed_type = loco.speed_type();
     let below_yellow = crate::sim::pathfinding::terrain_speed::is_at_or_below_condition_yellow(
-        entity.health.current(),
+        health.current(),
         strength,
         rules.general.condition_yellow,
     );
@@ -82,6 +83,7 @@ pub(super) fn fresh_track_target_pure(
 /// more levels from the Cell (`0x4B3C84`).
 pub(super) fn publish_fresh_track_target(
     entity: &mut GameEntity,
+    health: crate::sim::combat::Health,
     on_bridge: bool,
     strength: i32,
     rules: &RuleSet,
@@ -94,6 +96,7 @@ pub(super) fn publish_fresh_track_target(
 ) {
     let Some(requested) = fresh_track_target_pure(
         entity,
+        health,
         on_bridge,
         strength,
         rules,
@@ -438,10 +441,10 @@ mod tests {
             .collect::<Vec<_>>();
         let terrain = ResolvedTerrainGrid::from_cells(16, 16, cells);
         let target = |health: i32, object: &ObjectType| {
-            let mut mover = entity(LocomotorKind::Drive, 0, SIM_ONE);
-            mover.health.set_for_test(health);
+            let mover = entity(LocomotorKind::Drive, 0, SIM_ONE);
             fresh_track_target_pure(
                 &mover,
+                crate::sim::combat::Health::new(health),
                 false,
                 object.strength,
                 &rules,
@@ -481,8 +484,7 @@ mod tests {
         ))
         .unwrap();
         let object = rules.object("MTNK").unwrap();
-        let mut mover = entity(LocomotorKind::Drive, 0, SIM_ONE);
-        mover.health.set_for_test(50);
+        let mover = entity(LocomotorKind::Drive, 0, SIM_ONE);
         let cells = (0..16)
             .flat_map(|ry| (0..16).map(move |rx| test_flat_cell(rx, ry)))
             .collect::<Vec<_>>();
@@ -490,6 +492,7 @@ mod tests {
         assert_eq!(
             fresh_track_target_pure(
                 &mover,
+                crate::sim::combat::Health::new(50),
                 false,
                 object.strength,
                 &rules,
@@ -537,6 +540,7 @@ mod tests {
             mover.position.put_world_xy(xy);
             publish_fresh_track_target(
                 &mut mover,
+                crate::sim::combat::Health::new(100),
                 on_bridge,
                 100,
                 &rules,

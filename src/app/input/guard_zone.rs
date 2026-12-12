@@ -771,7 +771,7 @@ impl GuardZoneState {
 
         // Keep `seen_owned_units` bounded to live entities.
         self.seen_owned_units
-            .retain(|&id| sim.entities().get(id).is_some_and(|e| e.is_alive()));
+            .retain(|&id| sim.entities().is_alive(id));
 
         let mut newly_enrolled: Vec<GuardAssignment> = Vec::new();
         for entity in sim.entities().values() {
@@ -1001,7 +1001,8 @@ impl GuardZoneState {
                 continue;
             }
 
-            let Some(target_entity) = sim.entities().get(current_target) else {
+            let Some((target_entity, target_core)) = sim.entities().get_with_core(current_target)
+            else {
                 continue;
             };
             let Some(target_obj) = sim.interner().object_type(target_entity.type_ref(), rules)
@@ -1011,7 +1012,8 @@ impl GuardZoneState {
 
             let (salvo, _) =
                 expected_salvo_and_effectiveness(sim, rules, actor, target_entity, target_obj);
-            let (_, hard_cap) = overkill_caps(target_entity.health.current(), is_air_finite_ammo);
+            let (_, hard_cap) =
+                overkill_caps(target_core.health().current(), is_air_finite_ammo);
             let already = assigned_damage.get(&current_target).copied().unwrap_or(0);
 
             // If this unit cannot be re-ordered right now (e.g. mid-launch),
@@ -1129,7 +1131,10 @@ impl GuardZoneState {
                     }
                     let facts = GroundFacts {
                         cell: actor_cell,
-                        mission: entity.mission.current().known(),
+                        mission: sim
+                            .entities()
+                            .mission(id)
+                            .and_then(|mission| mission.current().known()),
                         has_nav_com: entity.navigation.nav_com().is_some(),
                         current_target: sim
                             .entities()
@@ -1182,7 +1187,10 @@ impl GuardZoneState {
                     };
                     let facts = AirFacts {
                         cell: (entity.position.rx(), entity.position.ry()),
-                        mission: entity.mission.current().known(),
+                        mission: sim
+                            .entities()
+                            .mission(id)
+                            .and_then(|mission| mission.current().known()),
                         height: air_movement::current_fly_height(
                             entity,
                             sim.entities().on_bridge(id),

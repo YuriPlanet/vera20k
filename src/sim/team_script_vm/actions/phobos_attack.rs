@@ -166,13 +166,14 @@ impl SimTeamPhobosAttack for Simulation {
         let mut pacifist = true;
         let mut aircraft_without_ammo = false;
         for member in members {
-            let Some((entity, status)) = self.entities().get_with_status(member) else {
+            let Some((entity, core)) = self.entities().get_with_core(member) else {
                 continue;
             };
+            let status = core.status();
             let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            if !status.is_live_on_map(entity.is_alive()) || status.in_limbo() {
+            if !status.is_live_on_map(core.is_alive()) || status.in_limbo() {
                 continue;
             }
             if object.category == crate::rules::object_type::ObjectCategory::Infantry
@@ -441,11 +442,12 @@ impl SimTeamPhobosAttack for Simulation {
             return true;
         };
         self.entities()
-            .get_with_status(id)
-            .is_some_and(|(entity, status)| {
-                status.is_live_on_map(entity.is_alive())
+            .get_with_core(id)
+            .is_some_and(|(entity, core)| {
+                let status = core.status();
+                status.is_live_on_map(core.is_alive())
                     && !status.in_limbo()
-                    && entity.health.current() > 0
+                    && core.health().current() > 0
                     && entity.passenger_role().transporter().is_none()
             })
     }
@@ -466,16 +468,17 @@ impl SimTeamPhobosAttack for Simulation {
         let TeamTarget::Object(id) = target else {
             return true;
         };
-        let Some((entity, status)) = self.entities().get_with_status(id) else {
+        let Some((entity, core)) = self.entities().get_with_core(id) else {
             return false;
         };
+        let status = core.status();
         let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
             return false;
         };
         let (agent_mode, _, _) = self.phobos_team_flags(team_id, rules);
-        if !status.is_live_on_map(entity.is_alive())
+        if !status.is_live_on_map(core.is_alive())
             || status.in_limbo()
-            || entity.health.current() <= 0
+            || core.health().current() <= 0
             || entity.passenger_role().transporter().is_some()
             || object.immune
         {
@@ -621,13 +624,14 @@ impl SimTeamPhobosAttack for Simulation {
         });
         let mut force_next = false;
         for member in members {
-            let Some((entity, status)) = self.entities().get_with_status(member) else {
+            let Some((entity, core)) = self.entities().get_with_core(member) else {
                 continue;
             };
+            let status = core.status();
             let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            if !status.is_live_on_map(entity.is_alive()) || status.in_limbo() {
+            if !status.is_live_on_map(core.is_alive()) || status.in_limbo() {
                 continue;
             }
             let target = TeamTarget::Object(target_id);
@@ -796,13 +800,10 @@ impl SimTeamPhobosAttack for Simulation {
     ) -> Option<usize> {
         let list = rules.ai_target_types().get(list_index)?;
         let mut valid = Vec::new();
-        for candidate in self.entities().values_sorted() {
-            let status = self
-                .entities()
-                .status(candidate.stable_id())
-                .unwrap_or_default();
-            if !status.is_live_on_map(candidate.is_alive())
-                || candidate.health.current() <= 0
+        for (_, candidate, core) in self.entities().iter_with_core() {
+            let status = core.status();
+            if !status.is_live_on_map(core.is_alive())
+                || core.health().current() <= 0
                 || status.in_limbo()
                 || candidate.passenger_role().transporter().is_some()
                 || candidate.owner() == owner

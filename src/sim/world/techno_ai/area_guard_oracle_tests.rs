@@ -159,7 +159,7 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         hot.status_mut()
             .lifecycle_mut_for_test()
             .set_object_alive_for_test(before["alive"] != 0);
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(signed(&before["mission"])),
             suspended: MissionId::from_raw(signed(&before["suspended_mission"])),
             queued: MissionId::from_raw(signed(&before["queued"])),
@@ -251,9 +251,9 @@ fn assert_state(f: &mut SuppliedFootFixture, row: &Value, state: &Value) {
             f,
             &json!({"input": {"name": format!("{}:{name}", row["name"])}, "after": expected, "rng_after": streams(row, state)}),
         );
-        let actor = f.sim.substrate.entities.get(f.actor).unwrap();
+        let (actor, actor_hot) = f.sim.substrate.entities.get_with_hot(f.actor).unwrap();
         assert_eq!(
-            actor.mission.suspended().raw(),
+            actor_hot.mission().suspended().raw(),
             signed(&expected["suspended_mission"]),
             "{name}: retained suspended selector"
         );
@@ -541,9 +541,9 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     // The Scenario reset and process RNG policy belong to the load owner.
     // Compare persisted references here; neither a no-load RNG continuation
     // nor native raw-save wire equivalence is inferred from this roundtrip.
-    let actor = restored.substrate.entities.get(1).unwrap();
-    let original = f.sim.substrate.entities.get(1).unwrap();
-    assert_eq!(actor.mission, original.mission);
+    let (actor, actor_hot) = restored.substrate.entities.get_with_hot(1).unwrap();
+    let (original, original_hot) = f.sim.substrate.entities.get_with_hot(1).unwrap();
+    assert_eq!(actor_hot.mission(), original_hot.mission());
     assert_eq!(
         actor.seldom.suspended_attack_target.target(),
         original.seldom.suspended_attack_target.target()
@@ -575,9 +575,9 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     let saved = GameSnapshot::save(&f.sim, 0, 0, "Area Guard committed post", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
-    let actor = restored.substrate.entities.get(1).unwrap();
-    let original = f.sim.substrate.entities.get(1).unwrap();
-    assert_eq!(actor.mission, original.mission);
+    let (actor, actor_hot) = restored.substrate.entities.get_with_hot(1).unwrap();
+    let (original, original_hot) = f.sim.substrate.entities.get_with_hot(1).unwrap();
+    assert_eq!(actor_hot.mission(), original_hot.mission());
     assert_eq!(actor.archive_target(), original.archive_target());
     assert_eq!(actor.navigation.nav_com(), original.navigation.nav_com());
     assert!(actor.archive_target().is_some());

@@ -213,7 +213,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         );
     }
     let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
-    actor.health.set_for_test(100);
+    hot.health_mut().set_for_test(100);
     hot.status_mut()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
@@ -245,7 +245,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         signed(&before["stage"][2]),
         signed(&before["stage"][3]),
     );
-    actor.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(signed(&before["mission"])),
         suspended: MissionId::from_raw(signed(&before["suspended"])),
         queued: MissionId::from_raw(signed(&before["queued"])),
@@ -322,6 +322,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         sim.substrate.entities.rearm_timer(id).unwrap(),
         sim.substrate.entities.passive_scan(id).unwrap(),
         sim.substrate.entities.stage(id).unwrap(),
+        sim.substrate.entities.mission(id).unwrap(),
         before,
         row,
         true,
@@ -341,6 +342,7 @@ fn assert_actor(
     rearm_timer: crate::sim::combat::rof::RearmTimer,
     passive_scan: crate::sim::world::PassiveScan,
     stage: StageClass,
+    mission: crate::sim::mission::MissionCom,
     expected: &Value,
     row: &Value,
     rearm: bool,
@@ -364,9 +366,9 @@ fn assert_actor(
         "crush": actor.native_crush_immunity(), "frame": stage.value(), "changed": raw["changed"],
         "stage": [stage.timer().start_frame(), stage.timer().duration(), stage.rate(), signed(&raw["increment"])],
         "reload": [passive_scan.timer().start_frame() as i32, passive_scan.timer().duration() as i32],
-        "mission": actor.mission.current().raw(), "suspended": actor.mission.suspended().raw(),
-        "queued": actor.mission.queued().raw(), "handler_state": actor.mission.handler_state(),
-        "mission_start": actor.mission.mission_start_frame(),
+        "mission": mission.current().raw(), "suspended": mission.suspended().raw(),
+        "queued": mission.queued().raw(), "handler_state": mission.handler_state(),
+        "mission_start": mission.mission_start_frame(),
         "on_bridge": u8::from(on_bridge),
         "position": [i32::from(actor.position.rx())*256+actor.position.sub_x().to_num::<i32>(), i32::from(actor.position.ry())*256+actor.position.sub_y().to_num::<i32>(), actor.position.exact_z_leptons().unwrap()],
         "moving": u8::from(loco.walk_is_moving().unwrap()), "motion": u8::from(loco.walk_animation_moving().unwrap()),
@@ -447,6 +449,7 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
             sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
             sim.substrate.entities.stage(id).unwrap(),
+            sim.substrate.entities.mission(id).unwrap(),
             &row["guard_after"],
             row,
             true,
@@ -459,9 +462,8 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(id)
+                .mission(id)
                 .unwrap()
-                .mission
                 .dispatch_timer(),
             MissionDispatchTimer::from_raw(
                 sim.session.binary_frame() as i32,
@@ -554,6 +556,7 @@ fn native_deployed_guard_predicate_matches_all47_signed_controls() {
             sim.substrate.entities.rearm_timer(id).unwrap(),
             sim.substrate.entities.passive_scan(id).unwrap(),
             sim.substrate.entities.stage(id).unwrap(),
+            sim.substrate.entities.mission(id).unwrap(),
             &row["guard_after"],
             row,
             true,
@@ -612,6 +615,10 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         let shim_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(shim["passive_scan"].clone()).unwrap();
         let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
+        let shim_mission: crate::sim::mission::MissionCom = shim
+            .get("mission")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(|| sim.substrate.entities.mission(id).unwrap());
         assert_actor(
             &shim_actor,
             shim.get("on_bridge")
@@ -621,6 +628,7 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
             shim_rearm,
             shim_scan,
             shim_stage,
+            shim_mission,
             &row["guard_after"],
             row,
             true,
@@ -629,13 +637,13 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
             shim["rng_streams"], row["rng_streams_after"],
             "{name}: shim full three RNG objects"
         );
-        let actor = sim.substrate.entities.get(id).unwrap();
+        let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         if signed(&row["return_signed"]) == -1 {
             // This full original shim row ends before Guard's Foot fallback.
             // Its action and RNG remain comparable at the observed boundary;
             // the separate wrapper continuation must not keep delay−1.
             assert_ne!(
-                actor.mission.dispatch_timer().delay(),
+                actor_hot.mission().dispatch_timer().delay(),
                 -1,
                 "{name}: Foot fallback epilogue"
             );
@@ -644,17 +652,18 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
         }
         assert_actor(
             actor,
-            sim.substrate.entities.on_bridge(id),
-            sim.substrate.entities.attack_target(id).unwrap(),
-            sim.substrate.entities.rearm_timer(id).unwrap(),
-            sim.substrate.entities.passive_scan(id).unwrap(),
-            sim.substrate.entities.stage(id).unwrap(),
+            actor_hot.status().on_bridge(),
+            actor_hot.attack_target(),
+            actor_hot.rearm_timer(),
+            actor_hot.passive_scan(),
+            actor_hot.stage(),
+            actor_hot.mission(),
             &row["guard_after"],
             row,
             true,
         );
         assert_eq!(
-            actor.mission.dispatch_timer(),
+            actor_hot.mission().dispatch_timer(),
             MissionDispatchTimer::from_raw(
                 sim.session.binary_frame() as i32,
                 signed(&row["return_signed"])
@@ -695,6 +704,10 @@ fn native_deployed_guard_accepted_prefix_matches_actual_fireat_entry() {
         let entry_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(entry["passive_scan"].clone()).unwrap();
         let entry_stage: StageClass = serde_json::from_value(entry["stage"].clone()).unwrap();
+        let entry_mission: crate::sim::mission::MissionCom = entry
+            .get("mission")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(|| sim.substrate.entities.mission(id).unwrap());
         assert_actor(
             &actor,
             entry
@@ -705,6 +718,7 @@ fn native_deployed_guard_accepted_prefix_matches_actual_fireat_entry() {
             entry_rearm,
             entry_scan,
             entry_stage,
+            entry_mission,
             &row["guard_after"],
             row,
             true,
@@ -745,6 +759,10 @@ fn native_deployed_guard_callback_tail_matches_projected_class_effects() {
         let shim_scan: crate::sim::world::PassiveScan =
             serde_json::from_value(shim["passive_scan"].clone()).unwrap();
         let shim_stage: StageClass = serde_json::from_value(shim["stage"].clone()).unwrap();
+        let shim_mission: crate::sim::mission::MissionCom = shim
+            .get("mission")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(|| sim.substrate.entities.mission(id).unwrap());
         assert_actor(
             &actor,
             shim.get("on_bridge")
@@ -754,6 +772,7 @@ fn native_deployed_guard_callback_tail_matches_projected_class_effects() {
             shim_rearm,
             shim_scan,
             shim_stage,
+            shim_mission,
             &row["guard_after"],
             row,
             false,
@@ -766,9 +785,8 @@ fn native_deployed_guard_callback_tail_matches_projected_class_effects() {
             assert_eq!(
                 sim.substrate
                     .entities
-                    .get(id)
+                    .mission(id)
                     .unwrap()
-                    .mission
                     .dispatch_timer()
                     .delay(),
                 signed(&row["return_signed"]),

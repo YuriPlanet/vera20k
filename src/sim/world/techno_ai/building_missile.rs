@@ -114,17 +114,23 @@ pub(super) fn mission_missile(
     let silo = sim
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.nuke_silo);
-    let status = entity.mission.handler_state();
+    let status = sim
+        .substrate
+        .entities
+        .mission(id)
+        .unwrap_or_default()
+        .handler_state();
     if !silo || status > 4 {
         return emp_cannon(sim, id, rules, ctx, bridge_state_changed);
     }
     let now = sim.session.binary_frame() as i32;
     let mut warning = None;
     if status == 0 {
-        if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
+        if let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(id) {
+            let (stage, mission) = hot.stage_and_mission_mut();
             entity.mission_leaf.set_building_ready_latch(0);
-            entity.begin_building_body(stage, BuildingBodyMode::Active, now);
-            entity.mission.set_handler_state(1);
+            entity.begin_building_body(stage, *mission, BuildingBodyMode::Active, now);
+            mission.set_handler_state(1);
         }
         warning = spawn_warning(
             sim.object_placement_scope_depth(),
@@ -154,11 +160,12 @@ pub(super) fn mission_missile(
     match status {
         0..=2 => {
             if status <= 1
-                && let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(id)
+                && let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(id)
                 && entity.building_ready_latch() != 0
             {
-                entity.begin_building_body(stage, BuildingBodyMode::Aux1, now);
-                entity.mission.set_handler_state(2);
+                let (stage, mission) = hot.stage_and_mission_mut();
+                entity.begin_building_body(stage, *mission, BuildingBodyMode::Aux1, now);
+                mission.set_handler_state(2);
             }
             if let Some(origin) = launch_missile(
                 &mut sim.substrate,
@@ -199,9 +206,10 @@ pub(super) fn mission_missile(
             1
         }
         3 => {
-            if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
-                entity.begin_building_body(stage, BuildingBodyMode::Aux2, now);
-                entity.mission.set_handler_state(4);
+            if let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(id) {
+                let (stage, mission) = hot.stage_and_mission_mut();
+                entity.begin_building_body(stage, *mission, BuildingBodyMode::Aux2, now);
+                mission.set_handler_state(4);
             }
             6
         }
@@ -385,7 +393,12 @@ fn emp_cannon(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 1;
     };
-    let status = entity.mission.handler_state();
+    let status = sim
+        .substrate
+        .entities
+        .mission(id)
+        .unwrap_or_default()
+        .handler_state();
     if !cannon || status > 3 {
         return rules.mission_control.rate_frames(MissionType::Missile);
     }
@@ -417,18 +430,17 @@ fn emp_cannon(
                 id,
                 cell,
             );
-            let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(id)
-            else {
+            let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(id) else {
                 return 1;
             };
-            if body_facing.current(now) != body {
-                body_facing.set(body, now);
+            if hot.body_facing().current(now) != body {
+                hot.body_facing_mut().set(body, now);
             } else if let Some(barrel) = barrel
                 && entity.barrel_elevation().current(now) != barrel
             {
                 entity.set_barrel_elevation(barrel, now);
             } else {
-                entity.mission.set_handler_state(1);
+                hot.mission_mut().set_handler_state(1);
             }
             1
         }
@@ -494,8 +506,8 @@ fn emp_cannon(
                     false,
                 );
             }
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                entity.mission.set_handler_state(2);
+            if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                mission.set_handler_state(2);
             }
             delay
         }
@@ -1064,8 +1076,8 @@ fn emp_shot_report(
             ));
         }
     }
-    if let Some(entity) = entities.get_mut(id) {
-        entity.mission.set_handler_state(3);
+    if let Some(mission) = entities.mission_mut(id) {
+        mission.set_handler_state(3);
     }
     1
 }
@@ -1356,8 +1368,8 @@ fn missile_take_off(
             substrate.set_anim_z_adjust(anim, TAKE_OFF_Z_ADJUST);
         }
     }
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.mission.set_handler_state(3);
+    if let Some(mission) = substrate.entities.mission_mut(id) {
+        mission.set_handler_state(3);
     }
 }
 
@@ -1573,9 +1585,8 @@ mod tests {
         let (mut sim, silo) = world(&rules, "NAMISL", (50, 60), 0);
         sim.substrate
             .entities
-            .get_mut(silo)
+            .mission_mut_for_test(silo)
             .unwrap()
-            .mission
             .set_handler_state(0);
         mission_missile(
             &mut sim,
@@ -1612,9 +1623,8 @@ mod tests {
             .raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
         sim.substrate
             .entities
-            .get_mut(silo)
+            .mission_mut_for_test(silo)
             .unwrap()
-            .mission
             .set_handler_state(2);
         mission_missile(
             &mut sim,

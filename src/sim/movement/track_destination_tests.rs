@@ -52,13 +52,13 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
         )
         .unwrap();
         rules.general.blockage_path_delay_ticks = input["blockage"].as_i64().unwrap() as i32;
-        let (mut e, hot) = actor(input);
+        let (mut e, mut hot) = actor(input);
         let aircraft = input["entry"] == "aircraft";
         if aircraft {
             e.set_category_for_test(crate::map::entities::EntityCategory::Aircraft);
         }
         let current = input["mission"].as_i64().unwrap() as i32;
-        e.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(current),
             queued: MissionId::from_raw(input["queued"].as_i64().unwrap() as i32),
             suspended: MissionId::NONE,
@@ -245,7 +245,7 @@ fn actor(input: &Value) -> (GameEntity, crate::sim::entity_store::HotRow) {
     path_runtime.set_retries_left_for_test(7);
     let mut hot = crate::sim::entity_store::HotRow::constructed(
         e.construction_frame_hint(),
-        e.health.current(),
+        100,
     );
     // `+0x270` through a Temporal chain's head (any id); `+0x271` through
     // the teleport's warp-in.
@@ -815,7 +815,7 @@ fn destination_receipt_actor(
         .unwrap()
         .level;
     let owner = sim.interner.intern("Americans");
-    let mut actor = GameEntity::new_at_frame_zero_for_test(
+    let (mut actor, mut hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         rx,
         ry,
@@ -832,10 +832,6 @@ fn destination_receipt_actor(
         0,
         0,
         family != "E1",
-    );
-    let mut hot = crate::sim::entity_store::HotRow::constructed(
-        actor.construction_frame_hint(),
-        actor.health.current(),
     );
     hot.status_mut_for_test()
         .lifecycle_mut_for_test()
@@ -883,7 +879,7 @@ fn destination_receipt_actor(
             .set_infantry_doing_verified(before["doing"].as_i64().unwrap() as i32)
             .unwrap();
     }
-    actor.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(before["mission"].as_i64().unwrap() as i32),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(before["queued"].as_i64().unwrap() as i32),

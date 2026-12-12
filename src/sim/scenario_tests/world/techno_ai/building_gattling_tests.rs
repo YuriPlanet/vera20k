@@ -252,8 +252,13 @@ fn kind(input: &Value) -> &'static str {
 fn prepare(sim: &mut Simulation, id: u64, input: &Value) {
     let state = &input["state"];
     let int = |key: &str, default: i64| state[key].as_i64().unwrap_or(default);
-    let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let (entity, mut hot) = sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(id)
+        .unwrap();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: mission_of(input["mission"].as_str().unwrap_or("guard")),
         suspended: MissionId::NONE,
         queued: mission_of(input["queued"].as_str().unwrap_or("none")),
@@ -480,14 +485,14 @@ fn gattling_attack_matches_the_original() {
             row["returns"].as_i64().unwrap(),
             "{name}"
         );
-        let entity = sim.test_parts().substrate.entities.get(building).unwrap();
+        let (_, building_hot) = sim.test_parts().substrate.entities.get_with_hot(building).unwrap();
         assert_eq!(
-            entity.mission.current(),
+            building_hot.mission().current(),
             mission_of(row["mission"].as_str().unwrap()),
             "{name} mission"
         );
         assert_eq!(
-            entity.mission.queued(),
+            building_hot.mission().queued(),
             mission_of(row["queued"].as_str().unwrap()),
             "{name} queue"
         );
@@ -682,14 +687,14 @@ fn gattling_guard_matches_the_original() {
             row["returns"].as_i64().unwrap(),
             "{name}"
         );
-        let entity = sim.test_parts().substrate.entities.get(building).unwrap();
+        let mission = sim.test_parts().substrate.entities.mission(building).unwrap();
         assert_eq!(
-            entity.mission.current(),
+            mission.current(),
             mission_of(row["mission"].as_str().unwrap()),
             "{name} mission"
         );
         assert_eq!(
-            u64::from(entity.mission.handler_state()),
+            u64::from(mission.handler_state()),
             row["status"].as_u64().unwrap(),
             "{name} status"
         );
@@ -719,16 +724,18 @@ fn gattling_idle_decay_matches_the_original() {
             .last_fire_frame_mut_for_test(building)
             .unwrap()
             .set_for_test(i64::from(FRAME) - since);
-        let (entity, status) = sim
+        let (entity, mut hot) = sim
             .test_parts_mut()
             .substrate
             .entities
-            .get_mut_with_status_for_test(building)
+            .hot_slot_mut_for_test(building)
             .unwrap();
         if input["dead"] == true {
-            entity.health.set_for_test(0);
+            hot.health_mut().set_for_test(0);
             // The native oracle clears Object+90, not just Health+6C.
-            status.lifecycle_mut_for_test().set_object_alive_for_test(false);
+            hot.status_mut()
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(false);
         }
         let dead = row["ended"].as_u64().unwrap() == 0x0044_0573;
         assert_eq!(dead, input["dead"] == true, "{name}");
@@ -882,9 +889,9 @@ fn gattling_cadence_matches_the_original() {
             sim.advance_tick(&[], Some(&rules), None, None, 67);
             assert_eq!(u64::from(sim.test_parts().session.binary_frame() - start), k, "{name}");
 
-            let entity = sim.test_parts().substrate.entities.get(building).unwrap();
+            let mission = sim.test_parts().substrate.entities.mission(building).unwrap();
             assert_eq!(
-                entity.mission.current(),
+                mission.current(),
                 mission_of(frame["mission"].as_str().unwrap()),
                 "{at} mission"
             );
@@ -1020,10 +1027,10 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
     let owner = gattling_sound_owner(cannon);
     let state = |scenario: &crate::headless_scenario::HeadlessScenario| {
         let entities = scenario.sim().entities();
-        let entity = entities.get(cannon).unwrap();
+        let (entity, hot) = entities.get_with_hot(cannon).unwrap();
         (
-            entity.mission.current().known(),
-            entities.attack_target_of(cannon).is_some(),
+            hot.mission().current().known(),
+            hot.attack_target().target().is_some(),
             entity.gattling.stage(),
             entity.gattling.value(),
         )

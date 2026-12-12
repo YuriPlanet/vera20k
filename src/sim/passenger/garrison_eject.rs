@@ -192,12 +192,12 @@ fn sellbuilding_direct_scatter_handoff(
     building_id: u64,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some((pax, status)) = sim.substrate.entities.get_with_status(passenger_id) else {
+    let Some((pax, core)) = sim.substrate.entities.get_with_core(passenger_id) else {
         return;
     };
     if pax.category() != EntityCategory::Infantry
-        || !pax.is_alive()
-        || status.is_dying()
+        || !core.is_alive()
+        || core.status().is_dying()
         || pax.passenger_role().is_inside_transport()
         || pax.locomotor.is_none()
     {
@@ -1450,10 +1450,11 @@ pub(crate) mod tests {
             let released: Vec<_> = occupants
                 .iter()
                 .map(|&id| {
-                    let (survivor, survivor_status) =
-                        sim.substrate.entities.get_with_status(id).unwrap();
+                    let (survivor, survivor_core) =
+                        sim.substrate.entities.get_with_core(id).unwrap();
+                    let survivor_status = survivor_core.status();
                     assert!(
-                        survivor.is_alive(),
+                        survivor_core.is_alive(),
                         "the ejected GI survives carrier UnInit"
                     );
                     let nav_com = survivor.navigation.nav_com().map(|target| match target {

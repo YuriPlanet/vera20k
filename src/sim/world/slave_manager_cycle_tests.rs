@@ -116,8 +116,8 @@ fn kill(s: &mut SlaveScene, target: u64, attacker: Option<u64>) {
             .sim
             .substrate
             .entities
-            .get(target)
-            .is_some_and(|entity| entity.health.current() > 0)
+            .health(target)
+            .is_some_and(|health| health.current() > 0)
         {
             return;
         }
@@ -218,10 +218,13 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .is_none()
     );
     for index in [0, 1] {
-        let slave = sim.substrate.entities.get(s.slaves[&index]).unwrap();
+        let (slave, slave_hot) = sim.substrate.entities.get_with_hot(s.slaves[&index]).unwrap();
         assert_eq!(slave.owner(), russians, "slave {index} joins the killer");
         assert_eq!(slave.seldom.slave.owner(), None);
-        assert_eq!(slave.mission.current().known(), Some(MissionType::Guard));
+        assert_eq!(
+            slave_hot.mission().current().known(),
+            Some(MissionType::Guard)
+        );
         assert_eq!(
             slave.mission_leaf.as_infantry().unwrap().doing(),
             32,
@@ -276,9 +279,8 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .sim
             .substrate
             .entities
-            .get(id)
+            .mission(id)
             .unwrap()
-            .mission
             .current()
             .known()
     };
@@ -418,9 +420,15 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
 
     // Built up (`building_up` done), as `undeploy_building` requires, and
     // elite: the unit takes the refinery's VeterancyClass (`0x0044A058`).
-    let (refinery, stage) = sim.substrate.entities.get_mut_with_stage(yarefn).unwrap();
-    refinery.finish_building_construction_for_test(stage);
-    refinery.veterancy.set_elite();
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(yarefn);
+    sim.substrate
+        .entities
+        .get_mut(yarefn)
+        .unwrap()
+        .veterancy
+        .set_elite();
     assert!(
         sim.undeploy_building(
             yarefn,
@@ -431,11 +439,8 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         ),
         "undeploy to SMIN"
     );
-    sim.substrate
-        .entities
-        .get_mut(yarefn)
-        .unwrap()
-        .finish_pack_up_for_test();
+    let (refinery_entity, mission) = sim.substrate.entities.get_mut_with_mission(yarefn).unwrap();
+    refinery_entity.finish_pack_up_for_test(mission);
     sim.visit_building_down(
         yarefn,
         &rules,
@@ -567,11 +572,12 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
         Some(registry()),
         &mut crate::sim::world::FrameEffects::default()
     ));
-    sim.substrate
+    let (refinery_entity, mission) = sim
+        .substrate
         .entities
-        .get_mut(refinery)
-        .unwrap()
-        .finish_pack_up_for_test();
+        .get_mut_with_mission(refinery)
+        .unwrap();
+    refinery_entity.finish_pack_up_for_test(mission);
     sim.visit_building_down(
         refinery,
         &rules,
@@ -679,8 +685,11 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             );
         }
         frame(&mut s);
-        let actor = s.scene.sim.entities().get(old).unwrap();
-        assert!(actor.building_down(), "player SELL must start immediately");
+        let (actor, actor_hot) = s.scene.sim.entities().get_with_hot(old).unwrap();
+        assert!(
+            actor.building_down(actor_hot.mission()),
+            "player SELL must start immediately"
+        );
         if !ore {
             assert_eq!(
                 actor.archive_target(),
@@ -714,12 +723,15 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
         let converted = converted.expect("SELL must convert through the production frame");
         let sim = &s.scene.sim;
         assert!(!sim.entities().is_object_alive(old));
-        let unit = sim.entities().get(converted).unwrap();
+        let (unit, unit_hot) = sim.entities().get_with_hot(converted).unwrap();
         let destination = unit
             .navigation
             .nav_com()
             .expect("converted unit keeps the archived goal");
-        assert_eq!(unit.mission.effective().known(), Some(MissionType::Move));
+        assert_eq!(
+            unit_hot.mission().effective().known(),
+            Some(MissionType::Move)
+        );
         if !ore {
             assert_eq!(destination, NavTargetRef::cell(goal.0, goal.1));
         } else {

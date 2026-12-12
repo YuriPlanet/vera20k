@@ -122,7 +122,7 @@ fn wallet_survives_prepared_load_and_active_cancellation_body() {
     // placement uses the same raw fixture boundary as production replay tests.
     let producer_id = saved.substrate_mut_for_test().allocate_stable_id();
     let producer_type = saved.interner().get("OTHER").unwrap();
-    let mut producer = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (mut producer, mut producer_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         producer_id,
         0,
         0,
@@ -137,13 +137,12 @@ fn wallet_survives_prepared_load_and_active_cancellation_body() {
         false,
     );
     producer.building_art.set_actually_placed_for_test(true);
-    saved.entities_mut_for_test().insert(producer);
-    let status = saved
-        .entities_mut_for_test()
-        .status_mut_for_test(producer_id)
-        .unwrap();
+    let status = producer_hot.status_mut_for_test();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status.set_in_playfield_for_test(true);
+    saved
+        .entities_mut_for_test()
+        .insert_pair((producer, producer_hot));
     saved
         .entities_mut_for_test()
         .finish_building_construction_for_test(producer_id);
@@ -426,13 +425,14 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
         });
         let identities: Vec<_> = saved
             .entities()
-            .values_with_status()
-            .map(|(entity, status)| {
+            .iter_with_core()
+            .map(|(id, entity, core)| {
+                let status = core.status();
                 (
-                    entity.stable_id(),
+                    id,
                     entity.type_ref(),
                     entity.owner(),
-                    entity.health.current(),
+                    core.health().current(),
                     status.is_dying(),
                     status.lifecycle(),
                     status.in_playfield(),
@@ -492,27 +492,30 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
         assert_eq!(
             restored
                 .entities()
-                .values_with_status()
-                .map(|(entity, status)| (
-                    entity.stable_id(),
-                    entity.type_ref(),
-                    entity.owner(),
-                    entity.health.current(),
-                    status.is_dying(),
-                    status.lifecycle(),
-                    status.in_playfield(),
-                    entity.techno_ctor_random_word(),
-                    entity.seldom.spawn_owner_id,
-                    entity.spawn_manager().map(|manager| manager
-                        .slots()
-                        .iter()
-                        .map(|slot| slot.spawn())
-                        .collect::<Vec<_>>()),
-                    entity.seldom.slave.owner(),
-                    restored
-                        .slave_manager_record_for_test(entity.stable_id())
-                        .cloned(),
-                ))
+                .iter_with_core()
+                .map(|(id, entity, core)| {
+                    let status = core.status();
+                    (
+                        id,
+                        entity.type_ref(),
+                        entity.owner(),
+                        core.health().current(),
+                        status.is_dying(),
+                        status.lifecycle(),
+                        status.in_playfield(),
+                        entity.techno_ctor_random_word(),
+                        entity.seldom.spawn_owner_id,
+                        entity.spawn_manager().map(|manager| manager
+                            .slots()
+                            .iter()
+                            .map(|slot| slot.spawn())
+                            .collect::<Vec<_>>()),
+                        entity.seldom.slave.owner(),
+                        restored
+                            .slave_manager_record_for_test(entity.stable_id())
+                            .cloned(),
+                    )
+                })
                 .collect::<Vec<_>>(),
             identities,
             "{label}"

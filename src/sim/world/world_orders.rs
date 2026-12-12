@@ -794,7 +794,7 @@ pub fn unit_repair_action_with(
     {
         return None;
     }
-    let (target, target_status) = entities.get_with_status(target_id)?;
+    let (target, target_core) = entities.get_with_core(target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules)?;
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(UnitRepairAction::Move);
@@ -822,7 +822,7 @@ pub fn unit_repair_action_with(
         actor_id,
         target_id,
         target,
-        target_status,
+        target_core,
         target_type,
         rules,
     )
@@ -836,10 +836,11 @@ fn vanilla_unit_heal_arm(
     actor_id: u64,
     target_id: u64,
     target: &crate::sim::game_entity::GameEntity,
-    target_status: crate::sim::entity_store::HotStatus,
+    target_core: crate::sim::entity_store::HotCore,
     target_type: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
 ) -> Option<UnitRepairAction> {
+    let target_status = target_core.status();
     // The target's vt+80 (`0x0073FDBD`); every GameEntity is a Techno
     // (vt+7C).
     let vehicle = crate::sim::combat::vehicle_like(
@@ -875,7 +876,7 @@ fn vanilla_unit_heal_arm(
         return None;
     }
     // Rules+16F8 is the fixed 1.0 threshold, not an INI condition key.
-    (!target.health.is_full(target_type.strength)).then_some(UnitRepairAction::Repair)
+    (!target_core.health().is_full(target_type.strength)).then_some(UnitRepairAction::Repair)
 }
 
 /// `0x0073FDE1..0x0073FE06`: an Aircraft (WhatAmI 2) whose GetCoords
@@ -922,7 +923,10 @@ fn ares_heal_verses_positive(
     target_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(target)) = (entities.get(actor_id), entities.get(target_id)) else {
+    let (Some((actor_slot, actor)), Some(target)) = (
+        entities.get_in_hot_slot(actor_id),
+        entities.get(target_id),
+    ) else {
         return false;
     };
     let (Some(actor_type), Some(target_type)) = (
@@ -936,7 +940,7 @@ fn ares_heal_verses_positive(
         rules,
         actor,
         actor_type,
-        &combat::combat_weapon::attacker_facts(actor, actor_type),
+        &combat::combat_weapon::attacker_facts(actor, entities.mission_at(actor_slot), actor_type),
         Some(&combat::TargetKind::Entity(target_id)),
         entities,
         terrain_objects,
@@ -990,9 +994,9 @@ fn ares_unit_heal_arm(
     if target_id == actor_id || keys.force_move {
         return select;
     }
-    let target = entities.get(target_id)?;
+    let (target, target_core) = entities.get_with_core(target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules)?;
-    if target.health.is_full(target_type.strength)
+    if target_core.health().is_full(target_type.strength)
         || aircraft_rests_on_building(occupancy, terrain, target)
         || !ares_heal_verses_positive(
             entities,
@@ -1162,7 +1166,7 @@ pub fn infantry_heal_action_with(
     {
         return None;
     }
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, target_core)) = entities.get_with_core(target_id) else {
         return terrain_objects
             .get(target_id)
             .map(|_| InfantryHealAction::AttackSupport);
@@ -1171,7 +1175,7 @@ pub fn infantry_heal_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(InfantryHealAction::AttackSupport);
     }
-    let damaged = !target.health.is_full(target_type.strength);
+    let damaged = !target_core.health().is_full(target_type.strength);
     let infantry = target.category() == EntityCategory::Infantry;
     if rules.ares() {
         if damaged
@@ -2418,7 +2422,7 @@ pub(crate) fn ares_engineer_enemy_building_action(
 ) -> EngineerBuildingAction {
     let allow_damage = !session.uses_campaign_world()
         && (session.execution_topology().is_lockstep() || session.game_options().multi_engineer);
-    let Some(building) = entities.get(building_id) else {
+    let Some((building, building_core)) = entities.get_with_core(building_id) else {
         return EngineerBuildingAction::Capture;
     };
     let Some(object) = interner.object_type(building.type_ref(), rules) else {
@@ -2428,7 +2432,7 @@ pub(crate) fn ares_engineer_enemy_building_action(
     let tech = houses
         .get(&building.initial_owner())
         .is_some_and(|house| house.multiplay_passive());
-    let ratio = building.health.current() as f32 / object.strength as f32;
+    let ratio = building_core.health().current() as f32 / object.strength as f32;
     if allow_damage
         && (!tech || !globals.engineer_always_capture_tech)
         && f32::from_bits(rules.general.engineer_capture_level.bits()) < ratio
@@ -2512,14 +2516,15 @@ impl Simulation {
         target_id: u64,
         rules: &RuleSet,
     ) -> Option<EngineerBuildingAction> {
-        let actor = self.substrate.entities.get(actor_id)?;
+        let (actor, actor_core) = self.substrate.entities.get_with_core(actor_id)?;
         if actor.category() != EntityCategory::Infantry
             || !self.object_type(actor.type_ref(), rules)?.engineer
             || !control.can_order(actor.owner())
         {
             return None;
         }
-        let (target, target_status) = self.substrate.entities.get_with_status(target_id)?;
+        let (target, target_core) = self.substrate.entities.get_with_core(target_id)?;
+        let target_status = target_core.status();
         if target.category() != EntityCategory::Structure {
             return None;
         }
@@ -2569,7 +2574,7 @@ impl Simulation {
                         if matches!(
                             X87::compare(
                                 X87::load_f32(rules.general.engineer_capture_level),
-                                target.health.ratio(object.strength),
+                                target_core.health().ratio(object.strength),
                             ),
                             MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
                         ) {
@@ -2582,8 +2587,8 @@ impl Simulation {
             }
             //ConditionGreen is the native forced1.0, not an authored key.
             if object.hospital
-                && !actor
-                    .health
+                && !actor_core
+                    .health()
                     .is_full(self.object_type(actor.type_ref(), rules)?.strength)
             {
                 return Some(EngineerBuildingAction::EnterHospital);
@@ -2604,7 +2609,7 @@ impl Simulation {
                 return Some(EngineerBuildingAction::Repair(true));
             }
             let full = matches!(
-                target.health.compare_ratio(object.strength, 1.0),
+                target_core.health().compare_ratio(object.strength, 1.0),
                 crate::util::native_x87::MaskedX87Ordering::Equal
                     | crate::util::native_x87::MaskedX87Ordering::Unordered
             );
@@ -3012,8 +3017,11 @@ fn infantry_per_cell_building_admission(
     rules: &RuleSet,
 ) -> InfantryPerCellBuildingAdmission {
     use crate::sim::components::NavTargetRef;
+    let Some(slot) = entities.slot_of(infantry.stable_id()) else {
+        return InfantryPerCellBuildingAdmission::MissionNotAdmitted;
+    };
     if !matches!(
-        infantry.mission.effective().known(),
+        entities.mission_at(slot).effective().known(),
         Some(MissionType::Capture | MissionType::AreaGuard | MissionType::Patrol)
     ) {
         return InfantryPerCellBuildingAdmission::MissionNotAdmitted;
@@ -3043,11 +3051,9 @@ fn infantry_per_cell_building_admission(
         return InfantryPerCellBuildingAdmission::NoMatchingGroundBuilding;
     };
     if nav_object == Some(building_id)
-        || entities
-            .attack_target_of(infantry.stable_id())
-            .is_some_and(|attack| {
-                matches!(attack, crate::sim::combat::TargetKind::Entity(id) if id == building_id)
-            })
+        || entities.attack_target_at(slot).target().is_some_and(|attack| {
+            matches!(attack, crate::sim::combat::TargetKind::Entity(id) if id == building_id)
+        })
     {
         InfantryPerCellBuildingAdmission::GroundBuilding(building_id)
     } else {
@@ -3073,13 +3079,14 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<BuildingEntryResult, super::FrameAdvanceError> {
-        let Some(infantry) = self.substrate.entities.get(id) else {
+        let Some((slot, infantry)) = self.substrate.entities.get_in_hot_slot(id) else {
             return Ok(BuildingEntryResult::default());
         };
         if infantry.navigation.nav_com().is_some() {
             return Ok(BuildingEntryResult::default());
         }
-        if infantry.mission.current().known() != Some(MissionType::AreaGuard) {
+        if self.substrate.entities.mission_at(slot).current().known() != Some(MissionType::AreaGuard)
+        {
             self.infantry_enter_idle_mode(id, rules, registry, frame_effects);
         }
         let Some(infantry) = self.substrate.entities.get(id) else {
@@ -3179,10 +3186,11 @@ impl Simulation {
         }
         let cell = (engineer.position.rx(), engineer.position.ry());
         let owner = engineer.owner();
-        let Some((building, building_status)) = self.substrate.entities.get_with_status(building_id)
+        let Some((building, building_hot)) = self.substrate.entities.get_with_hot(building_id)
         else {
             return Ok(BuildingEntryResult::default());
         };
+        let building_status = building_hot.status();
         let Some(object) = self.object_type(building.type_ref(), rules) else {
             return Ok(BuildingEntryResult::default());
         };
@@ -3197,9 +3205,10 @@ impl Simulation {
                         .houses
                         .get(&building.owner())
                         .is_some_and(|house| house.multiplay_passive()));
-            let full = building.health.current() == object.strength;
-            let refused_capture = building.mission.current().known() == Some(MissionType::Selling)
-                || building_status.is_warped_out();
+            let full = building_hot.health().current() == object.strength;
+            let refused_capture =
+                building_hot.mission().current().known() == Some(MissionType::Selling)
+                    || building_status.is_warped_out();
             let capturable = object.capturable;
             let native_type_index = self
                 .interner
@@ -3237,7 +3246,7 @@ impl Simulation {
                     && self.session.game_options().multi_engineer)
                     .then(|| {
                         multi_engineer_damage(
-                            building.health,
+                            building_hot.health(),
                             object.strength,
                             rules.general.condition_red,
                         )
@@ -3738,13 +3747,13 @@ impl Simulation {
         let Some((pending, health, bridge_hut, cell)) = self
             .substrate
             .entities
-            .get(building_id)
-            .and_then(|building| {
+            .get_with_core(building_id)
+            .and_then(|(building, core)| {
                 let pending = building.building.pending_c4_detonation.pending()?;
                 let object = self.interner.object_type(building.type_ref(), rules)?;
                 Some((
                     pending,
-                    building.health.current(),
+                    core.health().current(),
                     object.bridge_repair_hut,
                     (building.position.rx(), building.position.ry()),
                 ))

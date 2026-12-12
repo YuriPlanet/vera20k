@@ -155,14 +155,14 @@ fn allocate_storage_slot(
     slot: u8,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
     let damaged = requested_damage_state(
-        entity.health,
+        core.health(),
         object.strength,
         rules.general.condition_yellow,
     );
@@ -502,12 +502,16 @@ mod tests {
         );
         entity.set_type_ref_for_test(sim.interner.intern("B"));
         entity.set_owner_for_test(sim.interner.intern("A"));
-        entity.health.set_for_test(100);
         entity.building_art.storage = BuildingStorage {
             amounts: [NativeF32Bits::from_bits(50.0f32.to_bits()); 4],
             refinery_tier: 0,
         };
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(100);
         sim.substrate
             .entities
             .status_mut_for_test(id)
@@ -590,8 +594,12 @@ mod tests {
         );
         entity.set_type_ref_for_test(sim.interner.intern("B"));
         entity.set_owner_for_test(sim.interner.intern("A"));
-        entity.health.set_for_test(100);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(100);
         sim.substrate
             .entities
             .status_mut_for_test(id)
@@ -731,7 +739,6 @@ mod tests {
             );
             entity.set_type_ref_for_test(sim.interner.intern("B"));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.health.set_for_test(current);
             entity.building_art.damage_state_active = current <= 50;
             entity.building_art.storage = BuildingStorage {
                 amounts: std::array::from_fn(|i| {
@@ -742,6 +749,11 @@ mod tests {
                 refinery_tier: tier,
             };
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(current);
             sim.substrate
                 .entities
                 .status_mut_for_test(id)

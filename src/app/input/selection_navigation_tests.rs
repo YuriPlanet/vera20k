@@ -812,23 +812,32 @@ fn replay_category_history(
                     ));
             }
             "supply_actor_state" => {
-                let (entity, status) = sim
-                    .entities_mut_for_test()
-                    .get_mut_with_status_for_test(step["id"].as_u64().unwrap())
-                    .unwrap();
+                let id = step["id"].as_u64().unwrap();
                 for (field, value) in step["fields"].as_object().unwrap() {
                     match field.as_str() {
-                        "alive" => status
+                        "alive" => sim
+                            .entities_mut_for_test()
+                            .status_mut_for_test(id)
+                            .unwrap()
                             .lifecycle_mut_for_test()
                             .set_object_alive_for_test(value.as_bool().unwrap()),
-                        "limbo" => status
+                        "limbo" => sim
+                            .entities_mut_for_test()
+                            .status_mut_for_test(id)
+                            .unwrap()
                             .lifecycle_mut_for_test()
                             .set_in_limbo_for_test(value.as_bool().unwrap()),
-                        "selected" => entity
+                        "selected" => sim
+                            .entity_mut_for_test(id)
+                            .unwrap()
                             .seldom
                             .selection
                             .set_selected_for_test(value.as_bool().unwrap()),
-                        "health" => entity.health.set_for_test(value.as_i64().unwrap() as i32),
+                        "health" => sim
+                            .entities_mut_for_test()
+                            .health_mut_for_test(id)
+                            .unwrap()
+                            .set_for_test(value.as_i64().unwrap() as i32),
                         other => panic!("unsupported declared actor-state writer {other}"),
                     }
                 }
@@ -1908,7 +1917,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
         entity.position.put_location(DriveCoord { x, y, z });
         if actor.cell_building {
             let building_type = sim.intern("DOCKBUILDING");
-            let building = GameEntity::new_at_frame_zero_for_test(
+            let (building, mut building_hot) = GameEntity::new_at_frame_zero_for_test(
                 1000 + actor.id,
                 entity.position.rx(),
                 entity.position.ry(),
@@ -1922,15 +1931,13 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
                 0,
                 false,
             );
-            sim.entities_mut_for_test().insert(building);
-            let status = sim
-                .entities_mut_for_test()
-                .status_mut_for_test(1000 + actor.id)
-                .unwrap();
+            let status = building_hot.status_mut_for_test();
             status
                 .lifecycle_mut_for_test()
                 .set_object_alive_for_test(true);
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            sim.entities_mut_for_test()
+                .insert_pair((building, building_hot));
         }
         sim.entities_mut_for_test()
             .insert_with_hot_for_test(entity, hot);
@@ -1989,14 +1996,15 @@ fn next_previous_search_and_candidate_gates_match_original_execution() {
         );
         let control = sim.control_projection();
         for visit in &row.visits {
-            let (entity, status) = sim.entities().get_with_status(visit.id).unwrap();
+            let (entity, core) = sim.entities().get_with_core(visit.id).unwrap();
             let accepted = match visit.gate.as_str() {
                 "local_gate" => entity_pick::is_local_player_selectable_object(
                     sim.interner(),
                     &control,
                     Some(&rules),
                     entity,
-                    status,
+                    core.status(),
+                    core.health(),
                 ),
                 "dynamic_gate" => {
                     entity_pick::selection_dynamic_prefix(

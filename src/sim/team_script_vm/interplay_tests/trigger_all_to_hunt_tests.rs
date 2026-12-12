@@ -114,7 +114,7 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
                 let owner = houses[actor["owner"].as_u64().unwrap() as usize];
                 let foot = actor["foot"].as_bool().unwrap();
                 let ty = sim.interner().get(if foot { "U" } else { "B" }).unwrap();
-                let entity = GameEntity::new_at_frame_zero_for_test(
+                let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                     id,
                     10,
                     10,
@@ -132,17 +132,13 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
                     5,
                     false,
                 );
-                sim.entities_mut_for_test().insert(entity);
-                let status = sim
-                    .entities_mut_for_test()
-                    .status_mut_for_test(id)
-                    .unwrap();
-                status
+                hot.status_mut_for_test()
                     .lifecycle_mut_for_test()
                     .set_cell_marked_for_test(actor["down"].as_bool().unwrap());
-                status
+                hot.status_mut_for_test()
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
+                sim.entities_mut_for_test().insert_pair((entity, hot));
                 if actor["team"].as_bool().unwrap() {
                     let script = sim.interner_mut_for_test().intern("SUPPLIED_TEAM");
                     sim.team_script_vm_mut().vm_mut().register_script(
@@ -208,7 +204,7 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
                     e["call"] == "queue_mission" && e["actor"].as_u64() == Some(slot as u64)
                 });
             assert_eq!(
-                sim.entities().get(*id).unwrap().mission.queued().known()
+                sim.entities().mission(*id).unwrap().queued().known()
                     == Some(crate::sim::mission::MissionType::Hunt),
                 queued,
                 "{input} actor{slot}"
@@ -458,7 +454,7 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
             );
             if frame >= 4050 {
                 assert_eq!(
-                    sim.entities().get(id).unwrap().mission.queued().known(),
+                    sim.entities().mission(id).unwrap().queued().known(),
                     Some(MissionType::Hunt)
                 );
             }
@@ -477,15 +473,15 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
     }
     let completed = |sim: &Simulation| {
         actors.iter().all(|id| {
-            let actor = sim.entities().get(*id).unwrap();
+            let (actor, actor_hot) = sim.entities().get_with_hot(*id).unwrap();
             if let Some(enemy) = enemy {
-                sim.entities().attack_target_of(*id)
+                actor_hot.attack_target().target()
                     == Some(crate::sim::combat::TargetKind::Entity(enemy))
             } else {
-                sim.entities().attack_target_of(*id).is_none()
+                actor_hot.attack_target().target().is_none()
                     && actor.navigation.nav_com()
                         == Some(crate::sim::components::NavTargetRef::cell(20, 10))
-                    && actor.mission.current().known() == Some(MissionType::Move)
+                    && actor_hot.mission().current().known() == Some(MissionType::Move)
             }
         })
     };

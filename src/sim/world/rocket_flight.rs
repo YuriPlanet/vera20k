@@ -218,7 +218,11 @@ impl RocketHost for RocketProcessHost<'_> {
         self.sim.substrate.entities.is_object_alive(self.id)
     }
     fn health(&self) -> i32 {
-        self.owner().health.current()
+        self.sim
+            .substrate
+            .entities
+            .health(self.id)
+            .map_or(0, |h| h.current())
     }
     fn facing(&self) -> u16 {
         self.sim

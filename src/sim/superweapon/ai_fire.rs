@@ -1486,7 +1486,8 @@ fn rally_entry(
     ladder: RallyLadder,
 ) -> RallyEntry {
     let id = entity.stable_id();
-    let status = entities.status(id);
+    let core = entities.core_of(id);
+    let status = core.map(crate::sim::entity_store::HotCore::status);
     let (candidate, value) = if enemy.is_none_or(|enemy| entity.owner() == enemy) {
         let standing = entity_display_layer(entities, interner, terrain, id, rules)
             == Some(crate::sim::world::display_layers::DisplayLayer::GROUND)
@@ -1497,9 +1498,13 @@ fn rally_entry(
         let ty = interner.object_type(entity.type_ref(), rules);
         let value = match ladder {
             RallyLadder::BestRally => rally_value(entity.category(), ty, rules, house),
-            RallyLadder::IonCannon => {
-                ion_cannon_value(entity.category(), ty, entity.health.current(), rules, house)
-            }
+            RallyLadder::IonCannon => ion_cannon_value(
+                entity.category(),
+                ty,
+                core.map_or(0, |c| c.health().current()),
+                rules,
+                house,
+            ),
         };
         (candidate, value)
     } else {

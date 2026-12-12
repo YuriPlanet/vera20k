@@ -621,7 +621,9 @@ fn alpha_shape_withheld(
         });
     disguised_as_terrain
         || (entity.category() == EntityCategory::Structure
-            && entity.mission.effective().raw() != 0x12
+            && entities
+                .mission(object)
+                .is_some_and(|mission| mission.effective().raw() != 0x12)
             && building_operational_state(
                 entities,
                 interner,

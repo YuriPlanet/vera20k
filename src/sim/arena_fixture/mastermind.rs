@@ -146,9 +146,9 @@ impl MindScene {
     }
 
     pub fn step(&mut self) -> Vec<crate::sim::world::SimFireEvent> {
-        let before = self.sim.entities().get(self.mind).map(|actor| {
+        let before = self.sim.entities().get_with_core(self.mind).map(|(actor, core)| {
             (
-                actor.health.current(),
+                core.health().current(),
                 self.words(),
                 actor
                     .capture_manager()
@@ -242,19 +242,19 @@ impl MindScene {
                     shot.fire_coord
                 );
             }
-            let (controller, controller_status) =
-                self.sim.entities().get_with_status(self.mind).unwrap();
-            assert!(controller_status.is_object_alive());
+            let (controller, controller_core) =
+                self.sim.entities().get_with_core(self.mind).unwrap();
+            assert!(controller_core.status().is_object_alive());
             assert_eq!(
-                controller.health.current(),
+                controller_core.health().current(),
                 self.rules.object("MIND").unwrap().strength,
                 "ordinary capture prerequisites must avoid counterfire before overload"
             );
             let owner = controller.owner();
             let victims = self.victims();
             for &id in &victims {
-                let (captive, captive_status) = self.sim.entities().get_with_status(id).unwrap();
-                assert!(captive_status.is_object_alive() && captive.health.current() > 0);
+                let (captive, captive_core) = self.sim.entities().get_with_core(id).unwrap();
+                assert!(captive_core.status().is_object_alive() && captive_core.is_alive());
                 assert_eq!(captive.owner(), owner);
                 assert_eq!(captive.seldom.mind_control.controller(), Some(self.mind));
                 assert!(
@@ -371,7 +371,7 @@ impl MindScene {
     }
 
     pub fn first_pulse(&mut self) -> u32 {
-        let initial_health = self.sim.entities().get(self.mind).unwrap().health.current();
+        let initial_health = self.sim.entities().health(self.mind).unwrap().current();
         let spark = self
             .rules
             .ps_type_id_by_name(
@@ -391,13 +391,13 @@ impl MindScene {
                 .map(|(&id, _)| id)
                 .collect();
             self.step();
-            let (controller, controller_status) =
-                self.sim.entities().get_with_status(self.mind).unwrap();
-            assert!(controller_status.is_object_alive() && controller.health.current() > 0);
+            let (_, controller_core) =
+                self.sim.entities().get_with_core(self.mind).unwrap();
+            assert!(controller_core.status().is_object_alive() && controller_core.is_alive());
             assert_eq!(self.victims().len(), 4);
-            if controller.health.current() < initial_health {
+            if controller_core.health().current() < initial_health {
                 assert_eq!(
-                    initial_health - controller.health.current(),
+                    initial_health - controller_core.health().current(),
                     self.rules.mind_control.overload_damage[1],
                     "actual nonlethal C4 receiver loss must precede the missing rocking assertion"
                 );
@@ -419,7 +419,7 @@ impl MindScene {
                 eprintln!(
                     "MIND ordinary overload visited_frame={pulse_frame} tick={} health={} new_sparks={}",
                     self.sim.session.tick(),
-                    controller.health.current(),
+                    controller_core.health().current(),
                     born.len()
                 );
                 let words = self.words();
@@ -435,9 +435,9 @@ impl MindScene {
                     "direct overload store preserves the other three native words"
                 );
                 self.step();
-                let (controller, controller_status) =
-                    self.sim.entities().get_with_status(self.mind).unwrap();
-                assert!(controller_status.is_object_alive() && controller.health.current() > 0);
+                let (controller, controller_core) =
+                    self.sim.entities().get_with_core(self.mind).unwrap();
+                assert!(controller_core.status().is_object_alive() && controller_core.is_alive());
                 assert!(
                     controller.rocking.as_ref().unwrap().angle_sideways().abs()
                         > SimFixed::lit("0.005"),

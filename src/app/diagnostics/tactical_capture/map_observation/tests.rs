@@ -359,7 +359,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
     let owner = sim.intern("Player");
     let carrier_type = sim.intern("CARRIER");
     let hornet_type = sim.intern("HORNET");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, _hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,

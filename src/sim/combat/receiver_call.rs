@@ -376,7 +376,9 @@ pub(super) fn resolve_receive_damage_with_input(
 ) -> Option<ResolvedReceiveDamage> {
     let distance_leptons = event.distance_leptons;
     let receiver_flags = event.receiver_flags;
-    let (target, target_status) = entities.get_with_status(event.target_id)?;
+    let (target, target_core) = entities.get_with_core(event.target_id)?;
+    let target_status = target_core.status();
+    let target_health = target_core.health().current();
     let target_type = interner.object_type(target.type_ref(), rules);
     let target_is_building = target.category() == EntityCategory::Structure;
     if target_is_building && building_type_gate_returns_zero(target_type, receiver_flags) {
@@ -385,7 +387,7 @@ pub(super) fn resolve_receive_damage_with_input(
     // Building442230 returns before Techno for Health0, after its wrapper
     // response (already executed by commit_entities). Infantry/Unit instead
     // delegate and can re-enter Techno's fatal tail at zero Health.
-    if target_is_building && target.health.current() == 0 {
+    if target_is_building && target_health == 0 {
         return None;
     }
     // A native null WarheadType is the empty name. Techno701BF6 skips its
@@ -449,7 +451,7 @@ pub(super) fn resolve_receive_damage_with_input(
     };
 
     let target_view = damage::TargetDamageView {
-        current_hp: target.health.current(),
+        current_hp: target_health,
         object_immune: target_type.is_some_and(|object| object.immune),
         relative_damage: if rules.ares() {
             warhead
@@ -457,7 +459,7 @@ pub(super) fn resolve_receive_damage_with_input(
                 .and_then(|combat| {
                     combat.relative_damage(
                         relative_damage_kind(target, target_type),
-                        target.health.current(),
+                        target_health,
                         target_type.map(|object| object.strength),
                     )
                 })

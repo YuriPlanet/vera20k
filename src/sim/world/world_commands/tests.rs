@@ -50,7 +50,7 @@ pub(super) fn spawn_rule_backed_unit(
     let type_ref = interner.intern(type_id);
     let obj = rules.object(type_id).expect("object type");
     let health = obj.strength;
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         sid,
         20,
         20,
@@ -69,7 +69,7 @@ pub(super) fn spawn_rule_backed_unit(
     // byte; production spawns clear it through Reveal. Order admission
     // reads that byte, so the fixture must model a revealed object.
     let id = entity.stable_id();
-    entities.insert(entity);
+    entities.insert_pair((entity, hot));
     entities
         .status_mut_for_test(id)
         .unwrap()
@@ -238,13 +238,13 @@ fn stop_admits_a_live_actor_at_zero_strength() {
             40,
         ),
     );
-    let miner = sim.substrate.entities.get_mut(42).unwrap();
-    miner.health = crate::sim::combat::Health::new(0);
+    *sim.substrate.entities.health_mut_for_test(42).unwrap() =
+        crate::sim::combat::Health::new(0);
     sim.substrate
         .mission_assign_exact(42, MissionId::from_known(MissionType::Harvest), 0)
         .expect("miner");
     assert!(sim.apply_command("Americans", &Command::Stop { entity_id: 42 }, Some(&rules)));
-    let mission = sim.substrate.entities.get(42).unwrap().mission.current();
+    let mission = sim.substrate.entities.mission(42).unwrap().current();
     assert_eq!(mission, MissionId::from_known(MissionType::Guard));
 
     sim.substrate
@@ -257,7 +257,7 @@ fn stop_admits_a_live_actor_at_zero_strength() {
         .mission_assign_exact(42, MissionId::from_known(MissionType::Harvest), 0)
         .expect("miner");
     assert!(!sim.apply_command("Americans", &Command::Stop { entity_id: 42 }, Some(&rules)));
-    let mission = sim.substrate.entities.get(42).unwrap().mission.current();
+    let mission = sim.substrate.entities.mission(42).unwrap().current();
     assert_eq!(mission, MissionId::from_known(MissionType::Harvest));
 }
 
@@ -531,9 +531,8 @@ fn fix_original_bugs_refuses_an_archive_to_an_object_being_sold() {
         }
         sim.substrate
             .entities
-            .get_mut(42)
+            .mission_mut_for_test(42)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Selling), 0);
         sim.apply_command(
             "Americans",

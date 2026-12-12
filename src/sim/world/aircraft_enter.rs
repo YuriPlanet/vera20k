@@ -195,14 +195,23 @@ impl EnterHost for WorldEnter<'_> {
 
     /// Mission+0xBC as `Mission_Enter @ 0x00419C80` reads it (`0x00419DA9`).
     fn state(&mut self) -> u32 {
-        self.entity().mission.handler_state()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .unwrap()
+            .handler_state()
     }
 
     /// Mission+0xBC, Mission_Enter's own stores (`0x00419DC3`, `0x00419E4C`,
     /// `0x00419EF0`).
     fn set_state(&mut self, state: u32) {
-        let entity = self.sim.substrate.entities.get_mut(self.id).unwrap();
-        entity.mission.set_handler_state(state);
+        self.sim
+            .substrate
+            .entities
+            .mission_mut(self.id)
+            .unwrap()
+            .set_handler_state(state);
     }
 
     /// `+0x6D4`, `Mission_Enter @ 0x00419C80`'s stores (`0x00419DCD..0x00419FFD`).
@@ -225,7 +234,13 @@ impl EnterHost for WorldEnter<'_> {
 
     /// `Mission_Enter @ 0x00419C80`'s `+0xB4 == -1` test (`0x00419E58`).
     fn nothing_queued(&mut self) -> bool {
-        self.entity().mission.queued() == MissionId::NONE
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .unwrap()
+            .queued()
+            == MissionId::NONE
     }
 
     fn clear_destination(&mut self) {

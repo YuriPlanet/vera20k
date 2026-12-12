@@ -733,17 +733,25 @@ pub(crate) fn send_planes(
         let _ = sim.discard_constructed_limbo(plane, rules, frame_effects);
         return false;
     };
+    let (entity, mission_com) = sim
+        .substrate
+        .entities
+        .get_mut_with_mission(plane)
+        .expect("constructed plane");
+    crate::sim::mission::authority::queue_entity_mission_deferred(
+        entity,
+        mission_com,
+        MissionId::from_known(mission),
+    );
+    let plane_mission = sim.substrate.entities.mission(plane).expect("constructed plane");
     let (entity, attack_target, passive_scan) = sim
         .substrate
         .entities
         .get_mut_with_target_and_passive_scan(plane)
         .expect("constructed plane");
-    crate::sim::mission::authority::queue_entity_mission_deferred(
-        entity,
-        MissionId::from_known(mission),
-    );
     crate::sim::mission::concrete_effects::represented_assign_target(
         entity,
+        plane_mission,
         attack_target,
         passive_scan,
         Some(TargetKind::Cell(target.0, target.1)),
@@ -805,8 +813,8 @@ pub(crate) fn send_planes(
         }
     }
     let now = sim.session.binary_frame();
-    if let Some(entity) = sim.substrate.entities.get_mut(plane) {
-        crate::sim::mission::authority::commence_entity_mission(entity, now);
+    if let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(plane) {
+        crate::sim::mission::authority::commence_entity_mission(entity, mission, now);
     }
     placed.is_some()
 }

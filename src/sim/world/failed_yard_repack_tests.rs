@@ -136,14 +136,18 @@ fn scene() -> Option<(SimRuntime, u64)> {
         sim.map.overlay_grid.as_ref(),
         &rules
     ));
-    let (yard, yard_status) = sim
+    let (yard_id, yard, yard_hot) = sim
         .entities()
-        .values_with_status()
-        .find(|(entity, _)| sim.interner().resolve(entity.type_ref()) == "GACNST")
+        .iter_with_hot()
+        .find(|(_, entity, _)| sim.interner().resolve(entity.type_ref()) == "GACNST")
         .unwrap();
-    assert!(yard_status.cell_marked() && !yard_status.in_limbo() && !yard.building_up());
+    assert!(
+        yard_hot.status().cell_marked()
+            && !yard_hot.status().in_limbo()
+            && !yard.building_up(yard_hot.mission())
+    );
     assert_eq!(yard.archive_target(), None);
-    let yard = yard.stable_id();
+    let yard = yard_id;
     Some((
         SimRuntime {
             simulation: sim,

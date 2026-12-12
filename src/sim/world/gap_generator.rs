@@ -280,11 +280,14 @@ fn building_operational_state_for_mission(
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
+    let (entity, hot) = entities.get_with_hot(id)?;
     operational_state_of(
         interner,
         power_states,
         binary_frame,
-        entities.get(id)?,
+        entity,
+        hot.health(),
+        hot.mission(),
         rules,
         mission,
     )
@@ -296,6 +299,8 @@ fn operational_state_of(
     power_states: &PowerStates,
     binary_frame: u32,
     entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
+    entity_mission: crate::sim::mission::MissionCom,
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
@@ -316,14 +321,14 @@ fn operational_state_of(
             if keep { 0 } else { 2 }
         },
         emp_remaining: entity.emp_remaining(),
-        health: entity.health.current(),
+        health: health.current(),
         powered: object.powered,
         power_drain: object.power_drain(),
         powered_special: object.powered_special,
         owner_outage: power_outage_of(power_states, binary_frame, entity),
         needs_engineer: object.needs_engineer,
         has_engineer: entity.building.building_has_engineer.is_set(),
-        effective_mission: mission.unwrap_or_else(|| entity.mission.effective().raw()),
+        effective_mission: mission.unwrap_or_else(|| entity_mission.effective().raw()),
     };
     Some(power_system::is_operational_for_output(&facts, || {
         power_states
@@ -419,14 +424,16 @@ pub(crate) fn visit_building_operational(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> Option<bool> {
-    let (entity, _) = entities
-        .get_with_status(id)
-        .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())?;
+    let (entity, hot) = entities
+        .get_with_hot(id)
+        .filter(|(_, hot)| hot.status().is_object_alive() && !hot.status().in_limbo())?;
     let operational = operational_state_of(
         interner,
         power_states,
         session.binary_frame(),
         entity,
+        hot.health(),
+        hot.mission(),
         rules,
         None,
     )?;

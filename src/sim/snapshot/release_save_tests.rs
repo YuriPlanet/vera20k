@@ -251,7 +251,7 @@ fn author_epoch3_world(
         .find(|(_, entity)| sim.interner().resolve(entity.type_ref()) == "APC")
         .map(|(id, _)| id)
         .expect("spawned APC");
-    assert_eq!(sim.entities().get(apc_id).unwrap().health.current(), 75);
+    assert_eq!(sim.entities().health(apc_id).unwrap().current(), 75);
     let spawn_xy = apc_world_xy(&sim, apc_id);
 
     // Advance scenario and mapgen RNGs away from seed 0 so stock reset vs
@@ -438,14 +438,17 @@ fn apc_world_xy(sim: &Simulation, apc_id: u64) -> [i32; 2] {
 }
 
 fn assert_apc_matches(actual: &Simulation, expected: &Simulation, apc_id: u64) {
-    let (got, got_status) = actual
+    let (got, got_hot) = actual
         .entities()
-        .get_with_status(apc_id)
+        .get_with_hot(apc_id)
         .expect("reloaded APC");
-    let want = expected.entities().get(apc_id).expect("reference APC");
-    assert!(got_status.is_object_alive() && !got_status.in_limbo());
+    let (want, want_hot) = expected
+        .entities()
+        .get_with_hot(apc_id)
+        .expect("reference APC");
+    assert!(got_hot.status().is_object_alive() && !got_hot.status().in_limbo());
     assert_eq!(apc_world_xy(actual, apc_id), apc_world_xy(expected, apc_id));
-    assert_eq!(got.health.current(), want.health.current());
+    assert_eq!(got_hot.health().current(), want_hot.health().current());
     assert_eq!(
         actual
             .entities()
@@ -454,7 +457,7 @@ fn assert_apc_matches(actual: &Simulation, expected: &Simulation, apc_id: u64) {
             .entities()
             .body_facing_current(apc_id, expected.session().binary_frame())
     );
-    assert_eq!(got.mission.current(), want.mission.current());
+    assert_eq!(got_hot.mission().current(), want_hot.mission().current());
     assert_eq!(got.owner(), want.owner());
     assert_eq!(got.type_ref(), want.type_ref());
     assert_eq!(got.locomotor, want.locomotor);
@@ -575,7 +578,7 @@ fn frozen_v3_player_save_loads_resumes_and_matches_stock_writer() {
             .expect("frozen v3 save contains a live APC");
         let start_xy = apc_world_xy(&runtime.simulation, apc_id);
         assert_eq!(
-            runtime.simulation.entities().get(apc_id).unwrap().health.current(),
+            runtime.simulation.entities().health(apc_id).unwrap().current(),
             75
         );
 

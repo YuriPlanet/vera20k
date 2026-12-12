@@ -1345,12 +1345,12 @@ impl crate::sim::world::ObjectSubstrate {
     /// using the resulting native Mission+AC, including when an order interrupts
     /// Attack. It neither reads nor clears the separate readiness latch+6D2.
     fn aircraft_ammo_after_commence(&mut self, id: u64) {
-        if let Some(ammo) = self
-            .entities
-            .get_mut_if(id, |entity| {
-                entity.category() == EntityCategory::Aircraft && entity.mission.current().raw() != 1
-            })
-            .and_then(GameEntity::ammo_mut)
+        let due = self.entities.slot_of(id).is_some_and(|slot| {
+            self.entities.category_at(slot) == EntityCategory::Aircraft
+                && self.entities.mission_at(slot).current().raw() != 1
+        });
+        if due
+            && let Some(ammo) = self.entities.get_mut(id).and_then(GameEntity::ammo_mut)
         {
             ammo.consume_release(false);
         }
@@ -1378,9 +1378,9 @@ fn techno_ai_shell(
     // AircraftClass::AI's first act, ahead of its TemporalClass::Update
     // (`0x00414BB9..0x00414BD4`): the `+0x6D2` latch clear.
     if category == EntityCategory::Aircraft
-        && let Some(entity) = sim.substrate.entities.get_mut(id)
+        && let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(id)
     {
-        crate::sim::aircraft::ai_head_latch_clear(entity);
+        crate::sim::aircraft::ai_head_latch_clear(entity, *mission);
     }
     // Each leaf runs its chain head's TemporalClass::Update first (Unit
     // 0x00736204, Infantry 0x0051BB6E, Aircraft 0x00414BDB; a Building after
@@ -1577,8 +1577,8 @@ fn techno_ai_shell(
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf
     // before this common owner. Actual health and this retained estimate differ.
     let frame = sim.session.binary_frame();
-    if let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) {
-        let actual_health = entity.health.current();
+    if let Some(slot) = sim.substrate.entities.slot_of(id) {
+        let actual_health = sim.substrate.entities.health_at(slot).current();
         if sim
             .substrate
             .entities
@@ -1881,8 +1881,8 @@ fn techno_ai_shell(
             if sim
                 .substrate
                 .entities
-                .get(id)
-                .is_some_and(|entity| entity.health.current() == 0)
+                .health(id)
+                .is_some_and(|health| health.current() == 0)
             {
                 clear_building_damage_fire_slots(
                     sim.object_placement_scope_depth(),
@@ -1992,10 +1992,11 @@ fn techno_ai_shell(
             if sim
                 .substrate
                 .entities
-                .get_with_status(id)
-                .is_some_and(|(entity, status)| {
+                .get_with_core(id)
+                .is_some_and(|(entity, core)| {
+                    let status = core.status();
                     status.is_object_alive()
-                        && entity.health.current() != 0
+                        && core.health().current() != 0
                         && !status.is_warped_out()
                         && !entity.is_warping_in()
                 })

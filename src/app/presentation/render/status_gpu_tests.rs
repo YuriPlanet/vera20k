@@ -320,7 +320,7 @@ fn native_self_heal_draw_fault_order() {
             .set_binary_frame_for_test(row["binary_frame"].as_i64().unwrap() as u32);
         let object = rules.object(name).unwrap();
         let type_ref = sim.intern(name);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             20,
@@ -341,12 +341,10 @@ fn native_self_heal_draw_fault_order() {
             .set_owned_by_current_house_for_test(true);
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
-        sim.entities_mut_for_test().insert(entity);
-        sim.entities_mut_for_test()
-            .status_mut_for_test(1)
-            .unwrap()
+        hot.status_mut_for_test()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
         sim.resubmit_entity_display_for_test(1);
         let strip = techno_extras_for_parent(
             &sim,
@@ -613,7 +611,7 @@ fn native_building_status_labels(fixture: &'static str) {
                 };
                 let xyz: [i32; 3] =
                     std::array::from_fn(|axis| actor["location"][axis].as_i64().unwrap() as i32);
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                     id,
                     (xyz[0] / 256) as u16,
                     (xyz[1] / 256) as u16,
@@ -640,12 +638,12 @@ fn native_building_status_labels(fixture: &'static str) {
                     .seldom
                     .selection
                     .set_selected_for_test(actor["selected"].as_bool().unwrap());
-                sim.entities_mut_for_test().insert(entity);
-                let status = sim.entities_mut_for_test().status_mut_for_test(id).unwrap();
+                let status = hot.status_mut_for_test();
                 status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
                 status
                     .lifecycle_mut_for_test()
                     .set_cell_marked_for_test(actor["marked"].as_bool().unwrap());
+                sim.entities_mut_for_test().insert_pair((entity, hot));
                 sim.append_house_base_building_for_test(id);
                 if actor["primary"].as_bool().unwrap() {
                     assert!(sim.apply_command(
@@ -1048,7 +1046,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 row_has_building |= actor_category == EntityCategory::Structure;
                 let xyz: [i32; 3] =
                     std::array::from_fn(|i| actor["location"][i].as_i64().unwrap() as i32);
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                     id,
                     (xyz[0] / 256) as u16,
                     (xyz[1] / 256) as u16,
@@ -1220,7 +1218,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             5,
                             false,
                         );
-                        sim.entities_mut_for_test().insert(passenger);
+                        sim.entities_mut_for_test().insert_pair(passenger);
                         // Garrison rows supply a post-admission drawing hold;
                         // CanBeOccupiedBy uses MaxNumberOccupants rather than
                         // the transport SizeLimit gate. Transport and absorber
@@ -1342,12 +1340,10 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                     assert_eq!(serde_json::json!(rgb), native_actor["house_rgb"]);
                 }
-                sim.entities_mut_for_test().insert(entity);
-                sim.entities_mut_for_test()
-                    .status_mut_for_test(id)
-                    .unwrap()
+                hot.status_mut_for_test()
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(false);
+                sim.entities_mut_for_test().insert_pair((entity, hot));
                 sim.resubmit_entity_display_for_test(id);
                 if let Some(start) = actor["bomb_start_frame"].as_i64() {
                     // Drawing-consumer prior established by native Attach.
@@ -1357,7 +1353,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     let planter = 90_000 + index as u64;
                     let ivan = rules.object("IVAN").expect("physical Crazy Ivan");
                     let ivan_type = sim.intern("IVAN");
-                    let entity = GameEntity::new_at_frame_zero_for_test(
+                    let (entity, mut planter_hot) = GameEntity::new_at_frame_zero_for_test(
                         planter,
                         50,
                         50,
@@ -1371,12 +1367,11 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         5,
                         false,
                     );
-                    sim.entities_mut_for_test().insert(entity);
-                    sim.entities_mut_for_test()
-                        .status_mut_for_test(planter)
-                        .unwrap()
+                    planter_hot
+                        .status_mut_for_test()
                         .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(false);
+                    sim.entities_mut_for_test().insert_pair((entity, planter_hot));
                     if !sim.houses().contains_key(&owner) {
                         sim.houses_mut_for_test().register(
                             crate::sim::house_state::HouseState::new(owner, 0, None, false, 0, 10),
@@ -1452,7 +1447,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     sim.set_logic_order_for_test(vec![id]);
                     sim.advance_tick(&[], Some(rules), None, None, 33);
                     assert_eq!(
-                        i64::from(sim.entities().get(id).unwrap().health.current()),
+                        i64::from(sim.entities().health(id).unwrap().current()),
                         row["actor_results"][index]["health_after_native_ai"]
                             .as_i64()
                             .unwrap(),

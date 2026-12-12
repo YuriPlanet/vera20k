@@ -350,7 +350,7 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
                 rx: 9,
                 ry: 5,
             }));
-        let health = sim.substrate.entities.get(victim).unwrap().health.current();
+        let health = sim.substrate.entities.health(victim).unwrap().current();
         let warhead = sim.interner.intern("AP");
         let source_house = Some(sim.substrate.entities.get(attacker).unwrap().owner());
         sim.commit_direct_damage_receiver(
@@ -371,7 +371,7 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(
-            sim.substrate.entities.get(victim).unwrap().health.current() < health,
+            sim.substrate.entities.health(victim).unwrap().current() < health,
             "{name}: real damage commit"
         );
         let selected = sim.substrate.entities.attack_target_of(defender);
@@ -537,7 +537,7 @@ fn commander_control_suppresses_native_base_defense_response() {
         Some(crate::sim::combat::TargetKind::Entity(attacker)),
         "Original AI keeps native RespondToBaseAttack target assignment"
     );
-    let defender_mission = &sim.entities().get(defender).unwrap().mission;
+    let defender_mission = sim.entities().mission(defender).unwrap();
     assert!(matches!(
         defender_mission
             .current()

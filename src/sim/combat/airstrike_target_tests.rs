@@ -136,7 +136,14 @@ fn chosen_weapon_for(
     what_weapon_should_i_use(
         rules,
         object,
-        &attacker_facts(actor, object),
+        &attacker_facts(
+            actor,
+            sim.substrate
+                .entities
+                .mission(actor.stable_id())
+                .unwrap_or_default(),
+            object,
+        ),
         Some(&facts),
         |index| {
             get_weapon(

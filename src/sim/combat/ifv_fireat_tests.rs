@@ -145,6 +145,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
         let snapshot = build_attacker_snapshot(
             firer,
             world.substrate.entities.body_facing(firer_id).unwrap(),
+            world.substrate.entities.mission(firer_id).unwrap(),
             target,
             None,
         );
@@ -166,7 +167,11 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             &rules,
             firer,
             fv_type,
-            &super::combat_weapon::attacker_facts(firer, fv_type),
+            &super::combat_weapon::attacker_facts(
+                firer,
+                world.substrate.entities.mission(firer_id).unwrap(),
+                fv_type,
+            ),
             Some(&super::combat_weapon::cell_target_facts(
                 target_cell[0].as_u64().unwrap() as u16,
                 target_cell[1].as_u64().unwrap() as u16,

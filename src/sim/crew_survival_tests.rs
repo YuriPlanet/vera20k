@@ -805,8 +805,8 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
     let hull = spawn(&mut sim, &rules, "HULL", "Russians", 16, 15);
     let thief = spawn(&mut sim, &rules, "THIEF", "Americans", 15, 15);
     let experience = NativeF32Bits::from_bits(1.5_f32.to_bits());
-    let actor = sim.substrate.entities.get_mut(thief).unwrap();
-    actor.health.set(60);
+    let (actor, health) = sim.substrate.entities.get_mut_with_health(thief).unwrap();
+    health.set(60);
     actor.veterancy.set_raw_for_test(experience);
     let captured = sim
         .ares_capture_vehicle(
@@ -870,15 +870,15 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
         ["THIEF", "CREW"],
         "KillPilots=1 removes one of two ordinary pilots"
     );
-    let captor = sim.entities().get(escaped[0]).unwrap();
-    assert_eq!(captor.health.current(), 30);
+    let (captor, captor_core) = sim.entities().get_with_core(escaped[0]).unwrap();
+    assert_eq!(captor_core.health().current(), 30);
     assert_eq!(
         captor.veterancy.raw(),
         experience,
         "the captor keeps its saved experience"
     );
-    let pilot = sim.entities().get(escaped[1]).unwrap();
-    assert_eq!(pilot.health.current(), 50);
+    let (pilot, pilot_core) = sim.entities().get_with_core(escaped[1]).unwrap();
+    assert_eq!(pilot_core.health().current(), 50);
     assert_eq!(pilot.veterancy.raw().bits(), 2_f32.to_bits());
     for id in escaped.into_iter().chain([passenger]) {
         let (entity, status) = sim.entities().get_with_status(id).unwrap();

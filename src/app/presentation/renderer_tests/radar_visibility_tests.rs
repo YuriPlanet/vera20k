@@ -327,7 +327,7 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
     );
 
     let make_building = |id, owner, rx, ry| {
-        let mut b = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let (mut b, mut hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             ry,
@@ -344,18 +344,18 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
         b.seldom
             .type_facts
             .set_foundation_for_test("3x3Refinery".to_string().into());
-        let mut status = crate::sim::entity_store::HotStatus::default();
-        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        crate::app::presentation::frame::ObjectRecord::of_test_in_with_row(
             &b,
-            crate::sim::movement::FacingClass::default(),
-            status,
+            hot,
             Some(&terrain),
             &rules,
         )
     };
     let make_unit = |id, owner, rx, ry| {
-        let u = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let (u, mut hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             ry,
@@ -369,12 +369,12 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
             0,
             false,
         );
-        let mut status = crate::sim::entity_store::HotStatus::default();
-        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        crate::app::presentation::frame::ObjectRecord::of_test_in_with_row(
             &u,
-            crate::sim::movement::FacingClass::default(),
-            status,
+            hot,
             Some(&terrain),
             &rules,
         )
@@ -448,32 +448,32 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
             })
             .collect(),
     );
-    let mut edge_bldg = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-        5,
-        30,
-        30,
-        4,
-        0,
-        enemy,
-        crate::sim::combat::Health::new(1000),
-        narefn_type,
-        EntityCategory::Structure,
-        0,
-        0,
-        false,
-    );
+    let (mut edge_bldg, mut edge_hot) =
+        crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            5,
+            30,
+            30,
+            4,
+            0,
+            enemy,
+            crate::sim::combat::Health::new(1000),
+            narefn_type,
+            EntityCategory::Structure,
+            0,
+            0,
+            false,
+        );
     edge_bldg
         .seldom
         .type_facts
         .set_foundation_for_test("3x3Refinery".to_string().into());
-    let mut edge_status = crate::sim::entity_store::HotStatus::default();
-    edge_status
+    edge_hot
+        .status_mut_for_test()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
-    let edge_refinery = crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
+    let edge_refinery = crate::app::presentation::frame::ObjectRecord::of_test_in_with_row(
         &edge_bldg,
-        crate::sim::movement::FacingClass::default(),
-        edge_status,
+        edge_hot,
         Some(&raised),
         &rules,
     );

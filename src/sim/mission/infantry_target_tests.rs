@@ -150,7 +150,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         let rules = &rules[input["deploy_fire_raw"].as_str().unwrap()];
         let mut sim = Simulation::new();
         let house = sim.interner.intern("Receiver");
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
+        let (mut actor, actor_hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -204,7 +204,9 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             1,
         );
         let actor_id = actor.stable_id();
-        sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(actor, actor_hot);
         sim.substrate
             .entities
             .status_mut_for_test(actor_id)
@@ -239,7 +241,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                 0,
                 true,
             );
-            sim.substrate.entities.insert(recipient);
+            sim.substrate.entities.insert_pair(recipient);
             if consumer == TargetConsumer::OrderedAttack {
                 // The event admits only out-of-limbo object tokens. This
                 // additional caller premise does not change the represented
@@ -338,7 +340,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                     let actor = sim.substrate.entities.get(1).unwrap();
                     assert_eq!(actor.archive_target(), None, "{name}: Guard archive");
                     assert_eq!(
-                        actor.mission.current().known(),
+                        sim.substrate.entities.mission(1).unwrap().current().known(),
                         Some(MissionType::Guard),
                         "{name}: native70F87B Guard assignment",
                     );
@@ -349,7 +351,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                     let mut cargo =
                         PassengerCargo::new(object.passengers.max(0) as u32, object.size_limit);
                     cargo.board_forced_chain(&[(1, rules.object("E1").unwrap().size)]);
-                    let mut transport = GameEntity::new_at_frame_zero_for_test(
+                    let (mut transport, transport_hot) = GameEntity::new_at_frame_zero_for_test(
                         4,
                         10,
                         10,
@@ -364,7 +366,9 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                         true,
                     );
                     transport.set_passenger_role_for_test(PassengerRole::transport(cargo));
-                    sim.substrate.entities.insert(transport);
+                    sim.substrate
+                        .entities
+                        .insert_with_hot_for_test(transport, transport_hot);
                     open_topped_passengers_take_target(
                         &sim.substrate.entities,
                         &mut sim.substrate.call_follow_ups,

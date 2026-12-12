@@ -112,10 +112,8 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         );
         let lifted = input["lifted"].as_bool().unwrap();
         sim.remove_entity_occupancy(falling);
-        let entity = sim.substrate.entities.get_mut(falling).unwrap();
-        entity
-            .health
-            .set_for_test(input["health"].as_i64().unwrap() as i32);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(falling).unwrap();
+        health.set_for_test(input["health"].as_i64().unwrap() as i32);
         entity
             .position
             .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
@@ -149,9 +147,8 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(observer)
+                .health(observer)
                 .unwrap()
-                .health
                 .current(),
             2000 - ground_damage,
             "{name}"
@@ -770,9 +767,9 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         facing.set(turn_to as u16, frame - int(input, "turn_age", 0) as u32);
     }
     *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing;
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, health) = sim.substrate.entities.get_mut_with_health(1).unwrap();
     entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-    entity.health.set_for_test(int(input, "health", 0) as i32);
+    health.set_for_test(int(input, "health", 0) as i32);
     entity
         .crash
         .set_crashing_for_test(int(input, "crashing", 1) != 0);

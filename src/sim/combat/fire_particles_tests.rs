@@ -76,7 +76,7 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     assert!(rules.weapon("FireballLauncher").unwrap().use_fire_particles);
     let (mut sim, source, target) = flame_attack(rules);
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
-    let full = sim.substrate.entities.get(target).unwrap().health.current();
+    let full = sim.substrate.entities.health(target).unwrap().current();
     let fired = (0..64).find(|_| {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         sim.fire_events
@@ -100,7 +100,7 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     .unwrap();
     assert_eq!(held.target_coords().to_array(), [aim.x, aim.y, aim.z]);
     assert_eq!(
-        sim.substrate.entities.get(target).unwrap().health.current(),
+        sim.substrate.entities.health(target).unwrap().current(),
         full,
         "the bullet itself does no damage"
     );
@@ -118,8 +118,8 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
         burned |= sim
             .substrate
             .entities
-            .get(target)
-            .is_none_or(|flak| flak.health.current() < full);
+            .health(target)
+            .is_none_or(|health| health.current() < full);
         assert!(
             sim.session.binary_frame() < 400,
             "the Fire system never expired"
@@ -270,9 +270,8 @@ fn a_dying_target_stops_the_fire_sweep() {
         .set_coords_for_test(launch);
     sim.substrate
         .entities
-        .get_mut(target)
+        .health_mut_for_test(target)
         .unwrap()
-        .health
         .set_for_test(0);
     assert_eq!(visit(&mut sim), launch);
 }

@@ -234,8 +234,8 @@ fn locomotors(sim: &Simulation, id: u64) -> (LocomotorKind, Option<LocomotorKind
 fn dead(sim: &Simulation, id: u64) -> bool {
     sim.substrate
         .entities
-        .get_with_status(id)
-        .is_none_or(|(entity, status)| entity.health.current() == 0 || status.is_dying())
+        .core_of(id)
+        .is_none_or(|core| core.health().current() == 0 || core.status().is_dying())
 }
 
 /// The keys the chain reads, through the production reader on the retail
@@ -1045,14 +1045,15 @@ fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_a
             }
             for (&id, &before) in tanks.iter().zip(&before_cells) {
                 let after = cell(&sim, id);
-                let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
+                let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+                let status = hot.status();
                 assert_ne!(
                     after,
                     before,
                     "{label} (ares={ares}): tank {id} stuck at {before:?} (in_playfield={}, nav_com={:?}, mission={:?}, all_after={:?})",
                     status.in_playfield(),
                     entity.navigation.nav_com(),
-                    entity.mission.effective(),
+                    hot.mission().effective(),
                     tanks.iter().map(|&t| cell(&sim, t)).collect::<Vec<_>>(),
                 );
                 assert!(

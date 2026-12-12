@@ -214,8 +214,11 @@ impl WorldGuard<'_> {
     /// The mission `+0xAC` that `MissionClass::Get_MissionControl @ 0x005B3A00`
     /// indexes for the Rate.
     fn current(&self) -> MissionType {
-        self.entity()
-            .mission
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("aircraft dispatch")
             .current()
             .known()
             .expect("a dispatched mission")

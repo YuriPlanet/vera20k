@@ -129,9 +129,11 @@ impl LiveCornerCells<'_> {
         self.occupancy.get(x, y).is_some_and(|cell| {
             cell.iter_layer(MovementLayer::Bridge).next().is_some()
                 || cell.iter_layer(MovementLayer::Ground).any(|occupant| {
-                    self.entities.get(occupant.entity_id).is_none_or(|entity| {
-                        !is_foot(entity) && (entity.is_alive() || !self.crater)
-                    })
+                    self.entities
+                        .get_with_core(occupant.entity_id)
+                        .is_none_or(|(entity, core)| {
+                            !is_foot(entity) && (core.is_alive() || !self.crater)
+                        })
                 })
         }) || self.terrain_objects.members_at((x, y)).any(|id| {
             self.terrain_objects
@@ -1532,8 +1534,8 @@ mod tests {
         let building = place(&mut sim.substrate, (5, 5), EntityCategory::Structure);
         let tank = place(&mut sim.substrate, (8, 5), EntityCategory::Unit);
         for id in [building, tank] {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.health.set_for_test(0);
+            let (entity, health) = sim.substrate.entities.get_mut_with_health(id).unwrap();
+            health.set_for_test(0);
             entity.position.set_exact_z_leptons_for_test(Some(GROUND_Z));
         }
         place(&mut sim.substrate, (2, 5), EntityCategory::Structure);

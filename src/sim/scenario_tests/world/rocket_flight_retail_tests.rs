@@ -114,7 +114,7 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
             })
             .expect("Hills admits a V3 and a tank on open level ground");
         sim.resolve_type_handles(rules);
-        let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
+        let strength = sim.test_parts().substrate.entities.health(target).unwrap().current();
         let missile = sim
             .test_parts().substrate
             .entities
@@ -154,24 +154,24 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
                 }
             }
             // Detonate's UnInit leaves the frame's pending-delete flush.
-            let Some((entity, status)) = sim
+            let Some((entity, hot)) = sim
                 .test_parts()
                 .substrate
                 .entities
-                .get_with_status(missile)
-                .filter(|(_, status)| status.is_object_alive())
+                .get_with_hot(missile)
+                .filter(|(_, hot)| hot.status().is_object_alive())
             else {
                 detonated = Some(frame);
                 impact = last_location;
                 break;
             };
-            if status.in_limbo() {
+            if hot.status().in_limbo() {
                 continue;
             }
             launched.get_or_insert(frame);
             // The current mission and Mission_Move's or Mission_Attack's
             // state.
-            let current = entity.mission.current().known();
+            let current = hot.mission().current().known();
             let state = matches!(
                 current,
                 Some(
@@ -179,7 +179,7 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
                         | crate::sim::mission::MissionType::Attack
                 )
             )
-            .then(|| crate::sim::aircraft::handler_state(entity));
+            .then(|| crate::sim::aircraft::handler_state(hot.mission()));
             let mission = (current, state);
             let visit = (mission, entity.navigation.nav_com());
             if moves.last().is_none_or(|&(_, last)| last != visit) {
@@ -203,10 +203,11 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
         let impact = impact.expect("the missile flew");
         let health = runtime
             .simulation
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(target)
-            .map_or(0, |e| e.health.current());
+            .health(target)
+            .map_or(0, |h| h.current());
         println!(
             "V3 at {launcher_cell:?}, MTNK at {target_cell:?}: launch frame {launched}, \
              states {transitions:?}, missions {moves:?}, highest Z {highest}, \
@@ -427,7 +428,7 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
         })
         .expect("Lost Lake admits a Dreadnought on open water and an MCV ashore");
     sim.resolve_type_handles(rules);
-    let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
+    let strength = sim.test_parts().substrate.entities.health(target).unwrap().current();
     let dred_start = position_world_coord(&sim.test_parts_mut().substrate.entities.get(dred).unwrap().position);
     // (launch frame, slot, missile), and each missile's detonation frame
     // and last location.
@@ -494,9 +495,9 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
             .test_parts()
             .substrate
             .entities
-            .get_with_status(target)
-            .filter(|(_, status)| status.is_object_alive())
-            .map_or(0, |(e, _)| e.health.current());
+            .get_with_hot(target)
+            .filter(|(_, hot)| hot.status().is_object_alive())
+            .map_or(0, |(_, hot)| hot.health().current());
         if health_log.last().is_some_and(|&(_, last)| last != health) {
             health_log.push((frame, health));
         }
@@ -591,7 +592,7 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
         })
         .expect("Lost Lake admits a Carrier on open water and an MCV ashore");
     sim.resolve_type_handles(rules);
-    let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
+    let strength = sim.test_parts().substrate.entities.health(target).unwrap().current();
     // Each slot's states in order, and each bomb's Hornet and the speed
     // and heading it was first seen with.
     let mut states: Vec<Vec<SpawnSlotState>> = Vec::new();
@@ -658,9 +659,9 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
         .test_parts()
         .substrate
         .entities
-        .get_with_status(target)
-        .filter(|(_, status)| status.is_object_alive())
-        .map_or(0, |(e, _)| e.health.current());
+        .get_with_hot(target)
+        .filter(|(_, hot)| hot.status().is_object_alive())
+        .map_or(0, |(_, hot)| hot.health().current());
     println!(
         "CARRIER at {carrier_cell:?}, SMCV at {target_cell:?}: slot states {states:?}, \
          bombs {bombs:?}, MCV {health}/{strength}"
@@ -822,7 +823,7 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
         .mission_assign_exact(v3, attack, now)
         .expect("the V3 takes Attack");
     let _ = sim.substrate_mut_for_test().mission_commence_exact(v3, now);
-    let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
+    let strength = sim.test_parts().substrate.entities.health(target).unwrap().current();
     let target_z =
         position_world_coord(&sim.test_parts_mut().substrate.entities.get(target).unwrap().position).z;
     let missile = sim
@@ -866,7 +867,7 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             .map(|m| m.slots()[0].clone())
             .expect("the V3's slot");
         assert_eq!(
-            sim.test_parts().substrate.entities.get(target).unwrap().health.current(),
+            sim.test_parts().substrate.entities.health(target).unwrap().current(),
             strength,
             "the rocket never reaches the target"
         );
@@ -880,12 +881,12 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             }
             continue;
         }
-        let Some((entity, _)) = sim
+        let Some((entity, hot)) = sim
             .test_parts()
             .substrate
             .entities
-            .get_with_status(missile)
-            .filter(|(_, status)| status.is_object_alive())
+            .get_with_hot(missile)
+            .filter(|(_, hot)| hot.status().is_object_alive())
         else {
             detonated = Some(frame);
             detonation_anims = new_anims;
@@ -906,7 +907,7 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             );
             acquired = Some(frame);
         }
-        if entity.health.current() == 0 && killed.is_none() {
+        if hot.health().current() == 0 && killed.is_none() {
             killed = Some(frame);
             death_anims = new_anims;
             assert!(

@@ -319,7 +319,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                     && stopped
                     && actor.navigation.nav_com().is_none()
                     && matches!(
-                        actor.mission.effective().known(),
+                        runtime.simulation.entities().mission(id).unwrap().effective().known(),
                         Some(MissionType::Guard | MissionType::AreaGuard)
                     );
             }
@@ -352,7 +352,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         "both walked to their team's waypoint, cleared NavCom and returned to Guard: {:?}",
         [gi, guardian].map(|id| {
             let sim = &runtime.simulation;
-            let actor = sim.entities().get(id).unwrap();
+            let (actor, actor_hot) = sim.entities().get_with_hot(id).unwrap();
             let loco = actor.locomotor.as_ref().unwrap();
             let team = sim.team_script_vm().team_for_member(id).and_then(|(team, _)| sim.team_script_vm().vm().team(team)).map(|team| (team.id(), team.cursor(), team.advance_pending(), team.formed(), team.refusal()));
             format!(
@@ -360,8 +360,8 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                 sim.session().binary_frame(),
                 crate::sim::movement::ground_pose::position_world_coord(&actor.position),
                 actor.mission_leaf.as_infantry().unwrap().doing(),
-                actor.mission.current(),
-                actor.mission.queued(),
+                actor_hot.mission().current(),
+                actor_hot.mission().queued(),
                 actor.navigation.nav_com(),
                 loco.walk_destination(),
                 loco.step_head(),

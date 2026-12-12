@@ -79,12 +79,13 @@ impl Simulation {
             warhead.cell_spread_f64,
             rules,
         ) {
-            let Some((victim, status)) = self.substrate.entities.get_with_status(target) else {
+            let Some((victim, core)) = self.substrate.entities.get_with_core(target) else {
                 continue;
             };
+            let status = core.status();
             if status.in_limbo()
                 || !status.is_object_alive()
-                || victim.health.current() == 0
+                || core.health().current() == 0
             {
                 continue;
             }

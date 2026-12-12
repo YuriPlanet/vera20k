@@ -14,12 +14,12 @@ use std::num::NonZeroU32;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
-use crate::sim::combat::TarCom;
-use crate::sim::combat::TargetKind;
+use crate::sim::combat::{Health, TarCom, TargetKind};
 use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::world_fire::LastFireFrame;
 use crate::sim::flashing::Flashing;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::mission::{MissionCom, MissionType};
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::foot_mark::OccupationEnable;
 use crate::sim::stage::StageClass;
@@ -28,7 +28,7 @@ use crate::sim::world::MoveSoundState;
 use crate::sim::world::unit_post::TurretRotationLatch;
 
 use super::EntityStore;
-use super::components::{EntitySlot, HotAux, HotCore};
+use super::components::{EntitySlot, HotAux, HotCore, HotRow};
 use super::hot_status::HotStatus;
 
 #[inline]
@@ -55,25 +55,31 @@ pub struct ChecksumColumns<'a> {
 }
 
 impl<'a> ChecksumColumns<'a> {
-    /// Entities of `category` paired with their dense `FacingClass` column,
-    /// yielded in exact ascending stable-ID order without hashing IDs.
+    /// Entities of `category` paired with their dense `FacingClass` and `Health`
+    /// columns, yielded in exact ascending stable-ID order without hashing IDs.
     #[inline]
     pub fn iter_category(
         self,
         category: EntityCategory,
-    ) -> impl Iterator<Item = (FacingClass, &'a GameEntity)> {
+    ) -> impl Iterator<Item = (FacingClass, Health, &'a GameEntity)> {
         self.categories
             .iter()
             .zip(self.core)
             .zip(self.entities)
             .filter(move |&((&stored, _), _)| stored == category)
-            .filter_map(|((_, core), entity)| Some((core.body_facing(), entity.as_deref()?)))
+            .filter_map(|((_, core), entity)| {
+                Some((core.body_facing(), core.health(), entity.as_deref()?))
+            })
     }
 
-    /// Live entities in exact ascending stable-ID order.
+    /// Live entities' dense `Health` in exact ascending stable-ID order,
+    /// without dereferencing any cold `Box<GameEntity>`.
     #[inline]
-    pub fn values_sorted(self) -> impl Iterator<Item = &'a GameEntity> {
-        self.entities.iter().filter_map(Option::as_deref)
+    pub fn healths_sorted(self) -> impl Iterator<Item = Health> + 'a {
+        self.core
+            .iter()
+            .zip(self.entities)
+            .filter_map(|(core, entity)| entity.is_some().then_some(core.health()))
     }
 }
 
@@ -83,12 +89,28 @@ pub struct CombatColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
     core: &'a [HotCore],
     aux: &'a [HotAux],
+    missions: &'a [MissionCom],
 }
 
 impl<'a> CombatColumns<'a> {
     #[inline]
     pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
         self.core[assert_live_slot(self.generations, slot)].status()
+    }
+
+    #[inline]
+    pub(crate) fn health(self, slot: EntitySlot) -> Health {
+        self.core[assert_live_slot(self.generations, slot)].health()
+    }
+
+    #[inline]
+    pub(crate) fn is_alive(self, slot: EntitySlot) -> bool {
+        self.core[assert_live_slot(self.generations, slot)].is_alive()
+    }
+
+    #[inline]
+    pub(crate) fn mission(self, slot: EntitySlot) -> MissionCom {
+        self.missions[assert_live_slot(self.generations, slot)]
     }
 
     #[inline]
@@ -118,12 +140,28 @@ pub struct MovementColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
     core: &'a [HotCore],
     aux: &'a [HotAux],
+    missions: &'a [MissionCom],
 }
 
 impl<'a> MovementColumns<'a> {
     #[inline]
     pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
         self.core[assert_live_slot(self.generations, slot)].status()
+    }
+
+    #[inline]
+    pub(crate) fn health(self, slot: EntitySlot) -> Health {
+        self.core[assert_live_slot(self.generations, slot)].health()
+    }
+
+    #[inline]
+    pub(crate) fn is_alive(self, slot: EntitySlot) -> bool {
+        self.core[assert_live_slot(self.generations, slot)].is_alive()
+    }
+
+    #[inline]
+    pub(crate) fn mission(self, slot: EntitySlot) -> MissionCom {
+        self.missions[assert_live_slot(self.generations, slot)]
     }
 
     #[inline]
@@ -156,12 +194,28 @@ pub struct AiColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
     core: &'a [HotCore],
     aux: &'a [HotAux],
+    missions: &'a [MissionCom],
 }
 
 impl<'a> AiColumns<'a> {
     #[inline]
     pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
         self.core[assert_live_slot(self.generations, slot)].status()
+    }
+
+    #[inline]
+    pub(crate) fn health(self, slot: EntitySlot) -> Health {
+        self.core[assert_live_slot(self.generations, slot)].health()
+    }
+
+    #[inline]
+    pub(crate) fn is_alive(self, slot: EntitySlot) -> bool {
+        self.core[assert_live_slot(self.generations, slot)].is_alive()
+    }
+
+    #[inline]
+    pub(crate) fn mission(self, slot: EntitySlot) -> MissionCom {
+        self.missions[assert_live_slot(self.generations, slot)]
     }
 
     #[inline]
@@ -199,6 +253,8 @@ impl<'a> AiColumns<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct PresentationHot {
     status: HotStatus,
+    health: Health,
+    mission: MissionCom,
     body_facing: FacingClass,
     attack_target: TarCom,
     body_frame_counter: BodyFrameCounter,
@@ -217,6 +273,26 @@ impl PresentationHot {
     #[inline]
     pub const fn status(self) -> HotStatus {
         self.status
+    }
+
+    #[inline]
+    pub const fn health(self) -> Health {
+        self.health
+    }
+
+    #[inline]
+    pub const fn is_alive(self) -> bool {
+        self.health.is_alive()
+    }
+
+    #[inline]
+    pub const fn mission(self) -> MissionCom {
+        self.mission
+    }
+
+    #[inline]
+    pub fn current_mission(self) -> MissionType {
+        self.mission.known_current()
     }
 
     #[inline]
@@ -290,6 +366,7 @@ pub struct PresentationColumns<'a> {
     entities: &'a [Option<Box<GameEntity>>],
     core: &'a [HotCore],
     aux: &'a [HotAux],
+    missions: &'a [MissionCom],
 }
 
 impl<'a> PresentationColumns<'a> {
@@ -297,8 +374,11 @@ impl<'a> PresentationColumns<'a> {
     fn hot_at(self, slot: usize) -> PresentationHot {
         let core = self.core[slot];
         let aux = self.aux[slot];
+        let mission = self.missions[slot];
         PresentationHot {
             status: core.status(),
+            health: core.health(),
+            mission,
             body_facing: core.body_facing(),
             attack_target: core.attack_target(),
             body_frame_counter: aux.body_frame_counter(),
@@ -343,7 +423,7 @@ impl EntityStore {
 
     /// Primary hot cohort for `stable_id` in one lookup and one cache line.
     #[inline]
-    pub(crate) fn core_of(&self, stable_id: u64) -> Option<HotCore> {
+    pub fn core_of(&self, stable_id: u64) -> Option<HotCore> {
         let slot = self.slot(stable_id)? as usize;
         Some(self.cols.hot.core(slot))
     }
@@ -386,6 +466,74 @@ impl EntityStore {
             "stale EntitySlot {slot:?} read from EntityStore::status_at"
         );
         self.cols.hot.status(slot.index())
+    }
+
+    /// Dense [`Health`] for `stable_id` without touching its cold record.
+    #[inline]
+    pub fn health(&self, stable_id: u64) -> Option<Health> {
+        let slot = self.slot(stable_id)? as usize;
+        Some(self.cols.hot.health(slot))
+    }
+
+    /// Dense [`Health`] at a live [`EntitySlot`] without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn health_at(&self, slot: EntitySlot) -> Health {
+        self.check_attached();
+        debug_assert!(
+            self.slot_matches(slot),
+            "stale EntitySlot {slot:?} read from EntityStore::health_at"
+        );
+        self.cols.hot.health(slot.index())
+    }
+
+    /// Whether `stable_id` is stored with positive health (`health > 0`),
+    /// without touching its cold record.
+    #[inline]
+    pub fn is_alive(&self, stable_id: u64) -> bool {
+        self.health(stable_id).is_some_and(Health::is_alive)
+    }
+
+    /// Dense [`MissionCom`] for `stable_id` without touching its cold record.
+    #[inline]
+    pub fn mission(&self, stable_id: u64) -> Option<MissionCom> {
+        let slot = self.slot(stable_id)? as usize;
+        Some(self.cols.hot.mission(slot))
+    }
+
+    /// Dense [`MissionCom`] at a live [`EntitySlot`] without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn mission_at(&self, slot: EntitySlot) -> MissionCom {
+        self.check_attached();
+        debug_assert!(
+            self.slot_matches(slot),
+            "stale EntitySlot {slot:?} read from EntityStore::mission_at"
+        );
+        self.cols.hot.mission(slot.index())
+    }
+
+    /// Committed known [`MissionType`] for `stable_id` without touching its
+    /// cold record.
+    #[inline]
+    pub fn current_mission(&self, stable_id: u64) -> Option<MissionType> {
+        Some(self.mission(stable_id)?.known_current())
+    }
+
+    /// Borrow both `stable_id`'s cold `GameEntity` and its packed [`HotCore`]
+    /// in a single lookup.
+    #[inline]
+    pub fn get_with_core(&self, stable_id: u64) -> Option<(&GameEntity, HotCore)> {
+        let slot = self.slot(stable_id)? as usize;
+        let entity = self.cols.entities[slot].as_deref()?;
+        Some((entity, self.cols.hot.core(slot)))
+    }
+
+    /// Borrow both `stable_id`'s cold `GameEntity` and its complete [`HotRow`]
+    /// in a single lookup.
+    #[inline]
+    pub fn get_with_hot(&self, stable_id: u64) -> Option<(&GameEntity, HotRow)> {
+        let slot = self.slot(stable_id)? as usize;
+        let entity = self.cols.entities[slot].as_deref()?;
+        Some((entity, self.cols.hot.row(slot)))
     }
 
     /// Borrow both `stable_id`'s cold `GameEntity` and its packed [`HotStatus`]
@@ -438,14 +586,8 @@ impl EntityStore {
         let Some(slot) = self.slot(stable_id) else {
             return false;
         };
-        let idx = slot as usize;
-        let status = self.cols.hot.status(idx);
-        if !status.is_live_on_map(true) {
-            return false;
-        }
-        self.cols.entities[idx]
-            .as_deref()
-            .is_some_and(GameEntity::is_alive)
+        let core = self.cols.hot.core(slot as usize);
+        core.status().is_live_on_map(core.is_alive())
     }
 
     #[inline]
@@ -454,13 +596,32 @@ impl EntityStore {
             return false;
         };
         let idx = slot as usize;
-        let status = self.cols.hot.status(idx);
-        if !status.is_active() {
+        let core = self.cols.hot.core(idx);
+        if !core.status().is_active() {
             return false;
+        }
+        if core.is_alive() {
+            return true;
         }
         self.cols.entities[idx]
             .as_deref()
-            .is_some_and(|entity| entity.is_alive() || entity.crash.is_crashing())
+            .is_some_and(|entity| entity.crash.is_crashing())
+    }
+
+    /// Mission handler dispatch gate directly from dense hot columns without
+    /// loading the cold `GameEntity` record.
+    #[inline]
+    pub(crate) fn mission_handler_due_at(&self, slot: EntitySlot, now: u32) -> bool {
+        self.check_attached();
+        debug_assert!(
+            self.slot_matches(slot),
+            "stale EntitySlot {slot:?} read from EntityStore::mission_handler_due_at"
+        );
+        let idx = slot.index();
+        let core = self.cols.hot.core(idx);
+        core.status().is_active()
+            && core.is_alive()
+            && self.cols.hot.mission(idx).dispatch_timer().due(now)
     }
 
     #[cfg(test)]
@@ -470,13 +631,37 @@ impl EntityStore {
             return false;
         };
         let idx = slot as usize;
-        let status = self.cols.hot.status(idx);
-        if !status.is_active() {
-            return false;
-        }
-        self.cols.entities[idx]
-            .as_deref()
-            .is_some_and(|entity| entity.mission_handler_due_with(status, now))
+        let core = self.cols.hot.core(idx);
+        core.status().is_active()
+            && core.is_alive()
+            && self.cols.hot.mission(idx).dispatch_timer().due(now)
+    }
+
+    /// Iterate live entities paired with their packed [`HotCore`] in ascending
+    /// stable-ID slot order with zero ID hashing.
+    #[inline]
+    pub fn iter_with_core(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotCore)> {
+        self.check_attached();
+        self.cols
+            .ids
+            .iter()
+            .zip(&self.cols.entities)
+            .zip(self.cols.hot.core_slice())
+            .filter_map(|((&id, entity), &core)| Some((id, entity.as_deref()?, core)))
+    }
+
+    /// Iterate live entities paired with their complete [`HotRow`] in ascending
+    /// stable-ID slot order with zero ID hashing.
+    #[inline]
+    pub fn iter_with_hot(&self) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotRow)> {
+        self.check_attached();
+        self.cols
+            .ids
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &id)| Some((id, self.cols.entities[slot].as_deref()?, self.cols.hot.row(slot))))
     }
 
     /// Iterate live entities paired with their packed [`HotStatus`] in
@@ -526,6 +711,7 @@ impl EntityStore {
             generations: &self.cols.generations,
             core: self.cols.hot.core_slice(),
             aux: self.cols.hot.aux_slice(),
+            missions: self.cols.hot.missions_slice(),
         }
     }
 
@@ -537,6 +723,7 @@ impl EntityStore {
             generations: &self.cols.generations,
             core: self.cols.hot.core_slice(),
             aux: self.cols.hot.aux_slice(),
+            missions: self.cols.hot.missions_slice(),
         }
     }
 
@@ -548,6 +735,7 @@ impl EntityStore {
             generations: &self.cols.generations,
             core: self.cols.hot.core_slice(),
             aux: self.cols.hot.aux_slice(),
+            missions: self.cols.hot.missions_slice(),
         }
     }
 
@@ -560,6 +748,7 @@ impl EntityStore {
             entities: &self.cols.entities,
             core: self.cols.hot.core_slice(),
             aux: self.cols.hot.aux_slice(),
+            missions: self.cols.hot.missions_slice(),
         }
     }
 }

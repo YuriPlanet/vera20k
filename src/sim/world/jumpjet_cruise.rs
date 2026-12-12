@@ -715,7 +715,13 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         self.sim.substrate.raw_cell_occupation.bits_at(key, layer) & (1u8 << sub_cell) == 0
     }
     fn mission_is_seven(&self) -> bool {
-        crate::sim::movement::jumpjet_movement::owner_mission_is_enter(self.owner())
+        let mission = self
+            .sim
+            .substrate
+            .entities
+            .mission(self.stable_id)
+            .unwrap_or_default();
+        crate::sim::movement::jumpjet_movement::owner_mission_is_enter(mission)
     }
     fn stop_moving(&mut self, runtime: &mut JumpjetRuntime) -> i32 {
         let id = self.stable_id;

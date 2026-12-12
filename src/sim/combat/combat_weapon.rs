@@ -269,6 +269,7 @@ impl ParasiteVictimFacts {
     pub(crate) fn of(
         target: &GameEntity,
         status: crate::sim::entity_store::HotStatus,
+        health: super::Health,
         target_obj: &ObjectType,
         terrain: Option<&ResolvedTerrainGrid>,
     ) -> Self {
@@ -285,7 +286,7 @@ impl ParasiteVictimFacts {
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
             ) && !status.in_limbo()
                 && status.is_object_alive()
-                && target.health.current() != 0
+                && health.current() != 0
                 && target.parasite.eater().is_none()
                 && target_obj.parasiteable
                 && target.bunker.link().installed_in().is_none(),
@@ -386,7 +387,7 @@ pub fn weapon_damage_value(
     super::fire_error::weapon_damage_value(
         obj.turret_count,
         obj.is_gattling,
-        attacker_facts(entity, obj).current_weapon_number,
+        entity.current_weapon_number(),
         |slot| {
             get_weapon(entity, obj, slot, entities, rules, interner)
                 .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
@@ -669,7 +670,14 @@ pub fn current_weapon<'r>(
     rules: &'r RuleSet,
     interner: &StringInterner,
 ) -> Option<&'r WeaponType> {
-    let index = current_weapon_index(obj, attacker_facts(entity, obj));
+    let index = current_weapon_index(
+        obj,
+        attacker_facts(
+            entity,
+            crate::sim::mission::MissionCom::default(),
+            obj,
+        ),
+    );
     get_weapon(entity, obj, index, entities, rules, interner)
 }
 
@@ -1256,7 +1264,11 @@ fn open_transport_weapon(in_open_transport: bool, obj: &ObjectType) -> Option<i3
 ///   `MissileSpawn=` child (`0x0054E47D`; any other child crashes). Dormant:
 ///   arms C/D return 0 first for a type without both weapons, as every retail
 ///   `MissileSpawn=` type is.
-pub fn attacker_facts(entity: &GameEntity, obj: &ObjectType) -> AttackerFacts {
+pub fn attacker_facts(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    obj: &ObjectType,
+) -> AttackerFacts {
     let kind = TechnoKind::from_category(entity.category());
     let deploy_fire_active = match kind {
         // Infantry5218F3..52190B reads Doing27..30, as predicate522510. The
@@ -1279,7 +1291,7 @@ pub fn attacker_facts(entity: &GameEntity, obj: &ObjectType) -> AttackerFacts {
         // `TechnoClass+0x1CC DrainTarget`, the live drain link (GSI-09.01).
         drain_target_active: entity.drain.target().is_some(),
         // `MissionClass::GetCurrentMission @ 0x005B3040`: current, else queued.
-        mission_is_unload: entity.mission.effective().known() == Some(MissionType::Unload),
+        mission_is_unload: mission.effective().known() == Some(MissionType::Unload),
         is_overpowered_building: entity.building.tesla_charge.is_overpowered(),
         aircraft_spawn_collision: false,
         ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
@@ -2128,7 +2140,11 @@ mod tests {
             &rules,
             host,
             obj,
-            &attacker_facts(host, obj),
+            &attacker_facts(
+                host,
+                world.substrate.entities.mission(1).unwrap_or_default(),
+                obj,
+            ),
             Some(&TargetFacts::Cell {
                 land_type: 0,
                 tile_in_water_set: false,
@@ -2272,7 +2288,7 @@ mod tests {
         let obj = rules.object("TURRET").unwrap();
         let mut entity = GameEntity::test_default(1, "TURRET", "Americans", 0, 0);
         entity.set_category_for_test(EntityCategory::Unit);
-        let mut attacker = attacker_facts(&entity, obj);
+        let mut attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
         attacker.current_weapon_number = 1;
         let sim = Simulation::new();
         let interner = crate::sim::intern::test_interner();

@@ -245,16 +245,17 @@ pub fn rebuild_lighting_sources_after_load(
     *lighting_sources = LightingSources::default();
     let uses_local_shroud = session.uses_local_player_shroud();
     let ids: Vec<_> = entities
-        .values_with_status()
-        .filter(|(entity, status)| {
+        .iter_with_core()
+        .filter(|(_, entity, core)| {
+            let status = core.status();
             status.is_object_alive()
                 && !status.in_limbo()
                 && status.cell_marked()
                 && !status.is_dying()
-                && entity.health.current() > 0
+                && core.is_alive()
                 && (uses_local_shroud || entity.building_art.actually_placed())
         })
-        .map(|(entity, _)| entity.stable_id())
+        .map(|(id, _, _)| id)
         .collect();
     for id in ids {
         light_building(entities, interner, lighting_sources, id, rules);

@@ -204,14 +204,14 @@ pub(crate) fn infantry_cheer(
     bypass_admission: bool,
     rules: &RuleSet,
 ) {
-    let Some(actor) = substrate.entities.get(id) else {
+    let Some((actor, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
     let Some(infantry) = actor.mission_leaf.as_infantry() else {
         return; // Other Techno classes' virtual388 is the no-op receiver.
     };
     if !bypass_admission
-        && (!matches!(actor.mission.effective().raw(), 5 | 11)
+        && (!matches!(hot.mission().effective().raw(), 5 | 11)
             || !matches!(infantry.doing(), DO_READY | DO_IDLE1 | DO_IDLE2 | DO_CHEER))
     {
         return;
@@ -659,6 +659,7 @@ pub(crate) fn forced_do_action_refused(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_pure_infantry_do_action(
     actor: &GameEntity,
+    health: crate::sim::combat::Health,
     on_bridge: bool,
     current: i32,
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
@@ -702,7 +703,7 @@ pub(crate) fn plan_pure_infantry_do_action(
     if !do_action_admits(current, resolved, force) {
         return Some(None);
     }
-    if actor.health.current() == 0
+    if health.current() == 0
         || matches!(resolved, DO_DOWN | DO_UP | DO_DEPLOY | DO_UNDEPLOY)
     {
         return None;
@@ -959,9 +960,9 @@ pub(super) fn apply_infantry_do_action(
     } else {
         0
     };
-    let (actor, stage) = substrate
+    let (actor, mut hot) = substrate
         .entities
-        .get_mut_with_stage(id)
+        .hot_slot_mut(id)
         .ok_or("retired Do_Action receiver")?;
     actor
         .mission_leaf
@@ -969,11 +970,13 @@ pub(super) fn apply_infantry_do_action(
         .map_err(|error| format!("Do_Action wrote an invalid Doing: {error:?}"))?;
     //51D9D2..51DA44: every accepted class action writes Doing and
     // restarts its stage. The sequencer and draw share this exact state.
-    stage.restart(first_stage, session.binary_frame() as i32, rate);
+    hot.stage_mut()
+        .restart(first_stage, session.binary_frame() as i32, rate);
     // `0x0051DA96..0x0051DAA1`: an accepted action at Health exactly 0
     // re-enters Stop_Driver, whose own Do_Action finds the action it
     // just wrote. The Can_Enter_Cell it runs reads no overlay here.
-    if actor.health.current() == 0
+    let health_zero = hot.health().current() == 0;
+    if health_zero
         && let Err(cause) = infantry_stop_driver(
             playfield_bounds,
             playfield_size_height,
@@ -1401,8 +1404,8 @@ impl Simulation {
                     // `0x005B3040`, current or else queued) == Harvest asks
                     // a forced Shovel; anything else takes the forced Ready
                     // at `0x00520E42`.
-                    let requested = if self.substrate.entities.get(id).is_some_and(|actor| {
-                        actor.mission.effective().known()
+                    let requested = if self.substrate.entities.mission(id).is_some_and(|mission| {
+                        mission.effective().known()
                             == Some(crate::sim::mission::MissionType::Harvest)
                     }) {
                         38
@@ -1811,8 +1814,8 @@ fn infantry_drop_unreachable_nav_com(
     {
         return Ok(());
     }
-    let actor = entities
-        .get(id)
+    let (actor, hot) = entities
+        .get_with_hot(id)
         .ok_or("the recovery's infantryman disappeared")?;
     if interner
         .object_type_in_category(
@@ -1821,7 +1824,7 @@ fn infantry_drop_unreachable_nav_com(
             rules,
         )
         .is_some_and(|object| object.infiltrate)
-        || actor.mission.effective().known() == Some(crate::sim::mission::MissionType::Enter)
+        || hot.mission().effective().known() == Some(crate::sim::mission::MissionType::Enter)
     {
         return Ok(());
     }
@@ -1938,11 +1941,16 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let stopped_move = self.substrate.entities.get(id).is_some_and(|actor| {
-            actor.category() == EntityCategory::Infantry
-                && actor.mission.effective().known() == Some(crate::sim::mission::MissionType::Move)
-                && super::motion_query::is_moving(actor) == Some(false)
-        });
+        let stopped_move = self
+            .substrate
+            .entities
+            .get_with_hot(id)
+            .is_some_and(|(actor, hot)| {
+                actor.category() == EntityCategory::Infantry
+                    && hot.mission().effective().known()
+                        == Some(crate::sim::mission::MissionType::Move)
+                    && super::motion_query::is_moving(actor) == Some(false)
+            });
         if stopped_move {
             let destination = self
                 .substrate
@@ -2105,10 +2113,10 @@ pub(crate) fn infantry_target_change_action(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(actor) = substrate.entities.get(id) else {
+    let Some((actor, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
-    if actor.category() != EntityCategory::Infantry || actor.health.current() <= 0 {
+    if actor.category() != EntityCategory::Infantry || core.health().current() <= 0 {
         return false;
     }
     let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
@@ -2383,14 +2391,16 @@ impl crate::sim::world::ObjectSubstrate {
     /// Health 0; a death whose `Do_Action` was refused (a sequence with no
     /// frames, `0x0051D70F`) left the previous action, and is raised here.
     pub(crate) fn infantry_health_reset(&mut self, id: u64) {
-        if let Some(actor) = self.entities.get_mut_if(id, |actor| {
-            actor.health.current() <= 0
-                && actor
-                    .mission_leaf
-                    .as_infantry()
-                    .is_some_and(|leaf| !in_death_sequence(leaf.doing()))
-        }) {
-            actor.health.set(1);
+        if !self.entities.health(id).is_some_and(|h| h.current() <= 0) {
+            return;
+        }
+        if let Some((actor, mut hot)) = self.entities.hot_slot_mut(id)
+            && actor
+                .mission_leaf
+                .as_infantry()
+                .is_some_and(|leaf| !in_death_sequence(leaf.doing()))
+        {
+            hot.health_mut().set(1);
         }
     }
 }

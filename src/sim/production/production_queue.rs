@@ -111,7 +111,7 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
             reason_counts
         );
         // Log owned structures and their factory status.
-        for e in sim.substrate.entities.values() {
+        for (_, e, hot) in sim.substrate.entities.iter_with_hot() {
             if sim.interner.resolve(e.owner()).eq_ignore_ascii_case(owner)
                 && e.category() == crate::map::entities::EntityCategory::Structure
             {
@@ -119,7 +119,7 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
                 log::warn!(
                     "[BUILD-DIAG]   structure '{}' building_up={} factory_type={:?}",
                     ts,
-                    e.building_up(),
+                    e.building_up(hot.mission()),
                     entity_object_type(&sim.interner, e, rules)
                         .and_then(|object| object.factory_type())
                 );
@@ -656,9 +656,8 @@ fn exit_land(
     let busy = sim
         .substrate
         .entities
-        .get(producer_id)
+        .mission(producer_id)
         .expect("the producer remains live")
-        .mission
         .effective()
         .known()
         == Some(crate::sim::mission::MissionType::Unload);
@@ -704,13 +703,16 @@ fn exit_land(
             .iter()
             .copied()
             .find(|&id| {
-                sim.substrate.entities.get(id).is_some_and(|candidate| {
-                    admits_type(candidate)
-                        && id != producer_id
-                        && candidate.mission.effective().known()
-                            == Some(crate::sim::mission::MissionType::Guard)
-                        && sim.production.factories().building_factory(id).is_none()
-                })
+                sim.substrate
+                    .entities
+                    .get_with_hot(id)
+                    .is_some_and(|(candidate, hot)| {
+                        admits_type(candidate)
+                            && id != producer_id
+                            && hot.mission().effective().known()
+                                == Some(crate::sim::mission::MissionType::Guard)
+                            && sim.production.factories().building_factory(id).is_none()
+                    })
             })
         else {
             return BuildingExit::TryLater;

@@ -1738,12 +1738,12 @@ mod tests {
                     .simulation
                     .substrate
                     .entities
-                    .get_with_status(source)
-                    .map(|(e, status)| (
-                        runtime.simulation.substrate.entities.attack_target(source),
-                        status.lifecycle(),
-                        status.in_playfield(),
-                        e.mission.current()
+                    .get_with_hot(source)
+                    .map(|(_, hot)| (
+                        hot.attack_target(),
+                        hot.status().lifecycle(),
+                        hot.status().in_playfield(),
+                        hot.mission().current()
                     )),
                 runtime.simulation.live_object_order_snapshot()
             );

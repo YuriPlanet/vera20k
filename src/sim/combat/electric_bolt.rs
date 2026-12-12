@@ -146,7 +146,7 @@ pub(crate) fn fired(
     {
         return;
     }
-    let Some(source) = substrate.entities.get(source_id) else {
+    let Some((slot, source)) = substrate.entities.get_in_hot_slot(source_id) else {
         return;
     };
     let Some(object) = interner.object_type(source.type_ref(), rules) else {
@@ -156,7 +156,7 @@ pub(crate) fn fired(
         rules,
         source,
         object,
-        &super::combat_weapon::attacker_facts(source, object),
+        &super::combat_weapon::attacker_facts(source, substrate.entities.mission_at(slot), object),
         Some(&target),
         &substrate.entities,
         &*terrain_objects,

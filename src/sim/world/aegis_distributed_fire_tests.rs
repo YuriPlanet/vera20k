@@ -119,7 +119,7 @@ impl GuardScene {
         let source = sim.substrate.entities.get(aegis).unwrap();
         assert!(sim.houses.get(&source.owner()).unwrap().is_human());
         assert_eq!(
-            source.mission.current(),
+            sim.substrate.entities.mission(aegis).unwrap().current(),
             MissionId::from_known(MissionType::Guard)
         );
         assert_eq!(sim.substrate.entities.attack_target_of(aegis), None);
@@ -203,7 +203,17 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
             assert!(matches!(shot.target, TargetKind::Entity(id) if scene.targets.contains(&id)));
             fired.push(shot.target);
             let source = scene.sim.substrate.entities.get(scene.aegis).unwrap();
-            assert_eq!(source.mission.current().known(), Some(MissionType::Guard));
+            assert_eq!(
+                scene
+                    .sim
+                    .substrate
+                    .entities
+                    .mission(scene.aegis)
+                    .unwrap()
+                    .current()
+                    .known(),
+                Some(MissionType::Guard)
+            );
             assert_eq!(scene.sim.substrate.entities.attack_target_of(scene.aegis), None);
             assert!(
                 !scene
@@ -263,8 +273,8 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
                 .sim
                 .substrate
                 .entities
-                .get(*id)
-                .is_some_and(|entity| entity.health.current() > 0)
+                .health(*id)
+                .is_some_and(|health| health.current() > 0)
         }));
     }
 }

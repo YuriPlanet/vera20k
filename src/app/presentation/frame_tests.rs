@@ -38,7 +38,7 @@ fn a_frame_finds_records_by_id() {
     let tank = sim.intern("MTNK");
     for id in [3, 7, 20] {
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 10 + id as u16,
                 10,
@@ -98,7 +98,7 @@ fn a_frame_lists_its_buildings_in_id_order() {
         (25, yard, EntityCategory::Structure),
     ] {
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 10 + id as u16,
                 10,
@@ -136,7 +136,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
     let owner = sim.intern("Americans");
     let tank = sim.intern("MTNK");
     for id in [3, 7, 12, 20, 25] {
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             10 + id as u16,
             10,
@@ -158,7 +158,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
             25 => entity.seldom.mind_control = MindControlLink::controlled_by_for_test(12),
             _ => {}
         }
-        sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
     }
     let frame = PresentationFrame::of_test(&sim, crate::rules::ruleset::RuleSet::empty_for_test());
     let sources: Vec<u64> = frame

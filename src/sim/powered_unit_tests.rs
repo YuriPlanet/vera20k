@@ -258,7 +258,7 @@ fn lines(events: &[SimSoundEvent], house: InternedId, line: &str) -> usize {
 
 /// Destroys `id` as expiring C4 does: no attacker and no survivors.
 fn destroy(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let health = sim.substrate.entities.get(id).unwrap().health.current();
+    let health = sim.substrate.entities.health(id).unwrap().current();
     let c4 = sim.interner.intern(&rules.bridge_warheads.c4_name);
     let hit = EntityDamageEvent::direct_receiver(
         id,
@@ -374,9 +374,9 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
     assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 2);
     let guard = MissionId::from_known(MissionType::Guard);
     for id in tanks {
-        let tank = sim.substrate.entities.get(id).unwrap();
+        let (tank, tank_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         assert!(!tank.seldom.selection.is_selected());
-        assert!([tank.mission.current(), tank.mission.queued()].contains(&guard));
+        assert!([tank_hot.mission().current(), tank_hot.mission().queued()].contains(&guard));
         assert!(!techno_player_controllable(
             &sim.substrate.entities,
             &sim.interner,
@@ -703,13 +703,13 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         terrain_cell.land_type = 2;
         terrain_cell.base_land_type = 2;
         run_until(&mut sim, &rules, &grid, 60, &mut events, |sim| {
-            let (tank, tank_status) = sim
+            let (tank, tank_core) = sim
                 .substrate
                 .entities
-                .get_with_status(water_tank)
+                .get_with_core(water_tank)
                 .expect("powered water hover remains alive");
-            assert!(!tank_status.is_offline() && !tank.was_dropped_as_bomb());
-            assert!(tank.health.current() > 0);
+            assert!(!tank_core.status().is_offline() && !tank.was_dropped_as_bomb());
+            assert!(tank_core.is_alive());
             false
         });
         assert!(
@@ -760,12 +760,13 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
             0
         );
         run_until(&mut sim, &rules, &grid, 120, &mut events, |_| false);
-        let (land_tank, land_tank_status) = sim
+        let (land_tank, land_tank_core) = sim
             .substrate
             .entities
-            .get_with_status(land_tank)
+            .get_with_core(land_tank)
             .expect("land hover stays represented");
-        assert!(land_tank_status.is_offline() && land_tank.health.current() > 0);
+        let land_tank_status = land_tank_core.status();
+        assert!(land_tank_status.is_offline() && land_tank_core.is_alive());
         assert!(!land_tank.was_dropped_as_bomb() && !land_tank.is_falling_down());
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(

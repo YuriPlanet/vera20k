@@ -1440,9 +1440,10 @@ pub fn can_fire_at_target_in_query(
     los: &line_of_fire::LineOfFireInputs<'_>,
     selection_target: Option<&TargetKind>,
 ) -> bool {
-    let Some((attacker, attacker_status)) = entities.get_with_status(attacker_id) else {
+    let Some((attacker_slot, attacker)) = entities.get_in_hot_slot(attacker_id) else {
         return false;
     };
+    let attacker_status = entities.status_at(attacker_slot);
     let Some(attacker_obj) = interner.object_type(attacker.type_ref(), rules) else {
         return false;
     };
@@ -1450,7 +1451,7 @@ pub fn can_fire_at_target_in_query(
         rules,
         attacker,
         attacker_obj,
-        &combat_weapon::attacker_facts(attacker, attacker_obj),
+        &combat_weapon::attacker_facts(attacker, entities.mission_at(attacker_slot), attacker_obj),
         selection_target,
         entities,
         terrain_objects,

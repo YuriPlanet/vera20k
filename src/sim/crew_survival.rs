@@ -618,13 +618,15 @@ impl Simulation {
                     target,
                     Some((rules, &self.interner)),
                 );
-                if let Some((survivor, attack_target, passive_scan)) = self
-                    .substrate
-                    .entities
-                    .get_mut_with_target_and_passive_scan(id)
+                if let Some(survivor_mission) = self.substrate.entities.mission(id)
+                    && let Some((survivor, attack_target, passive_scan)) = self
+                        .substrate
+                        .entities
+                        .get_mut_with_target_and_passive_scan(id)
                 {
                     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                         survivor,
+                        survivor_mission,
                         attack_target,
                         passive_scan,
                         target,
@@ -1819,14 +1821,15 @@ impl crate::sim::world::ObjectSubstrate {
     /// `0x00443214`, a dying unit's crew (`UnitClass::ReceiveDamage`) at
     /// `0x0073830F`.
     fn set_crew_health(&mut self, id: u64, health: i32) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.health.set(health);
+        if let Some(current) = self.entities.health_mut(id) {
+            current.set(health);
         }
     }
     fn queue_crew_mission(&mut self, id: u64, mission: MissionType) {
-        if let Some(entity) = self.entities.get_mut(id) {
+        if let Some((entity, entity_mission)) = self.entities.get_mut_with_mission(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                entity_mission,
                 MissionId::from_known(mission),
             );
         }

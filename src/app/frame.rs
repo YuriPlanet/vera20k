@@ -4492,7 +4492,7 @@ mod tests {
             (3, tank, EntityCategory::Unit),
         ] {
             sim.entities_mut_for_test()
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     id,
                     10 + id as u16,
                     10,

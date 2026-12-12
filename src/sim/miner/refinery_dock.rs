@@ -266,7 +266,13 @@ pub(crate) fn mission_unload(
         set_status(&mut sim.substrate, id, UNLOAD_DUMPING);
         return epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
     }
-    match entity.mission.handler_state() {
+    let state = sim
+        .substrate
+        .entities
+        .mission(id)
+        .expect("live unload unit")
+        .handler_state();
+    match state {
         UNLOAD_DUMPING => unload_dumping(
             sim.object_placement_scope_depth(),
             &mut sim.substrate,
@@ -697,9 +703,10 @@ pub(crate) fn per_cell_release_dock_contact(
     let enter = MissionId::from_known(MissionType::Enter);
     // The Harvester arm, then the Weeder arm; each reads Contacts[0] afresh.
     for weeder in [false, true] {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
             return;
         };
+        let mission = hot.mission();
         let armed = interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -709,9 +716,9 @@ pub(crate) fn per_cell_release_dock_contact(
                     object.harvester
                 }
             })
-            && entity.mission.effective() != unload
-            && entity.mission.current() != enter
-            && entity.mission.queued() != enter
+            && mission.effective() != unload
+            && mission.current() != enter
+            && mission.queued() != enter
             && !substrate
                 .miners
                 .get(id)
@@ -816,10 +823,11 @@ pub(crate) fn clear_unload_anim_for_destination(
     id: u64,
 ) {
     let unload = MissionId::from_known(MissionType::Unload);
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
-    if entity.mission.effective() != unload && entity.mission.queued() != unload {
+    let mission = hot.mission();
+    if mission.effective() != unload && mission.queued() != unload {
         return;
     }
     let harvester = interner
@@ -875,8 +883,8 @@ fn unload_building(
 /// `0x0073E539` / `0x0073E1F0`: a NavCom and a queued mission other than
 /// none or Harvest.
 fn new_order_pending(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(|entity| {
-        let queued = entity.mission.queued();
+    entities.get_with_hot(id).is_some_and(|(entity, hot)| {
+        let queued = hot.mission().queued();
         entity.navigation.nav_com().is_some()
             && queued != MissionId::NONE
             && queued != MissionId::from_known(MissionType::Harvest)
@@ -972,8 +980,8 @@ fn commence_if_ready(
 /// Mission+0xBC: the harvester branch stores 3 at `0x0073E093` and 4 at
 /// `0x0073E51C` and `0x0073E594`.
 fn set_status(substrate: &mut ObjectSubstrate, id: u64, status: u32) {
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.mission.set_handler_state(status);
+    if let Some(mission) = substrate.entities.mission_mut(id) {
+        mission.set_handler_state(status);
     }
 }
 

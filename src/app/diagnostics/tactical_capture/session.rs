@@ -924,9 +924,9 @@ impl TacticalCaptureSession {
         let rules = rules.context("tactical observation requires live rules")?;
         let entities = sim
             .entities()
-            .iter_sorted()
-            .map(|(id, entity)| {
-                let status = sim.entities().status(id).unwrap_or_default();
+            .iter_with_hot()
+            .map(|(id, entity, hot)| {
+                let status = hot.status();
                 TacticalEntityObservation {
                     stable_id: id,
                     owner: sim.interner().resolve(entity.owner()).to_owned(),
@@ -938,7 +938,7 @@ impl TacticalCaptureSession {
                         .unwrap_or(0),
                     active: status.is_active(),
                     dying: status.is_dying(),
-                    building_up: entity.building_up(),
+                    building_up: entity.building_up(hot.mission()),
                 }
             })
             .collect();
@@ -1374,12 +1374,13 @@ impl TacticalCaptureSession {
             return Ok(false);
         }
         for binding in required.into_iter().flatten() {
-            let Some((entity, status)) = sim.entities().get_with_status(binding.stable_id) else {
+            let Some((entity, hot)) = sim.entities().get_with_hot(binding.stable_id) else {
                 return Ok(false);
             };
+            let status = hot.status();
             if !status.is_active()
                 || status.is_dying()
-                || entity.building_up()
+                || entity.building_up(hot.mission())
                 || sim.interner().resolve(entity.owner())
                     != self.request.profile()?.launch.player_name
                 || !sim

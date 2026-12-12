@@ -14,7 +14,7 @@ use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::publish_scenario_started;
 
 fn mission(sim: &Simulation, id: u64) -> Option<MissionType> {
-    sim.entities().get(id)?.mission.current().known()
+    sim.entities().mission(id)?.current().known()
 }
 
 /// What a frame shows of one Harrier.
@@ -436,7 +436,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
         sim.session().binary_frame(),
         produced.len()
     );
-    let miner_health = sim.entities().get(miner).map(|e| e.health.current());
+    let miner_health = sim.entities().health(miner).map(|h| h.current());
     assert!(
         miner_health.is_some_and(|health| health < 1000),
         "the strikes hurt the miner: {miner_health:?}"

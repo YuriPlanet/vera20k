@@ -1569,11 +1569,11 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
         .spawn_object("E1", "Americans", 16, 16, 0, &rules)
         .unwrap();
     assert!(sim.test_parts().fog.sight_is_latched(id, owner));
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .health_mut_for_test(id)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.begin_infantry_death_sequence(id, crate::sim::world::InfantryDeathSequence::Die1, &rules);
     let mut visits = 0;

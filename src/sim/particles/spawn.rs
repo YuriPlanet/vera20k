@@ -132,7 +132,7 @@ impl DamageSmoke {
 /// sparks, and its health ratio is below `[General] ConditionYellow=`. A
 /// steady object's visit asks it too (`world::steady_ai`).
 pub(crate) fn damage_sparks_admit(
-    entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
 ) -> bool {
@@ -146,20 +146,20 @@ pub(crate) fn damage_sparks_admit(
     } else {
         object.emits_damage_spark()
     };
-    sparks && health_below(entity, object, rules.general.condition_yellow)
+    sparks && health_below(health, object, rules.general.condition_yellow)
 }
 
-/// Whether `entity`'s health ratio is below `threshold` as the spark
+/// Whether `health`'s ratio is below `threshold` as the spark
 /// producer compares them: an unordered answer counts as below.
 fn health_below(
-    entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     object: &crate::rules::object_type::ObjectType,
     threshold: f64,
 ) -> bool {
     use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering};
     matches!(
         X87::compare(
-            entity.health.ratio(object.strength),
+            health.ratio(object.strength),
             X87::load_f64(NativeF64Bits::from_bits(threshold.to_bits()))
         ),
         MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
@@ -216,13 +216,15 @@ pub(crate) fn update_damage_spark_after_ai(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
+    let status = core.status();
+    let health = core.health();
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if !damage_sparks_admit(entity, object, rules)
+    if !damage_sparks_admit(health, object, rules)
         || Simulation::damage_particle_owner_height(resolved_terrain, entity, status.on_bridge())
             <= -10
         || entity.seldom.spark_particle_system.system().is_some()
@@ -245,7 +247,7 @@ pub(crate) fn update_damage_spark_after_ai(
     if count == 0 {
         return;
     }
-    let threshold = if health_below(entity, object, rules.general.condition_red) {
+    let threshold = if health_below(health, object, rules.general.condition_red) {
         rules.general.condition_red_spark_threshold
     } else {
         rules.general.condition_yellow_spark_threshold
@@ -309,16 +311,18 @@ impl Simulation {
         stable_id: u64,
         rules: &RuleSet,
     ) {
-        let above = substrate.entities.get(stable_id).is_some_and(|entity| {
-            interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| {
-                    entity
-                        .health
-                        .compare_ratio(object.strength, rules.general.condition_yellow)
-                        == crate::util::native_x87::MaskedX87Ordering::Greater
-                })
-        });
+        let above = substrate
+            .entities
+            .get_with_core(stable_id)
+            .is_some_and(|(entity, core)| {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| {
+                        core.health()
+                            .compare_ratio(object.strength, rules.general.condition_yellow)
+                            == crate::util::native_x87::MaskedX87Ordering::Greater
+                    })
+            });
         if above {
             substrate.retire_attached_damage_smoke(stable_id);
         }
@@ -356,19 +360,18 @@ impl Simulation {
     ) -> bool {
         substrate
             .entities
-            .get_with_status(stable_id)
-            .is_some_and(|(entity, status)| {
+            .get_with_core(stable_id)
+            .is_some_and(|(entity, core)| {
                 let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                     return false;
                 };
-                entity
-                    .health
+                core.health()
                     .compare_ratio(object.strength, rules.general.condition_yellow)
                     == crate::util::native_x87::MaskedX87Ordering::Greater
                     || Self::damage_particle_owner_height(
                         resolved_terrain,
                         entity,
-                        status.on_bridge(),
+                        core.status().on_bridge(),
                     ) < -10
             })
     }
@@ -1015,14 +1018,14 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     state: crate::sim::combat::damage::DamageState,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(stable_id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(stable_id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    let above_yellow = entity
-        .health
+    let above_yellow = core
+        .health()
         .compare_ratio(object.strength, rules.general.condition_yellow)
         == crate::util::native_x87::MaskedX87Ordering::Greater;
     // A presentation smoke holds the presentation's side of the slot, so
@@ -1613,8 +1616,12 @@ mod tests {
             let mut entity = GameEntity::test_default(id, name, "A", 3, 3);
             entity.set_type_ref_for_test(sim.interner.intern(name));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.health.set_for_test(20);
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(20);
             let before = sim.scenario_rng.logical_state();
             update_damage_spark_after_ai(
                 &mut sim.substrate,
@@ -1659,7 +1666,6 @@ mod tests {
                 GameEntity::test_default(id, "TEST", "A", (x >> 8) as u16, (y >> 8) as u16);
             entity.set_type_ref_for_test(sim.interner.intern("TEST"));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.health.set_for_test(40);
             entity
                 .position
                 .set_sub_x_for_test(SimFixed::from_num(x & 255));
@@ -1681,6 +1687,11 @@ mod tests {
                 row["output"]["height"].as_i64().unwrap() as i32
             );
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(40);
             sim.substrate
                 .entities
                 .status_mut_for_test(id)

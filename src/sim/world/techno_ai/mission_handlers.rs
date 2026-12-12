@@ -115,11 +115,12 @@ mod area_guard_post_tests;
 ///
 /// [`GameEntity::mission_handler_due`]: crate::sim::game_entity::GameEntity::mission_handler_due
 fn foot_mission_handler_due(entities: &EntityStore, id: u64, now: u32) -> bool {
-    entities.get_with_status(id).is_some_and(|(entity, status)| {
-        matches!(
-            entity.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && entity.mission_handler_due_with(status, now)
+    entities.slot_of(id).is_some_and(|slot| {
+        entities.mission_handler_due_at(slot, now)
+            && matches!(
+                entities.category_at(slot),
+                EntityCategory::Unit | EntityCategory::Infantry
+            )
     })
 }
 
@@ -149,11 +150,12 @@ pub(crate) fn dispatch_foot_mission(
         return Ok(bridge_changed);
     }
     let input = {
-        let Some(entity) = sim.substrate.entities.get(id) else {
+        let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
             return Ok(bridge_changed);
         };
+        let entity_mission = sim.substrate.entities.mission_at(slot);
         let category = entity.category();
-        let mission = entity.mission.current().known();
+        let mission = entity_mission.current().known();
         let depot_dock_state = crate::sim::docking::building_dock::depot_owns_enter(
             &sim.substrate.entities,
             &sim.interner,
@@ -165,11 +167,7 @@ pub(crate) fn dispatch_foot_mission(
                 mission,
                 Some(MissionType::Enter) | Some(MissionType::Unload)
             )
-            && sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.is_harvester(sim.miner(id)));
+            && entity.is_harvester(sim.miner(id));
         // `FootClass::Mission_Move @ 0x004D4200` keeps its cadence while the
         // NavCom is set (`0x004D4203`) or the locomotor's `Is_Moving` holds
         // (`0x004D422A`); the order itself is not an input.
@@ -179,15 +177,20 @@ pub(crate) fn dispatch_foot_mission(
             category,
             mission,
             refinery_dock_miner,
-            moving_or_queued: moving || entity.mission.queued() != MissionId::NONE,
-            has_attack_target: sim.substrate.entities.attack_target_of(id).is_some(),
+            moving_or_queued: moving || entity_mission.queued() != MissionId::NONE,
+            has_attack_target: sim
+                .substrate
+                .entities
+                .attack_target_at(slot)
+                .target()
+                .is_some(),
             // The destination slot alone, NOT the wider "is this object in
             // motion" test above: the idle-mode selector branches on exactly
             // that one field.
             #[cfg(any(test, feature = "test-support"))]
             has_destination: entity.navigation.nav_com().is_some(),
             #[cfg(any(test, feature = "test-support"))]
-            effective_mission: entity.mission.effective().known(),
+            effective_mission: entity_mission.effective().known(),
             // Infantry Mission_Attack51F4D3 and Guard shim521320 read
             // the native Doing27..30 family. Undeploy31 is outside it.
             infantry_deployed_do_type: entity.infantry_deploy_doing(),
@@ -1413,10 +1416,8 @@ pub(crate) fn dispatch_foot_mission(
             &LiveReadyInputProvider { rules },
         );
     }
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
-        entity
-            .mission
-            .write_dispatch_epilogue(now as i32, evaluation.delay);
+    if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+        mission.write_dispatch_epilogue(now as i32, evaluation.delay);
     }
     Ok(bridge_changed)
 }
@@ -1519,17 +1520,18 @@ pub(in crate::sim::world) fn steady_due_handler(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    entity_mission: crate::sim::mission::MissionCom,
     object: &crate::rules::object_type::ObjectType,
     id: u64,
     rules: &RuleSet,
     observe_fire_visit: bool,
     approach_oracle_active: bool,
 ) -> Option<SteadyHandler> {
-    if entity.mission.queued() != MissionId::NONE {
+    if entity_mission.queued() != MissionId::NONE {
         return None;
     }
     let frame = session.binary_frame();
-    match entity.mission.current().known()? {
+    match entity_mission.current().known()? {
         MissionType::Move => {
             if !(entity.navigation.nav_com().is_some()
                 || crate::sim::movement::motion_query::is_moving(entity) == Some(true))
@@ -1599,7 +1601,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                                     entity.owner(),
                                     vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
                                 )
-                                || (entity.mission.mission_start_frame() as i32).wrapping_add(
+                                || (entity_mission.mission_start_frame() as i32).wrapping_add(
                                     house.difficulty_value(
                                         house.ai_rules(rules).ai_auto_deploy_frame_delay(),
                                     ),
@@ -1833,9 +1835,10 @@ fn infantry_automatic_guard_delay(
     rules: &RuleSet,
     mission: MissionType,
 ) -> i32 {
-    let Some((actor, actor_status)) = substrate.entities.get_with_status(id) else {
+    let Some((actor, actor_hot)) = substrate.entities.get_with_hot(id) else {
         return -1;
     };
+    let actor_status = actor_hot.status();
     let Some(house) = houses.get(&actor.owner()) else {
         return -1;
     };
@@ -1864,7 +1867,7 @@ fn infantry_automatic_guard_delay(
     }
     //521570..521574: ADD wraps before the signed CMP/JGE. A subtraction
     // of unsigned elapsed frames changes admission across the sign boundary.
-    let deadline = (actor.mission.mission_start_frame() as i32)
+    let deadline = (actor_hot.mission().mission_start_frame() as i32)
         // VERA improvement: VERA AI's own delay (docs/en/vera-ai.md).
         .wrapping_add(house.difficulty_value(house.ai_rules(rules).ai_auto_deploy_frame_delay()));
     if deadline >= session.binary_frame() as i32 {
@@ -2106,14 +2109,20 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let saved_base_return = self.foot_enter_idle_base(id, rules, registry, effects);
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
             return saved_base_return;
         };
         if entity.seldom.mega_mission.is_attack_move() {
             return saved_base_return;
         }
-        if entity.mission.effective().known() != Some(MissionType::Deliberate)
-            && self.substrate.entities.attack_target_of(id).is_none()
+        if self.substrate.entities.mission_at(slot).effective().known()
+            != Some(MissionType::Deliberate)
+            && self
+                .substrate
+                .entities
+                .attack_target_at(slot)
+                .target()
+                .is_none()
         {
             handle_navigation_list(
                 &self.substrate.entities,
@@ -2130,16 +2139,21 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, effects);
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
             return saved_base_return;
         };
+        let entity_mission = self.substrate.entities.mission_at(slot);
         let selection = foot_enter_idle_mode_selection(
             rules,
             entity.category(),
-            entity.mission.current().known(),
-            self.substrate.entities.attack_target_of(id).is_some(),
+            entity_mission.current().known(),
+            self.substrate
+                .entities
+                .attack_target_at(slot)
+                .target()
+                .is_some(),
             entity.navigation.nav_com().is_some(),
-            entity.mission.effective().known(),
+            entity_mission.effective().known(),
             infantry_idle_guard_pick(
                 &self.substrate.entities,
                 &self.interner,
@@ -2609,11 +2623,11 @@ pub(super) fn foot_hunt_scans_ahead(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
-    entity.mission.current().known() == Some(MissionType::Hunt)
-        && entities.attack_target_of(id).is_none()
+    entities.mission_at(slot).current().known() == Some(MissionType::Hunt)
+        && entities.attack_target_at(slot).target().is_none()
         && !entity.infantry_deploy_doing()
         && foot_mission_handler_due(entities, id, session.binary_frame())
         && hunt_scans(entities, interner, id, rules)
@@ -2808,10 +2822,10 @@ fn c4_sabotage_building(
     let crate::sim::combat::TargetKind::Entity(building) = entities.attack_target_of(id)? else {
         return None;
     };
-    let (target, target_status) = entities.get_with_status(building)?;
+    let (target, target_core) = entities.get_with_core(building)?;
     if target.category() != EntityCategory::Structure
-        || target_status.is_dying()
-        || !target.is_alive()
+        || target_core.status().is_dying()
+        || !target_core.is_alive()
     {
         return None;
     }
@@ -2922,10 +2936,10 @@ fn computer_capture_building(
     let crate::sim::combat::TargetKind::Entity(building) = entities.attack_target_of(id)? else {
         return None;
     };
-    let (target, target_status) = entities.get_with_status(building)?;
+    let (target, target_core) = entities.get_with_core(building)?;
     if target.category() != EntityCategory::Structure
-        || target_status.is_dying()
-        || !target.is_alive()
+        || target_core.status().is_dying()
+        || !target_core.is_alive()
     {
         return None;
     }
@@ -3125,9 +3139,9 @@ pub(super) fn foot_area_guard_scan_ahead(
     id: u64,
     rules: &RuleSet,
 ) -> Option<[i32; 3]> {
-    let entity = entities.get(id)?;
-    if entity.mission.current().known() != Some(MissionType::AreaGuard)
-        || entities.attack_target_of(id).is_some()
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    if entities.mission_at(slot).current().known() != Some(MissionType::AreaGuard)
+        || entities.attack_target_at(slot).target().is_some()
         || entity.infantry_deploy_doing()
         || entity.is_harvester(miners.get(id))
         || !foot_mission_handler_due(entities, id, session.binary_frame())
@@ -3281,9 +3295,14 @@ pub(super) fn evaluate_foot_area_guard(
     // (StartHunt `0x006B0CC0`, which acts only on an idle manager).
     begin_slave_hunt(&mut sim.substrate, id);
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    let needs_post = sim.substrate.entities.get(id).is_some_and(|entity| {
-        entity.archive_target().is_none() && entity.mission.queued() == MissionId::NONE
-    });
+    let needs_post = sim
+        .substrate
+        .entities
+        .get_in_hot_slot(id)
+        .is_some_and(|(slot, entity)| {
+            entity.archive_target().is_none()
+                && sim.substrate.entities.mission_at(slot).queued() == MissionId::NONE
+        });
     if needs_post {
         let post = crate::sim::movement::ground_pose::physical_cell_target(
             &sim.substrate.entities,
@@ -3413,8 +3432,8 @@ pub(super) fn evaluate_foot_area_guard(
     let current = sim
         .substrate
         .entities
-        .get(id)
-        .and_then(|entity| entity.mission.current().known())
+        .mission(id)
+        .and_then(|mission| mission.current().known())
         .unwrap_or(MissionType::AreaGuard);
     let base = mission_cadence(rules, current);
     // `0x004D7040..0x004D7048`: an aircraft (What_Am_I 2) doubles the Rate
@@ -3553,8 +3572,8 @@ fn foot_building_entry_cadence(
     mission: MissionType,
 ) -> MissionHandlerEvaluation {
     let current = entities
-        .get(id)
-        .and_then(|entity| entity.mission.current().known())
+        .mission(id)
+        .and_then(|mission| mission.current().known())
         .unwrap_or(mission);
     MissionHandlerEvaluation::cadence(mission_cadence(rules, current))
 }
@@ -3732,14 +3751,14 @@ fn guard_queues_sabotage(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     if entity.category() != EntityCategory::Infantry
         || owner_is_human(session, houses, entity.owner())
         // A house whose `Abilities` a Wasm module claims (RFC 0001 6i).
         || module_claims(houses, ext_modules, entity.owner(), vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
-        || entity.mission.current().known() == Some(MissionType::Sabotage)
+        || entities.mission_at(slot).current().known() == Some(MissionType::Sabotage)
         || !interner.object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
                 crate::sim::combat::veterancy::holds_c4(entity.veterancy.rank_kind(), object)
@@ -3749,12 +3768,12 @@ fn guard_queues_sabotage(
     }
     // A dying building is the null Target native's detach leaves.
     matches!(
-        entities.attack_target_of(id),
+        entities.attack_target_at(slot).target(),
         Some(crate::sim::combat::TargetKind::Entity(target)) if entities
-            .get_with_status(target)
-            .is_some_and(|(target, status)| target.category() == EntityCategory::Structure
-                && !status.is_dying()
-                && target.is_alive())
+            .get_with_core(target)
+            .is_some_and(|(target, core)| target.category() == EntityCategory::Structure
+                && !core.status().is_dying()
+                && core.is_alive())
     )
 }
 

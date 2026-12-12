@@ -173,7 +173,11 @@ pub(super) fn object_attack_is_admitted(
         rules,
         actor,
         kind,
-        &combat_weapon::attacker_facts(actor, kind),
+        &combat_weapon::attacker_facts(
+            actor,
+            sim.entities().mission(actor.stable_id()).unwrap_or_default(),
+            kind,
+        ),
         Some(&TargetKind::Entity(target_id)),
         sim.entities(),
         sim.terrain_objects(),
@@ -542,8 +546,9 @@ pub(in crate::app::input) fn attack_action_with(
             })
                 || kind.emp_pulse_cannon
                 || kind.is_limpet_mine
-                || actor.mission.current().known()
-                    == Some(crate::sim::mission::MissionType::Selling))
+                || sim.entities().mission(actor.stable_id()).is_some_and(|mission| {
+                    mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
+                }))
         {
             action = AttackAction::None;
         }
@@ -1010,7 +1015,7 @@ pub fn resolved_unit_in_range(
     }
     // A world without resolved terrain takes the shared mapless answer;
     // production maps take the native owner above.
-    let Some(actor) = sim.entities().get(actor_id) else {
+    let Some((actor, actor_hot)) = sim.entities().get_with_hot(actor_id) else {
         return false;
     };
     let Some(object) = sim.interner().object_type(actor.type_ref(), rules) else {
@@ -1020,7 +1025,7 @@ pub fn resolved_unit_in_range(
         rules,
         actor,
         object,
-        &crate::sim::combat::combat_weapon::attacker_facts(actor, object),
+        &crate::sim::combat::combat_weapon::attacker_facts(actor, actor_hot.mission(), object),
         selection_target,
         sim.entities(),
         sim.terrain_objects(),

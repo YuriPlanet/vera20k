@@ -100,14 +100,14 @@ impl SimTeamCoordinateMove for Simulation {
                 let Some(team) = vm.teams.get(&team_id) else {
                     break 'walk;
                 };
-                let Some((mut entity, mut status)) = self.entities().get_with_status(member) else {
+                let Some((mut entity, mut hot)) = self.entities().get_with_hot(member) else {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = base_stray;
                 if member_awaits_join_up(
-                    entity,
-                    status,
+                    hot.status(),
+                    hot.health(),
                     initiated,
                     self.object_placement_scope_active(),
                 ) {
@@ -117,12 +117,11 @@ impl SimTeamCoordinateMove for Simulation {
                     if sent {
                         finished = false;
                     }
-                    let Some((joining, joining_status)) = self.entities().get_with_status(member)
-                    else {
+                    let Some((joining, joining_hot)) = self.entities().get_with_hot(member) else {
                         continue;
                     };
                     entity = joining;
-                    status = joining_status;
+                    hot = joining_hot;
                     initiated = team_member_initiated(
                         self.team_script_vm().vm(),
                         team_id,
@@ -132,9 +131,10 @@ impl SimTeamCoordinateMove for Simulation {
                     base_stray = team_stray(self.team_script_vm().vm(), team_id, rules);
                     stray = base_stray;
                 }
+                let status = hot.status();
                 let unload = MissionType::Unload as i32;
-                let unloading = entity.mission.effective().raw() == unload
-                    || entity.mission.queued().raw() == unload;
+                let unloading = hot.mission().effective().raw() == unload
+                    || hot.mission().queued().raw() == unload;
                 if unloading {
                     finished = false;
                 }
@@ -142,6 +142,7 @@ impl SimTeamCoordinateMove for Simulation {
                     || !member_is_live_joined(
                         entity,
                         status,
+                        hot.health(),
                         initiated,
                         self.object_placement_scope_active(),
                     )
@@ -215,7 +216,7 @@ impl SimTeamCoordinateMove for Simulation {
                     }
                 }
                 if near {
-                    if entity.mission.effective() == MissionId::from_known(MissionType::Move) {
+                    if hot.mission().effective() == MissionId::from_known(MissionType::Move) {
                         let still_moving = entity.navigation.nav_com().is_some_and(|nav| {
                             team_member_distance(
                                 self.entities(),
@@ -255,12 +256,14 @@ impl SimTeamCoordinateMove for Simulation {
                         self.team_member_clear_target(member, rules);
                         self.apply_call_follow_ups(rules, frame_effects);
                         cached_focus = None;
-                        let Some(recalled) = self.entities().get(member) else {
+                        let Some((recalled, recalled_hot)) = self.entities().get_with_hot(member)
+                        else {
                             continue;
                         };
                         entity = recalled;
+                        hot = recalled_hot;
                     }
-                    if entity.mission.effective() != MissionId::from_known(MissionType::Move) {
+                    if hot.mission().effective() != MissionId::from_known(MissionType::Move) {
                         self.team_member_queue_mission(member, MissionType::Move, rules);
                         self.team_member_commence(member, rules);
                         cached_focus = None;

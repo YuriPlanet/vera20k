@@ -695,12 +695,12 @@ fn specific_prerequisite_on_map(
         .buildings()
         .iter()
         .rev()
-        .filter_map(|&id| entities.get_with_status(id))
-        .find(|(building, status)| {
-            !status.in_limbo()
+        .filter_map(|&id| entities.get_with_hot(id))
+        .find(|(building, hot)| {
+            !hot.status().in_limbo()
                 && building.building_online()
-                && building.mission.current() != selling
-                && building.mission.queued() != selling
+                && hot.mission().current() != selling
+                && hot.mission().queued() != selling
         })
         .is_some_and(|(building, _)| {
             building
@@ -1494,12 +1494,13 @@ fn factory_candidates<'a>(
         .buildings()
         .iter()
         .filter_map(move |&id| {
-            let (building, status) = entities.get_with_status(id)?;
+            let (building, hot) = entities.get_with_hot(id)?;
+            let status = hot.status();
             let building_type = entity_object_type(interner, building, rules)?;
             let factory_type = building_type.factory_type()?;
             (!status.in_limbo()
-                && building.mission.effective() != selling
-                && building.mission.queued() != selling)
+                && hot.mission().effective() != selling
+                && hot.mission().queued() != selling)
                 .then_some(FactoryCandidate {
                     id,
                     building,

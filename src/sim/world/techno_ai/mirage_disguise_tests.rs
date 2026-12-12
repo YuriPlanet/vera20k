@@ -226,7 +226,7 @@ fn whole_unit_fixture(
         let id = fixture.id(&inherited["setup"][role]).unwrap();
         assert_eq!(actors[role]["pointer"], roles[role]);
         pointers.insert(roles[role].as_str().unwrap().to_owned(), id);
-        let entity = fixture.sim.substrate.entities.get(id).unwrap();
+        let (entity, entity_core) = fixture.sim.substrate.entities.get_with_core(id).unwrap();
         assert_eq!(
             fixture.sim.interner.resolve(entity.type_ref()),
             actors[role]["type_name"]
@@ -236,7 +236,7 @@ fn whole_unit_fixture(
             json!([position.x, position.y, position.z]),
             actors[role]["xyz"]
         );
-        assert_eq!(json!(entity.health.current()), actors[role]["health"]);
+        assert_eq!(json!(entity_core.health().current()), actors[role]["health"]);
         if actors[role]["limbo"] != 0 {
             assert_eq!(
                 role, "candidate",
@@ -294,7 +294,7 @@ fn whole_unit_fixture(
             enemy
         };
         let type_ref = fixture.sim.interner.intern(&object.id);
-        let mut entity = GameEntity::new_at_frame_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             id,
             (x / 256) as u16,
             (y / 256) as u16,
@@ -320,7 +320,6 @@ fn whole_unit_fixture(
             .position
             .set_sub_y_for_test(SimFixed::from_num(y % 256));
         entity.position.set_exact_z_leptons_for_test(Some(z));
-        let mut hot = crate::sim::entity_store::HotRow::default();
         hot.configure_body_facing_rot(entity.category(), object.turret_rot);
         let status = hot.status_mut_for_test();
         status
@@ -337,7 +336,8 @@ fn whole_unit_fixture(
         if role == "mirage" {
             fixture.actor = id;
             let foot = &first["foot_before"];
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut_for_test()
+                .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(signed(&foot["mission"])),
                 suspended: MissionId::NONE,
                 queued: MissionId::from_raw(signed(&foot["queued"])),
@@ -501,14 +501,15 @@ fn assert_whole_unit_state(
         &row[boundary],
         name,
     );
-    let (actor, status) = fixture
+    let (actor, actor_core) = fixture
         .sim
         .substrate
         .entities
-        .get_with_status(fixture.actor)
+        .get_with_core(fixture.actor)
         .unwrap();
+    let status = actor_core.status();
     assert_eq!(
-        json!(actor.health.current()),
+        json!(actor_core.health().current()),
         row[boundary]["health"],
         "{name}: HP"
     );

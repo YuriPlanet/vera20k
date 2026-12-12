@@ -61,8 +61,9 @@ pub(crate) fn defer_unit_death(
         return None;
     }
     let started = entities.unit_death_counter_mut(id)?.start();
-    let (entity, status) = entities.get_mut_with_status(id)?;
-    entity.health.set(1);
+    let (_, mut hot) = entities.hot_slot_mut(id)?;
+    let (status, health) = hot.status_and_health_mut();
+    health.set(1);
     status.lifecycle_mut().restore_alive();
     Some(started)
 }

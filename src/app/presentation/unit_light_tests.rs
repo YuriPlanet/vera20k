@@ -41,7 +41,7 @@ fn unit_body_light_matches_original_bridge_side_and_weather_controls() {
         let mut sim = Simulation::new();
         let owner = sim.intern("OWNER");
         let kind = sim.intern("TANK");
-        let mut unit = GameEntity::new_at_frame_zero_for_test(
+        let (mut unit, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             40,
             50,
@@ -61,7 +61,7 @@ fn unit_body_light_matches_original_bridge_side_and_weather_controls() {
             y: xyz[1].as_i64().unwrap() as i32,
             z: xyz[2].as_i64().unwrap() as i32,
         });
-        let mut status = crate::sim::entity_store::HotStatus::default();
+        let status = hot.status_mut_for_test();
         status.set_on_bridge_for_test(flag("on_bridge"));
         status
             .lifecycle_mut_for_test()
@@ -85,13 +85,7 @@ fn unit_body_light_matches_original_bridge_side_and_weather_controls() {
         let hash = sim.state_hash();
         let dummy = terrain.shared_cell_dummy().snapshot();
         let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
-        let record = ObjectRecord::of_test_in_with_hot(
-            &unit,
-            crate::sim::movement::FacingClass::default(),
-            status,
-            Some(&terrain),
-            &rules,
-        );
+        let record = ObjectRecord::of_test_in_with_row(&unit, hot, Some(&terrain), &rules);
         let extra = body_extra_light(&record, &rules, &sim, Some(&cells));
         assert_eq!(
             int("word").wrapping_add(extra),
@@ -127,7 +121,7 @@ fn a_smoothed_tank_reads_its_side_cell_where_it_is_drawn() {
     let mut sim = Simulation::new();
     let owner = sim.intern("OWNER");
     let kind = sim.intern("TANK");
-    let mut unit = GameEntity::new_at_frame_zero_for_test(
+    let (mut unit, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         2,
         2,
@@ -147,7 +141,7 @@ fn a_smoothed_tank_reads_its_side_cell_where_it_is_drawn() {
         z: 0,
     });
     let cells = NativeCellQuery::isolated(&terrain);
-    let record = ObjectRecord::of_test_in(&unit, Some(&terrain), &rules);
+    let record = ObjectRecord::of_test_in_with_row(&unit, hot, Some(&terrain), &rules);
     let drawn_in_side_cell = DriveCoord {
         x: 3 * 256 + 16,
         y: 2 * 256 + 128,
@@ -200,7 +194,7 @@ fn a_smoothed_aircraft_reads_its_height_where_it_is_drawn() {
     );
     let owner = sim.intern("OWNER");
     let kind = sim.intern("PLANE");
-    let mut plane = GameEntity::new_at_frame_zero_for_test(
+    let (mut plane, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         2,
         2,
@@ -220,7 +214,7 @@ fn a_smoothed_aircraft_reads_its_height_where_it_is_drawn() {
         z: 1000,
     });
     let cells = NativeCellQuery::isolated(&terrain);
-    let record = ObjectRecord::of_test_in(&plane, Some(&terrain), &rules);
+    let record = ObjectRecord::of_test_in_with_row(&plane, hot, Some(&terrain), &rules);
     assert_eq!(record.place.flight_height, 1000);
     let over_the_cliff_top = DriveCoord {
         x: 3 * 256 + 16,
@@ -381,7 +375,7 @@ fn ares_deactivate_dims_replace_the_stock_unit_halving() {
     for (id, name) in [(1, "TANK"), (2, "ROBO")] {
         let kind = sim.intern(name);
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 40,
                 50,

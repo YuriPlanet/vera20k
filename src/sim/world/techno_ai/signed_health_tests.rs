@@ -41,9 +41,6 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
         entity.set_type_ref_for_test(sim.interner.intern("SIGNED"));
         entity.set_owner_for_test(sim.interner.intern("A"));
         entity
-            .health
-            .set_for_test(input["current"].as_i64().unwrap() as i32);
-        entity
             .building_art
             .set_damage_state_active_for_test(input["old_flag"].as_u64().unwrap_or(1) == 1);
         if let Some(xy) = input["xy"].as_array() {
@@ -67,6 +64,11 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
         }
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(1)
+            .unwrap()
+            .set_for_test(input["current"].as_i64().unwrap() as i32);
         if input["on_bridge"].is_boolean() {
             sim.substrate
                 .entities
@@ -102,9 +104,9 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             1,
             &rules,
         );
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, core) = sim.substrate.entities.get_with_core(1).unwrap();
         assert_eq!(
-            entity.health.current(),
+            core.health().current(),
             row["output"]["actual"].as_i64().unwrap() as i32,
             "{row}"
         );
@@ -156,9 +158,6 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     let mut entity = GameEntity::test_default(1, "SIGNED", "Americans", 2, 2);
     entity.set_type_ref_for_test(sim.interner.intern("SIGNED"));
     entity.set_owner_for_test(sim.interner.intern("Americans"));
-    entity
-        .health
-        .set_for_test(input["current"].as_i64().unwrap() as i32);
     entity.set_category_for_test(if input["kind"] == "building" {
         EntityCategory::Structure
     } else {
@@ -166,6 +165,11 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     });
     let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(input["current"].as_i64().unwrap() as i32);
     sim.substrate
         .entities
         .status_mut_for_test(id)
@@ -220,9 +224,9 @@ fn production_self_heal_matches_original_signed_cadence_and_increment() {
             1,
             &rules,
         );
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, core) = sim.substrate.entities.get_with_core(1).unwrap();
         assert_eq!(
-            entity.health.current(),
+            core.health().current(),
             row["output"]["actual"].as_i64().unwrap() as i32,
             "{row}"
         );
@@ -252,7 +256,7 @@ fn production_self_heal_matches_original_signed_cadence_and_increment() {
         }));
         assert!(result.is_ok(), "a native IDIV fault is no heal: {row}");
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().health.current(),
+            sim.substrate.entities.health(1).unwrap().current(),
             row["input"]["current"].as_i64().unwrap() as i32
         );
     }
@@ -281,7 +285,7 @@ fn whole_object_ai_keeps_wrapping_self_heal_and_signed_frame_period() {
         let (mut sim, rules) = fixture(row);
         sim.object_ai_stage(Some(&rules));
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().health.current(),
+            sim.substrate.entities.health(1).unwrap().current(),
             row["output"]["actual"].as_i64().unwrap() as i32,
             "{row}"
         );
@@ -306,13 +310,17 @@ fn building_damage_fire_runs_before_yellow_crossing_selfheal() {
     );
     building.set_type_ref_for_test(sim.interner.intern("B"));
     building.set_owner_for_test(sim.interner.intern("A"));
-    building.health.set_for_test(50);
     sim.substrate.entities.insert(building);
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(50);
     sim.reveal(id);
     sim.session.set_binary_frame_for_test(900);
     sim.object_ai_stage(Some(&rules));
-    let building = sim.entities().get(id).unwrap();
-    assert_eq!(building.health.current(), 51);
+    let (building, core) = sim.entities().get_with_core(id).unwrap();
+    assert_eq!(core.health().current(), 51);
     assert!(
         building.damage_fires.is_active(),
         "43FC39 precedes6FA756 INC"

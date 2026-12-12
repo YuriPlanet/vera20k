@@ -266,14 +266,14 @@ fn unit_authoritative_fire_kills_target_via_advance_tick() {
         .get_mut(2)
         .unwrap()
         .mark_live_contact_with(1);
-    let start_hp = sim.substrate.entities.get(2).unwrap().health.current();
+    let start_hp = sim.substrate.entities.health(2).unwrap().current();
     let mut fired = false;
     let mut target_gone = false;
     for _ in 0..400 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
-        match sim.substrate.entities.get(2) {
-            Some(t) => {
-                if t.health.current() < start_hp {
+        match sim.substrate.entities.health(2) {
+            Some(h) => {
+                if h.current() < start_hp {
                     fired = true;
                 }
             }
@@ -357,9 +357,8 @@ fn save_load_round_trip_on_kill_tick() {
         Some(FacingClass::new(toward_target, 100));
     sim.substrate
         .entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .unwrap()
-        .health
         .set_for_test(10);
 
     sim.advance_tick(&[], Some(&rules), None, None, 67); // kill tick

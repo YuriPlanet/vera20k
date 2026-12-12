@@ -397,10 +397,10 @@ fn compute_pre_move_one(
                                     && entity.active_tube().is_none(),
                                 "steady entity {stable_id} failed basic steady invariants"
                             );
-                            debug_assert!(!entity.mission_handler_due_with(status, frame));
+                            debug_assert!(!view.entities.mission_handler_due_at(slot, frame));
                             debug_assert!(view.entities.attack_target_at(slot).target().is_none());
-                            debug_assert_eq!(entity.mission.queued(), MissionId::NONE);
-                            debug_assert_eq!(entity.health.current(), actual_health);
+                            debug_assert_eq!(view.entities.mission_at(slot).queued(), MissionId::NONE);
+                            debug_assert_eq!(view.entities.health_at(slot).current(), actual_health);
                             debug_assert_eq!(actual_health < object.strength, summary.is_hurt());
                             debug_assert_eq!(status.on_bridge(), summary.on_bridge());
                             debug_assert_eq!(object.is_gattling, summary.is_gattling());
@@ -515,7 +515,7 @@ fn compute_pre_move_one(
     // A due handler that only arms the dispatch timer (Move, Guard/Sticky, or
     // no-op Attack) is planned with the visit; any other due handler sends the
     // object to the serial walk.
-    let due_handler = if entity.mission_handler_due_with(status, frame) {
+    let due_handler = if view.entities.mission_handler_due_at(slot, frame) {
         if serial_handler {
             return PreMovePlan::DeferredFullAi;
         }
@@ -545,6 +545,7 @@ fn compute_pre_move_one(
             view.overlay_registry,
             entity,
             status,
+            view.entities.mission_at(slot),
             object,
             stable_id,
             view.rules,
@@ -677,13 +678,14 @@ fn compute_pre_move_one(
     // The commit recovers the estimate (Techno6F9F6E) as the counted visit
     // does. An object no visit writes before its commit reads the same
     // estimate and health there.
-    let actual_health = entity.health.current();
+    let core = view.entities.core_at(slot);
+    let actual_health = core.health().current();
     let recovers = view
         .entities
         .estimated_health_at(slot)
         .recovers(actual_health, frame);
     let recover_health = recovers.then_some(actual_health);
-    let attack_target = view.entities.attack_target_at(slot).target();
+    let attack_target = core.attack_target().target();
     let has_target = attack_target.is_some();
     let watch_target_id = match attack_target {
         Some(crate::sim::combat::TargetKind::Entity(tid)) => Some(tid),
@@ -694,7 +696,7 @@ fn compute_pre_move_one(
         .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
         .map_or(i32::MAX, |object| object.strength);
     let plan_deps = (u8::from(has_target) * DEP_HAS_TARGET)
-        | (u8::from(entity.mission.queued() != MissionId::NONE) * DEP_HAS_QUEUED)
+        | (u8::from(view.entities.mission_at(slot).queued() != MissionId::NONE) * DEP_HAS_QUEUED)
         | (u8::from(actual_health < object_strength) * DEP_HURT)
         | (u8::from(status.on_bridge()) * DEP_ON_BRIDGE);
     // The handler's, the scan's and the recover's writes clear the quiet
@@ -2365,9 +2367,8 @@ mod tests {
             .expect("assign attack target");
             sim.substrate
                 .entities
-                .get_mut(atk)
+                .mission_mut_for_test(atk)
                 .unwrap()
-                .mission
                 .set_current_for_test(
                     MissionId::from_known(crate::sim::mission::MissionType::Attack),
                     0,
@@ -2572,12 +2573,12 @@ mod tests {
             .spawn_object("MTNK", "Russians", 18, 10, 0, &rules)
             .expect("spawn enemy");
         {
-            let entity = sim.substrate.entities.get_mut(unit).unwrap();
+            let health = sim.substrate.entities.health_mut_for_test(unit).unwrap();
             // A slightly damaged tank stays awake (never sleeps) while still
             // becoming STEADY, so its upcoming AreaGuard dispatch runs through
             // `compute_pre_move_one`'s steady due-handler arm -> DeferredFullAi.
-            let hp = entity.health.current();
-            entity.health.set_for_test(hp - 1);
+            let hp = health.current();
+            health.set_for_test(hp - 1);
         }
         let now = sim.session.binary_frame();
         let _ = sim.mission_queue_exact(
@@ -2604,9 +2605,8 @@ mod tests {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(unit)
+                .mission(unit)
                 .expect("unit alive")
-                .mission
                 .current()
                 .known(),
             Some(crate::sim::mission::MissionType::AreaGuard),

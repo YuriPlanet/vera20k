@@ -853,14 +853,14 @@ fn tunnel_damage_smoke(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let strength = interner
         .object_type(entity.type_ref(), rules)
         .map_or(0, |object| object.strength);
-    let healthy = entity
-        .health
+    let healthy = core
+        .health()
         .compare_ratio(strength, rules.general.condition_yellow)
         == crate::util::native_x87::MaskedX87Ordering::Greater;
     if healthy || tunnel_height(&substrate.entities, terrain, id) < -10 {

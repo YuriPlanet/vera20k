@@ -41,7 +41,7 @@ fn infantry_body_light_respects_side_threshold_signed_height_and_weather() {
         let mut sim = Simulation::new();
         let owner = sim.intern("OWNER");
         let kind = sim.intern("E1");
-        let mut infantry = GameEntity::new_at_frame_zero_for_test(
+        let (mut infantry, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             20,
@@ -60,8 +60,7 @@ fn infantry_body_light_respects_side_threshold_signed_height_and_weather() {
             y: 5248,
             z,
         });
-        let mut status = crate::sim::entity_store::HotStatus::default();
-        status.set_on_bridge_for_test(on_bridge);
+        hot.status_mut_for_test().set_on_bridge_for_test(on_bridge);
         let mut normal = ScenarioLightProfileUnits::normal_default();
         normal.level_units = 32;
         let mut ion = ScenarioLightProfileUnits::ion_default();
@@ -97,13 +96,7 @@ fn infantry_body_light_respects_side_threshold_signed_height_and_weather() {
             height,
             "z={z}, OnBridge={on_bridge}: deck-relative height",
         );
-        let record = ObjectRecord::of_test_in_with_hot(
-            &infantry,
-            crate::sim::movement::FacingClass::default(),
-            status,
-            Some(&terrain),
-            &rules,
-        );
+        let record = ObjectRecord::of_test_in_with_row(&infantry, hot, Some(&terrain), &rules);
         let extra = body_extra_light(&record, &rules, &sim, Some(&cells));
         // An empty light grid explicitly supplies the native top1000 prior.
         assert_eq!(

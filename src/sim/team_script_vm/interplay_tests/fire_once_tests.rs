@@ -130,14 +130,6 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
             actor
                 .position
                 .set_exact_z_leptons_for_test(Some(integer(&xyz[2])));
-            actor.health.set_for_test(integer(&before["health"]));
-            actor
-                .mission
-                .set_handler_state_for_test(integer(&before["status"]) as u32);
-            actor.mission.write_dispatch_epilogue_for_test(
-                integer(&before["dispatch_timer"][0]),
-                integer(&before["dispatch_timer"][2]),
-            );
             actor.set_archive_target(target(&before["archive"], targets));
             actor
                 .navigation
@@ -175,6 +167,19 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
                 timer(&before["sequence_timer"]),
                 integer(&before["sequence_timer"][3]),
                 1,
+            );
+            sim.entities_mut_for_test()
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(integer(&before["health"]));
+            let mission = sim
+                .entities_mut_for_test()
+                .mission_mut_for_test(id)
+                .unwrap();
+            mission.set_handler_state_for_test(integer(&before["status"]) as u32);
+            mission.write_dispatch_epilogue_for_test(
+                integer(&before["dispatch_timer"][0]),
+                integer(&before["dispatch_timer"][2]),
             );
             sim.entities_mut_for_test()
                 .rearm_timer_mut_for_test(id)
@@ -255,9 +260,9 @@ fn assert_boundary(
         .iter()
         .zip(row["after"]["members"].as_array().unwrap())
     {
-        let actor = sim.entities().get(id).unwrap();
+        let (actor, actor_hot) = sim.entities().get_with_hot(id).unwrap();
         assert_eq!(
-            label(sim.entities().attack_target_of(id), targets),
+            label(actor_hot.attack_target().target(), targets),
             after["target"],
             "{name}: target"
         );
@@ -269,17 +274,17 @@ fn assert_boundary(
             "{name}: archive"
         );
         assert_eq!(
-            actor.mission.current().raw(),
+            actor_hot.mission().current().raw(),
             integer(&after["mission"]),
             "{name}: current"
         );
         assert_eq!(
-            actor.mission.queued().raw(),
+            actor_hot.mission().queued().raw(),
             integer(&after["queued_mission"]),
             "{name}: queued"
         );
         assert_eq!(
-            actor.mission.handler_state(),
+            actor_hot.mission().handler_state(),
             integer(&after["status"]) as u32,
             "{name}: status"
         );
@@ -289,14 +294,14 @@ fn assert_boundary(
             "{name}: burst"
         );
         assert_eq!(
-            sim.entities().rearm_timer(id).unwrap().timer(),
+            actor_hot.rearm_timer().timer(),
             timer(&after["rearm_timer"]),
             "{name}: rearm"
         );
         assert_eq!(
             [
-                actor.mission.dispatch_timer().start_frame(),
-                actor.mission.dispatch_timer().delay()
+                actor_hot.mission().dispatch_timer().start_frame(),
+                actor_hot.mission().dispatch_timer().delay()
             ],
             [
                 integer(&after["dispatch_timer"][0]),
@@ -399,10 +404,11 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
         assert_eq!(row["native_vtables_unchanged"], true);
         assert_eq!(row["rng_calls"], json!([]));
         let (mut sim, members, targets, team) = fixture(row, &retail.rules);
-        let source = sim.entities().get(members[0]).unwrap();
+        let (source, source_hot) = sim.entities().get_with_hot(members[0]).unwrap();
         let snap = build_attacker_snapshot(
             source,
-            sim.entities().body_facing(members[0]).unwrap(),
+            source_hot.body_facing(),
+            source_hot.mission(),
             TargetKind::Entity(targets[0]),
             None,
         );

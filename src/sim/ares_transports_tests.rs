@@ -100,7 +100,7 @@ fn an_open_topped_transport_payload_rides_on_guard() {
         .cargo()
         .unwrap()
         .passengers()[0];
-    let mission = &sim.substrate.entities.get(rider).unwrap().mission;
+    let mission = sim.substrate.entities.mission(rider).unwrap();
     assert_eq!(
         mission.current().known(),
         Some(crate::sim::mission::MissionType::Guard)

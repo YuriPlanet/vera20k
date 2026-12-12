@@ -118,11 +118,11 @@ impl<'a> StructureAvoidance<'a> {
     }
 
     fn is_live_passive_structure(&self, entity_id: u64) -> bool {
-        let Some(target) = self.entities.get(entity_id) else {
+        let Some((target, core)) = self.entities.get_with_core(entity_id) else {
             return false;
         };
         target.category() == EntityCategory::Structure
-            && target.is_alive()
+            && core.is_alive()
             && !self
                 .interner
                 .object_type(target.type_ref(), self.rules)
@@ -143,10 +143,10 @@ impl<'a> StructureAvoidance<'a> {
         let owner = self.view.owner;
         let mut friendly_block = false;
         for occ in cell_occ.iter_layer(MovementLayer::Ground) {
-            let Some(building) = self.entities.get(occ.entity_id) else {
+            let Some((building, core)) = self.entities.get_with_core(occ.entity_id) else {
                 continue;
             };
-            if building.category() != EntityCategory::Structure || !building.is_alive() {
+            if building.category() != EntityCategory::Structure || !core.is_alive() {
                 continue;
             }
             let obj = self.interner.object_type(building.type_ref(), self.rules);

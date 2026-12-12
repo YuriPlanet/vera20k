@@ -136,6 +136,7 @@ impl HudFacts {
     pub(crate) fn capture(
         entity: &crate::sim::game_entity::GameEntity,
         status: crate::sim::entity_store::HotStatus,
+        health: crate::sim::combat::Health,
         at: &crate::app::presentation::frame::Capture<'_>,
         location: DriveCoord,
     ) -> Self {
@@ -251,7 +252,7 @@ impl HudFacts {
                     sim.house_alliances()
                         .is_allied(sim.interner(), viewer, entity.owner())
                 }) {
-                StatusInfo::capture(entity, object, rules, at.binary_frame)
+                StatusInfo::capture(entity, health, object, rules, at.binary_frame)
             } else {
                 StatusInfo::default()
             },
@@ -372,6 +373,7 @@ struct StatusInfo {
 impl StatusInfo {
     fn capture(
         entity: &crate::sim::game_entity::GameEntity,
+        health: crate::sim::combat::Health,
         object: Option<&crate::rules::object_type::ObjectType>,
         rules: &RuleSet,
         frame: u32,
@@ -390,7 +392,7 @@ impl StatusInfo {
             .map(|remaining| remaining / FRAMES_PER_SECOND);
         // Building repair: the repair's own owner answers what is left.
         let repair = (entity.category() == EntityCategory::Structure)
-            .then(|| crate::sim::production::repair_remaining(entity, object, rules, frame))
+            .then(|| crate::sim::production::repair_remaining(entity, health, object, rules, frame))
             .flatten()
             .map(|(frames, cost)| (frames / FRAMES_PER_SECOND, cost));
         Self {
@@ -4250,7 +4252,7 @@ mod tests {
                     sim.fog_mut_for_test()
                         .reveal_cells_for_owner(player, [(20, 20)]);
                 }
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                     1,
                     20,
                     20,
@@ -4279,12 +4281,10 @@ mod tests {
                     .set_discovered_by_current_house_for_test(
                         input["discovered"].as_bool().unwrap(),
                     );
-                sim.entities_mut_for_test().insert(entity);
-                sim.entities_mut_for_test()
-                    .status_mut_for_test(1)
-                    .unwrap()
+                hot.status_mut_for_test()
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(false);
+                sim.entities_mut_for_test().insert_pair((entity, hot));
                 sim.resubmit_entity_display_for_test(1);
                 sim.session_mut_for_test()
                     .set_current_house_for_test(Some(player));
@@ -4357,7 +4357,7 @@ mod tests {
             assert!(sim.fog().is_cell_revealed(viewer, 20, 20));
             assert!(!sim.fog().is_cell_visible(viewer, 20, 20));
         }
-        let entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             20,
             20,
@@ -4371,12 +4371,10 @@ mod tests {
             5,
             false,
         );
-        sim.entities_mut_for_test().insert(entity);
-        sim.entities_mut_for_test()
-            .status_mut_for_test(1)
-            .unwrap()
+        hot.status_mut_for_test()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(viewer));
         let frame = frame_of(&sim);

@@ -188,11 +188,11 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
     let initial_health = scenario
         .runtime
         .simulation
-        .test_parts().substrate
+        .test_parts()
+        .substrate
         .entities
-        .get(plant)
+        .health(plant)
         .unwrap()
-        .health
         .current();
     let mut closest = i32::MAX;
     let mut held_target = false;
@@ -201,9 +201,14 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
     for frame in 0..900u32 {
         retail_frame(&mut scenario, Vec::new());
         let sim = &scenario.runtime.simulation;
-        let entity = sim.test_parts().substrate.entities.get(kirov).expect("Kirov lives");
+        let (_, kirov_hot) = sim
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_hot(kirov)
+            .expect("Kirov lives");
         assert_eq!(
-            entity.mission.current(),
+            kirov_hot.mission().current(),
             MissionId::from_known(MissionType::Hunt),
             "frame {frame}"
         );
@@ -220,10 +225,11 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
         let at = center(sim, kirov);
         closest = closest.min(((at.x - goal.x) as f64).hypot((at.y - goal.y) as f64) as i32);
         damaged |= sim
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(plant)
-            .is_none_or(|target| target.health.current() < initial_health);
+            .health(plant)
+            .is_none_or(|health| health.current() < initial_health);
         if held_target && fired && damaged && closest < 256 {
             return;
         }
@@ -286,7 +292,7 @@ fn retail_dustbowl_floating_disc_lasers_a_tank_from_range() {
         )
     };
     let sim = &scenario.runtime.simulation;
-    let strength = sim.test_parts().substrate.entities.get(tank).unwrap().health.current();
+    let strength = sim.test_parts().substrate.entities.health(tank).unwrap().current();
     let mut orders = vec![CommandEnvelope::new(
         sim.test_parts().interner.get("Americans").expect("house"),
         sim.test_parts().session.tick() + 1,
@@ -300,15 +306,20 @@ fn retail_dustbowl_floating_disc_lasers_a_tank_from_range() {
     for frame in 0..600u32 {
         retail_frame(&mut scenario, std::mem::take(&mut orders));
         let sim = &scenario.runtime.simulation;
-        let Some(target) = sim.test_parts().substrate.entities.get(tank) else {
+        let Some(target_health) = sim.test_parts().substrate.entities.health(tank) else {
             damaged = true;
             break;
         };
-        damaged |= target.health.current() < strength;
-        let entity = sim.test_parts().substrate.entities.get(disc).expect("Disc lives");
+        damaged |= target_health.current() < strength;
+        let disc_mission = sim
+            .test_parts()
+            .substrate
+            .entities
+            .mission(disc)
+            .expect("Disc lives");
         if frame > 0 {
             assert_eq!(
-                entity.mission.current(),
+                disc_mission.current(),
                 MissionId::from_known(MissionType::Attack),
                 "frame {frame}"
             );

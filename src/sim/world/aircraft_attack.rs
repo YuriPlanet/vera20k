@@ -241,8 +241,11 @@ pub(crate) fn aircraft_approach_face(
         .expect("live approach Target")
     } else {
         let object = interner.object_type(entity.type_ref(), rules).unwrap();
-        let body_facing = entities.body_facing(id).expect("aircraft approach owner");
-        let snap = crate::sim::combat::build_attacker_snapshot(entity, body_facing, target, None);
+        let slot = entities.slot_of(id).expect("aircraft approach owner");
+        let body_facing = entities.body_facing_at(slot);
+        let mission = entities.mission_at(slot);
+        let snap =
+            crate::sim::combat::build_attacker_snapshot(entity, body_facing, mission, target, None);
         let origin = fire_coord::fire_coordinate(
             &*entities,
             interner,
@@ -360,9 +363,15 @@ impl attack_mission::ExitHost for WorldExit<'_> {
     /// 418CAD..418CB4: a linked plane with ammunition retreats when its
     /// designated target has gone away. The manager link remains until removal.
     fn retreat(&mut self) {
-        let entity = self.sim.substrate.entities.get_mut(self.id).unwrap();
+        let (entity, mission) = self
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(self.id)
+            .unwrap();
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
+            mission,
             MissionId::from_known(MissionType::Retreat),
         );
     }

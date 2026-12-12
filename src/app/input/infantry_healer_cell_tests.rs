@@ -80,9 +80,9 @@ fn retail_healing_infantry_ctrl_cell_guards_the_clicked_post() {
         "input queries must not change gameplay or RNG"
     );
     assert!(sim.apply_command("Local", &click.commands[0], Some(&rules)));
-    let actor = sim.entities().get(actor).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(actor).unwrap();
     assert_eq!(
-        actor.mission.queued(),
+        actor_hot.mission().queued(),
         MissionId::from_known(MissionType::AreaGuard)
     );
     assert_eq!(actor.archive_target(), Some(TargetKind::Cell(5, 6)));

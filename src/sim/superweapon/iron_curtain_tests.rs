@@ -214,8 +214,8 @@ fn waypoint_curtain_calls_existing_infantry_and_organic_receivers_with_null_hous
         assert_eq!(event.attacker_id, RAD_NO_ATTACKER);
         assert_eq!(event.source_house, None);
         assert_eq!(event.receiver_flags.ignore_defenses, ignore_defenses);
-        let entity = sim.entities().get(id).unwrap();
-        assert_eq!(entity.health.current(), 0);
+        let (entity, core) = sim.entities().get_with_core(id).unwrap();
+        assert_eq!(core.health().current(), 0);
         assert!(entity.invulnerability.is_none());
     }
     // The infantryman is a corpse that keeps IsAlive; the dolphin's VERA-only
@@ -595,8 +595,8 @@ fn curtained_infantry_die_and_announce_each_loss() {
     let first_loss = position(|event| matches!(event, SimSoundEvent::UnitLost { .. }));
     assert!(launched < radar && radar < first_loss);
     for id in [first, second] {
-        let (infantry, infantry_status) = sim.substrate.entities.get_with_status(id).unwrap();
-        assert!(infantry_status.is_object_alive() && infantry.health.current() == 0);
+        let (infantry, infantry_core) = sim.substrate.entities.get_with_core(id).unwrap();
+        assert!(infantry_core.status().is_object_alive() && infantry_core.health().current() == 0);
         assert!(infantry.invulnerability.is_none());
     }
     assert!(!sim.substrate.entities.status(tank).unwrap().is_dying());
@@ -637,18 +637,18 @@ fn iron_curtain_effect_on_organics_selects_kill_invulnerable_or_ignore() {
             &mut crate::sim::world::FrameEffects::default()
         ));
         for id in [infantry, dolphin] {
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
             match behaviour {
                 "kill" => {
-                    assert_eq!(entity.health.current(), 0, "{effect}: killed");
+                    assert_eq!(core.health().current(), 0, "{effect}: killed");
                     assert!(entity.invulnerability.is_none(), "{effect}: not curtained");
                 }
                 "invulnerable" => {
-                    assert!(entity.health.current() > 0, "{effect}: survived");
+                    assert!(core.health().current() > 0, "{effect}: survived");
                     assert!(entity.invulnerability.is_some(), "{effect}: curtained");
                 }
                 _ => {
-                    assert!(entity.health.current() > 0, "ignore: survived");
+                    assert!(core.health().current() > 0, "ignore: survived");
                     assert!(entity.invulnerability.is_none(), "ignore: untouched");
                 }
             }

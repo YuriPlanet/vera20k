@@ -57,12 +57,12 @@ fn defeated_house_is_flagged_has_lost_and_its_stragglers_die() {
         assert_eq!(sim.houses[&survivor].has_won(), !local_loser);
         let remote = if local_loser { survivor } else { defeated };
         assert!(sim.houses[&remote].outcome().is_none());
-        let straggler = sim
+        let (straggler, straggler_hot) = sim
             .entities()
-            .get(1)
+            .get_with_hot(1)
             .expect("dead objects wait for the drain");
         assert_eq!(
-            straggler.health.current(),
+            straggler_hot.health().current(),
             0,
             "Blowup_All killed the straggler"
         );

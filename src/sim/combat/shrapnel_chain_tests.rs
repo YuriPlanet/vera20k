@@ -67,9 +67,8 @@ impl PrismScene {
             world
                 .substrate
                 .entities
-                .get_mut(victim)
+                .health_mut_for_test(victim)
                 .unwrap()
-                .health
                 .set_for_test(1);
         }
         if elite {
@@ -127,7 +126,7 @@ impl PrismScene {
                 self.world.interner.intern(""),
             ),
         };
-        let actor = self.world.substrate.entities.get(source).unwrap();
+        let (actor, actor_hot) = self.world.substrate.entities.get_with_hot(source).unwrap();
         let object = self
             .world
             .interner
@@ -145,7 +144,8 @@ impl PrismScene {
         let shot = world_fire::AdmittedFire {
             snap: build_attacker_snapshot(
                 actor,
-                self.world.substrate.entities.body_facing(source).unwrap(),
+                actor_hot.body_facing(),
+                actor_hot.mission(),
                 target,
                 None,
             ),

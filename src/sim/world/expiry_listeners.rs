@@ -690,7 +690,7 @@ mod tests {
 
     fn attacker(id: u64, target: u64) -> (GameEntity, crate::sim::entity_store::HotRow) {
         let entity = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
-        let base = crate::sim::entity_store::HotRow::constructed(0, entity.health.current());
+        let base = crate::sim::entity_store::HotRow::constructed(0, 100);
         let mut attack_target = crate::sim::combat::TarCom::default();
         attack_target.set_for_test(Some(TargetKind::Entity(target)));
         let hot = crate::sim::entity_store::HotRow::from_parts(
@@ -716,6 +716,8 @@ mod tests {
             base.body_facing(),
             attack_target,
             base.status(),
+            base.health(),
+            base.mission(),
         );
         (entity, hot)
     }

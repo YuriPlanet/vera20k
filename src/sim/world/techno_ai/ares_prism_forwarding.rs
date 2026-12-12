@@ -784,7 +784,7 @@ fn validate_support_tower(
         return false;
     }
     let now = binary_frame as i32;
-    let mission = entity.mission.effective();
+    let mission = entity_store.mission(slave).unwrap_or_default().effective();
     let busy = [
         MissionType::Attack,
         MissionType::Construction,
@@ -1169,15 +1169,21 @@ fn start_charge_anim(
         id,
         ACTIVE_ANIM_SLOT,
     );
-    let Some((entity, object)) = substrate
+    let Some((entity, health, object)) = substrate
         .entities
-        .get(id)
-        .and_then(|entity| Some((entity, interner.object_type(entity.type_ref(), rules)?)))
+        .get_with_core(id)
+        .and_then(|(entity, core)| {
+            Some((
+                entity,
+                core.health(),
+                interner.object_type(entity.type_ref(), rules)?,
+            ))
+        })
     else {
         return;
     };
     let damaged = requested_damage_state(
-        entity.health,
+        health,
         object.strength,
         rules.general.condition_yellow,
     );

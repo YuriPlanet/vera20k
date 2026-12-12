@@ -179,9 +179,10 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
+        let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return false;
         };
+        let status = core.status();
         if current_fly_height(
             entity,
             status.on_bridge(),
@@ -190,7 +191,7 @@ impl Simulation {
         {
             return false;
         }
-        if entity.health.current() > 0 {
+        if core.health().current() > 0 {
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
             if attacker.is_some() {
                 self.dispatch_object_tag_event(id, 38, Some(id), None, context.reborrow());
@@ -217,10 +218,10 @@ impl Simulation {
             if !self.substrate.entities.is_object_alive(id) {
                 return true;
             }
-            if let Some(entity) = self.substrate.entities.get_mut(id)
+            if let Some((entity, health)) = self.substrate.entities.get_mut_with_health(id)
                 && !entity.lift.swap_active()
             {
-                entity.health.set(0);
+                health.set(0);
             }
         }
         if let Some(entity) = self.substrate.entities.get_mut(id) {
@@ -337,10 +338,11 @@ pub(super) fn fly_crash_fall(
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let terrain = map.resolved_terrain.as_ref();
-    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
-    if entity.health.current() != 0 || current_fly_height(entity, status.on_bridge(), terrain) == 0
+    let status = core.status();
+    if core.health().current() != 0 || current_fly_height(entity, status.on_bridge(), terrain) == 0
     {
         return false;
     }
@@ -656,12 +658,13 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits};
-        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
+        let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return false;
         };
+        let status = core.status();
         let combat = &rules.combat_damage;
         let base = if combat.current_strength_damage {
-            entity.health.current()
+            core.health().current()
         } else {
             self.object_type(entity.type_ref(), rules)
                 .map_or(0, |object| object.strength)
@@ -947,9 +950,11 @@ pub(crate) fn aircraft_crash_smoke(
 ) {
     use crate::util::native_x87::MaskedX87Ordering::{Less, Unordered};
     let terrain = resolved_terrain.as_ref();
-    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
+    let status = core.status();
+    let health = core.health();
     // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets here.
     if entity.category() != EntityCategory::Aircraft || !status.is_object_alive() {
         return;
@@ -959,10 +964,7 @@ pub(crate) fn aircraft_crash_smoke(
     };
     // Stock's `test ah,1` (`0x0041509A`) takes an unordered ratio (0/0)
     // as red; Ares' `fcompi`/`jbe` (`0x10047BA6..0x10047BAA`) does not.
-    let red = match entity
-        .health
-        .compare_ratio(object.strength, rules.general.condition_red)
-    {
+    let red = match health.compare_ratio(object.strength, rules.general.condition_red) {
         Less => true,
         Unordered => !rules.ares(),
         _ => false,
@@ -977,7 +979,7 @@ pub(crate) fn aircraft_crash_smoke(
         let Some(smoke) = object
             .techno_combat()
             .damage()
-            .smoke(entity.health.current() > 0)
+            .smoke(health.current() > 0)
         else {
             return;
         };
@@ -986,7 +988,7 @@ pub(crate) fn aircraft_crash_smoke(
         (
             // `0x004150EF..0x00415102`: `AnimTypeClass::Find` of the literal.
             crate::rules::effect_asset_catalog::AIRCRAFT_SMOKE_ANIM,
-            if entity.health.current() != 0 { 10 } else { 80 },
+            if health.current() != 0 { 10 } else { 80 },
         )
     };
     let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);

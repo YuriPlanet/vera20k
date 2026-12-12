@@ -175,18 +175,20 @@ pub(crate) fn aircraft_may_leave_map(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> bool {
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return false;
     };
+    let status = hot.status();
+    let entity_mission = hot.mission();
     let target = crate::sim::combat::target_present(
         entities.attack_target_of(id),
         entities,
         terrain_objects,
     );
-    if target && entity.mission.current() != MissionId::from_known(MissionType::SpyplaneOverfly) {
+    if target && entity_mission.current() != MissionId::from_known(MissionType::SpyplaneOverfly) {
         return false;
     }
-    let mission = entity.mission.effective();
+    let mission = entity_mission.effective();
     if !status.in_playfield()
         || mission == MissionId::from_known(MissionType::ParadropApproach)
         || mission == MissionId::from_known(MissionType::ParadropOverfly)

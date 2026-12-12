@@ -1381,7 +1381,7 @@ pub fn receive_own_health_c4(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(id).map(|e| e.health.current()) else {
+    let Some(health) = entities.health(id).map(|h| h.current()) else {
         return;
     };
     let warhead = interner.intern(&rules.bridge_warheads.c4_name);

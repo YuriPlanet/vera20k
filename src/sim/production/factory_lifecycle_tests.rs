@@ -482,9 +482,8 @@ pub(super) fn retail_barracks_sale_runtime(
         spawn_structure(&mut sim, &rules, id, "Russians", name, x, y);
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(rules.object(name).unwrap().strength);
         sim.remove_entity_occupancy(id);
         super::tests::stamp_type_foundation(&mut sim, &rules, id);
@@ -1026,9 +1025,8 @@ fn retail_prerequisite_loss_refunds_after_the_factory_charge_sweep() {
             );
             sim.substrate
                 .entities
-                .get_mut(id)
+                .health_mut_for_test(id)
                 .unwrap()
-                .health
                 .set_for_test(rules.object(name).unwrap().strength);
             sim.remove_entity_occupancy(id);
             super::tests::stamp_type_foundation(&mut sim, rules, id);

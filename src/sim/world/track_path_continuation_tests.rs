@@ -127,7 +127,7 @@ fn words(queue: &FootPathQueue) -> Vec<i32> {
 }
 
 fn compare(sim: &Simulation, id: u64, row: &Value, outcome: Option<FootPathOutcome>) {
-    let e = sim.substrate.entities.get(id).unwrap();
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let state = &row["state"];
     let (destination, head, selector) = if row["input"]["family"] == "drive" {
         let d = e
@@ -173,8 +173,8 @@ fn compare(sim: &Simulation, id: u64, row: &Value, outcome: Option<FootPathOutco
                 p.blocked_timer().duration()
             ]),
         ),
-        ("mission", json!(e.mission.current().raw())),
-        ("queued", json!(e.mission.queued().raw())),
+        ("mission", json!(e_hot.mission().current().raw())),
+        ("queued", json!(e_hot.mission().queued().raw())),
     ];
     // A returned visit ends before head selection; a resumed one ran it, so
     // the head, selector and live path word are no longer the oracle's stop.
@@ -355,14 +355,14 @@ fn process_drive(sim: &mut Simulation, miner: u64, rules: &RuleSet) -> Result<bo
 /// Drive destination.
 fn assert_stopped_for_enter(sim: &Simulation, miner: u64) {
     use crate::sim::movement::track_process::TrackFamily;
-    let e = sim.substrate.entities.get(miner).unwrap();
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(miner).unwrap();
     assert_eq!(
-        e.mission.current(),
+        e_hot.mission().current(),
         MissionId::NONE,
         "the Teleporter arm ran"
     );
     assert_eq!(
-        e.mission.queued(),
+        e_hot.mission().queued(),
         MissionId::from_known(MissionType::Enter)
     );
     let loco = e.locomotor.as_ref().unwrap();

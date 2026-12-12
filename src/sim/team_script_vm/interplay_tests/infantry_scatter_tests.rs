@@ -22,9 +22,10 @@ fn infantry() -> GameEntity {
     e
 }
 
-fn set_mission(entity: &mut GameEntity, mission: MissionType) {
-    entity
-        .mission
+fn set_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(id)
+        .unwrap()
         .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
             current: MissionId::from_known(mission),
             suspended: MissionId::NONE,
@@ -96,7 +97,6 @@ fn damage_gates_match_original_execution() {
             flag("moving", false).then(|| DriveCoord::cell(6, 5, 0)),
         );
         victim.locomotor = Some(loco);
-        set_mission(&mut victim, MissionType::Guard);
         if flag("nav", false) {
             victim
                 .navigation
@@ -106,6 +106,7 @@ fn damage_gates_match_original_execution() {
         let type_ref = victim.type_ref();
         let victim_id = victim.stable_id();
         let mut sim = sim_with(victim);
+        set_mission(&mut sim, victim_id, MissionType::Guard);
         if flag("target", false) {
             sim.entities_mut_for_test()
                 .attack_target_mut_for_test(victim_id)

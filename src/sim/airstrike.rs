@@ -681,9 +681,9 @@ pub(crate) fn airstrike_pointer_expired(
         }))
         && substrate
             .entities
-            .get_with_status(expired)
-            .map_or(true, |(e, status)| {
-                !status.is_object_alive() || e.health.current() < 1
+            .core_of(expired)
+            .map_or(true, |core| {
+                !core.status().is_object_alive() || core.health().current() < 1
             });
     // A target pointer becoming invalid calls the strike off and plays the
     // abort voice (`AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound`,
@@ -785,8 +785,8 @@ pub(crate) fn airstrike_detach_preserves_target(
         .is_some_and(|m| m.target == Some(target))
         && substrate
             .entities
-            .get_with_status(target)
-            .is_some_and(|(e, status)| status.is_object_alive() && e.health.current() > 0)
+            .core_of(target)
+            .is_some_and(|core| core.status().is_object_alive() && core.is_alive())
 }
 
 impl Simulation {

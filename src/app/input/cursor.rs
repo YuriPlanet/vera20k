@@ -3160,9 +3160,9 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     .unwrap();
                 // A damaged friendly hut and a capturable hostile hut must
                 // still terminate this branch instead of taking those fallbacks.
-                sim.entity_mut_for_test(hut)
+                sim.entities_mut_for_test()
+                    .health_mut_for_test(hut)
                     .unwrap()
-                    .health
                     .set_for_test(150);
                 if relation == "allied" {
                     sim.house_alliances_mut_for_test()

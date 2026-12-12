@@ -1711,12 +1711,17 @@ fn batched_search(
         rules,
     )
     .ok()?;
+    // Resolve the actor's storage slot once and reuse it for both the
+    // redirect-reads check and the threat-memo owner lookup below.
+    let (actor_slot, actor) = entities.get_in_hot_slot(id)?;
     // A redirect's search heads for the redirect's cell, with the NavCom the
     // redirect installs; see the module docs for the ones left to the Foot.
     let goal = match redirect {
         None => request.destination,
         Some((0, 0)) => return None,
-        Some(_) if search_reads(entities.get(id)?, interner, rules)?.nav_com => return None,
+        Some(_) if search_reads(actor, entities.mission_at(actor_slot), interner, rules)?.nav_com => {
+            return None;
+        }
         Some(near) => {
             *redirected_at = Some(search_steps());
             DriveCoord::from(cell_center(near.into(), 0))
@@ -1728,7 +1733,6 @@ fn batched_search(
         if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
             return None;
         }
-        let actor = entities.get(id)?;
         let owner = actor.owner();
         let threat_gen = houses
             .get(&owner)
@@ -1835,15 +1839,16 @@ fn foot_search_key(
     rules: &RuleSet,
 ) -> Option<FootSearchKey> {
     let id = request.entity_id;
-    let (actor, status) = entities.get_with_status(id)?;
+    let (actor, hot) = entities.get_with_hot(id)?;
+    let status = hot.status();
     let category = actor.category();
     let infantry = category == EntityCategory::Infantry;
     // Can_Enter_Cell reads the receiver's own class's type; the train and
     // passive tests read the one the type name finds.
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
     let is_train = interner.object_type(actor.type_ref(), rules)?.is_train;
-    let mission = actor.mission.effective();
-    let reads = search_reads(actor, interner, rules)?;
+    let mission = hot.mission().effective();
+    let reads = search_reads(actor, hot.mission(), interner, rules)?;
     let (start, goal) = super::movement_tick::core_search_cells(actor, goal, terrain);
     Some(FootSearchKey {
         start,
@@ -1890,8 +1895,9 @@ fn foot_search_key(
         .ok()?,
         mission,
         nav_com: actor.navigation.nav_com().filter(|_| reads.nav_com),
-        attack_target: entities
-            .attack_target_of(id)
+        attack_target: hot
+            .attack_target()
+            .target()
             .and_then(TargetKind::object_id)
             .filter(|_| reads.target),
         archive_target: actor
@@ -1907,7 +1913,7 @@ fn foot_search_key(
             combat_weapon::what_weapon_should_i_use(
                 rules,
                 entry,
-                &combat_weapon::attacker_facts(actor, entry),
+                &combat_weapon::attacker_facts(actor, hot.mission(), entry),
                 Some(&combat_weapon::TargetFacts::Terrain),
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
             )
@@ -1929,13 +1935,14 @@ struct SearchReads {
 /// `0x0051C2E1..0x0051C37D`) or NavCom (Unit `0x0073F5EF`).
 fn search_reads(
     actor: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
     interner: &StringInterner,
     rules: &RuleSet,
 ) -> Option<SearchReads> {
     let category = actor.category();
     if category != EntityCategory::Infantry {
         let nav_com = matches!(
-            actor.mission.effective().known(),
+            mission.effective().known(),
             Some(MissionType::Enter | MissionType::Eaten)
         );
         return Some(SearchReads {
@@ -1944,7 +1951,7 @@ fn search_reads(
         });
     }
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
-    let tests_targets = infantry_mission_tests_targets(actor, entry, rules.ares());
+    let tests_targets = infantry_mission_tests_targets(actor, mission, entry, rules.ares());
     Some(SearchReads {
         nav_com: tests_targets,
         target: tests_targets,

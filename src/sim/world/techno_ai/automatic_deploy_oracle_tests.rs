@@ -26,8 +26,11 @@ fn native_automatic_guard_admission_stop_order_and_signed_caller_returns() {
         let now = sim.session.binary_frame();
         // The original receipt starts at the class handler, after MissionAI's
         // due gate. Supply that admission through the timer's owning fixture.
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.mission.write_dispatch_epilogue(now as i32, 0);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .write_dispatch_epilogue(now as i32, 0);
         let expected = row["return_signed"].as_i64().unwrap() as i32;
         if row["input"]["caller"] == false {
             let mission = MissionId::from_raw(row["input"]["mission"].as_i64().unwrap() as i32)
@@ -65,9 +68,8 @@ fn native_automatic_guard_admission_stop_order_and_signed_caller_returns() {
             assert_eq!(
                 sim.substrate
                     .entities
-                    .get(id)
+                    .mission(id)
                     .unwrap()
-                    .mission
                     .dispatch_timer(),
                 MissionDispatchTimer::from_raw(now as i32, expected),
                 "{}: class caller's single timer epilogue",

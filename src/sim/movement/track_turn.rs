@@ -155,7 +155,7 @@ impl Simulation {
                 .unwrap()
                 .ensure_installed_track_state();
         }
-        let entity = self.substrate.entities.get(id).unwrap();
+        let (entity, hot) = self.substrate.entities.get_with_hot(id).unwrap();
         let current = super::ground_pose::position_world_coord(&entity.position);
         let loco = entity.locomotor.as_ref().unwrap();
         let mut latched = loco.track_turn_latched(family).unwrap();
@@ -164,7 +164,7 @@ impl Simulation {
         // Drive4B06D5..4B0772 / Ship69FD7F..69FE1C: Guard (current +AC = 5)
         // with no valid track at its non-null exact destination takes the
         // same stop/waypoint pair, before Facing sampling.
-        if entity.mission.current().known() == Some(MissionType::Guard)
+        if hot.mission().current().known() == Some(MissionType::Guard)
             && !valid
             && destination.is_some_and(|dest| dest == current)
         {
@@ -358,11 +358,12 @@ fn track_movement_gates(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return false;
     };
+    let status = hot.status();
     let moving = super::motion_query::is_moving(entity).unwrap_or(false);
-    let mission = entity.mission.effective().known();
+    let mission = hot.mission().effective().known();
     // 4B08D1..4B08FD: Guard while not moving, or Unload, take the tail.
     if (mission == Some(MissionType::Guard) && !moving) || mission == Some(MissionType::Unload) {
         return false;

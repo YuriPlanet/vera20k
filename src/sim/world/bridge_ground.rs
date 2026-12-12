@@ -49,7 +49,7 @@ pub(super) fn apply(
         };
         match member {
             CellObjectMember::Entity(stable_id) => {
-                if let Some(entity) = sim.substrate.entities.get(stable_id) {
+                if let Some(health) = sim.substrate.entities.health(stable_id) {
                     // Native passes &Health. For retail C4Warhead=Super, forced
                     // damage reaches the ordinary fatal Object path, which
                     // writes HP0 before callbacks with either input location.
@@ -57,7 +57,7 @@ pub(super) fn apply(
                     // see bridge_health_alias.py and the report's open residual.
                     let event = EntityDamageEvent::direct_receiver(
                         stable_id,
-                        entity.health.current(),
+                        health.current(),
                         0,
                         RAD_NO_ATTACKER,
                         None,
@@ -258,9 +258,10 @@ mod tests {
                 .is_recorded()
         );
         assert!(!sim.live_object_order_snapshot().contains(&gi));
-        let (head, head_status) = sim.substrate.entities.get_with_status(terror).unwrap();
+        let (head, head_core) = sim.substrate.entities.get_with_core(terror).unwrap();
+        let head_status = head_core.status();
         assert!(!head_status.is_dying() && head_status.is_object_alive());
-        assert_eq!(head.health.current(), 0);
+        assert_eq!(head_core.health().current(), 0);
         assert!(head.seldom.kill_record.is_recorded());
         assert!(sim.live_object_order_snapshot().contains(&terror));
         // Drive its actual Die2 clock through its ordinary turns and confirm
@@ -290,9 +291,8 @@ mod tests {
         let building = place(&mut sim, &rules, "BUNK", 4);
         sim.substrate
             .entities
-            .get_mut(building)
+            .health_mut_for_test(building)
             .unwrap()
-            .health
             .set_for_test(0);
         apply(
             &mut sim,
@@ -337,9 +337,9 @@ mod tests {
             4,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let (hut, hut_status) = sim.substrate.entities.get_with_status(hut).unwrap();
-        assert_eq!(hut.health.current(), hut_type.strength);
-        assert!(hut_status.is_object_alive());
+        let hut_core = sim.substrate.entities.core_of(hut).unwrap();
+        assert_eq!(hut_core.health().current(), hut_type.strength);
+        assert!(hut_core.status().is_object_alive());
         assert!(sim.substrate.pending_delete.is_empty());
     }
 
@@ -396,7 +396,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
-            sim.substrate.entities.get(bunker).unwrap().health.current(),
+            sim.substrate.entities.health(bunker).unwrap().current(),
             0
         );
     }
@@ -496,15 +496,15 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
-            sim.substrate.entities.get(head).unwrap().health.current(),
+            sim.substrate.entities.health(head).unwrap().current(),
             0
         );
         assert_eq!(
-            sim.substrate.entities.get(next).unwrap().health.current(),
+            sim.substrate.entities.health(next).unwrap().current(),
             0
         );
         assert_eq!(
-            sim.substrate.entities.get(tail).unwrap().health.current(),
+            sim.substrate.entities.health(tail).unwrap().current(),
             100
         );
         assert_eq!(
@@ -593,20 +593,12 @@ mod tests {
         );
         for id in [older, newer, building] {
             assert_eq!(
-                sim.substrate.entities.get(id).unwrap().health.current(),
+                sim.substrate.entities.health(id).unwrap().current(),
                 0,
                 "receiver {id}"
             );
         }
-        assert!(
-            sim.substrate
-                .entities
-                .get(unmarked)
-                .unwrap()
-                .health
-                .current()
-                > 0
-        );
+        assert!(sim.substrate.entities.is_alive(unmarked));
         let order: Vec<_> = sim
             .lifecycle_test_events_for_test()
             .iter()

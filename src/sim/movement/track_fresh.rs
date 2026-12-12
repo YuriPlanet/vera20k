@@ -206,17 +206,18 @@ impl Simulation {
 
     fn track_process_movement(&mut self, call: &mut FreshCall<'_>) -> Result<bool, String> {
         let id = call.id;
-        let (actor, status) = self
+        let (actor, hot) = self
             .substrate
             .entities
-            .get_with_status(id)
+            .get_with_hot(id)
             .ok_or("retired Drive/Ship Process_Movement owner")?;
+        let status = hot.status();
         let head = path_word(actor, 0);
         let (moving, _) = super::track_head::motion_state(actor, call.family);
         //4B264D..4B26CD: not moving and no path word: clear the head; an
         //idle Move enters idle mode and its AL becomes the out byte.
         if !moving && head.is_none() {
-            let mission = actor.mission.effective().known();
+            let mission = hot.mission().effective().known();
             let actor = self
                 .substrate
                 .entities
@@ -1588,12 +1589,14 @@ fn publish_fresh_speed(
         return;
     };
     let terrain_speed = *&terrain_speed_config;
-    let Some((actor, status)) = entities.get_mut_with_status(id) else {
+    let Some((actor, hot)) = entities.hot_slot_mut(id) else {
         return;
     };
-    let on_bridge = status.on_bridge();
+    let on_bridge = hot.status().on_bridge();
+    let health = hot.health();
     super::track_speed::publish_fresh_track_target(
         actor,
+        health,
         on_bridge,
         strength,
         rules,
@@ -2414,9 +2417,8 @@ mod tests {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(tank)
+                .mission(tank)
                 .unwrap()
-                .mission
                 .effective()
                 .known(),
             Some(MissionType::Move)
@@ -2440,13 +2442,13 @@ mod tests {
         );
         sim.apply_call_follow_ups_for_test(&rules);
 
-        let actor = sim.substrate.entities.get(tank).unwrap();
-        assert_eq!(actor.mission.effective().known(), Some(MissionType::Attack));
+        let (actor, hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+        assert_eq!(hot.mission().effective().known(), Some(MissionType::Attack));
         assert_eq!(
-            sim.substrate.entities.attack_target_of(tank),
+            hot.attack_target().target(),
             Some(TargetKind::Entity(tree))
         );
-        assert_eq!(actor.mission.suspended().known(), Some(MissionType::Move));
+        assert_eq!(hot.mission().suspended().known(), Some(MissionType::Move));
         assert_eq!(actor.navigation.suspended_nav_com(), Some(destination));
         assert_eq!(actor.navigation.nav_com(), None);
 
@@ -2468,12 +2470,12 @@ mod tests {
         restored.resolve_type_handles(&rules);
         restored.rebuild_caches_after_load(terrain, speed_config, &rules);
         assert!(restored.rebuild_dynamic_navigation(&rules));
-        let actor = restored.substrate.entities.get(tank).unwrap();
+        let (actor, hot) = restored.substrate.entities.get_with_hot(tank).unwrap();
         assert_eq!(
-            restored.substrate.entities.attack_target_of(tank),
+            hot.attack_target().target(),
             Some(TargetKind::Entity(tree))
         );
-        assert_eq!(actor.mission.suspended().known(), Some(MissionType::Move));
+        assert_eq!(hot.mission().suspended().known(), Some(MissionType::Move));
         assert_eq!(actor.navigation.suspended_nav_com(), Some(destination));
 
         for sim in [&mut sim, &mut restored] {
@@ -2496,14 +2498,14 @@ mod tests {
                 !sim.terrain_objects.cell_index().contains_key(&(11, 10)),
                 "the existing Terrain receiver takes the cannon's Wood damage"
             );
-            let actor = sim.substrate.entities.get(tank).unwrap();
-            assert_eq!(sim.substrate.entities.attack_target_of(tank), None);
-            assert_eq!(actor.mission.suspended(), MissionId::NONE);
+            let (actor, hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+            assert_eq!(hot.attack_target().target(), None);
+            assert_eq!(hot.mission().suspended(), MissionId::NONE);
             // Foot Restore4D8F80..4D8FA6 reads +5A8 into the destination
             // setter without clearing the retained archive.
             assert_eq!(actor.navigation.suspended_nav_com(), Some(destination));
             assert_eq!(actor.navigation.nav_com(), Some(destination));
-            assert_eq!(actor.mission.effective().known(), Some(MissionType::Move));
+            assert_eq!(hot.mission().effective().known(), Some(MissionType::Move));
             assert_eq!(
                 sim.lifecycle_test_events_for_test()
                     .iter()

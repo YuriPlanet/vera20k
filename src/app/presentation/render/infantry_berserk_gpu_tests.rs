@@ -305,7 +305,7 @@ fn render_original_body_pixels(
     let owner = sim.intern("PreparedHouse");
     let type_id = sim.intern("E1");
     let actor = &shared["actor"];
-    let mut gi = GameEntity::new_at_frame_zero_for_test(
+    let (mut gi, mut hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         20,
@@ -327,14 +327,14 @@ fn render_original_body_pixels(
     gi.mission_leaf
         .set_infantry_doing_verified(int(&actor["doing"]))
         .unwrap();
-    sim.entities_mut_for_test().insert(gi);
-    let status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+    let status = hot.status_mut_for_test();
     status
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
     status
         .lifecycle_mut_for_test()
         .set_object_alive_for_test(actor["alive"].as_bool().unwrap());
+    sim.entities_mut_for_test().insert_pair((gi, hot));
     sim.submit_object_display_for_test(1, DisplayLayer::GROUND);
     let order = NativeDisplayOrder::from_world(&sim, None);
     let resources = SimResources::new(rules);

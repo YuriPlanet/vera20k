@@ -148,7 +148,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
     let owner = sim.interner.intern("Owner");
     let enemy = sim.interner.intern("Enemy");
     let type_ref = sim.interner.intern(owner_type);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, mut entity_hot) = GameEntity::new_at_frame_zero_for_test(
         OWNER,
         5,
         5,
@@ -162,16 +162,18 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         0,
         category != EntityCategory::Infantry,
     );
-    entity.mission.apply_test_fixture(MissionTestFixture {
-        current: mission(int(&state["mission"]))?,
-        suspended: MissionId::NONE,
-        queued: mission(int(&state["queued_mission"]))?,
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(0),
-    });
+    entity_hot
+        .mission_mut_for_test()
+        .apply_test_fixture(MissionTestFixture {
+            current: mission(int(&state["mission"]))?,
+            suspended: MissionId::NONE,
+            queued: mission(int(&state["queued_mission"]))?,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
     // Queue_Mission's readiness reads the Locomotor's moving state.
     let mut locomotor = LocomotorState::for_test_kind(match category {
         EntityCategory::Unit => LocomotorKind::Drive,
@@ -184,7 +186,9 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
     let current_target = target(int(&state["current_target"]))?;
     entity.seldom.mega_mission = mega_mission(state, unread_mission)?;
     let entity_id = entity.stable_id();
-    sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(entity, entity_hot);
     sim.substrate
         .entities
         .attack_target_mut_for_test(entity_id)
@@ -194,7 +198,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
     for id in 2..=4 {
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 30 + id as u16,
                 30,
@@ -242,19 +246,20 @@ fn compare_after(sim: &Simulation, row: &Value, unread_mission: Option<i64>, con
         mission(int(&state["mission"])).unwrap(),
         mission(int(&state["queued_mission"])).unwrap(),
     ];
+    let entity_mission = sim.substrate.entities.mission(OWNER).unwrap();
     match queued_mission(row) {
         // Queue_Mission(m, 1) leaves m queued or, ready, current.
         Some(queued) => {
             let queued = MissionId::from_known(queued);
             if !before.contains(&queued) {
                 assert!(
-                    entity.mission.queued() == queued || entity.mission.current() == queued,
+                    entity_mission.queued() == queued || entity_mission.current() == queued,
                     "{context}: queued {queued:?}"
                 );
             }
         }
         None => assert_eq!(
-            [entity.mission.current(), entity.mission.queued()],
+            [entity_mission.current(), entity_mission.queued()],
             before,
             "{context}: no queue"
         ),

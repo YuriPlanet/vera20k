@@ -266,10 +266,10 @@ fn authored_computer_barracks_is_captured_and_delivers_paid_e2() {
         delivered,
         "the captured factory must deliver its same paid E2 after loading"
     );
-    let product = fixture.sim.entities().get(held.unwrap()).unwrap();
+    let (product, product_core) = fixture.sim.entities().get_with_core(held.unwrap()).unwrap();
     assert_eq!(product.owner(), local);
     assert_eq!(
-        product.health.current(),
+        product_core.health().current(),
         fixture.rules.object("E2").unwrap().strength
     );
     assert_eq!(

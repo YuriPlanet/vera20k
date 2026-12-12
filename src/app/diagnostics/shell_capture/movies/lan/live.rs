@@ -249,16 +249,17 @@ impl AiActivity {
             .context("AI diagnostic owner")?;
         let house = sim.houses().get(&owner).context("AI diagnostic House")?;
         let saved_house = serde_json::to_value(house)?;
-        let entities = sim.entities().values_sorted().filter(|entity| entity.owner() == owner)
-            .map(|entity| {
+        let entities = sim.entities().iter_with_hot().filter(|&(_, entity, _)| entity.owner() == owner)
+            .map(|(id, entity, hot)| {
                 let saved_entity = serde_json::to_value(entity)?;
-                Ok(json!({"id":entity.stable_id(),"type":sim.interner().resolve(entity.type_ref()),
-                    "alive":entity.is_alive(),"limbo":sim.entities().in_limbo(entity.stable_id()),"health":entity.health.current(),
-                    "position":entity.position,"mission":entity.mission.current().raw(),
-                    "queued_mission":entity.mission.queued().raw(),"handler_state":entity.mission.handler_state(),
-                    "dispatch_timer":entity.mission.dispatch_timer(),
+                let mission = hot.mission();
+                Ok(json!({"id":id,"type":sim.interner().resolve(entity.type_ref()),
+                    "alive":hot.is_alive(),"limbo":hot.status().in_limbo(),"health":hot.health().current(),
+                    "position":entity.position,"mission":mission.current().raw(),
+                    "queued_mission":mission.queued().raw(),"handler_state":mission.handler_state(),
+                    "dispatch_timer":mission.dispatch_timer(),
                     "destination":entity.navigation.nav_com(),"pending_deploy":saved_entity.get("mcv_deploy_pending"),
-                    "logic_registered":sim.logic_order().contains(&entity.stable_id())}))
+                    "logic_registered":sim.logic_order().contains(&id)}))
             }).collect::<Result<Vec<Value>>>()?;
         Ok(
             json!({"native_frame":sim.session().binary_frame(),"first_native_frame":self.first_frame,
@@ -310,9 +311,9 @@ impl AiActivity {
         );
         ensure!(
             sim.entities()
-                .values_with_status()
-                .filter(|(entity, status)| entity.is_alive()
-                    && !status.in_limbo()
+                .iter_with_core()
+                .filter(|&(_, entity, core)| core.is_alive()
+                    && !core.status().in_limbo()
                     && matches!(
                         entity.category(),
                         crate::map::entities::EntityCategory::Infantry
@@ -335,9 +336,11 @@ impl AiActivity {
             self.first_frame = frame;
             self.initial_entities = sim
                 .entities()
-                .iter_sorted()
-                .filter(|&(id, entity)| entity.owner() == owner && entity.is_alive() && !sim.entities().in_limbo(id))
-                .map(|(id, _)| id)
+                .iter_with_core()
+                .filter(|&(_, entity, core)| {
+                    entity.owner() == owner && core.is_alive() && !core.status().in_limbo()
+                })
+                .map(|(id, _, _)| id)
                 .collect();
         }
         for factory in sim.production().factories().iter_insertion_ordered() {
@@ -358,10 +361,10 @@ impl AiActivity {
         }
         if initialized
             && self.activity.is_none()
-            && let Some((_, entity)) = sim.entities().iter_sorted().find(|&(id, entity)| {
+            && let Some((_, entity, _)) = sim.entities().iter_with_core().find(|&(id, entity, core)| {
                 entity.owner() == owner
-                    && entity.is_alive()
-                    && !sim.entities().in_limbo(id)
+                    && core.is_alive()
+                    && !core.status().in_limbo()
                     && !self.initial_entities.contains(&id)
             })
         {
@@ -1504,9 +1507,9 @@ impl LiveLanCapture {
             && let Some(actor) = self.actor
             && !state.match_state.sim_runtime.is_lent()
         {
-            let entity = simulation
+            let (entity, hot) = simulation
                 .entities()
-                .get(actor)
+                .get_with_hot(actor)
                 .with_context(|| {
                     format!(
                         "commanded actor {actor} disappeared at native frame {committed}; last_seen={}; ai_activity={}",
@@ -1517,8 +1520,8 @@ impl LiveLanCapture {
             self.actor_last_seen = Some(json!({"native_frame":committed,
                 "type":simulation.interner().resolve(entity.type_ref()),
                 "owner":simulation.interner().resolve(entity.owner()),
-                "health":entity.health.current(),"alive":entity.is_alive(),
-                "position":entity.position,"mission":entity.mission.current().raw(),
+                "health":hot.health().current(),"alive":hot.is_alive(),
+                "position":entity.position,"mission":hot.mission().current().raw(),
                 "destination":entity.navigation.nav_com()}));
             self.observed_movement |= self
                 .origin
@@ -1968,7 +1971,7 @@ impl LiveLanCapture {
             "process_id":std::process::id(),
             "participant_count":self.startup.as_ref().and_then(|startup|startup["sources"].as_array()).map_or(self.expected_players,Vec::len),
             "configured_participant_count":self.expected_players,"active_participant_count":live.map(|live|live.peers().len()+1),"cpu_count":usize::from(self.ai.is_some()),
-            "active_mobile_count":sim.entities().values_with_status().filter(|(entity, status)|entity.is_alive() && !status.in_limbo() && matches!(entity.category(),crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).count(),
+            "active_mobile_count":sim.entities().iter_with_core().filter(|&(_, entity, core)|core.is_alive() && !core.status().in_limbo() && matches!(entity.category(),crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).count(),
             "required_frames":self.required_frames(),"battle":self.battle.as_ref().map(|battle| battle.receipt(match_state, rules)).transpose()?,
             "failure":self.failure.as_ref().map(|failure| failure.receipt()),"mass_input":self.mass.as_ref().map(mass::MassInput::receipt),
             "ai_activity":self.ai.as_ref().map(AiActivity::receipt).transpose()?,
@@ -1980,7 +1983,7 @@ impl LiveLanCapture {
             "actions":self.actions,"actor_last_seen":self.actor_last_seen,"observed_movement":self.observed_movement,"stopped_position":self.stop_observation.position(),"stop_settled_at_frame":self.stop_observation.settled.as_ref().map(|(frame,_)|frame),"route":self.route,
             "final_native_frame":sim.session().binary_frame(),"checksum_failure":format!("{:?}",sim.pending_network_failure()),
             "sent_commands":live.map(|live| live.sent_commands()),"peers":live.map(|live| live.peers().iter().map(|peer| json!({"house":peer.house_id(),"frame":peer.frame(),"advertised_commands":peer.advertised_commands(),"received_commands":peer.received_commands()})).collect::<Vec<_>>()),
-            "mobile_objects":sim.entities().values_sorted().filter(|entity| matches!(entity.category(), crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).map(|entity| json!({"id":entity.stable_id(),"owner":sim.interner().resolve(entity.owner()),"position":entity.position,"alive":entity.is_alive()})).collect::<Vec<_>>() });
+            "mobile_objects":sim.entities().iter_with_core().filter(|&(_, entity, _)| matches!(entity.category(), crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).map(|(id, entity, core)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),"position":entity.position,"alive":core.is_alive()})).collect::<Vec<_>>() });
         receipt["latency"] = json!(self.latency.as_ref().map(latency::LatencyCapture::receipt));
         receipt["setup_catalog"] = json!(self.setup_catalog);
         receipt["gameplay_rules"] = json!(match_state.sim_runtime.runtime().map(|runtime| {

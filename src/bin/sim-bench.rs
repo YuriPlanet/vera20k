@@ -814,13 +814,13 @@ fn mobile_ids(runtime: &SimRuntime) -> Vec<u64> {
     runtime
         .simulation
         .entities()
-        .values_with_status()
-        .filter(|(entity, status)| {
+        .iter_with_hot()
+        .filter(|(_, entity, hot)| {
             entity.category() != EntityCategory::Structure
-                && entity.is_alive()
-                && !status.in_limbo()
+                && hot.is_alive()
+                && !hot.status().in_limbo()
         })
-        .map(|(entity, _)| entity.stable_id())
+        .map(|(id, _, _)| id)
         .collect()
 }
 
@@ -1126,11 +1126,11 @@ fn print_computer_houses(runtime: &SimRuntime, computers: usize) {
     // its buildings stand.
     let mut counts = vec![(0usize, 0usize); houses.len()];
     let mut standing: Vec<Vec<String>> = vec![Vec::new(); houses.len()];
-    for (entity, status) in sim.entities().values_with_status() {
+    for (_, entity, hot) in sim.entities().iter_with_hot() {
         let Some(index) = houses.iter().position(|&owner| owner == entity.owner()) else {
             continue;
         };
-        if entity.is_alive() && !status.in_limbo() {
+        if hot.is_alive() && !hot.status().in_limbo() {
             match entity.category() {
                 EntityCategory::Structure => {
                     counts[index].0 += 1;

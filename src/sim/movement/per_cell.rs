@@ -228,10 +228,11 @@ impl Simulation {
         let object_dock = self
             .substrate
             .entities
-            .get_with_status(id)
-            .and_then(|(unit, unit_status)| {
+            .get_with_hot(id)
+            .and_then(|(unit, unit_hot)| {
+                let unit_status = unit_hot.status();
                 if !matches!(
-                    unit.mission.effective().known(),
+                    unit_hot.mission().effective().known(),
                     Some(MissionType::Enter | MissionType::Patrol)
                 ) {
                     return None;
@@ -299,11 +300,11 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return true;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return false;
         };
         if entity.seldom.tether.partner().is_none()
-            || entity.mission.effective()
+            || hot.mission().effective()
                 != crate::sim::mission::MissionId::from_known(MissionType::Enter)
         {
             return false;
@@ -388,9 +389,10 @@ impl Simulation {
         let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return false;
         };
-        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return false;
         };
+        let status = hot.status();
         let location =
             super::ground_pose::object_location(entity, status.on_bridge(), Some(terrain));
         if super::motion_query::is_moving(entity) != Some(false) {
@@ -435,7 +437,7 @@ impl Simulation {
         {
             return false;
         }
-        if entity.mission.current() == MissionId::from_known(MissionType::Enter) {
+        if hot.mission().current() == MissionId::from_known(MissionType::Enter) {
             let _ = self.scatter(
                 id,
                 None,
@@ -446,7 +448,7 @@ impl Simulation {
             );
             return false;
         }
-        let strength = entity.health.current();
+        let strength = hot.health().current();
         let center =
             super::ground_pose::object_get_coords(entity, status.on_bridge(), Some(terrain));
         let Some(warhead) = rules.warhead(&rules.bridge_warheads.c4_name) else {
@@ -1069,7 +1071,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(unit) = self.substrate.entities.get(id) else {
+        let Some((unit, hot)) = self.substrate.entities.get_with_hot(id) else {
             return;
         };
         if unit.seldom.tether.partner().is_none() {
@@ -1082,7 +1084,7 @@ impl Simulation {
             }
             _ => None,
         };
-        let mission = unit.mission.effective().known();
+        let mission = hot.mission().effective().known();
         if mission == Some(MissionType::Enter)
             && (nav_techno.is_none() || nav_techno == unit.seldom.radio_contacts.slot(0))
         {
@@ -1500,9 +1502,10 @@ impl Simulation {
             let capture_target = self
                 .substrate
                 .entities
-                .get_with_status(id)
-                .and_then(|(actor, actor_status)| {
-                    if actor.mission.current().known() != Some(MissionType::Capture) {
+                .get_with_hot(id)
+                .and_then(|(actor, actor_hot)| {
+                    let actor_status = actor_hot.status();
+                    if actor_hot.mission().current().known() != Some(MissionType::Capture) {
                         return None;
                     }
                     let NavTargetRef::Object { id: target } = actor.navigation.nav_com()? else {
@@ -1794,11 +1797,11 @@ fn infantry_per_cell_idle_commence(
     binary_frame: u32,
     id: u64,
 ) {
-    let has_target = entities.attack_target_of(id).is_some();
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, mut hot)) = entities.hot_slot_mut(id) else {
         return;
     };
-    let idle = entity.mission.queued() == MissionId::NONE
+    let has_target = hot.attack_target().target().is_some();
+    let idle = hot.mission().queued() == MissionId::NONE
         && entity.navigation.nav_com().is_none()
         && !has_target
         && entity.seldom.radio_contacts.is_empty();
@@ -1806,7 +1809,11 @@ fn infantry_per_cell_idle_commence(
         call_follow_ups.idle(id);
         call_follow_ups.push(crate::sim::world::CallFollowUp::Commence { id });
     } else {
-        let _ = crate::sim::mission::authority::commence_entity_mission(entity, binary_frame);
+        let _ = crate::sim::mission::authority::commence_entity_mission(
+            entity,
+            hot.mission_mut(),
+            binary_frame,
+        );
     }
 }
 
@@ -1864,10 +1871,11 @@ impl Simulation {
     ) -> Result<Option<bool>, FrameAdvanceError> {
         use crate::sim::passenger::{BoardingArm, board_passenger};
         use crate::sim::radio::RadioResponse;
-        let Some((infantry, status)) = self.substrate.entities.get_with_status(id) else {
+        let Some((infantry, hot)) = self.substrate.entities.get_with_hot(id) else {
             return Ok(None);
         };
-        if infantry.mission.effective() != MissionId::from_known(MissionType::Enter) {
+        let status = hot.status();
+        if hot.mission().effective() != MissionId::from_known(MissionType::Enter) {
             return Ok(None);
         }
         let vehicle_thief = self
@@ -2042,9 +2050,10 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
+        if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                hot.mission_mut(),
                 MissionId::from_known(MissionType::Guard),
             );
         }
@@ -2078,9 +2087,10 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(unit) = self.substrate.entities.get(id) else {
+        let Some((unit, hot)) = self.substrate.entities.get_with_hot(id) else {
             return false;
         };
+        let unit_mission = hot.mission();
         let Some(building) = self.substrate.occupancy.first_building_on_layer(
             unit.position.rx(),
             unit.position.ry(),
@@ -2095,7 +2105,7 @@ impl Simulation {
         if rules.ares_form()
             && let Some(tunnel) =
                 ares_tunnel_type(&self.substrate.entities, &self.interner, building, rules)
-            && unit.mission.effective() == MissionId::from_known(MissionType::Enter)
+            && unit_mission.effective() == MissionId::from_known(MissionType::Enter)
             && nav_com_is(unit, building)
         {
             let house = unit.owner();
@@ -2125,7 +2135,7 @@ impl Simulation {
             .get(building)
             .and_then(|building| self.object_type(building.type_ref(), rules))
             .is_some_and(|object| object.unit_absorb)
-            || unit.mission.effective() != MissionId::from_known(MissionType::Enter)
+            || unit_mission.effective() != MissionId::from_known(MissionType::Enter)
             || !nav_com_is(unit, building)
         {
             return false;
@@ -2159,7 +2169,8 @@ fn unit_per_cell_transport(
     id: u64,
     rules: &RuleSet,
 ) -> Option<u64> {
-    let (unit, status) = entities.get_with_status(id)?;
+    let (unit, hot) = entities.get_with_hot(id)?;
+    let status = hot.status();
     let cell = (unit.position.rx(), unit.position.ry());
     let layer = if status.on_bridge() {
         MovementLayer::Bridge
@@ -2173,7 +2184,7 @@ fn unit_per_cell_transport(
             .get(cell.0, cell.1)
             .and_then(|list| list.next_on_layer(layer, id));
     }
-    if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
+    if hot.mission().effective() != MissionId::from_known(MissionType::Enter) {
         return None;
     }
     let transport = candidate
@@ -2266,9 +2277,10 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
+        if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                hot.mission_mut(),
                 MissionId::from_known(MissionType::Guard),
             );
         }
@@ -2300,10 +2312,10 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, FrameAdvanceError> {
-        let Some(infantry) = self.substrate.entities.get(id) else {
+        let Some((infantry, hot)) = self.substrate.entities.get_with_hot(id) else {
             return Ok(false);
         };
-        if infantry.mission.effective().known() != Some(MissionType::Capture)
+        if hot.mission().effective().known() != Some(MissionType::Capture)
             || !self
                 .object_type(infantry.type_ref(), rules)
                 .is_some_and(|object| object.occupier || object.assaulter)
@@ -2380,9 +2392,10 @@ fn infantry_arrival_drowns(
     if !per_cell_owner_alive(entities, id) {
         return false;
     }
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, core)) = entities.get_with_core(id) else {
         return false;
     };
+    let status = core.status();
     if super::motion_query::is_moving(entity) == Some(true)
         || interner
             .object_type(entity.type_ref(), rules)
@@ -2404,7 +2417,7 @@ fn infantry_arrival_drowns(
     {
         return false;
     }
-    let damage = entity.health.current();
+    let damage = core.health().current();
     let warhead = interner.intern(&rules.bridge_warheads.c4_name);
     call_follow_ups.damage(DamageNote::Object(
         crate::sim::combat::EntityDamageEvent::direct_receiver(
@@ -2961,7 +2974,7 @@ mod discovery_tests {
         let type_ref = sim.interner.intern("TEST");
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 1,
                 5,
                 5,

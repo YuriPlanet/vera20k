@@ -116,7 +116,9 @@ fn scout_draws_from_the_global_building_array_including_dead_and_limbo_entries()
         .unwrap()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
-    sim.entities_mut_for_test().get_mut(dead).unwrap().health = crate::sim::combat::Health::new(0);
+    *sim.entities_mut_for_test()
+        .health_mut_for_test(dead)
+        .unwrap() = crate::sim::combat::Health::new(0);
     let script = sim.interner_mut_for_test().intern("Scout");
     let team = sim
         .team_script_vm_mut()

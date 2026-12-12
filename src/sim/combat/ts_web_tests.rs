@@ -195,12 +195,15 @@ fn a_web_holds_a_man_unharmed_and_spares_the_web_immune() {
     web(&mut sim, &rules, spider, man);
 
     let frame = sim.session.binary_frame() as i32;
-    let man_entity = sim.entities().get(man).unwrap();
-    assert_eq!(man_entity.health.current(), 125, "a web does no damage");
+    assert_eq!(
+        sim.entities().health(man).unwrap().current(),
+        125,
+        "a web does no damage"
+    );
     assert_eq!(web_left(&sim, man), 60);
     assert_eq!(doing(&sim, man), DO_STRUGGLE);
     assert!(sim.entities().is_immobilized(man, frame));
-    assert_eq!(sim.entities().get(cyborg).unwrap().health.current(), 300);
+    assert_eq!(sim.entities().health(cyborg).unwrap().current(), 300);
     assert_eq!(web_left(&sim, cyborg), 0, "IsWebImmune");
 
     let systems: Vec<_> = sim.particle_systems().iter().map(|(_, sys)| sys).collect();
@@ -261,13 +264,13 @@ fn a_web_gun_is_chosen_only_against_a_man_it_can_web() {
     let rules = rules();
     let (mut sim, _, [spider, man, cyborg]) = scene(&rules);
     let choose = |sim: &Simulation, target| {
-        let firer = sim.entities().get(spider).unwrap();
+        let (firer, firer_hot) = sim.entities().get_with_hot(spider).unwrap();
         let object = rules.object("SPIDER").unwrap();
         select_weapon_against(
             &rules,
             firer,
             object,
-            &attacker_facts(firer, object),
+            &attacker_facts(firer, firer_hot.mission(), object),
             Some(&TargetKind::Entity(target)),
             &sim.substrate.entities,
             &sim.terrain_objects,
@@ -351,5 +354,5 @@ fn a_web_particle_without_a_webby_warhead_leaves_its_cell_unharmed() {
             .len(),
         1
     );
-    assert_eq!(sim.entities().get(man).unwrap().health.current(), 125);
+    assert_eq!(sim.entities().health(man).unwrap().current(), 125);
 }

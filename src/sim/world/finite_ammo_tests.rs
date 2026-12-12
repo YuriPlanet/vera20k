@@ -371,7 +371,17 @@ fn fraidycat_last_round_does_not_use_fearless_gate() {
     scene.shot(infantry, target);
     assert_eq!(scene.count(infantry), 0);
     assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 300);
-    assert_eq!(scene.actor(infantry).mission.queued().raw(), 5);
+    assert_eq!(
+        scene
+            .0
+            .simulation
+            .entities()
+            .mission(infantry)
+            .unwrap()
+            .queued()
+            .raw(),
+        5
+    );
 }
 
 // This is the stock GetROF6FCFA9 magazine shortcut. Installed Ares hook
@@ -540,7 +550,10 @@ fn damage_reduces_readiness_before_object_immunity_and_restarts_reload() {
     // Native701AEF uses defended damage, before Object's Immune/Verses
     // gates. Half the type's Strength consumes half its four-round magazine.
     hit(&mut scene, 100, 0);
-    assert_eq!(scene.actor(tank).health.current(), 200);
+    assert_eq!(
+        scene.0.simulation.entities().health(tank).unwrap().current(),
+        200
+    );
     assert_eq!(scene.count(tank), 2);
     assert_eq!(scene.reload(tank), CdTimer::started(now, 12));
     hit(&mut scene, 100, 0);

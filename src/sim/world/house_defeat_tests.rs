@@ -770,17 +770,16 @@ fn native_blowup_subsets_corpus() {
                 let id = sim
                     .spawn_object_at_height(type_id, &owner_name, 10 + n as u16, 10, 0, 0, &rules)
                     .expect("fixture constructor");
-                let (entity, status) = sim
+                let (_, mut hot) = sim
                     .substrate
                     .entities
-                    .get_mut_with_status_for_test(id)
+                    .hot_slot_mut_for_test(id)
                     .unwrap();
-                entity
-                    .health
+                hot.health_mut()
                     .set_for_test(object["health"].as_i64().unwrap_or(100) as i32);
                 //The native corpus also supplies byte81 directly. This checks
                 //sweep admission, not the unrelated lifecycle producing this byte.
-                status
+                hot.status_mut()
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(object["limbo"].as_bool().unwrap_or(false));
                 id
@@ -907,10 +906,12 @@ fn native_blowup_all_corpus() {
                         houses[original as usize],
                     );
                 }
-                entity
-                    .health
-                    .set_for_test(object["health"].as_i64().unwrap_or(100) as i32);
                 sim.substrate.entities.insert(entity);
+                sim.substrate
+                    .entities
+                    .health_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(object["health"].as_i64().unwrap_or(100) as i32);
                 id
             })
             .collect();
@@ -964,7 +965,7 @@ fn native_blowup_all_corpus() {
         }
         let health_before: Vec<i32> = ids
             .iter()
-            .map(|&id| sim.substrate.entities.get(id).unwrap().health.current())
+            .map(|&id| sim.substrate.entities.health(id).unwrap().current())
             .collect();
         let blown = houses[input["house"].as_u64().unwrap() as usize];
         let c4 = sim.interner.intern("Super");
@@ -1019,10 +1020,10 @@ fn native_blowup_all_corpus() {
             assert_eq!(call.source_house, None, "{name}: no source house");
         }
         for (n, &id) in ids.iter().enumerate() {
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
             let hit = native_victims.contains(&n);
             assert_eq!(
-                entity.health.current() == 0,
+                core.health().current() == 0,
                 hit || health_before[n] == 0,
                 "{name}: obj{n} dies"
             );

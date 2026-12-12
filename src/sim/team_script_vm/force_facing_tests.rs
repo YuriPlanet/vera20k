@@ -51,9 +51,6 @@ fn script42_and_class_turns_match_original_controls() {
                 };
                 let mut entity =
                     GameEntity::test_default_of_category(id, "MEMBER", "OWNER", 10, 10, category);
-                entity
-                    .health
-                    .set_for_test(input["health"].as_i64().unwrap() as i32);
                 let body_facing: crate::sim::movement::FacingClass =
                     serde_json::from_value(input["body"].clone()).unwrap();
                 entity.barrel_facing =
@@ -82,6 +79,10 @@ fn script42_and_class_turns_match_original_controls() {
                     "fixture {row}"
                 );
                 sim.entities_mut_for_test().insert(entity);
+                sim.entities_mut_for_test()
+                    .health_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(input["health"].as_i64().unwrap() as i32);
                 let status = sim
                     .entities_mut_for_test()
                     .status_mut_for_test(id)

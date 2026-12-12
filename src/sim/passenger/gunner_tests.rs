@@ -695,7 +695,7 @@ fn retail_a_walking_passenger_runs_mission_enter() {
         Some(rules),
     ));
     assert_eq!(
-        entity(&sim, gi).mission.current(),
+        sim.substrate.entities.mission(gi).unwrap().current(),
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter)
     );
     let mut replay = sim.scenario_rng.clone();
@@ -712,7 +712,15 @@ fn retail_a_walking_passenger_runs_mission_enter() {
     )
     .unwrap();
     assert_eq!(sim.scenario_rng.state(), replay.state());
-    assert_eq!(entity(&sim, gi).mission.dispatch_timer().delay(), delay);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .mission(gi)
+            .unwrap()
+            .dispatch_timer()
+            .delay(),
+        delay
+    );
     assert_eq!(entity(&sim, gi).seldom.radio_contacts.slot(0), Some(ifv));
 }
 
@@ -776,14 +784,15 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
     .unwrap();
 
     let pax = entity(&sim, gi);
+    let pax_mission = sim.substrate.entities.mission(gi).unwrap();
     assert!(
         pax.seldom.radio_contacts.is_empty(),
         "the transport broke it"
     );
     assert!(entity(&sim, ifv).seldom.radio_contacts.is_empty());
-    assert_eq!(pax.mission.effective(), enter);
+    assert_eq!(pax_mission.effective(), enter);
     assert_eq!(
-        pax.mission.queued(),
+        pax_mission.queued(),
         crate::sim::mission::MissionId::NONE,
         "he does not idle"
     );

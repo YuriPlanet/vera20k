@@ -351,7 +351,9 @@ fn await_stopped_deck_pose(
             actor.navigation.nav_com().is_none(),
             "accepted Stop clears NavCom"
         );
-        if actor.passive_acquire_mission() == crate::sim::mission::MissionType::Guard
+        if crate::sim::game_entity::GameEntity::passive_acquire_mission(
+            sim.entities().mission(id).unwrap(),
+        ) == crate::sim::mission::MissionType::Guard
             && !sim
                 .entities()
                 .body_facing(id)
@@ -536,7 +538,9 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
     let parked = sim.entities().get(blocker).unwrap();
     let actor = sim.entities().get(mover).unwrap();
     assert_eq!(
-        parked.passive_acquire_mission(),
+        crate::sim::game_entity::GameEntity::passive_acquire_mission(
+            sim.entities().mission(blocker).unwrap()
+        ),
         crate::sim::mission::MissionType::Guard
     );
     for (entity_id, entity) in [(blocker, parked), (mover, actor)] {
@@ -557,17 +561,14 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
     assert!(issue_ordinary_move(&mut scenario, &owner, mover, (81, 75)));
     let path = await_ordinary_route(&mut scenario, mover);
     assert_eq!(
-        scenario
-            .sim()
-            .entities()
-            .get(mover)
-            .unwrap()
-            .passive_acquire_mission(),
+        crate::sim::game_entity::GameEntity::passive_acquire_mission(
+            scenario.sim().entities().mission(mover).unwrap()
+        ),
         crate::sim::mission::MissionType::Move
     );
-    let parked = scenario.sim().entities().get(blocker).unwrap();
+    let (parked, parked_hot) = scenario.sim().entities().get_with_hot(blocker).unwrap();
     assert_eq!(
-        parked.passive_acquire_mission(),
+        crate::sim::game_entity::GameEntity::passive_acquire_mission(parked_hot.mission()),
         crate::sim::mission::MissionType::Guard
     );
     assert!(parked.navigation.nav_com().is_none());

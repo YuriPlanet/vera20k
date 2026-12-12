@@ -395,22 +395,26 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
         let saved = Some(TargetKind::Entity(100));
         let mut listener = GameEntity::test_default(20, "MTNK", "Americans", 2, 2);
         listener.seldom.suspended_attack_target.set_for_test(saved);
-        listener.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Attack),
-            suspended: MissionId::from_known(MissionType::Guard),
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
         world.substrate.entities.insert(listener);
-        world
+        let (_, mut listener_hot) = world
             .substrate
             .entities
-            .attack_target_mut_for_test(20)
-            .unwrap()
+            .hot_slot_mut_for_test(20)
+            .unwrap();
+        listener_hot
+            .mission_mut()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_known(MissionType::Attack),
+                suspended: MissionId::from_known(MissionType::Guard),
+                queued: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
+        listener_hot
+            .attack_target_mut()
             .set_for_test(Some(TargetKind::Cell(8, 8)));
         if present {
             // Explicit admission controls, not a simulated death/limbo
@@ -454,18 +458,18 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
             None,
             "{label}"
         );
-        let listener = world.substrate.entities.get(20).unwrap();
+        let listener_mission = world.substrate.entities.mission(20).unwrap();
         assert_eq!(
             world.substrate.entities.attack_target_of(20),
             admitted.then_some(saved.unwrap()),
             "{label}"
         );
         assert_eq!(
-            listener.mission.current(),
+            listener_mission.current(),
             MissionId::from_known(MissionType::Guard),
             "{label}"
         );
-        assert_eq!(listener.mission.suspended(), MissionId::NONE, "{label}");
+        assert_eq!(listener_mission.suspended(), MissionId::NONE, "{label}");
         assert_eq!(
             result.cell_target_detaches,
             vec![CellTargetDetach {
@@ -625,9 +629,9 @@ fn gsi_04_07_damage_receiver_pipeline_source_admission_and_house_snapshot() {
             ids,
             captured_houses,
             [
-                entities.get(1).unwrap().health.current(),
-                entities.get(2).unwrap().health.current(),
-                entities.get(3).unwrap().health.current(),
+                entities.health(1).unwrap().current(),
+                entities.health(2).unwrap().current(),
+                entities.health(3).unwrap().current(),
             ],
         )
     }

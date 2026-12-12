@@ -264,9 +264,8 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                     .sim
                     .substrate
                     .entities
-                    .get(scene.tank)
+                    .mission(scene.tank)
                     .unwrap()
-                    .mission
                     .dispatch_timer();
                 assert_eq!(
                     json!([timer.start_frame(), timer.delay()]),

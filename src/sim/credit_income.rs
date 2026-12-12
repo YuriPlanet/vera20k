@@ -1523,13 +1523,17 @@ mod tests {
                 .entry(owner)
                 .or_default()
                 .start_blackout(0, if outage { 1000 } else { 0 });
-            let (entity, produce_cash) = sim
+            let (_, produce_cash) = sim
                 .substrate
                 .entities
                 .get_mut_with_produce_cash(id)
                 .unwrap();
             produce_cash.timer = CdTimer::started(0, 100);
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(current),
                 queued: MissionId::from_raw(queued),
                 suspended: MissionId::NONE,
@@ -1593,13 +1597,8 @@ mod tests {
         );
         let result = sim.advance_tick(&[order], Some(&rules), Some(&grid), None, 67);
         assert_eq!(result.executed_commands, 1, "the Attack order is admitted");
-        let disc = sim.substrate.entities.get(disk).unwrap();
-        // The MEGAMISSION arm queues Attack behind the Guard the disc took at
-        // Unlimbo (`UnitClass::Enter_Idle_Mode 0x00738970`); the per-object
-        // AI's Ready->Commence promotes it on a later visit
-        // (`mission_host_promote`).
         assert_eq!(
-            disc.mission.queued().known(),
+            sim.substrate.entities.mission(disk).unwrap().queued().known(),
             Some(MissionType::Attack),
             "the order queues Attack"
         );
@@ -1619,12 +1618,12 @@ mod tests {
             }
         }
         let linked_at = linked_at.expect("the DrainWeapon shot links the disc to the refinery");
-        let disc = sim.substrate.entities.get(disk).unwrap();
+        let (disc, disc_hot) = sim.substrate.entities.get_with_hot(disk).unwrap();
         // The object-AI stage (promotion + handler dispatch) precedes the
         // combat phase within a tick, so on the linking tick Attack is the
         // committed mission and its no-target exit has not yet run.
         assert_eq!(
-            disc.mission.current().known(),
+            disc_hot.mission().current().known(),
             Some(MissionType::Attack),
             "Attack is committed on the linking tick (tick {linked_at})"
         );
@@ -1661,9 +1660,9 @@ mod tests {
         // destination, so it queues Guard. The drain link persists and keeps
         // paying out after the mission drops.
         run_ticks(&mut sim, &rules, 120);
-        let disc = sim.substrate.entities.get(disk).unwrap();
+        let (disc, disc_hot) = sim.substrate.entities.get_with_hot(disk).unwrap();
         assert_eq!(
-            disc.mission.current().known(),
+            disc_hot.mission().current().known(),
             Some(MissionType::Guard),
             "the no-target Attack exit commits Guard"
         );

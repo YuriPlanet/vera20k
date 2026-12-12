@@ -124,14 +124,12 @@ impl Simulation {
             if let (Some(new_id), Some(object)) = (new, object) {
                 let full = object.strength;
                 let strength = switch.strength;
-                if let Some(entity) = self.substrate.entities.get_mut(new_id) {
+                if let Some(health) = self.substrate.entities.health_mut(new_id) {
                     if (-100..=-1).contains(&strength) {
                         // A percentage of the new type's Strength, at least 1.
-                        entity
-                            .health
-                            .set((strength.wrapping_neg().wrapping_mul(full) / 100).max(1));
+                        health.set((strength.wrapping_neg().wrapping_mul(full) / 100).max(1));
                     } else if strength > 0 {
-                        entity.health.set(strength.min(full));
+                        health.set(strength.min(full));
                     }
                 }
                 let bracket = self.object_placement_scope.open();

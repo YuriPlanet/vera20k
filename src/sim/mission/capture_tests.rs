@@ -98,7 +98,7 @@ fn heading(sim: &Simulation, id: u64) -> Option<u64> {
 }
 
 fn mission(sim: &Simulation, id: u64) -> (MissionId, MissionId) {
-    let mission = &sim.substrate.entities.get(id).unwrap().mission;
+    let mission = sim.substrate.entities.mission(id).unwrap();
     (mission.current(), mission.queued())
 }
 
@@ -138,9 +138,8 @@ fn retail_occupier_capture_dispatch_matches_native_rng_and_timer() {
         let timer_before = control["timer_before"].as_array().unwrap();
         sim.substrate
             .entities
-            .get_mut(gi)
+            .mission_mut_for_test(gi)
             .unwrap()
-            .mission
             .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                 current: MissionId::from_raw(control["mission"].as_i64().unwrap() as i32),
                 suspended: MissionId::NONE,
@@ -179,9 +178,8 @@ fn retail_occupier_capture_dispatch_matches_native_rng_and_timer() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(gi)
+                .mission(gi)
                 .unwrap()
-                .mission
                 .dispatch_timer(),
             MissionDispatchTimer::from_raw(
                 timer_after[0].as_i64().unwrap() as i32,

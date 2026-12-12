@@ -351,8 +351,8 @@ pub fn compute_multiplayer_frame_checksum(
     for house in houses.in_order() {
         checksum.fold_value(house.economy().credits() as u32);
     }
-    for entity in entities.checksum_columns().values_sorted() {
-        checksum.fold_value(entity.health.current() as u32);
+    for health in entities.checksum_columns().healths_sorted() {
+        checksum.fold_value(health.current() as u32);
     }
     triggers.fold_match_checksum(binary_frame as i32, &mut checksum);
     // Wasm extension modules (RFC 0001 section 15.1, item 7); none in
@@ -390,11 +390,11 @@ fn fold_checksum_objects(
     // checksum columns in slot order preserves each class array's order and
     // reads body facing by slot without per-entity ID lookups.
     let cols = entities.checksum_columns();
-    for (body_facing, entity) in cols.iter_category(EntityCategory::Infantry) {
+    for (body_facing, _, entity) in cols.iter_category(EntityCategory::Infantry) {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
         checksum.fold_infantry(x, y, body_facing.current(frame));
     }
-    for (body_facing, entity) in cols.iter_category(EntityCategory::Unit) {
+    for (body_facing, _, entity) in cols.iter_category(EntityCategory::Unit) {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
         checksum.fold_unit(
             x,
@@ -403,7 +403,7 @@ fn fold_checksum_objects(
             secondary_facing(entity, frame),
         );
     }
-    for (body_facing, entity) in cols.iter_category(EntityCategory::Structure) {
+    for (body_facing, _, entity) in cols.iter_category(EntityCategory::Structure) {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
         checksum.fold_building(x, y, body_facing.current(frame));
     }
@@ -710,7 +710,7 @@ mod tests {
                 5,
                 true,
             );
-            sim.substrate.entities.insert(tank);
+            sim.substrate.entities.insert_pair(tank);
             diverge(&mut sim);
             sim
         }
@@ -754,8 +754,11 @@ mod tests {
             |sim| {
                 let tank = sim.substrate.entities.values_sorted().next().unwrap();
                 let id = tank.stable_id();
-                let tank = sim.substrate.entities.get_mut(id).unwrap();
-                tank.health.set_for_test(299);
+                sim.substrate
+                    .entities
+                    .health_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(299);
             },
             |sim| {
                 Simulation::set_trigger_variable(

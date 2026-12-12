@@ -606,8 +606,9 @@ fn kill_driver_eligible(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    entities.get_with_status(id).is_some_and(|(foot, status)| {
-        foot.health.current() > 0
+    entities.get_with_core(id).is_some_and(|(foot, core)| {
+        let status = core.status();
+        core.is_alive()
             && status.is_object_alive()
             && status.cell_marked()
             && !status.in_limbo()

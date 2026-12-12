@@ -152,9 +152,8 @@ impl Fixture {
         self.sim
             .substrate
             .entities
-            .get_mut(source)
+            .mission_mut_for_test(source)
             .unwrap()
-            .mission
             .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                 current: MissionId::from_known(mission),
                 suspended: MissionId::NONE,
@@ -183,36 +182,23 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         .spawn_object("MTNK", "Russians", 20, 12, 0, &f.rules)
         .unwrap();
     f.assign(f.troopers[0], Some(f.coil));
-    let health = f
-        .sim
-        .substrate
-        .entities
-        .get(f.coil)
-        .unwrap()
-        .health
-        .current();
+    let health = f.sim.substrate.entities.health(f.coil).unwrap().current();
     f.hit(f.troopers[0], f.coil);
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(f.coil)
-            .unwrap()
-            .health
-            .current(),
+        f.sim.substrate.entities.health(f.coil).unwrap().current(),
         health
     );
     assert!(
         f.sim
             .object_ai_visit_one(f.coil, Some(&f.rules), &mut ObjectAiCtx::default())
     );
-    let coil = f.sim.substrate.entities.get(f.coil).unwrap();
+    let (coil, coil_hot) = f.sim.substrate.entities.get_with_hot(f.coil).unwrap();
     let object = f.rules.object("TESLA").unwrap();
     let selected = combat_weapon::select_weapon_against(
         &f.rules,
         coil,
         object,
-        &combat_weapon::attacker_facts(coil, object),
+        &combat_weapon::attacker_facts(coil, coil_hot.mission(), object),
         Some(&TargetKind::Entity(target)),
         &f.sim.substrate.entities,
         &f.sim.terrain_objects,
@@ -234,14 +220,7 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
 fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() {
     let Some(mut f) = Fixture::new() else { return };
     let [a, b, c] = f.troopers;
-    let health = f
-        .sim
-        .substrate
-        .entities
-        .get(f.coil)
-        .unwrap()
-        .health
-        .current();
+    let health = f.sim.substrate.entities.health(f.coil).unwrap().current();
     let rearm = f.sim.substrate.entities.rearm_timer(a).unwrap();
     for source in [a, b, c, a] {
         f.hit(source, f.coil);
@@ -252,13 +231,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         "impact does not sample the AI latch"
     );
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(f.coil)
-            .unwrap()
-            .health
-            .current(),
+        f.sim.substrate.entities.health(f.coil).unwrap().current(),
         health
     );
     // The complete detonation still runs its existing animation tail. Only
@@ -274,7 +247,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         .sim
         .spawn_object("MTNK", "Americans", 20, 12, 0, &f.rules)
         .unwrap();
-    let tank_health = f.sim.substrate.entities.get(tank).unwrap().health.current();
+    let tank_health = f.sim.substrate.entities.health(tank).unwrap().current();
     f.hit(tank, f.coil); // wrong firer class
     f.hit(a, tank); // wrong target class, still no ordinary area damage
     // Ares BulletClass_Fire_Overpower (1005C650, hook 0x4693B0) admits a
@@ -285,7 +258,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         assert_eq!(f.charge().chargers(), &[b, c, a]);
     }
     assert_eq!(
-        f.sim.substrate.entities.get(tank).unwrap().health.current(),
+        f.sim.substrate.entities.health(tank).unwrap().current(),
         tank_health
     );
     // Impact has no Overpowerable or alliance gate: these belong to targeting.
@@ -727,18 +700,18 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
             .start(now as i32, 7);
         let rng = f.sim.scenario_rng.logical_state();
         f.dispatch(source, mission);
-        let actor = f.sim.substrate.entities.get(source).unwrap();
+        let (actor, actor_hot) = f.sim.substrate.entities.get_with_hot(source).unwrap();
         assert_eq!(
-            f.sim.substrate.entities.attack_target_of(source),
+            actor_hot.attack_target().target(),
             Some(TargetKind::Entity(f.coil))
         );
         assert!(actor.seldom.tesla_charger.is_active());
         assert_eq!(
-            actor.mission.queued(),
+            actor_hot.mission().queued(),
             MissionId::from_known(MissionType::Attack)
         );
-        let delay = actor
-            .mission
+        let delay = actor_hot
+            .mission()
             .dispatch_timer()
             .remaining_if_pending(now)
             .unwrap();

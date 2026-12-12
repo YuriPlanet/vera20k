@@ -579,24 +579,23 @@ impl SimTeamAttack for Simulation {
                 let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
                     break 'walk;
                 };
-                let Some((mut entity, mut status)) = self.entities().get_with_status(member) else {
+                let Some((mut entity, mut hot)) = self.entities().get_with_hot(member) else {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
                 if member_awaits_join_up(
-                    entity,
-                    status,
+                    hot.status(),
+                    hot.health(),
                     initiated,
                     self.object_placement_scope_active(),
                 ) {
                     self.team_member_join_up(team_id, position, member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    let Some((joining, joining_status)) = self.entities().get_with_status(member)
-                    else {
+                    let Some((joining, joining_hot)) = self.entities().get_with_hot(member) else {
                         continue;
                     };
                     entity = joining;
-                    status = joining_status;
+                    hot = joining_hot;
                     initiated = team_member_initiated(
                         self.team_script_vm().vm(),
                         team_id,
@@ -604,9 +603,11 @@ impl SimTeamAttack for Simulation {
                         member,
                     );
                 }
+                let status = hot.status();
                 if !member_is_live_joined(
                     entity,
                     status,
+                    hot.health(),
                     initiated,
                     self.object_placement_scope_active(),
                 ) {
@@ -618,7 +619,7 @@ impl SimTeamAttack for Simulation {
                     && self
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| object.infiltrate);
-                let mission = entity.mission.effective().raw();
+                let mission = hot.mission().effective().raw();
                 if infiltrates {
                     self.team_member_queue_mission(member, MissionType::Capture, rules);
                     self.team_member_assign_target(member, target, rules);

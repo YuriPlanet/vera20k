@@ -94,6 +94,7 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
             snap: super::build_attacker_snapshot(
                 building,
                 world.substrate.entities.body_facing(1).unwrap(),
+                world.substrate.entities.mission(1).unwrap(),
                 super::TargetKind::Cell(14, 10),
                 Some(super::GarrisonSnapshot {
                     fire_index: 0,

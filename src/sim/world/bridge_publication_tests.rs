@@ -461,8 +461,8 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
     assert!(
         sim.substrate
             .entities
-            .get(tank)
-            .is_none_or(|unit| unit.health.current() == 0)
+            .health(tank)
+            .is_none_or(|health| health.current() == 0)
     );
     assert!(
         before.cell(4, 4).unwrap().bridge_walkable,

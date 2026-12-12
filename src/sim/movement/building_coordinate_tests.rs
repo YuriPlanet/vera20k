@@ -164,7 +164,7 @@ fn building_navigation_capture_command_preserves_the_native_dock_coordinate() {
         .set_foundation_for_test(rules.object("BUILDING").unwrap().foundation.clone().into());
     *building.seldom.radio_contacts = contacts(input);
     position(&mut building, coord(&input["current"]));
-    let mut engineer = GameEntity::new_at_frame_zero_for_test(
+    let (mut engineer, engineer_hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,
@@ -194,7 +194,9 @@ fn building_navigation_capture_command_preserves_the_native_dock_coordinate() {
         .unwrap()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(engineer);
+    sim.substrate
+        .entities
+        .insert_pair((engineer, engineer_hot));
     sim.substrate
         .entities
         .status_mut_for_test(engineer_id)

@@ -396,8 +396,8 @@ pub(crate) fn ares_visceroid_merge(
     }
     store_techno_type(&mut substrate.entities, &mut *interner, other, large, rules);
     // Health at the new type's Strength (`+0x6C`).
-    if let Some(entity) = substrate.entities.get_mut(other) {
-        entity.health.set(large.strength);
+    if let Some(health) = substrate.entities.health_mut(other) {
+        health.set(large.strength);
     }
     refresh_spatial_threat(
         &mut *substrate,

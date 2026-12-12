@@ -333,12 +333,12 @@ fn normal_release_clears_unit_first_and_assigns_destination_without_teleport() {
     assert_eq!(position_world_coord(&unit.position), pose);
     assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(9, 11)));
     assert_eq!(
-        unit.mission.queued(),
+        sim.substrate.entities.mission(1).unwrap().queued(),
         MissionId::from_known(MissionType::Move)
     );
     let building = sim.substrate.entities.get(2).unwrap();
     assert_eq!(
-        building.mission.queued(),
+        sim.substrate.entities.mission(2).unwrap().queued(),
         MissionId::from_known(MissionType::Guard)
     );
     assert_eq!(

@@ -683,7 +683,8 @@ impl SuppliedFootFixture {
             }
             if id == actor {
                 let before = &row["before"];
-                entity.mission.apply_test_fixture(MissionTestFixture {
+                hot.mission_mut_for_test()
+                    .apply_test_fixture(MissionTestFixture {
                     current: MissionId::from_raw(signed(&before["mission"])),
                     suspended: MissionId::NONE,
                     queued: MissionId::from_raw(signed(&before["queued"])),
@@ -840,25 +841,29 @@ impl SuppliedFootFixture {
         if row["destination_input_readback"].is_object() {
             let before = &row["destination_input_readback"]["archive_object"];
             let archive_id = pointers[setup["victim"].as_str().unwrap()];
-            let (archive, archive_status) = sim
+            let (_, mut archive_hot) = sim
                 .substrate
                 .entities
-                .get_mut_with_status_for_test(archive_id)
+                .hot_slot_mut_for_test(archive_id)
                 .unwrap();
-            archive.mission.apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(signed(&before["mission"])),
-                suspended: MissionId::NONE,
-                queued: MissionId::from_raw(signed(&before["queued"])),
-                movement_bypass_latch: 0,
-                handler_state: signed(&before["status"]) as u32,
-                mission_start_frame: 0,
-                ai_counter: signed(&before["visit"]) as u32,
-                dispatch_timer: MissionDispatchTimer::from_raw(
-                    signed(&before["dispatch"][0]),
-                    signed(&before["dispatch"][1]),
-                ),
-            });
-            archive_status.set_on_bridge_for_test(before["on_bridge"] != 0);
+            archive_hot
+                .mission_mut()
+                .apply_test_fixture(MissionTestFixture {
+                    current: MissionId::from_raw(signed(&before["mission"])),
+                    suspended: MissionId::NONE,
+                    queued: MissionId::from_raw(signed(&before["queued"])),
+                    movement_bypass_latch: 0,
+                    handler_state: signed(&before["status"]) as u32,
+                    mission_start_frame: 0,
+                    ai_counter: signed(&before["visit"]) as u32,
+                    dispatch_timer: MissionDispatchTimer::from_raw(
+                        signed(&before["dispatch"][0]),
+                        signed(&before["dispatch"][1]),
+                    ),
+                });
+            archive_hot
+                .status_mut()
+                .set_on_bridge_for_test(before["on_bridge"] != 0);
             sim.substrate
                 .entities
                 .passive_scan_mut_for_test(archive_id)
@@ -1108,19 +1113,25 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
 ) {
     let name = row["input"]["name"].as_str().unwrap();
     let expected = &row["after"];
-    let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
+    let (actor, actor_hot) = fixture
+        .sim
+        .substrate
+        .entities
+        .get_with_hot(fixture.actor)
+        .unwrap();
+    let actor_mission = actor_hot.mission();
     assert_eq!(
-        actor.mission.current().raw(),
+        actor_mission.current().raw(),
         signed(&expected["mission"]),
         "{name}: mission"
     );
     assert_eq!(
-        actor.mission.queued().raw(),
+        actor_mission.queued().raw(),
         signed(&expected["queued"]),
         "{name}: queued"
     );
     assert_eq!(
-        actor.mission.handler_state(),
+        actor_mission.handler_state(),
         signed(&expected["status"]) as u32,
         "{name}: status"
     );
@@ -1156,8 +1167,8 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
     );
     assert_eq!(
         [
-            actor.mission.dispatch_timer().start_frame(),
-            actor.mission.dispatch_timer().delay()
+            actor_mission.dispatch_timer().start_frame(),
+            actor_mission.dispatch_timer().delay()
         ],
         [
             signed(&expected["dispatch"][0]),
@@ -1550,14 +1561,14 @@ fn dying_infantry_visits_shared_native_clock() {
         crate::sim::world::InfantryDeathSequence::Die1,
         &rules,
     );
-    let (actor, stage) = fixture
+    let (_, mut hot) = fixture
         .sim
         .substrate
         .entities
-        .get_mut_with_stage(fixture.actor)
+        .hot_slot_mut_for_test(fixture.actor)
         .unwrap();
-    actor.health.set_for_test(0);
-    *stage = native_clock_fixture(&frame["before"]);
+    hot.health_mut().set_for_test(0);
+    *hot.stage_mut() = native_clock_fixture(&frame["before"]);
     fixture.sim.object_ai_visit_one(
         fixture.actor,
         Some(&rules),

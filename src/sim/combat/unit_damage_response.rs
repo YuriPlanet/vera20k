@@ -330,7 +330,7 @@ pub(crate) fn unit_damage_response(
         });
         return;
     }
-    let Some(unit) = substrate.entities.get(id) else {
+    let Some((unit, unit_core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
@@ -343,8 +343,8 @@ pub(crate) fn unit_damage_response(
             rules,
             capture_effective_count(&substrate.entities, interner, id, rules),
         ) <= 0
-        || unit
-            .health
+        || unit_core
+            .health()
             .compare_ratio(object.strength, rules.general.condition_yellow)
             == MaskedX87Ordering::Greater
     {

@@ -10,21 +10,19 @@ fn no_rules() -> RuleSet {
     RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap()
 }
 
-fn with_mission(actor: &GameEntity, mission: MissionType) -> GameEntity {
-    let mut actor = actor.clone();
-    actor
-        .mission
-        .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
-            current: MissionId::from_known(mission),
-            queued: MissionId::NONE,
-            suspended: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
-        });
-    actor
+fn mission_fixture(mission: MissionType) -> crate::sim::mission::MissionCom {
+    let mut com = crate::sim::mission::MissionCom::default();
+    com.apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+        current: MissionId::from_known(mission),
+        queued: MissionId::NONE,
+        suspended: MissionId::NONE,
+        movement_bypass_latch: 0,
+        handler_state: 0,
+        mission_start_frame: 0,
+        ai_counter: 0,
+        dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
+    });
+    com
 }
 
 /// The Unit receiver's refusals before its coordinate, with both flags set so
@@ -48,18 +46,17 @@ fn unit_refusals_match_native_and_leave_orders_and_rng_untouched() {
         let now = frame.wrapping_add(input["elapsed"].as_u64().unwrap_or(0) as u32);
         let mut actor = GameEntity::test_default(1, "MTNK", "Allies", 5, 5);
         actor.set_category_for_test(EntityCategory::Unit);
-        actor
-            .mission
-            .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
-                current: mission("mission", 5),
-                queued: mission("queued", -1),
-                suspended: MissionId::NONE,
-                movement_bypass_latch: 0,
-                handler_state: 0,
-                mission_start_frame: 0,
-                ai_counter: 0,
-                dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
-            });
+        let mut actor_mission = crate::sim::mission::MissionCom::default();
+        actor_mission.apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+            current: mission("mission", 5),
+            queued: mission("queued", -1),
+            suspended: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
+        });
         actor.locomotor = Some(LocomotorState::for_test_kind(if flag("teleport") {
             LocomotorKind::Teleport
         } else {
@@ -87,6 +84,7 @@ fn unit_refusals_match_native_and_leave_orders_and_rng_untouched() {
         let admitted = unit_scatter_admitted(
             &StringInterner::new(),
             &actor,
+            actor_mission,
             facing,
             flags,
             &rules,
@@ -100,6 +98,7 @@ fn unit_refusals_match_native_and_leave_orders_and_rng_untouched() {
             let mut sim = Simulation::new();
             sim.session.set_binary_frame_for_test(now);
             sim.substrate.entities.insert(actor);
+            *sim.substrate.entities.mission_mut_for_test(1).unwrap() = actor_mission;
             *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing;
             let rng = sim.scenario_rng.state();
             assert!(
@@ -131,11 +130,12 @@ fn unit_checks_active_locomotor_and_body_rotation_not_stashed_slot_or_turret() {
     let flags = ScatterFlags::new(true, true);
     let mut actor = GameEntity::test_default(1, "CMIN", "Allies", 5, 5);
     actor.set_category_for_test(EntityCategory::Unit);
-    let mut actor = with_mission(&actor, MissionType::Move);
+    let actor_mission = mission_fixture(MissionType::Move);
     actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Teleport));
     assert!(!unit_scatter_admitted(
         &StringInterner::new(),
         &actor,
+        actor_mission,
         FacingClass::default(),
         flags,
         &rules,
@@ -159,6 +159,7 @@ fn unit_checks_active_locomotor_and_body_rotation_not_stashed_slot_or_turret() {
         unit_scatter_admitted(
             &StringInterner::new(),
             &actor,
+            actor_mission,
             FacingClass::default(),
             flags,
             &rules,
@@ -257,7 +258,7 @@ fn cell_scatter_dispatch_matches_original_execution() {
             }
             let owner = interner.intern(&format!("H{id}"));
             let kind = interner.intern(&format!("T{id}"));
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 5,
                 5,
@@ -277,7 +278,7 @@ fn cell_scatter_dispatch_matches_original_execution() {
             let mut house = HouseState::new(owner, 0, None, true, 0, 10);
             house.set_current_iq_for_test(object["iq"].as_i64().unwrap_or(0) as i32);
             houses.register(house);
-            entities.insert(entity);
+            entities.insert_pair((entity, hot));
             technos.push(id);
         }
         let expected: Vec<u64> = row["dispatch"]
@@ -368,9 +369,9 @@ fn unit_null_arm_matches_original_execution() {
             let mut actor = GameEntity::test_default(1, "MTNK", "Allies", 10, 10);
             actor.set_category_for_test(EntityCategory::Unit);
             actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-            sim.substrate
-                .entities
-                .insert(with_mission(&actor, MissionType::Guard));
+            sim.substrate.entities.insert(actor);
+            *sim.substrate.entities.mission_mut_for_test(1).unwrap() =
+                mission_fixture(MissionType::Guard);
             sim.interner = crate::sim::intern::test_interner();
             1
         };
@@ -414,11 +415,11 @@ fn unit_null_arm_matches_original_execution() {
             )
             .unwrap()
         );
-        let unit = sim.substrate.entities.get(unit).unwrap();
+        let (unit, hot) = sim.substrate.entities.get_with_hot(unit).unwrap();
         match cell {
             Some((x, y)) => {
                 assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(x, y)));
-                assert_eq!(unit.mission.queued(), MissionId::NONE, "{input}");
+                assert_eq!(hot.mission().queued(), MissionId::NONE, "{input}");
             }
             None => assert_eq!(serde_json::to_value(unit).unwrap(), before, "{input}"),
         }
@@ -468,8 +469,8 @@ fn receive_damage_scatter_gates_match_original_execution() {
             "building" => ("GAPOWR", EntityCategory::Structure),
             other => panic!("unknown receiver {other}"),
         };
-        let actor = GameEntity::test_default_of_category(1, type_name, "Allies", 5, 5, category);
-        let mut actor = with_mission(&actor, MissionType::Guard);
+        let mut actor =
+            GameEntity::test_default_of_category(1, type_name, "Allies", 5, 5, category);
         actor
             .veterancy
             .set_rank_for_test(input["rank"].as_u64().unwrap_or(0) as u16 * 100);
@@ -498,6 +499,8 @@ fn receive_damage_scatter_gates_match_original_execution() {
             ),
         );
         sim.substrate.entities.insert(actor);
+        *sim.substrate.entities.mission_mut_for_test(1).unwrap() =
+            mission_fixture(MissionType::Guard);
         if flag("target") {
             sim.substrate
                 .entities
@@ -511,9 +514,11 @@ fn receive_damage_scatter_gates_match_original_execution() {
             other => panic!("unknown retaliation {other}"),
         };
         let human = owner_is_human(&sim.session, &sim.houses, owner);
+        let (actor_ref, hot) = sim.substrate.entities.get_with_hot(1).unwrap();
         let admitted = receive_damage_scatter_admitted(
-            sim.substrate.entities.get(1).unwrap(),
-            sim.substrate.entities.attack_target_of(1).is_some(),
+            actor_ref,
+            hot.mission(),
+            hot.attack_target().target().is_some(),
             retaliation,
             human,
             &rules,
@@ -614,11 +619,8 @@ fn unit_source_arm_matches_original_execution() {
         let unit = sim
             .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
             .unwrap();
-        let actor = with_mission(
-            sim.substrate.entities.get(unit).unwrap(),
-            MissionType::Guard,
-        );
-        *sim.substrate.entities.get_mut(unit).unwrap() = actor;
+        *sim.substrate.entities.mission_mut_for_test(unit).unwrap() =
+            mission_fixture(MissionType::Guard);
         if flag("unload_active") {
             let mut miner = crate::sim::miner::Miner::new(
                 crate::sim::miner::MinerKind::War,
@@ -703,7 +705,7 @@ fn unit_source_arm_matches_original_execution() {
             })
             .collect();
         assert_eq!(records, expected, "candidate order: {input}");
-        let unit = sim.substrate.entities.get(unit).unwrap();
+        let (unit, hot) = sim.substrate.entities.get_with_hot(unit).unwrap();
         match row["destination"].as_array() {
             Some(cell) => {
                 let at = |i: usize| cell[i].as_u64().unwrap() as u16;
@@ -713,14 +715,14 @@ fn unit_source_arm_matches_original_execution() {
                     "{input}"
                 );
                 assert_eq!(
-                    unit.mission.queued(),
+                    hot.mission().queued(),
                     MissionId::from_known(MissionType::Move),
                     "{input}"
                 );
             }
             None => {
                 assert_eq!(unit.navigation.nav_com(), nav_before, "{input}");
-                assert_eq!(unit.mission.queued(), MissionId::NONE, "{input}");
+                assert_eq!(hot.mission().queued(), MissionId::NONE, "{input}");
             }
         }
         let state = sim.scenario_rng.logical_state();

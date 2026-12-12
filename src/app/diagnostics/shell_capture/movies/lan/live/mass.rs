@@ -567,12 +567,12 @@ fn positions(sim_runtime: &SimHost, ids: &[u64]) -> Result<Vec<DriveCoord>> {
     let sim = simulation(sim_runtime)?;
     ids.iter()
         .map(|id| {
-            let (entity, status) = sim
+            let (entity, core) = sim
                 .entities()
-                .get_with_status(*id)
+                .get_with_core(*id)
                 .context("mass actor disappeared")?;
             ensure!(
-                entity.is_alive() && !status.in_limbo(),
+                core.is_alive() && !core.status().in_limbo(),
                 "mass actor died during input proof"
             );
             Ok(crate::sim::movement::ground_pose::position_world_coord(
@@ -590,11 +590,11 @@ fn local_combatants(
     let owner = sim.session().current_house().context("local House")?;
     Ok(sim
         .entities()
-        .iter_sorted()
-        .filter(|&(id, entity)| {
+        .iter_with_core()
+        .filter(|&(id, entity, core)| {
             entity.owner() == owner
-                && entity.is_alive()
-                && !sim.entities().in_limbo(id)
+                && core.is_alive()
+                && !core.status().in_limbo()
                 && entity.category() != crate::map::entities::EntityCategory::Structure
                 && sim
                     .interner()
@@ -608,6 +608,6 @@ fn local_combatants(
                 )
                 && sim.object_is_selectable(id, rules)
         })
-        .map(|(id, _)| id)
+        .map(|(id, _, _)| id)
         .collect())
 }

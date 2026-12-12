@@ -139,7 +139,7 @@ pub(crate) fn ares_techno_destroy(
     killer: Option<u64>,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(id).map(|entity| entity.health.current()) else {
+    let Some(health) = entities.health(id).map(|health| health.current()) else {
         return;
     };
     let killer_house = killer
@@ -234,9 +234,12 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let frame = self.session.binary_frame() as i32;
-        let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) else {
+        let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(id) else {
             return true;
         };
+        let status = hot.status();
+        let health = hot.health();
+        let mission = hot.mission();
         let state = entity
             .seldom
             .ares
@@ -246,7 +249,7 @@ impl Simulation {
             return true;
         }
         // IsAlive+90, Health+6C and InLimbo+81 skip the scan entirely.
-        if !status.is_object_alive() || entity.health.current() == 0 || status.in_limbo() {
+        if !status.is_object_alive() || health.current() == 0 || status.in_limbo() {
             return true;
         }
         entity
@@ -263,7 +266,7 @@ impl Simulation {
                 Some(MissionType::Construction | MissionType::Selling)
             )
         };
-        let busy = busy(entity.mission.current().known()) || busy(entity.mission.queued().known());
+        let busy = busy(mission.current().known()) || busy(mission.queued().known());
         let has_power = busy
             || powered_by_source_online(
                 &self.substrate.entities,
@@ -282,12 +285,12 @@ impl Simulation {
             .as_mut()
             .expect("installed above")
             .powered = has_power;
-        let (entity, status) = self
+        let (entity, hot) = self
             .substrate
             .entities
-            .get_with_status(id)
+            .get_with_hot(id)
             .expect("same object");
-        let offline = status.is_offline();
+        let offline = hot.status().is_offline();
         if has_power {
             // PowerUp: restore an offline object that EMP and its operator
             // do not hold down.
@@ -344,7 +347,7 @@ impl Simulation {
         {
             return true;
         }
-        if !entity.ares_deactivation_advisable() {
+        if !entity.ares_deactivation_advisable(hot.mission()) {
             return true;
         }
         if self.ares_enable_emp_effect2(id, rules, effects) {
@@ -517,13 +520,13 @@ impl Simulation {
             }
             _ => {}
         }
-        let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) else {
+        let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(id) else {
             return false;
         };
-        if status.is_offline() || !entity.ares_deactivation_advisable() {
+        if hot.status().is_offline() || !entity.ares_deactivation_advisable(hot.mission()) {
             return false;
         }
-        let raw = entity.mission.current().raw();
+        let raw = hot.mission().current().raw();
         entity.remember_emp_last_mission(raw);
         Self::temporal_release_if_warping(
             &mut self.substrate,

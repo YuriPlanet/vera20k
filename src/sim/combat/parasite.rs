@@ -165,8 +165,8 @@ pub(crate) fn parasite_can_infect(
     victim: Option<u64>,
     rules: &RuleSet,
 ) -> bool {
-    let Some(((victim_entity, victim_status), victim_object)) = victim
-        .and_then(|id| entities.get_with_status(id))
+    let Some(((victim_entity, victim_core), victim_object)) = victim
+        .and_then(|id| entities.get_with_core(id))
         .and_then(|pair| Some((pair, interner.object_type(pair.0.type_ref(), rules)?)))
     else {
         return false;
@@ -177,7 +177,8 @@ pub(crate) fn parasite_can_infect(
         .is_some_and(|object| object.naval);
     super::combat_weapon::ParasiteVictimFacts::of(
         victim_entity,
-        victim_status,
+        victim_core.status(),
+        victim_core.health(),
         victim_object,
         terrain,
     )
@@ -394,16 +395,19 @@ impl Simulation {
         if !mega_mission(&self.substrate.entities, owner).is_attack_move() {
             let before =
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, owner);
-            if let Some((entity, attack_target, passive_scan)) = self
-                .substrate
-                .entities
-                .get_mut_with_target_and_passive_scan(owner)
-            {
+            let mission = self.substrate.entities.mission(owner);
+            if let (Some(mission), Some((entity, attack_target, passive_scan))) = (
+                mission,
+                self.substrate
+                    .entities
+                    .get_mut_with_target_and_passive_scan(owner),
+            ) {
                 if clear_archive {
                     entity.set_archive_target(None);
                 }
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    mission,
                     attack_target,
                     passive_scan,
                     None,
@@ -568,19 +572,17 @@ impl Simulation {
             .class_mut()
             .unwrap()
             .arm_damage_timer(frame, rof);
-        let Some((victim_entity, victim_facing)) =
-            self.substrate.entities.get_mut_with_body_facing(victim)
-        else {
+        let Some((victim_entity, victim_hot)) = self.substrate.entities.hot_slot_mut(victim) else {
             return;
         };
         victim_entity.parasite.arm_paralysis(frame, paralyzes);
         let infantry = victim_entity.category() == EntityCategory::Infantry;
         let location = ground_pose::position_world_coord(&victim_entity.position);
-        let raw = victim_facing.current(frame);
+        let raw = victim_hot.body_facing().current(frame);
         let (amount, ignore_defenses) = if infantry {
             // 0x0062A0AF: an Infantry victim takes its own current Health,
             // ignoring defenses: one bite kills unless ReceiveDamage refuses.
-            (victim_entity.health.current(), true)
+            (victim_hot.health().current(), true)
         } else {
             if let Some(system) = rules
                 .combat_damage
@@ -766,12 +768,7 @@ impl Simulation {
         );
         if !naval && suppressed {
             // 0x0062A89B: the owner dies with its host.
-            self.substrate
-                .entities
-                .get_mut(owner)
-                .unwrap()
-                .health
-                .set(0);
+            self.substrate.entities.health_mut(owner).unwrap().set(0);
             self.substrate.detach_parasite_victim(owner, victim, frame);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
             return;
@@ -925,12 +922,7 @@ impl Simulation {
                 rules,
             );
         } else {
-            self.substrate
-                .entities
-                .get_mut(owner)
-                .unwrap()
-                .health
-                .set(0);
+            self.substrate.entities.health_mut(owner).unwrap().set(0);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
         }
         self.substrate.detach_parasite_victim(owner, victim, frame);
@@ -1137,12 +1129,7 @@ impl Simulation {
                 self.parasite_released_owner_orders(owner, true, rules, effects);
             }
         } else {
-            self.substrate
-                .entities
-                .get_mut(owner)
-                .unwrap()
-                .health
-                .set(0);
+            self.substrate.entities.health_mut(owner).unwrap().set(0);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
         }
         self.substrate.clear_parasite_victim(owner);
@@ -1668,8 +1655,8 @@ impl Simulation {
         let eater_health = |sim: &Simulation, eater: u64| {
             sim.substrate
                 .entities
-                .get(eater)
-                .map_or(0, |e| e.health.current())
+                .health(eater)
+                .map_or(0, super::Health::current)
         };
         // 0x004D998C..0x004D99A4: an expiring eater that is dead drops the
         // link (the scenario-ended arm has no represented state).
@@ -1733,13 +1720,18 @@ impl Simulation {
             let before = source.and_then(|id| {
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, id)
             });
-            if let Some((source, attack_target, passive_scan)) = source.and_then(|id| {
-                self.substrate
-                    .entities
-                    .get_mut_with_target_and_passive_scan(id)
-            }) {
+            let source_mission = source.and_then(|id| self.substrate.entities.mission(id));
+            if let (Some(mission), Some((source, attack_target, passive_scan))) = (
+                source_mission,
+                source.and_then(|id| {
+                    self.substrate
+                        .entities
+                        .get_mut_with_target_and_passive_scan(id)
+                }),
+            ) {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     source,
+                    mission,
                     attack_target,
                     passive_scan,
                     None,

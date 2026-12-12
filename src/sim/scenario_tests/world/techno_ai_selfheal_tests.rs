@@ -242,11 +242,11 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
     let plant = spawn(&mut sim, &rules, "NAPOWR");
     let aircraft = spawn(&mut sim, &rules, "ORCA");
     for id in [plant, aircraft] {
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(40);
     }
 
@@ -272,16 +272,16 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
         &rules,
     ) };
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(plant).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(plant).unwrap().current(),
         40,
         "a Structure never house-heals, Organic=yes included"
     );
     assert_eq!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(aircraft)
+            .health(aircraft)
             .unwrap()
-            .health
             .current(),
         40,
         "an Aircraft never house-heals"
@@ -300,11 +300,11 @@ fn phobos_self_heal_clears_building_damaged_anims_above_the_band() {
     let normal = sim
         .set_building_anim_slot(building, 3, false, false, 0, &rules)
         .expect("the ActiveAnim slot is bound");
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(20);
     sim.refresh_building_damage_state(building, &rules);
     let damaged = sim
@@ -325,7 +325,7 @@ fn phobos_self_heal_clears_building_damaged_anims_above_the_band() {
 
     sim.test_parts_mut().session.set_binary_frame_for_test(0);
     let refreshed = run_heal(&mut sim, &rules, building);
-    let health_after = sim.entities().get(building).unwrap().health.current();
+    let health_after = sim.entities().health(building).unwrap().current();
     let category = sim.entities().get(building).unwrap().category();
     assert!(
         refreshed,
@@ -339,7 +339,7 @@ fn phobos_self_heal_clears_building_damaged_anims_above_the_band() {
             &rules
         )
     );
-    assert_eq!(sim.entities().get(building).unwrap().health.current(), 30);
+    assert_eq!(sim.entities().health(building).unwrap().current(), 30);
     let art = &sim.entities().get(building).unwrap().building_art;
     assert!(
         !art.damage_state_active(),
@@ -360,11 +360,11 @@ fn phobos_self_heal_forces_normal_art_below_minus_ten_in_the_band() {
     let (mut sim, rules, owner) = scene_with(phobos_building_art_rules(".50", 1));
     let building = spawn(&mut sim, &rules, "B");
     assert_eq!(sim.test_parts().houses[&owner].self_heal_units(), 1);
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(40);
     sim.refresh_building_damage_state(building, &rules);
     assert!(
@@ -387,7 +387,7 @@ fn phobos_self_heal_forces_normal_art_below_minus_ten_in_the_band() {
         "the below-minus-ten arm asks for ToggleDamagedAnims(false)"
     );
     assert_eq!(
-        sim.entities().get(building).unwrap().health.current(),
+        sim.entities().health(building).unwrap().current(),
         41,
         "health still reads damaged"
     );
@@ -410,11 +410,11 @@ fn phobos_stock_self_healing_building_clears_damaged_anims_through_production_ai
     let building = spawn(&mut sim, &rules, "B");
     sim.set_building_anim_slot(building, 3, false, false, 0, &rules)
         .expect("the ActiveAnim slot is bound");
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(50);
     sim.refresh_building_damage_state(building, &rules);
     assert!(
@@ -429,7 +429,7 @@ fn phobos_stock_self_healing_building_clears_damaged_anims_through_production_ai
     sim.object_ai_visit_one(building, Some(&rules), &mut ObjectAiCtx::default());
 
     assert_eq!(
-        sim.entities().get(building).unwrap().health.current(),
+        sim.entities().health(building).unwrap().current(),
         51,
         "the stock SelfHealing=yes arm adds one"
     );
@@ -455,11 +455,11 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         !rules.object("E2").unwrap().organic,
         "the fixture this pins is an Organic=no infantry"
     );
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(man)
+        .health_mut_for_test(man)
         .unwrap()
-        .health
         .set_for_test(100);
 
     // The hospital counter alone: 20 x 1 on the 50-frame cadence.
@@ -476,7 +476,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &rules,
     ) };
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(man).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(man).unwrap().current(),
         120,
         "0x006FA8A9 admits Infantry before reading Organic"
     );
@@ -485,11 +485,11 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
     let house = sim.test_parts_mut().houses.get_mut(&owner).unwrap();
     house.revoke_self_heal(1, 0);
     house.grant_self_heal(0, 1);
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(man)
+        .health_mut_for_test(man)
         .unwrap()
-        .health
         .set_for_test(100);
     sim.test_parts_mut().session.set_binary_frame_for_test(300);
     { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); house_self_heal_step(
@@ -503,7 +503,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &rules,
     ) };
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(man).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(man).unwrap().current(),
         100,
         "an Infantry never takes the units arm, Organic=no included"
     );
@@ -520,11 +520,11 @@ fn an_over_strength_or_dead_object_never_heals() {
 
     // Above Strength: the native skips the whole block, so nothing pulls the
     // object back down to Strength.
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(tank)
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(320);
     sim.test_parts_mut().session.set_binary_frame_for_test(75);
     { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); house_self_heal_step(
@@ -538,17 +538,17 @@ fn an_over_strength_or_dead_object_never_heals() {
         &rules,
     ) };
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(tank).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(tank).unwrap().current(),
         320,
         "an over-strength object is skipped, not clamped down"
     );
 
     // Zero Health: a crashing object keeps zero; the heal block never runs.
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(tank)
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.test_parts_mut().session.set_binary_frame_for_test(150);
     { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); house_self_heal_step(
@@ -562,7 +562,7 @@ fn an_over_strength_or_dead_object_never_heals() {
         &rules,
     ) };
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(tank).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(tank).unwrap().current(),
         0,
         "0x006FA7AC rejects a zero-Health object"
     );
@@ -573,11 +573,11 @@ fn the_heal_stops_at_full_strength() {
     let (mut sim, rules, owner) = scene();
     let tank = spawn(&mut sim, &rules, "MTNK");
     let strength = rules.object("MTNK").unwrap().strength;
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(tank)
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(strength - 3);
     sim.test_parts_mut().houses.get_mut(&owner).unwrap().grant_self_heal(0, 2);
 
@@ -593,7 +593,7 @@ fn the_heal_stops_at_full_strength() {
         &rules,
     ) };
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(tank).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(tank).unwrap().current(),
         strength,
         "0x6FA852 clamps the added step to Strength - Health"
     );
@@ -610,7 +610,7 @@ fn the_heal_stops_at_full_strength() {
         &rules,
     ) };
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(tank).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(tank).unwrap().current(),
         strength,
         "a full-strength object never overshoots"
     );
@@ -623,18 +623,18 @@ fn the_heal_stops_at_full_strength() {
 fn phobos_cap_limits_the_summed_building_count() {
     let (mut sim, rules, owner) = phobos_scene("InfantryGainSelfHealCap=2");
     let man = spawn(&mut sim, &rules, "E1");
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(man)
+        .health_mut_for_test(man)
         .unwrap()
-        .health
         .set_for_test(80);
     sim.test_parts_mut().houses.get_mut(&owner).unwrap().grant_self_heal(3, 0);
     sim.test_parts_mut().session.set_binary_frame_for_test(50);
     run_heal(&mut sim, &rules, man);
 
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(man).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(man).unwrap().current(),
         120,
         "20 x min(3, cap 2) from 80, not the stock 0/1 counter gate"
     );
@@ -646,18 +646,18 @@ fn phobos_cap_limits_the_summed_building_count() {
 fn phobos_zero_cap_still_heals_one_step() {
     let (mut sim, rules, owner) = phobos_scene("InfantryGainSelfHealCap=0");
     let man = spawn(&mut sim, &rules, "E1");
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(man)
+        .health_mut_for_test(man)
         .unwrap()
-        .health
         .set_for_test(100);
     sim.test_parts_mut().houses.get_mut(&owner).unwrap().grant_self_heal(1, 0);
     sim.test_parts_mut().session.set_binary_frame_for_test(50);
     run_heal(&mut sim, &rules, man);
 
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(man).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(man).unwrap().current(),
         120,
         "max(0, 1) contributes one 20-point infantry step"
     );
@@ -672,11 +672,11 @@ fn phobos_self_heal_gain_type_replaces_the_class_default() {
     let refused = spawn(&mut sim, &rules, "E2");
     let moved = spawn(&mut sim, &rules, "E3");
     for id in [refused, moved] {
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(100);
     }
     let house = sim.test_parts_mut().houses.get_mut(&owner).unwrap();
@@ -686,17 +686,17 @@ fn phobos_self_heal_gain_type_replaces_the_class_default() {
     run_heal(&mut sim, &rules, moved);
 
     assert_eq!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(refused)
+            .health(refused)
             .unwrap()
-            .health
             .current(),
         100,
         "explicit noheal refuses the hospital arm"
     );
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(moved).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(moved).unwrap().current(),
         105,
         "explicit units uses SelfHealUnitAmount x the units count"
     );
@@ -713,11 +713,11 @@ fn phobos_default_arms_follow_category_and_organic() {
     let aircraft = spawn(&mut sim, &rules, "ORCA");
     let explicit = spawn(&mut sim, &rules, "ORCA2");
     for id in [organic, plain, aircraft, explicit] {
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(100);
     }
     sim.test_parts_mut().houses.get_mut(&owner).unwrap().grant_self_heal(1, 1);
@@ -727,36 +727,36 @@ fn phobos_default_arms_follow_category_and_organic() {
     }
 
     assert_eq!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(organic)
+            .health(organic)
             .unwrap()
-            .health
             .current(),
         120,
         "Organic=yes Vehicle defaults to the infantry arm"
     );
     assert_eq!(
-        sim.test_parts_mut().substrate.entities.get(plain).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(plain).unwrap().current(),
         105,
         "non-organic Vehicle defaults to the units arm"
     );
     assert_eq!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(aircraft)
+            .health(aircraft)
             .unwrap()
-            .health
             .current(),
         100,
         "Aircraft has no default arm"
     );
     assert_eq!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(explicit)
+            .health(explicit)
             .unwrap()
-            .health
             .current(),
         120,
         "an explicit infantry arm reaches an Aircraft"
@@ -923,11 +923,11 @@ fn authored_house_self_heal_divide_faults_carry_on_without_a_heal() {
             spawn(&mut sim, &rules, if infantry { "CAHOSP" } else { "CAMACH" });
         }
         let actor = spawn(&mut sim, &rules, name);
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .get_mut(actor)
+            .health_mut_for_test(actor)
             .unwrap()
-            .health
             .set_for_test(row["health_before"].as_i64().unwrap() as i32);
         let period = row["period"].as_i64().unwrap() as i32;
         if infantry {
@@ -952,7 +952,7 @@ fn authored_house_self_heal_divide_faults_carry_on_without_a_heal() {
         assert_eq!(row["fault"]["interrupt"], 0);
         assert!(result.is_ok(), "{row}");
         assert_eq!(
-            sim.entities().get(actor).unwrap().health.current(),
+            sim.entities().health(actor).unwrap().current(),
             row["health_after"].as_i64().unwrap() as i32,
         );
         let count = if infantry {
@@ -1129,11 +1129,11 @@ fn the_mechanism_runs_on_a_real_map() {
 
     runtime
         .simulation
-        .test_parts_mut().substrate
+        .test_parts_mut()
+        .substrate
         .entities
-        .get_mut(infantry)
+        .health_mut_for_test(infantry)
         .unwrap()
-        .health
         .set_for_test(strength / 2);
 
     // Step real frames; each heal step lands on a cadence multiple.
@@ -1154,10 +1154,11 @@ fn the_mechanism_runs_on_a_real_map() {
         let after = runtime.simulation.test_parts().session.binary_frame();
         let current = runtime
             .simulation
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(infantry)
-            .map(|entity| entity.health.current());
+            .health(infantry)
+            .map(|health| health.current());
         if let Some(current) = current
             && current != previous
         {
@@ -1169,11 +1170,11 @@ fn the_mechanism_runs_on_a_real_map() {
     }
     let current = runtime
         .simulation
-        .test_parts().substrate
+        .test_parts()
+        .substrate
         .entities
-        .get(infantry)
+        .health(infantry)
         .expect("the G.I. is alive")
-        .health
         .current();
     assert!(
         current > start,

@@ -155,9 +155,8 @@ fn building_toggle_scans_tagged_live_marked_unlimboed_buildings_and_returns_a_re
     }
     sim.substrate
         .entities
-        .get_mut(local)
+        .health_mut_for_test(local)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.substrate
         .entities

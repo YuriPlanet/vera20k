@@ -322,11 +322,11 @@ pub fn visit_starting_mtnk_concrete_attack(
             }
         }
         if let Some(collapsed_at) = collapsed_at {
-            let actor = scene.sim().entities().get(source).unwrap();
-            assert!(actor.is_alive());
-            assert!(scene.sim().entities().attack_target_of(source).is_none());
-            guarding |=
-                actor.mission.current().known() == Some(crate::sim::mission::MissionType::Guard);
+            let (_, actor_hot) = scene.sim().entities().get_with_hot(source).unwrap();
+            assert!(actor_hot.is_alive());
+            assert!(actor_hot.attack_target().target().is_none());
+            guarding |= actor_hot.mission().current().known()
+                == Some(crate::sim::mission::MissionType::Guard);
             if step >= collapsed_at + 32 {
                 assert!(guarding, "Attack null-target handling reaches Guard");
                 visit(Some("settled"), &mut scene, Some(&output));

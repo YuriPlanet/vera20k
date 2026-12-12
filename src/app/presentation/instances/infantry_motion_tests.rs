@@ -525,9 +525,9 @@ fn a_terror_drone_in_its_host_leaves_no_shape_and_starts_fresh_on_release() {
             assert_eq!(motion.painted_anchor(id), None);
             // The next ordinary parasite bite kills this host and releases the drone.
             rt.simulation
-                .entity_mut_for_test(victim)
+                .entities_mut_for_test()
+                .health_mut_for_test(victim)
                 .unwrap()
-                .health
                 .set_for_test(1);
             attached = true;
         } else if attached

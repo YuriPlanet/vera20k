@@ -134,9 +134,8 @@ pub(crate) fn issue_order(
     if matches!(
         sim.substrate
             .entities
-            .get(id)
+            .mission(id)
             .expect("admitted actor")
-            .mission
             .current()
             .known(),
         Some(MissionType::Construction | MissionType::Selling)

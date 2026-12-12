@@ -279,10 +279,11 @@ fn history(
     let rules = &scene.runtime.resources.rules;
     let object = rules.object(case.kind).unwrap();
     let tank = rules.object("MTNK").unwrap();
-    let (target, target_status) = sim.entities().get_with_status(victim).unwrap();
+    let (target, target_core) = sim.entities().get_with_core(victim).unwrap();
+    let target_status = target_core.status();
     assert_eq!(object.strength, case.strength);
     assert_eq!(
-        target.health.current(),
+        target_core.health().current(),
         case.strength,
         "full constructor HP, no supplied damage prior"
     );
@@ -307,7 +308,7 @@ fn history(
     assert_eq!(sim.houses().get(&neutral).unwrap().current_iq(), 0);
     assert!(rules.general.iq_repair_sell > 0 && rules.general.iq_sell_back > 0);
     assert_eq!(
-        sim.entities().get(attacker).unwrap().health.current(),
+        sim.entities().health(attacker).unwrap().current(),
         tank.strength,
         "the authored MTNK also starts at full constructor HP"
     );
@@ -426,15 +427,15 @@ fn history(
     let mut survived = false;
     let mut observing = false;
     for completed in 1..=3000_u64 {
-        let (before, before_status) = scene
+        let (before, before_hot) = scene
             .sim()
             .entities()
-            .get_with_status(victim)
+            .get_with_hot(victim)
             .expect("victim before actual fatal frame");
-        let hp_before = before.health.current();
-        assert!(hp_before > 0 && before_status.is_object_alive());
+        let hp_before = before_hot.health().current();
+        assert!(hp_before > 0 && before_hot.status().is_object_alive());
         assert_ne!(
-            before.mission.effective().known(),
+            before_hot.mission().effective().known(),
             Some(MissionType::Selling)
         );
         assert!(!before.building.repairing.is_on());
@@ -472,12 +473,12 @@ fn history(
         let fatal = !scene.sim().entities().is_object_alive(victim);
         let wall_ms = completed * u64::from(crate::app::types::SIM_TICK_MS);
         if !fatal {
-            let after = scene.sim().entities().get(victim).unwrap();
+            let (after, after_core) = scene.sim().entities().get_with_core(victim).unwrap();
             assert!(
-                after.health.current() <= hp_before,
+                after_core.health().current() <= hp_before,
                 "no repair or artificial health reset"
             );
-            if after.health.current() < hp_before {
+            if after_core.health().current() < hp_before {
                 assert!(
                     hostile_latch(after),
                     "a real surviving hostile impact sets the latch"

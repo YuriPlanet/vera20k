@@ -51,7 +51,7 @@ fn country_and_spy_starting_veterancy_follow_original_class_gates() {
         let mut sim = Simulation::with_seed(0x51_7CC0);
         let owner = install_country_house(&mut sim, row["infiltrated"].as_bool().unwrap());
         let type_id = sim.interner.intern("TARGET");
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
+        let (mut actor, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             6,
             5,
@@ -68,7 +68,6 @@ fn country_and_spy_starting_veterancy_follow_original_class_gates() {
         actor.veterancy.set_raw_for_test(NativeF32Bits::from_bits(
             row["raw_before"].as_u64().unwrap() as u32,
         ));
-        let mut hot = crate::sim::entity_store::HotRow::default();
         Simulation::install_techno_components(
             &mut sim.interner,
             &sim.session,
@@ -187,7 +186,7 @@ fn ares_country_building_rank_matches_native_init_manager_hook() {
             sim.interner.intern("MISSING_HOUSE")
         };
         let type_id = sim.interner.intern("MATCH");
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
+        let (mut actor, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             6,
             5,
@@ -204,7 +203,6 @@ fn ares_country_building_rank_matches_native_init_manager_hook() {
         actor.veterancy.set_raw_for_test(NativeF32Bits::from_bits(
             row["initial_bits"].as_u64().unwrap() as u32,
         ));
-        let mut hot = crate::sim::entity_store::HotRow::default();
         Simulation::install_techno_components(
             &mut sim.interner,
             &sim.session,

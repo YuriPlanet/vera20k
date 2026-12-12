@@ -370,8 +370,8 @@ fn a_walk_damages_only_the_infantry_of_the_block() {
         .collect();
     assert_eq!(damaged, vec![infantry]);
     for id in [tank, building] {
-        let (object, status) = sim.substrate.entities.get_with_status(id).unwrap();
-        assert!(!status.is_dying() && object.health.current() > 0);
+        let core = sim.substrate.entities.core_of(id).unwrap();
+        assert!(!core.status().is_dying() && core.health().current() > 0);
     }
 }
 
@@ -498,10 +498,10 @@ fn the_mutation_arm_matches_native() {
         );
 
         let mutants = anims_of(&sim, "GENDEATH");
-        let entity = sim.substrate.entities.get_with_status(victim);
+        let entity = sim.substrate.entities.get_with_core(victim);
         if row["mutated"] == true {
             assert!(
-                entity.is_none_or(|(_, status)| !status.is_object_alive()),
+                entity.is_none_or(|(_, core)| !core.status().is_object_alive()),
                 "{row}"
             );
             let [anim] = mutants[..] else {
@@ -519,12 +519,13 @@ fn the_mutation_arm_matches_native() {
             assert_eq!(events(row, "anim_mark").count(), 1);
         } else {
             assert_eq!(row["action"], serde_json::json!([12, 1, 0]));
-            let (entity, status) = entity.expect("the dying infantryman stays");
+            let (_, core) = entity.expect("the dying infantryman stays");
+            let status = core.status();
             assert!(status.is_object_alive(), "{row}");
             // A corpse at Health 0 (the fixture binds no Die2 frames, so
             // the zero-count refusal at 0x0051D70F leaves its Doing).
             assert!(!status.is_dying(), "{row}");
-            assert_eq!(entity.health.current(), 0, "{row}");
+            assert_eq!(core.health().current(), 0, "{row}");
             assert!(mutants.is_empty(), "{row}");
             assert!(
                 sim.substrate
@@ -720,7 +721,8 @@ fn the_make_infantry_end_matches_native() {
             assert_eq!(created.len(), native_create.len(), "{row}");
         }
         if let (Some(&id), Some(create)) = (created.first(), native_create.first()) {
-            let (infantry, status) = sim.substrate.entities.get_with_status(id).unwrap();
+            let (infantry, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+            let status = hot.status();
             assert_eq!(
                 sim.interner.resolve(infantry.type_ref()),
                 format!("INF{}", int(&create[1])),
@@ -732,7 +734,7 @@ fn the_make_infantry_end_matches_native() {
             assert_eq!(status.on_bridge(), lifted, "{row}");
             let hunt = events(row, "queue").next().is_some();
             assert_eq!(
-                infantry.mission.queued() == MissionId::from_known(MissionType::Hunt),
+                hot.mission().queued() == MissionId::from_known(MissionType::Hunt),
                 hunt,
                 "{row}"
             );
@@ -937,9 +939,10 @@ fn a_dog_dies_with_die1_instead_of_mutating() {
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    let (dog, dog_status) = sim.substrate.entities.get_with_status(dog).unwrap();
+    let dog_core = sim.substrate.entities.core_of(dog).unwrap();
+    let dog_status = dog_core.status();
     assert!(!dog_status.is_dying() && dog_status.is_object_alive());
-    assert_eq!(dog.health.current(), 0);
+    assert_eq!(dog_core.health().current(), 0);
     assert!(anims_of(&sim, "GENDEATH").is_empty());
 }
 
@@ -1035,8 +1038,8 @@ fn retail_mutator_turns_conscripts_into_the_players_brutes() {
             .iter()
             .all(|anim| anim.owner_house() == Some(americans))
     );
-    let dog = sim.substrate.entities.get(dog).unwrap();
-    assert_eq!(dog.health.current(), 0);
+    let (dog, dog_core) = sim.substrate.entities.get_with_core(dog).unwrap();
+    assert_eq!(dog_core.health().current(), 0);
     assert_eq!(dog.mission_leaf.as_infantry().unwrap().doing(), 11);
 
     until_mutants_end(&mut sim, &rules, 600);
@@ -1049,13 +1052,13 @@ fn retail_mutator_turns_conscripts_into_the_players_brutes() {
     assert_eq!(standing, expected);
     for (id, owner, _) in brutes {
         assert_eq!(owner, americans);
-        let brute = sim.substrate.entities.get(id).unwrap();
+        let brute_mission = sim.substrate.entities.mission(id).unwrap();
         assert_ne!(
-            brute.mission.queued(),
+            brute_mission.queued(),
             MissionId::from_known(MissionType::Hunt)
         );
         assert_ne!(
-            brute.mission.current(),
+            brute_mission.current(),
             MissionId::from_known(MissionType::Hunt)
         );
     }
@@ -1096,9 +1099,9 @@ fn retail_computer_mutator_leaves_hunting_brutes() {
     assert!(!brutes.is_empty());
     for (id, owner, _) in brutes {
         assert_eq!(owner, russians);
-        let brute = sim.substrate.entities.get(id).unwrap();
+        let brute_mission = sim.substrate.entities.mission(id).unwrap();
         let hunt = MissionId::from_known(MissionType::Hunt);
-        assert!(brute.mission.queued() == hunt || brute.mission.current() == hunt);
+        assert!(brute_mission.queued() == hunt || brute_mission.current() == hunt);
     }
 }
 
@@ -1133,9 +1136,10 @@ fn an_infantryman_above_the_ground_is_not_mutated() {
         &mut crate::sim::world::FrameEffects::default()
     ));
 
-    let (entity, status) = sim.substrate.entities.get_with_status(raised).unwrap();
+    let core = sim.substrate.entities.core_of(raised).unwrap();
+    let status = core.status();
     assert!(status.is_object_alive() && !status.is_dying());
-    assert_eq!(entity.health.current(), 125);
+    assert_eq!(core.health().current(), 125);
     assert!(
         sim.substrate
             .entities

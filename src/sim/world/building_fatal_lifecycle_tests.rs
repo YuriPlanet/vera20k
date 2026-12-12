@@ -322,20 +322,26 @@ impl Fixture {
             }
         }
         {
-            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
-            entity.finish_building_construction_for_test(stage);
+            sim.substrate
+                .entities
+                .finish_building_construction_for_test(building);
             // Native supplied BState1 receives BeginMode(1) before opening;
             // the equal queued request survives until its first AI visit.
-            entity.begin_building_body(
-                stage,
+            sim.substrate.entities.begin_building_body(
+                building,
                 crate::sim::building_construction::BuildingBodyMode::Idle,
                 0,
             );
+            let (entity, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(building)
+                .unwrap();
             entity
                 .mission_leaf
                 .set_building_ready_latch(int(&prior["building"]["building"]["done"]) as u8);
-            entity.health.set_for_test(int(&prior["health"]));
-            entity.sample_building_health_for_power();
+            hot.health_mut().set_for_test(int(&prior["health"]));
+            entity.sample_building_health_for_power(hot.health());
             sim.substrate
                 .entities
                 .estimated_health_mut_for_test(building)
@@ -424,13 +430,14 @@ impl Fixture {
                     int(&attacker["body_facing_words"][0]) as u16,
                     int(&prior["frame"]) as u32,
                 );
-            let actor = sim.substrate.entities.get_mut(unit).unwrap();
+            let (actor, mut actor_hot) =
+                sim.substrate.entities.hot_slot_mut_for_test(unit).unwrap();
             actor.barrel_facing.as_mut().unwrap().snap(
                 int(&attacker["turret_facing_words"][0]) as u16,
                 int(&prior["frame"]) as u32,
             );
-            actor
-                .mission
+            actor_hot
+                .mission_mut()
                 .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                     current: MissionId::from_raw(int(&attacker["current_mission"])),
                     suspended: MissionId::NONE,
@@ -540,17 +547,23 @@ impl Fixture {
 
     fn assert_live_frame(&self, route: &Value, native: &Value, boundary: &str) {
         self.assert_state(native, boundary);
-        let building = self.sim.substrate.entities.get(self.building).unwrap();
-        let stage = self.sim.substrate.entities.stage(self.building).unwrap();
+        let (building, hot) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_hot(self.building)
+            .unwrap();
+        let stage = hot.stage();
+        let mission = hot.mission();
         assert_eq!(
             json!({
                 "bstate": building.building_body_state().unwrap(),
                 "done": building.building_ready_latch(),
-                "mission": building.mission.current().raw(),
-                "queued": building.mission.queued().raw(),
+                "mission": mission.current().raw(),
+                "queued": mission.queued().raw(),
                 "rate": stage.rate(),
                 "stage": stage.value(),
-                "status": building.mission.handler_state(),
+                "status": mission.handler_state(),
                 "timer": [stage.timer().start_frame(), stage.timer().duration()],
             }),
             native["building"]["building"],
@@ -571,7 +584,7 @@ impl Fixture {
             native["building"]["placed"] == 1,
             "{boundary}: first-opening state",
         );
-        let dispatch = building.mission.dispatch_timer();
+        let dispatch = mission.dispatch_timer();
         assert_eq!(
             [dispatch.start_frame(), dispatch.delay()],
             [
@@ -731,13 +744,14 @@ impl Fixture {
     }
 
     fn assert_attacker(&self, route: &Value, native: &Value, boundary: &str) {
-        let attacker = self.sim.substrate.entities.get(self.unit).unwrap();
+        let (attacker, attacker_hot) = self.sim.substrate.entities.get_with_hot(self.unit).unwrap();
+        let attacker_mission = attacker_hot.mission();
         let expected = &native["attacker"];
         assert_eq!(
             [
-                attacker.mission.current().raw(),
-                attacker.mission.queued().raw(),
-                attacker.mission.handler_state() as i32,
+                attacker_mission.current().raw(),
+                attacker_mission.queued().raw(),
+                attacker_mission.handler_state() as i32,
                 self.sim
                     .substrate
                     .entities
@@ -752,7 +766,7 @@ impl Fixture {
             ],
             "{boundary}: firer mission and visit count",
         );
-        let dispatch = attacker.mission.dispatch_timer();
+        let dispatch = attacker_mission.dispatch_timer();
         assert_eq!(
             [dispatch.start_frame(), dispatch.delay()],
             [
@@ -768,12 +782,6 @@ impl Fixture {
                 route["before"]["attacker"]["target"].as_u64().unwrap()
             );
         }
-        let attacker_hot = self
-            .sim
-            .substrate
-            .entities
-            .hot_of(attacker.stable_id())
-            .unwrap();
         assert_eq!(
             attacker_hot.attack_target().target(),
             (target != 0).then_some(TargetKind::Entity(self.building)),
@@ -841,14 +849,15 @@ impl Fixture {
     }
 
     fn assert_state(&self, native: &Value, boundary: &str) {
-        let (entity, status) = self
+        let (entity, hot) = self
             .sim
             .substrate
             .entities
-            .get_with_status(self.building)
+            .get_with_hot(self.building)
             .unwrap();
+        let status = hot.status();
         assert_eq!(
-            entity.health.current(),
+            hot.health().current(),
             int(&native["health"]),
             "{boundary}: actual health"
         );
@@ -978,22 +987,22 @@ impl Fixture {
             .sim
             .substrate
             .entities
-            .values()
-            .filter(|e| e.category() == EntityCategory::Infantry)
+            .iter_with_hot()
+            .filter(|(_, e, _)| e.category() == EntityCategory::Infantry)
             .collect();
         assert_eq!(
             crew.len(),
             native["crew"].as_array().unwrap().len(),
             "{boundary}: crew count"
         );
-        for (actual, native) in crew.iter().zip(native["crew"].as_array().unwrap()) {
+        for ((_, actual, hot), native) in crew.iter().zip(native["crew"].as_array().unwrap()) {
             assert_eq!(
                 actual.native_unique_id(),
                 int(&native["id"]),
                 "{boundary}: crew constructor order"
             );
             assert_eq!(
-                actual.health.current(),
+                hot.health().current(),
                 int(&native["health"]),
                 "{boundary}: crew health"
             );
@@ -1003,16 +1012,16 @@ impl Fixture {
                 "{boundary}: crew physical location"
             );
             assert_eq!(
-                actual.mission.current().raw(),
+                hot.mission().current().raw(),
                 int(&native["current_mission"]),
                 "{boundary}: crew current mission"
             );
             assert_eq!(
-                actual.mission.queued().raw(),
+                hot.mission().queued().raw(),
                 int(&native["queued_mission"]),
                 "{boundary}: crew queued mission"
             );
-            let dispatch = actual.mission.dispatch_timer();
+            let dispatch = hot.mission().dispatch_timer();
             assert_eq!(
                 [dispatch.start_frame(), dispatch.delay()],
                 [
@@ -1279,14 +1288,16 @@ impl Fixture {
     }
 
     fn assert_stock_put_boundary(&self, id: u64, native: &Value, boundary: &str) {
-        let (actor, status) = self.sim.substrate.entities.get_with_status(id).unwrap();
+        let (actor, hot) = self.sim.substrate.entities.get_with_hot(id).unwrap();
+        let status = hot.status();
+        let mission = hot.mission();
         let expected = &native["building"];
         let location = ground_pose::position_world_coord(&actor.position);
-        let timer = actor.mission.dispatch_timer();
+        let timer = mission.dispatch_timer();
         assert_eq!(
             json!({
                 "id": actor.native_unique_id(),
-                "health": actor.health.current(),
+                "health": hot.health().current(),
                 "sampled_health": actor.building_power_health_sample().unwrap(),
                 "alive": u8::from(status.is_object_alive()),
                 "limbo": u8::from(status.in_limbo()),
@@ -1294,7 +1305,7 @@ impl Fixture {
                 "logic": u8::from(self.sim.logic_order().contains(&id)),
                 "placed": u8::from(actor.building_art.actually_placed()),
                 "location": [location.x, location.y, location.z],
-                "mission": [actor.mission.current().raw(), actor.mission.suspended().raw(), actor.mission.queued().raw()],
+                "mission": [mission.current().raw(), mission.suspended().raw(), mission.queued().raw()],
                 "mission_timer": [timer.start_frame(), timer.delay()],
             }),
             json!({
@@ -1425,13 +1436,18 @@ impl Fixture {
         // Snapshot285 joins main's deferred Smudge identities with the
         // branch's shared Techno Door. Exercise both in the same full save/load,
         // using a surviving actor so deferred cleanup must retain its Door.
-        let actor = self.sim.substrate.entities.get_mut(self.unit).unwrap();
+        let (actor, actor_hot) = self
+            .sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(self.unit)
+            .unwrap();
         let original_actor = actor.clone();
         actor.open_door(7, self.sim.session.binary_frame());
         let door_phase = actor.door_phase();
         assert_eq!(door_phase, crate::sim::door::DoorPhase::Opening);
         let door_timer = actor.door_timer_fields();
-        let mission = actor.mission.clone();
+        let mission = actor_hot.mission();
         let grid = self.sim.map.smudge_grid.as_ref().unwrap();
         assert_eq!(grid.object_count(), constructors.len());
         for ((id, object), native) in grid.objects().zip(constructors) {
@@ -1463,10 +1479,10 @@ impl Fixture {
         *self.sim.substrate.entities.get_mut(self.unit).unwrap() = original_actor;
         let mut restored = GameSnapshot::load_unchecked(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
-        let actor = restored.substrate.entities.get(self.unit).unwrap();
+        let (actor, restored_hot) = restored.substrate.entities.get_with_hot(self.unit).unwrap();
         assert_eq!(actor.door_phase(), door_phase, "shared Door phase");
         assert_eq!(actor.door_timer_fields(), door_timer, "shared Door clock");
-        assert_eq!(actor.mission, mission, "shared MissionCom");
+        assert_eq!(restored_hot.mission(), mission, "shared MissionCom");
         // Native load resets Scenario RNG and Bullet timers. Check the new
         // lifetime authority and its hash contribution without overriding that
         // existing load behavior or claiming unchanged whole-world execution.

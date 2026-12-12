@@ -158,7 +158,8 @@ fn apply_cell_inputs(sim: &mut Simulation, cell: (u16, u16), input: &Value) {
 }
 
 fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
-    let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
+    let (actor, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let status = hot.status();
     let actual = ground_pose::position_world_coord(&actor.position);
     assert_eq!(
         json!([actual.x, actual.y, actual.z]),
@@ -177,17 +178,17 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
         assert_eq!(json!(actual), native[label], "{name}: {label}");
     }
     assert_eq!(
-        json!(actor.health.current()),
+        json!(hot.health().current()),
         native["health"],
         "{name}: Health"
     );
     assert_eq!(
-        json!(actor.mission.current().raw()),
+        json!(hot.mission().current().raw()),
         native["mission"],
         "{name}: Mission"
     );
     assert_eq!(
-        json!(actor.mission.queued().raw()),
+        json!(hot.mission().queued().raw()),
         native["queued"],
         "{name}: QueueMission"
     );
@@ -304,7 +305,8 @@ fn radio_role(state: &Value, pointer: &str) -> Option<&'static str> {
 fn assert_radio_pair(sim: &Simulation, ids: (u64, u64), native: &Value, name: &str) {
     assert_actor(sim, ids.0, &native["actor"], name);
     for (role, id, peer) in [("unit", ids.0, ids.1), ("producer", ids.1, ids.0)] {
-        let (endpoint, endpoint_status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let (endpoint, endpoint_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+        let endpoint_status = endpoint_hot.status();
         let expected = &native[role];
         let position = ground_pose::position_world_coord(&endpoint.position);
         assert_eq!(
@@ -349,16 +351,16 @@ fn assert_radio_pair(sim: &Simulation, ids: (u64, u64), native: &Value, name: &s
             ("limbo", i32::from(endpoint_status.in_limbo())),
             ("marked", i32::from(endpoint_status.cell_marked())),
             ("in_playfield", i32::from(endpoint_status.in_playfield())),
-            ("health", endpoint.health.current()),
-            ("mission", endpoint.mission.current().raw()),
-            ("queued", endpoint.mission.queued().raw()),
+            ("health", endpoint_hot.health().current()),
+            ("mission", endpoint_hot.mission().current().raw()),
+            ("queued", endpoint_hot.mission().queued().raw()),
         ] {
             assert_eq!(json!(actual), expected[label], "{name}: {role} {label}");
         }
         assert_eq!(
             json!([
-                endpoint.mission.dispatch_timer().start_frame(),
-                endpoint.mission.dispatch_timer().delay()
+                endpoint_hot.mission().dispatch_timer().start_frame(),
+                endpoint_hot.mission().dispatch_timer().delay()
             ]),
             expected["dispatch"],
             "{name}: {role} Mission dispatch timer"
@@ -1067,11 +1069,11 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
         );
         assert_actor(&sim, id, &row["after"], name);
         assert_stage(&sim, id, &row["stage_after"], name);
-        let actor = sim.substrate.entities.get(id).unwrap();
+        let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         assert_eq!(
             json!([
-                actor.mission.dispatch_timer().start_frame(),
-                actor.mission.dispatch_timer().delay()
+                actor_hot.mission().dispatch_timer().start_frame(),
+                actor_hot.mission().dispatch_timer().delay()
             ]),
             row["after"]["dispatch"],
             "{name}: original ExitObject mission timer"
@@ -1114,9 +1116,8 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             json!(
                 sim.substrate
                     .entities
-                    .get(producer_id)
+                    .mission(producer_id)
                     .unwrap()
-                    .mission
                     .queued()
                     .raw()
             ),
@@ -1216,15 +1217,18 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
             .unwrap();
         let ids = (unit, producer);
         {
-            let endpoint = sim.substrate.entities.get_mut(producer).unwrap();
+            let (endpoint, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(producer)
+                .unwrap();
             endpoint
                 .position
                 .put_location(coord(&before["producer"]["position"]));
-            endpoint
-                .health
+            hot.health_mut()
                 .set_for_test(int(&before["producer"]["health"]));
             let mission = &before["producer"];
-            endpoint.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(int(&mission["mission"])),
                 suspended: MissionId::from_raw(-1),
                 queued: MissionId::from_raw(int(&mission["queued"])),

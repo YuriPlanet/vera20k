@@ -117,7 +117,7 @@ fn retail_destroyed_shipyard_leaves_power_before_its_marked_body_retires() {
     // Ordinary repeated hits leave the plant producing between one and two
     // yards' drain. No health or power-cache state is supplied by the test.
     for _ in 0..32 {
-        if sim.entities().get(plant).unwrap().health.current() <= 150 {
+        if sim.entities().health(plant).unwrap().current() <= 150 {
             break;
         }
         hit(&mut sim, &rules, plant);
@@ -137,13 +137,14 @@ fn retail_destroyed_shipyard_leaves_power_before_its_marked_body_retires() {
     assert!(!sim.power_states[&owner].power_recheck_for_test());
 
     for _ in 0..40 {
-        if sim.entities().get(yard).unwrap().health.current() == 0 {
+        if sim.entities().health(yard).unwrap().current() == 0 {
             break;
         }
         hit(&mut sim, &rules, yard);
     }
-    let (retained, retained_status) = sim.entities().get_with_status(yard).unwrap();
-    assert_eq!(retained.health.current(), 0);
+    let retained_hot = sim.entities().hot_of(yard).unwrap();
+    let retained_status = retained_hot.status();
+    assert_eq!(retained_hot.health().current(), 0);
     assert!(retained_status.is_object_alive() && retained_status.cell_marked());
     assert!(!retained_status.in_limbo() && !retained_status.is_dying());
     assert!(

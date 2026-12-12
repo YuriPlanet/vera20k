@@ -92,7 +92,8 @@ pub(crate) fn acquire_hunter_seeker_target(
     let mut preferred = false;
     let mut candidates = Vec::new();
     // EntityStore preserves TechnoClass::Array's construction order.
-    for (candidate, status) in entities.values_with_status() {
+    for (_, candidate, core) in entities.iter_with_core() {
+        let status = core.status();
         if if let Some(enemy) = designated_enemy {
             candidate.owner() != enemy
         } else {
@@ -107,7 +108,7 @@ pub(crate) fn acquire_hunter_seeker_target(
         } {
             continue;
         }
-        if candidate.health.current() <= 0
+        if !core.is_alive()
             || status.in_limbo()
             || !status.is_object_alive()
             || !status.in_playfield()

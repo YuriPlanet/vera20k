@@ -85,6 +85,7 @@ impl Scene {
                     .entities
                     .body_facing(self.source)
                     .unwrap(),
+                self.world.substrate.entities.mission(self.source).unwrap(),
                 TargetKind::Entity(self.target),
                 None,
             ),
@@ -263,9 +264,8 @@ fn guided_mode_one_snap_keeps_get_coords_before_the_impact_ladder() {
         .world
         .substrate
         .entities
-        .get(scene.target)
+        .health(scene.target)
         .unwrap()
-        .health
         .current();
     scene.visit(id);
     let bullet = scene
@@ -295,9 +295,8 @@ fn guided_mode_one_snap_keeps_get_coords_before_the_impact_ladder() {
             .world
             .substrate
             .entities
-            .get(scene.target)
+            .health(scene.target)
             .unwrap()
-            .health
             .current()
             < health,
         "the normal damage/impact receiver runs after the snap"

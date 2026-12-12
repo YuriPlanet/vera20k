@@ -47,7 +47,7 @@ fn next_object(
         .copied();
     let control = sim.control_projection();
     let eligible = |id| {
-        let Some((entity, status)) = sim.entities().get_with_status(id) else {
+        let Some((entity, core)) = sim.entities().get_with_core(id) else {
             return false;
         };
         crate::app::input::entity_pick::is_local_player_selectable_object(
@@ -55,7 +55,8 @@ fn next_object(
             &control,
             rules,
             entity,
-            status,
+            core.status(),
+            core.health(),
         ) && crate::app::input::entity_pick::selection_dynamic_prefix(
             entity,
             sim.entities(),
@@ -397,12 +398,12 @@ fn entity_navigation_category(
     id: u64,
     kind: CategoryNavigationKind,
 ) -> Option<u8> {
-    let entity = sim.entities().get(id)?;
+    let (entity, core) = sim.entities().get_with_core(id)?;
     match kind {
         CategoryNavigationKind::Health => {
             let object = sim.interner().object_type(entity.type_ref(), rules)?;
             Some(health_category(
-                entity.health.current(),
+                core.health().current(),
                 object.strength,
                 rules.general.condition_red,
                 rules.general.condition_yellow,
@@ -757,7 +758,7 @@ mod tests {
             let type_id = sim.intern("MTNK");
             for id in [10, 20, 30] {
                 sim.entities_mut_for_test()
-                    .insert(GameEntity::new_at_frame_zero_for_test(
+                    .insert_pair(GameEntity::new_at_frame_zero_for_test(
                         id,
                         2,
                         3,

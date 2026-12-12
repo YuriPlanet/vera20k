@@ -118,8 +118,11 @@ pub(crate) fn prepare_walk_destination(
 /// (`0x0065AE30`): the class setters run their Enter radio arm instead of
 /// clearing the path head (Infantry `0x0051AC25..0x0051AC4B`, Unit
 /// `0x00741C4F..0x00741C78`).
-pub(crate) fn enter_without_contact(entity: &GameEntity) -> bool {
-    (entity.mission.effective().raw() == 7 || entity.mission.queued().raw() == 7)
+pub(crate) fn enter_without_contact(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> bool {
+    (mission.effective().raw() == 7 || mission.queued().raw() == 7)
         && entity.seldom.radio_contacts.is_empty()
 }
 
@@ -127,8 +130,11 @@ pub(crate) fn enter_without_contact(entity: &GameEntity) -> bool {
 /// without a radio contact skips: Infantry 51AC25..51AD17, Unit
 /// 741C4F..741C78 -> 741E88 (both the NULL and the non-NULL destination).
 /// NavQueue, suffix and reference survive.
-pub(crate) fn clear_destination_path_head(entity: &mut GameEntity) {
-    if !enter_without_contact(entity) {
+pub(crate) fn clear_destination_path_head(
+    entity: &mut GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) {
+    if !enter_without_contact(entity, mission) {
         entity.navigation.path_replay_mut().clear_live_head();
     }
 }

@@ -233,9 +233,8 @@ fn follow_friendlies_snapshot_keeps_focus_and_continues_reselection_without_rng_
     );
     for sim in [&mut f.sim, &mut restored] {
         sim.entities_mut_for_test()
-            .get_mut(first)
+            .health_mut_for_test(first)
             .unwrap()
-            .health
             .set_for_test(0);
         sim.team_step_script(f.team, &f.rules, None, &mut FrameEffects::default());
         assert_eq!(

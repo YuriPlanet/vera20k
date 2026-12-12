@@ -283,13 +283,11 @@ fn ares_emit(
         let defaults = crate::rules::ares_warhead::AresWarheadRules::default();
         let affects = warhead.ares_rules().unwrap_or(&defaults);
         let terrain = map.resolved_terrain.as_ref();
-        for candidate in substrate.entities.values_sorted() {
-            let Some(status) = substrate.entities.status(candidate.stable_id()) else {
-                continue;
-            };
+        for (_, candidate, core) in substrate.entities.iter_with_core() {
+            let status = core.status();
             if !status.in_playfield()
                 || !status.cell_marked()
-                || candidate.health.current() <= 0
+                || !core.is_alive()
                 || (!ext.retarget_self && candidate.stable_id() == firer)
             {
                 continue;

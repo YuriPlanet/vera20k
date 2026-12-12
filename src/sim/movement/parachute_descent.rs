@@ -196,16 +196,16 @@ impl crate::sim::world::Simulation {
         if let Some((health, type_ref, rx, ry, emp_remaining, is_infantry, is_unit, source)) = self
             .substrate
             .entities
-            .get_with_status(id)
-            .filter(|(e, status)| {
-                !status.in_limbo()
+            .get_with_core(id)
+            .filter(|(e, core)| {
+                !core.status().in_limbo()
                     && !e.is_falling_down()
                     && e.was_dropped_as_bomb()
-                    && e.health.current() > 0
+                    && core.health().current() > 0
             })
-            .map(|(e, _)| {
+            .map(|(e, core)| {
                 (
-                    e.health.current(),
+                    core.health().current(),
                     e.type_ref(),
                     e.position.rx(),
                     e.position.ry(),
@@ -310,8 +310,8 @@ impl crate::sim::world::Simulation {
             let alive = self
                 .substrate
                 .entities
-                .get_with_status(id)
-                .is_some_and(|(entity, status)| !status.in_limbo() && entity.health.current() > 0);
+                .core_of(id)
+                .is_some_and(|core| !core.status().in_limbo() && core.health().current() > 0);
             if custom && alive {
                 let (doing, layer) = self
                     .substrate

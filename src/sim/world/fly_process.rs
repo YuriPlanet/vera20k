@@ -208,12 +208,11 @@ impl Simulation {
         let mut stats = AirMovementTickStats::default();
         let flight_level =
             fly_type_flight_level(&self.substrate.entities, &self.interner, id, rules);
-        let Some((entity, body_facing)) = self.substrate.entities.get_mut_with_body_facing(id)
-        else {
+        let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(id) else {
             return stats;
         };
-        entity.ensure_fly_secondary_facing(*body_facing);
-        let living = entity.health.current() > 0;
+        entity.ensure_fly_secondary_facing(hot.body_facing());
+        let living = hot.is_alive();
         let Some(state) = entity
             .locomotor
             .as_mut()
@@ -287,9 +286,10 @@ impl Simulation {
         }
         // A landing's idle entry, then the rest of the step.
         self.apply_call_follow_ups(rules, frame_effects);
-        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
+        let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return stats;
         };
+        let status = core.status();
         let Some(state) = entity
             .locomotor
             .as_ref()
@@ -302,7 +302,7 @@ impl Simulation {
             return stats;
         }
         let destination = state.destination();
-        if entity.health.current() > 0
+        if core.is_alive()
             && destination != NULL_COORD
             && !state.has_phase_callback()
             && air_movement::current_fly_height(
@@ -339,12 +339,7 @@ impl Simulation {
             // A Hunter Seeker's detonation lands before its Health is read.
             self.apply_call_follow_ups(rules, frame_effects);
         }
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.health.current() > 0)
-        {
+        if self.substrate.entities.is_alive(id) {
             self.complete_fly_phase(id, rules, registry, frame_effects);
         }
         fly_playfield_latch(
@@ -370,10 +365,10 @@ impl Simulation {
 /// [`FlyRuntime::spin_step`]: crate::sim::movement::fly_height::FlyRuntime::spin_step
 fn fly_spin_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     let frame = binary_frame;
-    let Some((entity, body_facing)) = entities
-        .get_mut_with_body_facing(id)
-        .filter(|(entity, _)| entity.health.current() > 0)
-    else {
+    if !entities.is_alive(id) {
+        return;
+    }
+    let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) else {
         return;
     };
     let Some(turn) = entity.locomotor.as_mut().and_then(|locomotor| {
@@ -437,8 +432,8 @@ fn fly_update_flight_motion(
     if cell != entity.air_tracker_cell() && moving_now {
         crate::sim::world::Simulation::aircraft_tracker_update_cell(session, substrate, id, cell);
     }
-    let entity = substrate.entities.get_mut(id).unwrap();
-    let mission = entity.mission.effective();
+    let (entity, mission) = substrate.entities.get_mut_with_mission(id).unwrap();
+    let mission = mission.effective();
     if let Some(state) = entity
         .locomotor
         .as_mut()
@@ -614,8 +609,8 @@ fn fly_flight_step(
         ground_pose::foot_set_location(&mut substrate.entities, id, coord, rules, interner);
     }
     let terrain = map.resolved_terrain.as_ref();
-    let (entity, status) = substrate.entities.get_mut_with_status(id).unwrap();
-    let placed = ground_pose::object_location(entity, status.on_bridge(), terrain);
+    let (entity, mut hot) = substrate.entities.hot_slot_mut(id).unwrap();
+    let placed = ground_pose::object_location(entity, hot.status().on_bridge(), terrain);
     let destination = entity
         .locomotor
         .as_ref()
@@ -625,7 +620,14 @@ fn fly_flight_step(
         destination.x.wrapping_sub(placed.x),
         destination.y.wrapping_sub(placed.y),
     );
-    let height = air_movement::update_fly_height(entity, status, terrain, Some((rules, interner)));
+    let entity_health = hot.health();
+    let height = air_movement::update_fly_height(
+        entity,
+        hot.status_mut(),
+        entity_health,
+        terrain,
+        Some((rules, interner)),
+    );
     if height.descended() {
         crate::sim::world::Simulation::fly_landing_drift(
             interner,
@@ -638,10 +640,11 @@ fn fly_flight_step(
     let terrain = map.resolved_terrain.as_ref();
     let rules_context = Some((rules, interner));
     let has_target = substrate.entities.attack_target_of(id).is_some();
-    let (entity, status) = substrate.entities.get_mut_with_status(id).unwrap();
+    let (entity, hot) = substrate.entities.hot_slot_mut(id).unwrap();
     let facts = air_movement::fly_speed_facts(
         entity,
-        status.on_bridge(),
+        hot.health(),
+        hot.status().on_bridge(),
         has_target,
         distance,
         terrain,
@@ -655,7 +658,7 @@ fn fly_flight_step(
         state.write_target_speed(&facts);
     }
     if let Some(object) = object.filter(|_| dropship)
-        && entity.health.current() > 0
+        && hot.is_alive()
         && entity
             .locomotor
             .as_ref()
@@ -726,8 +729,8 @@ pub(super) fn fly_flight_step_tail(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    if let Some(entity) = substrate.entities.get_mut(id)
-        && entity.health.current() > 0
+    if substrate.entities.is_alive(id)
+        && let Some(entity) = substrate.entities.get_mut(id)
         && let Some(state) = entity
             .locomotor
             .as_mut()
@@ -834,18 +837,19 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) {
-        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+        let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
             return;
         };
+        let status = hot.status();
         let destination = entity
             .locomotor
             .as_ref()
             .and_then(|locomotor| locomotor.fly_runtime())
             .map_or(NULL_COORD, |state| state.destination());
-        if entity.health.current() <= 0 || destination == NULL_COORD {
+        if !hot.is_alive() || destination == NULL_COORD {
             return;
         }
-        let entering_helipad = entity.mission.effective()
+        let entering_helipad = hot.mission().effective()
             == MissionId::from_known(MissionType::Enter)
             && entity
                 .navigation
@@ -892,9 +896,10 @@ fn fly_landing_trigger(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> bool {
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, core)) = entities.get_with_core(id) else {
         return false;
     };
+    let status = core.status();
     let Some(state) = entity
         .locomotor
         .as_ref()
@@ -904,7 +909,7 @@ fn fly_landing_trigger(
     };
     let location = ground_pose::object_location(entity, status.on_bridge(), terrain);
     !state.cruise_mode()
-        && entity.health.current() > 0
+        && core.is_alive()
         && !state.has_phase_callback()
         && coord_cell(state.destination()) == coord_cell(location)
         && state.target_speed_is_zero()
@@ -1149,7 +1154,7 @@ fn fly_horizontal_step(
         None
     };
     let flight_level = fly_type_flight_level(&*entities, &*interner, id, rules);
-    let (entity, status) = entities.get_with_status(id).unwrap();
+    let (entity, core) = entities.get_with_core(id).unwrap();
     let state = entity
         .locomotor
         .as_ref()
@@ -1178,8 +1183,9 @@ fn fly_horizontal_step(
     let level = ares_level.unwrap_or(level);
     let slow = air_movement::fly_speed_facts(
         entity,
-        status.on_bridge(),
-        entities.attack_target_of(id).is_some(),
+        core.health(),
+        core.status().on_bridge(),
+        core.attack_target().target().is_some(),
         distance,
         map.resolved_terrain.as_ref(),
         Some((rules, &*interner)),
@@ -1256,11 +1262,11 @@ fn fly_playfield_latch(
     let Some(bounds) = playfield_bounds else {
         return;
     };
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return;
     };
-    let location = ground_pose::object_location(entity, status.on_bridge(), terrain);
-    let retreat = entity.mission.effective() == MissionId::from_known(MissionType::Retreat);
+    let location = ground_pose::object_location(entity, hot.status().on_bridge(), terrain);
+    let retreat = hot.mission().effective() == MissionId::from_known(MissionType::Retreat);
     if crate::sim::cell_rect::cell_is_in_playfield_leptons(
         (location.x, location.y, location.z),
         Some(bounds),
@@ -1332,7 +1338,10 @@ impl crate::sim::world::ObjectSubstrate {
     /// living owner with a NavCom (`+0x5A4`) whose mission (vt+0x184) is
     /// Guard with nothing queued (`+0xB4`), unless the Fly is AirportBound.
     fn fly_guard_to_move(&mut self, id: u64) {
-        let Some(entity) = self.entities.get_mut(id) else {
+        if !self.entities.is_alive(id) {
+            return;
+        }
+        let Some((entity, mission)) = self.entities.get_mut_with_mission(id) else {
             return;
         };
         let airport_bound = entity
@@ -1340,16 +1349,16 @@ impl crate::sim::world::ObjectSubstrate {
             .as_ref()
             .and_then(|locomotor| locomotor.fly_runtime())
             .is_none_or(|state| state.airport_bound());
-        if entity.health.current() <= 0
-            || entity.navigation.nav_com().is_none()
-            || entity.mission.effective() != MissionId::from_known(MissionType::Guard)
-            || entity.mission.queued() != MissionId::NONE
+        if entity.navigation.nav_com().is_none()
+            || mission.effective() != MissionId::from_known(MissionType::Guard)
+            || mission.queued() != MissionId::NONE
             || airport_bound
         {
             return;
         }
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
+            mission,
             MissionId::from_known(MissionType::Move),
         );
     }

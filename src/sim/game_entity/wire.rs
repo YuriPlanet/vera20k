@@ -35,7 +35,7 @@ pub struct GameEntityWireRef<'a> {
     unit_firing_counter: crate::sim::animation::UnitFiringCounter,
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
     owner: InternedId,
-    health: &'a Health,
+    health: Health,
     estimated_health: crate::sim::estimated_health::EstimatedHealth,
     type_ref: InternedId,
     category: EntityCategory,
@@ -106,7 +106,7 @@ impl<'a> GameEntityWireRef<'a> {
         hot: HotRow,
         owed_visits: u32,
     ) -> Self {
-        let mut mission = entity.mission.clone();
+        let mut mission = hot.mission();
         if owed_visits != 0 {
             mission.add_owed_ai_visits(owed_visits);
         }
@@ -121,7 +121,7 @@ impl<'a> GameEntityWireRef<'a> {
             unit_firing_counter: hot.unit_firing_counter(),
             unit_death_counter: hot.unit_death_counter(),
             owner: entity.owner,
-            health: &entity.health,
+            health: hot.health(),
             estimated_health: hot.estimated_health(),
             type_ref: entity.type_ref,
             category: entity.category,
@@ -352,6 +352,8 @@ impl GameEntityWire {
             self.body_facing,
             self.attack_target,
             status,
+            self.health,
+            self.mission,
         );
         let mut rare_links = Sparse::<RareEntityLinks>::default();
         if self.ares_super_weapon.is_some()
@@ -371,7 +373,6 @@ impl GameEntityWire {
             emp: self.emp,
             position: self.position,
             owner: self.owner,
-            health: self.health,
             type_ref: self.type_ref,
             category: self.category,
             veterancy: self.veterancy,
@@ -407,7 +408,6 @@ impl GameEntityWire {
             bunker: self.bunker,
             infantry: self.infantry,
             rocking: self.rocking,
-            mission: self.mission,
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             parasite: self.parasite,

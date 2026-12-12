@@ -290,7 +290,7 @@ fn kind_name(kind: LocomotorKind) -> &'static str {
 
 /// The CMIN state every row compares (`state` is the oracle's final state).
 fn compare_cmin(s: &Scene, state: &Value, context: &str, mission_body_executed: bool) {
-    let entity = s.sim.substrate.entities.get(s.miner).unwrap();
+    let (entity, entity_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
     let nav = match entity.navigation.nav_com() {
         Some(NavTargetRef::Cell { rx, ry }) => serde_json::json!([rx, ry]),
         None => Value::Null,
@@ -350,12 +350,12 @@ fn compare_cmin(s: &Scene, state: &Value, context: &str, mission_body_executed: 
     }
     if mission_body_executed {
         assert_eq!(
-            entity.mission.current().raw() as i64,
+            entity_hot.mission().current().raw() as i64,
             state["mission"].as_i64().unwrap(),
             "{context}: mission"
         );
         assert_eq!(
-            entity.mission.queued().raw() as i64,
+            entity_hot.mission().queued().raw() as i64,
             state["queued"].as_i64().unwrap(),
             "{context}: queued mission"
         );
@@ -607,10 +607,12 @@ fn teleport_warp_matches_the_original_process() {
             .unwrap()
         );
         {
-            let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
             // Armed by a direct Move_To, as the oracle does; the mission waits.
-            entity
-                .mission
+            s.sim
+                .substrate
+                .entities
+                .mission_mut_for_test(s.miner)
+                .unwrap()
                 .write_dispatch_epilogue(frame as i32, 100_000);
         }
         let origin = {
@@ -694,13 +696,13 @@ fn teleport_warp_matches_the_original_process() {
                     && event[2].as_u64() == Some(1)
             });
             compare_cmin(&s, state, &context, mission_body_executed);
-            let entity = s.sim.substrate.entities.get(s.miner).unwrap();
+            let (entity, entity_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
             if !mission_body_executed {
                 // Rust integration, not a native golden: the legacy native
                 // callback is a recorded no-effect seam, while production
                 // executes the existing Unit idle owner after TimerCheck.
                 assert_eq!(
-                    entity.mission.current(),
+                    entity_hot.mission().current(),
                     crate::sim::mission::MissionId::from_known(
                         crate::sim::mission::MissionType::Guard,
                     ),

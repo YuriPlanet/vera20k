@@ -163,9 +163,9 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             return;
         }
-        let entering = self.substrate.entities.get(id).is_some_and(|entity| {
+        let entering = self.substrate.entities.mission(id).is_some_and(|mission| {
             let enter = MissionId::from_known(MissionType::Enter);
-            entity.mission.effective() == enter || entity.mission.queued() == enter
+            mission.effective() == enter || mission.queued() == enter
         });
         let building = requested.object_id().filter(|&target| {
             self.substrate
@@ -320,8 +320,8 @@ impl Simulation {
             object.unit_repair || object.unit_reload,
             object.helipad,
         );
-        let (Some(aircraft), Some(target)) = (
-            self.substrate.entities.get(id),
+        let (Some((aircraft, aircraft_core)), Some(target)) = (
+            self.substrate.entities.get_with_core(id),
             self.substrate.entities.get(building),
         ) else {
             return ControlFlow::Continue(Some(dock));
@@ -335,7 +335,7 @@ impl Simulation {
         // HELLO (RadioClass::Receive_Message, 0x0065A8B2), so MOVE_HERE would
         // re-enter this setter (FootClass, 0x004D91E1) without forming a link.
         // Keep the dock destination for the Foot setter and skip the handshake.
-        if !aircraft.is_alive() {
+        if !aircraft_core.is_alive() {
             archive(self, Some(dock));
             return ControlFlow::Continue(Some(dock));
         }
@@ -487,9 +487,10 @@ impl Simulation {
                     MissionType::Move
                 }
             };
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
+            if let Some((entity, mission_com)) = self.substrate.entities.get_mut_with_mission(id) {
                 crate::sim::mission::authority::queue_entity_mission_deferred(
                     entity,
+                    mission_com,
                     MissionId::from_known(mission),
                 );
             }
@@ -736,7 +737,8 @@ impl Simulation {
                 .unwrap_or(0)
             });
         }
-        let (entity, status) = substrate.entities.get_with_status(id).unwrap();
+        let (entity, core) = substrate.entities.get_with_core(id).unwrap();
+        let status = core.status();
         let begin_takeoff = entity
             .locomotor
             .as_ref()
@@ -748,7 +750,7 @@ impl Simulation {
                     Some((rules, &*interner)),
                 );
                 state.should_begin_takeoff(
-                    entity.health.current(),
+                    core.health().current(),
                     || {
                         air_movement::current_fly_height(
                             entity,
@@ -889,7 +891,9 @@ pub(crate) fn begin_fly_landing(
     }
     //4CFA79..4CFA8E: Get_Mission excludes Enter(7), then a successful
     //planning dispatch returns before any Fly landing flags are changed.
-    let entering = entity.mission.effective().known() == Some(MissionType::Enter);
+    let entering = entities
+        .mission(id)
+        .is_some_and(|mission| mission.effective().known() == Some(MissionType::Enter));
     if !entering
         && planning_start_actor(
             occupancy,
@@ -1187,8 +1191,8 @@ pub(crate) fn fly_stop_order(
         return Some(FlyStopOrder::SelfDestruct);
     }
     // Get_Mission (vt+0x184, `0x004CD0DD`).
-    let entity = entities.get(id)?;
-    let attacking = entity.mission.effective() == MissionId::from_known(MissionType::Attack);
+    let mission = entities.mission(id)?;
+    let attacking = mission.effective() == MissionId::from_known(MissionType::Attack);
     Some(FlyStopOrder::Destination(if attacking {
         Some(aircraft_nearest_friendly_airfield_cell(
             playfield_bounds,

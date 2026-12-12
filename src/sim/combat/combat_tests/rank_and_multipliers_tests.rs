@@ -44,7 +44,7 @@ fn gsi_08_05_elite_rof_and_firepower_abilities_reach_the_fire_path() {
             0,
             &mut SimRng::new(0x475A_5A4C),
         );
-        let dealt = 400 - store.get(2).expect("target").health.current();
+        let dealt = 400 - store.health(2).expect("target").current();
         let reload = store
             .rearm_timer(1)
             .map(|timer| timer.duration() as u16)
@@ -101,7 +101,7 @@ fn gsi_08_05_a_sonic_shot_carries_no_damage() {
         1,
         "the Dolphin fired"
     );
-    assert_eq!(store.get(2).expect("target").health.current(), 100);
+    assert_eq!(store.health(2).expect("target").current(), 100);
 }
 
 /// A garrison's kill promotes an occupant, never the building. A BuildingType
@@ -157,7 +157,7 @@ fn gsi_08_12_a_garrison_kill_pays_the_occupant_next_in_line() {
     };
     tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(1));
 
-    assert_eq!(store.get(2).map_or(0, |victim| victim.health.current()), 0);
+    assert_eq!(store.health(2).map_or(0, Health::current), 0);
     let raw = |id: u64| store.get(id).unwrap().veterancy.raw().bits();
     assert_eq!(raw(10), 0, "the building never ranks");
     assert_eq!(raw(shooter), 0, "the shooter is not the one paid");
@@ -216,7 +216,7 @@ fn gsi_08_05_a_mixed_garrison_rearms_with_the_next_occupants_weapon() {
     tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(1));
 
     assert!(
-        store.get(2).unwrap().health.current() < 400,
+        store.health(2).unwrap().current() < 400,
         "the quick gun fired"
     );
     let building = store.get(10).unwrap();
@@ -257,7 +257,7 @@ fn gsi_08_12_a_base_defence_kill_pays_nobody() {
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
     tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(1));
-    assert_eq!(store.get(2).map_or(0, |victim| victim.health.current()), 0);
+    assert_eq!(store.health(2).map_or(0, Health::current), 0);
     assert_eq!(store.get(1).unwrap().veterancy.raw().bits(), 0);
 }
 
@@ -364,7 +364,7 @@ fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line_with(npatch: boo
     };
     tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(1));
 
-    assert_eq!(store.get(2).map_or(0, |victim| victim.health.current()), 0);
+    assert_eq!(store.health(2).map_or(0, Health::current), 0);
     let raw = |id: u64| store.get(id).unwrap().veterancy.raw().bits();
     assert_eq!(raw(10), 0, "the building never ranks");
     assert_ne!(raw(shooter), 0, "the shooter is paid");

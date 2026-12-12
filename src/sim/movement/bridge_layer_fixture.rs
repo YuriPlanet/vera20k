@@ -75,7 +75,7 @@ pub fn candidate(
         .set_exact_z_leptons_for_test(Some(current.z));
     let mut hot = crate::sim::entity_store::HotRow::constructed(
         entity.construction_frame_hint(),
-        entity.health.current(),
+        100,
     );
     hot.status_mut_for_test()
         .set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap());

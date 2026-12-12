@@ -3278,12 +3278,10 @@ fn provider_supers(
                     && ares_is_operated(entities, interner, building.stable_id(), rules)));
         let charging = ares && powered && !entities.is_warped_out(building.stable_id()) && {
             use crate::sim::mission::MissionType::{Construction, Selling};
-            ![
-                building.mission.current().known(),
-                building.mission.queued().known(),
-            ]
-            .iter()
-            .any(|mission| matches!(mission, Some(Construction | Selling)))
+            let mission = entities.mission(building.stable_id()).unwrap_or_default();
+            ![mission.current().known(), mission.queued().known()]
+                .iter()
+                .any(|mission| matches!(mission, Some(Construction | Selling)))
         };
         for name in provided_supers(
             entities,

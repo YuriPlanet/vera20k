@@ -190,9 +190,12 @@ fn unit(
         occupation.mark_ground(x as u16, y as u16, raw[2].as_u64().unwrap() as u8);
         occupation.mark_deck(x as u16, y as u16, raw[3].as_u64().unwrap() as u8);
     }
-    let e = sim.substrate.entities.get_mut(id).unwrap();
-    e.health
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
         .set_for_test(input["health"].as_i64().unwrap_or(300) as i32);
+    let e = sim.substrate.entities.get(id).unwrap();
     let z = crate::sim::movement::ground_pose::position_world_coord(&e.position).z;
     assert_eq!(z, input["z"].as_i64().unwrap_or(0) as i32, "Foot z");
     (sim, rules, registry, id)
@@ -288,7 +291,7 @@ fn expected_records(events: &Value) -> Vec<FreshCallRecord> {
 }
 
 fn compare(sim: &Simulation, id: u64, row: &Value, out: bool) {
-    let e = sim.substrate.entities.get(id).unwrap();
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let state = &row["state"];
     let family = if row["input"]["family"] == "drive" {
         TrackFamily::Drive
@@ -382,7 +385,7 @@ fn compare(sim: &Simulation, id: u64, row: &Value, out: bool) {
             "facing",
             json!(sim.substrate.entities.body_facing(id).unwrap().destination()),
         ),
-        ("mission", json!(e.mission.current().raw())),
+        ("mission", json!(e_hot.mission().current().raw())),
         (
             "foot_68b",
             json!(u8::from(

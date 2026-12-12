@@ -119,8 +119,9 @@ fn actual_computer_yard_retasks_existing_starting_force_through_move() {
         );
         // An actor that updates after the MCV in the deploy frame has
         // already commenced the queued Move.
+        let mission = scene.sim().entities().mission(*id).unwrap();
         assert!(
-            entity.mission.queued() == move_mission || entity.mission.current() == move_mission,
+            mission.queued() == move_mission || mission.current() == move_mission,
             "the deploy queues Move for {id}"
         );
     }
@@ -138,14 +139,17 @@ fn actual_computer_yard_retasks_existing_starting_force_through_move() {
             .unwrap();
         let sim = scene.sim();
         for &(id, initial_cell) in &army {
-            let entity = sim.entities().get(id).expect("starting force remains live");
+            let (entity, hot) = sim
+                .entities()
+                .get_with_hot(id)
+                .expect("starting force remains live");
             let cell = (entity.position.rx(), entity.position.ry());
             if cell != initial_cell {
                 moved.insert(id);
             }
             if moved.contains(&id)
                 && entity.navigation.nav_com().is_none()
-                && entity.mission.current() == MissionId::from_known(MissionType::AreaGuard)
+                && hot.mission().current() == MissionId::from_known(MissionType::AreaGuard)
             {
                 completed
                     .entry(id)

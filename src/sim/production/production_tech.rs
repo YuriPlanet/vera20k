@@ -41,13 +41,13 @@ pub fn construction_options_for_owner(
     let selling =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
     for &id in house.base_projection().buildings() {
-        let Some((building, status)) = sim.entities().get_with_status(id) else {
+        let Some((building, hot)) = sim.entities().get_with_hot(id) else {
             continue;
         };
-        if status.is_object_alive()
-            && building.health.current() > 0
-            && building.mission.effective() != selling
-            && building.mission.queued() != selling
+        if hot.status().is_object_alive()
+            && hot.is_alive()
+            && hot.mission().effective() != selling
+            && hot.mission().queued() != selling
             && building.owner() == owner
         {
             append_construction_options(
@@ -744,7 +744,8 @@ pub fn producer_candidates_for_owner_category(
     interner: &crate::sim::intern::StringInterner,
 ) -> Vec<(u64, u16, u16, String)> {
     let mut preferred_factories: Vec<(u64, u16, u16, String)> = Vec::new();
-    for (e, status) in entities.values_with_status() {
+    for (_, e, hot) in entities.iter_with_hot() {
+        let status = hot.status();
         // A Dying factory corpse must not be selected as a unit's producer/exit.
         if status.is_dying() {
             continue;
@@ -758,7 +759,7 @@ pub fn producer_candidates_for_owner_category(
         if e.category() != EntityCategory::Structure {
             continue;
         }
-        if e.building_up() {
+        if e.building_up(hot.mission()) {
             continue;
         }
         let type_ref_str = interner.resolve(e.type_ref());

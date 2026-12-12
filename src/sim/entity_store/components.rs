@@ -13,7 +13,7 @@ use std::num::NonZeroU32;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
-use crate::sim::combat::TarCom;
+use crate::sim::combat::{Health, TarCom};
 use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::rof::RearmTimer;
 use crate::sim::combat::world_fire::LastFireFrame;
@@ -21,6 +21,7 @@ use crate::sim::credit_income::ProduceCash;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::flashing::Flashing;
 use crate::sim::house_threat::SpatialThreat;
+use crate::sim::mission::{MissionCom, MissionId, MissionType};
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::foot_mark::OccupationEnable;
 use crate::sim::stage::StageClass;
@@ -99,6 +100,8 @@ pub struct HotRow {
     body_facing: FacingClass,
     attack_target: TarCom,
     status: HotStatus,
+    health: Health,
+    mission: MissionCom,
 }
 
 impl HotRow {
@@ -138,6 +141,8 @@ impl HotRow {
             body_facing: FacingClass::new(u16::from(facing) << 8, 0),
             attack_target: TarCom::default(),
             status: HotStatus::default(),
+            health: Health::new(actual_health),
+            mission: MissionCom::at_frame(construction_frame),
         }
     }
 
@@ -166,6 +171,8 @@ impl HotRow {
         body_facing: FacingClass,
         attack_target: TarCom,
         status: HotStatus,
+        health: Health,
+        mission: MissionCom,
     ) -> Self {
         Self {
             body_frame_counter,
@@ -190,6 +197,8 @@ impl HotRow {
             body_facing,
             attack_target,
             status,
+            health,
+            mission,
         }
     }
 
@@ -323,16 +332,65 @@ impl HotRow {
         self.status
     }
 
+    #[inline]
+    pub const fn health(self) -> Health {
+        self.health
+    }
+
+    #[inline]
+    pub const fn is_alive(self) -> bool {
+        self.health.is_alive()
+    }
+
+    #[inline]
+    pub const fn mission(self) -> MissionCom {
+        self.mission
+    }
+
+    #[inline]
+    pub fn current_mission(self) -> MissionType {
+        self.mission.known_current()
+    }
+
+    #[inline]
+    pub fn effective_mission(self) -> MissionId {
+        self.mission.effective()
+    }
+
     /// Borrow the row's packed hot status during construction before insertion.
     #[inline]
     pub(in crate::sim) fn status_mut(&mut self) -> &mut HotStatus {
         &mut self.status
     }
 
+    /// Borrow the row's health during construction before insertion.
+    #[inline]
+    pub(in crate::sim) fn health_mut(&mut self) -> &mut Health {
+        &mut self.health
+    }
+
+    /// Borrow the row's mission state during construction before insertion.
+    #[inline]
+    pub(in crate::sim) fn mission_mut(&mut self) -> &mut MissionCom {
+        &mut self.mission
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn status_mut_for_test(&mut self) -> &mut HotStatus {
         &mut self.status
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn health_mut_for_test(&mut self) -> &mut Health {
+        &mut self.health
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn mission_mut_for_test(&mut self) -> &mut MissionCom {
+        &mut self.mission
     }
 
     /// Borrow the row's body facing during entity construction before insertion.
@@ -396,8 +454,9 @@ impl HotRow {
 /// hot passes pay one cache-line fetch instead of 6–8 scattered `Vec` misses.
 /// All fields remain private so column ownership stays closed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct HotCore {
+pub struct HotCore {
     status: HotStatus,
+    health: Health,
     body_facing: FacingClass,
     attack_target: TarCom,
     rearm_timer: RearmTimer,
@@ -414,22 +473,32 @@ const _: () = {
 
 impl HotCore {
     #[inline]
-    pub(crate) const fn status(self) -> HotStatus {
+    pub const fn status(self) -> HotStatus {
         self.status
     }
 
     #[inline]
-    pub(crate) const fn body_facing(self) -> FacingClass {
+    pub const fn health(self) -> Health {
+        self.health
+    }
+
+    #[inline]
+    pub const fn is_alive(self) -> bool {
+        self.health.is_alive()
+    }
+
+    #[inline]
+    pub const fn body_facing(self) -> FacingClass {
         self.body_facing
     }
 
     #[inline]
-    pub(crate) const fn attack_target(self) -> TarCom {
+    pub const fn attack_target(self) -> TarCom {
         self.attack_target
     }
 
     #[inline]
-    pub(crate) const fn rearm_timer(self) -> RearmTimer {
+    pub const fn rearm_timer(self) -> RearmTimer {
         self.rearm_timer
     }
 
@@ -444,7 +513,7 @@ impl HotCore {
     }
 
     #[inline]
-    pub(crate) const fn ion_blast_lift(self) -> i8 {
+    pub const fn ion_blast_lift(self) -> i8 {
         self.ion_blast_lift
     }
 
@@ -533,14 +602,16 @@ impl HotAux {
 pub(super) struct HotComponents {
     core: Vec<HotCore>,
     aux: Vec<HotAux>,
+    missions: Vec<MissionCom>,
 }
 
 impl HotComponents {
     #[inline]
-    fn split_row(row: HotRow) -> (HotCore, HotAux) {
+    fn split_row(row: HotRow) -> (HotCore, HotAux, MissionCom) {
         (
             HotCore {
                 status: row.status,
+                health: row.health,
                 body_facing: row.body_facing,
                 attack_target: row.attack_target,
                 rearm_timer: row.rearm_timer,
@@ -565,37 +636,43 @@ impl HotComponents {
                 turret_rotate_latch: row.turret_rotate_latch,
                 turret_anim_frame: row.turret_anim_frame,
             },
+            row.mission,
         )
     }
 
     pub(super) fn reserve(&mut self, additional: usize) {
         self.core.reserve(additional);
         self.aux.reserve(additional);
+        self.missions.reserve(additional);
     }
 
     pub(super) fn push(&mut self, row: HotRow) {
-        let (core, aux) = Self::split_row(row);
+        let (core, aux, mission) = Self::split_row(row);
         self.core.push(core);
         self.aux.push(aux);
+        self.missions.push(mission);
     }
 
     pub(super) fn insert(&mut self, slot: usize, row: HotRow) {
-        let (core, aux) = Self::split_row(row);
+        let (core, aux, mission) = Self::split_row(row);
         self.core.insert(slot, core);
         self.aux.insert(slot, aux);
+        self.missions.insert(slot, mission);
     }
 
     #[inline]
     pub(super) fn write_row(&mut self, slot: usize, row: HotRow) {
-        let (core, aux) = Self::split_row(row);
+        let (core, aux, mission) = Self::split_row(row);
         self.core[slot] = core;
         self.aux[slot] = aux;
+        self.missions[slot] = mission;
     }
 
     #[inline]
     pub(super) fn row(&self, slot: usize) -> HotRow {
         let core = self.core[slot];
         let aux = self.aux[slot];
+        let mission = self.missions[slot];
         HotRow {
             body_frame_counter: aux.body_frame_counter,
             unit_firing_counter: aux.unit_firing_counter,
@@ -619,17 +696,21 @@ impl HotComponents {
             body_facing: core.body_facing,
             attack_target: core.attack_target,
             status: core.status,
+            health: core.health,
+            mission,
         }
     }
 
     pub(super) fn swap(&mut self, a: usize, b: usize) {
         self.core.swap(a, b);
         self.aux.swap(a, b);
+        self.missions.swap(a, b);
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
         self.core.truncate(len);
         self.aux.truncate(len);
+        self.missions.truncate(len);
     }
 
     #[inline]
@@ -650,6 +731,11 @@ impl HotComponents {
     #[inline]
     pub(super) fn aux_slice(&self) -> &[HotAux] {
         &self.aux
+    }
+
+    #[inline]
+    pub(super) fn missions_slice(&self) -> &[MissionCom] {
+        &self.missions
     }
 
     #[inline]
@@ -874,11 +960,32 @@ impl HotComponents {
     }
 
     #[inline]
+    pub(super) fn health(&self, slot: usize) -> Health {
+        self.core[slot].health
+    }
+    #[inline]
+    pub(super) fn health_mut(&mut self, slot: usize) -> &mut Health {
+        &mut self.core[slot].health
+    }
+
+    #[inline]
+    pub(super) fn mission(&self, slot: usize) -> MissionCom {
+        self.missions[slot]
+    }
+    #[inline]
+    pub(super) fn mission_mut(&mut self, slot: usize) -> &mut MissionCom {
+        &mut self.missions[slot]
+    }
+
+    #[inline]
     pub(super) fn hot_mut(&mut self, slot: usize) -> HotMut<'_> {
         let core = &mut self.core[slot];
         let aux = &mut self.aux[slot];
+        let mission = &mut self.missions[slot];
         HotMut::from_parts(
             &mut core.status,
+            &mut core.health,
+            mission,
             &mut core.body_facing,
             &mut core.attack_target,
             &mut core.rearm_timer,

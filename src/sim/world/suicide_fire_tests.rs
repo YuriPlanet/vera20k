@@ -154,13 +154,15 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
     use serde_json::json;
 
     let sim = &scene.sim;
-    let (source, source_status) = sim.substrate.entities.get_with_status(scene.source).unwrap();
-    let (target, target_status) = sim.substrate.entities.get_with_status(scene.target).unwrap();
+    let (source, source_hot) = sim.substrate.entities.get_with_hot(scene.source).unwrap();
+    let source_status = source_hot.status();
+    let target_core = sim.substrate.entities.core_of(scene.target).unwrap();
+    let target_status = target_core.status();
     let location = crate::sim::movement::ground_pose::position_world_coord(&source.position);
-    let stage = sim.substrate.entities.stage(scene.source).unwrap();
+    let stage = source_hot.stage();
     let actual = json!({
         "frame": sim.session.binary_frame(),
-        "health": source.health.current(),
+        "health": source_hot.health().current(),
         "alive": u8::from(source_status.is_object_alive()),
         "limbo": u8::from(source_status.in_limbo()),
         "marked": u8::from(source_status.cell_marked()),
@@ -168,7 +170,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
         "location": [location.x, location.y, location.z],
         "target": if sim.substrate.entities.attack_target_of(source.stable_id()).is_none() { "null" } else { "target" },
         "current_weapon": source.current_weapon_number(),
-        "mission": source.mission.current().raw(),
+        "mission": source_hot.mission().current().raw(),
         "pending": source.mission_leaf.foot_firing_sequence_latch(),
         "doing": source.mission_leaf.as_infantry().unwrap().doing(),
         "stage": stage.value(),
@@ -179,7 +181,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
         },
         "burst": source.seldom.weapon_burst.index(),
         "last_fire": sim.substrate.entities.last_fire_frame(source.stable_id()).unwrap().frame(),
-        "target_health": target.health.current(),
+        "target_health": target_core.health().current(),
         "target_alive": u8::from(target_status.is_object_alive()),
     });
     compare_native_fields(&actual, &phase["source"], phase["label"].as_str().unwrap());
@@ -325,14 +327,15 @@ fn stock_terror_suicide_short_circuits_normal_fire() {
             }
             compare_native_phase(&scene, native_phase(row, "after_fire"));
             // The suicide leaves a corpse that keeps IsAlive at Health 0.
-            let (source, source_status) = scene
+            let source_core = scene
                 .sim
                 .substrate
                 .entities
-                .get_with_status(scene.source)
+                .core_of(scene.source)
                 .unwrap();
+            let source_status = source_core.status();
             assert!(source_status.is_object_alive() && !source_status.is_dying());
-            assert_eq!(source.health.current(), 0);
+            assert_eq!(source_core.health().current(), 0);
             assert!(
                 scene
                     .sim
@@ -350,15 +353,16 @@ fn stock_terror_suicide_short_circuits_normal_fire() {
                     .sim
                     .advance_live_object_turn(scene.source, &scene.rules, &mut ai)
                     .unwrap();
-                let (source, source_status) = scene
+                let (source, source_hot) = scene
                     .sim
                     .substrate
                     .entities
-                    .get_with_status(scene.source)
+                    .get_with_hot(scene.source)
                     .unwrap();
-                let source_stage = scene.sim.substrate.entities.stage(scene.source).unwrap();
+                let source_status = source_hot.status();
+                let source_stage = source_hot.stage();
                 compare_native_fields(
-                    &serde_json::json!({"health":source.health.current(),"alive":u8::from(source_status.is_object_alive()),"logic":scene.sim.live_object_order_snapshot().contains(&scene.source),"doing":source.mission_leaf.as_infantry().unwrap().doing(),"stage":source_stage.value()}),
+                    &serde_json::json!({"health":source_hot.health().current(),"alive":u8::from(source_status.is_object_alive()),"logic":scene.sim.live_object_order_snapshot().contains(&scene.source),"doing":source.mission_leaf.as_infantry().unwrap().doing(),"stage":source_stage.value()}),
                     visit,
                     "death visit",
                 );
@@ -491,8 +495,9 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                 .all(|shot| shot.attacker_id != scene.source),
             "Suicide has no ordinary outgoing shot"
         );
-        match scene.sim.substrate.entities.get_with_status(scene.source) {
-            Some((source, source_status)) if source.health.current() == 0 => {
+        match scene.sim.substrate.entities.get_with_core(scene.source) {
+            Some((source, source_core)) if source_core.health().current() == 0 => {
+                let source_status = source_core.status();
                 saw_die2 = true;
                 assert!(!source_status.is_dying() && source_status.is_object_alive());
                 assert_eq!(source.mission_leaf.as_infantry().unwrap().doing(), 12);
@@ -512,7 +517,7 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                 );
                 assert!(scene.sim.substrate.entities.attack_target_of(scene.source).is_none());
             }
-            Some((source, _)) => assert_eq!(source.health.current(), 75),
+            Some((_, source_core)) => assert_eq!(source_core.health().current(), 75),
             None => {
                 retired = true;
                 break;
@@ -544,9 +549,8 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
             .sim
             .substrate
             .entities
-            .get(scene.target)
+            .health(scene.target)
             .unwrap()
-            .health
             .current()
             > 0
     );
@@ -596,9 +600,8 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
             .sim
             .substrate
             .entities
-            .get(scene.target)
+            .health(scene.target)
             .unwrap()
-            .health
             .current(),
         100
     );
@@ -677,8 +680,8 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
             .sim
             .substrate
             .entities
-            .get(scene.target)
-            .is_none_or(|target| target.health.current() <= 0)
+            .health(scene.target)
+            .is_none_or(|health| health.current() <= 0)
         {
             assert!(
                 output.tick.destroyed_structure,
@@ -758,7 +761,7 @@ fn npatch_a_secondary_suicide_weapon_triggers_the_death_weapon() {
                 .is_none_or(|status| status.is_dying()),
             "the suicide packet kills the firer"
         );
-        sim.entities().get(target).unwrap().health.current()
+        sim.entities().health(target).unwrap().current()
     }
     assert_eq!(
         target_health(false),

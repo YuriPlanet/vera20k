@@ -157,9 +157,8 @@ fn spawn(
 fn health(sim: &Simulation, id: u64) -> i32 {
     sim.substrate
         .entities
-        .get(id)
+        .health(id)
         .expect("live entity")
-        .health
         .current()
 }
 
@@ -776,7 +775,7 @@ fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
             None,
         );
         run.finish();
-        500 - sim.entities().get(target).unwrap().health.current()
+        500 - sim.entities().health(target).unwrap().current()
     };
 
     assert_eq!(crit_damage("", ""), 0, "no effect keeps the base chance");

@@ -55,8 +55,8 @@ use std::ops::ControlFlow;
 /// rate.
 pub(crate) fn unit_mission_repair_rate(entities: &EntityStore, id: u64, rules: &RuleSet) -> i32 {
     let mission = entities
-        .get(id)
-        .and_then(|unit| unit.mission.current().known());
+        .mission(id)
+        .and_then(|mission| mission.current().known());
     rules
         .mission_control
         .rate_frames(mission.unwrap_or(MissionType::Repair))
@@ -213,10 +213,11 @@ pub(crate) fn unit_ai_seek_repair(
     if session.binary_frame() & 0xF != 0 {
         return;
     }
-    let Some(unit) = substrate.entities.get(id) else {
+    let Some((slot, unit)) = substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    let current = unit.mission.current();
+    let mission = substrate.entities.mission_at(slot);
+    let current = mission.current();
     let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
     if unit.category() != EntityCategory::Unit
         || !(area_guard || current == MissionId::from_known(MissionType::Guard))
@@ -225,14 +226,14 @@ pub(crate) fn unit_ai_seek_repair(
             .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
         || module_claims(houses, ext_modules, unit.owner(), vera20k_wasm_ext_abi::DOMAIN_FORCES)
-        || unit.mission.queued() != MissionId::NONE
+        || mission.queued() != MissionId::NONE
     {
         return;
     }
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
         return;
     };
-    if unit.health.current() >= object.strength
+    if substrate.entities.health_at(slot).current() >= object.strength
         || (unit.archive_target().is_some() && !area_guard)
         || object.harvester
         || object.weeder

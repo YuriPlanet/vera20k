@@ -202,12 +202,12 @@ fn ground_gate_is_open(
 ) -> bool {
     occupancy
         .first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
-        .and_then(|id| entities.get(id))
-        .is_some_and(|building| {
+        .and_then(|id| entities.get_with_hot(id))
+        .is_some_and(|(building, hot)| {
             interner
                 .object_type(building.type_ref(), rules)
                 .is_some_and(|object| object.gate)
-                && building.is_open_gate()
+                && building.is_open_gate(hot.mission())
         })
 }
 

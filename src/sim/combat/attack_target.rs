@@ -98,8 +98,8 @@ pub(crate) fn target_present(
         None => false,
         Some(TargetKind::Cell(..)) => true,
         Some(TargetKind::Entity(id)) => {
-            if let Some((target, status)) = entities.get_with_status(id) {
-                !status.is_dying() && target.health.current() > 0
+            if let Some(core) = entities.core_of(id) {
+                !core.status().is_dying() && core.is_alive()
             } else {
                 terrain_objects
                     .objects()
@@ -227,6 +227,10 @@ pub fn install_entity_attack_target_for_test(
     if entities.get(target_id).is_none() {
         return false;
     }
+    let mission = match entities.mission(attacker_id) {
+        Some(mission) => mission,
+        None => return false,
+    };
     let (attacker, attack_target, passive_scan) =
         match entities.get_mut_with_target_and_passive_scan(attacker_id) {
             Some(triple) => triple,
@@ -237,6 +241,7 @@ pub fn install_entity_attack_target_for_test(
     // empty rules a fixture without rules runs on.
     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
         attacker,
+        mission,
         attack_target,
         passive_scan,
         Some(TargetKind::Entity(target_id)),
@@ -282,6 +287,10 @@ pub fn install_cell_attack_target_for_test(
         return false;
     }
 
+    let mission = match entities.mission(attacker_id) {
+        Some(mission) => mission,
+        None => return false,
+    };
     let (attacker, attack_target, passive_scan) =
         match entities.get_mut_with_target_and_passive_scan(attacker_id) {
             Some(triple) => triple,
@@ -290,6 +299,7 @@ pub fn install_cell_attack_target_for_test(
 
     crate::sim::mission::concrete_effects::represented_assign_target(
         attacker,
+        mission,
         attack_target,
         passive_scan,
         Some(TargetKind::Cell(target_rx, target_ry)),

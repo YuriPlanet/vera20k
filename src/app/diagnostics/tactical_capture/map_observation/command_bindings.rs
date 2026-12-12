@@ -114,20 +114,20 @@ impl MapScheduledCommand {
                     )
                 }
                 Symbol::Actor(selector) => {
-                    let mut matches = sim.entities().iter_sorted().filter(|&(id, entity)| {
-                        sim.entities()
-                            .status(id)
-                            .is_some_and(|status| status.is_active() && !status.in_limbo())
-                            && entity.is_alive()
+                    let mut matches = sim.entities().iter_with_core().filter(|&(_, entity, core)| {
+                        let status = core.status();
+                        status.is_active()
+                            && !status.in_limbo()
+                            && core.is_alive()
                             && sim.interner().resolve(entity.type_ref()) == selector.type_id
                             && sim.interner().resolve(entity.owner()) == selector.owner
                             && selector.cell.is_none_or(|cell| {
                                 cell == [entity.position.rx(), entity.position.ry()]
                             })
                     });
-                    let (id, entity) = matches.next().with_context(|| format!(
+                    let (id, entity, _) = matches.next().with_context(|| format!(
                         "actor selector {selector:?} at {pointer} matched no living non-limbo actor"))?;
-                    if let Some((other_id, _)) = matches.next() {
+                    if let Some((other_id, _, _)) = matches.next() {
                         bail!(
                             "actor selector {selector:?} at {pointer} is ambiguous: \
                             actors {id} and {other_id} both match; specify an unambiguous cell"
@@ -292,7 +292,7 @@ mod tests {
     fn add_actor(sim: &mut Simulation, id: u64, cell: [u16; 2]) {
         let owner = sim.intern("Computer1");
         let type_ref = sim.intern("MTNK");
-        let entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             cell[0],
             cell[1],
@@ -306,12 +306,10 @@ mod tests {
             4,
             true,
         );
-        sim.entities_mut_for_test().insert(entity);
-        sim.entities_mut_for_test()
-            .status_mut_for_test(id)
-            .unwrap()
+        hot.status_mut_for_test()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
     }
 
     #[test]
@@ -420,7 +418,10 @@ mod tests {
             narrowed.resolve(&sim, &rules).is_err(),
             "cell is current, not initial"
         );
-        sim.entity_mut_for_test(28).unwrap().health.set_for_test(0);
+        sim.entities_mut_for_test()
+            .health_mut_for_test(28)
+            .unwrap()
+            .set_for_test(0);
         assert_eq!(
             command.resolve(&sim, &rules).unwrap().0,
             Command::Stop { entity_id: 17 }

@@ -154,7 +154,7 @@ fn entity(sim: &Simulation, id: u64) -> &GameEntity {
 
 /// Kill `id` with one sourceless hit.
 fn kill(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let strength = entity(sim, id).health.current();
+    let strength = sim.substrate.entities.health(id).unwrap().current();
     let super_wh = sim.interner.intern("Super");
     let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
         id,
@@ -174,7 +174,7 @@ fn kill(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         hit,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(entity(sim, id).health.current(), 0);
+    assert_eq!(sim.substrate.entities.health(id).unwrap().current(), 0);
 }
 
 fn bomb(sim: &Simulation, id: u64) -> Option<&Bomb> {
@@ -858,7 +858,7 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
         Some(tank),
         rules,
     );
-    let health = entity(&sim, tank).health.current();
+    let health = sim.substrate.entities.health(tank).unwrap().current();
     // The ordinary DisarmBomb click emits Attack for an allied object
     // (`app/input/context_order.rs::bomb_order`), retaining native Attack
     // admission without Command::Attack's enemy-only convenience gate.
@@ -872,7 +872,7 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
     ));
     run_until(&mut sim, rules, &grid, 100, |sim| bomb(sim, tank).is_none())
         .expect("the stock kit defuses the friendly tank");
-    assert_eq!(entity(&sim, tank).health.current(), health);
+    assert_eq!(sim.substrate.entities.health(tank).unwrap().current(), health);
     assert!(!bomb_carriers(&sim.bombs).contains(&tank));
     assert!(sim.substrate.entities.attack_target_of(engineer).is_none());
 }
@@ -1102,7 +1102,7 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
         !bomb_carriers(&sim.bombs).contains(&enemy),
         "gone off with it"
     );
-    assert_eq!(entity(&sim, engineer).health.current(), 0, "the blast");
+    assert_eq!(sim.substrate.entities.health(engineer).unwrap().current(), 0, "the blast");
 }
 
 /// A sold building's bomb goes off (IvanBomb.DetonateOnSell, on by default;
@@ -1132,7 +1132,7 @@ fn ares_a_sold_buildings_bomb_goes_off() {
         &mut sim, &rules, sold
     ));
     assert!(bomb_carriers(&sim.bombs).is_empty());
-    assert!(entity(&sim, tank).health.current() < 1000, "the blast");
+    assert!(sim.substrate.entities.health(tank).unwrap().current() < 1000, "the blast");
 }
 
 /// Ares BombClass_GetCurrentFrame (100568C0) over a 13-frame image: six

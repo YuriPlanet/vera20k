@@ -105,20 +105,21 @@ pub(super) fn quiet_candidate(
 /// time-dependent fields or other external stores such as `bombs`.
 pub(super) fn quiet_impossible(
     entity: &GameEntity,
-    status: crate::sim::entity_store::HotStatus,
-    attack_target: crate::sim::combat::TarCom,
+    core: crate::sim::entity_store::HotCore,
     object: &ObjectType,
     rules: &RuleSet,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
 ) -> bool {
+    let status = core.status();
+    let health = core.health();
     object.is_gattling
         || object.turret_spins
         || object.idle_rate != 0
         || object.deploy_to_land
-        || attack_target.target().is_some()
+        || core.attack_target().target().is_some()
         || entity.navigation.nav_com().is_some()
-        || entity.health.current() != object.strength
+        || health.current() != object.strength
         || !status.is_object_alive()
         || status.in_limbo()
         || status.is_dying()
@@ -132,7 +133,7 @@ pub(super) fn quiet_impossible(
         || miners
             .get(entity.stable_id())
             .is_some_and(|miner| miner.harvesting())
-        || extension_ai_acts(entity, object, rules)
+        || extension_ai_acts(entity, health, object, rules)
 }
 
 /// Debug builds: a quiet unit still rests as [`rests`] asks.
@@ -198,8 +199,9 @@ pub(crate) fn rests(
 ) -> bool {
     let ai = entities.ai_columns();
     let ares = rules.ares();
+    let health = ai.health(slot);
     entity.category() == EntityCategory::Unit
-        && !extension_ai_acts(entity, object, rules)
+        && !extension_ai_acts(entity, health, object, rules)
         // The fire visit (`UnitClass::AI @ 0x007365E1`, `0x007365E8`): no
         // Gattling stage to wind down and no spinning turret.
         && !object.is_gattling
@@ -212,7 +214,7 @@ pub(crate) fn rests(
         && ai.attack_target(slot).target().is_none()
         && entity.navigation.nav_com().is_none()
         // Both self-heal steps leave an object at its type's Strength.
-        && entity.health.current() == object.strength
+        && health.current() == object.strength
         // The body counter again: the unit does not walk, so the move sound
         // sees no change, and it holds no move sound to count down.
         && !crate::sim::movement::motion_query::is_moving_now(

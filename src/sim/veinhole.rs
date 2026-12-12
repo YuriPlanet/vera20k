@@ -1528,7 +1528,7 @@ pub(crate) fn plan_anim_attack(
                     if height > 5 {
                         return None;
                     }
-                    let entity = substrate.entities.get(id)?;
+                    let (entity, core) = substrate.entities.get_with_core(id)?;
                     let object_type = interner.object_type(entity.type_ref(), rules)?;
                     if !matches!(
                         entity.category(),
@@ -1542,8 +1542,7 @@ pub(crate) fn plan_anim_attack(
                             object_type,
                             crate::rules::object_type::Ability::VeinProof,
                         )
-                        || entity.health.current() <= 0
-                        || !entity.is_alive()
+                        || !core.is_alive()
                     {
                         return None;
                     }
@@ -1738,7 +1737,7 @@ fn vein_occupier_is_eligible(
     id: u64,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, core)) = entities.get_with_core(id) else {
         return false;
     };
     let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
@@ -1750,8 +1749,7 @@ fn vein_occupier_is_eligible(
             | crate::map::entities::EntityCategory::Infantry
             | crate::map::entities::EntityCategory::Aircraft
             | crate::map::entities::EntityCategory::Structure
-    ) && entity.is_alive()
-        && entity.health.current() > 0
+    ) && core.is_alive()
         && !object_type.immune_to_veins
         && !crate::sim::combat::veterancy::has_weapon_ability(
             entity.veterancy.rank_kind(),
@@ -1760,7 +1758,7 @@ fn vein_occupier_is_eligible(
         )
         && crate::sim::movement::air_movement::queried_flight_height(
             entity,
-            status.on_bridge(),
+            core.status().on_bridge(),
             cells,
         ) <= 5
 }
@@ -1947,7 +1945,7 @@ mod tests {
         ));
         let owner = sim.interner.intern("Americans");
         let type_ref = sim.interner.intern("PLAIN");
-        let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, entity_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             1,
             VEINHOLE.0,
             VEINHOLE.1,
@@ -1962,7 +1960,7 @@ mod tests {
             false,
         );
         entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, entity_hot));
         sim.map.overlay_grid.as_mut().unwrap().place_overlay(
             VEINHOLE.0,
             VEINHOLE.1,

@@ -309,16 +309,21 @@ fn power_off_matches_original_execution() {
         entity
             .position
             .set_exact_z_leptons_for_test(Some(int(&row["height"])));
-        entity.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_raw(int(&row["mission"])),
-            0,
-        );
         entity
             .navigation
             .path_replay_mut()
             .set_directions_for_test(vec![int(&row["path_head"]) as u8]);
+        let id = entity.stable_id();
         let mut sim = Simulation::new();
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_raw(int(&row["mission"])),
+                0,
+            );
         let seed = row["seed"].as_u64().unwrap();
         sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
         assert!(

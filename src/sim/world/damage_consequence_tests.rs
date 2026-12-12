@@ -51,9 +51,13 @@ fn consequence_world() -> (Simulation, u64, u64) {
         (attacker, "TESLA", "Americans", 5, 300),
         (victim, "TARGET", "Soviet", 8, 10),
     ] {
-        let mut entity = GameEntity::test_default(id, kind, owner, rx, 5);
-        entity.health.set_for_test(hp);
+        let entity = GameEntity::test_default(id, kind, owner, rx, 5);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(hp);
     }
     sim.interner = crate::sim::intern::test_interner();
     for id in [attacker, victim] {

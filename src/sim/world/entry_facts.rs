@@ -1054,6 +1054,7 @@ pub(super) enum Blocker<'a> {
         crate::sim::world::MoverFacts,
         crate::sim::movement::FacingClass,
         crate::sim::entity_store::HotStatus,
+        crate::sim::mission::MissionCom,
         bool,
         u32,
     ),
@@ -1115,6 +1116,7 @@ impl BlockerFacts {
         mover_facts: crate::sim::world::MoverFacts,
         body_facing: crate::sim::movement::FacingClass,
         status: crate::sim::entity_store::HotStatus,
+        mission: crate::sim::mission::MissionCom,
         foot_occupation_enabled: bool,
         frame: u32,
     ) -> Self {
@@ -1157,7 +1159,7 @@ impl BlockerFacts {
         if b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()) {
             flags |= Self::FLAG_DISGUISED;
         }
-        if b.is_open_gate() {
+        if b.is_open_gate(mission) {
             flags |= Self::FLAG_OPEN_GATE;
         }
         if b.bunker.occupant().is_some() {
@@ -1213,7 +1215,7 @@ impl Blocker<'_> {
     pub(super) fn category(&self) -> EntityCategory {
         match self {
             Self::Kept(facts) => facts.get().category,
-            Self::Live(b, _, _, _, _, _) => b.category(),
+            Self::Live(b, _, _, _, _, _, _) => b.category(),
         }
     }
 
@@ -1222,7 +1224,7 @@ impl Blocker<'_> {
     pub(super) fn invulnerable(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_IRON_CURTAINED),
-            Self::Live(b, _, _, _, _, frame) => {
+            Self::Live(b, _, _, _, _, _, frame) => {
                 crate::sim::superweapon::invulnerability::is_invulnerable(
                     b.invulnerability.as_ref(),
                     *frame,
@@ -1235,7 +1237,7 @@ impl Blocker<'_> {
     pub(super) fn owner(&self) -> InternedId {
         match self {
             Self::Kept(facts) => facts.get().owner,
-            Self::Live(b, _, _, _, _, _) => b.owner(),
+            Self::Live(b, _, _, _, _, _, _) => b.owner(),
         }
     }
 
@@ -1243,7 +1245,7 @@ impl Blocker<'_> {
     pub(super) fn type_ref(&self) -> InternedId {
         match self {
             Self::Kept(facts) => facts.get().type_ref,
-            Self::Live(b, _, _, _, _, _) => b.type_ref(),
+            Self::Live(b, _, _, _, _, _, _) => b.type_ref(),
         }
     }
 
@@ -1251,7 +1253,7 @@ impl Blocker<'_> {
     pub(super) fn crush(&self) -> CrushTarget {
         match self {
             Self::Kept(facts) => facts.get().crush(),
-            Self::Live(b, mover_facts, _, _, _, frame) => {
+            Self::Live(b, mover_facts, _, _, _, _, frame) => {
                 CrushTarget::from_entity(b, *mover_facts, *frame)
             }
         }
@@ -1261,7 +1263,7 @@ impl Blocker<'_> {
     pub(super) fn position(&self) -> DriveCoord {
         match self {
             Self::Kept(facts) => facts.get().position,
-            Self::Live(b, _, _, _, _, _) => {
+            Self::Live(b, _, _, _, _, _, _) => {
                 crate::sim::movement::ground_pose::position_world_coord(&b.position)
             }
         }
@@ -1271,7 +1273,7 @@ impl Blocker<'_> {
     pub(super) fn rx(&self) -> u16 {
         match self {
             Self::Kept(facts) => facts.get().rx,
-            Self::Live(b, _, _, _, _, _) => b.position.rx(),
+            Self::Live(b, _, _, _, _, _, _) => b.position.rx(),
         }
     }
 
@@ -1279,7 +1281,7 @@ impl Blocker<'_> {
     pub(super) fn facing(&self) -> u16 {
         match self {
             Self::Kept(facts) => facts.get().facing,
-            Self::Live(_, _, body_facing, _, _, frame) => body_facing.current(*frame),
+            Self::Live(_, _, body_facing, _, _, _, frame) => body_facing.current(*frame),
         }
     }
 
@@ -1287,7 +1289,7 @@ impl Blocker<'_> {
     pub(super) fn moving(&self) -> Option<bool> {
         match self {
             Self::Kept(facts) => facts.get().moving(),
-            Self::Live(b, _, _, _, _, _) => crate::sim::movement::motion_query::is_moving(b),
+            Self::Live(b, _, _, _, _, _, _) => crate::sim::movement::motion_query::is_moving(b),
         }
     }
 
@@ -1295,7 +1297,7 @@ impl Blocker<'_> {
     pub(super) fn nav_com(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_NAV_COM),
-            Self::Live(b, _, _, _, _, _) => b.navigation.nav_com().is_some(),
+            Self::Live(b, _, _, _, _, _, _) => b.navigation.nav_com().is_some(),
         }
     }
 
@@ -1303,7 +1305,7 @@ impl Blocker<'_> {
     pub(super) fn rotating(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_ROTATING),
-            Self::Live(_, _, body_facing, _, _, frame) => body_facing.is_rotating(*frame),
+            Self::Live(_, _, body_facing, _, _, _, frame) => body_facing.is_rotating(*frame),
         }
     }
 
@@ -1311,7 +1313,7 @@ impl Blocker<'_> {
     pub(super) fn warped_out(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_WARPED_OUT),
-            Self::Live(_, _, _, status, _, _) => status.is_warped_out(),
+            Self::Live(_, _, _, status, _, _, _) => status.is_warped_out(),
         }
     }
 
@@ -1319,7 +1321,7 @@ impl Blocker<'_> {
     pub(super) fn fully_cloaked(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_FULLY_CLOAKED),
-            Self::Live(b, _, _, _, _, _) => b.cloak().is_some_and(|s| s.is_fully_cloaked()),
+            Self::Live(b, _, _, _, _, _, _) => b.cloak().is_some_and(|s| s.is_fully_cloaked()),
         }
     }
 
@@ -1327,7 +1329,7 @@ impl Blocker<'_> {
     pub(super) fn disguised(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_DISGUISED),
-            Self::Live(b, _, _, _, _, _) => b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
+            Self::Live(b, _, _, _, _, _, _) => b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
         }
     }
 
@@ -1335,7 +1337,7 @@ impl Blocker<'_> {
     pub(super) fn open_gate(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_OPEN_GATE),
-            Self::Live(b, _, _, _, _, _) => b.is_open_gate(),
+            Self::Live(b, _, _, _, mission, _, _) => b.is_open_gate(*mission),
         }
     }
 
@@ -1343,7 +1345,7 @@ impl Blocker<'_> {
     pub(super) fn bunker_occupied(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_BUNKER_OCCUPIED),
-            Self::Live(b, _, _, _, _, _) => b.bunker.occupant().is_some(),
+            Self::Live(b, _, _, _, _, _, _) => b.bunker.occupant().is_some(),
         }
     }
 
@@ -1351,7 +1353,7 @@ impl Blocker<'_> {
     pub(super) fn foot_occupation(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_FOOT_OCCUPATION),
-            Self::Live(_, _, _, _, foot_occupation_enabled, _) => *foot_occupation_enabled,
+            Self::Live(_, _, _, _, _, foot_occupation_enabled, _) => *foot_occupation_enabled,
         }
     }
 
@@ -1359,7 +1361,7 @@ impl Blocker<'_> {
     pub(super) fn occupant_slot_a4(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_OCCUPANT_SLOT_A4),
-            Self::Live(b, _, _, _, _, _) => {
+            Self::Live(b, _, _, _, _, _, _) => {
                 crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b)
             }
         }
@@ -1494,12 +1496,28 @@ mod tests {
                             mover_facts: crate::sim::world::MoverFacts,
                             body_facing: crate::sim::movement::FacingClass,
                             status: crate::sim::entity_store::HotStatus,
+                            mission: crate::sim::mission::MissionCom,
                             foot_occ: bool,
                             frame: u32| {
-            let kept_facts =
-                BlockerFacts::of(entity, mover_facts, body_facing, status, foot_occ, frame);
+            let kept_facts = BlockerFacts::of(
+                entity,
+                mover_facts,
+                body_facing,
+                status,
+                mission,
+                foot_occ,
+                frame,
+            );
             let kept = Blocker::Kept(BlockerFactsRef::Owned(kept_facts));
-            let live = Blocker::Live(entity, mover_facts, body_facing, status, foot_occ, frame);
+            let live = Blocker::Live(
+                entity,
+                mover_facts,
+                body_facing,
+                status,
+                mission,
+                foot_occ,
+                frame,
+            );
                 assert_eq!(kept.category(), live.category());
                 assert_eq!(kept.invulnerable(), live.invulnerable());
                 assert_eq!(kept.owner(), live.owner());
@@ -1531,11 +1549,13 @@ mod tests {
         let base = GameEntity::test_default(1, "MTNK", "Americans", 10, 12);
         let default_facing = crate::sim::movement::FacingClass::default();
         let default_status = crate::sim::entity_store::HotStatus::default();
+        let default_mission = crate::sim::mission::MissionCom::default();
         check_parity(
             &base,
             crate::sim::world::MoverFacts::default(),
             default_facing,
             default_status,
+            default_mission,
             false,
             100,
         );
@@ -1545,6 +1565,7 @@ mod tests {
                 Default::default(),
                 default_facing,
                 default_status,
+                default_mission,
                 false,
                 100
             )
@@ -1571,6 +1592,7 @@ mod tests {
             omni_resistant_facts,
             rich_facing,
             default_status,
+            default_mission,
             true,
             100,
         );
@@ -1579,6 +1601,7 @@ mod tests {
             omni_resistant_facts,
             rich_facing,
             default_status,
+            default_mission,
             true,
             100,
         );
@@ -1604,6 +1627,7 @@ mod tests {
             crate::sim::world::MoverFacts::default(),
             default_facing,
             default_status,
+            default_mission,
             false,
             10,
         );
@@ -1613,6 +1637,7 @@ mod tests {
                 Default::default(),
                 default_facing,
                 default_status,
+                default_mission,
                 false,
                 10
             )
@@ -1627,6 +1652,7 @@ mod tests {
             crate::sim::world::MoverFacts::default(),
             crate::sim::movement::FacingClass::default(),
             crate::sim::entity_store::HotStatus::default(),
+            crate::sim::mission::MissionCom::default(),
             true,
             0,
         )
@@ -1872,6 +1898,7 @@ mod tests {
             crate::sim::world::MoverFacts::default(),
             crate::sim::movement::FacingClass::default(),
             crate::sim::entity_store::HotStatus::default(),
+            crate::sim::mission::MissionCom::default(),
             false,
             10,
         );
@@ -1957,6 +1984,7 @@ mod tests {
                 sim.substrate.entities.mover_facts_at(slot),
                 sim.substrate.entities.body_facing_at(slot),
                 sim.substrate.entities.status_at(slot),
+                sim.substrate.entities.mission_at(slot),
                 sim.substrate.entities.foot_occupation_enabled_at(slot),
                 sim.session.binary_frame(),
             )

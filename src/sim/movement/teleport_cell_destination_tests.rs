@@ -175,6 +175,23 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         .lifecycle_mut_for_test()
         .set_cell_marked_for_test(true);
     status.set_on_bridge_for_test(signed(&before["actor"]["on_bridge"]) != 0);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
+        .apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_raw(signed(&before["actor"]["mission"])),
+            suspended: MissionId::NONE,
+            queued: MissionId::from_raw(signed(&before["actor"]["queued_mission"])),
+            movement_bypass_latch: 0,
+            handler_state: before["actor"]["mission_status"].as_u64().unwrap() as u32,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::from_raw(
+                signed(&before["actor"]["mission_timer"][0]),
+                signed(&before["actor"]["mission_timer"][1]),
+            ),
+        });
     let (actor, stage_slot) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     assert_eq!(actor.category(), EntityCategory::Infantry);
     assert_eq!(
@@ -184,19 +201,6 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
     actor
         .position
         .put_location(coord(&before["actor"]["coords"]));
-    actor.mission.apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_raw(signed(&before["actor"]["mission"])),
-        suspended: MissionId::NONE,
-        queued: MissionId::from_raw(signed(&before["actor"]["queued_mission"])),
-        movement_bypass_latch: 0,
-        handler_state: before["actor"]["mission_status"].as_u64().unwrap() as u32,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::from_raw(
-            signed(&before["actor"]["mission_timer"][0]),
-            signed(&before["actor"]["mission_timer"][1]),
-        ),
-    });
     actor
         .mission_leaf
         .set_infantry_doing_verified(signed(&before["actor"]["doing"]))
@@ -284,6 +288,11 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             )
             .unwrap();
         let supplied = coord(&transport["coords"]);
+        sim.substrate
+            .entities
+            .health_mut_for_test(target)
+            .unwrap()
+            .set_for_test(signed(&transport["health"]));
         let (vehicle, status) = sim
             .substrate
             .entities
@@ -294,7 +303,6 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             .lifecycle_mut_for_test()
             .set_cell_marked_for_test(true);
         vehicle.position.put_location(supplied);
-        vehicle.health.set_for_test(signed(&transport["health"]));
         status.set_on_bridge_for_test(
             transport
                 .get("on_bridge")
@@ -409,7 +417,9 @@ fn assert_runtime(sim: &Simulation, id: u64, native: &Value, context: &str) {
 }
 
 fn assert_state(sim: &Simulation, id: u64, owner: InternedId, native: &Value, context: &str) {
-    let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
+    let (actor, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let status = hot.status();
+    let mission = hot.mission();
     let expected = &native["actor"];
     assert_eq!(
         super::super::ground_pose::position_world_coord(&actor.position),
@@ -422,21 +432,21 @@ fn assert_state(sim: &Simulation, id: u64, owner: InternedId, native: &Value, co
         "{context}: OnBridge"
     );
     assert_eq!(
-        actor.mission.current().raw(),
+        mission.current().raw(),
         signed(&expected["mission"]),
         "{context}: current mission"
     );
     assert_eq!(
-        actor.mission.queued().raw(),
+        mission.queued().raw(),
         signed(&expected["queued_mission"]),
         "{context}: queued mission"
     );
     assert_eq!(
-        actor.mission.handler_state(),
+        mission.handler_state(),
         expected["mission_status"].as_u64().unwrap() as u32,
         "{context}: handler state"
     );
-    let dispatch = actor.mission.dispatch_timer();
+    let dispatch = mission.dispatch_timer();
     assert_eq!(
         json!([dispatch.start_frame(), dispatch.delay()]),
         expected["mission_timer"],
@@ -675,9 +685,8 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(id)
+                .mission(id)
                 .unwrap()
-                .mission
                 .queued()
                 .raw(),
             signed(&row["after"]["actor"]["queued_mission"]),

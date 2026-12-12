@@ -112,16 +112,20 @@ fn home_uses_native_reverse_yard_primary_limbo_and_other_building_priorities() {
         .set_in_limbo_for_test(true);
     assert_eq!(query(&sim, &rules), Some(coord(&sim, second)));
     {
-        let (first, first_status) = sim
+        let (_, mut first_hot) = sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(first)
+            .hot_slot_mut_for_test(first)
             .unwrap();
-        first_status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        first_status
+        first_hot
+            .status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        first_hot
+            .status_mut()
             .lifecycle_mut_for_test()
             .set_object_alive_for_test(false);
-        first.health.set_for_test(0);
+        first_hot.health_mut().set_for_test(0);
     }
     assert_eq!(
         query(&sim, &rules),

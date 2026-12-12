@@ -164,16 +164,17 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
             .stable_id();
         let mcvs: Vec<_> = sim
             .entities()
-            .values_with_status()
-            .filter(|(e, _)| e.owner() == owner && sim.resolve(e.type_ref()) == "PCV")
+            .iter_with_core()
+            .filter(|&(_, e, _)| e.owner() == owner && sim.resolve(e.type_ref()) == "PCV")
             .collect();
         assert_eq!(mcvs.len(), 1, "the ordinary Yuri start creates one PCV");
-        let (mcv_entity, mcv_status) = mcvs[0];
+        let (_, mcv_entity, mcv_core) = mcvs[0];
+        let mcv_status = mcv_core.status();
         assert!(
             mcv_status.is_object_alive() && mcv_status.in_playfield() && !mcv_status.in_limbo()
         );
         assert_eq!(
-            mcv_entity.health.current(),
+            mcv_core.health().current(),
             scene
                 .runtime
                 .resources
@@ -207,18 +208,19 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
         yard = scene
             .sim()
             .entities()
-            .values_with_status()
-            .find(|(e, status)| {
+            .iter_with_hot()
+            .find(|&(_, e, hot)| {
+                let status = hot.status();
                 e.owner() == owner
                     && scene.sim().resolve(e.type_ref()) == "YACNST"
                     && status.is_object_alive()
                     && status.in_playfield()
                     && !status.in_limbo()
                     && e.building_art.actually_placed()
-                    && !e.building_up()
+                    && !e.building_up(hot.mission())
                     && e.building_online()
             })
-            .map(|(e, _)| e.stable_id());
+            .map(|(id, _, _)| id);
         if yard.is_some() {
             break;
         }
@@ -314,12 +316,14 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
     let mut saw_buildup = false;
     for _ in 0..1200 {
         frame(&mut scene);
-        let (building, building_status) = scene.sim().entities().get_with_status(bunker).unwrap();
-        saw_buildup |= building_status.in_playfield() && building.building_up();
+        let (building, building_hot) = scene.sim().entities().get_with_hot(bunker).unwrap();
+        let building_status = building_hot.status();
+        let building_mission = building_hot.mission();
+        saw_buildup |= building_status.in_playfield() && building.building_up(building_mission);
         if building_status.in_playfield()
             && !building_status.in_limbo()
             && building.building_art.actually_placed()
-            && !building.building_up()
+            && !building.building_up(building_mission)
             && building.building_online()
         {
             break;
@@ -331,8 +335,8 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
     );
     {
         let sim = scene.sim();
-        let building = sim.entities().get(bunker).unwrap();
-        assert!(building.building_art.actually_placed() && !building.building_up());
+        let (building, building_hot) = sim.entities().get_with_hot(bunker).unwrap();
+        assert!(building.building_art.actually_placed() && !building.building_up(building_hot.mission()));
         assert!(building.building_online());
         assert_eq!((building.position.rx(), building.position.ry()), (31, 85));
         assert_eq!(building.owner(), owner);
@@ -350,8 +354,9 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
         let sim = scene.sim();
         let rules = &scene.runtime.resources.rules;
         for (id, kind) in [(bunker, "NATBNK"), (tank, "LTNK")] {
-            let (actor, actor_status) = sim.entities().get_with_status(id).unwrap();
-            assert_eq!(actor.health.current(), rules.object(kind).unwrap().strength);
+            let (_, actor_core) = sim.entities().get_with_core(id).unwrap();
+            let actor_status = actor_core.status();
+            assert_eq!(actor_core.health().current(), rules.object(kind).unwrap().strength);
             assert!(
                 actor_status.is_object_alive()
                     && actor_status.in_playfield()
@@ -621,12 +626,14 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
     );
     let sim = scene.sim();
     let b = sim.entities().get(bunker).unwrap();
-    let (t, t_status) = sim.entities().get_with_status(tank).unwrap();
+    let (t, t_hot) = sim.entities().get_with_hot(tank).unwrap();
+    let t_status = t_hot.status();
+    let t_mission = t_hot.mission();
     assert!(b.bunker.occupant().is_none() && t.bunker.link().installed_in().is_none());
     assert!(b.building_art.anim_slots()[10].is_none() && b.building_art.anim_slots()[11].is_none());
     assert!(
-        t.mission.current().known() == Some(crate::sim::mission::MissionType::Move)
-            || t.mission.queued().known() == Some(crate::sim::mission::MissionType::Move)
+        t_mission.current().known() == Some(crate::sim::mission::MissionType::Move)
+            || t_mission.queued().known() == Some(crate::sim::mission::MissionType::Move)
     );
     assert!(t_status.is_object_alive() && t_status.in_playfield() && !t_status.in_limbo());
     let mut drove_out = false;

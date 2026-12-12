@@ -197,11 +197,11 @@ fn retail_gi_group_boards_a_4x4_garrison_from_its_far_side() {
         "all five GIs board within 600 frames; roles: {:?}",
         gis.iter()
             .map(|&gi| {
-                let e = sim.entities().get(gi).unwrap();
+                let (e, hot) = sim.entities().get_with_hot(gi).unwrap();
                 (
                     gi,
                     (e.position.rx(), e.position.ry()),
-                    e.mission.effective().known(),
+                    hot.mission().effective().known(),
                 )
             })
             .collect::<Vec<_>>()
@@ -217,8 +217,8 @@ fn retail_gi_group_boards_a_4x4_garrison_from_its_far_side() {
         assert!(!occupant.seldom.in_logic_vector.is_member());
         assert!(!sim.live_object_order_snapshot().contains(&gi));
     }
-    let castle_entity = sim.entities().get(castle).unwrap();
-    assert_eq!(castle_entity.health.current(), castle_strength);
+    let (castle_entity, castle_core) = sim.entities().get_with_core(castle).unwrap();
+    assert_eq!(castle_core.health().current(), castle_strength);
     assert_eq!(sim.resolve(castle_entity.owner()), owner_name);
 }
 
@@ -253,9 +253,9 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
         for _ in 0..4 {
             advance_garrison_frame(runtime);
         }
-        let actor = runtime.simulation.entities().get(gi).unwrap();
+        let (actor, actor_hot) = runtime.simulation.entities().get_with_hot(gi).unwrap();
         assert_eq!(
-            actor.mission.effective().known(),
+            actor_hot.mission().effective().known(),
             Some(crate::sim::mission::MissionType::Capture)
         );
         assert!(actor.passenger_role().is_none());
@@ -268,9 +268,9 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
             "red_health" => {
                 runtime
                     .simulation
-                    .entity_mut_for_test(castle)
+                    .entities_mut_for_test()
+                    .health_mut_for_test(castle)
                     .unwrap()
-                    .health
                     .set_for_test(1);
                 0
             }
@@ -318,15 +318,16 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
         let mut left_order = false;
         for _ in 0..600 {
             advance_garrison_frame(runtime);
-            let (actor, actor_status) = runtime.simulation.entities().get_with_status(gi).unwrap();
+            let (actor, actor_hot) = runtime.simulation.entities().get_with_hot(gi).unwrap();
             assert!(
-                !actor_status.in_limbo(),
+                !actor_hot.status().in_limbo(),
                 "{control}: refused GI stays visible"
             );
             assert!(actor.passenger_role().is_none(), "{control}");
             let outside = !(82..86).contains(&actor.position.rx())
                 || !(112..116).contains(&actor.position.ry());
-            if actor.mission.effective().known() != Some(crate::sim::mission::MissionType::Capture)
+            if actor_hot.mission().effective().known()
+                != Some(crate::sim::mission::MissionType::Capture)
                 && outside
             {
                 left_order = true;

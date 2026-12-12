@@ -18,7 +18,7 @@ fn spawn_refinery(
 ) {
     let owner_id = interner.intern(owner);
     let type_id = interner.intern("GAREFN");
-    let mut ge = GameEntity::new_at_frame_zero_for_test(
+    let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
         sid,
         10,
         10,
@@ -33,7 +33,7 @@ fn spawn_refinery(
         false,
     );
     ge.seldom.radio_contacts.set_capacity(capacity);
-    entities.insert(ge);
+    entities.insert_with_hot_for_test(ge, ge_hot);
 }
 
 fn spawn_miner(
@@ -58,7 +58,7 @@ fn spawn_miner(
         5,
         true,
     );
-    entities.insert(ge);
+    entities.insert_pair(ge);
 }
 
 fn hello(sim: &mut Simulation, sender: u64, target: u64) -> RadioResponse {

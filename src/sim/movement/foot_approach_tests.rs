@@ -410,9 +410,8 @@ fn batched_approach_matches_serial_and_rejects_occupied_cell() {
             .set_for_test(Some(combat::TargetKind::Entity(enemy)));
         sim.substrate
             .entities
-            .get_mut(mover)
+            .mission_mut_for_test(mover)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
         (sim, mover, enemy)
     };
@@ -541,9 +540,8 @@ fn batched_approach_rejects_second_choice_when_first_candidate_vacates() {
             .set_for_test(Some(combat::TargetKind::Entity(enemy)));
         sim.substrate
             .entities
-            .get_mut(mover)
+            .mission_mut_for_test(mover)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
         (sim, mover, enemy)
     };

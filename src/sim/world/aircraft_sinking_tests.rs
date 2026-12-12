@@ -61,9 +61,8 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(aircraft)
+            .health(aircraft)
             .unwrap()
-            .health
             .current(),
         50
     );

@@ -1113,25 +1113,33 @@ pub(crate) fn can_enter_transport(
     else {
         return false;
     };
-    let (Some(passenger_status), Some(transport_status)) =
-        (entities.status(passenger_id), entities.status(transport_id))
-    else {
+    let (Some(passenger_core), Some(transport_core)) = (
+        entities.core_of(passenger_id),
+        entities.core_of(transport_id),
+    ) else {
         return false;
     };
+    let passenger_status = passenger_core.status();
+    let transport_status = transport_core.status();
     // These are order/UI lifecycle admission, not extra receiver0F gates.
-    if !passenger.is_alive()
+    if !passenger_core.is_alive()
         || passenger_status.is_dying()
         || passenger.passenger_role().is_inside_transport()
-        || !transport.is_alive()
+        || !transport_core.is_alive()
         || transport_status.is_dying()
     {
         return false;
     }
     if transport_obj.can_be_occupied {
+        let Some(transport_mission) = entities.mission(transport_id) else {
+            return false;
+        };
         return can_dock_occupier_garrison(
             passenger,
             transport,
             transport_status,
+            transport_core.health(),
+            transport_mission,
             passenger_obj,
             transport_obj,
             cargo,
@@ -1176,13 +1184,22 @@ impl Simulation {
         occupants: &BuildingOccupants,
         rules: &RuleSet,
     ) -> bool {
+        let core = self
+            .substrate
+            .entities
+            .core_of(building.stable_id())
+            .unwrap_or_default();
+        let mission = self
+            .substrate
+            .entities
+            .mission(building.stable_id())
+            .unwrap_or_default();
         can_dock_occupier_garrison(
             passenger,
             building,
-            self.substrate
-                .entities
-                .status(building.stable_id())
-                .unwrap_or_default(),
+            core.status(),
+            core.health(),
+            mission,
             passenger_obj,
             building_obj,
             occupants,
@@ -1217,6 +1234,8 @@ pub(crate) fn can_dock_occupier_garrison(
     passenger: &GameEntity,
     building: &GameEntity,
     building_status: crate::sim::entity_store::HotStatus,
+    building_health: crate::sim::combat::Health,
+    building_mission: crate::sim::mission::MissionCom,
     passenger_obj: &ObjectType,
     building_obj: &ObjectType,
     occupants: &BuildingOccupants,
@@ -1231,7 +1250,7 @@ pub(crate) fn can_dock_occupier_garrison(
     if !building_obj.can_be_occupied {
         return false;
     }
-    if building.building_up() || building.building_down() {
+    if building.building_up(building_mission) || building.building_down(building_mission) {
         return false;
     }
     let coord = crate::sim::movement::ground_pose::object_get_coords(
@@ -1265,7 +1284,7 @@ pub(crate) fn can_dock_occupier_garrison(
     }
     let passive = owner_is_multiplay_passive(building.owner(), houses);
     let red_health = is_at_or_below_red_hp(
-        building.health.current(),
+        building_health.current(),
         building_obj.strength,
         rules.general.condition_red,
     );
@@ -1364,13 +1383,18 @@ pub(crate) fn building_can_be_occupied_by(
     if infantry.category() != EntityCategory::Infantry {
         return false;
     }
-    let Some(building_status) = entities.status(building_id) else {
+    let (Some(building_core), Some(building_mission)) = (
+        entities.core_of(building_id),
+        entities.mission(building_id),
+    ) else {
         return false;
     };
     can_dock_occupier_garrison(
         infantry,
         building,
-        building_status,
+        building_core.status(),
+        building_core.health(),
+        building_mission,
         infantry_obj,
         building_obj,
         cargo,
@@ -1528,14 +1552,14 @@ pub fn board_passenger(
                     )
                 })
         });
-    if let Some(pax) = sim.substrate.entities.get_mut(pax_id) {
+    if let Some((pax, pax_mission)) = sim.substrate.entities.get_mut_with_mission(pax_id) {
         // `0x0051A3FF`, `0x0073A28E`, `0x0073A6EC`.
         if arm != BoardingArm::InfantryBuilding {
             pax.set_archive_target(None);
         }
         // Infantry `0x0051A2B0..0x0051A2BE` and `0x0051A40E..0x0051A41C`,
         // Unit `0x0073A29E..0x0073A2B1` and `0x0073A6FC..0x0073A70F`.
-        pax.mission.clear_ai_counter();
+        pax_mission.clear_ai_counter();
         pax.gattling.set_value(0);
         pax.gattling.set_stage(0);
     }
@@ -2132,8 +2156,8 @@ fn rearm_transferred_gunner(
         return;
     };
     let burst_index = actor.seldom.weapon_burst.advance();
-    let actor = substrate.entities.get(receiver).unwrap();
-    let body_facing = substrate.entities.body_facing(receiver).unwrap();
+    let (actor, hot) = substrate.entities.get_with_hot(receiver).unwrap();
+    let body_facing = hot.body_facing();
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return;
     };
@@ -2147,15 +2171,20 @@ fn rearm_transferred_gunner(
     );
     // GetROF reads the firer's context, never its target. Keep the existing
     // snapshot adapter used by FireAt/C4; an untargeted actor uses its cell.
-    let target = substrate
-        .entities
-        .attack_target_of(receiver)
+    let target = hot
+        .attack_target()
+        .target()
         .unwrap_or(crate::sim::combat::TargetKind::Cell(
             actor.position.rx(),
             actor.position.ry(),
         ));
-    let snapshot =
-        crate::sim::combat::build_attacker_snapshot(actor, body_facing, target, None);
+    let snapshot = crate::sim::combat::build_attacker_snapshot(
+        actor,
+        body_facing,
+        hot.mission(),
+        target,
+        None,
+    );
     let live = actor.live_particles();
     let rof = crate::sim::combat::world_fire::snapshot_get_rof(
         scenario_rng,
@@ -2303,7 +2332,7 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
     building_id: u64,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some(building) = sim.substrate.entities.get(building_id) else {
+    let Some((building, building_core)) = sim.substrate.entities.get_with_core(building_id) else {
         return false;
     };
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
@@ -2313,7 +2342,7 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
         return false;
     }
     if is_at_or_below_red_hp(
-        building.health.current(),
+        building_core.health().current(),
         object.strength,
         rules.general.condition_red,
     ) {
@@ -2445,9 +2474,9 @@ fn tick_entry_arrival(sim: &mut Simulation, rules: &RuleSet) {
         .keys_sorted()
         .into_iter()
         .filter(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|entity| {
+            sim.substrate.entities.mission(id).is_some_and(|mission| {
                 matches!(
-                    entity.mission.effective().known(),
+                    mission.effective().known(),
                     Some(MissionType::Enter | MissionType::Capture)
                 )
             })
@@ -2651,12 +2680,16 @@ ConditionYellow=50%
         ));
         // Unlimbo commits idle before this supplied already-entering state.
         // This component fixture starts after that lifecycle, not before it.
-        let ge = sim.substrate.entities.get_mut(stable_id).unwrap();
+        let (ge, mission) = sim
+            .substrate
+            .entities
+            .get_mut_with_mission(stable_id)
+            .unwrap();
         ge.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(
                 transport_id,
             )));
-        ge.mission.set_current_for_test(
+        mission.set_current_for_test(
             crate::sim::mission::MissionId::from_known(if capture {
                 crate::sim::mission::MissionType::Capture
             } else {
@@ -2695,15 +2728,15 @@ ConditionYellow=50%
         let transport = spawn_transport(&mut sim, &rules, "BFRT", "Americans", 10, 10);
         let passenger =
             spawn_entering_infantry(&mut sim, &rules, "E1", "Americans", transport, 10, 10);
-        let (actor, attack_target) = sim
+        let (actor, mut hot) = sim
             .substrate
             .entities
-            .get_mut_with_attack_target(passenger)
+            .hot_slot_mut_for_test(passenger)
             .unwrap();
-        actor
-            .health
+        hot.health_mut()
             .set_for_test(row["input"]["health"].as_i64().unwrap() as i32);
-        attack_target.set_for_test(Some(crate::sim::combat::TargetKind::Entity(transport)));
+        hot.attack_target_mut()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(transport)));
         actor
             .mission_leaf
             .set_foot_firing_sequence(row["before"]["firing_latch"].as_u64().unwrap() as u8);

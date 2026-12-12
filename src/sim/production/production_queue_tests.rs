@@ -83,9 +83,8 @@ fn busy_factory_exit_mission(
 ) {
     sim.substrate
         .entities
-        .get_mut(building)
+        .mission_mut_for_test(building)
         .unwrap()
-        .mission
         .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
             current: crate::sim::mission::MissionId::from_known(mission),
             suspended: crate::sim::mission::MissionId::NONE,
@@ -179,7 +178,8 @@ fn assert_busy_factory_exit_receiver(
     product: u64,
     receiver: u64,
 ) {
-    let (producer, producer_status) = sim.substrate.entities.get_with_status(receiver).unwrap();
+    let (producer, producer_hot) = sim.substrate.entities.get_with_hot(receiver).unwrap();
+    let producer_status = producer_hot.status();
     let expected = crate::sim::movement::building_exit_coordinate(
         crate::sim::movement::ground_pose::position_world_coord(&producer.position),
         rules.object(sim.resolve(producer.type_ref())).unwrap(),
@@ -200,7 +200,7 @@ fn assert_busy_factory_exit_receiver(
     assert_eq!(placed.archive_target(), producer.archive_target());
     assert!(!placed_status.in_limbo());
     assert_eq!(
-        producer.mission.queued().known(),
+        producer_hot.mission().queued().known(),
         Some(crate::sim::mission::MissionType::Unload)
     );
 }
@@ -498,10 +498,10 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                 )
                 .unwrap();
             assert!(labels.insert(*label, id).is_none());
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
             entity.position.put_location(coord(&native["xyz"]));
             entity.set_archive_target(archive(&native["archive_cell"]));
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            mission.apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(int(&native["current"])),
                 suspended: MissionId::NONE,
                 queued: MissionId::from_raw(int(&native["queued"])),
@@ -554,16 +554,16 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                     );
             }
         }
-        let (actor, actor_status) = sim
+        let (actor, mut actor_hot) = sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(product)
+            .hot_slot_mut_for_test(product)
             .unwrap();
         actor
             .position
             .put_location(coord(&before["product"]["position"]));
         actor.set_archive_target(archive(&before["product_archive_cell"]));
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        actor_hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(int(&before["product"]["mission"])),
             suspended: MissionId::NONE,
             queued: MissionId::from_raw(int(&before["product"]["queued"])),
@@ -583,7 +583,8 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
             // delayed result, restoration and RNG. Mark/lifecycle parity for
             // this different refusal cause is explicitly excluded.
             assert_eq!(before["product"]["marked"], 0);
-            actor_status
+            actor_hot
+                .status_mut()
                 .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(true);
         }
@@ -600,9 +601,8 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                 json!(
                     sim.substrate
                         .entities
-                        .get(*id)
+                        .mission(*id)
                         .unwrap()
-                        .mission
                         .effective()
                         .raw()
                 ),
@@ -694,7 +694,8 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
         assert_eq!(sim.next_stable_object_id(), next_id);
         assert!(sim.production.is_primary_factory(labels["source"]));
         for (label, id) in &labels {
-            let entity = sim.substrate.entities.get(*id).unwrap();
+            let (entity, hot) = sim.substrate.entities.get_with_hot(*id).unwrap();
+            let mission = hot.mission();
             let native = &after["producers"][label];
             assert_eq!(
                 native["attachment"],
@@ -709,10 +710,10 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                 archive_cell(entity.archive_target()),
                 native["archive_cell"]
             );
-            assert_eq!(json!(entity.mission.current().raw()), native["current"]);
-            assert_eq!(json!(entity.mission.queued().raw()), native["queued"]);
+            assert_eq!(json!(mission.current().raw()), native["current"]);
+            assert_eq!(json!(mission.queued().raw()), native["queued"]);
             assert_eq!(
-                json!(entity.mission.effective().raw()),
+                json!(mission.effective().raw()),
                 row["effective_after"][label]
             );
         }
@@ -960,7 +961,8 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
             .unwrap()
             .entity_id
             .unwrap();
-        let (building, building_status) = sim.substrate.entities.get_with_status(object).unwrap();
+        let (building, building_core) = sim.substrate.entities.get_with_core(object).unwrap();
+        let building_status = building_core.status();
         let ctor = control["boundaries"]
             .as_array()
             .unwrap()
@@ -968,7 +970,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
             .find(|boundary| boundary["label"] == "held_ctor_complete_gapowr")
             .unwrap();
         assert_eq!(
-            i64::from(building.health.current()),
+            i64::from(building_core.health().current()),
             ctor["state"]["building"]["health"].as_i64().unwrap()
         );
         assert_eq!(
@@ -1337,8 +1339,8 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             crate::sim::ai_base_building::BuildingExit::Placed,
             "human {human}"
         );
-        let (unit, unit_status) = sim.substrate.entities.get_with_status(product).unwrap();
-        assert!(!unit_status.in_limbo());
+        let (unit, unit_hot) = sim.substrate.entities.get_with_hot(product).unwrap();
+        assert!(!unit_hot.status().in_limbo());
         let at = (unit.position.rx(), unit.position.ry());
         assert!(
             (12..12 + width).contains(&at.0) && (12..12 + height).contains(&at.1),
@@ -1351,14 +1353,17 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
         assert!(!unit.has_live_contact_with(1));
         assert_eq!(unit.seldom.tether.partner(), None);
         if human {
-            assert_eq!(unit.mission.queued().known(), Some(MissionType::Move));
+            assert_eq!(unit_hot.mission().queued().known(), Some(MissionType::Move));
             assert_eq!(unit.archive_target(), None);
             assert_eq!(
                 rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
                 rng
             );
         } else {
-            assert_eq!(unit.mission.queued().known(), Some(MissionType::AreaGuard));
+            assert_eq!(
+                unit_hot.mission().queued().known(),
+                Some(MissionType::AreaGuard)
+            );
             assert!(
                 matches!(unit.archive_target(), Some(TargetKind::Cell(..))),
                 "{:?}",

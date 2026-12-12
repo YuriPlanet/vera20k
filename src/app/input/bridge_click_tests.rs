@@ -94,7 +94,7 @@ fn commandable_movers() -> (Simulation, crate::sim::intern::InternedId, [u64; 2]
         (43, "E1", EntityCategory::Infantry),
     ] {
         let type_ref = sim.intern(type_name);
-        let entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             60,
             60,
@@ -108,12 +108,10 @@ fn commandable_movers() -> (Simulation, crate::sim::intern::InternedId, [u64; 2]
             5,
             false,
         );
-        sim.entities_mut_for_test().insert(entity);
-        sim.entities_mut_for_test()
-            .status_mut_for_test(id)
-            .unwrap()
+        hot.status_mut_for_test()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
     }
     (sim, owner, [42, 43])
 }

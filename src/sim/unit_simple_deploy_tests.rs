@@ -151,7 +151,7 @@ fn native_stage(state: &Value) -> StageClass {
 }
 
 fn assert_native_state(sim: &Simulation, id: u64, expected: &Value, context: &str) {
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let leaf = entity.mission_leaf.as_unit().unwrap();
     assert_eq!(
         json!([
@@ -173,17 +173,17 @@ fn assert_native_state(sim: &Simulation, id: u64, expected: &Value, context: &st
         "{context}: retained Anim"
     );
     assert_eq!(
-        sim.substrate.entities.stage(id).unwrap(),
+        hot.stage(),
         native_stage(expected),
         "{context}: shared StageClass"
     );
     assert_eq!(
-        entity.mission.current().raw(),
+        hot.mission().current().raw(),
         expected["mission"].as_i64().unwrap() as i32,
         "{context}: current mission"
     );
     assert_eq!(
-        entity.mission.queued().raw(),
+        hot.mission().queued().raw(),
         expected["queued"].as_i64().unwrap() as i32,
         "{context}: queued mission"
     );

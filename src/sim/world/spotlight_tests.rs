@@ -119,7 +119,7 @@ fn parent_id(sim: &mut Simulation, category: EntityCategory, id: u64) -> u64 {
         } else {
             "TANK"
         });
-    let mut e = GameEntity::new_at_frame_zero_for_test(
+    let (mut e, e_hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         12,
         16,
@@ -142,7 +142,7 @@ fn parent_id(sim: &mut Simulation, category: EntityCategory, id: u64) -> u64 {
         crate::util::fixed_math::SimFixed::ZERO,
     );
     e.building.building_light.stamp(true);
-    sim.substrate.entities.insert(e);
+    sim.substrate.entities.insert_with_hot_for_test(e, e_hot);
     sim.substrate
         .entities
         .status_mut_for_test(id)
@@ -420,7 +420,7 @@ fn spotlight_tracking_selects_first_nearest_enemy_and_expiry_clears_the_pointer(
     for (unit_id, house) in [(3, "Enemy"), (4, "Enemy"), (5, "Americans")] {
         let owner = sim.interner.intern(house);
         let ty = sim.interner.intern("TANK");
-        let mut e = GameEntity::new_at_frame_zero_for_test(
+        let (mut e, e_hot) = GameEntity::new_at_frame_zero_for_test(
             unit_id,
             0,
             0,
@@ -439,7 +439,7 @@ fn spotlight_tracking_selects_first_nearest_enemy_and_expiry_clears_the_pointer(
             y: c[1],
             z: c[2],
         });
-        sim.substrate.entities.insert(e);
+        sim.substrate.entities.insert_with_hot_for_test(e, e_hot);
         sim.substrate.occupancy.add(
             (c[0] / 256) as u16,
             (c[1] / 256) as u16,

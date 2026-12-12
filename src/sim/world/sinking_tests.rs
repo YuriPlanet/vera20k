@@ -48,7 +48,6 @@ fn fixture_with(
     entity.set_type_ref_for_test(sim.interner.intern("TEST"));
     entity.set_owner_for_test(owner);
     entity.set_category_for_test(EntityCategory::Unit);
-    entity.health.set_for_test(0);
     entity.position.set_sub_x_for_test(SimFixed::from_num(128));
     entity.position.set_sub_y_for_test(SimFixed::from_num(128));
     entity.position.set_z_for_test(2);
@@ -56,9 +55,12 @@ fn fixture_with(
         .position
         .set_exact_z_leptons_for_test(Some(208 + relative_z));
     sim.substrate.entities.insert(entity);
-    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
-    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status
+    let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+    hot.health_mut().set_for_test(0);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    hot.status_mut()
         .lifecycle_mut_for_test()
         .set_cell_marked_for_test(false);
     // The corpus starts from the actual C4 receiver's kill: its RecordKill
@@ -124,7 +126,7 @@ fn native_sink_suffix_preserves_cadence_coordinates_and_complete_rng_states() {
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
         let coord = position_world_coord(&entity.position);
         assert_eq!(
             serde_json::json!([coord.x, coord.y, coord.z]),
@@ -132,7 +134,7 @@ fn native_sink_suffix_preserves_cadence_coordinates_and_complete_rng_states() {
             "{name}"
         );
         assert_eq!(
-            entity.health.current(),
+            core.health().current(),
             expected["health"].as_i64().unwrap() as i32,
             "{name}"
         );
@@ -540,14 +542,16 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
     let mut firer = GameEntity::test_default(firer_id, "TEST", "Russians", 112, 59);
     firer.set_type_ref_for_test(sim.interner.intern("TEST"));
     firer.set_owner_for_test(sim.interner.intern("Russians"));
-    firer.health.set_for_test(800);
     firer.position.set_z_for_test(2);
     firer.position.set_exact_z_leptons_for_test(Some(208));
     sim.substrate.entities.insert(firer);
-    sim.substrate
+    let (_, mut hot) = sim
+        .substrate
         .entities
-        .status_mut_for_test(firer_id)
-        .unwrap()
+        .hot_slot_mut_for_test(firer_id)
+        .unwrap();
+    hot.health_mut().set_for_test(800);
+    hot.status_mut()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);

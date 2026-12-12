@@ -589,7 +589,7 @@ pub fn compute_click_selection_snapshot_with_playfield(
         };
     };
 
-    let (picked, picked_status) = entities.get_with_status(picked_sid)?;
+    let (picked, picked_core) = entities.get_with_core(picked_sid)?;
     let type_str = interner.map_or("", |i| i.resolve(picked.type_ref()));
     // A nonempty selection delegates to WhatActionOnObject; its source/target
     // and modifier gates differ. Don't apply the no-selection leaf to that
@@ -600,7 +600,7 @@ pub fn compute_click_selection_snapshot_with_playfield(
         || !no_selection_refuses_select(picked, fog, player, object_fog_active))
         && static_selection_gate(
             picked,
-            picked_status,
+            picked_core,
             type_str,
             rules,
             require_playfield_membership,
@@ -1178,9 +1178,9 @@ fn type_select_final_admissions(
         .iter()
         .copied()
         .filter(|id| {
-            entities.get_with_status(*id).is_some_and(|(entity, status)| {
+            entities.get_with_core(*id).is_some_and(|(entity, core)| {
                 let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
-                static_selection_gate(entity, status, type_id, rules, require_playfield_membership)
+                static_selection_gate(entity, core, type_id, rules, require_playfield_membership)
             })
         })
         .collect()
@@ -1277,14 +1277,14 @@ pub fn compute_double_click_type_select_with_playfield(
     )?;
     let entities = source.entities();
     let control = source.selection_control();
-    let (clicked, clicked_status) = entities.get_with_status(clicked_id)?;
+    let (clicked, clicked_core) = entities.get_with_core(clicked_id)?;
     if !type_select_owner_admits(control.as_ref(), local_owner, clicked, interner) {
         return None;
     }
     let type_id = interner.map_or("", |i| i.resolve(clicked.type_ref()));
     if !static_selection_gate(
         clicked,
-        clicked_status,
+        clicked_core,
         type_id,
         rules,
         require_playfield_membership,
@@ -1400,7 +1400,8 @@ fn matching_type_group(
     source_order
         .iter()
         .filter_map(|id| {
-            let (entity, status) = source.entities().get_with_status(*id)?;
+            let (entity, core) = source.entities().get_with_core(*id)?;
+            let status = core.status();
             let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
             if !status.is_object_alive()
                 || status.in_limbo()
@@ -1414,7 +1415,7 @@ fn matching_type_group(
                 || (selecting
                     && !static_selection_gate(
                         entity,
-                        status,
+                        core,
                         type_id,
                         rules,
                         require_playfield_membership,
@@ -1446,7 +1447,7 @@ fn entities_in_rect(
     let covered: Vec<u64> = encounter_order
         .iter()
         .filter_map(|entity| {
-            let (entity, status) = entities.get_with_status(*entity)?;
+            let (entity, core) = entities.get_with_core(*entity)?;
             // Rectangle first, the way the native walk does it: the per-object
             // filter only runs for objects the box actually covers.
             let (sx, sy) = source.screen_position(entity);
@@ -1460,7 +1461,7 @@ fn entities_in_rect(
                 local_owner,
                 owner_str,
                 entity,
-                status,
+                core,
                 type_str,
                 rules,
                 require_playfield_membership,
@@ -1599,8 +1600,9 @@ pub fn is_local_player_selectable_object(
     rules: Option<&RuleSet>,
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    health: crate::sim::combat::Health,
 ) -> bool {
-    entity.health.current() > 0
+    health.is_alive()
         && !status.in_limbo()
         && status.in_playfield()
         && entity.category() != EntityCategory::Structure
@@ -1821,15 +1823,16 @@ pub fn no_selection_refuses_select(
 /// still have to be alive, present, statically selectable, and outside
 /// active warp-out.
 fn static_selection_gate(
-    entity: &crate::sim::game_entity::GameEntity,
-    status: crate::sim::entity_store::HotStatus,
+    _entity: &crate::sim::game_entity::GameEntity,
+    core: crate::sim::entity_store::HotCore,
     entity_type: &str,
     rules: Option<&RuleSet>,
     require_playfield_membership: bool,
 ) -> bool {
+    let status = core.status();
     status.is_object_alive()
         // `0x006F32D3`: no Health — a crashing aircraft falls alive at 0.
-        && entity.health.current() > 0
+        && core.is_alive()
         && !status.in_limbo()
         && !status.is_warped_out()
         // The mouse/type caller's aggregate admission includes +0x3D5.
@@ -1854,7 +1857,7 @@ fn is_local_band_candidate(
     local_owner: Option<&str>,
     entity_owner: &str,
     entity: &crate::sim::game_entity::GameEntity,
-    status: crate::sim::entity_store::HotStatus,
+    core: crate::sim::entity_store::HotCore,
     entity_type: &str,
     rules: Option<&RuleSet>,
     require_playfield_membership: bool,
@@ -1865,7 +1868,7 @@ fn is_local_band_candidate(
             .unwrap_or_else(|| entity_owner.eq_ignore_ascii_case(local))
     }) && static_selection_gate(
         entity,
-        status,
+        core,
         entity_type,
         rules,
         require_playfield_membership,

@@ -290,13 +290,18 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(category) = self.substrate.entities.get_mut(foot).map(|entity| {
-            entity.set_archive_target(None);
-            entity.mission.clear_ai_counter();
-            entity.gattling.set_value(0);
-            entity.gattling.set_stage(0);
-            entity.category()
-        }) else {
+        let Some(category) = self
+            .substrate
+            .entities
+            .get_mut_with_mission(foot)
+            .map(|(entity, mission)| {
+                entity.set_archive_target(None);
+                mission.clear_ai_counter();
+                entity.gattling.set_value(0);
+                entity.gattling.set_stage(0);
+                entity.category()
+            })
+        else {
             return false;
         };
         if let Some(controller) = self
@@ -373,11 +378,11 @@ fn ares_is_last_tunnel_entrance(
     };
     !buildings.iter().any(|&other| {
         other != building
-            && entities.get_with_status(other).is_some_and(|(entity, status)| {
-                entity.is_alive()
-                    && !status.in_limbo()
+            && entities.get_with_hot(other).is_some_and(|(_, hot)| {
+                hot.is_alive()
+                    && !hot.status().in_limbo()
                     && !matches!(
-                        entity.mission.current().known(),
+                        hot.mission().current().known(),
                         Some(MissionType::Construction | MissionType::Selling)
                     )
             })

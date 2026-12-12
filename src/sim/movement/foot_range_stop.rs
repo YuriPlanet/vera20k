@@ -112,13 +112,17 @@ pub(super) fn foot_per_cell_range_stop(
         )
     })()
     .unwrap_or(false);
-    reached && range_stop_admits(actor)
+    if !reached {
+        return false;
+    }
+    let mission = entities.mission(actor.stable_id()).unwrap_or_default();
+    range_stop_admits(actor, mission)
 }
 
 /// The range stop's gates after its measurement: Rescue, Area Guard, Attack
 /// or Hunt (`0x004D8916..0x004D8950`) with an empty NavQueue (`+0x598`,
 /// `0x004D8956`).
-fn range_stop_admits(entity: &GameEntity) -> bool {
-    [21, 11, 1, 15].contains(&entity.mission.effective().raw())
+fn range_stop_admits(entity: &GameEntity, mission: crate::sim::mission::MissionCom) -> bool {
+    [21, 11, 1, 15].contains(&mission.effective().raw())
         && entity.navigation.nav_queue().is_empty()
 }

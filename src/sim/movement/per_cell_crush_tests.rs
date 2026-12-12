@@ -143,24 +143,24 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
         "ordinary weapon captures; controller={:?}, captive={:?}",
         sim.substrate
             .entities
-            .get_with_status(controller)
-            .map(|(entity, status)| {
+            .get_with_hot(controller)
+            .map(|(entity, hot)| {
                 (
-                    status.is_object_alive(),
-                    entity.health.current(),
-                    entity.mission.current(),
-                    sim.substrate.entities.attack_target_of(controller),
+                    hot.status().is_object_alive(),
+                    hot.health().current(),
+                    hot.mission().current(),
+                    hot.attack_target().target(),
                     entity.position,
                 )
             }),
         sim.substrate
             .entities
-            .get_with_status(captive)
-            .map(|(entity, status)| {
+            .get_with_hot(captive)
+            .map(|(entity, hot)| {
                 (
-                    status.is_object_alive(),
-                    entity.health.current(),
-                    entity.mission.current(),
+                    hot.status().is_object_alive(),
+                    hot.health().current(),
+                    hot.mission().current(),
                     entity.position,
                 )
             })
@@ -280,9 +280,9 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
                     > 0,
                 "the fortress receives kill credit"
             );
-            if let Some(controller) = sim.substrate.entities.get(controller) {
+            if let Some((controller, core)) = sim.substrate.entities.get_with_core(controller) {
                 assert!(
-                    controller.health.current() > 0,
+                    core.health().current() > 0,
                     "crushing retires without a fatal HP store"
                 );
                 assert_eq!(controller.capture_manager().unwrap().count(), 0);
@@ -303,15 +303,15 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
     }
     panic!(
         "ordinary Move must crush the hostile controller: crusher={:?}, controller={:?}",
-        sim.substrate.entities.get(crusher).map(|entity| (
+        sim.substrate.entities.get_with_hot(crusher).map(|(entity, hot)| (
             &entity.position,
             entity.owner(),
-            entity.mission.current()
+            hot.mission().current()
         )),
-        sim.substrate.entities.get(controller).map(|entity| (
+        sim.substrate.entities.get_with_hot(controller).map(|(entity, hot)| (
             &entity.position,
             entity.owner(),
-            entity.mission.current()
+            hot.mission().current()
         ))
     );
 }
@@ -428,7 +428,7 @@ fn ares_crush_damage_hurts_the_crusher() {
         let crushed = !sim.substrate.entities.is_object_alive(spike);
         (
             crushed,
-            sim.substrate.entities.get(tank).unwrap().health.current(),
+            sim.substrate.entities.health(tank).unwrap().current(),
         )
     };
     assert_eq!(crush("SPIKEWH"), (true, 260));

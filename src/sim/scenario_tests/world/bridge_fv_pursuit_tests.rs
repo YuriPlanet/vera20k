@@ -77,11 +77,12 @@ fn rng_sha(hex: String) -> String {
 }
 
 fn mission_state(entities: &crate::sim::entity_store::EntityStore, id: u64) -> Value {
-    let actor = entities.get(id).unwrap();
-    let rearm = entities.rearm_timer(id).unwrap();
-    let dispatch = actor.mission.dispatch_timer();
-    json!({"mission":actor.mission.current().raw(),
-        "queued":actor.mission.queued().raw(),"status":actor.mission.handler_state(),
+    let (_, hot) = entities.get_with_hot(id).unwrap();
+    let mission = hot.mission();
+    let rearm = hot.rearm_timer();
+    let dispatch = mission.dispatch_timer();
+    json!({"mission":mission.current().raw(),
+        "queued":mission.queued().raw(),"status":mission.handler_state(),
         "mission_visit_count":entities.mission_ai_counter(id).unwrap(),
         "dispatch":[dispatch.start_frame(),dispatch.delay()],
         "rearm":[rearm.start_frame(),rearm.duration()]})
@@ -132,9 +133,9 @@ fn paid_snapshot(
     ambient_anims: &std::collections::BTreeSet<crate::sim::anim_class::AnimId>,
 ) -> Value {
     let sim = scene.sim();
-    let actor = sim.test_parts().substrate.entities.get(id).unwrap();
+    let (actor, actor_hot) = sim.test_parts().substrate.entities.get_with_hot(id).unwrap();
     let position = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
-    let dispatch = actor.mission.dispatch_timer();
+    let dispatch = actor_hot.mission().dispatch_timer();
     // Constructor storage is lazy until the first Drive Process.
     let constructor_drive = crate::sim::movement::DriveLocomotionRuntime::default();
     let drive = actor
@@ -195,8 +196,8 @@ fn paid_snapshot(
         "mission":mission_state(&sim.test_parts().substrate.entities, id),
         "passive_scan":passive_scan_state(sim.test_parts().substrate.entities.passive_scan(id).unwrap()),
         "actor": {"position":[position.x,position.y,position.z],
-            "health":actor.health.current(),"mission":actor.mission.current().raw(),
-            "queued":actor.mission.queued().raw(),
+            "health":actor_hot.health().current(),"mission":actor_hot.mission().current().raw(),
+            "queued":actor_hot.mission().queued().raw(),
             "dispatch":[dispatch.start_frame(),dispatch.delay()],
             "rearm":[rearm.start_frame(),rearm.duration()]},
         "nav_cell":nav(actor.navigation.nav_com()),
@@ -625,15 +626,16 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                 .attack_target_mut_for_test(id)
                 .unwrap()
                 .set_for_test(Some(TargetKind::Cell(87, 54)));
-            let (actor, actor_status) = sim
+            let (_, mut actor_hot) = sim
                 .test_parts_mut()
                 .substrate
                 .entities
-                .get_mut_with_status_for_test(id)
+                .hot_slot_mut_for_test(id)
                 .unwrap();
-            actor_status
+            actor_hot
+                .status_mut()
                 .set_in_playfield_for_test(row["input"].get("in_playfield").is_none_or(|v| v == 1));
-            actor.mission.apply_test_fixture(MissionTestFixture {
+            actor_hot.mission_mut().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(row["before"]["mission"].as_i64().unwrap() as i32),
                 suspended: MissionId::NONE,
                 queued: MissionId::NONE,

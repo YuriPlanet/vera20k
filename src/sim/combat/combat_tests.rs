@@ -190,8 +190,46 @@ fn align_attackers_to_targets(store: &mut EntityStore) {
     }
 }
 
-fn insert_live(store: &mut EntityStore, entity: GameEntity) -> u64 {
-    let id = store.insert(entity);
+/// Test-only pair of a [`GameEntity`] and its [`HotRow`] so fixtures can
+/// configure both cold entity fields (via [`std::ops::DerefMut`]) and hot SoA
+/// columns (`health`, `mission`) before calling [`insert_live`] or [`insert_marked`].
+pub(super) struct TestEntity {
+    pub(super) entity: GameEntity,
+    pub(super) hot: crate::sim::entity_store::HotRow,
+}
+
+impl TestEntity {
+    pub(super) fn into_pair(self) -> (GameEntity, crate::sim::entity_store::HotRow) {
+        (self.entity, self.hot)
+    }
+}
+
+impl std::ops::Deref for TestEntity {
+    type Target = GameEntity;
+
+    fn deref(&self) -> &GameEntity {
+        &self.entity
+    }
+}
+
+impl std::ops::DerefMut for TestEntity {
+    fn deref_mut(&mut self) -> &mut GameEntity {
+        &mut self.entity
+    }
+}
+
+impl From<GameEntity> for TestEntity {
+    fn from(entity: GameEntity) -> Self {
+        Self {
+            entity,
+            hot: crate::sim::entity_store::HotRow::constructed(0, 100),
+        }
+    }
+}
+
+fn insert_live(store: &mut EntityStore, entity: impl Into<TestEntity>) -> u64 {
+    let pair = entity.into();
+    let id = store.insert_pair((pair.entity, pair.hot));
     store
         .status_mut_for_test(id)
         .unwrap()
@@ -200,7 +238,7 @@ fn insert_live(store: &mut EntityStore, entity: GameEntity) -> u64 {
     id
 }
 
-fn insert_marked(store: &mut EntityStore, entity: GameEntity) -> u64 {
+fn insert_marked(store: &mut EntityStore, entity: impl Into<TestEntity>) -> u64 {
     let id = insert_live(store, entity);
     store
         .status_mut_for_test(id)
@@ -210,10 +248,11 @@ fn insert_marked(store: &mut EntityStore, entity: GameEntity) -> u64 {
     id
 }
 
-fn make_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> GameEntity {
-    let mut e = GameEntity::test_default(id, type_ref, "Test", rx, ry);
-    e.health = Health::new(hp);
-    e
+fn make_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> TestEntity {
+    TestEntity {
+        entity: GameEntity::test_default(id, type_ref, "Test", rx, ry),
+        hot: crate::sim::entity_store::HotRow::constructed(0, hp),
+    }
 }
 
 fn make_entity_owned(
@@ -223,10 +262,11 @@ fn make_entity_owned(
     ry: u16,
     hp: i32,
     owner: &str,
-) -> GameEntity {
-    let mut e = GameEntity::test_default(id, type_ref, owner, rx, ry);
-    e.health = Health::new(hp);
-    e
+) -> TestEntity {
+    TestEntity {
+        entity: GameEntity::test_default(id, type_ref, owner, rx, ry),
+        hot: crate::sim::entity_store::HotRow::constructed(0, hp),
+    }
 }
 
 /// [`make_entity`] carrying `owner` and `type_ref` from the test's own
@@ -239,7 +279,7 @@ fn marked_entity(
     hp: i32,
     owner: InternedId,
     type_ref: InternedId,
-) -> GameEntity {
+) -> TestEntity {
     let mut entity = make_entity(id, type_name, rx, ry, hp);
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
@@ -409,10 +449,14 @@ fn commit_hits(
     );
 }
 
-/// Put `entity` on `current` with `suspended` behind it; its queue, handler
+/// Put `mission` on `current` with `suspended` behind it; its queue, handler
 /// state and dispatch timer at rest.
-fn set_mission(entity: &mut GameEntity, current: MissionType, suspended: MissionId) {
-    entity.mission.apply_test_fixture(MissionTestFixture {
+fn set_mission(
+    mission: &mut crate::sim::mission::MissionCom,
+    current: MissionType,
+    suspended: MissionId,
+) {
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(current),
         suspended,
         queued: MissionId::NONE,
@@ -439,7 +483,7 @@ fn register_computer_houses(houses: &mut crate::sim::houses::Houses, owners: &[I
     }
 }
 
-fn make_infantry_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> GameEntity {
+fn make_infantry_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> TestEntity {
     let mut e = make_entity(id, type_ref, rx, ry, hp);
     e.set_category_for_test(EntityCategory::Infantry);
     e.mission_leaf =
@@ -456,12 +500,11 @@ fn make_structure_entity(
     rx: u16,
     ry: u16,
     current: i32,
-    max: i32,
-) -> GameEntity {
-    let mut entity = make_entity(id, type_ref, rx, ry, max);
+    _max: i32,
+) -> TestEntity {
+    let mut entity = make_entity(id, type_ref, rx, ry, current);
     entity.set_category_for_test(EntityCategory::Structure);
     entity.set_is_voxel_for_test(false);
-    entity.health = Health::new(current);
     entity
 }
 
@@ -607,7 +650,6 @@ fn npatch_building_hit_landing_exactly_on_yellow_plays_the_damage_cue() {
             .set_in_playfield_for_test(true);
         let mut victim = GameEntity::test_default(2, "GAPOWR", "Soviet", 4, 7);
         victim.set_category_for_test(EntityCategory::Structure);
-        victim.health = Health::new(100);
         victim.position.put_location(coordinate);
         insert_live(&mut entities, victim);
         entities
@@ -659,7 +701,7 @@ fn npatch_building_hit_landing_exactly_on_yellow_plays_the_damage_cue() {
             &mut hooks,
             &mut sound_sink,
         );
-        let hp = entities.get(2).map_or(0, |victim| victim.health.current());
+        let hp = entities.health(2).map_or(0, Health::current);
         (collected, hp)
     };
 

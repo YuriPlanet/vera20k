@@ -122,18 +122,18 @@ impl OreReach<'_> {
             self.rules
                 .country_owner_mask(self.interner.resolve(house.house_type_id())),
         );
-        let live = |entity: &crate::sim::game_entity::GameEntity,
-                    status: crate::sim::entity_store::HotStatus| {
-            !status.in_limbo() && !status.is_dying() && entity.health.current() > 0
+        let live = |core: crate::sim::entity_store::HotCore| {
+            let status = core.status();
+            !status.in_limbo() && !status.is_dying() && core.is_alive()
         };
         let refineries = house_harvester.into_iter().flat_map(|harvester| {
             house
                 .base_projection()
                 .buildings()
                 .iter()
-                .filter_map(|&id| self.entities.get_with_status(id))
-                .filter(|&(building, status)| {
-                    live(building, status)
+                .filter_map(|&id| self.entities.get_with_core(id))
+                .filter(|&(building, core)| {
+                    live(core)
                         && self
                             .interner
                             .object_type(building.type_ref(), self.rules)
@@ -153,10 +153,10 @@ impl OreReach<'_> {
                     }
                 })
         });
-        let harvesters = self.entities.values_with_status().filter_map(|(unit, status)| {
+        let harvesters = self.entities.iter_with_core().filter_map(|(_, unit, core)| {
             if unit.owner() != owner
                 || unit.category() != EntityCategory::Unit
-                || !live(unit, status)
+                || !live(core)
             {
                 return None;
             }
@@ -166,7 +166,7 @@ impl OreReach<'_> {
                 .filter(|kind| kind.harvester)?;
             Some(Centre {
                 cell: (unit.position.rx(), unit.position.ry()),
-                on_bridge: status.on_bridge(),
+                on_bridge: core.status().on_bridge(),
                 harvester: kind,
             })
         });

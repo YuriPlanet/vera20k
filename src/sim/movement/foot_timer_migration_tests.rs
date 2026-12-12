@@ -38,7 +38,7 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     let mut sim = Simulation::with_seed(41);
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("TIMER");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         8,
         8,
@@ -78,7 +78,7 @@ fn fixture(kind: LocomotorKind) -> Simulation {
         _ => unreachable!(),
     }
     let id = entity.stable_id();
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
     let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
     status.lifecycle_mut_for_test().set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);

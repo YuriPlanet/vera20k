@@ -147,7 +147,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("Americans");
         let type_ref = sim.interner.intern(type_name);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut entity_hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             1,
             0,
@@ -186,7 +186,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(2)));
         }
         for _ in 0..41 {
-            entity.mission.count_ai_visit();
+            entity_hot.mission_mut_for_test().count_ai_visit();
         }
         entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
             TubeId(0),
@@ -198,7 +198,9 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             },
         )));
         let entity_id = entity.stable_id();
-        sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(entity, entity_hot);
         let entity_status = sim
             .substrate
             .entities
@@ -239,7 +241,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             5,
             true,
         );
-        sim.substrate.entities.insert(building);
+        sim.substrate.entities.insert_pair(building);
         sim.substrate
             .entities
             .status_mut_for_test(2)
@@ -272,11 +274,12 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
 
         {
-            let (entity, status) = sim
+            let (entity, hot) = sim
                 .substrate
                 .entities
-                .get_with_status(1)
+                .get_with_hot(1)
                 .expect("Tube mover survives");
+            let status = hot.status();
             // The leaf's Per_Cell_Process(2) promotes the queue: the Unit
             // override (`0x0073603F`) at its arrival checkpoint
             // (`0x0073ACC2` Ready_To_Commence, `0x0073ACD1` Commence), the
@@ -288,11 +291,11 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 "{category:?}"
             );
             assert_eq!(
-                entity.mission.current(),
+                hot.mission().current(),
                 MissionId::from_known(MissionType::Move),
                 "{category:?}"
             );
-            assert_eq!(entity.mission.queued(), MissionId::NONE, "{category:?}");
+            assert_eq!(hot.mission().queued(), MissionId::NONE, "{category:?}");
             assert!(entity.low_bridge_tube_state.is_none(), "{category:?}");
             assert!(status.cell_marked(), "{category:?}");
             assert!(

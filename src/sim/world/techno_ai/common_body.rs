@@ -235,7 +235,7 @@ fn phobos_house_self_heal_step(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -244,7 +244,8 @@ fn phobos_house_self_heal_step(
     let Some(arm) = gain_arm(object) else {
         return false;
     };
-    let health = entity.health.current();
+    let entity_health = core.health();
+    let health = entity_health.current();
     if health <= 0 {
         return false;
     }
@@ -280,12 +281,11 @@ fn phobos_house_self_heal_step(
         amount = deficit;
     }
     let is_building = entity.category() == EntityCategory::Structure;
-    let was_damaged = entity
-        .health
+    let was_damaged = entity_health
         .compare_ratio(object.strength, rules.general.condition_yellow)
         != crate::util::native_x87::MaskedX87Ordering::Greater;
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.health.heal(amount);
+    if let Some(health) = substrate.entities.health_mut(id) {
+        health.heal(amount);
     }
     let tail = was_damaged
         && Simulation::retire_damage_smoke_after_self_heal(
@@ -340,7 +340,7 @@ fn house_heal_arm(
     if !house_heal_arm_frame(session.binary_frame(), rules, infantry) {
         return;
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -350,6 +350,7 @@ fn house_heal_arm(
     let Some(count) = house_heal_count(
         houses,
         entity,
+        core.health(),
         object,
         session.binary_frame(),
         rules,
@@ -363,12 +364,12 @@ fn house_heal_arm(
         rules.general.self_heal_unit_amount
     };
     let step = amount.wrapping_mul(count);
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some(health) = substrate.entities.health_mut(id) else {
         return;
     };
-    let missing = strength.wrapping_sub(entity.health.current());
+    let missing = strength.wrapping_sub(health.current());
     let heal = if step < missing { step } else { missing };
-    entity.health.heal(heal);
+    health.heal(heal);
     // Only the unit arm carries the damage-smoke tail before the cloak tick;
     // the infantry arm rejoins the common flow at 0x006FA941.
     if !infantry {
@@ -388,6 +389,7 @@ fn house_heal_arm(
 fn house_heal_count(
     houses: &Houses,
     entity: &GameEntity,
+    health: crate::sim::combat::Health,
     object: &crate::rules::object_type::ObjectType,
     frame: u32,
     rules: &RuleSet,
@@ -399,7 +401,7 @@ fn house_heal_count(
     } else {
         unit && !object.organic
     };
-    let health = entity.health.current();
+    let health = health.current();
     if !admitted || health >= object.strength || health == 0 {
         return None;
     }
@@ -445,6 +447,7 @@ pub(in crate::sim::world) fn house_heals(
     houses: &Houses,
     alliances: &HouseAlliances,
     entity: &GameEntity,
+    health: crate::sim::combat::Health,
     object: &crate::rules::object_type::ObjectType,
     frame: u32,
     rules: &RuleSet,
@@ -456,7 +459,7 @@ pub(in crate::sim::world) fn house_heals(
         if (frame as i32).checked_rem(arm.frames(rules)) != Some(0) {
             return false;
         }
-        let health = entity.health.current();
+        let health = health.current();
         if health == 0 || health >= object.strength {
             return false;
         }
@@ -471,9 +474,9 @@ pub(in crate::sim::world) fn house_heals(
             None,
         ) > 0;
     }
-    [false, true]
-        .into_iter()
-        .any(|infantry| house_heal_count(houses, entity, object, frame, rules, infantry).is_some())
+    [false, true].into_iter().any(|infantry| {
+        house_heal_count(houses, entity, health, object, frame, rules, infantry).is_some()
+    })
 }
 
 /// VERA's Extra Upgrade Crates: the Healing crates of the occupants and
@@ -492,7 +495,7 @@ fn heal_upgraded_riders(
         riders.extend_from_slice(cargo.passengers());
     }
     for rider in riders {
-        let Some(rider) = substrate.entities.get_mut(rider) else {
+        let Some((rider, health)) = substrate.entities.get_mut_with_health(rider) else {
             continue;
         };
         let Some(strength) = interner
@@ -501,10 +504,10 @@ fn heal_upgraded_riders(
         else {
             continue;
         };
-        let current = rider.health.current();
+        let current = health.current();
         let amount = rider.seldom.crate_multipliers.heal_amount(strength);
         if amount > 0 && current > 0 && current < strength {
-            rider.health.heal(amount.min(strength - current));
+            health.heal(amount.min(strength - current));
         }
     }
 }
@@ -538,9 +541,10 @@ pub(super) fn self_heal_step(
     if crate_heal_frame {
         heal_upgraded_riders(interner, substrate, id, rules);
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
+    let entity_health = core.health();
     // As `rules.object(name)` answers; an id the interner never made names
     // nothing.
     let Some(object) = interner
@@ -554,6 +558,7 @@ pub(super) fn self_heal_step(
     let amount = if rules.ares() {
         crate::sim::combat::veterancy::ares_self_heal_amount(
             entity,
+            entity_health,
             object,
             session.binary_frame() as i32,
             rules.general.repair_rate_minutes,
@@ -567,6 +572,7 @@ pub(super) fn self_heal_step(
             veterancy::holds_self_heal(entity, object)
                 && veterancy::self_heal_eligible(
                     entity,
+                    entity_health,
                     object,
                     session.binary_frame(),
                     veterancy::self_heal_interval_frames(rules.general.repair_rate_minutes),
@@ -581,15 +587,15 @@ pub(super) fn self_heal_step(
     let amount = crate::sim::crates::with_crate_heal(
         amount,
         crate_heal,
-        entity.health.current(),
+        entity_health.current(),
         object.strength,
     );
     if amount == 0 {
         return false;
     }
     let is_building = entity.category() == EntityCategory::Structure;
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.health.heal(amount);
+    if let Some(health) = substrate.entities.health_mut(id) {
+        health.heal(amount);
     }
     let tail = Simulation::retire_damage_smoke_after_self_heal(
         interner,
@@ -1459,10 +1465,10 @@ pub(in crate::sim::world) fn illegal_target_drops(
     if !illegal_target_drop_frame(session.binary_frame()) {
         return false;
     }
-    let Some(entity) = entities.get(id) else {
+    let Some(slot) = entities.slot_of(id) else {
         return false;
     };
-    let Some(target) = entities.attack_target_of(id) else {
+    let Some(target) = entities.attack_target_at(slot).target() else {
         return false;
     };
     // A target that no longer resolves never reaches this check natively
@@ -1474,7 +1480,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
     {
         return false;
     }
-    if matches!(entity.mission.current().raw(), 8 | 0x11) {
+    if matches!(entities.mission_at(slot).current().raw(), 8 | 0x11) {
         return false;
     }
     let weapon = target_scan::select_weapon(
@@ -1907,10 +1913,13 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
         .filter(|(_, target, _)| target.category() == EntityCategory::Structure);
     let occupiable = infantry
         && target_building.is_some_and(|(slot, target, target_obj)| {
+            let target_core = entities.core_at(slot);
             crate::sim::passenger::can_dock_occupier_garrison(
                 entity,
                 target,
-                entities.status_at(slot),
+                target_core.status(),
+                target_core.health(),
+                entities.mission_at(slot),
                 obj,
                 target_obj,
                 target.passenger_role().occupants(),
@@ -2861,9 +2870,9 @@ pub(super) fn clear_passive_target_off_mission(
     id: u64,
     rules: &RuleSet,
 ) {
-    if !entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
+    if !entities.slot_of(id).is_some_and(|slot| {
         off_mission_clear_drops(
-            entity,
+            entities.mission_at(slot),
             entities.attack_target_at(slot),
             entities.passive_scan_at(slot),
         )
@@ -2891,15 +2900,15 @@ pub(super) fn clear_passive_target_off_mission(
     }
 }
 
-/// Whether [`clear_passive_target_off_mission`] drops `entity`'s target. It
-/// reads the object alone, so a steady object's mark asks it
+/// Whether [`clear_passive_target_off_mission`] drops an entity's target. It
+/// reads hot columns alone, so a steady object's mark asks it
 /// (`world::steady_ai`).
 pub(in crate::sim::world) fn off_mission_clear_drops(
-    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
     attack_target: crate::sim::combat::TarCom,
     passive_scan: crate::sim::world::PassiveScan,
 ) -> bool {
     attack_target.target().is_some()
         && passive_scan.acquired()
-        && PASSIVE_TARGET_CLEAR_MISSIONS.contains(&entity.passive_acquire_mission())
+        && PASSIVE_TARGET_CLEAR_MISSIONS.contains(&GameEntity::passive_acquire_mission(mission))
 }

@@ -314,8 +314,8 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
     arena.until(&rules, 100, |sim| {
         sim.substrate
             .entities
-            .get(gi)
-            .is_none_or(|v| v.health.current() == 0)
+            .health(gi)
+            .is_none_or(|h| h.current() == 0)
     });
     let death_frame = arena.frame();
 
@@ -325,8 +325,8 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
             .status(dog)
             .is_some_and(|s| !s.in_limbo())
     });
-    let dog_entity = arena.sim.substrate.entities.get(dog).unwrap();
-    assert!(dog_entity.health.current() > 0, "the dog survives its kill");
+    let (dog_entity, dog_core) = arena.sim.substrate.entities.get_with_core(dog).unwrap();
+    assert!(dog_core.health().current() > 0, "the dog survives its kill");
     assert_eq!(
         (dog_entity.position.rx(), dog_entity.position.ry()),
         (11, 10),
@@ -740,9 +740,8 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
         .sim
         .substrate
         .entities
-        .get_mut(plane)
+        .health_mut_for_test(plane)
         .unwrap()
-        .health
         .set_for_test(0);
     arena.sim.parasite_pointer_expired(
         drone,
@@ -816,9 +815,8 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
         .sim
         .substrate
         .entities
-        .get_mut(plane)
+        .health_mut_for_test(plane)
         .unwrap()
-        .health
         .set_for_test(0);
     arena.sim.parasite_pointer_expired(
         drone,

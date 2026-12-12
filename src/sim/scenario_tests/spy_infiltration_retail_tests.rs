@@ -104,7 +104,7 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
         };
         let spy = actor("SPY", local, (30, 89));
         let plant = actor("NAPOWR", computer, (31, 89));
-        let plant_health = sim.entities().get(plant).unwrap().health;
+        let plant_health = sim.entities().health(plant).unwrap();
         assert!(infiltrator_building_action(
             &sim.test_parts().substrate.entities,
             &sim.test_parts().interner,
@@ -246,8 +246,8 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
         let power = &sim.test_parts().power_states[&computer];
         assert!(power.total_output() > power.total_drain() && !power.is_low_power());
         assert_eq!(sim.entities().get(spy).is_none(), infiltrate);
-        let plant = sim.entities().get(plant).unwrap();
-        assert_eq!((plant.owner(), plant.health), (computer, plant_health));
+        let (plant, plant_hot) = sim.entities().get_with_hot(plant).unwrap();
+        assert_eq!((plant.owner(), plant_hot.health()), (computer, plant_health));
         histories.push((initial_hash, first_product, first_delivery));
     }
     assert_eq!(histories[0].0, histories[1].0, "same actual loaded prior");

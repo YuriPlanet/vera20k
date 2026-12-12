@@ -809,9 +809,10 @@ impl Simulation {
         // `InfantryClass::ReceiveDamage 0x0051810E..0x0051812E`, before the
         // death ladder: Queue_Mission(-1) (refused), Queue_Mission(Guard),
         // Commence. The corpse sits on Guard until it is removed.
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
+        if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                mission,
                 crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             );
         }
@@ -1292,8 +1293,11 @@ mod corpse_tests {
 
     /// The killing hit's Die1 arm: Health 0, then `Do_Action(11, 1, 0)`.
     fn kill_with_die1(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.health.set_for_test(0);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(0);
         sim.begin_infantry_death_sequence(id, InfantryDeathSequence::Die1, rules);
     }
 
@@ -1464,8 +1468,9 @@ mod corpse_tests {
                 },
             );
             sim.commit_noncombat_aoe_hits(&rules, None, &[hit], &mut FrameEffects::default());
-            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
-            assert_eq!(entity.health.current(), 0, "{warhead}");
+            let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
+            let status = core.status();
+            assert_eq!(core.health().current(), 0, "{warhead}");
             assert_eq!(sim.anims().count(), 0, "{warhead}: no InfDeath anim");
             let doing = entity.mission_leaf.as_infantry().unwrap().doing();
             if inf_death == 0 {

@@ -405,7 +405,11 @@ fn enter_idle_mode_with(
         ) <= landing
         || object.missile_spawn;
     let facts = IdleFacts {
-        suspended: entity.mission.suspended() != MissionId::NONE,
+        suspended: sim
+            .substrate
+            .entities
+            .mission(id)
+            .is_some_and(|m| m.suspended() != MissionId::NONE),
         airstrike: entity.airstrike_link().is_some(),
         mission_only: entity.is_mission_only(),
         passengers: entity
@@ -474,11 +478,21 @@ impl WorldIdle<'_> {
 
 impl IdleHost for WorldIdle<'_> {
     fn current(&mut self) -> MissionId {
-        self.entity().mission.current()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .current()
     }
 
     fn queued(&mut self) -> MissionId {
-        self.entity().mission.queued()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .queued()
     }
 
     fn restore(&mut self) -> MissionId {
@@ -493,11 +507,22 @@ impl IdleHost for WorldIdle<'_> {
                 self.id
             );
         }
-        self.entity().mission.current()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .current()
     }
 
     fn restart_patrol(&mut self) {
-        super::restart_patrol(self.sim.substrate.entities.get_mut(self.id).unwrap());
+        let (entity, mission) = self
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(self.id)
+            .unwrap();
+        super::restart_patrol(entity, mission);
     }
 
     fn commence(&mut self) {

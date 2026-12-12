@@ -267,9 +267,9 @@ pub(super) fn infantry_scatter_admitted(
             return Ok(false);
         }
     }
-    let infantry = substrate
+    let (infantry, hot) = substrate
         .entities
-        .get(id)
+        .get_with_hot(id)
         .ok_or("Scatter lost its infantryman")?;
     let object = entity_object_type(&*interner, infantry, rules)
         .ok_or("Scatter requires an Infantry type")?;
@@ -284,9 +284,9 @@ pub(super) fn infantry_scatter_admitted(
             .ok_or("Scatter requires an Infantry Doing")?
             .doing(),
         moving,
-        mission_scatter: mission_permits_scatter(infantry, rules),
+        mission_scatter: mission_permits_scatter(hot.mission(), rules),
         fraidycat: object.fraidycat,
-        has_target: substrate.entities.attack_target_of(id).is_some(),
+        has_target: hot.attack_target().target().is_some(),
         player_scatter: rules.general.player_scatter,
         scatter_ability: crate::sim::combat::veterancy::has_weapon_ability(
             infantry.veterancy.rank_kind(),
@@ -420,9 +420,10 @@ impl Simulation {
         else {
             return Ok(false);
         };
-        if let Some(infantry) = self.substrate.entities.get_mut(id) {
+        if let Some((infantry, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 infantry,
+                hot.mission_mut(),
                 MissionId::from_known(MissionType::Move),
             );
         }
@@ -504,9 +505,10 @@ impl Simulation {
         else {
             return Ok(());
         };
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
+        if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                hot.mission_mut(),
                 MissionId::from_known(MissionType::Move),
             );
         }
@@ -912,9 +914,9 @@ impl Simulation {
                 speed_type,
             )?
         {
-            let actor = self.substrate.entities.get(id).unwrap();
+            let (actor, hot) = self.substrate.entities.get_with_hot(id).unwrap();
             if jumpjet_type
-                || actor.mission.current().raw() != 1
+                || hot.mission().current().raw() != 1
                 // Infantry51ABC4 compares the retained NavCom pointer.
                 || !actor.navigation.nav_com().is_some_and(|nav| nav.same_pointer(requested, self.map.resolved_terrain.as_ref()))
             {
@@ -997,13 +999,14 @@ impl Simulation {
             answer?;
         }
         // 51AC25..51AC4B decides on the state before the arm's HELLO.
-        let actor = self
+        let (actor, hot) = self
             .substrate
             .entities
-            .get_mut(id)
+            .hot_slot_mut(id)
             .ok_or("destination lost infantry after DoAction")?;
-        let enter_radio_arm = super::movement_commands::enter_without_contact(actor);
-        super::movement_commands::clear_destination_path_head(actor);
+        let mission = hot.mission();
+        let enter_radio_arm = super::movement_commands::enter_without_contact(actor, mission);
+        super::movement_commands::clear_destination_path_head(actor, mission);
         let techno_target = match requested {
             NavTargetRef::Object { id: target } => {
                 crate::sim::radio::as_techno(&self.substrate.entities, target)
@@ -1431,9 +1434,12 @@ pub(crate) fn set_infantry_null_destination(
     if infantry_setter_refuses(session, houses, actor) {
         return false;
     }
-    super::movement_commands::clear_destination_path_head(
-        substrate.entities.get_mut(id).expect("same setter actor"),
-    );
+    let (actor, hot) = substrate
+        .entities
+        .hot_slot_mut(id)
+        .expect("same setter actor");
+    let mission = hot.mission();
+    super::movement_commands::clear_destination_path_head(actor, mission);
     foot_null_destination(
         playfield_bounds,
         playfield_size_height,

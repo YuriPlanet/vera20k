@@ -229,10 +229,10 @@ fn admit_attacker_fire<'r>(
         TargetKind::Entity(target_id) => world
             .substrate
             .entities
-            .get(target_id)
-            .map(|t| {
+            .get_with_core(target_id)
+            .map(|(t, core)| {
                 let (trx, try_, tsx, tsy) = target_coords(t);
-                (trx, try_, tsx, tsy, t.health.current(), t.type_ref())
+                (trx, try_, tsx, tsy, core.health().current(), t.type_ref())
             })
             .or_else(|| {
                 // FireAt6FDDAE..6FDDC0 retains the actual Object pointer;
@@ -311,7 +311,8 @@ fn admit_attacker_fire<'r>(
             body_facing.set(facing, binary_frame);
         }
     }
-    let firer = world.substrate.entities.get(snap.stable_id)?;
+    let (firer_slot, firer) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
+    let firer_mission = world.substrate.entities.mission_at(firer_slot);
     let is_garrison = snap.garrison.is_some();
     let infantry_fire = snap.category == EntityCategory::Infantry;
     // Only the infantry arms read the sequences.
@@ -358,7 +359,7 @@ fn admit_attacker_fire<'r>(
                     rules,
                     firer,
                     obj,
-                    &combat_weapon::attacker_facts(firer, obj),
+                    &combat_weapon::attacker_facts(firer, firer_mission, obj),
                     Some(&snap.target),
                     &world.substrate.entities,
                     &world.terrain_objects,
@@ -407,7 +408,7 @@ fn admit_attacker_fire<'r>(
                 rules,
                 firer,
                 obj,
-                &combat_weapon::attacker_facts(firer, obj),
+                &combat_weapon::attacker_facts(firer, firer_mission, obj),
                 Some(&snap.target),
                 &world.substrate.entities,
                 &world.terrain_objects,
@@ -642,6 +643,7 @@ fn admit_attacker_fire<'r>(
                 omni_fire_turn(
                     firer,
                     world.substrate.entities.body_facing_at(slot),
+                    world.substrate.entities.mission_at(slot),
                     obj,
                     selected.as_ref(),
                     rules,
@@ -986,7 +988,7 @@ fn admit_attacker_fire<'r>(
             rules,
             actor,
             obj,
-            &combat_weapon::attacker_facts(actor, obj),
+            &combat_weapon::attacker_facts(actor, world.substrate.entities.mission_at(slot), obj),
             target.as_ref(),
             &world.substrate.entities,
             &world.terrain_objects,
@@ -1065,6 +1067,7 @@ fn admit_attacker_fire<'r>(
         firing_snapshot = build_attacker_snapshot(
             actor,
             hot.body_facing(),
+            hot.mission(),
             hot.attack_target().target()?,
             snap.garrison,
         );
@@ -1132,24 +1135,28 @@ fn admit_attacker_fire<'r>(
 pub(crate) fn unit_reaches_fire_update_entity(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    health: super::Health,
 ) -> bool {
     entity.category() == EntityCategory::Unit
-        && entity.is_ai_alive_with(status)
+        && entity.is_ai_alive_with(status, health)
         && !status.is_warped_out()
 }
 
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
     entities
-        .get_with_status(id)
-        .is_some_and(|(entity, status)| unit_reaches_fire_update_entity(entity, status))
+        .get_with_core(id)
+        .is_some_and(|(entity, core)| {
+            unit_reaches_fire_update_entity(entity, core.status(), core.health())
+        })
 }
 
 #[inline]
 pub(crate) fn unit_fire_visit_admitted_entity(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    health: super::Health,
 ) -> bool {
-    unit_reaches_fire_update_entity(entity, status)
+    unit_reaches_fire_update_entity(entity, status, health)
         && !(entity.passenger_role().is_inside_transport()
             && !entity.passenger_role().in_open_transport())
 }
@@ -1159,8 +1166,10 @@ pub(crate) fn unit_fire_visit_admitted_entity(
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
     entities
-        .get_with_status(id)
-        .is_some_and(|(entity, status)| unit_fire_visit_admitted_entity(entity, status))
+        .get_with_core(id)
+        .is_some_and(|(entity, core)| {
+            unit_fire_visit_admitted_entity(entity, core.status(), core.health())
+        })
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the
@@ -1333,9 +1342,9 @@ pub(crate) fn heal_weapon_drops_target(
     // Ares 3.0 InfantryClass_UpdateFiringState_Heal (1004E420, hook
     // 0x520731) and UnitClass_UpdateFiringState_Heal (1004E6E0, hook
     // 0x736E8E) keep any damaged Techno, of either class.
-    let Some(target) = entities
-        .get(id)
-        .filter(|target| rules.ares() || target.category() == class)
+    let Some((target, core)) = entities
+        .get_with_core(id)
+        .filter(|(target, _)| rules.ares() || target.category() == class)
     else {
         return true;
     };
@@ -1345,10 +1354,10 @@ pub(crate) fn heal_weapon_drops_target(
     // The infantry hook's IsDamagedTechno asks `ratio < 1.0`, so 0/0 drops
     // there; the unit hook's `ratio >= 1.0` keeps it, as the stock test does.
     if rules.ares() && class == EntityCategory::Infantry {
-        return target.health.compare_ratio(strength, 1.0)
+        return core.health().compare_ratio(strength, 1.0)
             != crate::util::native_x87::MaskedX87Ordering::Less;
     }
-    target.health.is_full(strength)
+    core.health().is_full(strength)
 }
 
 /// StartUncloaking (vt+0x45C) from a building's Mission_Attack CLOAKED arm
@@ -3647,11 +3656,11 @@ pub(super) fn emit_admitted_fire(
     }
     // Installed Ares 51DF8C returns 0, so this panic follows its reload.
     if snap.category == EntityCategory::Infantry
-        && let Some((entity, status)) = world.substrate.entities.get_mut_with_status(snap.stable_id)
+        && let Some((entity, mut hot)) = world.substrate.entities.hot_slot_mut(snap.stable_id)
         && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
-        && crate::sim::infantry::apply_empty_magazine_panic(live_type, entity, *status)
+        && crate::sim::infantry::apply_empty_magazine_panic(live_type, entity, hot.status())
         && matches!(
-            entity.mission.effective().known(),
+            hot.mission().effective().known(),
             Some(crate::sim::mission::MissionType::Attack | crate::sim::mission::MissionType::Hunt)
         )
     {
@@ -3660,6 +3669,7 @@ pub(super) fn emit_admitted_fire(
         // Commence, target clear, RNG draw, timer write or detach belongs here.
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
+            hot.mission_mut(),
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
         );
     }
@@ -3850,14 +3860,14 @@ fn fireat_tail(
     let distributed = world
         .substrate
         .entities
-        .get(snap.stable_id)
-        .is_some_and(|entity| {
+        .get_with_hot(snap.stable_id)
+        .is_some_and(|(entity, hot)| {
             world
                 .interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|kind| kind.distributed_fire)
                 && (entity.category() == EntityCategory::Structure
-                    || entity.mission.current().known()
+                    || hot.mission().current().known()
                         != Some(crate::sim::mission::MissionType::Attack))
         });
     if distributed {
@@ -4099,13 +4109,17 @@ fn commit_fire_bookkeeping(
             .entities
             .attack_target_of(drainer_id)
             .is_some();
-        if let Some((drainer, attack_target, passive_scan)) = world
-            .substrate
-            .entities
-            .get_mut_with_target_and_passive_scan(drainer_id)
-        {
+        let drainer_mission = world.substrate.entities.mission(drainer_id);
+        if let (Some(mission), Some((drainer, attack_target, passive_scan))) = (
+            drainer_mission,
+            world
+                .substrate
+                .entities
+                .get_mut_with_target_and_passive_scan(drainer_id),
+        ) {
             represented_assign_target(
                 drainer,
+                mission,
                 attack_target,
                 passive_scan,
                 None,
@@ -4354,6 +4368,7 @@ pub(crate) fn visit_fire(
                         ..build_attacker_snapshot(
                             actor,
                             world.substrate.entities.body_facing_at(slot),
+                            world.substrate.entities.mission_at(slot),
                             shot.target(),
                             garrison,
                         )
@@ -4383,6 +4398,7 @@ pub(crate) fn visit_fire(
                 let snap = build_attacker_snapshot(
                     actor,
                     world.substrate.entities.body_facing_at(slot),
+                    world.substrate.entities.mission_at(slot),
                     target,
                     None,
                 );
@@ -4409,6 +4425,7 @@ pub(crate) fn visit_fire(
                 let snap = build_attacker_snapshot(
                     actor,
                     world.substrate.entities.body_facing_at(slot),
+                    world.substrate.entities.mission_at(slot),
                     target,
                     None,
                 );
@@ -4472,6 +4489,7 @@ pub(crate) fn visit_fire(
                         snap: build_attacker_snapshot(
                             actor,
                             world.substrate.entities.body_facing_at(slot),
+                            world.substrate.entities.mission_at(slot),
                             target,
                             None,
                         ),
@@ -4596,22 +4614,18 @@ pub(crate) fn tick_combat(
             world
                 .substrate
                 .entities
-                .iter_sorted()
-                .filter(|&(id, actor)| {
-                    let status = world
-                        .substrate
-                        .entities
-                        .status(id)
-                        .unwrap_or_default();
+                .iter_with_core()
+                .filter(|&(id, actor, core)| {
+                    let status = core.status();
                     !fire_suppressed.contains(&id)
                         && matches!(
                             actor.category(),
                             EntityCategory::Unit | EntityCategory::Infantry
                         )
-                        && actor.is_ai_alive_with(status)
+                        && actor.is_ai_alive_with(status, core.health())
                         && !status.in_limbo()
                 })
-                .map(|(id, _)| id),
+                .map(|(id, _, _)| id),
         );
     }
     visits.sort_by_key(|&id| (live_index.get(&id).copied().unwrap_or(usize::MAX), id));
@@ -4950,9 +4964,8 @@ mod ares_heal_drop_tests {
             world
                 .substrate
                 .entities
-                .get_mut(tank)
+                .health_mut_for_test(tank)
                 .unwrap()
-                .health
                 .set_for_test(value)
         };
         health(&mut world, 100);

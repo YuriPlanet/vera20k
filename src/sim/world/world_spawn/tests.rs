@@ -216,7 +216,7 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
         if input["gate_present"] == true {
             let owner = sim.interner.intern("Americans");
             let ty = sim.interner.intern("GAGATE_A");
-            let mut gate = GameEntity::new_at_frame_for_test(
+            let (mut gate, mut gate_hot) = GameEntity::new_at_frame_for_test(
                 1,
                 cx,
                 cy,
@@ -235,21 +235,26 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
                 gate.open_door(0, 0);
                 gate.advance_door(0);
             }
-            gate.mission.apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(
-                    row["gate_prior"]["current_mission"].as_i64().unwrap() as i32,
-                ),
-                suspended: MissionId::NONE,
-                queued: MissionId::from_raw(
-                    row["gate_prior"]["queued_mission"].as_i64().unwrap() as i32
-                ),
-                movement_bypass_latch: 0,
-                handler_state: 0,
-                mission_start_frame: 0,
-                ai_counter: 0,
-                dispatch_timer: MissionDispatchTimer::from_raw(0, 0),
-            });
-            let gate_id = sim.substrate.entities.insert(gate);
+            gate_hot
+                .mission_mut_for_test()
+                .apply_test_fixture(MissionTestFixture {
+                    current: MissionId::from_raw(
+                        row["gate_prior"]["current_mission"].as_i64().unwrap() as i32,
+                    ),
+                    suspended: MissionId::NONE,
+                    queued: MissionId::from_raw(
+                        row["gate_prior"]["queued_mission"].as_i64().unwrap() as i32
+                    ),
+                    movement_bypass_latch: 0,
+                    handler_state: 0,
+                    mission_start_frame: 0,
+                    ai_counter: 0,
+                    dispatch_timer: MissionDispatchTimer::from_raw(0, 0),
+                });
+            let gate_id = sim
+                .substrate
+                .entities
+                .insert_with_hot_for_test(gate, gate_hot);
             let gate_status = sim.substrate.entities.status_mut_for_test(gate_id).unwrap();
             gate_status
                 .lifecycle_mut_for_test()
@@ -623,7 +628,7 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
         install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
         let type_id = sim.interner.intern("BASE");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             6,
             5,
@@ -643,7 +648,6 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
                 "index_b":view.index_b,"state":view.words})
         };
         assert_eq!(rng(), row["after_radio_constructor"]["scenario_rng"]);
-        let mut hot = crate::sim::entity_store::HotRow::default();
         Simulation::install_techno_components(
             &mut sim.interner,
             &sim.session,
@@ -1440,7 +1444,7 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
         let (entity, hot) = entity;
         assert_eq!(entity.category(), category);
         assert_eq!(
-            entity.health.current(),
+            hot.health().current(),
             row["output"]["actual"].as_i64().unwrap() as i32,
             "{row}"
         );
@@ -1605,16 +1609,16 @@ fn map_admission_uses_class_health_and_rejects_unresolved_types() {
         let mut placement = map_entity(name, category, (6, 5));
         placement.health = input["authored"].as_i64().unwrap() as i32;
         assert_eq!(sim.spawn_from_map(&[placement], Some(&rules)), 1, "{row}");
-        let entity = sim.substrate.entities.values().next().unwrap();
+        let (entity_id, _, core) = sim.substrate.entities.iter_with_core().next().unwrap();
         assert_eq!(
-            entity.health.current(),
+            core.health().current(),
             row["output"]["actual"].as_i64().unwrap() as i32,
             "{row}"
         );
         assert_eq!(
             sim.substrate
                 .entities
-                .estimated_health(entity.stable_id())
+                .estimated_health(entity_id)
                 .unwrap()
                 .get(),
             row["output"]["estimated"].as_i64().unwrap() as i32,

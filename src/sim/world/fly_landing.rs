@@ -481,11 +481,7 @@ impl Simulation {
                     log::debug!("landing animation [{animation}] did not construct: {error}");
                 }
             }
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|e| e.health.current() > 0)
+            if self.substrate.entities.is_alive(id)
                 && let Some(sound) = sound
             {
                 let sound_id = self.interner.intern(&sound);
@@ -1070,11 +1066,12 @@ mod tests {
         assert_eq!(id, 1);
         insert_entity(&mut sim, id, EntityCategory::Aircraft);
         let before = &row["before"];
-        let (e, status) = sim
+        let (e, mut hot) = sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(id)
+            .hot_slot_mut_for_test(id)
             .unwrap();
+        let (status, health) = hot.status_and_health_mut();
         status.lifecycle_mut_for_test().set_object_alive_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         e.position.set_rx_for_test(64);
@@ -1084,8 +1081,7 @@ mod tests {
         e.position.set_exact_z_leptons_for_test(Some(
             input["registration_z"].as_i64().unwrap_or(900) as i32,
         ));
-        e.health
-            .set_for_test(input["health"].as_i64().unwrap_or(100) as i32);
+        health.set_for_test(input["health"].as_i64().unwrap_or(100) as i32);
         status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
         e.locomotor = Some(LocomotorState::from_object_type(
             rules.object("TEST").unwrap(),
@@ -1407,24 +1403,25 @@ mod tests {
                 sim.add_entity_occupancy(1);
             } else if occupant.is_some() || input.get("reservation").is_some() {
                 let type_ref = sim.interner.intern("BLOCKER");
-                let mut other = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-                    2,
-                    64,
-                    64,
-                    0,
-                    0,
-                    owner,
-                    crate::sim::combat::Health::new(100),
-                    type_ref,
-                    if occupant.is_some() {
-                        EntityCategory::Unit
-                    } else {
-                        EntityCategory::Aircraft
-                    },
-                    0,
-                    5,
-                    true,
-                );
+                let (mut other, mut other_hot) =
+                    crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                        2,
+                        64,
+                        64,
+                        0,
+                        0,
+                        owner,
+                        crate::sim::combat::Health::new(100),
+                        type_ref,
+                        if occupant.is_some() {
+                            EntityCategory::Unit
+                        } else {
+                            EntityCategory::Aircraft
+                        },
+                        0,
+                        5,
+                        true,
+                    );
                 other.position.set_sub_x_for_test(SimFixed::from_num(128));
                 other.position.set_sub_y_for_test(SimFixed::from_num(128));
                 other.position.set_exact_z_leptons_for_test(Some(0));
@@ -1440,9 +1437,8 @@ mod tests {
                     );
                     assert!(other.spawn_manager().is_some());
                 }
-                sim.substrate.entities.insert(other);
                 {
-                    let status = sim.substrate.entities.status_mut_for_test(2).unwrap();
+                    let status = other_hot.status_mut_for_test();
                     status
                         .lifecycle_mut_for_test()
                         .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
@@ -1450,6 +1446,7 @@ mod tests {
                         .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
                 }
+                sim.substrate.entities.insert_pair((other, other_hot));
                 if occupant.is_some() {
                     sim.add_entity_occupancy(2);
                 }
@@ -1580,19 +1577,21 @@ mod tests {
         let cell = terrain.native_cell_identity((64, 64));
         terrain.set_authored_high_bridge_deck(cell, 8);
 
-        let (aircraft, status) = sim
+        let (aircraft, mut hot) = sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(1)
+            .hot_slot_mut_for_test(1)
             .unwrap();
+        let health = hot.health();
         air_movement::update_fly_height(
             aircraft,
-            status,
+            hot.status_mut(),
+            health,
             Some(terrain),
             Some((&rules, &sim.interner)),
         );
         assert_eq!(aircraft.position.exact_z_leptons(), Some(deck_z));
-        assert!(status.on_bridge());
+        assert!(hot.status().on_bridge());
 
         sim.complete_fly_phase(1, &rules, None, &mut FrameEffects::default());
         let aircraft = sim.substrate.entities.get(1).unwrap();

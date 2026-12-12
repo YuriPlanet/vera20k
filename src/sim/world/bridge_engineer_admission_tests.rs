@@ -49,8 +49,8 @@ fn fixture(input: &Value, other_flags: &str) -> (Simulation, RuleSet) {
         entity.set_category_for_test(category);
         sim.substrate.entities.insert(entity);
     }
-    let infantry = sim.substrate.entities.get_mut(INFANTRY).unwrap();
-    infantry.mission.apply_test_fixture(MissionTestFixture {
+    let (infantry, mission) = sim.substrate.entities.get_mut_with_mission(INFANTRY).unwrap();
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(input["current"].as_i64().unwrap() as i32),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(input["queued"].as_i64().unwrap() as i32),
@@ -121,8 +121,8 @@ fn ordinary_per_cell_prefix_matches_original_effective_mission_and_ground_target
             continue;
         }
         let (sim, rules) = fixture(input, "");
-        let infantry = sim.substrate.entities.get(INFANTRY).unwrap();
-        let mission_before = infantry.mission.clone();
+        let (infantry, infantry_hot) = sim.substrate.entities.get_with_hot(INFANTRY).unwrap();
+        let mission_before = infantry_hot.mission();
         let rng_before = (
             sim.scenario_rng.logical_state(),
             sim.main_rng.logical_state(),
@@ -146,7 +146,11 @@ fn ordinary_per_cell_prefix_matches_original_effective_mission_and_ground_target
             other => panic!("unexpected native boundary {other}"),
         };
         assert_eq!(actual, expected, "{input}");
-        assert_eq!(infantry.mission, mission_before, "{input}");
+        assert_eq!(
+            sim.substrate.entities.mission(INFANTRY).unwrap(),
+            mission_before,
+            "{input}"
+        );
         assert_eq!(
             (
                 sim.scenario_rng.logical_state(),

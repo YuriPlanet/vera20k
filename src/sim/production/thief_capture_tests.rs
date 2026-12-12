@@ -92,9 +92,9 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     sim.infantry_action_turn(actor, &rules, None, &mut FrameEffects::default())
         .unwrap();
 
-    let car = sim.substrate.entities.get(target).unwrap();
+    let (car, car_core) = sim.substrate.entities.get_with_core(target).unwrap();
     assert_eq!(sim.interner.resolve(car.owner()), "Americans");
-    assert_eq!(car.health.current(), 300);
+    assert_eq!(car_core.health().current(), 300);
     assert_eq!(
         car.seldom.capture_infantry_type_index.get(),
         rules

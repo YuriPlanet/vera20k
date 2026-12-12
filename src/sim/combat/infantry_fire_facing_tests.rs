@@ -313,7 +313,7 @@ fn production_zero_delay_shot_and_restore_use_new_heading() {
     assert_eq!(event.fire_coord.x, source_x + delta.0);
     assert_eq!(event.fire_coord.y, source_y + delta.1);
     assert_eq!(
-        sim.substrate.entities.get(target).unwrap().health.current(),
+        sim.substrate.entities.health(target).unwrap().current(),
         100
     );
 
@@ -405,9 +405,8 @@ fn production_firing_latch_restores_heading_and_reaches_emission() {
                 restored
                     .substrate
                     .entities
-                    .get(target)
+                    .health(target)
                     .unwrap()
-                    .health
                     .current(),
                 100
             );
@@ -580,7 +579,7 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
                 "face target at accepted fire start"
             );
             assert_eq!(
-                sim.substrate.entities.get(target).unwrap().health.current(),
+                sim.substrate.entities.health(target).unwrap().current(),
                 100
             );
             return;

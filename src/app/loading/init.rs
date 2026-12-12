@@ -490,7 +490,7 @@ mod map_wall_owner_candidate_tests {
         let mut id = 100;
         for ry in [24, 64, 104] {
             for rx in [24, 64, 104] {
-                let mut lamp = GameEntity::new_at_frame_zero_for_test(
+                let (lamp, mut lamp_hot) = GameEntity::new_at_frame_zero_for_test(
                     id,
                     rx,
                     ry,
@@ -504,11 +504,7 @@ mod map_wall_owner_candidate_tests {
                     0,
                     false,
                 );
-                sim.entities_mut_for_test().insert(lamp);
-                let status = sim
-                    .entities_mut_for_test()
-                    .status_mut_for_test(id)
-                    .unwrap();
+                let status = lamp_hot.status_mut_for_test();
                 status
                     .lifecycle_mut_for_test()
                     .set_object_alive_for_test(true);
@@ -516,6 +512,7 @@ mod map_wall_owner_candidate_tests {
                 status
                     .lifecycle_mut_for_test()
                     .set_cell_marked_for_test(true);
+                sim.entities_mut_for_test().insert_pair((lamp, lamp_hot));
                 sim.light_building_for_test(id, &rules);
                 id += 1;
             }
@@ -837,7 +834,7 @@ mod map_wall_owner_candidate_tests {
     fn seed_live_lamp(sim: &mut Simulation, rules: &RuleSet) -> crate::sim::intern::InternedId {
         let owner = sim.intern("House");
         let type_ref = sim.intern("LAMP");
-        let mut lamp = GameEntity::new_at_frame_zero_for_test(
+        let (lamp, mut lamp_hot) = GameEntity::new_at_frame_zero_for_test(
             41,
             4,
             5,
@@ -851,7 +848,7 @@ mod map_wall_owner_candidate_tests {
             0,
             false,
         );
-        sim.entities_mut_for_test().insert(lamp);
+        sim.entities_mut_for_test().insert_pair((lamp, lamp_hot));
         let status = sim.entities_mut_for_test().status_mut_for_test(41).unwrap();
         status
             .lifecycle_mut_for_test()

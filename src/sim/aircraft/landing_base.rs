@@ -34,7 +34,11 @@ pub(crate) fn landing_base(
         .passenger_role()
         .cargo()
         .is_some_and(|cargo| cargo.count() != 0);
-    if !loaded && entity.mission.effective() == MissionId::from_known(MissionType::Enter) {
+    if !loaded
+        && entities
+            .mission(entity.stable_id())
+            .is_some_and(|mission| mission.effective() == MissionId::from_known(MissionType::Enter))
+    {
         //65AD40 reads raw slot0, not the first live contact. A hole must not
         // promote another dock to this special ground-level landing case.
         let docking_at_ground = entity

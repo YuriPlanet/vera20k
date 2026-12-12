@@ -149,24 +149,24 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
             .test_parts().substrate
             .raw_cell_occupation
             .bits_at(RawCellKey::Real(target.0, target.1), MovementLayer::Bridge);
-        let actor = sim.entities().get_with_status(id);
+        let actor = sim.entities().get_with_hot(id);
         let matches = actor
             .map(|(e, _)| e)
             .and_then(AtCoordQuery::from_entity)
             .is_some_and(|q| q.matches(probe));
         eprintln!(
             "hit{hit} returned{returned} structural{structural} raw{raw:x} matches{matches} actor{:?}",
-            actor.map(|(e, s)| (e.health.current(), s.is_object_alive()))
+            actor.map(|(_, h)| (h.health().current(), h.status().is_object_alive()))
         );
         if !structural {
-            if actor.is_some_and(|(e, s)| s.is_object_alive() && e.health.current() > 0) {
+            if actor.is_some_and(|(_, h)| h.status().is_object_alive() && h.health().current() > 0) {
                 assert!(
                     raw != 0 && matches,
                     "surviving actor must still meet post-driver487720 admission before claiming a missing kill"
                 );
             }
             assert!(
-                actor.is_none_or(|(e, s)| !s.is_object_alive() || e.health.current() <= 0),
+                actor.is_none_or(|(_, h)| !h.status().is_object_alive() || h.health().current() <= 0),
                 "native487720 must send currentHP/C4/ignore-defenses through the neighboring mover's damage receiver"
             );
             assert_eq!(
@@ -298,9 +298,8 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
         runtime
             .simulation
             .entities()
-            .get(bank)
+            .health(bank)
             .unwrap()
-            .health
             .current(),
         300
     );
@@ -308,9 +307,8 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
         runtime
             .simulation
             .entities()
-            .get(deck)
+            .health(deck)
             .unwrap()
-            .health
             .current(),
         300
     );
@@ -403,9 +401,8 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
     let health = runtime
         .simulation
         .entities()
-        .get(hut)
+        .health(hut)
         .unwrap()
-        .health
         .current();
     let cell = runtime
         .simulation
@@ -521,8 +518,8 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
                 "C4collapse step{} victim{:?} ordered{ordered:?} claim{observed_claim:?}",
                 step + 1,
                 sim.entities()
-                    .get_with_status(victim)
-                    .map(|(e, s)| (e.health.current(), s.is_object_alive()))
+                    .get_with_hot(victim)
+                    .map(|(_, h)| (h.health().current(), h.status().is_object_alive()))
             );
             assert!(
                 stopped && ordered.is_some() && observed_claim.is_some(),
@@ -530,12 +527,12 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
             );
             assert!(sim
                 .entities()
-                .get_with_status(victim)
-                .is_none_or(|(e, s)| e.health.current() <= 0 && !s.is_object_alive()));
-            let (hut, hut_status) = sim.entities().get_with_status(hut).unwrap();
-            assert!(hut_status.is_object_alive());
+                .get_with_hot(victim)
+                .is_none_or(|(_, h)| h.health().current() <= 0 && !h.status().is_object_alive()));
+            let (hut, hut_hot) = sim.entities().get_with_hot(hut).unwrap();
+            assert!(hut_hot.status().is_object_alive());
             assert_eq!(
-                hut.health.current(),
+                hut_hot.health().current(),
                 health,
                 "hut C4 expiry preserves the hut"
             );

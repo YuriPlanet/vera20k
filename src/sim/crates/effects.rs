@@ -608,7 +608,7 @@ impl HealBaseWalk {
             self.index += 1;
             // Non-Techno Logic members have their own stores. The native loop
             // tests the collector's Techno bit, not the recipient's category.
-            let Some(entity) = entities.get(id) else {
+            let Some((entity, core)) = entities.get_with_core(id) else {
                 continue;
             };
             let collector = entities.get(collector)?;
@@ -619,7 +619,7 @@ impl HealBaseWalk {
                 continue;
             };
             let amount = heal_base_amount(
-                entity.health.current(),
+                core.health().current(),
                 object_type.strength,
                 self.no_scatter,
             );

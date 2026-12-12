@@ -26,11 +26,11 @@ struct Sample {
 }
 
 fn sample(s: &Scene, id: u64) -> Sample {
-    let miner = s.sim.substrate.entities.get(id).unwrap();
+    let (miner, miner_hot) = s.sim.substrate.entities.get_with_hot(id).unwrap();
     let state = s.sim.miner_of(miner).unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
-        mission: miner.mission.current(),
+        mission: miner_hot.mission().current(),
         contact: miner.seldom.radio_contacts.slot(0),
         tethered: miner.seldom.tether.partner().is_some(),
         unloading: state.unload_active(),
@@ -116,9 +116,11 @@ fn spawn_returning_miner(s: &mut Scene, cell: (u16, u16)) -> u64 {
         .substrate
         .mission_assign_exact(id, MissionId::from_known(MissionType::Harvest), now)
         .unwrap();
-    let entity = s.sim.substrate.entities.get_mut(id).unwrap();
-    entity
-        .mission
+    s.sim
+        .substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
     s.sim.substrate.update_miner(id, |record| {
         record.set_cargo_for_test(vec![
@@ -444,9 +446,12 @@ fn a_guarding_miner_sent_to_a_free_refinery_queues_enter_without_a_destination()
         true,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let miner = s.sim.substrate.entities.get(s.miner).unwrap();
+    let (miner, miner_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
     assert_eq!(miner.seldom.radio_contacts.slot(0), Some(s.refinery));
-    assert_eq!(miner.mission.queued().known(), Some(MissionType::Enter));
+    assert_eq!(
+        miner_hot.mission().queued().known(),
+        Some(MissionType::Enter)
+    );
     assert_eq!(miner.navigation.nav_com(), None);
 }
 

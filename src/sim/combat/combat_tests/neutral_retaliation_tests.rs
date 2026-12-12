@@ -49,9 +49,7 @@ fn step(sim: &mut Simulation, rules: &RuleSet) -> SimFrameOutput {
 }
 
 fn health(sim: &Simulation, id: u64) -> i32 {
-    sim.entities()
-        .get(id)
-        .map_or(0, |unit| unit.health.current())
+    sim.entities().health(id).map_or(0, Health::current)
 }
 
 #[test]
@@ -92,7 +90,7 @@ fn a_neutral_map_guard_draws_return_fire_on_guard_and_attack_move() {
             .unwrap()
             .stable_id();
         set_mission(
-            sim.substrate.entities.get_mut(guard).unwrap(),
+            sim.substrate.entities.mission_mut_for_test(guard).unwrap(),
             MissionType::Sleep,
             MissionId::NONE,
         );

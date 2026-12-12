@@ -27,17 +27,17 @@ HasStupidGuardMode=no\n\
 [E1]\nStrength=100\n";
 
 fn mission(sim: &Simulation, id: u64) -> Option<MissionType> {
-    sim.test_parts().substrate.entities.get(id)?.mission.current().known()
+    sim.test_parts().substrate.entities.mission(id)?.current().known()
 }
 
 /// Frames until `id`'s next mission dispatch; 0 or less is the next frame's.
 fn frames_to_dispatch(sim: &Simulation, id: u64) -> i32 {
     let timer = sim
-        .test_parts().substrate
+        .test_parts()
+        .substrate
         .entities
-        .get(id)
+        .mission(id)
         .unwrap()
-        .mission
         .dispatch_timer();
     timer
         .start_frame()
@@ -186,8 +186,13 @@ fn a_guarding_aircraft_with_a_target_leaves_its_pad_to_attack() {
     let mut relaunched = false;
     for _ in 0..600 {
         let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
-        let entity = sim.test_parts().substrate.entities.get(orca).expect("aircraft survives");
-        if entity.mission.current() == MissionId::from_known(MissionType::Attack)
+        let (entity, hot) = sim
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_hot(orca)
+            .expect("aircraft survives");
+        if hot.mission().current() == MissionId::from_known(MissionType::Attack)
             && air_movement::fly_moving(entity)
         {
             relaunched = true;
@@ -384,11 +389,11 @@ fn an_airfield_killing_hit_destroys_all_four_docked_aircraft() {
     );
     for id in aircraft {
         assert!(
-            sim.test_parts().substrate.entities.get(id).is_none_or(|e| !e.is_alive()),
+            !sim.test_parts().substrate.entities.is_alive(id),
             "docked aircraft {id} must die in the building's killing hit",
         );
     }
-    assert!(sim.test_parts_mut().substrate.entities.get(airborne).unwrap().is_alive());
+    assert!(sim.test_parts().substrate.entities.is_alive(airborne));
 }
 
 /// The native Helipad gate does not test aircraft height. An already-linked
@@ -457,12 +462,13 @@ fn a_linked_airborne_aircraft_crashes_in_the_airfields_damage_transaction() {
         None,
         &mut Vec::new(),
     );
-    let plane = sim
-        .test_parts().substrate
+    let (plane, plane_hot) = sim
+        .test_parts()
+        .substrate
         .entities
-        .get(plane)
+        .get_with_hot(plane)
         .expect("crashing plane remains represented");
-    assert_eq!(plane.health.current(), 0);
+    assert_eq!(plane_hot.health().current(), 0);
     assert!(plane.crash.is_crashing());
     assert!(effects.despawned_ids.contains(&plane.stable_id()));
     assert_eq!(
@@ -544,10 +550,7 @@ fn a_non_helipad_kills_near_contacts_and_releases_distant_contacts() {
             &mut FrameEffects::default(),
         );
         assert_eq!(
-            sim.test_parts().substrate
-                .entities
-                .get(unit)
-                .is_none_or(|e| !e.is_alive()),
+            !sim.test_parts().substrate.entities.is_alive(unit),
             killed,
             "delta {delta:?}"
         );
@@ -713,11 +716,11 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
     assert_eq!(rules.bridge_warheads.c4_name, "Super");
     let sim = &mut runtime.simulation;
     let health = sim
-        .test_parts().substrate
+        .test_parts()
+        .substrate
         .entities
-        .get(airfield)
+        .health(airfield)
         .unwrap()
-        .health
         .current();
     let c4 = sim.test_parts_mut().interner.intern(&rules.bridge_warheads.c4_name);
     sim.commit_direct_damage_receiver(
@@ -739,10 +742,7 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
     );
     for harrier in harriers {
         assert!(
-            sim.test_parts().substrate
-                .entities
-                .get(harrier)
-                .is_none_or(|e| !e.is_alive()),
+            !sim.test_parts().substrate.entities.is_alive(harrier),
             "retail docked Harrier dies with its airfield"
         );
     }

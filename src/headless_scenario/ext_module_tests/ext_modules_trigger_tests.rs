@@ -85,9 +85,9 @@ fn module(def: &[u8], target: u64, sections: &str) -> Vec<u8> {
 pub(super) fn sturdy_object(scene: &HeadlessScenario) -> u64 {
     let entities = scene.sim().entities();
     entities
-        .iter_sorted()
-        .find(|&(id, e)| e.health.current() > 100 && !entities.in_limbo(id))
-        .map(|(id, _)| id)
+        .iter_with_hot()
+        .find(|&(_, _, hot)| hot.health().current() > 100 && !hot.status().in_limbo())
+        .map(|(id, _, _)| id)
         .expect("the map has a sturdy object")
 }
 
@@ -160,17 +160,16 @@ fn a_hit_fires_the_bound_trigger_and_on_events_gets_its_record() {
     let health = scene
         .sim()
         .entities()
-        .get(victim)
+        .health(victim)
         .expect("victim")
-        .health
         .current();
     hit(&mut scene, victim, 10);
     // SetVar ran at the hit; the module action waits for the module phase.
     assert!(scene.sim().trigger_runtime().local_variable_is_set(LOCAL));
     assert_eq!(received(&scene), 0);
     let sim = scene.sim();
-    let entity = sim.entities().get(victim).expect("victim lives");
-    assert_eq!(entity.health.current(), health - 10);
+    let (entity, entity_hot) = sim.entities().get_with_hot(victim).expect("victim lives");
+    assert_eq!(entity_hot.health().current(), health - 10);
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
     let z = crate::sim::movement::ground_pose::object_world_z_leptons(
         entity,

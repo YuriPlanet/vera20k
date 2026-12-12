@@ -15,7 +15,6 @@ use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::cell_grid;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::owner_is_human;
-use crate::sim::world::techno_ai_cloak::emit_configured_cloak_sound;
 use crate::sim::world::{FrameEffects, Simulation};
 
 #[path = "area_rocker.rs"]
@@ -36,6 +35,10 @@ mod receiver_death;
 
 #[path = "receiver_fixture_gates.rs"]
 mod receiver_fixture_gates;
+
+#[path = "receiver_helpers.rs"]
+mod receiver_helpers;
+use receiver_helpers::{detonation_source_house, start_uncloaking_for_damage};
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -202,8 +205,8 @@ fn respond_to_base_attack(
     let _ = receiver_fixture;
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = receiver_fixture.as_mut() {
-        let victim = entities
-            .get(victim_id)
+        let (victim, core) = entities
+            .get_with_core(victim_id)
             .expect("response victim represented");
         let last_attacker_house_index = houses.get(&victim.owner()).map_or(-1, |house| {
             house
@@ -216,7 +219,7 @@ fn respond_to_base_attack(
             .push(super::receiver_fixture::BaseDefenseResponseTraceEntry {
                 site: _site,
                 victim_id,
-                health: victim.health.current(),
+                health: core.health().current(),
                 last_attacker_house_index,
             });
         return;
@@ -929,9 +932,9 @@ fn area_record_dispatches(
     event: &EntityDamageEvent,
 ) -> bool {
     entities
-        .get_with_status(event.target_id)
-        .is_some_and(|(target, status)| {
-            status.is_live_on_map(target.is_alive())
+        .get_with_core(event.target_id)
+        .is_some_and(|(target, core)| {
+            core.status().is_live_on_map(core.is_alive())
                 && !(target.category() == EntityCategory::Structure
                     && interner
                         .object_type(target.type_ref(), rules)
@@ -1867,10 +1870,10 @@ fn commit_entity(
         }
         if let Some(duration_frames) = postmortem_candidate {
             let current_frame = current_tick as u32 as i32;
-            let (target, status) = world
+            let (target, mut hot) = world
                 .substrate
                 .entities
-                .get_mut_with_status(target_id)
+                .hot_slot_mut(target_id)
                 .expect("PostMortem exact-zero callbacks retain the represented target");
             // RecordKill already consumed this exact-zero attribution in the
             // shared RecordTheKill receiver before the PostMortem Destroy hook. Native retains no killer on the
@@ -1882,8 +1885,9 @@ fn commit_entity(
                 .pending_c4_detonation
                 .arm_post_mortem(current_frame, duration_frames);
             // PostMortem's restore (`0x00701F60`, `0x00701F67`).
+            let (status, health) = hot.status_and_health_mut();
             status.lifecycle_mut().restore_alive();
-            target.health.set(1);
+            health.set(1);
             status.death_mut().restore();
             #[cfg(any(test, feature = "test-support"))]
             death
@@ -2484,14 +2488,14 @@ fn commit_entity(
                 && world
                     .substrate
                     .entities
-                    .get(target_id)
-                    .is_some_and(|target| {
+                    .get_with_hot(target_id)
+                    .is_some_and(|(target, hot)| {
                         matches!(
                             target.category(),
                             EntityCategory::Infantry
                                 | EntityCategory::Unit
                                 | EntityCategory::Aircraft
-                        ) && crate::sim::mission::control::current_control(rules, &target.mission)
+                        ) && crate::sim::mission::control::current_control(rules, &hot.mission())
                             .is_some_and(|entry| entry.no_threat && !entry.zombie)
                     })
                 && world.team_script_vm.team_of(target_id).is_none()
@@ -2522,20 +2526,27 @@ fn commit_entity(
                 && world
                     .substrate
                     .entities
-                    .get(target_id)
-                    .is_some_and(|target| {
+                    .get_with_hot(target_id)
+                    .is_some_and(|(target, hot)| {
                         !owner_is_human(&world.session, &world.houses, target.owner())
                             && world
                                 .interner
                                 .object_type(target.type_ref(), rules)
                                 .is_some_and(|obj| obj.engineer)
                             && matches!(
-                                target.mission.effective().known(),
+                                hot.mission().effective().known(),
                                 Some(MissionType::Guard | MissionType::AreaGuard)
                             )
                     });
-            if engineer_hunts && let Some(target) = world.substrate.entities.get_mut(target_id) {
-                queue_entity_mission_deferred(target, MissionId::from_known(MissionType::Hunt));
+            if engineer_hunts
+                && let Some((target, mission)) =
+                    world.substrate.entities.get_mut_with_mission(target_id)
+            {
+                queue_entity_mission_deferred(
+                    target,
+                    mission,
+                    MissionId::from_known(MissionType::Hunt),
+                );
             }
             // Then, only with a source, `Scatter(source Location, 0, 0)`
             // (`0x00518C56`) before the fear latch; a null source jumps to the
@@ -2557,12 +2568,14 @@ fn commit_entity(
                     "damaged infantry {target_id} did not scatter from its source: {cause}"
                 );
             }
-            if let Some(target) = world.substrate.entities.get_mut(target_id)
+            if let Some((target, health)) = world.substrate.entities.get_mut_with_health(target_id)
                 && let Some(obj) = world.interner.object_type(target.type_ref(), rules)
             {
+                let health = *health;
                 infantry::apply_fear_from_damage(
                     obj,
                     target,
+                    health,
                     damage,
                     attacker_coord.is_some(),
                     rules.general.condition_red,
@@ -2736,10 +2749,10 @@ fn finish_building_art_receiver(
     if state == damage::DamageState::AlreadyDead {
         return;
     }
-    let Some((target, status)) = substrate.entities.get_with_status(target_id) else {
+    let Some((target, hot)) = substrate.entities.get_with_hot(target_id) else {
         return;
     };
-    if !status.is_object_alive() {
+    if !hot.status().is_object_alive() {
         return;
     }
     let Some(object) = interner.object_type(target.type_ref(), rules) else {
@@ -2748,6 +2761,8 @@ fn finish_building_art_receiver(
     if state != damage::DamageState::Unaffected
         || crate::sim::building_art::receiver_body_frame(
             target,
+            hot.health(),
+            hot.mission(),
             object,
             rules,
             type_tech_levels.get(object),
@@ -3707,12 +3722,14 @@ fn warhead_trigger_refuses(
     rules: &RuleSet,
     warhead: &WarheadType,
     target: &crate::sim::game_entity::GameEntity,
+    target_health: super::Health,
     invoker: Option<u64>,
 ) -> bool {
     let object = interner.object_type(target.type_ref(), rules);
     if !super::warhead_triggers_allow(
         warhead,
         target,
+        target_health,
         object,
         invoker,
         rules.phobos_globals.ignore_invoker_state,
@@ -3755,7 +3772,7 @@ fn warhead_trigger_skips(
     let ProjectileTarget::Entity(target_id) = detonation.target else {
         return false;
     };
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, core)) = entities.get_with_core(target_id) else {
         return false;
     };
     warhead_trigger_refuses(
@@ -3764,6 +3781,7 @@ fn warhead_trigger_skips(
         rules,
         warhead,
         target,
+        core.health(),
         (detonation.source_id != 0).then_some(detonation.source_id),
     )
 }
@@ -4916,65 +4934,6 @@ pub(crate) fn commit_projectiles(
         effects: emit.effects,
         under_attack_events,
     }
-}
-
-/// One `StartUncloaking(0)` for a damage receiver: `TechnoClass::ReceiveDamage
-/// @ 0x0070281D`'s virtual `+0xFC` (`0x00703850`) and Phobos
-/// `ShieldClass::ReceiveDamage` (`ShieldClass.cpp:249..255`) share it.
-/// Production combat callers derive `current_tick` from
-/// `ScenarioSession::binary_frame`, the clock `CloakingTick` compares against.
-/// The native call passes the sound-suppression argument zero, so an accepted
-/// transition owns one positional `[AudioVisual] CloakSound`.
-fn start_uncloaking_for_damage(
-    substrate: &mut ObjectSubstrate,
-    interner: &crate::sim::intern::StringInterner,
-    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    target_id: u64,
-    rules: &RuleSet,
-    current_tick: u64,
-    sound_enabled: bool,
-) {
-    let now = current_tick as i32;
-    let object = substrate
-        .entities
-        .get(target_id)
-        .and_then(|target| interner.object_type(target.type_ref(), rules));
-    let cloaking_speed = object.map_or(1, |object| object.cloaking_speed);
-    let cloaking_stages = object.map_or(rules.general.cloaking_stages, |object| {
-        object.cloaking_stages(rules.general.cloaking_stages)
-    });
-    let surfaced = substrate.update_cloak(target_id, |cloak| {
-        cloak.start_uncloaking(now, cloaking_speed, cloaking_stages, false)
-    });
-    if surfaced.is_some_and(|result| result.play_sound) && sound_enabled {
-        emit_configured_cloak_sound(&*substrate, &mut *sounds, target_id, rules, object, true);
-    }
-}
-
-/// Phobos `BulletExt::FirerHouse` fallback: the House a bullet retained at
-/// construction stands in for an Owner Techno that expired before this round
-/// detonated (`WarheadType/Hooks.cpp:17`). A simulated detonation never has a
-/// projectile, so `BulletExt::Detonate`'s `pFiringHouse` travels on its
-/// payload instead.
-fn detonation_source_house(
-    entities: &EntityStore,
-    projectiles: &ProjectileStore,
-    detonation: &ProjectileDetonation,
-    phobos: bool,
-) -> Option<InternedId> {
-    entities
-        .get(detonation.source_id)
-        .map(|source| source.owner())
-        .or_else(|| {
-            phobos.then(|| {
-                detonation.payload.source_house().or_else(|| {
-                    projectiles
-                        .get(detonation.projectile_id)
-                        .filter(|projectile| projectile.source_id() == detonation.source_id)
-                        .and_then(|projectile| projectile.phobos_firer_house())
-                })
-            })?
-        })
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]

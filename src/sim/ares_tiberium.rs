@@ -197,7 +197,7 @@ impl Simulation {
         {
             return false;
         }
-        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
+        let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return false;
         };
         let Some(object) = self.object_type(entity.type_ref(), rules) else {
@@ -213,7 +213,7 @@ impl Simulation {
                 object,
                 Ability::TiberiumProof,
             )
-            || entity.health.current() <= 0
+            || !core.is_alive()
         {
             return false;
         }
@@ -243,7 +243,7 @@ impl Simulation {
             .tiberium_transmogrify(rules.general.tiberium_transmogrify);
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            status.on_bridge(),
+            core.status().on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         let warhead_ref = self.interner.intern(&warhead.id);
@@ -367,10 +367,10 @@ pub(crate) fn ares_foot_tiberium_heal(
     {
         return;
     }
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((entity, core)) = entities.get_with_core(id) else {
         return;
     };
-    if !status.is_object_alive() {
+    if !core.status().is_object_alive() {
         return;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -379,7 +379,7 @@ pub(crate) fn ares_foot_tiberium_heal(
     if !Simulation::tiberium_heals(entity, object) {
         return;
     }
-    let (health, strength) = (entity.health.current(), object.strength);
+    let (health, strength) = (core.health().current(), object.strength);
     if health <= 0 || health >= strength {
         return;
     }
@@ -403,10 +403,10 @@ pub(crate) fn ares_foot_tiberium_heal(
     if interval == 0 || frame.wrapping_rem(interval) != 0 {
         return;
     }
-    if let Some(entity) = entities.get_mut(id) {
-        entity.health.heal(step);
-        if entity.health.current() > strength {
-            entity.health.set(strength);
+    if let Some(health) = entities.health_mut(id) {
+        health.heal(step);
+        if health.current() > strength {
+            health.set(strength);
         }
     }
 }

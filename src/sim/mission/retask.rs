@@ -568,7 +568,7 @@ pub fn commit_stop_miner_guard(
     let is_stoppable_miner = substrate.entities.get(id).is_some_and(|entity| {
         entity.is_harvester(substrate.miners.get(id))
             && matches!(
-                entity.mission.current().known(),
+                substrate.entities.mission(id).and_then(|m| m.current().known()),
                 Some(MissionType::Harvest) | Some(MissionType::Return)
             )
     });

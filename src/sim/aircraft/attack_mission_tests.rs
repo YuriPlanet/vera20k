@@ -740,18 +740,6 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
         // The RadioClass constructor's one contact slot (`0x0065A764`).
         plane.seldom.radio_contacts.set_capacity(1);
         plane.mission_leaf = MissionLeafState::aircraft_raw_for_test(1, 1);
-        plane
-            .mission
-            .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
-                current: crate::sim::mission::MissionId::from_raw(1),
-                suspended: crate::sim::mission::MissionId::NONE,
-                queued: crate::sim::mission::MissionId::NONE,
-                movement_bypass_latch: 0,
-                handler_state: 10,
-                mission_start_frame: 0,
-                ai_counter: 0,
-                dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
-            });
         plane.install_ammo_for_test(Some(TechnoAmmo::new(1)));
         plane.ammo_mut().unwrap().set_current_for_test(0);
         plane.locomotor = Some(LocomotorState::from_object_type(
@@ -763,6 +751,20 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
         plane.position.set_exact_z_leptons_for_test(Some(1500));
         let plane_id = plane.stable_id();
         sim.substrate.entities.insert(plane);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(plane_id)
+            .unwrap()
+            .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+                current: crate::sim::mission::MissionId::from_raw(1),
+                suspended: crate::sim::mission::MissionId::NONE,
+                queued: crate::sim::mission::MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 10,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
+            });
         sim.substrate
             .entities
             .status_mut_for_test(plane_id)
@@ -809,26 +811,28 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
         Some(NavTargetRef::cell(edge.0, edge.1))
     );
     assert_eq!(
-        plane.mission.current().known(),
+        sim.substrate.entities.mission(1).unwrap().current().known(),
         Some(MissionType::Guard),
         "no airfield: the idle mode holds station"
     );
     assert_eq!(plane.mission_leaf.as_aircraft().unwrap().action_latch(), 0);
 
     let (sim, _) = exit("ORCA", false, false);
-    let plane = sim.substrate.entities.get(1).unwrap();
     assert!(
         sim.substrate.entities.attack_target_of(1).is_some(),
         "a computer house keeps its target"
     );
     assert_eq!(
-        plane.mission.current().known(),
+        sim.substrate.entities.mission(1).unwrap().current().known(),
         Some(MissionType::AreaGuard)
     );
 
     let (sim, edge) = exit("HARR", true, true);
     let plane = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(plane.mission.current().known(), Some(MissionType::Enter));
+    assert_eq!(
+        sim.substrate.entities.mission(1).unwrap().current().known(),
+        Some(MissionType::Enter)
+    );
     assert!(
         plane.seldom.radio_contacts.contains(2),
         "HELLO linked the dock"

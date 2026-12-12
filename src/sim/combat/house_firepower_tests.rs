@@ -105,6 +105,7 @@ fn fire_at_uses_house_firepower_before_the_existing_native_fold() {
         let mut snap = super::super::build_attacker_snapshot(
             sim.substrate.entities.get(1).unwrap(),
             sim.substrate.entities.body_facing(1).unwrap(),
+            sim.substrate.entities.mission(1).unwrap(),
             super::super::TargetKind::Entity(2),
             None,
         );

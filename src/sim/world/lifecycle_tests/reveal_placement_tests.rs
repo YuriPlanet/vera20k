@@ -53,7 +53,7 @@ fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
         }
         sim.fog.by_owner_mut_for_test().insert(player, plane);
         let typ = sim.interner.intern("E1");
-        let mut actor = GameEntity::new_at_frame_for_test(
+        let (mut actor, hot) = GameEntity::new_at_frame_for_test(
             1,
             10,
             10,
@@ -69,7 +69,7 @@ fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
             0,
         );
         actor.seldom.discovery = TechnoDiscoveryHistory::for_test(false, false, true);
-        let id = sim.substrate.entities.insert(actor);
+        let id = sim.substrate.entities.insert_pair((actor, hot));
         let scenario = sim.scenario_rng.native_state_hex();
         let main = sim.main_rng.native_state_hex();
         let mapgen = sim.mapgen_rng.native_state_hex();

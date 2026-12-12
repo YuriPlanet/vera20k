@@ -515,12 +515,13 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
         .expect("accepted command spawned stock GAPOWR");
     assert_eq!(placed.category(), EntityCategory::Structure);
     assert_eq!(placed.seldom.type_facts.foundation().name(), "2x2");
-    assert_eq!(placed.health.current(), 750);
+    let placed_id = placed.stable_id();
+    let placed_hot = sim.entities().get_with_hot(placed_id).unwrap().1;
+    assert_eq!(placed_hot.health().current(), 750);
     assert_eq!(rules.object("GAPOWR").unwrap().strength, 750);
     assert!(placed_status.cell_marked());
     assert!(placed.seldom.in_logic_vector.is_member());
-    assert!(placed.building_up());
-    let placed_id = placed.stable_id();
+    assert!(placed.building_up(placed_hot.mission()));
     assert_eq!(
         placed_id, held_id,
         "placement reuses the completed identity"
@@ -549,8 +550,8 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     assert!(!power.is_low_power());
     assert!(
         sim.entities()
-            .get(placed_id)
-            .is_some_and(|entity| entity.building_up()),
+            .get_with_hot(placed_id)
+            .is_some_and(|(entity, hot)| entity.building_up(hot.mission())),
         "power must be live during the visible buildup"
     );
 }

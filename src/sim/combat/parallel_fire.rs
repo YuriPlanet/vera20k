@@ -447,6 +447,7 @@ pub(crate) enum PostTurnPlan {
 pub(crate) fn omni_fire_turn(
     entity: &GameEntity,
     body_facing: crate::sim::movement::FacingClass,
+    mission: crate::sim::mission::MissionCom,
     obj: &crate::rules::object_type::ObjectType,
     selected: Option<&SelectedWeapon<'_>>,
     rules: &RuleSet,
@@ -479,7 +480,7 @@ pub(crate) fn omni_fire_turn(
         return None;
     }
     if (obj.deploy_fire || obj.deploy_fire_weapon == selected?.index)
-        && entity.mission.current().known() == Some(crate::sim::mission::MissionType::Unload)
+        && mission.current().known() == Some(crate::sim::mission::MissionType::Unload)
     {
         return None;
     }
@@ -938,7 +939,10 @@ fn compute_pure_unit(
     quiet: bool,
     switches: PlanSwitches,
 ) -> PostTurnPlan {
-    let status = view.entities.combat_columns().status(slot);
+    let combat = view.entities.combat_columns();
+    let status = combat.status(slot);
+    let health = combat.health(slot);
+    let mission = combat.mission(slot);
     if !shared_foot_tail_is_pure(view, entity, status, quiet) {
         return PostTurnPlan::Deferred;
     }
@@ -953,7 +957,6 @@ fn compute_pure_unit(
     // precedes the firing suffix; a Unit it writes, or one that draws its
     // pick, goes to the serial walk, which runs it.
     let disguiser = obj.can_disguise && !obj.perma_disguise;
-    let combat = view.entities.combat_columns();
     if (disguiser
         && !(switches.disguise
             && unit_disguise_update_writes_nothing(
@@ -974,7 +977,7 @@ fn compute_pure_unit(
         return PostTurnPlan::Deferred;
     }
     if !quiet
-        && !native_mission_is_harvest(entity)
+        && !native_mission_is_harvest(mission)
         && view
             .miners
             .get(stable_id)
@@ -989,18 +992,18 @@ fn compute_pure_unit(
     // writes, only the hull's facing reaches either: readiness asks whether
     // the hull turns (checked with the facing write below).
     if entity.reload_unit_ammo_writes(obj, now)
-        || queued_mission_commences_after_move(view, entity, stable_id)
+        || queued_mission_commences_after_move(view, mission, stable_id)
     {
         return PostTurnPlan::Deferred;
     }
     // `unit_ai_seek_repair` (`unit_repair_seek.rs:212-238`) runs on `frame & 0xF == 0`
     // for damaged AI units on Guard/AreaGuard.
     if binary_frame & 0xF == 0 {
-        let current = entity.mission.current();
+        let current = mission.current();
         let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
         let guard_or_area = area_guard || current == MissionId::from_known(MissionType::Guard);
         if guard_or_area
-            && entity.health.current() < obj.strength
+            && health.current() < obj.strength
             && !(entity.archive_target().is_some() && !area_guard)
             && !obj.harvester
             && !obj.weeder
@@ -1024,14 +1027,14 @@ fn compute_pure_unit(
             .houses
             .get(&entity.owner())
             .is_some_and(|house| !house.is_controlled_by_human(view.session.rule_policy()))
-        && now.wrapping_sub(entity.mission.mission_start_frame() as i32) > 300
+        && now.wrapping_sub(mission.mission_start_frame() as i32) > 300
         && is_moving(entity) == Some(false)
     {
         return PostTurnPlan::Deferred;
     }
 
     let clear_ion_lift = combat.ion_blast_lift(slot) != 0;
-    if quiet || !unit_fire_visit_admitted_entity(entity, status) {
+    if quiet || !unit_fire_visit_admitted_entity(entity, status, health) {
         return PostTurnPlan::PureUnit {
             slot,
             clear_ion_lift,
@@ -1067,9 +1070,9 @@ fn compute_pure_unit(
                 view.rules,
                 entity,
                 obj,
-                &combat_weapon::attacker_facts(entity, obj),
+                &combat_weapon::attacker_facts(entity, mission, obj),
                 Some(&target),
-                resolved_entity.map(|(t, _, obj)| (t, obj)),
+                resolved_entity.map(|(t, _, _, obj)| (t, obj)),
                 view.entities,
                 view.terrain_objects,
                 view.overlay_grid,
@@ -1113,7 +1116,7 @@ fn compute_pure_unit(
                 .as_ref()
                 .and_then(|selected| selected.warhead.webby())
                 && resolved_entity
-                    .is_some_and(|(target, _, _)| target.web_outlasts_quarter(now, web.duration))
+                    .is_some_and(|(target, _, _, _)| target.web_outlasts_quarter(now, web.duration))
             {
                 return PostTurnPlan::Deferred;
             }
@@ -1123,7 +1126,8 @@ fn compute_pure_unit(
                 .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
             let omni_turn = omni_fire_turn(
                 entity,
-                view.entities.body_facing_at(slot),
+                combat.body_facing(slot),
+                mission,
                 obj,
                 selected.as_ref(),
                 view.rules,
@@ -1255,7 +1259,7 @@ fn compute_pure_unit(
     } else {
         UnitFireOutcome::NoTarget
     };
-    let reaches_update = unit_reaches_fire_update_entity(entity, status);
+    let reaches_update = unit_reaches_fire_update_entity(entity, status, health);
     // A Gattling's tail advances `+0x148` by the value its stage call
     // leaves, so the commit's tail decides it.
     let gattling = (obj.is_gattling && reaches_update).then_some(outcome);
@@ -1296,7 +1300,7 @@ fn compute_pure_unit(
     // can start a turn or end one (a retarget within one frame's turn), so
     // readiness asked above holds only while the write leaves the hull
     // turning or not as it was.
-    if entity.mission.queued() != MissionId::NONE
+    if mission.queued() != MissionId::NONE
         && facing_write.is_some_and(|write| {
             write.facing_changed()
                 && write.hull().is_rotating(binary_frame)
@@ -1325,10 +1329,10 @@ fn compute_pure_unit(
 /// [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
 fn queued_mission_commences_after_move(
     view: &PostTurnView<'_>,
-    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
     stable_id: u64,
 ) -> bool {
-    entity.mission.queued() != MissionId::NONE
+    mission.queued() != MissionId::NONE
         && crate::sim::mission::authority::queued_mission_commences(
             view.occupancy,
             view.entities,
@@ -1354,6 +1358,8 @@ fn compute_pure_infantry(
 ) -> PostTurnPlan {
     let combat = view.entities.combat_columns();
     let status = combat.status(slot);
+    let health = combat.health(slot);
+    let mission = combat.mission(slot);
     if !shared_foot_tail_is_pure(view, entity, status, quiet) || combat.ion_blast_lift(slot) != 0 {
         return PostTurnPlan::Deferred;
     }
@@ -1382,7 +1388,7 @@ fn compute_pure_infantry(
     // `scatter_idle_infantry_from_building` (`object_turn.rs:281-297`).
     if !status.in_limbo()
         && matches!(
-            entity.mission.effective().known(),
+            mission.effective().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
         )
         && ground_building_in_cell(view.occupancy, view.resolved_terrain, entity).is_some()
@@ -1395,7 +1401,7 @@ fn compute_pure_infantry(
             entity.navigation.nav_com(),
             Some(NavTargetRef::Object { .. })
         ) && obj.thief)
-        || queued_mission_commences_after_move(view, entity, stable_id)
+        || queued_mission_commences_after_move(view, mission, stable_id)
     {
         return PostTurnPlan::Deferred;
     }
@@ -1496,9 +1502,9 @@ fn compute_pure_infantry(
                             view.rules,
                             entity,
                             obj,
-                            &combat_weapon::attacker_facts(entity, obj),
+                            &combat_weapon::attacker_facts(entity, mission, obj),
                             Some(&target),
-                            resolved_entity.map(|(t, _, obj)| (t, obj)),
+                            resolved_entity.map(|(t, _, _, obj)| (t, obj)),
                             view.entities,
                             view.terrain_objects,
                             view.overlay_grid,
@@ -1560,9 +1566,9 @@ fn compute_pure_infantry(
             view.rules,
             entity,
             obj,
-            &combat_weapon::attacker_facts(entity, obj),
+            &combat_weapon::attacker_facts(entity, mission, obj),
             Some(&target),
-            resolved_entity.map(|(t, _, obj)| (t, obj)),
+            resolved_entity.map(|(t, _, _, obj)| (t, obj)),
             view.entities,
             view.terrain_objects,
             view.overlay_grid,
@@ -1674,6 +1680,7 @@ fn compute_pure_infantry(
         };
         let Some(decision) = plan_pure_infantry_do_action(
             entity,
+            health,
             status.on_bridge(),
             current_doing,
             sequences,
@@ -1706,7 +1713,7 @@ fn compute_pure_infantry(
 
     // `infantry_movement_actions` (`infantry_action.rs:1739-1999`).
     let moving_opt = is_moving(entity);
-    if entity.mission.effective().known() == Some(MissionType::Move) && moving_opt == Some(false) {
+    if mission.effective().known() == Some(MissionType::Move) && moving_opt == Some(false) {
         return PostTurnPlan::Deferred;
     }
     if let Some(nav_com) = entity.navigation.nav_com() {
@@ -1770,7 +1777,7 @@ fn compute_pure_infantry(
             )
             .unwrap_or(false)
             && !obj.infiltrate
-            && entity.mission.effective().known() != Some(MissionType::Enter)
+            && mission.effective().known() != Some(MissionType::Enter)
         {
             return PostTurnPlan::Deferred;
         }
@@ -1808,6 +1815,7 @@ fn compute_pure_infantry(
         if let Some(req_move) = requested {
             let Some(decision) = plan_pure_infantry_do_action(
                 entity,
+                health,
                 status.on_bridge(),
                 current_doing,
                 sequences,
@@ -1893,19 +1901,22 @@ fn resolve_live_target<'a>(
     (u16, u16, SimFixed, SimFixed),
     Option<(
         &'a GameEntity,
-        crate::sim::entity_store::HotStatus,
+        crate::sim::entity_store::HotCore,
+        crate::sim::mission::MissionCom,
         Option<&'a crate::rules::object_type::ObjectType>,
     )>,
 )> {
     match target {
         TargetKind::Entity(target_id) => {
-            if let Some((t, status)) = view.entities.get_with_status(target_id) {
-                if t.health.current() <= 0 {
+            if let Some((slot, t)) = view.entities.get_in_hot_slot(target_id) {
+                let core = view.entities.core_at(slot);
+                if core.health().current() <= 0 {
                     return None;
                 }
+                let mission = view.entities.mission_at(slot);
                 let coords = target_coords(t);
                 let obj = view.interner.object_type(t.type_ref(), view.rules);
-                return Some((coords, Some((t, status, obj))));
+                return Some((coords, Some((t, core, mission, obj))));
             }
             let t = view.terrain_objects.objects().get(&target_id)?;
             if t.health() <= 0 {
@@ -2096,6 +2107,7 @@ mod tests {
             omni_fire_turn(
                 entity,
                 sim.substrate.entities.body_facing(shooter).unwrap(),
+                sim.substrate.entities.mission(shooter).unwrap(),
                 obj,
                 Some(&selected),
                 &rules,
@@ -2165,6 +2177,7 @@ mod tests {
             omni_fire_turn(
                 entity,
                 sim.substrate.entities.body_facing(shooter).unwrap(),
+                sim.substrate.entities.mission(shooter).unwrap(),
                 obj,
                 Some(&selected),
                 &rules,
@@ -2210,6 +2223,7 @@ mod tests {
             omni_fire_turn(
                 entity,
                 sim.substrate.entities.body_facing(shooter).unwrap(),
+                sim.substrate.entities.mission(shooter).unwrap(),
                 obj,
                 Some(&selected),
                 &rules,
@@ -3479,10 +3493,8 @@ mod tests {
             .attack_target_mut_for_test(shooter)
             .unwrap()
             .set_for_test(Some(TargetKind::Entity(victim)));
-        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
-            entity
-                .mission
-                .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        if let Some(mission) = sim.substrate.entities.mission_mut_for_test(shooter) {
+            mission.set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
         }
         // Four frames' turn away from the target, begun this frame: the
         // hull still points `0x0900` off it.
@@ -3587,10 +3599,11 @@ mod tests {
         }
         sim.sleep_idle_objects(true);
         let frame = sim.session.binary_frame();
-        if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(inf) {
+        if let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(inf) {
             entity.mission_leaf.set_infantry_doing_verified(0).unwrap();
+            let (stage, mission) = hot.stage_and_mission_mut();
             stage.set_value(-1);
-            entity.mission.write_dispatch_epilogue(frame as i32, 20);
+            mission.write_dispatch_epilogue(frame as i32, 20);
         }
         if let Some(scan) = sim.substrate.entities.passive_scan_mut(inf) {
             scan.arm_timer(frame, 20);
@@ -3669,10 +3682,11 @@ mod tests {
         }
         sim.sleep_idle_objects(true);
         let frame = sim.session.binary_frame();
-        if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(inf) {
+        if let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(inf) {
             entity.mission_leaf.set_infantry_doing_verified(0).unwrap();
+            let (stage, mission) = hot.stage_and_mission_mut();
             stage.set_value(-1);
-            entity.mission.write_dispatch_epilogue(frame as i32, 20);
+            mission.write_dispatch_epilogue(frame as i32, 20);
         }
         if let Some(scan) = sim.substrate.entities.passive_scan_mut(inf) {
             scan.arm_timer(frame, 20);

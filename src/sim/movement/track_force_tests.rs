@@ -164,7 +164,7 @@ fn fixture(case: &Value) -> Simulation {
     // must not acquire a new success-path gate from health or LogicVector.
     let mut hot = crate::sim::entity_store::HotRow::constructed(
         entity.construction_frame_hint(),
-        entity.health.current(),
+        100,
     );
     hot.status_mut_for_test()
         .lifecycle_mut_for_test()

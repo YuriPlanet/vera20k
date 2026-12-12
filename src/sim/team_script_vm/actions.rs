@@ -982,16 +982,17 @@ impl SimTeamActions for Simulation {
                         .get(&team_id)
                         .and_then(|team| team.members().next());
                     while let Some(current) = member {
-                        let health =
-                            self.entities()
-                                .get_with_status(current)
-                                .and_then(|(entity, status)| {
-                                    (entity.health.current() > 0
-                                        && status.is_object_alive()
-                                        && status.cell_marked()
-                                        && !status.in_limbo())
-                                    .then_some(entity.health.current())
-                                });
+                        let health = self
+                            .entities()
+                            .get_with_core(current)
+                            .and_then(|(_, core)| {
+                                let status = core.status();
+                                (core.health().current() > 0
+                                    && status.is_object_alive()
+                                    && status.cell_marked()
+                                    && !status.in_limbo())
+                                .then_some(core.health().current())
+                            });
                         if let Some(health) = health {
                             self.commit_direct_damage_receiver(
                                 rules,
@@ -1786,12 +1787,13 @@ impl SimTeamActions for Simulation {
             }
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some((entity, status)) = self.entities().get_with_status(member) else {
+            let Some((entity, core)) = self.entities().get_with_core(member) else {
                 continue;
             };
             if !member_is_live_joined(
                 entity,
-                status,
+                core.status(),
+                core.health(),
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                 self.object_placement_scope_active(),
             ) || self.entities().attack_target_of(member).is_some()
@@ -1828,15 +1830,13 @@ impl SimTeamActions for Simulation {
                     continue;
                 }
             }
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, hot)) = self.entities().get_with_hot(member) else {
                 continue;
             };
-            if self.entities().attack_target_of(member).is_some()
-                || entity.navigation.nav_com().is_some()
-            {
+            if hot.attack_target().target().is_some() || entity.navigation.nav_com().is_some() {
                 continue;
             }
-            let current = entity.mission.effective().raw();
+            let current = hot.mission().effective().raw();
             if current == mission
                 || (mission == MissionType::Guard as i32 && current == MissionType::Unload as i32)
             {
@@ -1934,13 +1934,14 @@ impl SimTeamActions for Simulation {
                     break;
                 }
                 self.team_member_join_up(team_id, position, member, rules);
-                let Some((entity, status)) = self.entities().get_with_status(member) else {
+                let Some((entity, hot)) = self.entities().get_with_hot(member) else {
                     continue;
                 };
                 if member == transport
                     || !member_is_live_joined(
                         entity,
-                        status,
+                        hot.status(),
+                        hot.health(),
                         team_member_initiated(
                             self.team_script_vm().vm(),
                             team_id,
@@ -1953,7 +1954,7 @@ impl SimTeamActions for Simulation {
                     continue;
                 }
                 waiting = true;
-                if entity.mission.effective() != MissionId::from_known(MissionType::Enter) {
+                if hot.mission().effective() != MissionId::from_known(MissionType::Enter) {
                     self.team_member_queue_mission(member, MissionType::Enter, rules);
                     self.team_member_clear_target(member, rules);
                     self.team_member_set_destination(
@@ -2403,7 +2404,7 @@ pub(crate) fn team_leader(
     let mut leader = team.members.first()?.id;
     let mut best = -1i32;
     for member in &team.members {
-        let Some((entity, status)) = entities.get_with_status(member.id) else {
+        let Some((entity, core)) = entities.get_with_core(member.id) else {
             continue;
         };
         let rating = interner
@@ -2411,7 +2412,8 @@ pub(crate) fn team_leader(
             .map_or(0, |object| object.leadership_rating);
         if member_is_live_joined(
             entity,
-            status,
+            core.status(),
+            core.health(),
             member.initiated,
             object_placement_scope_active(object_placement_scope_depth),
         ) && rating > best

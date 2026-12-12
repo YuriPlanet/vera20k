@@ -634,7 +634,7 @@ mod tests {
         .enumerate()
         {
             let id = index as u64 + 1;
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 10,
                 20,
@@ -655,7 +655,7 @@ mod tests {
                 expected,
                 "{name}"
             );
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_pair((entity, hot));
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
         assert_eq!(

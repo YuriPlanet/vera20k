@@ -88,14 +88,16 @@ fn house_has_spy_sat_provider(
     let house = &houses[&owner];
     let require_discovery = building_services_require_discovery(session, house);
     for &stable_id in house.base_projection().buildings() {
-        let Some((entity, status)) = entities.get_with_status(stable_id) else {
+        let Some((entity, hot)) = entities.get_with_hot(stable_id) else {
             continue;
         };
+        let status = hot.status();
+        let mission = hot.mission();
         let coarse_candidate = !status.in_limbo()
             && status.cell_marked()
             && (!require_discovery || entity.seldom.discovery.discovered_by_current_house())
-            && entity.mission.current() != selling
-            && entity.mission.queued() != selling
+            && mission.current() != selling
+            && mission.queued() != selling
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.spy_sat);
@@ -474,27 +476,29 @@ impl Simulation {
         use crate::sim::building_construction::PackUpFrame;
         let now = self.session.binary_frame() as i32;
         let visit = {
-            let Some((entity, hot_status)) = self.substrate.entities.get_with_status(sid) else {
+            let Some((entity, hot)) = self.substrate.entities.get_with_hot(sid) else {
                 return;
             };
+            let hot_status = hot.status();
+            let hot_mission = hot.mission();
             // The visit is the Selling mission's handler; Assign_Mission
             // (which Selling does not refuse) can end it early.
-            if !entity.building_down()
-                || entity.mission.current().known()
+            if !entity.building_down(hot_mission)
+                || hot_mission.current().known()
                     != Some(crate::sim::mission::MissionType::Selling)
                 || entity.ai_frozen(hot_status)
-                || !entity.is_ai_alive_with(hot_status)
+                || !entity.is_ai_alive_with(hot_status, hot.health())
                 || hot_status.in_limbo()
             {
                 return;
             }
-            let Some(entity) = self.substrate.entities.get_mut(sid) else {
+            let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(sid) else {
                 return;
             };
-            let mut status = entity.mission.handler_state();
+            let mut status = mission.handler_state();
             let visit = entity.advance_building_down(&mut status);
-            entity.mission.set_handler_state(status);
-            entity.mission.write_dispatch_epilogue(now, 1);
+            mission.set_handler_state(status);
+            mission.write_dispatch_epilogue(now, 1);
             visit
         };
         // Every visit stops a repair first (`ToggleRepair(0)`, `0x00449C41`).

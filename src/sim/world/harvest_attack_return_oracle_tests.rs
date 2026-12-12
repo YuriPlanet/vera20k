@@ -88,19 +88,18 @@ impl Replay {
                 .sim
                 .substrate
                 .entities
-                .get_mut(id)
+                .health_mut_for_test(id)
                 .unwrap()
-                .health
                 .set_for_test(1000);
         }
         let before = &row["before"];
-        let (entity, status) = scene
+        let (entity, mut hot) = scene
             .sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(scene.miner)
+            .hot_slot_mut_for_test(scene.miner)
             .unwrap();
-        entity.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(int(&before["miner_mission"])),
             queued: MissionId::from_raw(int(&before["miner_queued"])),
             suspended: MissionId::from_raw(int(&before["suspended"])),
@@ -113,10 +112,10 @@ impl Replay {
                 int(&before["dispatch_words"][2]),
             ),
         });
-        status
+        hot.status_mut()
             .lifecycle_mut_for_test()
             .set_object_alive_for_test(before["alive"] == 1);
-        entity.health.set_for_test(int(&before["health"]));
+        hot.health_mut().set_for_test(int(&before["health"]));
         // Foot+6B3 is the original constructor's 0: the corpus runs no
         // Unlimbo, whose Enter_Idle_Mode set it here.
         entity.mission_leaf.set_foot_idle_entry_latch(0);
@@ -202,24 +201,26 @@ impl Replay {
 
     fn compare(&self, native: &Value, input: &Value, context: &str) {
         let s = &self.scene;
-        let (e, e_status) = s.sim.substrate.entities.get_with_status(s.miner).unwrap();
+        let (e, e_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
+        let e_status = e_hot.status();
+        let e_mission = e_hot.mission();
         assert_eq!(
             s.sim.session.binary_frame() as i32,
             int(&native["frame"]),
             "{context}: frame"
         );
         assert_eq!(
-            e.mission.current().raw(),
+            e_mission.current().raw(),
             int(&native["miner_mission"]),
             "{context}: current"
         );
         assert_eq!(
-            e.mission.queued().raw(),
+            e_mission.queued().raw(),
             int(&native["miner_queued"]),
             "{context}: queued"
         );
         assert_eq!(
-            e.mission.suspended().raw(),
+            e_mission.suspended().raw(),
             int(&native["suspended"]),
             "{context}: suspended"
         );
@@ -229,14 +230,14 @@ impl Replay {
             "{context}: MegaMission"
         );
         assert_eq!(
-            e.mission.handler_state(),
+            e_mission.handler_state(),
             int(&native["miner_status"]) as u32,
             "{context}: cursor"
         );
         assert_eq!(
             json!([
-                e.mission.dispatch_timer().start_frame(),
-                e.mission.dispatch_timer().delay()
+                e_mission.dispatch_timer().start_frame(),
+                e_mission.dispatch_timer().delay()
             ]),
             native["dispatch_timer"],
             "{context}: dispatch timer"
@@ -295,18 +296,18 @@ impl Replay {
             "{context}: alive"
         );
         assert_eq!(
-            e.health.current(),
+            e_hot.health().current(),
             int(&native["health"]),
             "{context}: health"
         );
-        let (first, first_status) = s.sim.substrate.entities.get_with_status(self.first).unwrap();
+        let first_hot = s.sim.substrate.entities.hot_of(self.first).unwrap();
         assert_eq!(
-            u8::from(first_status.is_object_alive()),
+            u8::from(first_hot.status().is_object_alive()),
             int(&native["target_alive"]) as u8,
             "{context}: target alive"
         );
         assert_eq!(
-            first.health.current(),
+            first_hot.health().current(),
             int(&native["target_health"]),
             "{context}: target health"
         );
@@ -523,20 +524,22 @@ impl Replay {
                     self.first
                 };
                 if input["dead"] == true {
-                    let (e, status) = s
+                    let (_, mut hot) = s
                         .sim
                         .substrate
                         .entities
-                        .get_mut_with_status_for_test(victim)
+                        .hot_slot_mut_for_test(victim)
                         .unwrap();
-                    e.health.set_for_test(0);
-                    status.lifecycle_mut_for_test().set_object_alive_for_test(false);
+                    hot.health_mut().set_for_test(0);
+                    hot.status_mut()
+                        .lifecycle_mut_for_test()
+                        .set_object_alive_for_test(false);
                 }
-                let (e, status) = s.sim.substrate.entities.get_with_status(victim).unwrap();
+                let (e, hot) = s.sim.substrate.entities.get_with_hot(victim).unwrap();
                 let (at, alive, health, owner) = (
                     (e.position.rx(), e.position.ry()),
-                    status.is_object_alive(),
-                    e.health.current(),
+                    hot.status().is_object_alive(),
+                    hot.health().current(),
                     e.owner(),
                 );
                 s.sim.notify_entity_pointer_expired(

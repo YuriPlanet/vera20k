@@ -636,9 +636,9 @@ pub(crate) fn teleport_move_to(
         // placement into their live object target. Pure Cell NavCom
         // has no RTTI receiver and keeps priority0. Original executed
         // object controls: infantry_teleport_destination transport_rows.
-        let priority = substrate.entities.get(id).is_some_and(|actor| {
+        let priority = substrate.entities.get_with_hot(id).is_some_and(|(actor, hot)| {
             if !matches!(
-                actor.mission.effective().known(),
+                hot.mission().effective().known(),
                 Some(
                     crate::sim::mission::MissionType::Enter
                         | crate::sim::mission::MissionType::Eaten

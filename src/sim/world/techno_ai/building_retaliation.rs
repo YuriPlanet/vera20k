@@ -305,10 +305,10 @@ pub(crate) fn building_hit_retaliation(
     {
         building.record_building_damage_house_index(index as i32);
     }
-    let Some(building) = entities.get(id) else {
+    let Some((building, building_hot)) = entities.get_with_hot(id) else {
         return;
     };
-    if building.mission.current().known() == Some(MissionType::Selling)
+    if building_hot.mission().current().known() == Some(MissionType::Selling)
         || is_ally_by_object(Some(alliances), interner, building.owner(), source_owner)
         || !building_weapon0_aims(&*entities, interner, rules, id)
         || entities.attack_target_of(id).is_some_and(|attack| {

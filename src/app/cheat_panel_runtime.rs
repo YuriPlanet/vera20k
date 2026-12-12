@@ -2226,7 +2226,7 @@ SuperWeapon=ChronoSphereSpecial
         {
             let rt = host.write_sim(SimWrite::Debug).unwrap();
             let csph_type = rt.simulation.intern("GACSPH");
-            let mut bld = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            let (bld, mut bld_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                 1,
                 10,
                 10,
@@ -2240,13 +2240,13 @@ SuperWeapon=ChronoSphereSpecial
                 1,
                 false,
             );
-            rt.simulation.entities_mut_for_test().insert(bld);
-            rt.simulation
-                .entities_mut_for_test()
-                .status_mut_for_test(1)
-                .unwrap()
+            bld_hot
+                .status_mut_for_test()
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(false);
+            rt.simulation
+                .entities_mut_for_test()
+                .insert_pair((bld, bld_hot));
             rt.simulation.append_house_base_building_for_test(1);
             let sphere_id = rt.simulation.intern("ChronoSphereSpecial");
             let _ = rt

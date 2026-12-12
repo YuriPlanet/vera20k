@@ -167,9 +167,9 @@ fn paid_e2_negative_build_limit_prunes_and_refuses_stale_produce_after_load() {
                 vec![held_id],
                 "the same delivered E2 remains the only copy; loaded={loaded}"
             );
-            let (delivered, delivered_status) =
-                fixture.sim.entities().get_with_status(held_id).unwrap();
-            assert!(delivered.is_alive() && !delivered_status.in_limbo());
+            let (_, delivered_core) =
+                fixture.sim.entities().get_with_core(held_id).unwrap();
+            assert!(delivered_core.is_alive() && !delivered_core.status().in_limbo());
             assert_eq!(
                 fixture.sim.houses()[&owner].stats().built(),
                 initial_built + 1

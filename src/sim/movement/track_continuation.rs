@@ -237,10 +237,18 @@ pub(super) fn crush_pursuit_coordinate(
     rules: &RuleSet,
 ) -> crate::sim::components::DriveCoord {
     let own_cell = (mover.position.rx(), mover.position.ry());
-    let mover_facts = entities.mover_facts(mover.stable_id()).unwrap_or_default();
     if (predicted.x / 256, predicted.y / 256) != (i32::from(own_cell.0), i32::from(own_cell.1))
         || mover.category() != EntityCategory::Unit
-        || mover.mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
+    {
+        return predicted;
+    }
+    let Some(mover_slot) = entities.slot_of(mover.stable_id()) else {
+        return predicted;
+    };
+    let mover_core = entities.core_at(mover_slot);
+    let mover_facts = mover_core.mover_facts();
+    let mover_mission = entities.mission_at(mover_slot);
+    if mover_mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
         || !(mover_facts.regular_crusher() || mover_facts.omni_crusher())
     {
         return predicted;
@@ -256,7 +264,7 @@ pub(super) fn crush_pursuit_coordinate(
         && !victim_status.in_limbo()
         && !victim.is_falling_down()
         && victim.active_tube().is_none()
-        && victim_status.on_bridge() == entities.on_bridge(mover.stable_id())
+        && victim_status.on_bridge() == mover_core.status().on_bridge()
         && victim.locomotor.as_ref().is_some_and(|loco| {
             loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
         })

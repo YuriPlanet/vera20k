@@ -215,9 +215,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         if let Some(queued) = input["queued"].as_i64() {
             use crate::sim::mission::{MissionDispatchTimer, MissionId, state::MissionTestFixture};
             sim.entities_mut_for_test()
-                .get_mut(90)
+                .mission_mut_for_test(90)
                 .unwrap()
-                .mission
                 .apply_test_fixture(MissionTestFixture {
                     current: MissionId::from_raw(input["mission"].as_i64().unwrap_or(5) as i32),
                     queued: MissionId::from_raw(queued as i32),
@@ -365,19 +364,27 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                 } else {
                     None
                 };
+                let mut gate_mission = None;
                 if node["gate"].as_bool().unwrap_or(false) {
                     let opened = node["open"].as_bool().unwrap_or(false);
                     blocker.building.install_gate_for_test();
                     if opened {
+                        let mut mission = crate::sim::mission::MissionCom::default();
                         crate::sim::test_hooks::queue_entity_mission_deferred_for_test(
                             &mut blocker,
+                            &mut mission,
                             crate::sim::mission::MissionId::from_known(
                                 crate::sim::mission::MissionType::Open,
                             ),
                         );
-                        crate::sim::test_hooks::commence_entity_mission_for_test(&mut blocker, 100);
+                        crate::sim::test_hooks::commence_entity_mission_for_test(
+                            &mut blocker,
+                            &mut mission,
+                            100,
+                        );
                         blocker.open_door(0, 100);
                         blocker.advance_door_for_test(100);
+                        gate_mission = Some(mission);
                     }
                 }
                 if node["cloaked"].as_bool().unwrap_or(false) {
@@ -386,6 +393,11 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     blocker.install_cloak(Some(Box::new(cloak)));
                 }
                 sim.entities_mut_for_test().insert(blocker);
+                if let Some(mission) = gate_mission {
+                    *sim.entities_mut_for_test()
+                        .mission_mut_for_test(id)
+                        .unwrap() = mission;
+                }
                 if let Some(facing) = turning_facing {
                     *sim.entities_mut_for_test()
                         .body_facing_mut_for_test(id)

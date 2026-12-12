@@ -305,8 +305,14 @@ impl Scene {
                 ],
                 "{label}: Location"
             );
+            let core = self
+                .sim
+                .substrate
+                .entities
+                .core_of(entity.stable_id())
+                .unwrap();
             assert_eq!(
-                entity.health.current(),
+                core.health().current(),
                 int(&native["health"]),
                 "{label}: health"
             );
@@ -314,12 +320,7 @@ impl Scene {
                 entity.building_power_health_sample(),
                 Some(int(&native["sampled_health"]))
             );
-            let status = self
-                .sim
-                .substrate
-                .entities
-                .status(entity.stable_id())
-                .unwrap();
+            let status = core.status();
             assert_eq!(
                 u8::from(status.is_object_alive()),
                 int(&native["alive"]) as u8

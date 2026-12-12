@@ -68,18 +68,26 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
         status
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(input["limbo"].as_i64().unwrap_or(0) != 0);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(100);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_raw(input["mission"].as_i64().unwrap() as i32),
+                queued: MissionId::from_raw(input["queued"].as_i64().unwrap_or(-1) as i32),
+                suspended: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
         let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-        actor.health.set_for_test(100);
-        actor.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_raw(input["mission"].as_i64().unwrap() as i32),
-            queued: MissionId::from_raw(input["queued"].as_i64().unwrap_or(-1) as i32),
-            suspended: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
         actor
             .mission_leaf
             .set_infantry_doing_verified(input["doing"].as_i64().unwrap() as i32)
@@ -236,10 +244,12 @@ fn rocketeer(input: &Value) -> (Simulation, RuleSet, u64) {
         .lifecycle_mut_for_test()
         .set_cell_marked_for_test(true);
     status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
-    let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    entity
-        .health
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
         .set_for_test(input["health"].as_i64().unwrap_or(125) as _);
+    let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
     entity.position.set_exact_z_leptons_for_test(Some(height));
     entity
         .mission_leaf
@@ -486,8 +496,12 @@ fn walk_consumer(input: &Value) -> (Simulation, RuleSet, u64) {
         .unwrap()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(100);
     let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    entity.health.set_for_test(100);
     entity
         .infantry
         .as_mut()
@@ -650,6 +664,11 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(125);
         let (actor, status) = sim
             .substrate
             .entities
@@ -659,7 +678,6 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
         status
             .lifecycle_mut_for_test()
             .set_cell_marked_for_test(true);
-        actor.health.set_for_test(125);
         actor.position.set_exact_z_leptons_for_test(Some(0));
         actor
             .infantry
@@ -792,8 +810,12 @@ fn finished_loop_with(
         .unwrap()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(100);
     let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    entity.health.set_for_test(100);
     let infantry = entity.infantry.as_mut().unwrap();
     infantry.set_is_prone_for_test(prone);
     infantry.set_fear_level_for_test(fear);

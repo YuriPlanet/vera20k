@@ -186,8 +186,12 @@ fn is_firewall_type(object: &ObjectType) -> bool {
 /// section its [`FirestormWallFrame`] and an `IsTrench` trench 0 whatever
 /// its health or occupants; anything else (-1) takes the ordinary frames
 /// (`0x0043EFC6`).
-pub(crate) fn ares_static_image_frame(entity: &GameEntity, object: &ObjectType) -> Option<i32> {
-    if entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Construction) {
+pub(crate) fn ares_static_image_frame(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    object: &ObjectType,
+) -> Option<i32> {
+    if mission.effective().known() == Some(crate::sim::mission::MissionType::Construction) {
         return None;
     }
     if is_firewall_type(object) {
@@ -885,19 +889,19 @@ pub(crate) fn ares_immolation(
     victim: u64,
     rules: &RuleSet,
 ) -> Option<Immolation> {
-    let (entity, status) = entities.get_with_status(victim)?;
-    let health = entity.health.current();
+    let (entity, core) = entities.get_with_core(victim)?;
+    let health = core.health().current();
     if health <= 0 {
         return None;
     }
     let coords = crate::sim::movement::ground_pose::object_get_coords(
         entity,
-        status.on_bridge(),
+        core.status().on_bridge(),
         resolved_terrain,
     );
     let height = crate::sim::movement::air_movement::current_fly_height(
         entity,
-        status.on_bridge(),
+        core.status().on_bridge(),
         resolved_terrain,
     );
     let globals = rules.ares_firestorm_globals();
@@ -1550,9 +1554,10 @@ impl Simulation {
                     effects,
                 );
                 self.object_placement_scope.close(bracket);
-                if let Some(entity) = self.substrate.entities.get_mut(section) {
+                if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(section) {
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         entity,
+                        mission,
                         crate::sim::mission::MissionId::from_known(
                             crate::sim::mission::MissionType::Construction,
                         ),

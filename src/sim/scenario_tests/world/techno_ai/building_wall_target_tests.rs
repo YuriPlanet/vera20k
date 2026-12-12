@@ -149,12 +149,11 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
         };
         let before = scene
             .sim
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(scene.building)
-            .unwrap()
-            .mission
-            .clone();
+            .mission(scene.building)
+            .unwrap();
         let rng = (
             scene.sim.test_parts().main_rng.logical_state(),
             scene.sim.test_parts().scenario_rng.logical_state(),
@@ -175,13 +174,19 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
             (!blocked).then_some(requested),
             "{wall_owner:?} endpoint={endpoint}"
         );
-        let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
+        let (entity, hot) = scene
+            .sim
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_hot(scene.building)
+            .unwrap();
         assert_eq!(
             entity.seldom.weapon_burst_for_test().index(),
             if blocked { cleared(&scene.rules) } else { 7 }
         );
         assert_eq!(
-            entity.mission, before,
+            hot.mission(), before,
             "the setter does not change mission/timer state"
         );
         assert_eq!(
@@ -218,13 +223,19 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
         .is_ok()
     );
     assert_eq!(scene.target(), None);
-    let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
+    let mission = scene
+        .sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(scene.building)
+        .unwrap();
     assert_eq!(
-        entity.mission.current(),
+        mission.current(),
         MissionId::from_known(MissionType::Guard)
     );
     assert_eq!(
-        entity.mission.queued(),
+        mission.queued(),
         MissionId::from_known(MissionType::Attack)
     );
     assert_eq!(
@@ -250,11 +261,11 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
     assert_eq!(
         scene
             .sim
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(scene.building)
+            .mission(scene.building)
             .unwrap()
-            .mission
             .current(),
         MissionId::from_known(MissionType::Guard),
         "Attack's null-target arm returns to Guard on its first visit"
@@ -289,13 +300,19 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             &scene.rules,
         ) });
         scene.sim.apply_call_follow_ups_for_test(&scene.rules);
-        let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
+        let (entity, hot) = scene
+            .sim
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_hot(scene.building)
+            .unwrap();
         assert_eq!(
-            entity.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::Attack)
         );
         assert_eq!(
-            entity.mission.suspended(),
+            hot.mission().suspended(),
             MissionId::from_known(MissionType::Guard)
         );
         assert_eq!(
@@ -346,10 +363,16 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
             .unwrap()
     );
     assert_eq!(scene.target(), None);
-    let entity = scene.sim.test_parts().substrate.entities.get(scene.building).unwrap();
+    let (entity, hot) = scene
+        .sim
+        .test_parts()
+        .substrate
+        .entities
+        .get_with_hot(scene.building)
+        .unwrap();
     assert_eq!(entity.seldom.weapon_burst_for_test().index(), cleared(&scene.rules));
     assert_eq!(
-        entity.mission.current(),
+        hot.mission().current(),
         MissionId::from_known(MissionType::Guard)
     );
 }
@@ -386,11 +409,11 @@ fn damage_retaliation_keeps_wall_geometry_through_the_mission_override() {
     assert_eq!(
         scene
             .sim
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(scene.building)
+            .mission(scene.building)
             .unwrap()
-            .mission
             .current(),
         MissionId::from_known(MissionType::Attack),
         "the override itself still happens"

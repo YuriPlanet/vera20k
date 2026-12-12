@@ -560,10 +560,10 @@ fn the_nearest_own_reactor_with_room_takes_the_foot() {
 
     assert!(seek(&mut sim, &rules, foot));
 
-    let entity = sim.substrate.entities.get(foot).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(foot).unwrap();
     assert!(entity.seldom.building_entry.should_enter_absorber());
     assert_eq!(
-        entity.mission.queued(),
+        hot.mission().queued(),
         MissionId::from_known(MissionType::Enter)
     );
     assert_eq!(
@@ -810,7 +810,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     }
 
     let held = serde_json::to_value(entity(&sim, reactor).passenger_role().cargo()).unwrap();
-    let health = entity(&sim, passenger).health.current();
+    let health = sim.substrate.entities.health(passenger).unwrap().current();
     let mut expected_rng = sim.scenario_rng.clone();
     expected_rng.next_range_u32_inclusive(0, 2);
     let rate_only_state = expected_rng.logical_state();
@@ -832,7 +832,10 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
         Some(reactor)
     );
     assert!(sim.substrate.entities.in_limbo(passenger));
-    assert_eq!(entity(&sim, passenger).health.current(), health);
+    assert_eq!(
+        sim.substrate.entities.health(passenger).unwrap().current(),
+        health
+    );
     assert_eq!(sim.scenario_rng.logical_state(), rate_only_state);
     assert!(!sim.sound_events.iter().any(|event| matches!(
         event,
@@ -994,7 +997,7 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
 
     let cargo_before =
         serde_json::to_value(entity(&sim, reactor).passenger_role().cargo()).unwrap();
-    let health_before = entity(&sim, passenger).health.current();
+    let health_before = sim.substrate.entities.health(passenger).unwrap().current();
     sim.substrate
         .entities
         .status_mut_for_test(passenger)
@@ -1023,7 +1026,10 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
         Some(reactor)
     );
     assert!(sim.substrate.entities.in_limbo(passenger));
-    assert_eq!(released.health.current(), health_before);
+    assert_eq!(
+        sim.substrate.entities.health(passenger).unwrap().current(),
+        health_before
+    );
     assert_eq!(sim.scenario_rng.logical_state(), expected_state);
     assert!(!sim.power_states[&owner].power_recheck_for_test());
 }
@@ -1155,10 +1161,10 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     assert!(garrison_seek(&mut sim, &rules, infantry));
     assert!(!garrison_seek(&mut sim, &rules, tank));
 
-    let foot = entity(&sim, infantry);
+    let (foot, foot_hot) = sim.substrate.entities.get_with_hot(infantry).unwrap();
     assert!(foot.seldom.building_entry.should_enter_occupiable());
     assert_eq!(
-        foot.mission.current(),
+        foot_hot.mission().current(),
         MissionId::from_known(MissionType::Capture)
     );
     assert!(matches!(
@@ -1179,9 +1185,8 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     }
     sim.substrate
         .entities
-        .get_mut(far)
+        .health_mut_for_test(far)
         .unwrap()
-        .health
         .set_for_test(100);
     // Ares 3.0 10017060 (hook 0x457D58) refuses a red building only when it
     // is civilian (TechLevel -1).
@@ -1337,13 +1342,13 @@ fn the_guard_head_garrison_seek_answers_captures_rate() {
         &mut crate::sim::world::ObjectAiCtx::default(),
     );
 
-    let foot = entity(&sim, infantry);
+    let foot_mission = sim.substrate.entities.mission(infantry).unwrap();
     assert_eq!(
-        foot.mission.current(),
+        foot_mission.current(),
         MissionId::from_known(MissionType::Capture)
     );
     assert_eq!(
-        foot.mission.dispatch_timer(),
+        foot_mission.dispatch_timer(),
         crate::sim::mission::timer::MissionDispatchTimer::from_raw(now as i32, 14)
     );
     assert_eq!(sim.scenario_rng.logical_state(), before_rng);
@@ -1439,9 +1444,9 @@ fn the_nearest_free_own_tank_bunker_takes_the_tank() {
 
     assert!(tank_bunker_seek(&mut sim, &rules, tank));
 
-    let foot = entity(&sim, tank);
+    let (foot, foot_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
     assert_eq!(
-        foot.mission.current(),
+        foot_hot.mission().current(),
         MissionId::from_known(MissionType::Enter)
     );
     assert_eq!(foot.seldom.radio_contacts.slot(0), Some(free));
@@ -1463,9 +1468,9 @@ fn a_refused_foot_or_a_held_tank_bunker_gets_no_order() {
     let unarmed = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
     let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 14);
     for id in [drone, unarmed, infantry] {
-        let mission = entity(&sim, id).mission.clone();
+        let mission = sim.substrate.entities.mission(id).unwrap();
         assert!(!tank_bunker_seek(&mut sim, &rules, id));
-        assert_eq!(entity(&sim, id).mission, mission);
+        assert_eq!(sim.substrate.entities.mission(id).unwrap(), mission);
         assert_eq!(entity(&sim, id).bunker.link(), BunkerLink::None);
         assert!(entity(&sim, id).seldom.radio_contacts.is_empty());
     }
@@ -1479,12 +1484,12 @@ fn a_refused_foot_or_a_held_tank_bunker_gets_no_order() {
         .bunker
         .set_bunker_occupant_for_test(Some(occupant));
     let tank = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 12, 16);
-    let mission = entity(&sim, tank).mission.clone();
+    let mission = sim.substrate.entities.mission(tank).unwrap();
 
     assert!(!tank_bunker_seek(&mut sim, &rules, tank));
 
-    let foot = entity(&sim, tank);
-    assert_eq!(foot.mission, mission);
+    let (foot, foot_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+    assert_eq!(foot_hot.mission(), mission);
     assert_eq!(foot.navigation.nav_com(), None);
     assert_eq!(foot.bunker.link(), BunkerLink::None);
     assert!(foot.seldom.radio_contacts.is_empty());
@@ -1715,7 +1720,7 @@ fn nearest_occupiable_production_matches_native_controls() {
         );
         if returned {
             assert_eq!(
-                actor.mission.current(),
+                sim.substrate.entities.mission(actor.stable_id()).unwrap().current(),
                 MissionId::from_known(MissionType::Capture),
                 "row {number}: mission"
             );

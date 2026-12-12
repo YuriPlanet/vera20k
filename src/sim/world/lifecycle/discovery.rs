@@ -399,7 +399,9 @@ pub(super) fn record_techno_discovery(
     } else {
         history.owned_by_current_house
     };
-    let entity = entities.get_mut(stable_id).expect("discovered Techno");
+    let (entity, mission) = entities
+        .get_mut_with_mission(stable_id)
+        .expect("discovered Techno");
     if admitted_network_views != 0 {
         // One native noncampaign CellPUT is known by every represented
         // PlayerPtr. Stamp those admissions before callbacks, so an
@@ -427,11 +429,12 @@ pub(super) fn record_techno_discovery(
         entity.seldom.discovery.discovered_by_current_house = true;
     }
     if !controlled
-        && entity.mission.effective().known()
+        && mission.effective().known()
             == Some(crate::rules::mission_data::MissionType::Ambush)
     {
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
+            mission,
             crate::sim::mission::MissionId::from_known(
                 crate::rules::mission_data::MissionType::Hunt,
             ),
@@ -540,8 +543,9 @@ fn building_discovery_tail(
     // Both arms ask Get_Mission (vt+0x184 = 0x005B3040: current, else
     // queued; the computer arm's at 0x0044D679), so a placed building
     // whose Unlimbo queued Construction stays shut until it is built.
-    let effective_construction = entity.mission.effective().known() == construction;
-    let queued_construction = entity.mission.queued().known() == construction;
+    let mission = entities.mission(id)?;
+    let effective_construction = mission.effective().known() == construction;
+    let queued_construction = mission.queued().known() == construction;
     let controlled = houses
         .get(&owner)
         .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));

@@ -641,8 +641,8 @@ fn walk_null_setter_matches_original_caller_rows() {
         let input = &row["input"];
         let (mut sim, mut rules, actor, victim) = walk_attack_scene();
         rules.general.blockage_path_delay_ticks = 22;
-        let e = sim.substrate.entities.get_mut(actor).unwrap();
-        e.mission.apply_test_fixture(MissionTestFixture {
+        let (e, mission) = sim.substrate.entities.get_mut_with_mission(actor).unwrap();
+        mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(input["mission"].as_i64().unwrap_or(1) as i32),
             queued: MissionId::NONE,
             suspended: MissionId::NONE,

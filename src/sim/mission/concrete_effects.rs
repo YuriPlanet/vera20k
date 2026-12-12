@@ -495,6 +495,11 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             requested,
             Some((self.rules, &sim.interner)),
         );
+        let mission = sim
+            .substrate
+            .entities
+            .mission(prepared.receiver)
+            .expect("preflight guaranteed receiver");
         let (entity, attack_target, passive_scan) = sim
             .substrate
             .entities
@@ -506,6 +511,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         }
         if represented_assign_target_admitted(
             entity,
+            mission,
             attack_target,
             passive_scan,
             requested,
@@ -797,7 +803,7 @@ impl Simulation {
             actor.category(),
             crate::map::entities::EntityCategory::Structure
         );
-        if actor.mission.current().known() == Some(super::MissionType::Selling) {
+        if substrate.entities.current_mission(receiver) == Some(super::MissionType::Selling) {
             return;
         }
         // Production callers carry rules. A bare-storage fixture without the
@@ -833,9 +839,9 @@ pub fn assign_target_commits(
 ) -> bool {
     match requested {
         Some(TargetKind::Entity(id)) => {
-            if let Some((target, status)) = entities.get_with_status(id) {
-                status.is_object_alive()
-                    && target.health.current() != 0
+            if let Some((target, core)) = entities.get_with_core(id) {
+                core.status().is_object_alive()
+                    && core.health().current() != 0
                     && !target.sinking.is_active()
                     && !(target.category() == crate::map::entities::EntityCategory::Infantry
                         && target.mission_leaf.as_infantry().is_some_and(|leaf| {
@@ -913,6 +919,7 @@ pub(crate) fn assign_target_stored(
 /// use [`represented_assign_target_admitted`] for those.
 pub(crate) fn represented_assign_target(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
     attack_target: &mut crate::sim::combat::TarCom,
     passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
@@ -925,6 +932,7 @@ pub(crate) fn represented_assign_target(
     );
     represented_assign_target_admitted(
         entity,
+        mission,
         attack_target,
         passive_scan,
         requested,
@@ -959,6 +967,7 @@ pub(crate) fn represented_assign_target(
 /// (NPatch issue #2945) and still resets a completed one; Ares's wins.
 pub(crate) fn represented_assign_target_admitted(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
     attack_target: &mut crate::sim::combat::TarCom,
     passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
@@ -985,7 +994,10 @@ pub(crate) fn represented_assign_target_admitted(
     // store) and keeps the ammo.
     let requested = if requested.is_some()
         && entity.seldom.type_facts.spawned_non_missile_aircraft()
-        && matches!(crate::sim::aircraft::attack_state(entity), Some(5..=9))
+        && matches!(
+            crate::sim::aircraft::attack_state(entity, mission),
+            Some(5..=9)
+        )
         && let Some(ammo) = entity.ammo_mut()
         && ammo.current() != 0
     {
@@ -1143,19 +1155,21 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
             } => requested_target == requested,
             ConcreteSetterRequest::Destination { .. } => false,
         });
-        let (entity, attack_target) = sim
+        let (entity, mut hot) = sim
             .substrate
             .entities
-            .get_mut_with_attack_target(prepared.receiver)
+            .hot_slot_mut(prepared.receiver)
             .expect("preflight guaranteed receiver");
+        let mission = hot.mission();
         self.events.push(ConcreteEffectEvent::Target {
             receiver: prepared.receiver,
             requested,
-            mission_current: entity.mission.current(),
-            suspended_mission: entity.mission.suspended(),
+            mission_current: mission.current(),
+            suspended_mission: mission.suspended(),
             archived_target: entity.seldom.suspended_attack_target.target(),
             archived_destination: entity.navigation.suspended_nav_com(),
         });
+        let attack_target = hot.attack_target_mut();
         if attack_target.target() != requested {
             let note = entity.note_names();
             attack_target.set(requested, note);
@@ -1182,15 +1196,15 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
             .substrate
             .entities
             .attack_target_of(prepared.receiver);
-        let entity = sim
+        let (entity, mission) = sim
             .substrate
             .entities
-            .get_mut(prepared.receiver)
+            .get_mut_with_mission(prepared.receiver)
             .expect("preflight guaranteed receiver");
         self.events.push(ConcreteEffectEvent::Destination {
             receiver: prepared.receiver,
             requested,
-            mission_current: entity.mission.current(),
+            mission_current: mission.current(),
             installed_target,
         });
         entity.navigation.set_nav_com_aux_for_test(None);

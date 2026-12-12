@@ -1515,16 +1515,16 @@ fn build_planning_draw_graph(
             continue;
         };
         // `visible` above admitted only a live actor.
-        let Some((entity, status)) = entities.get_with_status(actor_id) else {
+        let Some((entity, hot)) = entities.get_with_hot(actor_id) else {
             continue;
         };
         let actor_coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            status.on_bridge(),
+            hot.status().on_bridge(),
             terrain,
         );
         use crate::sim::mission::MissionType;
-        let mission = entity.mission.effective().known();
+        let mission = hot.mission().effective().known();
         // 63BE10/63BF68 suppress Guard and an idle AreaGuard. These
         // paths already have a plan, satisfying63BF7E's route gate.
         let area_guard_idle = mission == Some(MissionType::AreaGuard)
@@ -1549,7 +1549,7 @@ fn build_planning_draw_graph(
                 bright: false,
             });
         let (has_mega_target, mega_target) = entity.seldom.mega_mission.planning_draw_target();
-        let in_limbo = status.in_limbo();
+        let in_limbo = hot.status().in_limbo();
         let marker_only = if in_limbo {
             current_leg.as_ref().map(|leg| leg.target)
         } else {
@@ -3303,10 +3303,10 @@ fn planning_promote_patrol(
 /// PlanMgr638C70 tests effective mission and the TarCom token type.
 fn planning_commit_starts(entities: &EntityStore, actor: u64) -> bool {
     use crate::sim::{combat::TargetKind, mission::MissionType};
-    let Some(entity) = entities.get(actor) else {
+    let Some(mission) = entities.mission(actor) else {
         return false;
     };
-    match entity.mission.effective().known() {
+    match mission.effective().known() {
         Some(MissionType::Guard) => true,
         Some(MissionType::Attack) => entities
             .attack_target_of(actor)

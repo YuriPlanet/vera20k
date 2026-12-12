@@ -153,10 +153,11 @@ impl Session {
         for &id in order.actors() {
             if !sim
                 .entities()
-                .get_with_status(id)
-                .is_some_and(|(actor, status)| {
+                .get_with_hot(id)
+                .is_some_and(|(actor, hot)| {
+                    let status = hot.status();
                     actor.owner() == self.house
-                        && actor.is_alive()
+                        && hot.is_alive()
                         && status.is_active()
                         && !status.in_limbo()
                 })
@@ -167,10 +168,10 @@ impl Session {
         for &id in order.referenced() {
             if !sim
                 .entities()
-                .get_with_status(id)
-                .is_some_and(|(target, status)| {
-                    target.is_alive()
-                        && !status.in_limbo()
+                .get_with_hot(id)
+                .is_some_and(|(target, hot)| {
+                    hot.is_alive()
+                        && !hot.status().in_limbo()
                         && (target.owner() == self.house
                             || sim.fog().is_cell_visible(
                                 self.house,
@@ -377,8 +378,8 @@ impl Session {
         };
         let mut units = Vec::new();
         let mut contacts = Vec::new();
-        for (entity, status) in sim.entities().values_with_status() {
-            if !entity.is_alive() || status.in_limbo() {
+        for (id, entity, hot) in sim.entities().iter_with_hot() {
+            if !hot.is_alive() || hot.status().in_limbo() {
                 continue;
             }
             let (x, y) = (entity.position.rx(), entity.position.ry());
@@ -390,13 +391,13 @@ impl Session {
                 continue;
             };
             rows.push(Object {
-                id: entity.stable_id(),
+                id,
                 type_name: names.resolve(entity.type_ref()).to_owned(),
                 owner: names.resolve(entity.owner()).to_owned(),
                 category: entity.category(),
                 x,
                 y,
-                health: entity.health.current(),
+                health: hot.health().current(),
             });
         }
         let registry = sim.production().factories();

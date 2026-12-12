@@ -276,25 +276,14 @@ fn mcv_deploy_preserves_group_and_refused_deploy_keeps_original_member() {
     // Continue the genuinely deployed yard through its stock buildup and
     // the ordinary ground-click repack, to a third stable identity.
     for _ in 0..600 {
-        if !runtime
-            .simulation
-            .entities()
-            .get(yard)
-            .unwrap()
-            .building_up()
-        {
+        let (yard_entity, yard_hot) = runtime.simulation.entities().get_with_hot(yard).unwrap();
+        if !yard_entity.building_up(yard_hot.mission()) {
             break;
         }
         frame(&mut runtime, &mut input, vec![]);
     }
-    assert!(
-        !runtime
-            .simulation
-            .entities()
-            .get(yard)
-            .unwrap()
-            .building_up()
-    );
+    let (yard_entity, yard_hot) = runtime.simulation.entities().get_with_hot(yard).unwrap();
+    assert!(!yard_entity.building_up(yard_hot.mission()));
     let unit = repack(&mut runtime, &mut input, yard);
     assert_ne!(unit, original);
     assert_recall_and_saved_view(&mut runtime, &mut input, unit, reserve);

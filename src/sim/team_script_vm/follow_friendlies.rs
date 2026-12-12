@@ -61,13 +61,23 @@ pub(super) fn team_follow_friendly_center(
     let mut best = None;
     let mut best_distance = -1;
     for category in [EntityCategory::Unit, EntityCategory::Infantry] {
-        for (candidate, status) in entities.values_of_category_with_status(category) {
+        for slot in entities.live_slots() {
+            if slot.category() != category {
+                continue;
+            }
+            let status = slot.status();
+            let health = slot.hot().health();
             if !member_is_live(
-                candidate,
                 status,
+                health,
                 object_placement_scope_active(object_placement_scope_depth),
-            )
-                || teams.member_team.get(&candidate.stable_id()) == Some(&team_id)
+            ) {
+                continue;
+            }
+            let Some(candidate) = slot.entity() else {
+                continue;
+            };
+            if teams.member_team.get(&candidate.stable_id()) == Some(&team_id)
                 // 6EAF7E/6EB079: the CANDIDATE asks whether the team
                 // owner is allied. Do not turn this into a mutual test.
                 || !alliances
@@ -163,12 +173,13 @@ impl SimTeamFollowFriendlies for Simulation {
             member = team.next_member_after(id);
             let initiated = team.member_initiated(position, id);
             position += 1;
-            let Some((entity, status)) = self.entities().get_with_status(id) else {
+            let Some((entity, core)) = self.entities().get_with_core(id) else {
                 continue;
             };
             if !member_is_live_joined(
                 entity,
-                status,
+                core.status(),
+                core.health(),
                 initiated,
                 self.object_placement_scope_active(),
             ) {
@@ -190,7 +201,7 @@ impl SimTeamFollowFriendlies for Simulation {
             let Some(target) = self.entities().attack_target_of(friendly) else {
                 continue;
             };
-            let Some(entity) = self.entities().get(id) else {
+            let Some((entity, hot)) = self.entities().get_with_hot(id) else {
                 continue;
             };
             if is_moving(entity) == Some(false)
@@ -199,7 +210,7 @@ impl SimTeamFollowFriendlies for Simulation {
                     .is_some_and(|object| {
                         is_armed(entity, object, self.entities(), rules, self.interner())
                     })
-                && entity.mission.effective() == MissionId::from_known(MissionType::Guard)
+                && hot.mission().effective() == MissionId::from_known(MissionType::Guard)
             {
                 // Queue only, not Commence: the ordinary mission owner
                 // decides when this queued Attack becomes current.

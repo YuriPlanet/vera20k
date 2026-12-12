@@ -1304,16 +1304,16 @@ impl OpeningCapture {
             } else { None },
             "encounter_entities": if matches!(self.target, OpeningTarget::SovietTick(_) | OpeningTarget::SovietNavy(_) | OpeningTarget::SovietGroups(_) | OpeningTarget::SovietFortresses(_)) {
                 let sim = &match_state.sim_runtime.runtime().context("encounter runtime")?.simulation;
-                Some(sim.entities().iter_sorted().map(|(id, entity)| {
-                    let status = sim.entities().status(id).unwrap_or_default();
+                Some(sim.entities().iter_with_hot().map(|(id, entity, hot)| {
+                    let status = hot.status();
                     json!({
-                    "id": entity.stable_id(), "type": sim.interner().resolve(entity.type_ref()),
+                    "id": id, "type": sim.interner().resolve(entity.type_ref()),
                     "owner": sim.interner().resolve(entity.owner()), "active": status.is_active(),
                     "limbo": status.in_limbo(),
                     "cell": [entity.position.rx(), entity.position.ry()],
-                    "health": entity.health.current(), "mission": format!("{:?}", entity.mission),
+                    "health": hot.health().current(), "mission": format!("{:?}", hot.mission()),
                     "group": entity.object_group(),
-                    "target": format!("{:?}", sim.entities().attack_target(id).unwrap_or_default()),
+                    "target": format!("{:?}", hot.attack_target()),
                     "spawn_manager": entity.spawn_manager(),
                 })
                 }).collect::<Vec<_>>())
@@ -1375,10 +1375,10 @@ fn opening_observation(
     let mut flashing = Vec::new();
     let mut building_receivers = Vec::new();
     let mut aircraft = Vec::new();
-    for (_, entity) in sim
+    for (_, entity, core) in sim
         .entities()
-        .iter_sorted()
-        .filter(|&(id, _)| sim.entities().is_active(id))
+        .iter_with_core()
+        .filter(|&(_, _, core)| core.status().is_active())
     {
         let name = sim.interner().resolve(entity.type_ref()).to_owned();
         *active_types.entry(name.clone()).or_default() += 1;
@@ -1391,7 +1391,7 @@ fn opening_observation(
                 "voxel": entity.is_voxel(),
                 "display_layer": sim.display_layers().layer_of(entity.stable_id()).map(|layer| layer.index()),
                 "crashing": entity.crash.is_crashing(),
-                "health": entity.health.current(),
+                "health": core.health().current(),
             }));
         }
         if entity.category() == crate::map::entities::EntityCategory::Structure {
@@ -1401,7 +1401,7 @@ fn opening_observation(
                 "id": entity.stable_id(), "type": name,
                 "owner": sim.interner().resolve(entity.owner()),
                 "cell": [entity.position.rx(), entity.position.ry()],
-                "health": entity.health.current(),
+                "health": core.health().current(),
                 "estimated_health": sim
                     .entities()
                     .estimated_health(entity.stable_id())

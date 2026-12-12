@@ -62,6 +62,7 @@ fn resolve_once(
     let snap = build_attacker_snapshot(
         attacker,
         entities.body_facing(1).unwrap(),
+        entities.mission(1).unwrap(),
         attack,
         None,
     );

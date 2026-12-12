@@ -117,10 +117,11 @@ pub fn begin_ship_sinking(
     call_follow_ups: &mut CallFollowUps,
     id: u64,
 ) {
-    let Some((entity, status)) = entities.get_mut_with_status(id) else {
+    let Some((entity, mut hot)) = entities.hot_slot_mut(id) else {
         return;
     };
-    entity.health.set(1);
+    let (status, health) = hot.status_and_health_mut();
+    health.set(1);
     status.lifecycle_mut().restore_alive();
     entity.sinking.active = true;
     // The Stun is this start's last act: left for the world caller

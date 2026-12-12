@@ -672,13 +672,13 @@ fn sell_starts_the_selling_mission_or_falls_back_to_kill() {
         .spawn_object("BARR", "Americans", 10, 10, 0, &rules)
         .expect("BARR spawns");
     tick(&mut sim, &rules, 2);
-    let (entity, status) = sim
+    let (_, hot) = sim
         .entities()
-        .get_with_status(building)
+        .get_with_hot(building)
         .expect("the building lives");
-    assert!(status.is_object_alive());
+    assert!(hot.status().is_object_alive());
     assert_eq!(
-        entity.mission.current().known(),
+        hot.mission().current().known(),
         Some(crate::sim::mission::MissionType::Selling),
         "the trigger queues and commences Selling"
     );

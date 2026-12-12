@@ -503,7 +503,7 @@ impl SellBackGates {
         rules: &RuleSet,
         id: u64,
     ) -> Option<Self> {
-        let entity = entities.get(id)?;
+        let (entity, hot) = entities.get_with_hot(id)?;
         if entity.category() != EntityCategory::Structure {
             return None;
         }
@@ -514,7 +514,7 @@ impl SellBackGates {
             firestorm_wall: rules
                 .object(type_id)
                 .is_some_and(|object| object.firestorm_wall),
-            selling: entity.mission.effective().known() == Some(MissionType::Selling),
+            selling: hot.mission().effective().known() == Some(MissionType::Selling),
             c4: entity.building.pending_c4_detonation.pending().is_some(),
         })
     }
@@ -698,10 +698,10 @@ pub(crate) fn begin_selling(
     };
     let control = rules.buildup_control(type_id);
     let sell_rate = rules.ares_form().then(|| rules.buildup_sell_rate(type_id));
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, mission)) = substrate.entities.get_mut_with_mission(id) else {
         return;
     };
-    if entity.mission.current() != selling {
+    if mission.current() != selling {
         return;
     }
     entity.bind_building_construction_control(control);
@@ -753,17 +753,18 @@ pub fn player_sell_type_admits(
 /// (`0x00449512`; its owner test, House `+0x1FA`, reads a flag only the
 /// House constructor writes, 0).
 pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, hot)) = sim.substrate.entities.get_with_hot(id) else {
         return false;
     };
     let Some(object) = sim.object_type(entity.type_ref(), rules) else {
         return false;
     };
+    let mission = hot.mission();
     let buildup_sale = rules.has_buildup(&object.id)
         && !entity.in_construction_bstate()
-        && !entity.building_up()
+        && !entity.building_up(mission)
         && !matches!(
-            entity.mission.effective().known(),
+            mission.effective().known(),
             Some(MissionType::Selling | MissionType::Construction)
         );
     let ares = rules.ares_form();
@@ -804,14 +805,20 @@ pub(crate) fn archive_less_sale(
     rules: &RuleSet,
     type_id: &str,
     entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
 ) -> bool {
-    entity.building_down() && undeploy_target(rules, type_id).is_some() && !sale_archive(entity)
+    entity.building_down(mission)
+        && undeploy_target(rules, type_id).is_some()
+        && !sale_archive(entity, mission)
 }
 
 /// The building's ArchiveTarget (`+0x218`); the player's undeploy order
 /// stands for the click that sets one.
-fn sale_archive(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    entity.archive_target().is_some() || entity.sale_is_undeploy_order()
+fn sale_archive(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> bool {
+    entity.archive_target().is_some() || entity.sale_is_undeploy_order(mission)
 }
 
 /// Sell's undeploy test (`0x0044A8DF`, `0x0044A7CF`, `0x00449CEA`): an
@@ -828,9 +835,10 @@ fn qualifying_undeploy(
     rules: &RuleSet,
     id: u64,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return false;
     };
+    let mission = hot.mission();
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
@@ -841,12 +849,12 @@ fn qualifying_undeploy(
         return true;
     }
     session.rule_policy().allows_construction_yard_redeploy()
-        && sale_archive(entity)
+        && sale_archive(entity, mission)
         && construction_yard_redeploy_core_gate(
             session,
             entity,
             owner_is_human(session, houses, entity.owner())
-                || entity.sale_admitted_delegated_redeploy(),
+                || entity.sale_admitted_delegated_redeploy(mission),
         )
 }
 
@@ -1134,18 +1142,19 @@ pub(crate) fn sell_stage_one(
         spawned
     };
     let now = sim.session.binary_frame() as i32;
-    if let Some((building, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
-        let mut status = building.mission.handler_state();
-        if building.building_down() {
+    if let Some((building, mut hot)) = sim.substrate.entities.hot_slot_mut(id) {
+        let mission = hot.mission();
+        let mut status = mission.handler_state();
+        if building.building_down(mission) {
             // Ares 3.0 BuildingClass_Mi_Selling_Crew (1005C530, hook
             // 0x44A8A2): the building remembers that its survivors are out
             // (NoSurvivor), so its death during the pack-up spawns none.
             if rules.marks_sold_building_survivors_out() {
                 building.building.no_survivor.mark();
             }
-            building.begin_building_pack_up_stage_two(stage, &mut status, now);
+            building.begin_building_pack_up_stage_two(hot.stage_mut(), mission, &mut status, now);
         }
-        building.mission.set_handler_state(status);
+        hot.mission_mut().set_handler_state(status);
     }
     spawned
 }
@@ -1164,10 +1173,14 @@ fn sale_survivors(
     id: u64,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some((skip, cells)) = sim.substrate.entities.get(id).and_then(|entity| {
-        let object = sim.object_type(entity.type_ref(), rules)?;
-        Some((
-            sale_archive(entity) && undeploys(rules, object),
+    let Some((skip, cells)) =
+        sim.substrate
+            .entities
+            .get_with_hot(id)
+            .and_then(|(entity, hot)| {
+                let object = sim.object_type(entity.type_ref(), rules)?;
+                Some((
+                    sale_archive(entity, hot.mission()) && undeploys(rules, object),
             crate::sim::crew_survival::foundation_cells(
                 entity.position.rx(),
                 entity.position.ry(),
@@ -1380,8 +1393,8 @@ pub fn sell_building_now_for_test(sim: &mut Simulation, rules: &RuleSet, id: u64
     ) || sim
         .substrate
         .entities
-        .get(id)
-        .is_none_or(|building| !building.building_down())
+        .get_with_hot(id)
+        .is_none_or(|(building, hot)| !building.building_down(hot.mission()))
     {
         return false;
     }
@@ -1433,8 +1446,8 @@ pub fn sell_building_now_for_test(sim: &mut Simulation, rules: &RuleSet, id: u64
     if sim
         .substrate
         .entities
-        .get(id)
-        .is_none_or(|building| building.mission.handler_state() < 2)
+        .mission(id)
+        .is_none_or(|mission| mission.handler_state() < 2)
     {
         return false;
     }

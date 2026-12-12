@@ -954,9 +954,10 @@ mod receiver {
             rules,
         );
         for target in targets {
-            let Some((victim, status)) = substrate.entities.get_with_status(target) else {
+            let Some((victim, core)) = substrate.entities.get_with_core(target) else {
                 continue;
             };
+            let status = core.status();
             let Some(kind) = interner.object_type(victim.type_ref(), rules) else {
                 continue;
             };
@@ -970,7 +971,7 @@ mod receiver {
             });
             if status.in_limbo()
                 || !status.is_object_alive()
-                || victim.health.current() <= 0
+                || !core.is_alive()
                 || !extension.can_affect_house(
                     source_house.is_some(),
                     source_house == Some(victim.owner()),

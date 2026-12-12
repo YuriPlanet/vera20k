@@ -50,14 +50,14 @@ pub(crate) fn apply_foot_radiation(
     if !radiation_delay_admits(world.session.binary_frame(), rules) {
         return None;
     }
-    let entity = world.substrate.entities.get(stable_id)?;
+    let (entity, core) = world.substrate.entities.get_with_core(stable_id)?;
     // NPATCH (#2950, NPExt changelog item 38): an infantryman already at
     // Health 0 is a corpse in his InfDeath=1/2 death sequence; native
     // TechnoClass::ReceiveDamage reports Dead again (0x0070202E), so
     // radiation re-ran the death ladder. The corpse takes no radiation.
     if rules.spares_dead_infantry_from_radiation()
         && entity.category() == EntityCategory::Infantry
-        && entity.health.current() <= 0
+        && !core.is_alive()
     {
         return None;
     }
@@ -69,12 +69,8 @@ pub(crate) fn apply_foot_radiation(
             .object_type(entity.type_ref(), rules)
             .and_then(|object| object.promotion_abilities())
             .is_some_and(|abilities| abilities.rad_immune(entity.veterancy.raw()));
-    let immune_to_radiation = world
-        .substrate
-        .entities
-        .mover_facts(stable_id)
-        .is_some_and(|facts| facts.immune_to_radiation());
-    let status = world.substrate.entities.status(stable_id).unwrap_or_default();
+    let immune_to_radiation = core.mover_facts().immune_to_radiation();
+    let status = core.status();
     if !matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft

@@ -391,9 +391,9 @@ fn per_cell_partner_fixture(
         dispatch_timer: MissionDispatchTimer::from_raw(3, 90),
     };
     sim.substrate.entities.change_owner(1, owner);
-    let unit = sim.substrate.entities.get_mut(1).unwrap();
+    let (unit, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
     unit.set_type_ref_for_test(type_ref);
-    unit.mission.apply_test_fixture(guard);
+    hot.mission_mut().apply_test_fixture(guard);
     assert!(unit.locomotor.as_mut().unwrap().store_track_head(
         crate::sim::movement::track_process::TrackFamily::Drive,
         None
@@ -420,9 +420,13 @@ fn per_cell_partner_fixture(
         .seldom
         .type_facts
         .set_foundation_for_test("1x1".into());
-    producer.mission.apply_test_fixture(guard);
     let producer_id = producer.stable_id();
     sim.substrate.entities.insert(producer);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(producer_id)
+        .unwrap()
+        .apply_test_fixture(guard);
     let status = sim
         .substrate
         .entities
@@ -543,8 +547,9 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
     }
 
     fn observed(sim: &Simulation, tank: u64, depot: u64, other: Option<u64>) -> Value {
-        let (unit, unit_status) = sim.substrate.entities.get_with_status(tank).unwrap();
-        let building = sim.substrate.entities.get(depot).unwrap();
+        let (unit, unit_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+        let unit_status = unit_hot.status();
+        let (building, building_hot) = sim.substrate.entities.get_with_hot(depot).unwrap();
         let house = &sim.houses[&unit.owner()];
         let name = |id: Option<u64>| match id {
             None => Value::Null,
@@ -585,12 +590,12 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         json!({
             "frame": sim.session.binary_frame(),
             "unit_coordinate": [at.x,at.y,at.z],
-            "health": unit.health.current(),
+            "health": unit_hot.health().current(),
             "estimate": sim.substrate.entities.estimated_health(unit.stable_id()).unwrap().get(),
             "balance": house.economy().credits(),
             "spent": house.economy().spent_credits(),
-            "unit_mission": unit.mission.current().raw(),
-            "unit_queued": unit.mission.queued().raw(),
+            "unit_mission": unit_hot.mission().current().raw(),
+            "unit_queued": unit_hot.mission().queued().raw(),
             "unit_nav": nav(unit.navigation.nav_com()),
             "unit_nav_aux": nav(unit.navigation.nav_com_aux()),
             "unit_archive": target(unit.archive_target()),
@@ -599,10 +604,10 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             "building_contacts": (0..building.seldom.radio_contacts.capacity()).map(|n| name(building.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
             "unit_tether": u8::from(unit.seldom.tether.partner().is_some()),
             "building_tether": u8::from(building.seldom.tether.partner().is_some()),
-            "building_mission": building.mission.current().raw(),
-            "building_queued": building.mission.queued().raw(),
-            "status": building.mission.handler_state(),
-            "dispatch_words": [building.mission.dispatch_timer().start_frame(),building.mission.dispatch_timer().delay()],
+            "building_mission": building_hot.mission().current().raw(),
+            "building_queued": building_hot.mission().queued().raw(),
+            "status": building_hot.mission().handler_state(),
+            "dispatch_words": [building_hot.mission().dispatch_timer().start_frame(),building_hot.mission().dispatch_timer().delay()],
             "stage": [json!(stage.value()),raw_stage["changed"].clone(),json!(stage.timer().start_frame()),json!(stage.timer().duration()),json!(stage.rate()),raw_stage["increment"].clone()],
             "repairing": building.building_ready_latch(),
             "locomotor_powered": u8::from(unit.locomotor.as_ref().unwrap().is_powered()),
@@ -767,8 +772,8 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
                 "building_tether",
             ),
         ] {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+            hot.mission_mut().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(integer(&before[mission])),
                 suspended: MissionId::NONE,
                 queued: MissionId::from_raw(integer(&before[queued])),
@@ -801,6 +806,11 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             y: integer(&at[1]),
             z: integer(&at[2]),
         };
+        sim.substrate
+            .entities
+            .health_mut_for_test(tank)
+            .unwrap()
+            .set_for_test(integer(&before["health"]));
         let (unit, attack_target) = sim
             .substrate
             .entities
@@ -814,7 +824,6 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             .set_sub_y_for_test(SimFixed::from_num(coordinate.y % 256));
         unit.position
             .set_exact_z_leptons_for_test(Some(coordinate.z));
-        unit.health.set_for_test(integer(&before["health"]));
         let unit_id = unit.stable_id();
         unit.navigation.set_nav_com_for_test(
             before["unit_nav"]
@@ -1142,8 +1151,9 @@ fn drive_crush_fixture(
         .mover_facts_mut_for_test(1)
         .unwrap()
         .set_drive_accelerates_for_test(input["accelerates"].as_bool().unwrap());
+    *sim.substrate.entities.health_mut_for_test(1).unwrap() =
+        crate::sim::combat::Health::new(300);
     let actor = sim.substrate.entities.get_mut(1).unwrap();
-    actor.health = crate::sim::combat::Health::new(300);
     actor.foot_speed.set_speed_fraction(SIM_ONE);
     actor
         .foot_speed
@@ -1329,10 +1339,13 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             sim.substrate.entities.get(1).unwrap(),
             &row["retained_speed"],
         );
-        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+        let (entity, hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        let health = hot.health();
+        let on_bridge = hot.status().on_bridge();
         super::super::track_speed::publish_fresh_track_target(
             entity,
-            status.on_bridge(),
+            health,
+            on_bridge,
             300,
             &rules,
             sim.map.resolved_terrain.as_ref().unwrap(),
@@ -1411,7 +1424,8 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
     let type_ref = sim.intern("BFRT");
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.set_type_ref_for_test(type_ref);
-    actor.health = crate::sim::combat::Health::new(object.strength);
+    *sim.substrate.entities.health_mut_for_test(1).unwrap() =
+        crate::sim::combat::Health::new(object.strength);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(1)

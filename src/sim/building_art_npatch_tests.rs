@@ -70,9 +70,8 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
     // Damage below yellow must not introduce the damaged pump either.
     sim.substrate
         .entities
-        .get_mut(derrick)
+        .health_mut_for_test(derrick)
         .unwrap()
-        .health
         .set_for_test(250);
     refresh_building_damage_state(
         sim.object_placement_scope_depth(),
@@ -107,9 +106,8 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
     );
     sim.substrate
         .entities
-        .get_mut(derrick)
+        .health_mut_for_test(derrick)
         .unwrap()
-        .health
         .set_for_test(1000);
     refresh_building_damage_state(
         sim.object_placement_scope_depth(),

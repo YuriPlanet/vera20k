@@ -434,10 +434,12 @@ fn upgrade_prerequisite_skips_limbo_offline_and_both_selling_missions() {
         (false, true, selling, MissionId::NONE),
         (false, true, guard, selling),
     ] {
-        let (latest, status) = sim.substrate.entities.get_mut_with_status_for_test(2).unwrap();
-        status.lifecycle_mut_for_test().set_in_limbo_for_test(limbo);
+        let (latest, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(2).unwrap();
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(limbo);
         latest.set_building_online_for_test(online);
-        latest.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current,
             suspended: MissionId::NONE,
             queued,

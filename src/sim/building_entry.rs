@@ -300,10 +300,10 @@ impl Simulation {
         use crate::sim::movement::locomotor::MovementLayer;
         use crate::sim::world::{SimSoundEvent, UninitContext};
 
-        let Some(foot) = self.substrate.entities.get(id) else {
+        let Some((foot, foot_hot)) = self.substrate.entities.get_with_hot(id) else {
             return false;
         };
-        if foot.mission.effective().known() != Some(MissionType::Eaten) {
+        if foot_hot.mission().effective().known() != Some(MissionType::Eaten) {
             return false;
         }
         let Some(building_id) = self.substrate.occupancy.first_building_on_layer(
@@ -425,12 +425,12 @@ impl Simulation {
             self.apply_call_follow_ups(rules, context.effects());
         }
         if grinding
-            && let Some(building) = self.substrate.entities.get(building_id)
+            && let Some((building, building_core)) = self.substrate.entities.get_with_core(building_id)
             && let Some(object) = self.object_type(building.type_ref(), rules)
         {
             let damaged = building.building_art.anim_slots()[3].map(|_| {
                 crate::sim::building_art::requested_damage_state(
-                    building.health,
+                    building_core.health(),
                     object.strength,
                     rules.general.condition_yellow,
                 )
@@ -753,14 +753,14 @@ pub(crate) fn foot_enter_battle_bunker(
             id,
         )
     });
-    let Some(foot) = entities.get_mut(id) else {
+    let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
         return false;
     };
     foot.seldom.building_entry.should_enter_occupiable = best.is_some();
     let Some(best) = best else {
         return false;
     };
-    if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
+    if !garrison_seek_reissues(best, foot.navigation.nav_com(), mission.current()) {
         return true;
     }
     let _ = crate::sim::mission::authority::leave_destination_represented(
@@ -862,14 +862,14 @@ pub(crate) fn foot_enter_nearest_occupiable(
             best_distance = distance;
         }
     }
-    let Some(foot) = entities.get_mut(id) else {
+    let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
         return false;
     };
     foot.seldom.building_entry.should_enter_nearest_occupiable = best.is_some();
     let Some(best) = best else {
         return false;
     };
-    if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
+    if !garrison_seek_reissues(best, foot.navigation.nav_com(), mission.current()) {
         return true;
     }
     let _ = crate::sim::mission::authority::leave_destination_represented(

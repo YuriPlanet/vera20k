@@ -175,7 +175,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
     e.seldom
         .tether
         .set_for_test(input["tethered"].as_bool().unwrap_or(false).then_some(999));
-    e.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(before["mission"].as_i64().unwrap() as i32),
         queued: MissionId::from_raw(before["queued_mission"].as_i64().unwrap() as i32),
         suspended: MissionId::from_raw(before["suspended_mission"].as_i64().unwrap() as i32),
@@ -295,7 +295,7 @@ fn native_target(target: Option<TargetKind>, other: Option<u64>) -> u64 {
 }
 
 fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row: &Value) {
-    let e = sim.substrate.entities.get(id).unwrap();
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let loco = e.locomotor.as_ref().unwrap();
     let nav = |n| match n {
         None => 0,
@@ -347,9 +347,9 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
                 other
             )),
         ),
-        ("mission", json!(e.mission.current().raw())),
-        ("queued_mission", json!(e.mission.queued().raw())),
-        ("suspended_mission", json!(e.mission.suspended().raw())),
+        ("mission", json!(e_hot.mission().current().raw())),
+        ("queued_mission", json!(e_hot.mission().queued().raw())),
+        ("suspended_mission", json!(e_hot.mission().suspended().raw())),
         ("rng", json!(sim.scenario_rng.native_state_hex())),
     ] {
         assert_eq!(actual, expected[key], "{key}: {}", row["input"]);

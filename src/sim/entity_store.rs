@@ -43,6 +43,7 @@ mod views;
 
 pub(crate) use components::EntitySlot;
 use components::HotComponents;
+pub use components::HotCore;
 pub use components::HotRow;
 pub use hot_status::HotStatus;
 pub use mut_views::HotMut;
@@ -333,20 +334,21 @@ impl SteadySummary {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) -> Self {
         use crate::sim::mission::{MissionId, MissionType};
-        let health = entity.health.current();
+        let health = hot.health().current();
         let status = hot.status();
+        let mission = hot.mission();
         let has_target = hot.attack_target().target().is_some();
-        let has_queued = entity.mission.queued() != MissionId::NONE;
+        let has_queued = mission.queued() != MissionId::NONE;
         let is_hurt = health < object.strength;
         let on_bridge = status.on_bridge();
         let handler_scans = !has_target
             && matches!(
-                entity.mission.current().known(),
+                mission.current().known(),
                 Some(MissionType::AreaGuard | MissionType::Hunt)
             );
         let is_attack_move = entity.seldom.mega_mission.is_attack_move();
         let passive_acquire_mission = matches!(
-            entity.passive_acquire_mission(),
+            mission.known_current(),
             MissionType::Move | MissionType::Guard | MissionType::Harvest
         );
         let has_idle_entry_latch = entity.mission_leaf.foot_idle_entry_latch() != 0;
@@ -387,7 +389,7 @@ impl SteadySummary {
             flags |= Self::FLAG_MAY_BE_HIGH_OR_OFFMAP;
         }
         Self {
-            dispatch_timer: entity.mission.dispatch_timer(),
+            dispatch_timer: mission.dispatch_timer(),
             health,
             flags,
         }
@@ -1016,22 +1018,23 @@ impl EntityStore {
         }
     }
 
-    /// Effective `MissionClass+0xC4` AI visit counter including unsettled
-    /// dense-column owed visits.
+    /// Effective mission AI visit counter including unsettled dense-column
+    /// owed visits, read directly from dense columns without touching the
+    /// cold `GameEntity` record.
     #[inline]
     pub fn mission_ai_counter(&self, stable_id: u64) -> Option<u32> {
         let slot = self.slot(stable_id)? as usize;
-        let entity = self.cols.entities[slot].as_deref()?;
         Some(
-            entity
-                .mission
+            self.cols
+                .hot
+                .mission(slot)
                 .ai_counter()
                 .wrapping_add(self.cols.sleep[slot].owed),
         )
     }
 
     /// The unsettled AI visits `stable_id` is owed in the dense sleep column,
-    /// which `MissionCom::ai_counter` does not hold yet ([`GameEntity::settle_sleep`]).
+    /// which `MissionCom::ai_counter` does not hold yet until woken.
     pub fn owed_visits(&self, stable_id: u64) -> u32 {
         self.cell(stable_id).map_or(0, |cell| cell.owed)
     }
@@ -1345,8 +1348,9 @@ impl EntityStore {
         Some(cell)
     }
 
-    /// Clear `slot`'s sleep mark and turn marks and give its entity the
-    /// visits it is owed, before anything writes it; stamp it with the pass.
+    /// Clear `slot`'s sleep mark and turn marks and settle any owed visits
+    /// directly onto the dense `MissionCom` column without touching the cold
+    /// `GameEntity` record; stamp it with the pass.
     #[inline]
     fn wake_slot(&mut self, slot: usize) {
         let owed = self.cols.sleep[slot].wake(self.pass);
@@ -1355,23 +1359,20 @@ impl EntityStore {
             return;
         }
         // Waking is not a hand-out: no note in the touch logs.
-        if let Some(entity) = self.cols.entities[slot].as_deref_mut() {
-            entity.settle_sleep(owed);
-        }
+        self.cols.hot.mission_mut(slot).add_owed_ai_visits(owed);
     }
 
     /// Clear `slot`'s sleep and `QUIET`/`LOCOMOTOR_RESTS` marks while
     /// preserving `STEADY`, `QUIET_IMPOSSIBLE`, `STEADY_IMPOSSIBLE`, and
-    /// `steady_summaries[slot]`, settling any owed visits onto the entity.
+    /// `steady_summaries[slot]`, settling any owed visits directly onto the
+    /// dense `MissionCom` column.
     #[inline]
     fn wake_slot_preserving_steady(&mut self, slot: usize) {
         let owed = self.cols.sleep[slot].wake_preserving_steady(self.pass);
         if owed == 0 {
             return;
         }
-        if let Some(entity) = self.cols.entities[slot].as_deref_mut() {
-            entity.settle_sleep(owed);
-        }
+        self.cols.hot.mission_mut(slot).add_owed_ai_visits(owed);
     }
 
     /// A new slot's cell: awake, unmarked, written this pass.
@@ -1449,12 +1450,20 @@ impl EntityStore {
         self.cols.generations.get(slot.index()).copied().flatten() == Some(slot.generation())
     }
 
-    /// Insert an entity with default hot SoA components seeded from its
-    /// construction frame and admitted health, replacing one of the same id
-    /// (rare — stable_ids are monotonic). Returns its stable_id.
+    /// Insert a fixture entity built via `GameEntity::test_default*` with
+    /// default hot SoA components (health 100, facing 0), replacing one of
+    /// the same id. Tests constructing custom health or facing should pass
+    /// `(entity, hot)` to [`Self::insert_pair`] or [`Self::insert_with_hot_for_test`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn insert(&mut self, entity: GameEntity) -> u64 {
-        let hot = HotRow::constructed(entity.construction_frame_hint(), entity.health.current());
+        let hot = HotRow::constructed(entity.construction_frame_hint(), 100);
         self.insert_with_hot(entity, hot)
+    }
+
+    /// Insert a `(GameEntity, HotRow)` pair returned by test constructors.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_pair(&mut self, pair: (GameEntity, HotRow)) -> u64 {
+        self.insert_with_hot(pair.0, pair.1)
     }
 
     /// Insert an entity together with its explicitly initialized [`HotRow`]
@@ -2458,12 +2467,7 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            debug_assert_eq!(
-                self.cols.entities[idx]
-                    .as_deref()
-                    .map(|e| e.health.current()),
-                Some(actual_health)
-            );
+            debug_assert_eq!(self.cols.hot.health(idx).current(), actual_health);
             if !self
                 .cols
                 .hot
@@ -2495,10 +2499,16 @@ impl EntityStore {
         stable_id: u64,
         binary_frame: u32,
     ) -> bool {
-        let Some((actual_slot, entity)) = self.get_at_slot(slot, stable_id) else {
-            return false;
+        let actual_slot = if self.slot_matches(slot) {
+            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+            slot
+        } else {
+            let Some(found) = self.slot_of(stable_id) else {
+                return false;
+            };
+            found
         };
-        let actual_health = entity.health.current();
+        let actual_health = self.cols.hot.health(actual_slot.index()).current();
         self.apply_estimated_health_recover_at_slot(
             actual_slot,
             stable_id,
@@ -3061,15 +3071,16 @@ impl EntityStore {
     }
 
     /// Begin a building body animation mode directly against `stable_id`'s
-    /// `BuildingBody` and dense `StageClass`.
+    /// `BuildingBody` and dense `StageClass`/`MissionCom` columns.
     pub(crate) fn begin_building_body(
         &mut self,
         stable_id: u64,
         mode: crate::sim::building_construction::BuildingBodyMode,
         now: i32,
     ) {
-        if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
-            entity.begin_building_body(stage, mode, now);
+        if let Some((entity, mut hot)) = self.hot_slot_mut(stable_id) {
+            let mission = hot.mission();
+            entity.begin_building_body(hot.stage_mut(), mission, mode, now);
         }
     }
 
@@ -3105,15 +3116,17 @@ impl EntityStore {
         entry: crate::sim::building_construction::BuildingUp,
         now: i32,
     ) {
-        if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
-            entity.install_building_up(stage, entry, now);
+        if let Some((entity, mut hot)) = self.hot_slot_mut(stable_id) {
+            let (stage, mission) = hot.stage_and_mission_mut();
+            entity.install_building_up(stage, mission, entry, now);
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn finish_building_construction_for_test(&mut self, stable_id: u64) {
-        if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
-            entity.finish_building_construction_for_test(stage);
+        if let Some((entity, mut hot)) = self.hot_slot_mut(stable_id) {
+            let (stage, mission) = hot.stage_and_mission_mut();
+            entity.finish_building_construction_for_test(stage, mission);
         }
     }
 
@@ -3467,12 +3480,11 @@ impl EntityStore {
             self.cols.slot_of.len(),
         );
         self.wake_slot_preserving_steady(idx);
-        if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
-            entity.mission.write_dispatch_epilogue(now, delay);
-            if self.cols.steady_summaries[idx].is_valid() {
-                self.cols.steady_summaries[idx]
-                    .update_dispatch_timer(entity.mission.dispatch_timer());
-            }
+        let mission = self.cols.hot.mission_mut(idx);
+        mission.write_dispatch_epilogue(now, delay);
+        let timer = mission.dispatch_timer();
+        if self.cols.steady_summaries[idx].is_valid() {
+            self.cols.steady_summaries[idx].update_dispatch_timer(timer);
         }
     }
 

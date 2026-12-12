@@ -38,8 +38,13 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
         entity.set_category_for_test(category);
-        entity.health.set_for_test(100);
         sim.test_parts_mut().substrate.entities.insert(entity);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .health_mut_for_test(1)
+            .unwrap()
+            .set_for_test(100);
         sim.test_parts_mut()
             .substrate
             .entities
@@ -87,8 +92,8 @@ fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
 fn reservations_are_initialized_and_hash_independently_of_actual_health() {
     let mut sim = Simulation::new();
     let entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
-    let initial_hp = entity.health.current();
     sim.test_parts_mut().substrate.entities.insert(entity);
+    let initial_hp = sim.test_parts().substrate.entities.health(1).unwrap().current();
     assert_eq!(
         sim.test_parts_mut().substrate.entities.estimated_health(1).unwrap().get(),
         initial_hp
@@ -238,16 +243,20 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
     let mut sim = Simulation::new();
     let mut entity = GameEntity::test_default(1, "E1", "Americans", 5, 5);
     entity.set_category_for_test(EntityCategory::Infantry);
-    entity.health.set_for_test(10);
     *sim.test_parts_mut().interner = crate::sim::intern::test_interner();
     sim.test_parts_mut().substrate.entities.insert(entity);
-    sim.test_parts_mut()
-        .substrate
-        .entities
-        .status_mut_for_test(1)
-        .unwrap()
-        .lifecycle_mut_for_test()
-        .set_in_limbo_for_test(false);
+    {
+        let (_, mut hot) = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(1)
+            .unwrap();
+        hot.health_mut().set_for_test(10);
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+    }
     *sim.test_parts_mut().substrate
         .entities
         .estimated_health_mut_for_test(1)
@@ -263,8 +272,7 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
     sim.test_parts_mut().session.set_binary_frame_for_test(900);
 
     sim.object_ai_stage(Some(&rules));
-    let entity = sim.test_parts().substrate.entities.get(1).unwrap();
-    assert_eq!(entity.health.current(), 11);
+    assert_eq!(sim.test_parts().substrate.entities.health(1).unwrap().current(), 11);
     assert_eq!(
         sim.test_parts_mut().substrate.entities.estimated_health(1).unwrap().get(),
         10
@@ -272,8 +280,7 @@ fn common_ai_recovers_before_self_heal_without_mirroring_actual_health() {
 
     sim.test_parts_mut().session.set_binary_frame_for_test(904);
     sim.object_ai_stage(Some(&rules));
-    let entity = sim.test_parts().substrate.entities.get(1).unwrap();
-    assert_eq!(entity.health.current(), 11);
+    assert_eq!(sim.test_parts().substrate.entities.health(1).unwrap().current(), 11);
     assert_eq!(
         sim.test_parts_mut().substrate.entities.estimated_health(1).unwrap().get(),
         10,

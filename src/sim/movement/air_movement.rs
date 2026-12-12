@@ -26,6 +26,7 @@ const DEFAULT_SLOWDOWN_DISTANCE: i32 = 500;
 /// them in `FlyLocomotionClass::UpdateFlightMotion` (`0x004CD600`), `0x004CE145..0x004CE2DB`.
 pub(crate) fn fly_speed_facts(
     entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     on_bridge: bool,
     has_target: bool,
     distance: i32,
@@ -50,7 +51,7 @@ pub(crate) fn fly_speed_facts(
                     )
             });
     FlySpeedFacts {
-        health: entity.health.current(),
+        health: health.current(),
         height: current_fly_height(entity, on_bridge, terrain),
         distance,
         slow: FlySlowFacts {
@@ -357,6 +358,7 @@ pub(crate) fn type_flight_level(
 pub(crate) fn update_fly_height(
     entity: &mut crate::sim::game_entity::GameEntity,
     status: &mut crate::sim::entity_store::HotStatus,
+    health: crate::sim::combat::Health,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
@@ -393,7 +395,7 @@ pub(crate) fn update_fly_height(
             ground_z,
             on_bridge,
             bridge_deck_z,
-            health: entity.health.current(),
+            health: health.current(),
             has_passenger,
             is_dropship: object.is_some_and(|o| o.is_dropship),
             flight_level,

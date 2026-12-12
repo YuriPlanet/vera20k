@@ -228,7 +228,7 @@ fn native_loop_consumption_rotates_head_and_updates_pending() {
 #[test]
 fn edit_append_commit_preserves_missions_and_shares_same_frame_nodes() {
     let (mut sim, rules, owner) = fixture();
-    let before = sim.substrate.entities.get(1).unwrap().mission.clone();
+    let before = sim.substrate.entities.mission(1).unwrap();
     append(&mut sim, &rules, owner, 1, (12, 15));
     append(&mut sim, &rules, owner, 2, (12, 15));
     assert_eq!(sim.planning.nodes.len(), 1);
@@ -240,7 +240,7 @@ fn edit_append_commit_preserves_missions_and_shares_same_frame_nodes() {
             .collect::<Vec<_>>(),
         vec![1, 2]
     );
-    assert_eq!(sim.substrate.entities.get(1).unwrap().mission, before);
+    assert_eq!(sim.substrate.entities.mission(1).unwrap(), before);
     assert!(
         planning_paths(
             &sim.substrate.entities,
@@ -494,9 +494,8 @@ fn custom_snapshot_resumes_a_shared_plan_through_source_scoped_commands() {
     for actor in [1, 2] {
         sim.substrate
             .entities
-            .get_mut(actor)
+            .mission_mut_for_test(actor)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     }
     append_shared(&mut sim, &rules, primary, 0, 1, (12, 15));
@@ -521,11 +520,14 @@ fn native_commit_admission_rows_match_production_mission_and_target_query() {
     for row in rows["commit_admissions"].as_array().unwrap() {
         let (mut sim, rules, owner) = fixture();
         append(&mut sim, &rules, owner, 1, (12, 15));
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_raw(row["mission"].as_i64().unwrap() as i32),
-            0,
-        );
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_raw(row["mission"].as_i64().unwrap() as i32),
+                0,
+            );
         sim.substrate
             .entities
             .attack_target_mut_for_test(1)
@@ -593,9 +595,8 @@ fn guard_commit_consumes_first_node_stages_deliberate_and_retains_next_node() {
     append(&mut sim, &rules, owner, 1, (16, 15));
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -609,7 +610,7 @@ fn guard_commit_consumes_first_node_stages_deliberate_and_retains_next_node() {
     assert_eq!(path.nodes.len(), 1);
     assert_eq!(path.pending, -1);
     assert_eq!(path.current.as_ref().unwrap().payload()[22], 2);
-    let mission = &sim.substrate.entities.get(1).unwrap().mission;
+    let mission = sim.substrate.entities.mission(1).unwrap();
     assert_eq!(
         mission.current().known(),
         Some(crate::sim::mission::MissionType::Deliberate)
@@ -693,9 +694,8 @@ fn ownership_transfer_detaches_path_preserves_generated_event_and_restores_snaps
     for (actor, mission) in [(1, MissionType::Guard), (2, MissionType::Move)] {
         sim.substrate
             .entities
-            .get_mut(actor)
+            .mission_mut_for_test(actor)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(mission), 0);
     }
     sim.session.set_binary_frame_for_test(4);
@@ -845,9 +845,8 @@ fn same_batch_commit_precedes_staged_edit_and_next_batch_commit_starts_path() {
     sim.session.set_binary_frame_for_test(4);
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -1690,9 +1689,8 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
     );
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -1839,9 +1837,8 @@ fn captured_actor_path_commits_for_current_house_and_preserves_original_issuer()
     );
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -2301,9 +2298,8 @@ fn closed_move_patrol_dispatches_attack_move_through_the_production_receiver() {
     }
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
     apply(&mut sim, &rules, commit);
@@ -2452,10 +2448,8 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
             .attack_target_mut_for_test(1)
             .unwrap()
             .set_for_test(Some(TargetKind::Entity(2)));
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .mission
-            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        let (entity, mission) = sim.substrate.entities.get_mut_with_mission(1).unwrap();
+        mission.set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
         entity.seldom.mega_mission =
             MegaMission::for_test(true, Some(TargetKind::Cell(16, 15)), None, true);
     }
@@ -2552,9 +2546,8 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
     );
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     let graph = planning_draw_graph(
         &sim.substrate.entities,

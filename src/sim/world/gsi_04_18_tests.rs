@@ -46,7 +46,7 @@ fn insert_structure(
     rx: u16,
 ) {
     let type_ref = sim.interner.intern(type_name);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         stable_id,
         rx,
         12,
@@ -67,7 +67,7 @@ fn insert_structure(
         .discovery
         .set_discovered_by_current_house_for_test(true);
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(stable_id + 1));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
     {
         let status = sim
             .substrate
@@ -99,7 +99,7 @@ fn insert_sight_unit(sim: &mut Simulation, stable_id: u64, owner: InternedId, rx
         false,
     );
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(stable_id + 1));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(entity);
     {
         let status = sim
             .substrate

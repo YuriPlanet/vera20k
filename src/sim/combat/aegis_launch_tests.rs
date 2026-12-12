@@ -132,6 +132,11 @@ impl AegisScene {
                     .entities
                     .body_facing(actor.stable_id())
                     .unwrap(),
+                self.world
+                    .substrate
+                    .entities
+                    .mission(actor.stable_id())
+                    .unwrap(),
                 TargetKind::Entity(self.target),
                 None,
             ),
@@ -546,6 +551,7 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
                 snap: build_attacker_snapshot(
                     actor,
                     world.substrate.entities.body_facing(shooter).unwrap(),
+                    world.substrate.entities.mission(shooter).unwrap(),
                     TargetKind::Entity(target),
                     None,
                 ),

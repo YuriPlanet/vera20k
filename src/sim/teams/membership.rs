@@ -85,11 +85,12 @@ pub fn team_remove_member(
         return;
     }
     let idles = entities
-        .get_mut_with_status(entity_id)
-        .is_some_and(|(entity, status)| {
-            entity.mission.clear_suspended();
+        .hot_slot_mut(entity_id)
+        .is_some_and(|(entity, mut hot)| {
+            hot.mission_mut().clear_suspended();
             entity.navigation.clear_suspended_nav_com();
             entity.seldom.suspended_attack_target.clear();
+            let status = hot.status();
             status.is_object_alive() && !entity.crash.is_crashing() && !status.in_limbo()
         });
     let scoped = object_placement_scope_active(object_placement_scope_depth);

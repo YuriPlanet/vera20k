@@ -1276,9 +1276,8 @@ pub(super) fn first_hit(
     let full = scene
         .sim()
         .entities()
-        .get(target)
+        .health(target)
         .expect("target")
-        .health
         .current();
     let order = {
         let sim = scene.sim();
@@ -1307,9 +1306,8 @@ pub(super) fn first_hit(
         let now = scene
             .sim()
             .entities()
-            .get(target)
+            .health(target)
             .expect("target lives")
-            .health
             .current();
         if now < full {
             return full - now;

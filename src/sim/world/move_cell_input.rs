@@ -1115,7 +1115,7 @@ pub fn fires_at_terrain(
 ) -> bool {
     use crate::sim::combat::combat_weapon;
 
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -1128,7 +1128,7 @@ pub fn fires_at_terrain(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts(entity, object),
+        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
         Some(target),
         entities,
         terrain_objects,

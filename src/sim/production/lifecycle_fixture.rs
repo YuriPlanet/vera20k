@@ -72,7 +72,7 @@ pub(super) fn spawn_structure(
     });
     // LogicClass visits Houses through its constructor-ordered vector. Raw
     // placed-building fixtures must admit their House as well as its storage.
-    let mut ge = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (mut ge, ge_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         sid,
         rx,
         ry,
@@ -92,7 +92,7 @@ pub(super) fn spawn_structure(
         rules.object(type_id),
         rules,
     );
-    sim.substrate.entities.insert(ge);
+    sim.substrate.entities.insert_pair((ge, ge_hot));
     let status = sim.substrate.entities.status_mut_for_test(sid).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status.set_in_playfield_for_test(true);

@@ -921,7 +921,7 @@ fn ares_destroy_refused_carryall(
     aircraft: u64,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(aircraft).map(|entity| entity.health.current()) else {
+    let Some(health) = entities.health(aircraft).map(crate::sim::combat::Health::current) else {
         return;
     };
     let warhead = interner.intern(&rules.bridge_warheads.c4_name);

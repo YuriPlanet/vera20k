@@ -168,6 +168,7 @@ pub(crate) fn greatest_threat_for_entity(
         ..build_attacker_snapshot(
             entity,
             entities.body_facing_at(slot),
+            entities.mission_at(slot),
             TargetKind::Entity(0),
             None,
         )
@@ -269,7 +270,11 @@ pub(crate) fn retaliation_weapon_index(
     what_weapon_should_i_use(
         rules,
         victim_type,
-        &attacker_facts(victim, victim_type),
+        &attacker_facts(
+            victim,
+            entities.mission(victim.stable_id()).unwrap_or_default(),
+            victim_type,
+        ),
         Some(&source_as_target),
         |index| {
             super::combat_weapon::get_weapon(victim, victim_type, index, entities, rules, interner)
@@ -310,11 +315,13 @@ pub(crate) fn should_retaliate(
     else {
         return false;
     };
-    let victim_target = entities.attack_target_at(victim_slot).target();
-    let victim_status = entities.status_at(victim_slot);
+    let victim_core = entities.core_at(victim_slot);
+    let victim_target = victim_core.attack_target().target();
+    let victim_status = victim_core.status();
+    let victim_mission = entities.mission_at(victim_slot);
     // The receiver asks only in its surviving arms; a victim the represented
     // lifecycle already retired cannot be one.
-    if !victim_status.reachable_in_cell_list(victim.is_alive()) {
+    if !victim_status.reachable_in_cell_list(victim_core.is_alive()) {
         return false;
     }
     let (Some(victim_type), Some(source_type)) = (
@@ -349,7 +356,7 @@ pub(crate) fn should_retaliate(
     if capture_manager_is_full(entities, interner, victim.stable_id(), rules)
         || victim.spawn_manager().is_some()
         || ((human || rules.npatch_fixes()) && victim_target.is_some())
-        || crate::sim::mission::control::current_control(rules, &victim.mission)
+        || crate::sim::mission::control::current_control(rules, &victim_mission)
             .is_some_and(|entry| !entry.retaliate)
     {
         return false;
@@ -444,7 +451,7 @@ pub(crate) fn should_retaliate(
         // Let the hit itself identify a neutral attacker during that order.
         if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
             use crate::sim::mission::MissionType;
-            match victim.mission.current().known() {
+            match victim_mission.current().known() {
                 Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
                 Some(MissionType::Move)
                     if victim.seldom.mega_mission.is_attack_move()
@@ -538,6 +545,7 @@ pub(super) fn retaliation_score_refuses(current: MaskedX87Value, attacker: Maske
 pub(crate) fn build_attacker_snapshot(
     entity: &GameEntity,
     body_facing: crate::sim::movement::FacingClass,
+    mission: crate::sim::mission::MissionCom,
     target: TargetKind,
     garrison: Option<GarrisonSnapshot>,
 ) -> AttackerSnapshot {
@@ -557,7 +565,7 @@ pub(crate) fn build_attacker_snapshot(
         barrel_facing: entity.barrel_facing,
         hull_facing: body_facing,
         garrison,
-        scan_mission: threat_range::scan_mission_for(entity),
+        scan_mission: threat_range::scan_mission_for(mission),
         building_shot: None,
     }
 }

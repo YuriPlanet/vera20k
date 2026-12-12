@@ -1430,10 +1430,10 @@ pub(crate) fn unit_mission_unload(
     effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let now = sim.session.binary_frame();
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, hot)) = sim.substrate.entities.get_with_hot(id) else {
         return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
     };
-    match entity.mission.handler_state() {
+    match hot.mission().handler_state() {
         STATE_PICK_EXIT => {
             // `ILocomotion::Is_Moving` (`0x0073D729`) → `return 10`. Neither
             // an order nor Is_Moving_Now is that query.
@@ -1532,9 +1532,7 @@ pub(crate) fn unit_mission_unload(
                         locomotor.active_kind()
                             == crate::rules::locomotor_type::LocomotorKind::Jumpjet
                     });
-                if let Some((entity, body_facing)) =
-                    sim.substrate.entities.get_mut_with_body_facing(id)
-                {
+                if let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(id) {
                     if turreted {
                         entity.seldom.transport_unload_keep_count.count =
                             if cargo == 1 { 0 } else { 1 };
@@ -1545,11 +1543,16 @@ pub(crate) fn unit_mission_unload(
                     // turns it at its ROT instead.
                     let desired = (face_octant as u16) << 13;
                     if smooth_jumpjet_turn {
-                        body_facing.set(desired, now);
+                        hot.body_facing_mut().set(desired, now);
                     } else {
-                        crate::sim::movement::locomotor_do_turn(entity, body_facing, desired, now);
+                        crate::sim::movement::locomotor_do_turn(
+                            entity,
+                            hot.body_facing_mut(),
+                            desired,
+                            now,
+                        );
                     }
-                    entity.mission.set_handler_state(STATE_TURNING);
+                    hot.mission_mut().set_handler_state(STATE_TURNING);
                 }
                 return 1;
             }
@@ -1580,8 +1583,8 @@ pub(crate) fn unit_mission_unload(
                 .turret_rotation_latch(id)
                 .is_some_and(|latch| latch.is_set())
             {
-                if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                    entity.mission.set_handler_state(STATE_EJECT);
+                if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                    mission.set_handler_state(STATE_EJECT);
                 }
                 return 1;
             }
@@ -1592,8 +1595,8 @@ pub(crate) fn unit_mission_unload(
                 > entity.seldom.transport_unload_keep_count.count()
             {
                 let _ = eject_head_passenger(sim, rules, id, effects);
-            } else if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                entity.mission.set_handler_state(STATE_DONE);
+            } else if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                mission.set_handler_state(STATE_DONE);
             }
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
@@ -1610,8 +1613,8 @@ pub(crate) fn unit_mission_unload(
                 id,
                 rules,
             );
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                entity.mission.set_movement_bypass_latch();
+            if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                mission.set_movement_bypass_latch();
             }
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
@@ -1704,12 +1707,13 @@ pub(crate) fn mission_unload(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> i32 {
-    let (entity, status) = sim
+    let (entity, hot) = sim
         .substrate
         .entities
-        .get_with_status(id)
+        .get_with_hot(id)
         .expect("dispatched aircraft");
-    match entity.mission.handler_state() {
+    let status = hot.status();
+    match hot.mission().handler_state() {
         AIR_STATE_CHECK_LANDED => {
             // Without a NavCom: landed → 3 (`0x00415250`), otherwise → 2
             // (`0x0041530C`). The NavCom arms are a residual above.
@@ -1719,8 +1723,8 @@ pub(crate) fn mission_unload(
                 } else {
                     AIR_STATE_WAIT_STOP
                 };
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                entity.mission.set_handler_state(next);
+            if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                mission.set_handler_state(next);
             }
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
@@ -1741,9 +1745,9 @@ pub(crate) fn mission_unload(
                     status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 ) || is_carryall(&sim.substrate.entities, &sim.interner, id, rules))
-                && let Some(entity) = sim.substrate.entities.get_mut(id)
+                && let Some(mission) = sim.substrate.entities.mission_mut(id)
             {
-                entity.mission.set_handler_state(AIR_STATE_EJECT);
+                mission.set_handler_state(AIR_STATE_EJECT);
             }
             1
         }
@@ -1866,8 +1870,8 @@ pub(crate) fn mission_unload(
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
         AIR_STATE_RESET => {
-            if let Some(entity) = sim.substrate.entities.get_mut(id) {
-                entity.mission.set_handler_state(AIR_STATE_CHECK_LANDED);
+            if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                mission.set_handler_state(AIR_STATE_CHECK_LANDED);
             }
             1
         }

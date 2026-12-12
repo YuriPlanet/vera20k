@@ -229,16 +229,16 @@ impl Fixture {
         sim.power_states.map_mut_for_test().clear();
         sim.session.set_binary_frame_for_test(FRAME as u32);
         for &id in &spawned {
-            let (entity, rearm_timer) = sim
+            let (entity, mut hot) = sim
                 .substrate
                 .entities
-                .get_mut_with_rearm_timer(id)
+                .hot_slot_mut_for_test(id)
                 .unwrap();
             assert!(
                 entity.building_art.anim_slots().iter().all(Option::is_none),
                 "the oracle's anim slots start empty"
             );
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut().apply_test_fixture(MissionTestFixture {
                 current: mission_of("guard"),
                 suspended: MissionId::NONE,
                 queued: MissionId::NONE,
@@ -249,7 +249,8 @@ impl Fixture {
                 dispatch_timer: MissionDispatchTimer::from_raw(FRAME, 0),
             });
             entity.mission_leaf.set_building_ready_latch(1);
-            rearm_timer.set_for_test(CdTimer::started(FRAME - 100, 0));
+            hot.rearm_timer_mut()
+                .set_for_test(CdTimer::started(FRAME - 100, 0));
         }
         let mut fixture = Self {
             sim,
@@ -293,22 +294,22 @@ impl Fixture {
     /// `veterancy`) over the fixture's defaults.
     fn apply(&mut self, id: u64, state: &Value) {
         let target = self.target;
-        let (entity, status) = self
+        let (entity, mut hot) = self
             .sim
             .substrate
             .entities
-            .get_mut_with_status_for_test(id)
+            .hot_slot_mut_for_test(id)
             .unwrap();
         if state["alive"] == false {
-            status
+            hot.status_mut()
                 .lifecycle_mut_for_test()
                 .set_object_alive_for_test(false);
         }
         if let Some(health) = state["health"].as_u64() {
-            entity.health.set_for_test(health as i32);
+            hot.health_mut().set_for_test(health as i32);
         }
         if state["mission"].is_string() || state["queued"].is_string() {
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut().apply_test_fixture(MissionTestFixture {
                 current: mission_of(state["mission"].as_str().unwrap_or("guard")),
                 suspended: MissionId::NONE,
                 queued: mission_of(state["queued"].as_str().unwrap_or("none")),
@@ -433,7 +434,7 @@ impl Fixture {
         );
         if let Some(mission) = native["mission"].as_str() {
             assert_eq!(
-                entity.mission.current(),
+                self.sim.substrate.entities.mission(id).unwrap().current(),
                 mission_of(mission),
                 "{at} {name} mission"
             );
@@ -662,9 +663,9 @@ fn prism_cadence_matches_the_original() {
                 let native_event = |kind: &str| native_events.iter().find(|event| event[0] == kind);
 
                 ready_commence(&fixture.sim.session, &mut fixture.sim.substrate, id, true);
-                let entity = fixture.sim.substrate.entities.get(id).unwrap();
-                let timer_before = entity.mission.dispatch_timer();
-                let mission_before = entity.mission.current();
+                let mission_state = fixture.sim.substrate.entities.mission(id).unwrap();
+                let timer_before = mission_state.dispatch_timer();
+                let mission_before = mission_state.current();
                 let pending_before = pending_fires(&fixture);
                 dispatch(
                     &mut fixture.sim,
@@ -673,8 +674,13 @@ fn prism_cadence_matches_the_original() {
                     &mut ObjectAiCtx::default(),
                     &mut false,
                 );
-                let entity = fixture.sim.substrate.entities.get_mut(id).unwrap();
-                let timer = entity.mission.dispatch_timer();
+                let mission = fixture
+                    .sim
+                    .substrate
+                    .entities
+                    .mission_mut_for_test(id)
+                    .unwrap();
+                let timer = mission.dispatch_timer();
                 let native_handler = native_event("guard").or(native_event("attack"));
                 assert_eq!(
                     timer != timer_before,
@@ -687,7 +693,7 @@ fn prism_cadence_matches_the_original() {
                     if handler[0] == "guard" && returned != 1 {
                         assert_eq!(mission_before, mission_of("guard"), "{at}");
                         assert!((14..=16).contains(&timer.delay()), "{at} Guard delay");
-                        entity.mission.write_dispatch_epilogue(now, returned);
+                        mission.write_dispatch_epilogue(now, returned);
                     } else {
                         assert_eq!(timer.delay(), returned, "{at} return");
                     }

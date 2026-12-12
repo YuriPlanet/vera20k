@@ -37,9 +37,9 @@ use crate::sim::world::{
     owner_is_human,
 };
 
-fn is_entity_selling(entity: &GameEntity) -> bool {
+fn is_entity_selling(mission: crate::sim::mission::MissionCom) -> bool {
     let selling = MissionId::from_known(MissionType::Selling);
-    entity.mission.effective() == selling || entity.mission.queued() == selling
+    mission.effective() == selling || mission.queued() == selling
 }
 
 use super::CancelOutcome;
@@ -106,14 +106,14 @@ pub fn player_factory_slots_for_owner(
     };
     let mut slots = Vec::new();
     for &building_id in house.base_projection().buildings() {
-        let Some((entity, status)) = sim.substrate.entities.get_with_status(building_id) else {
+        let Some((entity, hot)) = sim.substrate.entities.get_with_hot(building_id) else {
             continue;
         };
         if entity.category() != EntityCategory::Structure
             || entity.owner() != owner_id
-            || status.in_limbo()
-            || !status.is_object_alive()
-            || is_entity_selling(entity)
+            || hot.status().in_limbo()
+            || !hot.status().is_object_alive()
+            || is_entity_selling(hot.mission())
         {
             continue;
         }
@@ -735,13 +735,13 @@ pub(super) fn promote_or_remove_holder(
     let still_alive = sim
         .substrate
         .entities
-        .get_with_status(building_id)
-        .is_some_and(|(e, status)| {
+        .get_with_hot(building_id)
+        .is_some_and(|(e, hot)| {
             e.category() == EntityCategory::Structure
                 && e.owner() == owner_id
-                && !status.in_limbo()
-                && status.is_object_alive()
-                && !is_entity_selling(e)
+                && !hot.status().in_limbo()
+                && hot.status().is_object_alive()
+                && !is_entity_selling(hot.mission())
         });
     if !still_alive
         || sim
@@ -817,13 +817,13 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
         let building_ok = sim
             .substrate
             .entities
-            .get_with_status(building_id)
-            .is_some_and(|(e, status)| {
+            .get_with_hot(building_id)
+            .is_some_and(|(e, hot)| {
                 e.category() == EntityCategory::Structure
                     && e.owner() == owner_id
-                    && !status.in_limbo()
-                    && status.is_object_alive()
-                    && !is_entity_selling(e)
+                    && !hot.status().in_limbo()
+                    && hot.status().is_object_alive()
+                    && !is_entity_selling(hot.mission())
             });
         if !building_ok {
             abandon_production(

@@ -845,13 +845,13 @@ pub(crate) fn foot_null_destination(
     };
     publish_null_nav_com(entity);
     substrate.lifted_null_destination(id);
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
     let attack = MissionId::from_known(MissionType::Attack);
     let attacking_aircraft = entity.category() == crate::map::entities::EntityCategory::Aircraft
-        && (entity.mission.current() == attack || entity.mission.queued() == attack)
-        && substrate.entities.attack_target_of(id).is_some();
+        && (hot.mission().current() == attack || hot.mission().queued() == attack)
+        && hot.attack_target().target().is_some();
     if !attacking_aircraft {
         let left = substrate.call_follow_ups.len();
         locomotor_stop_moving(

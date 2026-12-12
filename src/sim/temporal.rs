@@ -429,12 +429,14 @@ impl Simulation {
                             requested,
                             Some((rules, &self.interner)),
                         );
-                        if let Some((firer_entity, attack_target, passive_scan)) = self
-                            .substrate
-                            .entities
-                            .get_mut_with_target_and_passive_scan(firer)
+                        if let Some(firer_mission) = self.substrate.entities.mission(firer)
+                            && let Some((firer_entity, attack_target, passive_scan)) = self
+                                .substrate
+                                .entities
+                                .get_mut_with_target_and_passive_scan(firer)
                             && crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                                 firer_entity,
+                                firer_mission,
                                 attack_target,
                                 passive_scan,
                                 requested,
@@ -1003,13 +1005,13 @@ fn temporal_owner_damage(
     attacker: u64,
     rules: &RuleSet,
 ) -> i32 {
-    let Some(entity) = entities.get(attacker) else {
+    let Some((entity, hot)) = entities.get_with_hot(attacker) else {
         return 0;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return 0;
     };
-    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, object);
+    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
         object,
@@ -1423,8 +1425,8 @@ fn ares_health_factor_warp(
         return warp;
     };
     let health = entities
-        .get(target)
-        .map_or(0, |entity| entity.health.current());
+        .health(target)
+        .map_or(0, |health| health.current());
     let one = || X87::load_f64(NativeF64Bits::ONE);
     let factor = X87::mul(
         X87::sub(

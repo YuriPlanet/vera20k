@@ -48,11 +48,11 @@ pub(crate) fn update_ares_driver_killed_mission(
     rules: &RuleSet,
 ) {
     use crate::sim::mission::MissionType;
-    let Some(actor) = entities.get(target) else {
+    let Some((actor, actor_hot)) = entities.get_with_hot(target) else {
         return;
     };
     if !actor.driver_killed()
-        || actor.mission.current().known() == Some(MissionType::Harmless)
+        || actor_hot.mission().current().known() == Some(MissionType::Harmless)
         || (actor.category().is_foot() && actor.lift.swap_active())
     {
         return;
@@ -395,9 +395,10 @@ pub(crate) fn ares_can_kill_driver(
     threshold: NativeF64Bits,
     rules: &RuleSet,
 ) -> bool {
-    let Some((actor, status)) = entities.get_with_status(id) else {
+    let Some((actor, core)) = entities.get_with_core(id) else {
         return false;
     };
+    let status = core.status();
     let Some(kind) = entity_object_type(interner, actor, rules) else {
         return false;
     };
@@ -466,7 +467,7 @@ pub(crate) fn ares_can_kill_driver(
         protected
     };
     //10044C60 is the existing Object5F5C60 ratio, including masked NaN.
-    X::compare(actor.health.ratio(kind.strength), X::load_f64(limit)) != Ordering::Greater
+    X::compare(core.health().ratio(kind.strength), X::load_f64(limit)) != Ordering::Greater
 }
 
 impl Simulation {

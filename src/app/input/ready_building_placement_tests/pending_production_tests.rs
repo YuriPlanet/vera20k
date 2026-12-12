@@ -271,10 +271,11 @@ fn pending_first_e2_right_holds_one_real_head_then_resumes_its_paid_exit() {
                 .unwrap();
             assert!(!cameo.is_on_hold && !cameo.is_ready && !cameo.is_building_this_type);
             assert_eq!(cameo.queued_count, 0);
-            let delivered = fixture.sim.entities().get(held_id).unwrap();
+            let (delivered, delivered_core) =
+                fixture.sim.entities().get_with_core(held_id).unwrap();
             assert_eq!(delivered.type_ref(), e2);
             assert_eq!(delivered.owner(), owner);
-            assert!(delivered.is_alive());
+            assert!(delivered_core.is_alive());
             assert_eq!(
                 fixture
                     .sim

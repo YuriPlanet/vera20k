@@ -13,12 +13,12 @@ use crate::util::save_codec;
 use serde_json::{Value, json};
 
 fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
-    let mut actor = sim.test_parts().substrate.entities.get(source).unwrap().clone();
+    let actor = sim.test_parts().substrate.entities.get(source).unwrap().clone();
     let owed = sim.test_parts().substrate.entities.owed_visits(source);
-    if owed != 0 {
-        actor.settle_sleep(owed);
-    }
     let mut hot = sim.test_parts().substrate.entities.hot_of(source).unwrap();
+    if owed != 0 {
+        hot.mission_mut_for_test().add_owed_ai_visits(owed);
+    }
     if expected_load {
         // Unit/Foot Load executes FootClass::Load's audio-reset tail
         // @ 0x004DB60D..0x004DB624, rebuilding Foot+0x544 and clearing the
@@ -77,8 +77,8 @@ fn transient_ids(sim: &Simulation, ambient: &AmbientAnims) -> Vec<u64> {
 
 fn settled(sim: &Simulation, source: u64, ambient: &AmbientAnims) -> bool {
     let entities = sim.entities();
-    let actor = entities.get(source).unwrap();
-    entities.attack_target_of(source).is_none()
+    let (actor, hot) = entities.get_with_hot(source).unwrap();
+    hot.attack_target().target().is_none()
         && actor.navigation.nav_com().is_none()
         && actor
             .locomotor
@@ -86,8 +86,8 @@ fn settled(sim: &Simulation, source: u64, ambient: &AmbientAnims) -> bool {
             .and_then(|l| l.selected_drive_runtime())
             .and_then(|r| r.retained())
             .is_some_and(|drive| drive.destination().is_none() && drive.head_to().is_none())
-        && actor.mission.current() == MissionId::from_known(MissionType::Guard)
-        && actor.mission.queued() == MissionId::NONE
+        && hot.mission().current() == MissionId::from_known(MissionType::Guard)
+        && hot.mission().queued() == MissionId::NONE
         && transient_ids(sim, ambient).is_empty()
         && sim.test_parts().substrate.pending_delete.is_empty()
 }

@@ -269,7 +269,7 @@ impl SlotScene {
 
     fn log_slot_state(&self, boundary: &str) {
         let sim = self.scene.sim();
-        let Some((plant, plant_status)) = sim.entities().get_with_status(self.plant) else {
+        let Some((plant, plant_hot)) = sim.entities().get_with_hot(self.plant) else {
             eprintln!(
                 "{boundary}: plant {} is absent at {}",
                 self.plant,
@@ -277,6 +277,8 @@ impl SlotScene {
             );
             return;
         };
+        let plant_status = plant_hot.status();
+        let plant_mission = plant_hot.mission();
         let slot = self.slot();
         eprintln!(
             "{boundary}: clock={} plant={} owner={} defeated={:?} hp={} alive={} limbo={} placed={} up={} mission={:?} body={:?} ready={} online={} operational={:?} previous_operational={:?} slot={slot:?} runtime={:?}",
@@ -286,12 +288,12 @@ impl SlotScene {
             sim.houses()
                 .get(&plant.owner())
                 .map(|house| house.is_defeated()),
-            plant.health.current(),
+            plant_hot.health().current(),
             plant_status.is_object_alive(),
             plant_status.in_limbo(),
             plant.building_art.actually_placed(),
-            plant.building_up(),
-            plant.mission,
+            plant.building_up(plant_mission),
+            plant_mission,
             plant.building_body_state(),
             plant.building_ready_latch(),
             plant.building_online(),
@@ -307,7 +309,7 @@ impl SlotScene {
         };
         let sim = self.scene.sim();
         let house = sim.houses().get(&owner);
-        let actor = sim.entities().get_with_status(id);
+        let actor = sim.entities().get_with_hot(id);
         eprintln!(
             "{boundary}: clock={} short_game={} attacker={id} owner={} defeated={:?} buildings={:?} actor={:?}",
             sim.session().binary_frame(),
@@ -315,12 +317,12 @@ impl SlotScene {
             sim.interner().resolve(owner),
             house.map(|house| house.is_defeated()),
             house.map(|house| house.tracking().buildings()),
-            actor.map(|(actor, actor_status)| (
-                actor.health.current(),
-                actor_status.is_object_alive(),
-                actor_status.in_limbo(),
+            actor.map(|(actor, actor_hot)| (
+                actor_hot.health().current(),
+                actor_hot.status().is_object_alive(),
+                actor_hot.status().in_limbo(),
                 &actor.position,
-                actor.mission.clone(),
+                actor_hot.mission(),
                 actor.temporal.warp_target()
             ))
         );
@@ -449,8 +451,8 @@ impl SlotScene {
             );
         }
         self.assert_slot(slot, false);
-        let plant = self.scene.sim().entities().get(self.plant).unwrap();
-        assert!(plant.building_art.actually_placed() && !plant.building_up());
+        let (plant, plant_hot) = self.scene.sim().entities().get_with_hot(self.plant).unwrap();
+        assert!(plant.building_art.actually_placed() && !plant.building_up(plant_hot.mission()));
         assert_eq!(
             self.scene
                 .sim()
@@ -479,11 +481,12 @@ impl SlotScene {
 
     pub(crate) fn assert_slot(&self, expected: u64, erased: bool) {
         let sim = self.scene.sim();
-        let (plant, plant_status) = sim
+        let (plant, plant_core) = sim
             .entities()
-            .get_with_status(self.plant)
+            .get_with_core(self.plant)
             .expect("plant remains alive");
-        assert!(plant_status.is_object_alive() && plant.health.current() > 0);
+        let plant_status = plant_core.status();
+        assert!(plant_status.is_object_alive() && plant_core.health().current() > 0);
         assert_eq!(
             self.slot(),
             Some(expected),

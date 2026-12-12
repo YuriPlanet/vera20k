@@ -184,6 +184,7 @@ fn entity(runtime: &mut SimRuntime, name: &str, category: EntityCategory) -> Gam
         5,
         category == EntityCategory::Unit,
     )
+    .0
 }
 
 fn set_live_level(runtime: &mut SimRuntime, coord: (u16, u16), level: u8) {

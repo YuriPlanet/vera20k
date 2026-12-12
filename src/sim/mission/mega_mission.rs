@@ -369,7 +369,7 @@ pub(crate) fn foot_refresh_mega_mission(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, mission)) = substrate.entities.get_mut_with_mission(id) else {
         return false;
     };
     if !entity.seldom.mega_mission.attack_move {
@@ -377,7 +377,7 @@ pub(crate) fn foot_refresh_mega_mission(
     }
     if entity.seldom.mega_mission.have_attack_move_target {
         entity.seldom.mega_mission.have_attack_move_target = false;
-    } else if entity.mission.effective().known() != Some(MissionType::Guard) {
+    } else if mission.effective().known() != Some(MissionType::Guard) {
         substrate.foot_clear_all_tarcom(id);
         return false;
     }

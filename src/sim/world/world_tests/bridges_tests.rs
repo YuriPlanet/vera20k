@@ -269,13 +269,14 @@ fn test_destroyed_bridge_arms_fall_over_water_below() {
     blow_up_bridge_cell_fallout(&mut sim, &rules, 5, 5, None, &mut FrameEffects::default());
 
     // DropAsBomb leaves HP and Location intact until ObjectAI lands it.
-    let (e, status) = sim
+    let (e, hot) = sim
         .substrate
         .entities
-        .get_with_status(1)
+        .get_with_hot(1)
         .expect("deck unit remains until landing");
+    let status = hot.status();
     assert_eq!(
-        e.health.current(),
+        hot.health().current(),
         300,
         "DropIn never harms — authored full health uses MTNK Strength300"
     );
@@ -347,12 +348,13 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
     // damage57CCF0 does not enter this structural ground/deck receiver.
     blow_up_bridge_cell_fallout(&mut sim, &rules, 5, 5, None, &mut FrameEffects::default());
 
-    let (e, status) = sim
+    let (e, hot) = sim
         .substrate
         .entities
-        .get_with_status(id)
+        .get_with_hot(id)
         .expect("ground unit retained until pending deletion drains");
-    assert_eq!(e.health.current(), 0, "kill_ground_occupants_at zeroed HP");
+    let status = hot.status();
+    assert_eq!(hot.health().current(), 0, "kill_ground_occupants_at zeroed HP");
     assert!(
         status.is_dying(),
         "direct receiver completed death before returning"

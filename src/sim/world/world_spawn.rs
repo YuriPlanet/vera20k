@@ -1566,13 +1566,18 @@ impl Simulation {
             if matches!(outcome, RevealOutcome::Revealed { .. }) {
                 // This tests/tools/debug adapter explicitly promises a finished
                 // building, independently of native authored-map discovery.
-                if sim.substrate.entities.get(stable_id).is_some_and(|entity| {
-                    entity.category() == EntityCategory::Structure
-                        && !entity.building_up()
-                        && sim.houses.get(&entity.owner()).is_some_and(|house| {
-                            house.is_controlled_by_human(sim.session.rule_policy())
-                        })
-                }) {
+                if sim
+                    .substrate
+                    .entities
+                    .get_in_hot_slot(stable_id)
+                    .is_some_and(|(slot, entity)| {
+                        entity.category() == EntityCategory::Structure
+                            && !entity.building_up(sim.substrate.entities.mission_at(slot))
+                            && sim.houses.get(&entity.owner()).is_some_and(|house| {
+                                house.is_controlled_by_human(sim.session.rule_policy())
+                            })
+                    })
+                {
                     sim.grand_opening(
                         stable_id,
                         false,
@@ -2614,7 +2619,7 @@ impl Simulation {
         ge.seldom.in_logic_vector.mark(false);
         ge.seldom.kill_record.reset_constructed();
 
-        hot.sync_constructed_estimated_health(ge.health.current());
+        hot.sync_constructed_estimated_health(hot.health().current());
         if let Some(object) = obj {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
@@ -2720,7 +2725,7 @@ impl Simulation {
         let position = ge.position;
         let hot = crate::sim::entity_store::HotRow::constructed(
             ge.construction_frame_hint(),
-            ge.health.current(),
+            100,
         );
         let stable_id =
             Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge, hot, None);
@@ -2958,9 +2963,10 @@ impl Simulation {
             if self
                 .substrate
                 .entities
-                .get(stable_id)
-                .is_some_and(|entity| {
-                    entity.category() == EntityCategory::Structure && !entity.building_up()
+                .get_in_hot_slot(stable_id)
+                .is_some_and(|(slot, entity)| {
+                    entity.category() == EntityCategory::Structure
+                        && !entity.building_up(self.substrate.entities.mission_at(slot))
                 })
             {
                 // RESIDUAL: native Begin_Mode applies a new mode at once while
@@ -3935,14 +3941,19 @@ impl Simulation {
 
         // Native73992B..953 scales actual HP by live source/destination type
         // Strength and resets Object+70; signed storage retains the full result.
-        let Some(converted_health) = self.substrate.entities.get(stable_id).and_then(|source| {
-            Some(crate::sim::conversion_health::ConversionHealth::capture(
-                source,
-                self.object_type(source.type_ref(), rules)?,
-                rules.object(&yard_type)?,
-                crate::sim::conversion_health::ConversionKind::Unit,
-            ))
-        }) else {
+        let Some(converted_health) = self
+            .substrate
+            .entities
+            .get_with_core(stable_id)
+            .and_then(|(source, core)| {
+                Some(crate::sim::conversion_health::ConversionHealth::capture(
+                    core.health(),
+                    self.object_type(source.type_ref(), rules)?,
+                    rules.object(&yard_type)?,
+                    crate::sim::conversion_health::ConversionKind::Unit,
+                ))
+            })
+        else {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
             }
@@ -3979,7 +3990,7 @@ impl Simulation {
             false,
             rules.ares_form(),
         );
-        let Some((mut destination, destination_hot)) = construct_runtime_techno(
+        let Some((mut destination, mut destination_hot)) = construct_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -4035,7 +4046,7 @@ impl Simulation {
         // Conversion and construction admission precede Unlimbo's completed-
         // slot initialization. Otherwise full-health animations consume IDs/RNG
         // here and ActuallyPlaced suppresses the real completion callback.
-        converted_health.apply_before_store(&mut destination);
+        converted_health.apply_before_store(&mut destination_hot);
         if let Some(source) = self.substrate.entities.get(stable_id) {
             crate::sim::limpet::carry(source, &mut destination);
         }
@@ -4062,6 +4073,7 @@ impl Simulation {
         // Unlimbo begins its build-up.
         crate::sim::mission::authority::queue_entity_mission_deferred(
             &mut destination,
+            destination_hot.mission_mut(),
             crate::sim::mission::MissionId::from_known(
                 crate::sim::mission::MissionType::Construction,
             ),
@@ -4452,10 +4464,13 @@ impl Simulation {
         // Building449E66/70 captures current health/type ratio at actual
         // conversion, not when the reverse animation was requested. A missing
         // live type cannot supply a conversion ratio.
-        let Some((converted_health, archive, veterancy, source_group)) =
-            self.substrate.entities.get(sid).and_then(|building| {
+        let Some((converted_health, archive, veterancy, source_group)) = self
+            .substrate
+            .entities
+            .get_with_core(sid)
+            .and_then(|(building, core)| {
                 let health = crate::sim::conversion_health::ConversionHealth::capture(
-                    building,
+                    core.health(),
                     self.object_type(building.type_ref(), rules)?,
                     self.interner.object_type(unit_type_id, rules)?,
                     crate::sim::conversion_health::ConversionKind::Building,
@@ -4691,9 +4706,10 @@ impl Simulation {
             if !self.set_unit_destination(new_sid, archive.into(), rules, true, frame_effects) {
                 log::debug!("undeployed unit {new_sid} refused its archive {archive:?}");
             }
-            if let Some(unit) = self.substrate.entities.get_mut(new_sid) {
+            if let Some((unit, mission)) = self.substrate.entities.get_mut_with_mission(new_sid) {
                 crate::sim::mission::authority::queue_entity_mission_deferred(
                     unit,
+                    mission,
                     crate::sim::mission::MissionId::from_known(
                         crate::sim::mission::MissionType::Move,
                     ),
@@ -4767,12 +4783,13 @@ pub(crate) fn can_undeploy_building_runtime(
     delegated: bool,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(stable_id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(stable_id) else {
         return false;
     };
+    let mission = entities.mission_at(slot);
     if entity.category() != EntityCategory::Structure
-        || entity.building_up()
-        || entity.building_down()
+        || entity.building_up(mission)
+        || entity.building_down(mission)
     {
         return false;
     }

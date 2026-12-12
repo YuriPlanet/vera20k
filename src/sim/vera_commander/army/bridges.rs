@@ -673,10 +673,10 @@ fn follow_engineer_trips(
             // Only consulted when the engineer is already dead/consumed under
             // Fog of War to distinguish mission success vs loss in logs.
             sim.entities()
-                .get_with_status(target_id)
-                .is_some_and(|(entity, status)| {
-                    entity.is_alive()
-                        && !status.in_limbo()
+                .get_with_hot(target_id)
+                .is_some_and(|(entity, hot)| {
+                    hot.is_alive()
+                        && !hot.status().in_limbo()
                         && profiles.get(entity.type_ref()).is_some_and(|profile| {
                         (profile.capturable_tech
                             && !sim.house_alliances().is_allied(

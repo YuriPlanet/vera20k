@@ -212,8 +212,8 @@ fn retail_turning_cannon_updates_its_loop_before_fatal_limbo_releases_it() {
     );
     assert!(
         sim.entities()
-            .get(cannon)
-            .is_none_or(|entity| entity.health.current() == 0)
+            .health(cannon)
+            .is_none_or(|health| health.current() == 0)
     );
 }
 
@@ -770,9 +770,8 @@ fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
     let frame = sim.session.binary_frame();
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Attack),
             suspended: MissionId::NONE,

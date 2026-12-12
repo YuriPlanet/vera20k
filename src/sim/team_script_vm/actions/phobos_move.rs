@@ -234,9 +234,10 @@ impl SimTeamPhobosMove for Simulation {
             first_unit.and_then(|id| self.entities().get(id).map(|entity| entity.owner()));
         let aircraft_without_ammo = members.iter().any(|(_, id)| {
             self.entities()
-                .get_with_status(*id)
-                .is_some_and(|(entity, status)| {
-                    entity.is_alive()
+                .get_with_core(*id)
+                .is_some_and(|(entity, core)| {
+                    let status = core.status();
+                    core.is_alive()
                         && !status.in_limbo()
                         && entity.category() == crate::map::entities::EntityCategory::Aircraft
                         && !in_air(entity, status.on_bridge(), self.resolved_terrain())
@@ -260,8 +261,8 @@ impl SimTeamPhobosMove for Simulation {
         );
         let leader_available = leader.is_some_and(|id| {
             self.entities()
-                .get_with_status(id)
-                .is_some_and(|(entity, status)| unit_available(entity, status))
+                .get_with_core(id)
+                .is_some_and(|(entity, core)| unit_available(entity, core.status(), core.health()))
         });
         if !leader_available || aircraft_without_ammo {
             // `Mission_Move` 63–95: clear the saved pick, a positive close
@@ -384,13 +385,14 @@ impl SimTeamPhobosMove for Simulation {
                     team.phobos_wait_no_target_counter = 0;
                 }
                 for (_, member) in members {
-                    let Some((entity, status)) = self.entities().get_with_status(member) else {
+                    let Some((entity, core)) = self.entities().get_with_core(member) else {
                         continue;
                     };
+                    let status = core.status();
                     let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                         continue;
                     };
-                    if !unit_available(entity, status) {
+                    if !unit_available(entity, status, core.health()) {
                         continue;
                     }
                     let underwater_land_target = object.underwater && object.land_targeting == 1;
@@ -558,12 +560,8 @@ impl SimTeamPhobosMove for Simulation {
             return None;
         }
         let mut valid = Vec::new();
-        for entity in self.entities().values_sorted() {
-            let status = self
-                .entities()
-                .status(entity.stable_id())
-                .unwrap_or_default();
-            if !unit_available(entity, status) {
+        for (_, entity, core) in self.entities().iter_with_core() {
+            if !unit_available(entity, core.status(), core.health()) {
                 continue;
             }
             let allied =
@@ -750,10 +748,11 @@ impl SimTeamPhobosMove for Simulation {
             .collect();
         let mut force_next = mode == 2;
         for (position, member) in members {
-            let Some((entity, status)) = self.entities().get_with_status(member) else {
+            let Some((entity, core)) = self.entities().get_with_core(member) else {
                 continue;
             };
-            if !unit_available(entity, status)
+            let status = core.status();
+            if !unit_available(entity, status, core.health())
                 || entity.temporal.chain_head().is_some()
                 || status.is_warped_out()
             {
@@ -839,10 +838,14 @@ impl SimTeamPhobosMove for Simulation {
     }
 }
 
-fn unit_available(entity: &GameEntity, status: crate::sim::entity_store::HotStatus) -> bool {
-    status.is_live_on_map(entity.is_alive())
+fn unit_available(
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    health: crate::sim::combat::Health,
+) -> bool {
+    status.is_live_on_map(health.is_alive())
         && !status.in_limbo()
-        && entity.health.current() > 0
+        && health.current() > 0
         && entity.passenger_role().transporter().is_none()
 }
 

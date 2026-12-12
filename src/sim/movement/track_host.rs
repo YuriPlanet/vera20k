@@ -524,13 +524,14 @@ impl Simulation {
                     return Ok(pass.abort());
                 }
                 if reached {
-                    let entity = self.substrate.entities.get_mut(id).unwrap();
+                    let (entity, hot) = self.substrate.entities.hot_slot_mut(id).unwrap();
+                    let mission = hot.mission();
                     entity.navigation.stop_moving();
                     entity.navigation.path_replay_mut().clear_live_head();
                     entity.navigation.settle_destination_setter();
                     // Drive 0x004B2259 / Ship 0x006A1898: Get_Mission
                     // (0x005B3040) reads the queued mission when current is NONE.
-                    if entity.mission.effective().known() == Some(MissionType::Move) {
+                    if mission.effective().known() == Some(MissionType::Move) {
                         let returns = crate::sim::world::enter_idle_mode(
                             self,
                             id,
@@ -1684,8 +1685,9 @@ impl Simulation {
         let archived = self
             .substrate
             .entities
-            .get_with_status(id)
-            .and_then(|(entity, status)| {
+            .get_with_hot(id)
+            .and_then(|(entity, hot)| {
+                let status = hot.status();
                 if entity.category() != EntityCategory::Infantry
                     || entity.seldom.slave.owner().is_some()
                 {
@@ -1711,7 +1713,7 @@ impl Simulation {
             let cell = |coord: DriveCoord| ((coord.x / 256) as i16, (coord.y / 256) as i16);
             (cell(here) != cell(there)).then_some((
                 target,
-                entity.mission.current().known() == Some(MissionType::AreaGuard),
+                hot.mission().current().known() == Some(MissionType::AreaGuard),
             ))
         });
         if let Some((target, area_guard)) = archived {
@@ -1757,13 +1759,13 @@ impl Simulation {
     ) -> bool {
         let saved_base_return =
             self.foot_enter_idle_base(id, rules, Some(rules.overlay_registry()), effects);
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return saved_base_return;
         };
         //738990..7389AB: a resumed attack-move (HaveMegaMission, vt+0x4AC)
         // or Wait28 suppresses the Unit tail after Foot.
         if entity.seldom.mega_mission.is_attack_move()
-            || entity.mission.effective().known() == Some(MissionType::Deliberate)
+            || hot.mission().effective().known() == Some(MissionType::Deliberate)
         {
             return saved_base_return;
         }
@@ -1774,8 +1776,8 @@ impl Simulation {
         // 0x007389C4..0x00738A27: a Unit on Move (vt+0x184) with no NavCom,
         // standing exactly on its Cell's (vt+0x1B8) centre at height 0,
         // breaks its radio link (OVER_OUT to contact 0, vt+0x274(3)).
-        if let Some(entity) = self.substrate.entities.get(id)
-            && entity.mission.effective().known() == Some(MissionType::Move)
+        if let Some((entity, hot)) = self.substrate.entities.get_with_hot(id)
+            && hot.mission().effective().known() == Some(MissionType::Move)
             && entity.navigation.nav_com().is_none()
         {
             let location = position_world_coord(&entity.position);
@@ -1815,12 +1817,12 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return saved_base_return;
         };
         let has_destination = entity.navigation.nav_com().is_some();
-        let current = entity.mission.current().known();
-        let effective = entity.mission.effective().known();
+        let current = hot.mission().current().known();
+        let effective = hot.mission().effective().known();
         let category = entity.category();
         let unit_type = self.interner.object_type_in_category(
             entity.type_ref(),
@@ -1952,37 +1954,41 @@ impl Simulation {
         // contact 0 is a `Bunker=` building (`+0x16AB`) other than the first
         // ground Building of its own Cell (vt+0x1BC, `0x0047C520`), so one it
         // is still approaching, queues nothing.
-        let approaching_bunker = self.substrate.entities.get(id).is_some_and(|actor| {
-            let position = position_world_coord(&actor.position);
-            let cell = (
-                (position.x / 256) as i16 as u16,
-                (position.y / 256) as i16 as u16,
-            );
-            actor.mission.current().raw() == 7
-                && actor.seldom.radio_contacts.slot(0).is_some_and(|contact| {
-                    self.substrate
-                        .entities
-                        .get(contact)
-                        .is_some_and(|building| {
-                            building.category() == EntityCategory::Structure
-                                && entity_object_type(&self.interner, building, rules)
-                                    .is_some_and(|object| object.bunker)
-                        })
-                        && self.substrate.occupancy.first_building_on_layer(
-                            cell.0,
-                            cell.1,
-                            MovementLayer::Ground,
-                        ) != Some(contact)
-                })
-        });
+        let approaching_bunker = self
+            .substrate
+            .entities
+            .get_with_hot(id)
+            .is_some_and(|(actor, hot)| {
+                let position = position_world_coord(&actor.position);
+                let cell = (
+                    (position.x / 256) as i16 as u16,
+                    (position.y / 256) as i16 as u16,
+                );
+                hot.mission().current().raw() == 7
+                    && actor.seldom.radio_contacts.slot(0).is_some_and(|contact| {
+                        self.substrate
+                            .entities
+                            .get(contact)
+                            .is_some_and(|building| {
+                                building.category() == EntityCategory::Structure
+                                    && entity_object_type(&self.interner, building, rules)
+                                        .is_some_and(|object| object.bunker)
+                            })
+                            && self.substrate.occupancy.first_building_on_layer(
+                                cell.0,
+                                cell.1,
+                                MovementLayer::Ground,
+                            ) != Some(contact)
+                    })
+            });
         // Unit738CFA..D12 suppresses assignment only after preceding writes.
         let selection = selection.filter(|_| {
             !approaching_bunker
                 && !matches!(
                     self.substrate
                         .entities
-                        .get(id)
-                        .and_then(|actor| actor.mission.current().known()),
+                        .mission(id)
+                        .and_then(|mission| mission.current().known()),
                     Some(
                         MissionType::Patrol
                             | MissionType::AreaGuard
@@ -2138,13 +2144,13 @@ fn harvester_idle_selection(
     rules: &RuleSet,
     skip_human_land_check: bool,
 ) -> Option<MissionType> {
-    let entity = entities.get(id)?;
+    let (entity, hot) = entities.get_with_hot(id)?;
     if !entity.seldom.radio_contacts.is_empty() {
         return None;
     }
-    let current = entity.mission.current().known();
+    let current = hot.mission().current().known();
     if current == Some(MissionType::Harvest)
-        || entity.mission.queued() == MissionId::from_known(MissionType::Harvest)
+        || hot.mission().queued() == MissionId::from_known(MissionType::Harvest)
     {
         return None;
     }

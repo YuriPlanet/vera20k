@@ -220,7 +220,7 @@ fn fixture_visibility_with_rules(
 }
 
 fn spawn_with_vision(store: &mut EntityStore, id: u64, owner: &str, rx: u16, ry: u16, range: u16) {
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let entity = GameEntity::new_at_frame_zero_for_test(
         id,
         rx,
         ry,
@@ -234,7 +234,7 @@ fn spawn_with_vision(store: &mut EntityStore, id: u64, owner: &str, rx: u16, ry:
         range,
         false,
     );
-    let id = store.insert(entity);
+    let id = store.insert_pair(entity);
     store
         .status_mut_for_test(id)
         .unwrap()
@@ -743,7 +743,7 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
     world.fog = FogState::new(128, 128);
     let owner = world.interner.intern("Americans");
     let amcv = rules.object("AMCV").unwrap();
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         0,
         0,
@@ -759,7 +759,7 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
     );
     entity.position.put_location(coord);
     entity.seldom.sight.stamp_type_sight(amcv.sight);
-    let id = world.substrate.entities.insert(entity);
+    let id = world.substrate.entities.insert_pair((entity, hot));
     world
         .substrate
         .entities

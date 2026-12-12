@@ -50,12 +50,15 @@ fn check_surface_conversion(ares: bool) {
         sim.session.set_binary_frame_for_test(frame);
         sim.object_ai_stage(Some(&rules));
     }
-    let actor = sim.entities().get(id).unwrap();
+    let (actor, actor_core) = sim.entities().get_with_core(id).unwrap();
     assert_eq!(
         sim.interner.resolve(actor.type_ref()),
         if rules.ares() { "WATER" } else { "LAND" }
     );
-    assert_eq!(actor.health.current(), if rules.ares() { 200 } else { 100 });
+    assert_eq!(
+        actor_core.health().current(),
+        if rules.ares() { 200 } else { 100 }
+    );
     assert_eq!(actor.owner(), owner);
     assert_eq!(sim.entities().len(), 1);
     assert!(!actor.locomotor.as_ref().unwrap().is_powered());

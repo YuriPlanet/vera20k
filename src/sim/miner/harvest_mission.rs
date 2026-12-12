@@ -88,9 +88,9 @@ fn harvest_mission_step(
     // decoded from the entity's handler state — pins the cursor round-trip the
     // substate-authority flip relies on.
     #[cfg(debug_assertions)]
-    if let Some(entity) = sim.substrate.entities.get(snap.entity_id) {
+    if let Some(mission) = sim.substrate.entities.mission(snap.entity_id) {
         debug_assert_eq!(
-            MinerState::from_cursor(entity.mission.handler_state())
+            MinerState::from_cursor(mission.handler_state())
                 .unwrap_or(MinerState::SearchOre),
             snap.state,
             "Harvest dispatch entry: entity {} working cursor must equal the \

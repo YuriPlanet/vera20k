@@ -341,7 +341,8 @@ pub fn passive_acquire_step(
         return;
     };
     let passive_scan = sim.substrate.entities.passive_scan_at(slot);
-    match targeting_slot(entity, passive_scan, sim.session.binary_frame()) {
+    let mission = sim.substrate.entities.mission_at(slot);
+    match targeting_slot(entity, mission, passive_scan, sim.session.binary_frame()) {
         TargetingSlot::Skip => {}
         TargetingSlot::ArrivalHandler => sim.foot_arrival_target_handler(id, rules, ctx),
         TargetingSlot::PassiveAcquire => {
@@ -364,21 +365,25 @@ pub(super) enum TargetingSlot {
 /// `now` ([`passive_acquire_step`]).
 pub(super) fn targeting_slot(
     entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
     passive_scan: PassiveScan,
     now: u32,
 ) -> TargetingSlot {
     if !passive_scan.timer().due(now) {
         return TargetingSlot::Skip;
     }
-    targeting_slot_when_due(entity)
+    targeting_slot_when_due(entity, mission)
 }
 
 /// [`targeting_slot`] once the targeting timer has run out.
-fn targeting_slot_when_due(entity: &crate::sim::game_entity::GameEntity) -> TargetingSlot {
+fn targeting_slot_when_due(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> TargetingSlot {
     if entity.seldom.mega_mission.is_attack_move() {
         return TargetingSlot::ArrivalHandler;
     }
-    let mission = entity.passive_acquire_mission();
+    let mission = crate::sim::game_entity::GameEntity::passive_acquire_mission(mission);
     if !matches!(
         mission,
         MissionType::Move | MissionType::Guard | MissionType::Harvest
@@ -413,10 +418,11 @@ pub(in crate::sim::world) fn passive_block_acts(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
-    match targeting_slot_when_due(entity) {
+    let mission = entities.mission_at(slot);
+    match targeting_slot_when_due(entity, mission) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => true,
         TargetingSlot::PassiveAcquire => passive_acquire_gate(
@@ -438,7 +444,7 @@ pub(in crate::sim::world) fn passive_block_acts(
             planning,
             id,
             rules,
-            entity.passive_acquire_mission(),
+            crate::sim::game_entity::GameEntity::passive_acquire_mission(mission),
         ),
     }
 }
@@ -459,8 +465,8 @@ pub(crate) fn passive_target_acquire(
     let Some(mission) = sim
         .substrate
         .entities
-        .get(id)
-        .map(|entity| entity.passive_acquire_mission())
+        .mission(id)
+        .map(crate::sim::game_entity::GameEntity::passive_acquire_mission)
     else {
         return false;
     };
@@ -622,8 +628,8 @@ pub(in crate::sim::world) fn commit_empty_passive_scan(
     id: u64,
 ) {
     let area_guard = entities
-        .get(id)
-        .is_some_and(|entity| entity.mission.current().raw() == AREA_GUARD_MISSION);
+        .mission(id)
+        .is_some_and(|mission| mission.current().raw() == AREA_GUARD_MISSION);
     let draw = scenario_rng.next_range_i32_inclusive(0, 2);
     let general = &rules.general;
     let delay = if area_guard {
@@ -943,7 +949,7 @@ pub(super) fn select_weapon(
     id: u64,
     target: Option<TargetKind>,
 ) -> i32 {
-    let Some(firer) = entities.get(id) else {
+    let Some((slot, firer)) = entities.get_in_hot_slot(id) else {
         return 0;
     };
     let Some(obj) = interner.object_type(firer.type_ref(), rules) else {
@@ -956,7 +962,7 @@ pub(super) fn select_weapon(
         rules,
         firer,
         obj,
-        &combat_weapon::attacker_facts(firer, obj),
+        &combat_weapon::attacker_facts(firer, entities.mission_at(slot), obj),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -1456,7 +1462,14 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
 
     /// `Retaliate_And_Scan @ 0x00709820`'s test `+0xAC == 0xB` (`0x0070983A`).
     fn committed_area_guard(&self) -> bool {
-        self.entity().mission.current().raw() == AREA_GUARD_MISSION
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("scan subject exists")
+            .current()
+            .raw()
+            == AREA_GUARD_MISSION
     }
 
     fn random_ranged(&mut self, min: i32, max: i32) -> i32 {

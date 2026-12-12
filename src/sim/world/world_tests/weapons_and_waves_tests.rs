@@ -266,9 +266,8 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
         let health = |sim: &Simulation| {
             sim.substrate
                 .entities
-                .get(on_line)
+                .health(on_line)
                 .unwrap()
-                .health
                 .current()
         };
         let mut wave_id = None;
@@ -528,8 +527,11 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     // Hold their unrelated Guard/scan timers so the RNG equality below
     // isolates the two FireAt transactions and the Wave receiver boundary.
     for id in [sonic_endpoint_id, wave_receiver_id, later_target_id] {
-        let target = sim.substrate.entities.get_mut(id).unwrap();
-        target.mission.write_dispatch_epilogue(0, 1000);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .write_dispatch_epilogue(0, 1000);
         sim.substrate
             .entities
             .passive_scan_mut_for_test(id)
@@ -567,9 +569,8 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     assert_eq!(
         sim.substrate
             .entities
-            .get(later_target_id)
+            .health(later_target_id)
             .expect("later target survives")
-            .health
             .current(),
         93,
         "the later pre-existing Techno completed its FireAt effects",
@@ -577,9 +578,8 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     assert_eq!(
         sim.substrate
             .entities
-            .get(wave_receiver_id)
+            .health(wave_receiver_id)
             .expect("Wave receiver survives")
-            .health
             .current(),
         90,
         "the appended Wave still damages its first recorded cell this frame",
@@ -795,9 +795,8 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(receiver_id)
+            .health(receiver_id)
             .expect("bridge receiver survives")
-            .health
             .current(),
         90,
         "B4 Z 624, the Dolphin's deck GetFLH, meets the level-2 threshold 624 and walks AltObject",

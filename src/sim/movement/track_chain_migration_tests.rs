@@ -183,9 +183,9 @@ fn production_chain_code3_opens_gate_without_consuming_the_queue() {
     sim.run_track_points_observed(invocation, 8, Some(&rules), None, &mut |_, _, event| {
         per_cell += usize::from(event == TrackWorldEvent::PerCell);
     });
-    let gate = sim.substrate.entities.get(100).unwrap();
-    assert_eq!(gate.mission.current().known(), Some(MissionType::Open));
-    assert_eq!(gate.mission.handler_state(), 0);
+    let gate_mission = sim.substrate.entities.mission(100).unwrap();
+    assert_eq!(gate_mission.current().known(), Some(MissionType::Open));
+    assert_eq!(gate_mission.handler_state(), 0);
     assert_old_chain_continues(&sim);
     assert_eq!(per_cell, 0);
     assert_eq!(sim.scenario_rng.logical_state(), rng_before);

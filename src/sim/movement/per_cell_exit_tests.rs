@@ -37,9 +37,8 @@ fn grizzly(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
 fn retreat(sim: &mut Simulation, id: u64) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Retreat), 0);
 }
 
@@ -73,7 +72,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
         sim.playfield_bounds(),
         sim.map.resolved_terrain.as_ref(),
     ));
-    let health = sim.substrate.entities.get(id).unwrap().health.current();
+    let health = sim.substrate.entities.health(id).unwrap().current();
     // Native PointerExpired7079D1..707A0D shortens a targeter's still-long
     // passive scan timer with the same Scenario(4,8) semantics as70F770.
     // Rust shares that timer owner. An elapsed timer here avoids that draw.
@@ -95,11 +94,12 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     )
     .unwrap();
 
-    let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
+    let core = sim.substrate.entities.core_of(id).unwrap();
+    let status = core.status();
     assert!(!status.is_object_alive(), "native calls UnInit");
     assert!(status.in_limbo());
     assert!(!status.cell_marked());
-    assert_eq!(actor.health.current(), health, "this is not a killing hit");
+    assert_eq!(core.health().current(), health, "this is not a killing hit");
     assert_eq!(sim.substrate.pending_delete.object_ids(), [id]);
     assert_eq!(sim.substrate.entities.attack_target_of(observer), None);
     assert_eq!(

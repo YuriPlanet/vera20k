@@ -12,9 +12,8 @@ use crate::sim::world::{FrameEffects, ObjectAiCtx};
 fn on_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(mission), 0);
 }
 
@@ -70,8 +69,16 @@ fn run_mission(sim: &mut Simulation, rules: &RuleSet, hunter: u64) -> Option<Tar
         &mut ObjectAiCtx::default(),
     )
     .unwrap();
-    let actor = sim.substrate.entities.get(hunter).unwrap();
-    assert!(actor.mission.dispatch_timer().delay() > 0, "Hunt ran");
+    assert!(
+        sim.substrate
+            .entities
+            .mission(hunter)
+            .unwrap()
+            .dispatch_timer()
+            .delay()
+            > 0,
+        "Hunt ran"
+    );
     sim.substrate.entities.attack_target_of(hunter)
 }
 
@@ -145,9 +152,8 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
         + batched
             .substrate
             .entities
-            .get(hunter)
+            .mission(hunter)
             .unwrap()
-            .mission
             .dispatch_timer()
             .remaining_if_pending(now)
             .expect("Hunt runs again later") as u32;

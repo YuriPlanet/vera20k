@@ -3992,7 +3992,7 @@ fn spawn_test_passenger(
     hp: i32,
     lift_id: u64,
 ) {
-    let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, mut hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         id,
         10,
         10,
@@ -4007,12 +4007,10 @@ fn spawn_test_passenger(
         false,
     );
     crate::sim::commander_bridge::fixtures::set_inside_transport(&mut entity, lift_id, false);
-    sim.entities_mut_for_test().insert(entity);
-    sim.entities_mut_for_test()
-        .status_mut_for_test(id)
-        .unwrap()
+    hot.status_mut_for_test()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
+    sim.entities_mut_for_test().insert_pair((entity, hot));
 }
 
 #[test]

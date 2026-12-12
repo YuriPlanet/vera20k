@@ -170,10 +170,10 @@ impl Simulation {
         }
         HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, id);
 
-        let Some(actor) = self.substrate.entities.get(id) else {
+        let Some(source_health) = self.substrate.entities.health(id) else {
             return false;
         };
-        let health = ConversionHealth::capture_in_place(actor, source, destination);
+        let health = ConversionHealth::capture_in_place(source_health, source, destination);
         replace_live_type(
             &mut self.substrate.entities,
             &mut self.interner,

@@ -763,9 +763,10 @@ impl Simulation {
                     let light = self
                         .substrate
                         .entities
-                        .get_with_status(id)
-                        .filter(|(e, status)| {
-                            e.health.current() > 0
+                        .get_with_core(id)
+                        .filter(|(_, core)| {
+                            let status = core.status();
+                            core.is_alive()
                                 && status.is_object_alive()
                                 && status.cell_marked()
                                 && !status.in_limbo()
@@ -967,9 +968,10 @@ impl Simulation {
                     let eligible = self
                         .substrate
                         .entities
-                        .get_with_status(id)
-                        .is_some_and(|(entity, status)| {
-                            let mission = entity.mission.effective().known();
+                        .get_with_hot(id)
+                        .is_some_and(|(entity, hot)| {
+                            let status = hot.status();
+                            let mission = hot.mission().effective().known();
                             status.is_object_alive()
                                 && status.cell_marked()
                                 && if action.kind == 81 {
@@ -986,7 +988,7 @@ impl Simulation {
                                             )
                                         })
                                 } else {
-                                    entity.health.current() > 0
+                                    hot.is_alive()
                                         && !status.in_limbo()
                                         && if action.kind == 84 {
                                             entity.object_group() == value.unwrap_or(0)
@@ -1005,12 +1007,16 @@ impl Simulation {
                                         }
                                 }
                         });
-                    if eligible && let Some(entity) = self.substrate.entities.get_mut(id) {
+                    if eligible
+                        && let Some((entity, mission)) =
+                            self.substrate.entities.get_mut_with_mission(id)
+                    {
                         //Every admitted call is Queue(Guard,0): no readiness,
                         //Commence, timer write, RNG draw or detach. The normal
                         //AI promotion remains with Mission's existing owner.
                         crate::sim::mission::authority::queue_entity_mission_deferred(
                             entity,
+                            mission,
                             MissionId::from_known(MissionType::Guard),
                         );
                     }
@@ -1048,15 +1054,14 @@ impl Simulation {
                             ordinal += 1;
                             continue;
                         }
-                        let health = self.substrate.entities.get_with_status(id).and_then(
-                            |(entity, status)| {
-                                (entity.health.current() > 0
-                                    && status.is_object_alive()
-                                    && status.cell_marked()
-                                    && !status.in_limbo())
-                                .then_some(entity.health.current())
-                            },
-                        );
+                        let health = self.substrate.entities.core_of(id).and_then(|core| {
+                            let status = core.status();
+                            (core.is_alive()
+                                && status.is_object_alive()
+                                && status.cell_marked()
+                                && !status.in_limbo())
+                            .then_some(core.health().current())
+                        });
                         let Some(health) = health.filter(|_| {
                             tag_contains_live_trigger(
                                 &self.trigger_runtime,
@@ -1093,9 +1098,9 @@ impl Simulation {
                             if self
                                 .substrate
                                 .entities
-                                .get_with_status(id)
-                                .is_some_and(|(entity, status)| {
-                                    entity.health.current() > 0 && status.is_object_alive()
+                                .core_of(id)
+                                .is_some_and(|core| {
+                                    core.is_alive() && core.status().is_object_alive()
                                 })
                             {
                                 ordinal += 1;
@@ -1104,8 +1109,8 @@ impl Simulation {
                         } else if self
                             .substrate
                             .entities
-                            .get(id)
-                            .is_some_and(|entity| entity.health.current() >= health)
+                            .health(id)
+                            .is_some_and(|current| current.current() >= health)
                         {
                             refused.insert(id);
                         }

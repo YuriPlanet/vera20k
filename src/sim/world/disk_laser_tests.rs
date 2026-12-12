@@ -91,7 +91,7 @@ impl Scene {
                 .unwrap();
             position(&mut sim, id, &at);
             assert_eq!(
-                sim.substrate.entities.get(id).unwrap().health.current(),
+                sim.substrate.entities.health(id).unwrap().current(),
                 rules.object(kind).unwrap().strength
             );
             actors.push(id);
@@ -722,9 +722,8 @@ fn disk_snapshot_resumes_active_and_duplicate_pending_shots() {
                         rng(sim),
                         sim.substrate
                             .entities
-                            .get(target_id)
+                            .health(target_id)
                             .unwrap()
-                            .health
                             .current(),
                         native_identity_cursor(sim.native_unique_ids.as_ref()),
                     )
@@ -759,7 +758,7 @@ fn retail_disk_attack_delivers_without_ordinary_bullet_fire() {
         .spawn_object_with_map_overlays("MTNK", "Russians", 16, 10, 0, &rules)
         .expect("full-health stock MTNK");
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
-    let health = sim.substrate.entities.get(target).unwrap().health.current();
+    let health = sim.substrate.entities.health(target).unwrap().current();
     assert_eq!(health, rules.object("MTNK").unwrap().strength);
     let command = CommandEnvelope::new(
         sim.substrate.entities.get(source).unwrap().owner(),
@@ -794,9 +793,8 @@ fn retail_disk_attack_delivers_without_ordinary_bullet_fire() {
             .simulation
             .substrate
             .entities
-            .get(target)
+            .health(target)
             .unwrap()
-            .health
             .current();
         if remaining < health {
             assert!(remaining > 0, "the first stock discharge is nonfatal");
@@ -838,7 +836,7 @@ fn ares_disk_hit_flashes_and_plays_the_enabled_damage_anim() {
             .spawn_object_with_map_overlays("MTNK", "Russians", 16, 10, 0, &rules)
             .unwrap();
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
-        let health = sim.substrate.entities.get(target).unwrap().health.current();
+        let health = sim.substrate.entities.health(target).unwrap().current();
         let warhead = sim.interner.intern("DiskWH");
         let command = CommandEnvelope::new(
             sim.substrate.entities.get(source).unwrap().owner(),
@@ -869,7 +867,7 @@ fn ares_disk_hit_flashes_and_plays_the_enabled_damage_anim() {
                         if *warhead_ref == warhead)
             });
             let sim = &runtime.simulation;
-            if sim.substrate.entities.get(target).unwrap().health.current() < health {
+            if sim.substrate.entities.health(target).unwrap().current() < health {
                 break;
             }
         }

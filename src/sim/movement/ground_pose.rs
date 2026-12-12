@@ -609,7 +609,9 @@ pub(crate) fn current_destination_coords(
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<DriveCoord> {
     use crate::sim::{combat::TargetKind, mission::MissionType};
-    let attacking = entity.mission.effective().known() == Some(MissionType::Attack);
+    let attacking = entities
+        .mission(entity.stable_id())
+        .is_some_and(|m| m.effective().known() == Some(MissionType::Attack));
     let target = if attacking {
         entities.attack_target_of(entity.stable_id())
     } else if entity.category() != crate::map::entities::EntityCategory::Structure {

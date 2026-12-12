@@ -1024,10 +1024,11 @@ pub(crate) fn recalculate_house_base_geometry(
     let mut buildings = Vec::with_capacity(house.base_projection().buildings.len());
     if house.tracking().buildings() > 0 {
         for &id in house.base_projection().buildings() {
-            let Some((entity, status)) = entities.get_with_status(id) else {
+            let Some((entity, core)) = entities.get_with_core(id) else {
                 continue;
             };
-            if status.in_limbo() || entity.health.current() <= 0 {
+            let status = core.status();
+            if status.in_limbo() || !core.is_alive() {
                 continue;
             }
             let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -1881,7 +1882,7 @@ mod tests {
         let id = 1;
         let rx = (current[0] / 256).max(0) as u16;
         let ry = (current[1] / 256).max(0) as u16;
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
+        let (mut actor, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             ry,
@@ -1907,12 +1908,9 @@ mod tests {
         actor
             .position
             .set_exact_z_leptons_for_test(Some(current[2]));
-        sim.substrate.entities.insert(actor);
-        sim.substrate
-            .entities
-            .status_mut_for_test(id)
-            .unwrap()
+        hot.status_mut_for_test()
             .set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
+        sim.substrate.entities.insert_pair((actor, hot));
         sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap());
         (sim, id, owner)
     }
@@ -2122,7 +2120,7 @@ mod tests {
                 }
                 let id = index as u64 + 1;
                 let type_ref = sim.interner.intern(&name);
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                     id,
                     (xyz[0] / 256) as u16,
                     (xyz[1] / 256) as u16,
@@ -2143,13 +2141,10 @@ mod tests {
                     .position
                     .set_sub_y_for_test(SimFixed::from_num(xyz[1] % 256));
                 entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-                sim.substrate.entities.insert(entity);
-                sim.substrate
-                    .entities
-                    .status_mut_for_test(id)
-                    .unwrap()
+                hot.status_mut_for_test()
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(limbo);
+                sim.substrate.entities.insert_pair((entity, hot));
                 ids.push(id);
             }
             let cell = (

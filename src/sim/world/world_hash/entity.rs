@@ -516,7 +516,7 @@ pub(super) fn hash_entity_owed(
         b"techno-initial-owner-v1".hash(hasher);
         entity.initial_owner().hash(hasher);
     }
-    entity.health.current().hash(hasher);
+    hot.health().current().hash(hasher);
     hot.estimated_health().get().hash(hasher);
     entity.type_ref().hash(hasher);
     (entity.category() as u8).hash(hasher);
@@ -1116,7 +1116,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    hash_mission_com(&entity.mission, owed_visits, hasher);
+    hash_mission_com(&hot.mission(), owed_visits, hasher);
     hash_mission_leaf(&entity.mission_leaf, hasher);
     if let Some(post) = entity.seldom.patrol_post.cell() {
         b"foot-patrol-post-v1".hash(hasher);

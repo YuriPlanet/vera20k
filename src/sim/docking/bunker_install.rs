@@ -521,7 +521,7 @@ mod tests {
     fn spawn_bunker(entities: &mut EntityStore, interner: &mut StringInterner, sid: u64) {
         let owner_id = interner.intern("Americans");
         let type_id = interner.intern("NATBNK");
-        let mut ge = GameEntity::new_at_frame_zero_for_test(
+        let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
             sid,
             10,
             10,
@@ -536,7 +536,7 @@ mod tests {
             false,
         );
         ge.building.bunker_runtime = Some(BunkerRuntime::idle());
-        entities.insert(ge);
+        entities.insert_with_hot_for_test(ge, ge_hot);
     }
 
     fn spawn_tank_on(
@@ -548,7 +548,7 @@ mod tests {
     ) {
         let owner_id = interner.intern("Americans");
         let type_id = interner.intern("TANK");
-        let mut ge = GameEntity::new_at_frame_zero_for_test(
+        let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
             sid,
             rx,
             ry,
@@ -571,7 +571,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .ensure_installed_track_state();
-        entities.insert(ge);
+        entities.insert_with_hot_for_test(ge, ge_hot);
     }
 
     fn rt(entities: &EntityStore, id: u64) -> BunkerRuntime {
@@ -813,7 +813,7 @@ mod tests {
                     sim.session.binary_frame(),
                     unit.position.rx(),
                     unit.position.ry(),
-                    unit.mission.current(),
+                    sim.substrate.entities.mission(tank).unwrap().current(),
                     movement::motion_query::is_moving(unit),
                     unit.navigation.nav_com(),
                     flyer.position.rx(),
@@ -962,7 +962,7 @@ mod tests {
                     sim.session.binary_frame(),
                     unit.position.rx(),
                     unit.position.ry(),
-                    unit.mission.current(),
+                    sim.substrate.entities.mission(tank).unwrap().current(),
                     movement::motion_query::is_moving(unit),
                     unit.navigation.nav_com(),
                 ));
@@ -1599,7 +1599,7 @@ mod tests {
             None
         );
         assert_eq!(
-            sim.substrate.entities.get(2).unwrap().mission.queued(),
+            sim.substrate.entities.mission(2).unwrap().queued(),
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard)
         );
     }

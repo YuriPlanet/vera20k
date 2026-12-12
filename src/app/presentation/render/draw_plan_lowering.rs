@@ -1526,7 +1526,7 @@ mod tests {
             .iter()
             .enumerate()
         {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                 i as u64 + 1,
                 10,
                 10,
@@ -1544,7 +1544,7 @@ mod tests {
                 128 + actor["delta"][0].as_i64().unwrap(),
             ));
             entity.position.set_sub_y_for_test(SimFixed::from_num(128));
-            sim.entities_mut_for_test().insert(entity);
+            sim.entities_mut_for_test().insert_pair((entity, hot));
         }
         sim.set_logic_order_for_test(vec![4, 3, 2, 1]);
         let settled = row["after_steps"].as_array().unwrap().last().unwrap()["layers"][2].clone();

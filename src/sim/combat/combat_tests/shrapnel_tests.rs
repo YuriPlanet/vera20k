@@ -93,7 +93,7 @@ fn shrapnel_rules(count: i32, child: &str) -> RuleSet {
 }
 
 /// A world for SpawnShrapnel commits, `entities` marked into the cell lists.
-fn shrapnel_world(rules: &RuleSet, entities: Vec<GameEntity>) -> Simulation {
+fn shrapnel_world(rules: &RuleSet, entities: Vec<TestEntity>) -> Simulation {
     let mut store = EntityStore::new();
     let mut next_id = 1;
     for entity in entities {

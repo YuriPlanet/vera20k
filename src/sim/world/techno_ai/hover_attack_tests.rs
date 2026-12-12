@@ -17,8 +17,8 @@ use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 fn guard_with_target(sim: &mut Simulation, id: u64, target: u64, mission: MissionType) {
-    let (entity, attack_target) = sim.substrate.entities.get_mut_with_attack_target(id).unwrap();
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(mission),
         queued: MissionId::NONE,
         suspended: MissionId::NONE,
@@ -28,7 +28,8 @@ fn guard_with_target(sim: &mut Simulation, id: u64, target: u64, mission: Missio
         ai_counter: 0,
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
-    attack_target.set_for_test(Some(TargetKind::Entity(target)));
+    hot.attack_target_mut()
+        .set_for_test(Some(TargetKind::Entity(target)));
 }
 
 /// On retail rules a landed Rocketeer (`JUMPJET`, `HoverAttack=yes`) holding

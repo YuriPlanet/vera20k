@@ -593,15 +593,12 @@ fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames()
     let actor_state = |id| {
         sim.substrate
             .entities
-            .get_with_status(id)
-            .map(|(actor, status)| {
+            .core_of(id)
+            .map(|core| {
                 (
-                    actor.health.current(),
-                    status.is_object_alive(),
-                    format!(
-                        "{:?}",
-                        sim.substrate.entities.attack_target(id).unwrap()
-                    ),
+                    core.health().current(),
+                    core.status().is_object_alive(),
+                    format!("{:?}", core.attack_target()),
                 )
             })
     };

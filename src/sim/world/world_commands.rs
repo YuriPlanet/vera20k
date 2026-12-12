@@ -905,10 +905,13 @@ impl Simulation {
                 if self
                     .substrate
                     .entities
-                    .get(*entity_id)
-                    .is_some_and(|entity| {
+                    .get_in_hot_slot(*entity_id)
+                    .is_some_and(|(slot, entity)| {
                         entity.seldom.tether.partner().is_some()
-                            || matches!(entity.mission.current().raw(), 0x12 | 0x13)
+                            || matches!(
+                                self.substrate.entities.mission_at(slot).current().raw(),
+                                0x12 | 0x13
+                            )
                     })
                 {
                     return Ok(());
@@ -2600,12 +2603,12 @@ fn execute_archive_event(
         return false;
     }
     let target = resolve_event_token(&*entities, terrain_objects, terrain, target);
-    if let Some(object) = entities.get_mut(entity_id) {
+    if let Some((object, mission)) = entities.get_mut_with_mission(entity_id) {
         // Ares 3.0 Networking_RespondToEvent_Selling (1005CE40, hook
         // 0x4C6DDB): an object on Selling (0x13) that has no archive
         // yet keeps none. Fix Original Gameplay Bugs plays the same.
         if refuse_selling
-            && object.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
+            && mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
             && object.archive_target().is_none()
         {
             return true;
@@ -2693,8 +2696,9 @@ impl Simulation {
 ///   aircraft Unload arm bypass that prefix and keep a team member in
 ///   its team.
 pub(crate) fn order_actor_admits(entities: &EntityStore, stable_id: u64) -> bool {
-    entities.get_with_status(stable_id).is_some_and(|(e, status)| {
-        status.is_object_alive() && e.health.current() > 0 && !status.in_limbo()
+    entities.core_of(stable_id).is_some_and(|core| {
+        let status = core.status();
+        status.is_object_alive() && core.health().current() > 0 && !status.in_limbo()
     })
 }
 
@@ -2712,8 +2716,9 @@ pub(crate) fn order_object_token_admits(
     terrain_objects: &TerrainObjectStore,
     stable_id: u64,
 ) -> bool {
-    if let Some((e, status)) = entities.get_with_status(stable_id) {
-        status.is_object_alive() && e.health.current() != 0 && !status.in_limbo()
+    if let Some(core) = entities.core_of(stable_id) {
+        let status = core.status();
+        status.is_object_alive() && core.health().current() != 0 && !status.in_limbo()
     } else {
         // Event4C7225..725D reads Object lifetime/Health, not Techno RTTI.
         terrain_objects
@@ -2745,13 +2750,14 @@ pub(crate) fn duplicate_enter_is_noop(
     receiver_id: u64,
     destination: Option<combat::TargetKind>,
 ) -> bool {
-    let Some(receiver) = entities.get(receiver_id) else {
+    let Some((slot, receiver)) = entities.get_in_hot_slot(receiver_id) else {
         return false;
     };
     if receiver.category() == crate::map::entities::EntityCategory::Structure {
         return false;
     }
-    if receiver.mission.current() != crate::sim::mission::MissionId::from_known(MissionType::Enter)
+    if entities.mission_at(slot).current()
+        != crate::sim::mission::MissionId::from_known(MissionType::Enter)
     {
         return false;
     }

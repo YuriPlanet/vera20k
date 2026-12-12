@@ -293,6 +293,7 @@ fn scene(input: &Value) -> Scene {
                 Some(TargetKind::Entity(attacker)),
                 None,
             );
+            let mission = sim.entities().mission(id).unwrap();
             let mut attack_target = sim.entities().attack_target(id).unwrap();
             let (entity, passive_scan) = sim
                 .entities_mut_for_test()
@@ -300,6 +301,7 @@ fn scene(input: &Value) -> Scene {
                 .unwrap();
             crate::sim::test_hooks::represented_assign_target_admitted_for_test(
                 entity,
+                mission,
                 &mut attack_target,
                 passive_scan,
                 Some(TargetKind::Entity(attacker)),
@@ -553,7 +555,12 @@ fn compare(row: &Value) {
             unlimbo[3].as_u64().unwrap(),
             "{context}: Unlimbo facing"
         );
-        let queued = entity.mission.queued().raw() as i64;
+        let queued = sim
+            .entities()
+            .mission(entity.stable_id())
+            .unwrap()
+            .queued()
+            .raw() as i64;
         let queued = if queued == MISSION_HUNT { queued } else { -1 };
         assert_eq!(
             queued,

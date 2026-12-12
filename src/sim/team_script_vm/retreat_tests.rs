@@ -127,9 +127,9 @@ fn retail_guard_retreat(ramp: bool) {
             "survivors must fall back to their unarmed base: ({x},{y})"
         );
         for member in &state.members {
-            let entity = sim.entities().get(member.id).unwrap();
+            let (entity, entity_hot) = sim.entities().get_with_hot(member.id).unwrap();
             assert_eq!(
-                entity.mission.effective(),
+                entity_hot.mission().effective(),
                 MissionId::from_known(MissionType::Move)
             );
             assert_eq!(

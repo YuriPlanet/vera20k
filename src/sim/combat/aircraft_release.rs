@@ -50,7 +50,7 @@ fn live_shot<'r>(
         rules,
         entity,
         obj,
-        &combat_weapon::attacker_facts(entity, obj),
+        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -85,7 +85,13 @@ fn live_shot<'r>(
         None => None,
     };
     let shot = coordinates.map(|(target_coords, target_type_ref)| AdmittedFire {
-        snap: build_attacker_snapshot(entity, entities.body_facing_at(slot), target.unwrap(), None),
+        snap: build_attacker_snapshot(
+            entity,
+            entities.body_facing_at(slot),
+            entities.mission_at(slot),
+            target.unwrap(),
+            None,
+        ),
         obj,
         selected,
         target_coords,
@@ -109,8 +115,11 @@ pub(super) fn visit(
     let Some((slot, entity)) = world.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    let Some(state) =
-        crate::sim::aircraft::attack_state(entity).filter(|state| (4..=9).contains(state))
+    let Some(state) = crate::sim::aircraft::attack_state(
+        entity,
+        world.substrate.entities.mission_at(slot),
+    )
+    .filter(|state| (4..=9).contains(state))
     else {
         return;
     };
@@ -148,16 +157,14 @@ pub(super) fn visit(
         id,
     };
     let visit = strike_visit(&facts, &mut host);
-    let entity = world.substrate.entities.get_mut(id).unwrap();
-    entity.mission.set_handler_state(u32::from(visit.state));
+    let (entity, mission) = world.substrate.entities.get_mut_with_mission(id).unwrap();
+    mission.set_handler_state(u32::from(visit.state));
     if let Some(latch) = visit.latch
         && entity.mission_leaf.as_aircraft().is_some()
     {
         entity.mission_leaf.set_aircraft_action_latch(latch);
     }
-    entity
-        .mission
-        .write_dispatch_epilogue(binary_frame as i32, visit.delay);
+    mission.write_dispatch_epilogue(binary_frame as i32, visit.delay);
 }
 
 /// The receiver's side of a strike visit.
@@ -192,7 +199,7 @@ impl CombatStrike<'_, '_, '_> {
         ask: impl FnOnce(&fire_error_world::FireSubject<'_>) -> T,
     ) -> Option<T> {
         let world = &*self.world;
-        let firer = world.substrate.entities.get(self.id())?;
+        let (slot, firer) = world.substrate.entities.get_in_hot_slot(self.id())?;
         let target = self.target()?;
         let cells = world
             .map
@@ -203,7 +210,11 @@ impl CombatStrike<'_, '_, '_> {
             self.rules,
             firer,
             self.obj,
-            &combat_weapon::attacker_facts(firer, self.obj),
+            &combat_weapon::attacker_facts(
+                firer,
+                world.substrate.entities.mission_at(slot),
+                self.obj,
+            ),
             Some(&target),
             &world.substrate.entities,
             &world.terrain_objects,

@@ -241,7 +241,7 @@ pub(crate) fn ares_enter_nearest_vehicle(
         }
         best = Some((distance, identity, id));
     }
-    let Some(actor) = entities.get_mut(actor_id) else {
+    let Some((actor, actor_mission)) = entities.get_mut_with_mission(actor_id) else {
         return false;
     };
     actor
@@ -257,7 +257,7 @@ pub(crate) fn ares_enter_nearest_vehicle(
         return false;
     };
     if actor.navigation.nav_com() == Some(NavTargetRef::object(target))
-        && actor.mission.current().known() == Some(MissionType::Capture)
+        && actor_mission.current().known() == Some(MissionType::Capture)
     {
         return true;
     }
@@ -468,8 +468,8 @@ impl Simulation {
         let captor = self
             .substrate
             .entities
-            .get(actor_id)
-            .map(|actor| (actor.owner(), actor.health.current(), actor.veterancy.raw()))
+            .get_with_core(actor_id)
+            .map(|(actor, core)| (actor.owner(), core.health().current(), actor.veterancy.raw()))
             .ok_or("vehicle captor retired before metadata commit")?;
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.ares.vehicle_driver.restore_driver();
@@ -628,7 +628,8 @@ pub(crate) fn ares_vehicle_capture_mode(
     rules: &RuleSet,
 ) -> Option<VehicleCaptureMode> {
     let (actor, actor_status) = entities.get_with_status(actor_id)?;
-    let (target, target_status) = entities.get_with_status(target_id)?;
+    let (target, target_hot) = entities.get_with_hot(target_id)?;
+    let target_status = target_hot.status();
     if actor.category() != EntityCategory::Infantry
         || !actor_status.is_object_alive()
         || !target_status.is_object_alive()
@@ -650,7 +651,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         EntityCategory::Structure if actor_type.vehicle_thief => {}
         EntityCategory::Infantry | EntityCategory::Structure => return None,
     }
-    if target.mission.current().known() == Some(MissionType::Selling)
+    if target_hot.mission().current().known() == Some(MissionType::Selling)
         || target.parasite.eater().is_some()
         || target_status.is_warped_out()
         || target_type.is_train

@@ -626,8 +626,8 @@ fn replay_harvest(s: &mut Scene, row: &Value, context: &str) {
         },
     )
     .unwrap();
-    let entity = s.sim.substrate.entities.get(s.miner).unwrap();
-    let timer = entity.mission.dispatch_timer();
+    let (entity, hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
+    let timer = hot.mission().dispatch_timer();
     assert_eq!(
         timer.start_frame(),
         frame as i32,
@@ -639,7 +639,7 @@ fn replay_harvest(s: &mut Scene, row: &Value, context: &str) {
         "{context}: delay"
     );
     let status = entity
-        .miner_state(s.sim.miner_of(entity))
+        .miner_state(s.sim.miner_of(entity), hot.mission())
         .map(MinerState::cursor);
     assert_eq!(
         status.map(u64::from),

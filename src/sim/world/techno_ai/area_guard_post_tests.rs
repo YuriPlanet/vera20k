@@ -60,9 +60,8 @@ fn world_on(rules: RuleSet, human: bool, allied: bool) -> (Simulation, RuleSet) 
 fn area_guard(sim: &mut Simulation, id: u64) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::AreaGuard),
             suspended: MissionId::NONE,
@@ -268,9 +267,8 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         if sim
             .substrate
             .entities
-            .get(aircraft)
+            .mission(aircraft)
             .unwrap()
-            .mission
             .current()
             .known()
             == Some(MissionType::Sleep)
@@ -278,8 +276,11 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
             break;
         }
     }
-    let entity = sim.substrate.entities.get(aircraft).unwrap();
-    assert_eq!(entity.mission.current().known(), Some(MissionType::Sleep));
+    let (entity, entity_hot) = sim.substrate.entities.get_with_hot(aircraft).unwrap();
+    assert_eq!(
+        entity_hot.mission().current().known(),
+        Some(MissionType::Sleep)
+    );
     assert_eq!(entity.ammo().unwrap().current(), 0);
     assert_eq!(entity.seldom.radio_contacts.slot(0), Some(dock));
     assert!(mission_ready_to_commence(
@@ -322,19 +323,22 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
     );
     for _ in 0..8 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-        let (entity, status) = sim.substrate.entities.get_with_status(aircraft).unwrap();
-        if entity.mission.current().known() == Some(MissionType::Move)
-            && current_fly_height(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref())
-                > 0
+        let (entity, hot) = sim.substrate.entities.get_with_hot(aircraft).unwrap();
+        if hot.mission().current().known() == Some(MissionType::Move)
+            && current_fly_height(
+                entity,
+                hot.status().on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            ) > 0
         {
             break;
         }
     }
-    let (entity, status) = sim.substrate.entities.get_with_status(aircraft).unwrap();
-    assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
+    let (entity, hot) = sim.substrate.entities.get_with_hot(aircraft).unwrap();
+    assert_eq!(hot.mission().current().known(), Some(MissionType::Move));
     assert!((1..1500).contains(&current_fly_height(
         entity,
-        status.on_bridge(),
+        hot.status().on_bridge(),
         sim.map.resolved_terrain.as_ref()
     )));
     let guard = area_guard_key_command(
@@ -362,20 +366,19 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         saw_area_guard |= sim
             .substrate
             .entities
-            .get(aircraft)
+            .mission(aircraft)
             .unwrap()
-            .mission
             .current()
             .known()
             == Some(MissionType::AreaGuard);
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-        let entity = sim.substrate.entities.get(aircraft).unwrap();
-        if saw_area_guard && entity.mission.current().known() == Some(MissionType::Enter) {
+        let (entity, hot) = sim.substrate.entities.get_with_hot(aircraft).unwrap();
+        if saw_area_guard && hot.mission().current().known() == Some(MissionType::Enter) {
             assert_eq!(
                 entity.navigation.nav_com(),
                 Some(NavTargetRef::Object { id: dock })
             );
-            let delay = entity.mission.dispatch_timer().delay();
+            let delay = hot.mission().dispatch_timer().delay();
             assert!(
                 (29..=33).contains(&delay),
                 "Enter cadence after AreaGuard Idle, got {delay}"
@@ -407,8 +410,8 @@ fn ready_area_guard(
         .unwrap()
     );
     let now = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::AreaGuard),
         suspended: MissionId::NONE,
         queued,

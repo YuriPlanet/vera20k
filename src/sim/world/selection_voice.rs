@@ -301,7 +301,7 @@ fn attack_voice_request<'a>(
     use crate::map::resolved_terrain::NativeCellQuery;
     use crate::sim::combat::{combat_weapon, veterancy};
 
-    let entity = entities.get(entity_id)?;
+    let (slot, entity) = entities.get_in_hot_slot(entity_id)?;
     let audible_owner = control_projection(session, houses).can_order(entity.owner());
     let object = interner.object_type(entity.type_ref(), rules)?;
     // Input-time selection keeps the shared fallback Cell unchanged.
@@ -310,7 +310,7 @@ fn attack_voice_request<'a>(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts(entity, object),
+        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
         target.as_ref(),
         entities,
         terrain_objects,

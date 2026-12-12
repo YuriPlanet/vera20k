@@ -487,10 +487,10 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         };
         let envelope = command
             .map(|command| CommandEnvelope::new(owner, scene.sim().test_parts().session.tick() + 1, command));
-        let before = scene.sim().entities().get_with_status(ship).map(|(e, status)| {
+        let before = scene.sim().entities().get_with_hot(ship).map(|(e, hot)| {
             json!({
-                "position":e.position,"ship":e.locomotor.as_ref().and_then(|l| l.selected_ship_runtime()).and_then(|r| r.retained()).cloned(),"lifecycle":status.lifecycle(),
-                "health":e.health,"entity":e,
+                "position":e.position,"ship":e.locomotor.as_ref().and_then(|l| l.selected_ship_runtime()).and_then(|r| r.retained()).cloned(),"lifecycle":hot.status().lifecycle(),
+                "health":hot.health(),"entity":e,
             })
         });
         let before_coord = scene
@@ -585,7 +585,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
                     head_process["marked"]
                 );
                 assert_eq!(
-                    actor.health.current(),
+                    scene.sim().entities().health(ship).unwrap().current(),
                     native["initial"]["health"].as_i64().unwrap() as i32
                 );
             }
@@ -774,9 +774,10 @@ fn assert_retained_naval_ship(
     initial_losses: u32,
 ) {
     use crate::sim::world::display_layers::DisplayLayer;
-    let (actor, actor_status) = sim.entities().get_with_status(id).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(id).unwrap();
+    let actor_status = actor_hot.status();
     assert_eq!(
-        actor.health.current(),
+        actor_hot.health().current(),
         native["health"].as_i64().unwrap() as i32
     );
     assert_eq!(actor_status.is_object_alive(), native["alive"] == 1);

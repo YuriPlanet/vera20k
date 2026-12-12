@@ -60,8 +60,8 @@ pub(crate) fn observe_area_visit(
                     "scenario": world.scenario_rng.native_state_hex(),
                     "mapgen": world.mapgen_rng.native_state_hex(),
                 },
-                "health_before": world.substrate.entities.values()
-                    .map(|entity| (entity.stable_id(), entity.health.current()))
+                "health_before": world.substrate.entities.iter_with_core()
+                    .map(|(id, _, core)| (id, core.health().current()))
                     .collect::<Vec<_>>(),
             }));
         }
@@ -158,17 +158,20 @@ pub(crate) fn is_observing_fire_visit() -> bool {
 pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
     FIRE_VISIT_TRACE.with_borrow_mut(|trace| {
         if let Some(observations) = trace {
-            let actor = world.substrate.entities.get(id).cloned().map(|mut entity| {
+            let actor = world.substrate.entities.get(id).cloned();
+            let mission = world.substrate.entities.mission(id).map(|mut mission| {
                 let owed = world.substrate.entities.owed_visits(id);
                 if owed != 0 {
-                    entity.settle_sleep(owed);
+                    mission.add_owed_ai_visits(owed);
                 }
-                entity
+                mission
             });
             observations.push(serde_json::json!({
                 "phase": phase,
                 "id": id,
                 "actor": actor,
+                "health": world.substrate.entities.health(id),
+                "mission": mission,
                 "passive_scan": world.substrate.entities.passive_scan(id),
                 "stage": world.substrate.entities.stage(id),
                 "rearm_timer": world.substrate.entities.rearm_timer(id),
@@ -925,11 +928,11 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                     world
                         .substrate
                         .entities
-                        .get_with_status(id)
-                        .is_some_and(|(entity, status)| {
+                        .get_with_core(id)
+                        .is_some_and(|(entity, core)| {
                             entity.category() == EntityCategory::Structure
-                                && entity.health.current() > 0
-                                && !status.in_limbo()
+                                && core.is_alive()
+                                && !core.status().in_limbo()
                         })
                 })
                 .collect();

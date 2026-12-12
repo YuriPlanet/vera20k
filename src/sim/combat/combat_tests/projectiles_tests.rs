@@ -103,7 +103,7 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
     let mut scenario_rng = SimRng::new(1);
     align_attackers_to_targets(&mut entities);
     let fire = tick(&mut entities, &rules, &mut interner, 0, &mut scenario_rng);
-    assert_eq!(entities.get(2).unwrap().health.current(), 500);
+    assert_eq!(entities.health(2).unwrap().current(), 500);
     assert_eq!(fire.projectile_spawns.len(), 1);
 
     let mut sim = crate::sim::world::Simulation::new();
@@ -173,7 +173,7 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
         &mut scenario_rng,
         &mut SimRng::new(1),
     );
-    assert_eq!(entities.get(2).unwrap().health.current(), 490);
+    assert_eq!(entities.health(2).unwrap().current(), 490);
 }
 
 /// One Inviso bullet's detonation draws in the frame's tail: the anim

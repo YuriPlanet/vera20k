@@ -81,24 +81,25 @@ mod cadence_tests;
 /// active (`+0x90`), with Health (`+0x6C`), out of limbo (`+0x81`;
 /// the shared ScenarioInit/placement scope admits limbo members).
 pub(super) fn member_is_live(
-    entity: &GameEntity,
     status: HotStatus,
+    health: crate::sim::combat::Health,
     placement_scope_active: bool,
 ) -> bool {
     status.is_object_alive()
-        && entity.health.current() != 0
+        && health.current() != 0
         && (placement_scope_active || !status.in_limbo())
 }
 
-/// A live member that has joined up (`+0x689`) or is an aircraft, which
+/// A live member that has joined up or is an aircraft, which
 /// team code treats as joined wherever it is.
 pub(super) fn member_is_live_joined(
     entity: &GameEntity,
     status: HotStatus,
+    health: crate::sim::combat::Health,
     initiated: bool,
     placement_scope_active: bool,
 ) -> bool {
-    member_is_live(entity, status, placement_scope_active)
+    member_is_live(status, health, placement_scope_active)
         && (initiated || entity.category() == EntityCategory::Aircraft)
 }
 
@@ -119,12 +120,13 @@ pub(super) struct CenterSample {
 pub(super) fn center_sample(
     entity: &GameEntity,
     status: HotStatus,
+    health: crate::sim::combat::Health,
     initiated: bool,
     doubled: bool,
     naval_transport: bool,
     placement_scope_active: bool,
 ) -> Option<CenterSample> {
-    (member_is_live_joined(entity, status, initiated, placement_scope_active)
+    (member_is_live_joined(entity, status, health, initiated, placement_scope_active)
         && status.in_playfield())
     .then(|| CenterSample {
             id: entity.stable_id(),
@@ -194,12 +196,12 @@ fn first_weapon_armed(interner: &StringInterner, entity: &GameEntity, rules: &Ru
 /// asks first, and keeps what it has read of the member and the team when
 /// the step would change nothing.
 pub(super) fn member_awaits_join_up(
-    entity: &GameEntity,
     status: HotStatus,
+    health: crate::sim::combat::Health,
     initiated: bool,
     placement_scope_active: bool,
 ) -> bool {
-    member_is_live(entity, status, placement_scope_active) && !initiated
+    member_is_live(status, health, placement_scope_active) && !initiated
 }
 
 impl TeamScriptState {
@@ -778,21 +780,22 @@ impl SimTeamAi for Simulation {
             }
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some((entity, status)) = self.entities().get_with_status(member) else {
+            let Some((entity, hot)) = self.entities().get_with_hot(member) else {
                 continue;
             };
             let initiated =
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member);
             if !member_is_live_joined(
                 entity,
-                status,
+                hot.status(),
+                hot.health(),
                 initiated,
                 self.object_placement_scope_active(),
             ) {
                 continue;
             }
             let stray = team_stray(self.team_script_vm().vm(), team_id, rules);
-            let mission = entity.mission.effective().known();
+            let mission = hot.mission().effective().known();
             let area_guarding_target = mission == Some(MissionType::AreaGuard)
                 && self.entities().attack_target_of(member).is_some();
             if team_member_distance(
@@ -995,15 +998,15 @@ impl SimTeamAi for Simulation {
         rules: &RuleSet,
     ) -> bool {
         use crate::sim::mission::MissionType;
-        let Some((entity, status)) = self.entities().get_with_status(member) else {
+        let Some((entity, core)) = self.entities().get_with_core(member) else {
             return false;
         };
         let vm = self.team_script_vm().vm();
         let team = vm.teams.get(&team_id);
         let initiated = team.is_some_and(|team| team.member_initiated(position, member));
         if !member_awaits_join_up(
-            entity,
-            status,
+            core.status(),
+            core.health(),
             initiated,
             self.object_placement_scope_active(),
         ) {
@@ -1279,13 +1282,14 @@ pub(super) fn compute_team_center_readonly(
         )
     });
     let samples = team.members.iter().filter_map(|member| {
-        let (entity, status) = entities.get_with_status(member.id)?;
+        let (entity, core) = entities.get_with_core(member.id)?;
         let naval_transport = interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.passengers > 0 && object.naval);
         center_sample(
             entity,
-            status,
+            core.status(),
+            core.health(),
             member.initiated,
             guard_slower && guard_slower_weight(interner, type_tech_levels, entity, rules),
             naval_transport,

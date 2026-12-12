@@ -56,7 +56,7 @@ fn an_attach_effect_armor_multiplier_softens_the_same_detonation() {
     let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
     let warhead_ref = sim.interner.intern("WH");
     let house = sim.entities().get(firer).unwrap().owner();
-    let before = sim.entities().get(target).unwrap().health.current();
+    let before = sim.entities().health(target).unwrap().current();
     crate::sim::combat::world_receiver::apply_area_damage(
         &mut sim,
         &rules,
@@ -70,7 +70,7 @@ fn an_attach_effect_armor_multiplier_softens_the_same_detonation() {
     );
     // 10 at 50% versus is 5; the attached 0.1 armour divides that by 0.1.
     assert_eq!(
-        sim.entities().get(target).unwrap().health.current(),
+        sim.entities().health(target).unwrap().current(),
         before - 50,
         "the attached armour multiplier applies to the payload's own strike"
     );
@@ -87,7 +87,7 @@ fn area_damage_grants_the_warheads_iron_curtain_once() {
     let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
     let warhead_ref = sim.interner.intern("WH");
     let house = sim.entities().get(firer).unwrap().owner();
-    let before = sim.entities().get(target).unwrap().health.current();
+    let before = sim.entities().health(target).unwrap().current();
     crate::sim::combat::world_receiver::apply_area_damage(
         &mut sim,
         &rules,
@@ -100,7 +100,7 @@ fn area_damage_grants_the_warheads_iron_curtain_once() {
         &mut FrameEffects::default(),
     );
     let frame = sim.session.binary_frame();
-    let victim = sim.entities().get(target).unwrap();
+    let (victim, victim_core) = sim.entities().get_with_core(target).unwrap();
     assert!(
         crate::sim::superweapon::invulnerability::is_invulnerable(
             victim.invulnerability.as_ref(),
@@ -109,7 +109,7 @@ fn area_damage_grants_the_warheads_iron_curtain_once() {
         "the area detonation granted the warhead's Iron Curtain"
     );
     assert_eq!(
-        victim.health.current(),
+        victim_core.health().current(),
         before - 5,
         "the payload's damage lands once (10 at 50% versus)"
     );

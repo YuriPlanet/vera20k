@@ -1719,9 +1719,11 @@ pub(crate) fn tick(
     rules: &RuleSet,
 ) -> ShieldEmissions {
     let frame = world.session.binary_frame() as i32;
-    let Some((entity, status)) = world.substrate.entities.get_with_status(id) else {
+    let Some((entity, core)) = world.substrate.entities.get_with_core(id) else {
         return ShieldEmissions::default();
     };
+    let status = core.status();
+    let health = core.health();
     let Some(mut state) = entity.shield().cloned() else {
         return ShieldEmissions::default();
     };
@@ -1732,11 +1734,11 @@ pub(crate) fn tick(
     // `InLimbo || IsImmobilized` skips the visit; a dead, removed or sinking
     // object drops its shield entirely.
     if status.in_limbo()
-        || entity.health.current() <= 0
+        || !health.is_alive()
         || !status.is_object_alive()
         || entity.sinking.is_active()
     {
-        if entity.health.current() <= 0
+        if !health.is_alive()
             || !status.is_object_alive()
             || entity.sinking.is_active()
         {
@@ -1768,7 +1770,7 @@ pub(crate) fn tick(
             .interner
             .object_type(entity.type_ref(), rules)
             .map_or(1, |object| object.strength);
-        entity.health.ratio(strength)
+        health.ratio(strength)
     };
     state.temporal = status.is_warped_out();
     if state.temporal {

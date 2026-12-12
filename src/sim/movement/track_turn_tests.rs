@@ -286,9 +286,8 @@ fn actual_turn_completion_reason_zero_does_not_promote_queued_mission() {
         setup_turn(&mut sim, kind, false, true, false);
         sim.substrate
             .entities
-            .get_mut(1)
+            .mission_mut_for_test(1)
             .unwrap()
-            .mission
             .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_known(MissionType::Move),
                 suspended: MissionId::NONE,
@@ -299,11 +298,11 @@ fn actual_turn_completion_reason_zero_does_not_promote_queued_mission() {
                 ai_counter: 11,
                 dispatch_timer: MissionDispatchTimer::from_raw(3, 90),
             });
-        let before = sim.substrate.entities.get(1).unwrap().mission.clone();
+        let before = sim.substrate.entities.mission(1).unwrap();
         sim.process_ground_locomotor_for_test(1, Some(&rules), None, None)
             .unwrap();
         assert!(!retained(sim.substrate.entities.get(1).unwrap(), kind).1);
-        assert_eq!(sim.substrate.entities.get(1).unwrap().mission, before);
+        assert_eq!(sim.substrate.entities.mission(1).unwrap(), before);
         // Positive control: the same receiver with arrival reason2 must
         // promote this fixture, without dispatching the new mission handler.
         sim.unit_per_cell_process(
@@ -313,7 +312,7 @@ fn actual_turn_completion_reason_zero_does_not_promote_queued_mission() {
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let mission = sim.substrate.entities.get(1).unwrap().mission.clone();
+        let mission = sim.substrate.entities.mission(1).unwrap();
         assert_eq!(mission.current().known(), Some(MissionType::Unload));
         assert_eq!(mission.queued(), MissionId::NONE);
         assert_eq!(mission.handler_state(), 0);
@@ -346,7 +345,11 @@ fn actual_process_exact_destination_bypasses_sampler_for_guard_but_not_move() {
                 }
                 _ => unreachable!(),
             }
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            sim.substrate
+                .entities
+                .mission_mut_for_test(1)
+                .unwrap()
+                .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_known(mission),
                 suspended: MissionId::NONE,
                 queued: MissionId::NONE,
