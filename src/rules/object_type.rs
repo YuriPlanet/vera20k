@@ -874,6 +874,16 @@ pub struct ObjectType {
     /// TechnoType+618: constructor711050 seeds -1; ReadINI712336 reads
     /// `FlightLevel`. Getter717800 uses General.FlightLevel only for -1.
     pub flight_level: i32,
+    /// Phobos `AircraftTypeExt::SpawnDistanceFromTarget`: a reinforcement
+    /// aircraft spawns this many leptons from its target instead of at the
+    /// PickEdgeCell result. `None` keeps the stock edge spawn. Read only from
+    /// `[AircraftTypes]` sections; `read_phobos_nullable_leptons` bounds the
+    /// value at 2048 characters and is cleared by the nullable tokens.
+    pub spawn_distance_from_target: Option<i32>,
+    /// Phobos `AircraftTypeExt::SpawnHeight`: the height a reinforcement
+    /// aircraft sets after Unlimbo, overriding its own `FlightLevel`. `None`
+    /// keeps the type's flight level. Read only from `[AircraftTypes]`.
+    pub spawn_height: Option<i32>,
     /// TechnoType+C95: ctor7113B9=false, ReadINI712350..712373 reads
     /// IsDropship; Fly4CDA28 selects its distinct vertical motion.
     pub is_dropship: bool,

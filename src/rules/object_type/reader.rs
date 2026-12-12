@@ -469,6 +469,22 @@ impl ObjectType {
                     None
                 }
             }),
+            // Phobos `AircraftExt::PlaceReinforcementAircraft` reads both
+            // through AircraftTypeExt; neither key exists on another class.
+            spawn_distance_from_target: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_leptons("SpawnDistanceFromTarget", None)
+                } else {
+                    None
+                }
+            }),
+            spawn_height: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_int("SpawnHeight", None)
+                } else {
+                    None
+                }
+            }),
             laser_target_color: phobos_read(|| {
                 section.read_phobos_nullable_int("LaserTargetColor", None)
             }),
