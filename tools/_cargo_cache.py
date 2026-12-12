@@ -161,6 +161,14 @@ def _current_identity(path: Path, recorded) -> tuple | None:
     return _dependency_identity(path)
 
 
+def _apple_dwarfdump() -> Path | None:
+    # Apple's objdump is LLVM and does not implement GNU --dwarf=info,no-follow-links.
+    tool = Path('/Library/Developer/CommandLineTools/usr/bin/llvm-dwarfdump')
+    if sys.platform == 'darwin' and shutil.which('objdump') == '/usr/bin/objdump' and tool.is_file():
+        return tool
+    return None
+
+
 def _inspection_revision() -> str:
     # Successful references depend only on the executable and inspector. Their
     # existence/identity is checked afresh each pass, including missing paths.
@@ -174,6 +182,8 @@ def _inspection_revision() -> str:
     for name in ('readelf', 'objdump'):
         tool = shutil.which(name)
         digest.update(repr((sys.platform, name, tool, _identity(Path(tool).resolve()) if tool else None)).encode())
+    if tool := _apple_dwarfdump():
+        digest.update(repr((tool, _identity(tool.resolve()))).encode())
     return digest.hexdigest()
 
 
@@ -689,8 +699,14 @@ def _dependencies(binary: Path) -> set[Path]:
         from tools._cargo_macho import dependencies
         return dependencies(binary)
     if magic[:2] == b'MZ':
-        from tools._cargo_pe import embedded_dwarf
-        if embedded_dwarf(binary):
+        from tools._cargo_pe import check_llvm_dwarf, dwarf_sections
+        sections = dwarf_sections(binary)
+        if sections and (tool := _apple_dwarfdump()):
+            command = [str(tool), '--debug-info', '--debug-types', '--debug-abbrev',
+                       '--recurse-depth=0', str(binary)]
+            _stream(command, lambda lines: check_llvm_dwarf(lines, sections),
+                    env=dict(os.environ, DEBUGINFOD_URLS='', LC_ALL='C'))
+        elif sections:
             _embedded_dwarf(binary, 'objdump', '--dwarf=', required=True)
         return set()
     if magic == b'\x7fELF':

@@ -525,12 +525,16 @@ The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
-omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images without a debug
-directory are checked directly; embedded PE DWARF uses GNU `objdump`. Both DWARF
-readers disable link following and debuginfod servers. PE debug directories
-(including CodeView/PDB and legacy DBG),
-external/split/compressed DWARF and thin archives remain unsupported and stop
-trimming. PE executables and PDBs remain protected, with no new deletion candidacy.
+omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images are checked
+directly. The only supported PE debug directory is the x64 MinGW linker’s
+standalone 53-byte `.buildid` with a single identifier, empty filename and
+embedded DWARF. A named PDB, legacy DBG, other debug directories,
+external/split/compressed DWARF and thin archives stop trimming. PE executables
+and PDBs remain protected. PE DWARF uses GNU `objdump` or, with Apple’s
+system objdump, the Command Line Tools’ `llvm-dwarfdump`. The latter checks
+abbreviations and accounts for every byte of the compilation units in ordinary
+DWARF32 versions 2–4. Unsupported output or a missing inspector blocks cleanup.
+The readers do not request external files and disable debuginfod servers.
 Malformed inputs, links, unknown formats and inspector failures still block deletion.
 
 Inspection results and preserved SHA checks are reused only while executable
