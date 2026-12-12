@@ -30,6 +30,7 @@ use crate::sim::world::rebuild_logic_membership;
 use crate::sim::world::resubmit_entity_display_for_test;
 use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
+use serde::Serialize;
 #[path = "make_infantry_tests.rs"]
 mod make_infantry;
 #[path = "owner_attachment_tests.rs"]
