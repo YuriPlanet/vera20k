@@ -4498,7 +4498,7 @@ dependencies = [
 
 [[package]]
 name = "vera20k-desktop-launcher"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "dirs 6.0.0",

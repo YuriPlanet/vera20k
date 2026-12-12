@@ -1,6 +1,6 @@
 [package]
 name = "vera20k-android"
-version = "0.4.9"
+version = "0.5.0"
 edition = "2024"
 license.workspace = true
 build = "build.rs"
