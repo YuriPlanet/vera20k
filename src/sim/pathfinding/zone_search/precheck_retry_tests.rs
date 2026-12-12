@@ -74,10 +74,15 @@ impl Map {
         goal: (u16, u16),
         refused: &[(u16, u16)],
     ) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
-        let foot = Foot {
-            grid: &self.grid,
-            refused,
-        };
+        self.search_with(start, goal, &Foot::new(&self.grid, refused))
+    }
+
+    fn search_with(
+        &self,
+        start: (u16, u16),
+        goal: (u16, u16),
+        foot: &Foot<'_>,
+    ) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
         find_layered_path_zoned_marker_detailed(
             &self.grid,
             start,
@@ -94,7 +99,7 @@ impl Map {
             )),
             MoverSearchFacts {
                 urgency: 0,
-                foot_entry: &foot,
+                foot_entry: foot,
             },
             true,
             None,
@@ -107,9 +112,24 @@ impl Map {
 struct Foot<'a> {
     grid: &'a PathGrid,
     refused: &'a [(u16, u16)],
+    adaptive: bool,
+}
+
+impl<'a> Foot<'a> {
+    fn new(grid: &'a PathGrid, refused: &'a [(u16, u16)]) -> Self {
+        Self {
+            grid,
+            refused,
+            adaptive: false,
+        }
+    }
 }
 
 impl SearchFootEntry for Foot<'_> {
+    fn corridor_window(&self) -> Option<u16> {
+        self.adaptive.then_some(24)
+    }
+
     fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
         let SearchEntryCandidate::CopiedCoord(cell) = query.candidate else {
             return Err("this Foot answers copied coordinates only".into());
@@ -156,10 +176,7 @@ fn a_failed_corridor_search_retries_through_the_other_pass() {
 #[test]
 fn the_retry_excludes_the_edges_the_flood_could_not_cross() {
     let map = two_passes();
-    let foot = Foot {
-        grid: &map.grid,
-        refused: &TOP_PASS_MIDDLE,
-    };
+    let foot = Foot::new(&map.grid, &TOP_PASS_MIDDLE);
     let counts = BlockerNeighborCounts::new(16, 12);
     let hierarchy = map.hierarchy();
     let precheck = CorridorPrecheck {
@@ -230,10 +247,7 @@ fn a_split_zone_on_a_one_zone_route_runs_the_plain_search() {
     // refused wall and its one-zone route clears the hierarchy.
     let map = Map::new(8, 8, |_, _| true);
     let wall: Vec<_> = (0..6).flat_map(|y| [(3, y), (4, y)]).collect();
-    let foot = Foot {
-        grid: &map.grid,
-        refused: &wall,
-    };
+    let foot = Foot::new(&map.grid, &wall);
     let counts = BlockerNeighborCounts::new(8, 8);
     let hierarchy = map.hierarchy();
     let precheck = CorridorPrecheck {
@@ -288,10 +302,7 @@ fn the_split_scan_tests_one_cell() {
     // leave the same places unmarked, only the one whose probe lands in the
     // zone answers split.
     let map = Map::new(8, 8, |_, _| true);
-    let foot = Foot {
-        grid: &map.grid,
-        refused: &[(3, 0), (3, 1)],
-    };
+    let foot = Foot::new(&map.grid, &[(3, 0), (3, 1)]);
     let inputs = map.retry_inputs(&foot);
     let zone = map.zone(0, (2, 0));
     assert_eq!(map.zone(0, (2, 1)), zone);
@@ -377,10 +388,7 @@ fn one_path_search_runs_five_corridor_searches() {
         map.search((1, 1), (14, 1), &refused),
         Err(PathSearchFailure::CellSearchExhausted)
     );
-    let foot = Foot {
-        grid: &map.grid,
-        refused: &refused,
-    };
+    let foot = Foot::new(&map.grid, &refused);
     let plain = find_layered_path_marker(
         &map.grid,
         (1, 1),
@@ -395,4 +403,20 @@ fn one_path_search_runs_five_corridor_searches() {
         },
     );
     assert!(plain.is_ok());
+}
+
+#[test]
+fn widening_reaches_the_sixth_pass_only_while_it_is_open() {
+    let map = banded_passes(6);
+    let refused = pass_middles(0..6);
+    let mut foot = Foot::new(&map.grid, &refused[..20]);
+    foot.adaptive = true;
+    let route = map.search_with((1, 1), (14, 1), &foot).unwrap();
+    assert!(route.iter().any(|s| s.rx == 8 && s.ry >= 40));
+    assert_eq!(route.last().map(|s| (s.rx, s.ry)), Some((14, 1)));
+    foot.refused = &refused;
+    assert_eq!(
+        map.search_with((1, 1), (14, 1), &foot),
+        Err(PathSearchFailure::CellSearchExhausted)
+    );
 }

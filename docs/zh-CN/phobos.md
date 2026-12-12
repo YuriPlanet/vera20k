@@ -38,8 +38,10 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 - [自定义 pip 尺寸与帧](phobos-pip-scale.md)
 - [弹头自伤](phobos-allow-damage-on-self.md)
 - [建筑类型选择](phobos-building-type-selectable.md)
+- [按 IFV 模式类型选择](phobos-ifv-type-select.md)（`TypeSelectUseIFVMode` 全局与用户端开关，以及载具的 `WeaponGroupAsN`）
 - [步兵自动部署](phobos-infantry-auto-deploy.md)
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)
+- [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
 
 其余部分尚未移植，因此没有构建包含它。它的代码仍位于 `cfg(feature = "phobos")` 之后，而它已不再是 Cargo 特性；每个部分在移植时都会进入所有构建，并位于 Phobos 开关之后。该开关沿用 NPatch 的三层：上面的键、游戏数据总开关，以及启动设置。
@@ -88,6 +90,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [固定载具](phobos-fixed-vehicles.md)（`Speed=0` 让载具类型拒绝移动和车体转向）
 - [无炮塔载具冷却时转向目标](phobos-no-turret-track-target.md)（`NoTurret.TrackTarget` 在武器冷却期间转动无炮塔车体）
 - [Fly wobble switch](phobos-fly-no-wobbles.md)（`FlyNoWobbles` 对于 `Locomotor=Fly`，每种类型和全局）
+- [增援飞机生成设置](phobos-reinforcement-aircraft-spawn.md)（`SpawnDistanceFromTarget` 与 `SpawnHeight` 用于侦察机、伞兵和空袭）
 - [沉船规则](phobos-sinking.md)（`Sinkable`、`SinkSpeed` 与 `Sinkable.SquidGrab` 控制水面载具的沉没）
 - [载具摧毁动画选择](phobos-destroy-anim-random.md)（`DestroyAnim.Random` 决定被毁载具的死亡动画按朝向选择，还是抽一次 Scenario 随机数）
 - [维修费用精度](phobos-fix-repair-step-cost.md)（`FixRepairStepCost` 把一步维修费用摊在 `Strength / RepairStep` 的小数步数上）
@@ -103,6 +106,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）
+- [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）
 - [钻地移动高度与速度](phobos-subterranean.md)（全局与每类型 `SubterraneanHeight`、`SubterraneanSpeed`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（`TurretRecoil.Suppress` 让开火的武器不进入原生后坐臂；后坐键本身是原生的）

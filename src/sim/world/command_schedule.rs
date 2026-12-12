@@ -2000,9 +2000,30 @@ pub(super) fn adjust_staged_megamission_destinations(
                 continue;
             }
             let mut member_target: Option<GroupMemberTarget> = None;
-            let mut assignments = group_destination::distribute_group_destinations(
+            // Only plain vehicle moves can use spare ground slots.
+            // Keep mission targets, shared infantry cells and trains intact.
+            let plain_move = rules.general.astar_corridor && key.0.0 == 2 && key.0.2 == 0;
+            let mut assignments = group_destination::distribute_with_overflow(
                 clicked_target,
                 &members,
+                |member| {
+                    use crate::rules::locomotor_type::{LocomotorKind, SpeedType};
+                    plain_move
+                        && entities.get(member.entity_id).is_some_and(|e| {
+                            e.category() == EntityCategory::Unit
+                                && e.unit_follower().is_none()
+                                && e.locomotor
+                                    .as_ref()
+                                    .is_some_and(|l| l.active_kind() == LocomotorKind::Drive)
+                                && interner.object_type(e.type_ref(), rules).is_some_and(|ty| {
+                                    !ty.is_train
+                                        && matches!(
+                                            ty.speed_type,
+                                            SpeedType::Track | SpeedType::Wheel
+                                        )
+                                })
+                        })
+                },
                 |member, candidate| {
                     if member_target
                         .as_ref()

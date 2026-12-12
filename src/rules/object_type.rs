@@ -874,6 +874,16 @@ pub struct ObjectType {
     /// TechnoType+618: constructor711050 seeds -1; ReadINI712336 reads
     /// `FlightLevel`. Getter717800 uses General.FlightLevel only for -1.
     pub flight_level: i32,
+    /// Phobos `AircraftTypeExt::SpawnDistanceFromTarget`: a reinforcement
+    /// aircraft spawns this many leptons from its target instead of at the
+    /// PickEdgeCell result. `None` keeps the stock edge spawn. Read only from
+    /// `[AircraftTypes]` sections; `read_phobos_nullable_leptons` bounds the
+    /// value at 2048 characters and is cleared by the nullable tokens.
+    pub spawn_distance_from_target: Option<i32>,
+    /// Phobos `AircraftTypeExt::SpawnHeight`: the height a reinforcement
+    /// aircraft sets after Unlimbo, overriding its own `FlightLevel`. `None`
+    /// keeps the type's flight level. Read only from `[AircraftTypes]`.
+    pub spawn_height: Option<i32>,
     /// TechnoType+C95: ctor7113B9=false, ReadINI712350..712373 reads
     /// IsDropship; Fly4CDA28 selects its distinct vertical motion.
     pub is_dropship: bool,
@@ -882,6 +892,11 @@ pub struct ObjectType {
     /// `0x4CF8B1`. Unset defers to `[AudioVisual] FlyNoWobbles`, then to that
     /// retail rule; `rules::phobos_fly_wobble` owns the resolution.
     pub(crate) fly_no_wobbles: Option<bool>,
+    /// Phobos `AircraftTypeExt::FiringForceScatter`: whether this aircraft's
+    /// attack forces the target's cell to Scatter. Unset defers to
+    /// `[General] AircraftFiringForceScatter`; `rules::phobos_firing_force_scatter`
+    /// owns the resolution. Phobos reads the key only for AircraftTypes.
+    pub(crate) firing_force_scatter: Option<bool>,
     /// Phobos `TechnoTypeExt::LaserTargetColor` (`Nullable<int>`): the
     /// `[ColorAdd]` index whose word tints a Techno this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`
@@ -2828,6 +2843,10 @@ pub struct ObjectType {
     pub powered: bool,
     /// BuildingType+1574, constructor45E051 and ReadBool46000A.
     pub powered_special: bool,
+    /// Phobos `[BuildingType] Powered.KillSpawns=`, default no. A powered
+    /// building whose owner loses power clears its spawn target and destroys
+    /// its attacking or returning aircraft.
+    pub phobos_powered_kill_spawns: bool,
 
     /// Whether this unit can use the disguise ability (Spy).
     /// Parsed from `CanDisguise=yes` in rules.ini. Enables `Disguise` cursor

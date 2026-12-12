@@ -654,11 +654,16 @@ impl RuleSet {
                 object.prerequisite_override = prerequisite_override.to_vec();
             }
         }
-        for (category, name, gunner_turrets) in processed.gunner_turret_states() {
+        for (category, name, gunner_turrets, body, weapon_count) in processed.gunner_turret_states()
+        {
             if let Some(handle) = rules.object_handle_by_id(category, name) {
                 let object = &mut rules.object_list[handle.0 as usize];
                 object.gunner = gunner_turrets.is_gunner();
-                object.gunner_turrets = gunner_turrets.clone();
+                let mut retained = gunner_turrets.clone();
+                // `WeaponGroupAsN` is read from the saved merged body: the
+                // labels are selection inputs, not simulation state.
+                retained.read_weapon_group_as(body, weapon_count);
+                object.gunner_turrets = retained;
             }
         }
         for (category, name, is_gattling, stages) in processed.gattling_states() {
@@ -1755,6 +1760,11 @@ impl RuleSet {
             ini.section("AudioVisual")
                 .and_then(|section| section.read_phobos_nullable_bool("FlyNoWobbles", None))
         });
+        let aircraft_firing_force_scatter = crate::rules::phobos_switch::phobos_read(|| {
+            ini.section("General").map_or(true, |section| {
+                section.read_bool("AircraftFiringForceScatter", true)
+            })
+        });
         let power_plant_enhancer =
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         let phobos_airburst = crate::rules::phobos_airburst::PhobosAirburstGlobals::from_ini(ini);
@@ -2167,6 +2177,7 @@ impl RuleSet {
             #[cfg(feature = "phobos")]
             selection_flash,
             fly_no_wobbles,
+            aircraft_firing_force_scatter,
             power_plant_enhancer,
             phobos_airburst,
             phobos_globals,

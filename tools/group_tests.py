@@ -23,6 +23,7 @@ from functools import cached_property
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tomllib
 
@@ -65,6 +66,7 @@ class Crate:
     package: str
     prefixes: tuple[tuple[str, str], ...]  # (module path prefix, group), longest first
     features: frozenset[str]
+    includes: dict[str, set[str]]  # test groups enabled by another group feature
     root: Path
     manifest: str      # relative to the checkout
     crate_root: str    # the library's root file, relative to the checkout
@@ -95,6 +97,14 @@ class Crate:
     def groups(self) -> list[str]:
         return sorted({group for _, group in self.prefixes})
 
+    def required_groups(self, groups: set[str]) -> list[str]:
+        """Cargo already enables subgroup features with their parent."""
+        needed = set(groups)
+        for group in sorted(groups):
+            if group in needed:
+                needed.difference_update(self.includes.get(group, set()) - {group})
+        return sorted(needed)
+
     def group_of(self, module_path: str) -> str | None:
         """The group owning a module path: its longest listed prefix (plain text)."""
         return next((group for prefix, group in self.prefixes if module_path.startswith(prefix)), None)
@@ -105,6 +115,12 @@ class Crate:
         Empty when the filter names no group: libtest matches a filter anywhere
         in a test's path, so one counts only when it starts with a listed prefix.
         """
+        # Prefixes inside a module may be partial (sim::a), but the crate's
+        # first segment must be complete. A bare simulation_* test can live
+        # anywhere, including outside the group whose prefix is "sim".
+        first, separator, _ = text.partition('::')
+        if not separator or not any(prefix.partition('::')[0] == first for prefix, _ in self.prefixes):
+            return []
         own = self.group_of(text)
         if own is None:
             return []
@@ -291,6 +307,8 @@ def load(root: Path) -> dict[str, Crate]:
         build = data['package'].get('build', 'build.rs' if (root / member / 'build.rs').is_file() else '')
         crates[package] = Crate(
             package=package, prefixes=tuple(prefixes), features=frozenset(data.get('features', {})),
+            includes={group: {item.removeprefix('tests-') for item in data.get('features', {}).get(feature(group), [])
+                              if item.startswith('tests-')} for group in table},
             root=root, manifest=manifest, crate_root=crate_root,
             build_script=os.path.normpath(member / build).replace(os.sep, '/') if build else '',
             library=data.get('lib', {}).get('name', package.replace('-', '_')),
@@ -319,6 +337,64 @@ def module_path(relative: Path) -> str:
     if parts and parts[-1] == 'mod':
         parts.pop()
     return '::'.join(parts)
+
+
+def _matching_sources(root: Path, text: str) -> list[Path]:
+    result = subprocess.run(
+        ['git', '-C', str(root), 'grep', '-z', '-l', '-F', '--untracked', '--exclude-standard',
+         '--no-textconv', '-e', text, '--', '*.rs'], capture_output=True)
+    if result.returncode not in (0, 1) or result.stderr:
+        raise ValueError('incomplete test name lookup')
+    return [Path(os.fsdecode(path)) for path in result.stdout.split(b'\0') if path]
+
+
+def unique_test_group(crate: Crate, name: str) -> str | None:
+    """Infer a group for a single directly declared test in the working tree.
+
+    Libtest matches substrings anywhere, including in module names. Require
+    a single occurrence even counting comments, other crates and untracked
+    Rust files. Never trust a previous binary's list after an edit.
+    """
+    if not re.fullmatch(r'[a-zA-Z_]\w*', name, re.ASCII):
+        return None
+    try:
+        sources = _matching_sources(crate.root, name)
+        if len(sources) != 1 or sources[0].parts[:1] != ('src',):
+            return None
+        relative, = sources
+        path = crate.root / relative
+        text = path.read_text(encoding='utf-8')
+        test = re.search(rf'(?m)^\s*#\[test\]\s*(?:#\[ignore[^\n]*\]\s*)?fn\s+{name}\s*\(\s*\)', text)
+        if text.count(name) != 1 or not test:
+            return None
+
+        # A #[path] module can live in another group's directory. Follow the
+        # declaring cfg instead of guessing its ownership from the file name.
+        if path.name != 'mod.rs':
+            declarations = []
+            for source in _matching_sources(crate.root, path.name):
+                parent = crate.root / source
+                body = parent.read_text(encoding='utf-8')
+                for attr in _PATH_STRING.finditer(body):
+                    if (attr[1].endswith(path.name)
+                            and (parent.parent / attr[1]).resolve() == path.resolve()):
+                        declarations.append(body[:attr.start()])
+            if len(declarations) > 1:
+                return None
+            if declarations:
+                guard = re.search(r'#\[cfg\(all\(\s*test,\s*(?:any\(\s*)?(tests_\w+)[^\]]*\)\]\s*#\[\s*$',
+                                  declarations[0])
+                # An unguarded #[path] may be nested inside a differently
+                # gated parent. The physical filename cannot prove its group.
+                if not guard:
+                    return None
+                return next((g for g in crate.groups if cfg_name(g) == guard[1]), None)
+
+        # Conventional module paths, or shared helpers with individually
+        # gated tests. An inferred run with no match retries the full crate.
+        return crate.group_of(module_path(relative))
+    except (OSError, ValueError):
+        return None
 
 
 def _split(arguments: str) -> list[str]:

@@ -417,6 +417,14 @@ class TestPrFastPlan(unittest.TestCase):
                 unmatched.append((mod.package, group, mod.module, filters))
         self.assertEqual(unmatched, [], f'test modules missed by group filters: {unmatched[:10]}')
 
+    def test_motion_subgroup_keeps_the_existing_movement_gate_and_room_for_another_group(self):
+        plan = pr_fast_plan.plan_for_files(
+            REPO_ROOT, ['src/sim/movement/motion_query.rs', 'src/sim/projectile.rs'])
+        run = plan.run_for('vera20k-sim-runtime')
+        self.assertEqual(set(run.groups), {'sim-motion', 'sim-movement', 'sim-p-s'})
+        self.assertIn('sim::movement', run.filters)
+        self.assertIn('sim::p', run.filters)
+
     def test_real_repo_path_included_test_files_resolve_to_declaring_group(self):
         plan = pr_fast_plan.plan_for_files(
             REPO_ROOT,

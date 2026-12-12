@@ -81,6 +81,7 @@ fn event(sim: &mut Simulation, cell: (u16, u16)) -> BridgeDamageEvent {
     }
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
     let rules = rules();
@@ -203,6 +204,7 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
 /// switch as its concrete twin: damage writes +11E=15, the next hit
 /// collapses through 47E470 and clears bit100, and a body cell resolves its
 /// +2C anchor.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn wooden_body_damage_collapses_through_the_live_publication_host() {
     let rules = rules();
@@ -340,6 +342,7 @@ fn collapse_hits_incoming_tank_on_depressed_side_lane() {
     );
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn signed_bridge_strength_survives_reader_runtime_dispatch_and_snapshot() {
     let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -409,6 +412,7 @@ fn host<'a>(sim: &'a mut Simulation, rules: &'a RuleSet) -> LivePublication<'a> 
     }
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs_c4() {
     let rules = rules();
@@ -611,6 +615,7 @@ impl BridgePublicationHost for ReenteringHost<'_> {
     }
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn bridge_publication_reentrant_cleared_slot_cannot_reenter_through_old_topology() {
     let rules = rules();

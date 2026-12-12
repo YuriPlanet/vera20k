@@ -1621,6 +1621,9 @@ pub struct GeneralRules {
     /// each player factory building (Construction Yard, Barracks, War Factory,
     /// Airbase, Naval Yard) maintains its own independent production queue.
     pub per_factory_queues: bool,
+    /// Experimental `[General] AStarCorridor=yes` keeps the A* frontier
+    /// when a mover needs a detour outside its initial corridor.
+    pub astar_corridor: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
     /// match admits (`0x00732C61..0x00732C83`). Read in every build as a Phobos
@@ -2691,6 +2694,7 @@ impl Default for GeneralRules {
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
             per_factory_queues: false,
+            astar_corridor: false,
             building_type_selectable: false,
             ai_fire_sale: true,
             ai_fire_sale_delay: 0,
@@ -4092,6 +4096,7 @@ impl GeneralRules {
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
             per_factory_queues: general.read_bool("PerFactoryQueues", false),
+            astar_corridor: general.read_bool("AStarCorridor", false),
             building_type_selectable: phobos_read(|| {
                 general.read_bool("BuildingTypeSelectable", false)
             }),

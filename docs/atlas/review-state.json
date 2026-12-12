@@ -3,6 +3,30 @@
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
   "generated": "2026-12-12",
   "files": {
+    "en/phobos-firing-force-scatter.md": {
+      "status": "ok",
+      "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
+      "hash": "e18a2d653b82845ab974d322ff72a23577c12af5d31f9913ee2cc05f537f8b34",
+      "updated": "2026-12-12T10:57:53Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-firing-force-scatter.md": {
+      "status": "ok",
+      "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
+      "hash": "246098cf7f2b59486c6a91b51ce380fef0eadd69e6652ced5dfc3002de883c21",
+      "updated": "2026-12-12T10:57:53Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-firing-force-scatter.md": {
+      "status": "ok",
+      "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
+      "hash": "bef28a287f08d26d0ab97a250cb58026853df677665b0362a52e4fb0d32eb09b",
+      "updated": "2026-12-12T10:57:53Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-parasite-water-exit.md": {
       "status": "ok",
       "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
