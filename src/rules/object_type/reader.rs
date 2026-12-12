@@ -597,6 +597,9 @@ impl ObjectType {
             } else {
                 None
             },
+            phobos_parasite_allow_water_exit: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
+            }),
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
@@ -786,6 +789,15 @@ impl ObjectType {
             // post-allocation passes retained by native_processing, preserving
             // an earlier false when a later key is missing or malformed.
             can_approach_target: section.read_bool("CanApproachTarget", true),
+            approach_target_pursuit_target: phobos_read(|| {
+                let legacy = section.read_bool("AttackMove.PursuitTarget", false);
+                section.read_bool("ApproachTarget.PursuitTarget", legacy)
+            }),
+            approach_target_stop_when_in_range: phobos_read(|| {
+                let legacy =
+                    section.read_phobos_nullable_bool("AttackMove.StopWhenTargetAcquired", None);
+                section.read_phobos_nullable_bool("ApproachTarget.StopWhenInRange", legacy)
+            }),
             can_recalc_approach_target: section.read_bool("CanRecalcApproachTarget", true),
             // Default yes. The INI spelling really is "Aquire" — do not correct it.
             can_passive_acquire: section.read_bool("CanPassiveAquire", true),

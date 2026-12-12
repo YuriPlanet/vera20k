@@ -101,6 +101,8 @@ Supported extensions:
 - [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` for `Locomotor=Fly`, per type and globally)
+- [Repair step cost](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` shares a repair step's cost over the fractional `Strength / RepairStep` count)
+- [Ready-to-next-mission moving check](phobos-ready-to-next-mission-moving-check.md) (`ReadyToNextMission.MovingCheck` lets a moving unit take its next mission)
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md) (queue buildings and start the next after placement)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md) (last-legs sale/hunt switches and MCV deploy regroup)
@@ -123,6 +125,7 @@ Supported extensions:
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` per warhead and globally, and the airborne `DamageSelf` fix)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in a `[Projectiles]` entry)
 - [Custom explosion behaviour](phobos-explodes-customization.md) (`Explodes.KillPassengers` and `Explodes.DuringBuildup`, globally and per type)
+- [Parasite water exit](phobos-parasite-water-exit.md) (`Parasite.AllowWaterExit` globally and per TechnoType)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)
@@ -137,6 +140,7 @@ Supported extensions:
 - [Building start facing](phobos-building-start-facing.md) (`BuildingStartFacing`/`BuildingStartFacing.Random` globally and `StartFacing`/`StartFacing.Random` per building type)
 - [Crate improvements](phobos-crate-improvements.md) (`CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold` and a vehicle type's `CrateGoodie.RerollChance`)
 - [Targeting over-optimization switch](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` makes a ring scan visit every ring instead of stopping at `radius/4` or `radius/2`)
+- [Pursuing the target during ApproachTarget](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` makes the Target itself the destination and `ApproachTarget.StopWhenInRange` stops in range, with their legacy aliases)
 
 ## Original project and authors
 

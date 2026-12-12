@@ -415,6 +415,28 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
+            // Phobos `Parasite.AllowWaterExit` changes whether a parasite
+            // released over water can exit. Fold it only when a game sets the
+            // global or a type's key, so an unused game keeps its old hash.
+            let parasite_water_exit_changed = self.general.parasite_allow_water_exit.is_some()
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.phobos_parasite_allow_water_exit.is_some());
+            if parasite_water_exit_changed {
+                b"phobos-parasite-water-exit-v1".hash(&mut hasher);
+                self.general.parasite_allow_water_exit.hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            object.phobos_parasite_allow_water_exit,
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
         }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
@@ -647,6 +669,51 @@ impl RuleSet {
         if self.phobos && self.general.disable_overoptimization_in_targeting {
             b"phobos-disable-overoptimization-in-targeting-v1".hash(&mut hasher);
             true.hash(&mut hasher);
+        }
+        // The fixed precision changes what every repair tick charges, so a game
+        // that switches it on is a different match. With the key off the hook's
+        // own integer fallback plays, which the Phobos part already covers.
+        if self.phobos && self.general.fix_repair_step_cost {
+            b"phobos-fix-repair-step-cost-v1".hash(&mut hasher);
+            true.hash(&mut hasher);
+        }
+        // With Phobos playing the moving check defaults off, so both values
+        // change who takes a mission in motion; tag the domain either way.
+        if self.phobos {
+            b"phobos-ready-to-next-mission-moving-check-v1".hash(&mut hasher);
+            self.general
+                .ready_to_next_mission_moving_check
+                .hash(&mut hasher);
+            // ApproachTarget.PursuitTarget and StopWhenInRange change where a
+            // mover ends up and when it stops; hash only authored values so a
+            // Phobos game without them keeps its earlier digest.
+            let approach_targets: BTreeMap<
+                (crate::rules::object_type::ObjectCategory, String),
+                _,
+            > = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.approach_target_pursuit_target()
+                        || object.approach_target_stop_when_in_range().is_some()
+                })
+                .map(|object| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (
+                            object.approach_target_pursuit_target(),
+                            object.approach_target_stop_when_in_range(),
+                        ),
+                    )
+                })
+                .collect();
+            if self.general.approach_target_stop_when_in_range || !approach_targets.is_empty() {
+                b"phobos-approach-target-v1".hash(&mut hasher);
+                self.general
+                    .approach_target_stop_when_in_range
+                    .hash(&mut hasher);
+                approach_targets.hash(&mut hasher);
+            }
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of

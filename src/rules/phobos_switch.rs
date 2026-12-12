@@ -51,7 +51,9 @@
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
 //! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), the optional
+//! switch (`[General] DisableOveroptimizationInTargeting`), the repair step
+//! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
+//! moving check (`[General] ReadyToNextMission.MovingCheck`), the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), the timer blink colour (`[AudioVisual]
 //! TimerBlinkColorScheme`), and custom insignia (`[InsigniaTypes]`,
@@ -67,11 +69,15 @@
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
-//! overrides), the per-projectile gravity (a
+//! overrides), the ApproachTarget pursuit and in-range stop (`[General]
+//! ApproachTarget.StopWhenInRange` and a TechnoType's
+//! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
+//! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
-//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), and
-//! the power plant enhancers (a
+//! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
+//! parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
+//! TechnoType's same key), and the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,

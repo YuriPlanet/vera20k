@@ -3,6 +3,30 @@
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
   "generated": "2026-12-12",
   "files": {
+    "en/phobos-parasite-water-exit.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
+      "hash": "3de64e6de9f47495dd68cd416ba8d6d797dd5eeada8bf9bd24ff5e912f68c21f",
+      "updated": "2026-12-11T18:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-parasite-water-exit.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
+      "hash": "1413f99fe5756202e3a0fd811dfac775b78726130b71219d80f35ad4896f2136",
+      "updated": "2026-12-11T18:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-parasite-water-exit.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
+      "hash": "4f2b54e8c263a1519cd0d875b9cdbbea13fc53d9231e97ee0bbfb737d670b382",
+      "updated": "2026-12-11T18:10:00Z",
+      "ai": true,
+      "human": false
+    },
     "en/npatch.md": {
       "status": "ok",
       "note": "AI review after NPatch split and main merge",
@@ -816,6 +840,30 @@
       "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
       "hash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be",
       "updated": "2026-12-11T16:04:22Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-approach-target-pursuit.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos alias/canonical reads, hooks 0x4D57EA and 0x4D5A34, the open-topped skip, the serial planner gate, config hash gating, and the pursuit/stop tests",
+      "hash": "d10779161fd28dd8e3965de8f1fc97101ef1621d070502a837c539e386e817d1",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-approach-target-pursuit.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos alias/canonical reads, hooks 0x4D57EA and 0x4D5A34, the open-topped skip, the serial planner gate, config hash gating, and the pursuit/stop tests",
+      "hash": "eb4c4980b3733dfc4c39856f9536298bf8a8915b90b8bbbc027fdf091c2a086d",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-approach-target-pursuit.md": {
+      "status": "ok",
+      "note": "AI review: verified the Phobos alias/canonical reads, hooks 0x4D57EA and 0x4D5A34, the open-topped skip, the serial planner gate, config hash gating, and the pursuit/stop tests",
+      "hash": "49f14050139f74593fd2ecc028b15502276b4e52ba9fc0853149a4914cb7ed00",
+      "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
     }
