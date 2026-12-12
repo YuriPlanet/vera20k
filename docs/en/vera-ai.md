@@ -107,8 +107,8 @@ original's one.
 
 | Key | VERA AI | What it decides |
 | --- | --- | --- |
-| `ExtraFactoryCredits=` | 5000,5000,5000 | Credits it holds before it plans another war factory. |
-| `WarFactoryCounts=` | 3,1,1 | The most war factories it plans, the first included. |
+| `ExtraFactoryCredits=` | 3800,5000,5000 | Credits it holds before it plans another war factory. |
+| `WarFactoryCounts=` | 7,1,1 | The most war factories it plans, the first included. |
 
 These two keys are VERA AI's own; the original game's AI reads neither. A
 computer plans no war factory it may not build: none past the build limit the
@@ -117,15 +117,17 @@ its prerequisites, since a planned building it may not build stops its base.
 One that finds no room waits at the end of its plan, so the rest of its base
 still goes up, and it plans no other while that one waits.
 
-The values were tuned with the earlier team AI, which could build tanks in
-parallel. It played headless matches against Original AI
+The earlier team AI could build tanks in parallel. In its original tuning
+round it played headless matches against Original AI
 at Brutal, both sides on the same country. On nine two-player maps, each played
 from both seats as Soviets, Allies and Yuri, VERA AI won 16 of 54 matches and
 Original AI 8 before it built extra war factories, and 22 to 4 with them. Of
 the 28 that 60,000 frames then did not decide, half of them as Allies, VERA AI
 was ahead in 24. On six more maps (GoldSt, Kaliforn, PowdrKeg, Transylv,
 Tsunami and IsleLand) the extra war factories took it from 5 wins against 3 to
-12 against 3. Three war factories at most did better than four.
+12 against 3. That version did better with three factories than four. The current
+commander uses the player queue. It can expand to seven factories on rich
+maps, spending its own credits on each one.
 
 ### Harvesters from its war factory
 
@@ -226,11 +228,11 @@ fall between two of those think together on the next one.
   `OccupyDamageMultiplier=` and `OccupyROFMultiplier=`, and the fire stops
   only when the building falls (`RateGarrisons=`).
 - **Builds.** Its factories build the units that do best against the enemy
-  it has seen (`PriorEnemy=` before it has seen any). Infantry waits for
-  vehicles once it is a quarter of the army's worth, unless the house has
-  more money than its war factories can spend (`RichInfantryCredits=`) and
-  its army can walk to the enemy: over the water, transports carry few. On
-  an island it builds land units only while its transports have room for
+  it has seen (`PriorEnemy=` before it has seen any). With `NextGen=yes`
+  it limits infantry by headcount and value, including units it started
+  with. A nearby threat can reopen the barracks. Spare cash permits a
+  larger infantry budget on land (`RichInfantryCredits=`). On an island
+  it builds land units only while its transports have room for
   them, and units that swim or hover over the water at any time. It builds
   more refineries as the match goes on and, once it has its first
   refineries, a war factory and money to spare (or active economy and army
@@ -369,17 +371,68 @@ each key. It writes its reasoning to the `vera_ai` log target
 (`RUST_LOG=vera_ai=info`): what it builds and why, each attack with its odds,
 each retreat, and a report every 900 frames.
 
+### How Next Gen chooses a strategy
+
+With `NextGen=yes`, the Brutal commander compares the value of building up,
+defending, raiding, counterattacking and breaking through fortifications.
+Extra units and credits matter most when the army or treasury is small.
+The current plan wins close decisions. It normally stays in place for at
+least 600 frames, though a serious threat at home can interrupt it.
+
+On land the commander favors a mobile core. Scouting can reveal a need for
+air cover or a chance for a flying wing. A stalled attack can raise the
+value of siege units. Raids favor speed and exposed income sources. After
+repelling an attack the commander can prioritize production sites and move
+out before the usual formation is complete. It still checks local odds.
+When credits fall below 3,000, it defers new defenses after four sites,
+or seven after a major raid. It can replace destroyed defenses.
+
+Mutual allies can announce a scout destination, an attack area or a request
+for help. Commanders split their searches and can send mobile reserves.
+Another commander's advance can influence where and when an army attacks.
+Each commander needs its own sightings to target enemies. Only allies in
+sight at the fight contribute to the decision to stay or withdraw. These
+signals come from saved orders and require no new network messages.
+
+The rally point stays near home even after a distant capture. Vehicles
+concentrate fire on threats in range and divide their shots between damaged
+targets. After a breakthrough the army looks for its next objective nearby.
+Routine regrouping can wait for a recent move to finish. A real withdrawal
+still takes priority, and searches respect the regrouping period.
+
+### Last stand
+
+After losing buildings, the commander weighs the forces it can still field
+against the threat it sees. Its assessment includes nearby allied support,
+cash, recent income, construction capacity and replacements in production.
+The collapse must persist across several decisions. A funded replacement
+yard or factory in the queue gives the commander time to recover.
+
+Once committed, the commander stops rebuilding and never recalls the army.
+It sells a Construction Yard first where the rules permit. A mobile MCV can
+deploy for sale. It converts surplus defenses and then support buildings
+into credits as the queues need money. It weighs each refund against power,
+production requirements and the site's usefulness in the fight. Working
+income sources and factories keep paying for fighters. It checks again
+after each sale and sells exhausted factories last. New units, passengers
+and crews released by sales join the attack.
+
+In Short Game the commander protects the last structure that keeps it in
+the match while there are fighters or a funded queue. Otherwise the sale
+could eliminate the entire force before it moved.
+
 ## Saves, replays and online play
 
 A save keeps the AI each computer plays. A save from before VERA AI loads its
 computers as Original AI. Saves from the earlier VERA AI keep their team-based
-Brutal opponent. New Brutal games store the commander’s scouting and plans.
-A replay keeps the player's
-rules, the Original AI box among them, so it plays back the AI it recorded. A
-skirmish or online replay from before VERA AI that has computers in it is
-refused when it starts, since its computers played Original AI. Recordings from the previous VERA AI rebuild their Brutal seats with the
-team controller they used at the time. A save or replay from the first
-adaptive commander retains that match's original economy, combat and factory rules.
+Brutal opponent. New Brutal games store the commander’s scouting, strategy,
+recovery timers and final commitment. A replay keeps the player's rules,
+including the Original AI setting. A skirmish or online replay from before
+VERA AI that has computers in it is refused when it starts, since its
+computers played Original AI. Recordings from the previous VERA AI rebuild
+their Brutal seats with the team controller they used at the time. A save
+or replay from the first adaptive commander retains that match's original
+economy, combat and factory rules.
 
 VERA AI changes no message between game, lobby and relay. Every player in an
 online room runs the same build (a different build is refused when it joins),
@@ -418,8 +471,8 @@ values from that file, so two VERA AIs with different values can play each
 other. These options are for testing only.
 
 For a team skirmish give one team number per computer in seat order, with
-1 to 15 for teams and zero for an unteamed seat. For example, record a 2v2 on Arena and verify
-the written file by playing it back in a fresh simulation.
+1 to 15 for teams and zero for an unteamed seat. This records a 2v2 on
+Arena and verifies the file by playing it back in a fresh simulation.
 
 ```sh
 "$sim_bench" --map Arena.mmx --scenario skirmish --watchers 1 --computers 4 \
@@ -427,22 +480,74 @@ the written file by playing it back in a fresh simulation.
   --seed 912 --ticks 6000 --record-skirmish-replay arena.json --verify-recording
 ```
 
-Replay recording accepts the ordinary country, team and difficulty settings. A recording cannot carry a benchmark income cut or alternate
-commander settings. Keep the executable that made each replay to verify its
+Replay recording accepts the ordinary country, team and difficulty settings.
+A recording cannot carry a benchmark income cut or alternate settings.
+Keep the executable that made each replay to verify its
 decisions when comparing two revisions. In a head-to-head run, `--previous-vera`
 selects the older team AI and a seat INI changes only settings. Comparing two
 different commander implementations requires running both versions of the
 decision code.
 
-A change to the commander is tried in a round of about 100 matches on 12
-maps, small and large, land, island and naval, from both seats and as all
-three sides: against itself with the change off, against VERA AI without its
-commander while it has 10 percent less money itself, against a Soviet VERA AI
-that builds Kirovs alone, and against a Soviet one that only defends, with
-Apocalypses, flak tracks and flak troopers (the testing keys `FavorUnits=`
-and `Turtle=` in `[VeraAIBrain]` make those two). Some of the matches against
-itself are on maps with bridges and bunkers, to check bridge orders
-and bunker use. A change stays when it does not lose these rounds.
+### Next Gen evaluation
+
+The tested revision was `a6763bc67e`. A separate comparison build ran that
+commander and the archived Hard implementation and settings from
+`3aee81090f` on the same simulation. Only Next Gen lost 5% of its starting
+cash and harvester income. In each pair the commanders and handicap swapped
+seats while the map, seed and countries stayed fixed. All 24 scheduled games
+counted, including every game still undecided at 60,000 frames.
+
+| Next Gen | Wins | Losses | Draws | Timeouts |
+| --- | ---: | ---: | ---: | ---: |
+| Allies | 3 | 3 | 0 | 2 |
+| Soviets | 5 | 1 | 0 | 2 |
+| Yuri | 4 | 4 | 0 | 0 |
+| Total | 12 | 8 | 0 | 4 |
+
+The result was 50%. The target required 13 wins. Seed 194631 covered six
+same-faction pairs and seed 713149 covered six mixed-faction pairs across
+eight maps in total. Both Tsunami games timed out. The two other timeouts
+were on Break and Bay of Pigs.
+
+Three pairs of normal-economy recordings compared all-Hard games using
+the same rosters and seeds. Each pair used the same frame window.
+
+| Scenario | Basic infantry trained by the opening sample, Hard / Next Gen | Sustained pressure samples, Hard / Next Gen | Shared front samples, Hard / Next Gen |
+| --- | ---: | ---: | ---: |
+| Dustbowl 1v1, seed 1094, 25,000 frames | 50 / 18 | 6 / 0 | 0 / 0 |
+| Irvine 2v2, seed 209, 21,000 frames | 84 / 20 | 46 / 5 | 0 / 0 |
+| Last Stand 6v6, seed 1460, 18,000 frames | 266 / 172 | 90 / 114 | 1 / 21 |
+
+The opening sample counts GIs, Conscripts and Initiates completed by each
+commander's first think at or after frame 2,700. Pressure required at least
+three advancing units within 12 cells of visible buildings of the same
+opponent. A sustained run covered at least five consecutive 90-frame
+samples. A shared front counted two allies applying pressure to the same
+opponent within 16 cells of each other's objectives.
+
+Next Gen sustained more pressure in the large team game and less in both
+smaller games. In 6v6 two commanders pressured the same enemy together
+in two stretches. In 2v2 two scouts investigated an ally's attack area
+but no two waves met the shared pressure threshold.
+
+Sharp reversals on the same advance rose from 5 to 14. This measure
+counts a change of at least 120 degrees within 300 frames, with both
+destinations still six or more cells away, the same objective and no
+recent major raid. Ten reversals came from one rally order on launch.
+The follow-up in `ac06bafdb6` separated those orders, checked local danger
+before launch, delayed empty last stands and revised water operations.
+The measurements above predate those changes. The follow-up has focused
+test coverage only.
+
+### Earlier commander comparisons
+
+Earlier tuning rounds typically used about 100 matches on 12 maps. They
+covered all three sides from both seats on land, island and naval maps.
+The commander played against itself with a change turned off and against
+the older team AI with a 10% handicap on the commander. Two Soviet test
+opponents used `FavorUnits=` and `Turtle=` in `[VeraAIBrain]`. One built
+only Kirovs and the other defended with Apocalypses, flak tracks and flak
+troopers. Bridge and bunker maps tested specialist orders.
 
 A 20-map check of the earlier commander used the retail Brutal bonuses and
 parallel factories. It played both starting seats. Against Brutal Original AI,
