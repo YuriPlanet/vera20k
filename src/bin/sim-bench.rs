@@ -79,6 +79,7 @@
 //! Options' Fix Original Gameplay Bugs on (docs/en/original-bug-fixes.md), as
 //! an offline game whose player ticked it does.
 //!
+//! `--difficulty hard,vera` seats Brutal and the adaptive commander in order.
 //! `--teams 1,1,2,2` assigns the computers to two teams in seat order (0
 //! means unteamed). Team, difficulty and country choices are part of the
 //! replay roster. The benchmark-only AI overrides below cannot be recorded.
@@ -274,8 +275,8 @@ struct Args {
     /// values of their own, each with the file's text.
     seat_vera: Vec<(usize, String)>,
     vera_tuning: Option<String>,
-    /// `--difficulty`: every computer house's difficulty.
-    difficulty: Option<AiDifficulty>,
+    /// One difficulty for all computers, or one per seat in order.
+    difficulties: Vec<AiDifficulty>,
     /// `--country`: every computer house's country.
     country: Option<LaunchCountry>,
     /// `--countries`: each computer house's country, in seat order.
@@ -341,7 +342,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         seat_vera: Vec::new(),
         vera_tuning: None,
         income_cut: Vec::new(),
-        difficulty: None,
+        difficulties: Vec::new(),
         countries: Vec::new(),
         teams: Vec::new(),
         country: None,
@@ -456,13 +457,16 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 args.seat_vera.push((seat, text));
             }
             "--difficulty" => {
-                args.difficulty = Some(match value()?.as_str() {
-                    "hard" => AiDifficulty::Hard,
-                    "vera" => AiDifficulty::Vera,
-                    "normal" => AiDifficulty::Normal,
-                    "easy" => AiDifficulty::Easy,
-                    _ => return Err("--difficulty needs hard, normal, easy or vera".into()),
-                })
+                args.difficulties.clear();
+                for name in value()?.split(',') {
+                    args.difficulties.push(match name.trim() {
+                        "hard" => AiDifficulty::Hard,
+                        "vera" => AiDifficulty::Vera,
+                        "normal" => AiDifficulty::Normal,
+                        "easy" => AiDifficulty::Easy,
+                        _ => return Err("--difficulty needs hard, normal, easy or vera".into()),
+                    });
+                }
             }
             // A launch names its stock countries as a profile does.
             "--country" => {
@@ -554,7 +558,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         || !args.seat_vera.is_empty();
     let seats_ai = overrides
         || !args.teams.is_empty()
-        || args.difficulty.is_some()
+        || !args.difficulties.is_empty()
         || args.country.is_some()
         || !args.countries.is_empty()
         || args.fix_original_bugs;
@@ -1112,6 +1116,9 @@ fn seat_computers(
     mut session: SkirmishLaunchSession,
     args: &Args,
 ) -> Result<SkirmishLaunchSession, String> {
+    if args.difficulties.len() > 1 && args.difficulties.len() != session.opponents.len() {
+        return Err("--difficulty needs one entry for all computers or one per computer".into());
+    }
     if !args.teams.is_empty() && args.teams.len() != session.opponents.len() {
         return Err("--teams needs one entry per computer".into());
     }
@@ -1133,8 +1140,10 @@ fn seat_computers(
         if let Some(&team) = args.teams.get(seat) {
             computer.team = team;
         }
-        if let Some(difficulty) = args.difficulty {
-            computer.difficulty = difficulty;
+        match args.difficulties.as_slice() {
+            [] => {}
+            [all] => computer.difficulty = *all,
+            seats => computer.difficulty = seats[seat],
         }
         if let Some(country) = args.countries.get(seat).copied().or(args.country) {
             computer.country = country;
@@ -1521,7 +1530,7 @@ fn main() -> Result<(), String> {
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
                  [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
-                 [--difficulty hard|normal|easy|vera (skirmish)] [--teams 1,1,2,2 (skirmish)] \
+                 [--difficulty hard|normal|easy|vera or list (skirmish)] [--teams 1,1,2,2 (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
                  [--fix-original-bugs (skirmish)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
@@ -1979,6 +1988,16 @@ mod skirmish_roster_tests {
                 .all(|ai| ai.difficulty == AiDifficulty::Hard)
         );
         assert!(skirmish_session(&args, 3).is_err());
+    }
+
+    #[test]
+    fn mixed_commanders_are_real_replay_seats() {
+        let args = recording(&["--difficulty", "hard,vera"]).unwrap();
+        let roster = skirmish_session(&args, 2).unwrap();
+        assert_eq!(roster.opponents[0].difficulty, AiDifficulty::Hard);
+        assert_eq!(roster.opponents[1].difficulty, AiDifficulty::Vera);
+        assert!(skirmish_session(&args, 3).is_err());
+        assert!(recording(&["--difficulty", "hard,unknown"]).is_err());
     }
 
     #[test]

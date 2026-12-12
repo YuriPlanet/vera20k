@@ -29,7 +29,7 @@ pub struct SkirmishSeat {
     pub color_index: u32,
     pub team: i32,
     pub start: u32,
-    /// `0` = Brutal, `1` = Medium, `2` = Easy.
+    /// `0` = Brutal, `1` = Medium, `2` = Easy, `3` = VERA AI.
     #[serde(default = "default_ai_handicap")]
     pub ai_difficulty: u32,
 }
@@ -210,6 +210,9 @@ pub fn build_skirmish_spawn_ini_with_seed(
     if ai_seats.is_empty() {
         return Err("Skirmish requires at least one AI opponent.".to_string());
     }
+    if ai_seats.iter().any(|seat| seat.ai_difficulty > 3) {
+        return Err("Unknown AI difficulty.".to_string());
+    }
     if 1 + ai_seats.len() > 120 {
         return Err("Offline skirmish supports at most 120 total houses (1 human + 119 AI).".to_string());
     }
@@ -297,8 +300,7 @@ pub fn build_skirmish_spawn_ini_with_seed(
             house_key: format!("Multi{}", idx + 2),
             country: u64::from(resolve_country(ai.side_index, country_pool, random_seed, idx + 1)),
             color: u64::from(ai.color_index),
-            // 0 = Brutal, 1 = Medium, 2 = Easy in YR spawn.ini
-            handicap: i64::from(ai.ai_difficulty.min(2)),
+            handicap: i64::from(ai.ai_difficulty),
         })
         .collect();
     write_ai_houses(&mut ini, &ai_houses, false);

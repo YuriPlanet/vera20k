@@ -694,6 +694,7 @@ pub enum SkirmishAiRowType {
     Easy,
     Normal,
     Hard,
+    Vera,
     /// VERA: the bot module [`SkirmishShellState::bots`]`[n]` plays the row
     /// (RFC 0001 6j); its house has the Normal computer's difficulty.
     Bot(u8),
@@ -703,11 +704,9 @@ impl SkirmishAiRowType {
     /// The row's word in a room's options; no room offers bots, which
     /// read as Normal.
     pub const fn item_data(self) -> i32 {
-        match self {
-            Self::None => -1,
-            Self::Easy => 2,
-            Self::Normal | Self::Bot(_) => 1,
-            Self::Hard => 0,
+        match self.difficulty() {
+            None => -1,
+            Some(difficulty) => difficulty.seat_code(),
         }
     }
 
@@ -721,6 +720,7 @@ impl SkirmishAiRowType {
             Self::Easy => Some(AiDifficulty::Easy),
             Self::Normal | Self::Bot(_) => Some(AiDifficulty::Normal),
             Self::Hard => Some(AiDifficulty::Hard),
+            Self::Vera => Some(AiDifficulty::Vera),
         }
     }
 
@@ -732,6 +732,7 @@ impl SkirmishAiRowType {
             Self::Easy => ("GUI:AIEasy", "Easy"),
             Self::Normal => ("GUI:AINormal", "Normal"),
             Self::Hard => ("GUI:AIHard", "Hard"),
+            Self::Vera => ("VERA:DifficultyVera", "VERA AI"),
             Self::Bot(_) => ("VERA:Bot", "Bot"),
         }
     }

@@ -84,7 +84,7 @@ impl HeadlessScenario {
             handle: None,
             difficulty: crate::sim::house_state::HouseDifficulty::Normal,
             commander: None,
-            original_ai: false,
+            ai_profile: crate::rules::vera_ai::AiProfile::Vera,
             previous_vera: false,
         };
         let runtime = &mut self.runtime;

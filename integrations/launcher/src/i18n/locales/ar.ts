@@ -456,6 +456,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       fillEasyAi: 'املأ بالذكاء الاصطناعي · سهل',
       fillNormalAi: 'املأ بالذكاء الاصطناعي · عادي',
       fillHardAi: 'املأ بالذكاء الاصطناعي · شرس',
+      fillVeraAi: 'املأ بـ VERA AI',
       fillRandomAi: 'املأ بذكاء اصطناعي عشوائي',
       add4Ai: '+4 ذكاء اصطناعي (بداية تلقائية)',
       add8Ai: '+8 ذكاء اصطناعي (بداية تلقائية)',

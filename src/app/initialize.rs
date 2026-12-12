@@ -1469,6 +1469,7 @@ pub(crate) fn quickplay_launch_session(
     let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
         Ok("easy") => crate::skirmish_launch::AiDifficulty::Easy,
         Ok("normal") => crate::skirmish_launch::AiDifficulty::Normal,
+        Ok("vera") => crate::skirmish_launch::AiDifficulty::Vera,
         _ => crate::skirmish_launch::AiDifficulty::Hard,
     };
     quickplay_launch_session_with_ai(selected_map, modes, ai_count, difficulty)

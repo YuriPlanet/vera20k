@@ -456,6 +456,7 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       fillEasyAi: 'AI로 채우기 · 쉬움',
       fillNormalAi: 'AI로 채우기 · 보통',
       fillHardAi: 'AI로 채우기 · 매우 어려움',
+      fillVeraAi: 'VERA AI로 채우기',
       fillRandomAi: 'AI로 채우기 · 무작위 난이도',
       add4Ai: '+4 AI (자동 시작 위치)',
       add8Ai: '+8 AI (자동 시작 위치)',

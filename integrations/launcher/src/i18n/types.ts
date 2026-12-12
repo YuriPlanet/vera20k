@@ -510,6 +510,7 @@ export interface Translations {
     fillEasyAi: string;
     fillNormalAi: string;
     fillHardAi: string;
+    fillVeraAi: string;
     fillRandomAi: string;
     add4Ai: string;
     add8Ai: string;

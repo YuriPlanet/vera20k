@@ -456,6 +456,7 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       fillEasyAi: 'Заполнить лёгким ИИ',
       fillNormalAi: 'Заполнить средним ИИ',
       fillHardAi: 'Заполнить жестоким ИИ',
+      fillVeraAi: 'Заполнить VERA AI',
       fillRandomAi: 'Заполнить случайным ИИ',
       add4Ai: '+4 ИИ (автостарт)',
       add8Ai: '+8 ИИ (автостарт)',

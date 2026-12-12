@@ -892,8 +892,8 @@ fn skirmish(
         let key = format!("Multi{}", raw_slot + 1);
         let difficulty = integer(handicaps, &key, -1)?;
         ensure!(
-            (-1..=2).contains(&difficulty),
-            "[HouseHandicaps] {key} must be -1 or 0..2"
+            difficulty == -1 || AiDifficulty::from_seat_code(difficulty).is_some(),
+            "[HouseHandicaps] {key} must be -1 or 0..3"
         );
         if difficulty < 0 {
             ensure!(
@@ -922,12 +922,8 @@ fn skirmish(
                 &mut held_starts,
             )?,
             team: LaunchTeam::None,
-            difficulty: match difficulty {
-                0 => AiDifficulty::Hard,
-                1 => AiDifficulty::Normal,
-                2 => AiDifficulty::Easy,
-                _ => unreachable!("active AI difficulty was validated"),
-            },
+            difficulty: AiDifficulty::from_seat_code(difficulty)
+                .expect("active AI difficulty was validated"),
         });
     }
     ensure!(
