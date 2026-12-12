@@ -452,8 +452,10 @@ Rules for map additions:
 
 ### Add a map
 
-- **Standalone maps:** Put `.map`, `.yrm`, or `.mpr` files in VERA20k's `Maps/` folder and
-  restart to see them in Skirmish.
+- **Standalone maps and packs** can go directly in VERA20k's `Maps/` folder or in
+  subfolders. Extract the `.map`, `.yrm`, or `.mpr` files and restart the game.
+  In Skirmish, look under the map's game mode (usually Battle). The desktop launcher
+  also scans subfolders in your custom maps directory.
 - **Mod-specific maps:** Put loose `.yrm` or `.mpr` files directly in that mod's folder (or
   the game folder). Loose `.map` files in a mod folder aren't auto-scanned unless listed in a
   `.pkt` or CnCNet client catalog — name them `.yrm`/`.mpr` or put them in `Maps/`. As in

@@ -119,7 +119,7 @@ folder and mod selection under `[Paths]`. See [the example](VERA.INI.example) an
 [profile locations and migration](docs/en/modding.md#the-vera20k-folder).
 
 - **Mods:** in **Options → Mods**, **Add Mod** installs a mod you downloaded and **New Mod** starts your own. Each mod gets its own folder in `Mods`.
-- **Maps:** put `.map`, `.mpr` or `.yrm` files in `Maps` to play them in Skirmish. Maps you download online are saved there too.
+- **Maps:** put `.map`, `.mpr` or `.yrm` files in `Maps` or its subfolders to play them in Skirmish. Maps you download online are saved there too.
 - **Music:** put WAV or AUD files in `musics` and add a `music.ini` there with `enable=yes` under `[Music]`. Your songs then play in matches alongside the game's music; `ExclusiveMode=yes` plays only yours.
 - **HD art:** an [HD art pack](docs/en/hd-art.md) is installed and picked like a mod. Then turn on **HD art** in **Options**.
 - **Languages:** a `vera20k.<language>.ini` file adds a language or changes the game's text. See [translating](src/i18n/README.md).
