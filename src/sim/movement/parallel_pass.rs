@@ -37,7 +37,7 @@ use crate::sim::cell_kernel::{
 };
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, FootPathRuntime, NavTargetRef, Position, TrackProgress};
-use crate::sim::entity_store::{EntitySlot, EntityStore, HotStatus};
+use crate::sim::entity_store::{EntitySlot, EntityStore, GroundPoseMut, GroundSteps, HotStatus};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -247,7 +247,6 @@ pub(crate) enum PureMove {
     WalkSameCell {
         new_pos: Position,
         new_facing: FacingClass,
-        moved_xy: bool,
     },
     /// Walk pure cross-cell paid step (`run_walk_boundary` without PerCell).
     WalkCrossCell {
@@ -260,6 +259,9 @@ pub(crate) enum PureMove {
         bridge_update: BridgeStateUpdate,
         new_sub_cell: u8,
     },
+    /// The head remains blocked and every field the rejection would write
+    /// already has its final value. A path request still gets its turn.
+    BlockedWait { defer_path: Option<WaitingRequest> },
     /// Walk fresh-head admission refused with code 2 (blocked delay / batched repath).
     WalkBlockedCode2 {
         bridge_mismatch: bool,
@@ -344,7 +346,7 @@ impl PureMove {
     /// prefetch, which a wrong one costs only time.
     fn writes_entity(&self) -> bool {
         match self {
-            PureMove::NoOp => false,
+            PureMove::NoOp | PureMove::BlockedWait { .. } => false,
             PureMove::RestingSlope { slope } => slope.is_some(),
             PureMove::WalkIdle { write } | PureMove::WalkClearDoing { write } => *write,
             PureMove::WalkNoQueueDeferPath {
@@ -382,6 +384,61 @@ impl PureMove {
             }
             _ => true,
         }
+    }
+}
+
+impl PureMove {
+    /// Only same-cell steps with no raw marks, fresh claims or slope
+    /// transition can be published after the ordered occupancy commits.
+    /// The remaining commits read their own actor and the cell indexes.
+    #[inline]
+    fn local_steps(&self) -> Option<u32> {
+        match self {
+            Self::WalkSameCell { .. } => Some(0),
+            Self::TrackActiveSameCell(plan)
+                if plan.slope.is_none()
+                    && plan.unmark_start.is_none()
+                    && plan.unmark_handoff.is_none()
+                    && plan.crossing.is_none() =>
+            {
+                Some(plan.moved_steps)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Both the serial and the parallel path use the same local update.
+#[inline]
+fn apply_pose(pose: GroundPoseMut<'_>, update: &PureMove) {
+    match update {
+        &PureMove::WalkSameCell {
+            new_pos,
+            new_facing,
+        } => {
+            if let Some(loco) = pose.locomotor {
+                loco.begin_walk_motion();
+            }
+            pose.speed.set_speed_fraction(SIM_ONE);
+            *pose.facing = new_facing;
+            *pose.position = new_pos;
+            pose.path.clear_blockage();
+            pose.path.clear_scold_latch();
+        }
+        PureMove::TrackActiveSameCell(plan) => {
+            if let Some(loco) = pose.locomotor {
+                if let Some(target) = plan.new_target {
+                    loco.store_track_target_fraction_native(plan.family, target);
+                }
+                loco.store_track_progress(plan.family, plan.new_progress);
+            }
+            if let Some(bits) = plan.new_applied_bits {
+                pose.speed.set_speed_fraction_native_bits(bits);
+            }
+            *pose.position = plan.new_pos;
+            *pose.facing = plan.new_facing;
+        }
+        _ => unreachable!("only walking and active track steps write a local pose"),
     }
 }
 
@@ -435,6 +492,7 @@ pub(crate) fn apply_pure_movement_batch(
     candidates: &[MoveCandidate],
     plans: &[MovePlan],
 ) -> (Vec<bool>, Vec<usize>) {
+    let mut local = GroundSteps::for_batch(entities, candidates.len());
     let mut admitted = vec![false; candidates.len()];
     let mut deferred = Vec::new();
     let mut claimed_vehicle_cells: LookupSet<(u16, u16)> = LookupSet::default();
@@ -453,6 +511,15 @@ pub(crate) fn apply_pure_movement_batch(
                 deferred.push(idx);
             }
             MovePlan::Pure { slot, update } => {
+                if let Some(writes) = local.as_mut()
+                    && let Some(steps) = update.local_steps()
+                {
+                    writes.stage(entities, *slot, candidate.id, update);
+                    stats.movers_total = stats.movers_total.saturating_add(1);
+                    stats.moved_steps = stats.moved_steps.saturating_add(steps);
+                    admitted[idx] = true;
+                    continue;
+                }
                 if apply_pure_one(
                     entities,
                     occupancy,
@@ -477,6 +544,9 @@ pub(crate) fn apply_pure_movement_batch(
                 }
             }
         }
+    }
+    if let Some(writes) = local {
+        writes.publish(entities, resolved_terrain, apply_pose);
     }
     (admitted, deferred)
 }
@@ -1169,7 +1239,6 @@ fn compute_walk(
         update: PureMove::WalkSameCell {
             new_pos: step.new_pos,
             new_facing: step.new_facing,
-            moved_xy: step.moved_xy,
         },
     }
 }
@@ -1302,6 +1371,23 @@ fn compute_walk_admission(
             } else {
                 None
             };
+            // If the previous turn stopped the animation and latched the
+            // delay, a repeated refusal can leave the actor entirely alone.
+            if path_install.is_none()
+                && !bridge_mismatch
+                && runtime == *entity.navigation.path_runtime()
+                && !super::walk_admission::walk_doing_to_clear(entity)
+                && entity
+                    .locomotor
+                    .as_ref()
+                    .and_then(|loco| loco.walk_animation_moving())
+                    == Some(false)
+            {
+                return MovePlan::Pure {
+                    slot,
+                    update: PureMove::BlockedWait { defer_path },
+                };
+            }
             MovePlan::Pure {
                 slot,
                 update: PureMove::WalkBlockedCode2 {
@@ -1760,6 +1846,26 @@ fn compute_track(
             };
             let rest_after = path_install.is_none()
                 && track_rest_speed_writes(entity, status, family, clear_head_and_retire);
+            // Claims, turns and the first rejection still commit normally.
+            // No other mover writes this actor during the pure commit.
+            if path_install.is_none()
+                && slope.is_none()
+                && latch.is_none()
+                && !bridge_mismatch
+                && !rest_after
+                && loco.track_head(family).is_none()
+                && runtime == *entity.navigation.path_runtime()
+                && (!clear_head_and_retire || runtime.scold_latch_raw() == 0)
+                && loco.track_progress(family).is_none_or(|progress| {
+                    progress.residual() == 0
+                        && (!clear_head_and_retire || progress.turn_index() == -1)
+                })
+            {
+                return MovePlan::Pure {
+                    slot,
+                    update: PureMove::BlockedWait { defer_path },
+                };
+            }
             MovePlan::Pure {
                 slot,
                 update: PureMove::TrackBlockedCode2 {
@@ -2834,31 +2940,14 @@ fn apply_pure_one(
                 entity.navigation.path_runtime_mut().clear_scold_latch();
             });
         }
-        &PureMove::WalkSameCell {
-            new_pos,
-            new_facing,
-            moved_xy,
-        } => {
+        PureMove::WalkSameCell { .. } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
             entities.with_steady_preserving_mut_and_facing_at_slot(
                 slot,
                 id,
                 true,
                 resolved_terrain,
-                |entity, body_facing| {
-                    if let Some(loco) = entity.locomotor.as_mut() {
-                        loco.begin_walk_motion();
-                    }
-                    entity.foot_speed.set_speed_fraction(SIM_ONE);
-                    *body_facing = new_facing;
-                    entity.position = new_pos;
-                    let runtime = entity.navigation.path_runtime_mut();
-                    runtime.clear_blockage();
-                    runtime.clear_scold_latch();
-                    if moved_xy {
-                        runtime.clear_blockage();
-                    }
-                },
+                |entity, facing| apply_pose(GroundPoseMut::borrow(entity, facing), update),
             );
         }
         &PureMove::WalkCrossCell {
@@ -2905,6 +2994,20 @@ fn apply_pure_one(
                 Some(new_sub_cell),
                 CellListInsertion::PrependNonBuilding,
             );
+        }
+        &PureMove::BlockedWait { defer_path } => {
+            stats.movers_total = stats.movers_total.saturating_add(1);
+            if let Some(request) = defer_path {
+                register_deferred(
+                    path_batch,
+                    resolved_terrain,
+                    overlay_grid,
+                    entities,
+                    id,
+                    request,
+                    request,
+                );
+            }
         }
         &PureMove::WalkBlockedCode2 {
             bridge_mismatch,
@@ -3062,17 +3165,12 @@ fn apply_pure_one(
         }
         PureMove::TrackActiveSameCell(plan) => {
             let TrackActiveSameCellPlan {
-                family,
                 slope,
-                new_pos,
-                new_facing,
-                new_target,
-                new_applied_bits,
-                new_progress,
                 moved_steps,
                 unmark_start,
                 unmark_handoff,
                 crossing,
+                ..
             } = **plan;
             stats.movers_total = stats.movers_total.saturating_add(1);
             stats.moved_steps = stats.moved_steps.saturating_add(moved_steps);
@@ -3114,17 +3212,7 @@ fn apply_pure_one(
                         if unmark_start.is_some() {
                             entity.navigation.path_runtime_mut().clear_blockage();
                         }
-                        if let Some(loco) = entity.locomotor.as_mut() {
-                            if let Some(target) = new_target {
-                                loco.store_track_target_fraction_native(family, target);
-                            }
-                            loco.store_track_progress(family, new_progress);
-                        }
-                        if let Some(bits) = new_applied_bits {
-                            entity.foot_speed.set_speed_fraction_native_bits(bits);
-                        }
-                        entity.position = new_pos;
-                        *hot.body_facing_mut() = new_facing;
+                        apply_pose(GroundPoseMut::borrow(entity, hot.body_facing_mut()), update);
                         if let Some(c) = crossing {
                             super::movement_bridge::apply_bridge_layer_state(
                                 &mut entity.locomotor,
@@ -3708,6 +3796,102 @@ mod tests {
             module_path_found_active: false,
             structure_navigation_cells: &sim.map.structure_navigation_cells,
         }
+    }
+
+    #[test]
+    fn disjoint_motion_matches_serial_in_reverse_slot_order_and_with_holes() {
+        let mut sim = Simulation::new();
+        let mut candidates = Vec::new();
+        let mut plans = Vec::new();
+        for id in 1_u64..=2401 {
+            let mut actor = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
+            let mut new_pos = actor.position;
+            new_pos.put_location(DriveCoord {
+                x: 10 * 256 + 1 + (id % 240) as i32,
+                y: 10 * 256 + 128,
+                z: 0,
+            });
+            let new_facing = FacingClass::new(id as u16, 5);
+            let update = match id % 4 {
+                0 => PureMove::NoOp,
+                1 => {
+                    actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
+                    PureMove::WalkSameCell {
+                        new_pos,
+                        new_facing,
+                    }
+                }
+                2 => {
+                    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+                    loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
+                    actor.locomotor = Some(loco);
+                    PureMove::TrackActiveSameCell(Box::new(TrackActiveSameCellPlan {
+                        family: TrackFamily::Drive,
+                        slope: None,
+                        new_pos,
+                        new_facing,
+                        new_target: None,
+                        new_applied_bits: None,
+                        new_progress: TrackProgress::for_test(0, 3, false, 0),
+                        moved_steps: 1,
+                        unmark_start: None,
+                        unmark_handoff: None,
+                        crossing: None,
+                    }))
+                }
+                _ => PureMove::BlockedWait { defer_path: None },
+            };
+            sim.substrate.entities.insert(actor);
+            let slot = sim.substrate.entities.slot_of(id).unwrap();
+            candidates.push(MoveCandidate {
+                id,
+                slot,
+                entered_quiet: false,
+                body_frame_before_process: None,
+            });
+            plans.push(MovePlan::Pure { slot, update });
+        }
+        candidates.reverse();
+        plans.reverse();
+        let run = |sim: &mut Simulation, chunk| {
+            sim.substrate.entities.begin_pass();
+            let mut stats = MovementTickStats::default();
+            let mut rests = 0;
+            for (ids, updates) in candidates.chunks(chunk).zip(plans.chunks(chunk)) {
+                let (admitted, deferred) = apply_pure_movement_batch(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.occupancy,
+                    &sim.substrate.hidden_occupation,
+                    &mut sim.substrate.raw_cell_occupation,
+                    &mut sim.path_batch,
+                    &mut rests,
+                    &mut stats,
+                    None,
+                    None,
+                    None,
+                    false,
+                    0,
+                    ids,
+                    updates,
+                );
+                assert!(deferred.is_empty() && admitted.iter().all(|&ok| ok));
+            }
+            assert_eq!(stats.moved_steps, 600);
+            assert_eq!(stats.movers_total, 1801);
+            for candidate in &candidates {
+                assert_eq!(
+                    sim.substrate.entities.written_this_pass(candidate.id),
+                    matches!(candidate.id % 4, 1 | 2)
+                );
+            }
+            crate::util::save_codec::serialize(&sim.substrate.entities).unwrap()
+        };
+        let serial = run(&mut sim.clone(), 193);
+        let parallel = run(&mut sim, candidates.len());
+        assert!(
+            parallel == serial,
+            "all pose, path and facing fields must agree"
+        );
     }
 
     #[test]

@@ -472,6 +472,11 @@ const _: () = {
 };
 
 impl HotCore {
+    #[inline]
+    pub(super) fn ground_facing_mut(&mut self) -> &mut FacingClass {
+        &mut self.body_facing
+    }
+
     #[cfg(all(test, tests_sim_world_c_o))]
     pub(crate) fn for_entry_test(
         mover_facts: MoverFacts,
@@ -740,6 +745,11 @@ impl HotComponents {
     #[inline]
     pub(super) fn aux(&self, slot: usize) -> HotAux {
         self.aux[slot]
+    }
+
+    #[inline]
+    pub(super) fn ground_cores_mut(&mut self) -> &mut [HotCore] {
+        &mut self.core
     }
 
     #[inline]

@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 mod components;
+mod ground_motion;
 mod hot_status;
 mod mut_views;
 mod slot_index;
@@ -45,6 +46,7 @@ mod views;
 use slot_index::SlotIndex;
 
 pub(crate) use components::EntitySlot;
+pub(crate) use ground_motion::{GroundPoseMut, GroundSteps};
 use components::HotComponents;
 pub use components::HotCore;
 pub use components::HotRow;
