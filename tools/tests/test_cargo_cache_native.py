@@ -61,6 +61,11 @@ class NativeCacheRetentionTests(unittest.TestCase):
             metadata = session / 'dep-graph.bin'
             metadata.write_bytes(b'rebuildable compiler metadata' * 256)
             os.utime(metadata, (1, 1))
+            # Registration makes the profile active. Its newest finalized
+            # session stays protected even when the cache budget is zero.
+            current = session.parent / 's-current' / 'dep-graph.bin'
+            current.parent.mkdir()
+            current.write_bytes(b'current compiler metadata')
             label = store / 'artifacts/native-test'
             preserved = label / '0/validation-test'
             preserved.parent.mkdir(parents=True)
@@ -75,7 +80,7 @@ class NativeCacheRetentionTests(unittest.TestCase):
             if sys.platform == 'darwin':
                 self.assertIn(needed, references)
             before = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
-                      for path in [source, preserved, binary, *references]}
+                      for path in [source, preserved, binary, current, *references]}
             policy = CachePolicy(cache_bytes=0, incremental_bytes=0, min_free_bytes=0)
             dry = trim(root, policy, 0, dry_run=True)
             self.assertEqual(dry['state'], 'planned', dry)
@@ -84,6 +89,7 @@ class NativeCacheRetentionTests(unittest.TestCase):
             self.assertTrue(metadata.exists())
             self.assertIn(str(alias), dry['selected_files'])
             self.assertIn(str(metadata), dry['selected_files'])
+            self.assertNotIn(str(current), dry['selected_files'])
             receipt = trim(root, policy, 0)
             self.assertEqual(receipt['state'], 'trimmed', receipt)
             self.assertFalse(orphan.exists())
