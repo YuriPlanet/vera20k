@@ -1515,7 +1515,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           syncAchievementsNow({ notify: true });
           void persistConfig();
           renderList();
-          renderPreviewPane(false);
+          renderPreviewPane(true);
         };
       });
       listEl.querySelectorAll<HTMLButtonElement>('[data-sk-map]').forEach((b) => {
@@ -1544,7 +1544,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     root.querySelector<HTMLInputElement>('#sk-map-search')?.addEventListener('input', (e) => {
       sk.mapSearch = (e.target as HTMLInputElement).value;
       renderList();
-      renderPreviewPane(false);
+      renderPreviewPane(true);
     });
     root.querySelector<HTMLSelectElement>('#skmp-sort')?.addEventListener('change', (e) => {
       sk.mapSort = normalizeMapSortMode((e.target as HTMLSelectElement).value);
@@ -1554,7 +1554,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     root.querySelector('#sk-fav-only')?.addEventListener('click', () => {
       sk.onlyFavorites = !sk.onlyFavorites;
       renderList();
-      renderPreviewPane(false);
+      renderPreviewPane(true);
     });
     root.querySelector<HTMLSelectElement>('#picker-players')!.onchange = e => {
       playerFilter = (e.currentTarget as HTMLSelectElement).value as PlayersFilter;
@@ -1781,7 +1781,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       root.querySelector<HTMLInputElement>('#mp-local-search')?.addEventListener('input', (e) => {
         searchQ = (e.target as HTMLInputElement).value;
         renderLocalList();
-        renderPreviewPane(false);
+        renderPreviewPane(true);
       });
       root.querySelector<HTMLSelectElement>('#mp-sort')?.addEventListener('change', (e) => {
         state.roomMapSort = normalizeMapSortMode((e.target as HTMLSelectElement).value);

@@ -900,9 +900,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const roomCrateLimitSel = document.getElementById('room-crate-limit-sel') as HTMLSelectElement | null;
   if (roomCrateLimitSel) roomCrateLimitSel.value = String(state.activeRoom.options.upgradeCrateLimit);
 
-  const rememberRules = () => {
+  const rememberRules = (edits: Partial<typeof r.options>) => {
     if (!isHost || rm.isQuickMatch) return;
-    state.hostRules = roomPreferences(r.options);
+    // After a handover, unedited rules still belong to the previous host.
+    state.hostRules = roomPreferences({ ...state.hostRules, ...edits });
     void persistConfig();
   };
   const syncAfterRoomEdit = (uploadMap = false) => {
@@ -1024,7 +1025,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-speed-sel') {
         if (!isHost || rm.isQuickMatch) return;
         state.activeRoom.options.speed = sel.value;
-        rememberRules();
+        rememberRules({ speed: r.options.speed });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1033,7 +1034,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-credits-sel') {
         if (liveRoom && !isHost) return;
         state.activeRoom.options.credits = Number(sel.value);
-        rememberRules();
+        rememberRules({ credits: r.options.credits });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1042,7 +1043,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-units-sel') {
         if (liveRoom && !isHost) return;
         state.activeRoom.options.unitCount = Number(sel.value);
-        rememberRules();
+        rememberRules({ unitCount: r.options.unitCount });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1052,7 +1053,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         if (liveRoom && !isHost) return;
         const v = Number(sel.value);
         state.activeRoom.options.superweaponLimit = v >= 2 && v <= 20 ? v : 0;
-        rememberRules();
+        rememberRules({ superweaponLimit: r.options.superweaponLimit });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1061,7 +1062,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (sel.id === 'room-crate-limit-sel') {
         if (liveRoom && !isHost) return;
         state.activeRoom.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(sel.value);
-        rememberRules();
+        rememberRules({ upgradeCrateLimit: r.options.upgradeCrateLimit });
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1149,7 +1150,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       }
       if (target.closest('#room-reset-rules') && isHost && !rm.isQuickMatch) {
         r.options = freshRoomOptions();
-        rememberRules();
+        rememberRules(r.options);
         r.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1389,7 +1390,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         const cur = state.activeRoom.options[k];
         if (typeof cur === 'boolean') {
           (state.activeRoom.options[k] as boolean) = !cur;
-          rememberRules();
+          rememberRules({ [k]: !cur });
           state.activeRoom.revision++;
           ctx.renderAll();
           syncAfterRoomEdit(false);
@@ -1402,7 +1403,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         const k = banToggleEl.dataset.banToggle as keyof typeof state.activeRoom.options.bans;
         if (k in state.activeRoom.options.bans) {
           state.activeRoom.options.bans[k] = !state.activeRoom.options.bans[k];
-          rememberRules();
+          rememberRules({ bans: { ...state.hostRules.bans, [k]: r.options.bans[k] } });
           enforceRoomBansOnSeats();
           state.activeRoom.revision++;
           ctx.renderAll();

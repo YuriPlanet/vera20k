@@ -109,6 +109,43 @@ describe('Independent mode preferences', () => {
     expect(app.state.skirmish).toMatchObject({ gameSpeed: 1, cheats: false });
   });
 
+  it('keeps a saved mission while the campaign catalog is unavailable and restores it after a retry', async () => {
+    const scenario = 'CUSTOM02.MAP';
+    hydratePreferences({ campaignScenario: scenario, lastPage: 'campaign' });
+    app.state.engine.liveProbeJson = null;
+    app.setTopSection('campaign', 'campaign');
+    expect(playPreferences().campaignScenario).toBe(scenario);
+    expect(document.querySelector('#main-stage h2')?.textContent).toBe(scenario);
+    expect(document.querySelector<HTMLButtonElement>('#launch-camp-mission-btn')!.disabled).toBe(true);
+
+    const refresh = async () => {
+      app.setTopSection('library', 'mods');
+      document.getElementById('rerun-probe-btn')!.click();
+      app.setTopSection('campaign', 'campaign');
+      await flushAsync();
+    };
+    mocks.runVeraProbe.mockRejectedValueOnce('Game unavailable');
+    await refresh();
+    expect(playPreferences().campaignScenario).toBe(scenario);
+    await launchMission();
+    expect(mocks.launchCampaign).not.toHaveBeenCalled();
+
+    mocks.runVeraProbe.mockResolvedValueOnce({
+      ...sampleProbe(),
+      campaigns: [{
+        id: 'CUSTOM', name: 'Custom', scenario: 'CUSTOM01.MAP',
+        missions: [
+          { scenario: 'CUSTOM01.MAP', name: 'First mission', briefing: '' },
+          { scenario, name: 'Second mission', briefing: '' },
+        ],
+      }],
+    });
+    await refresh();
+    expect(document.querySelector('#main-stage h2')?.textContent).toContain('Second mission');
+    await launchMission();
+    expect(mocks.launchCampaign).toHaveBeenCalledWith(expect.objectContaining({ scenario }));
+  });
+
   it('records the actual choices, rematches with them and leaves the next mission setup alone', async () => {
     await loadMatchDefaults();
     app.setTopSection('campaign', 'campaign');
@@ -416,6 +453,33 @@ describe('Independent mode preferences', () => {
     expect(app.state.skirmish.mapPath).toBe('Two.map');
   });
 
+  it.each(['skirmish search', 'favorites', 'room search'])('loads the uncached result of %s without hover', async filter => {
+    app.state.localMaps = ['One', 'Two'].map(name => ({
+      name, path: name + '.map', filename: name + '.map', theater: 'Snow', maxPlayers: 2,
+      sizeBytes: 120, modifiedEpochMs: 1, source: 'custom',
+    }));
+    const preview = { sha256: 'a'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true, markers: [] };
+    app.state.hdPreviews['One.map'] = preview;
+    app.state.skirmish.mapPath = app.state.online.room.localMapPath = 'One.map';
+    app.state.favoriteMaps = ['Two.map'];
+    const room = filter === 'room search';
+    if (room) app.openMapPickerModal();
+    else app.openSkirmishMapPickerModal();
+    mocks.renderMapPreview.mockResolvedValueOnce({ ...preview, markers: [{ n: 1, x: 25, y: 40 }] });
+    if (filter === 'favorites') document.getElementById('sk-fav-only')!.click();
+    else {
+      const search = document.querySelector<HTMLInputElement>(room ? '#mp-local-search' : '#sk-map-search')!;
+      search.value = 'Two';
+      search.dispatchEvent(new Event('input'));
+    }
+    await flushAsync();
+    const pane = document.querySelector(room ? '#mp-preview-pane' : '#skmp-preview-pane')!;
+    expect(pane.querySelector('.spawn-pin')).not.toBeNull();
+    expect(app.state.skirmish.mapPath).toBe('One.map');
+    expect(app.state.online.room.localMapPath).toBe('One.map');
+    app.closeModal();
+  });
+
   it('lets players inspect a crowded map before showing all 120 starts', () => {
     const path = '/maps/large.map';
     app.state.localMaps = [{
@@ -517,7 +581,7 @@ describe('Independent mode preferences', () => {
     expect(mocks.launchSkirmish).toHaveBeenCalledWith(expect.objectContaining({ gameSpeed: 5 }));
   });
 
-  it('seeds only a new custom room, preserves a host edit on reopen and never publishes as a guest', async () => {
+  it('seeds only new custom rooms and remembers just local edits after a host handover', async () => {
     await loadMatchDefaults();
     app.state.online.nickname = 'Local';
     app.state.online.connected = true;
@@ -547,7 +611,10 @@ describe('Independent mode preferences', () => {
     await flushAsync();
     expect(app.state.activeRoom.options.speed).toBe('12 FPS');
     expect(app.state.online.room.hostOptions).toMatchObject({ launch: { options: { game_speed: 5 } } });
-    const hostOptions = app.state.online.room.hostOptions;
+    const hostOptions = structuredClone(app.state.online.room.hostOptions!);
+    Object.assign((hostOptions.launch as { options: Record<string, unknown> }).options, {
+      game_speed: 8, tech_level: 7, bans: { france: true }, fog_of_war: true,
+    });
     mocks.sendLobbyCommand.mockClear();
     enter(6103, 'joined', 'Host');
     app.state.activeRoom.options.speed = '20 FPS';
@@ -555,15 +622,29 @@ describe('Independent mode preferences', () => {
       cursor: 6104, events: [{ sequence: 6104, kind: 'options', payload: { revision: 1, options: hostOptions } }],
     });
     await flushAsync();
-    expect(app.state.activeRoom.options.speed).toBe('12 FPS');
+    expect(app.state.activeRoom.options.speed).toBe('90 FPS (VERA)');
     expect(select('room-speed-sel').disabled).toBe(true);
     expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('options', expect.anything());
     expect(app.state.hostRules.speed).toBe('12 FPS');
-    enter(6105, 'created', 'Local');
-    expect(app.state.activeRoom.options.speed).toBe('12 FPS');
+    app.applyLobbyEvents({
+      cursor: 6105, events: [{ sequence: 6105, kind: 'host_changed', payload: { member: { name: 'Local' } } }],
+    });
+    await flushAsync();
+    choose('room-credits-sel', '20000');
+    document.getElementById('room-more-options-btn')!.click();
+    document.querySelector<HTMLElement>('[data-ban-toggle="spy"]')!.click();
+    document.getElementById('room-more-options-back')!.click();
+    await flushAsync();
+    expect(app.state.activeRoom.options).toMatchObject({
+      credits: 20000, speed: '90 FPS (VERA)', techLevel: 7, fogOfWar: true, bans: { france: true, spy: true },
+    });
+    const expected = roomPreferences({ credits: 20000, speed: '12 FPS', bans: { spy: true } });
+    expect(playPreferences().hostRules).toEqual(expected);
+    enter(6106, 'created', 'Local');
+    expect(app.state.activeRoom.options).toEqual(expected);
     app.state.activeRoom.options.speed = '60 FPS (Fast)';
     acceptMatchDefaults(target, profile(6, 2));
-    enter(6106, 'created', 'Local', 0x1800);
+    enter(6107, 'created', 'Local', 0x1800);
     expect(app.state.activeRoom.options.speed).toBe('60 FPS (Fast)');
     expect(app.state.hostRules.speed).toBe('12 FPS');
   });

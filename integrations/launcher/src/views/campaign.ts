@@ -49,19 +49,18 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       )
     ) ||
     groups[0];
-  if (activeGroup && state.campaign.selectedCampaignId !== activeGroup.id) {
-    state.campaign.selectedCampaignId = activeGroup.id;
-  }
   const missions = activeGroup?.missions || [];
-  const activeIdx = Math.max(
-    0,
-    missions.findIndex((m) => m.scenario === state.campaign.selectedScenario)
-  );
-  const activeMission = missions[activeIdx] || missions[0];
-  if (activeMission && state.campaign.selectedScenario !== activeMission.scenario) {
+  // The stock list shown before the probe may not include the saved mission.
+  // Only a real catalog or an explicit player choice can replace that selection.
+  const hasCatalog = Boolean(state.engine.liveProbeJson?.campaigns?.length);
+  const selectedIdx = missions.findIndex((m) => m.scenario === state.campaign.selectedScenario);
+  const activeIdx = hasCatalog ? Math.max(0, selectedIdx) : selectedIdx;
+  const activeMission = missions[activeIdx];
+  if (hasCatalog && activeGroup && activeMission) {
+    state.campaign.selectedCampaignId = activeGroup.id;
     state.campaign.selectedScenario = activeMission.scenario;
   }
-  const busy = Boolean(state.engine.running) || state.engine.probing;
+  const busy = Boolean(state.engine.running) || state.engine.probing || !activeMission;
   const cheats = offlineCheats('campaign');
   const faction = activeGroup?.faction || 'allied';
   const fStyle = getCampaignFactionStyle(faction, activeGroup?.label);
@@ -81,10 +80,10 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
         })
     : missions.map((m, idx) => ({ m, idx }));
 
-  const activeFlavor = getMissionFlavor(activeMission?.scenario || 'ALL01UMD.MAP', fStyle.fallbackArt);
+  const activeFlavor = getMissionFlavor(state.campaign.selectedScenario, fStyle.fallbackArt);
   const activeMissionTitle = activeMission
     ? resolveLocalizedMissionName(activeMission, activeFlavor, state.lang)
-    : '';
+    : state.campaign.selectedScenario;
   const activeMedal = activeMission
     ? state.campaign.medals[normalizeCampaignScenarioKey(activeMission.scenario)]
     : undefined;
@@ -93,15 +92,9 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   ).length;
   const briefingText = activeMission
     ? resolveLocalizedMissionBriefing(activeMission, activeFlavor, state.lang, eu.noProbeCampaignHint)
-    : L(
-        activeFlavor.briefingEn,
-        activeFlavor.briefingZh,
-        activeFlavor.briefingDe,
-        activeFlavor.briefingTh,
-        activeFlavor.briefingVi
-      ) || eu.noProbeCampaignHint;
+    : state.engine.probing ? playText('check') : eu.noProbeCampaignHint;
 
-  const heroEyebrow = activeFlavor.locationEn
+  const heroEyebrow = !activeMission ? '' : activeFlavor.locationEn
     ? L(
         `Mission ${String(activeIdx + 1).padStart(2, '0')} · ${activeFlavor.locationEn}`,
         `第 ${activeIdx + 1} 关 · ${activeFlavor.locationZh}`,

@@ -259,6 +259,9 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.activeRoom.spectatorQueue = [];
   app.state.engine.veraBin = null;
   app.state.engine.matchDefaults = null;
+  app.state.campaign.selectedCampaignId = 'ALL1';
+  app.state.campaign.selectedScenario = 'ALL01UMD.MAP';
+  app.state.campaign.search = '';
   app.state.campaign.difficulty = null;
   app.state.campaign.gameSpeed = null;
   app.state.skirmish.gameSpeed = null;

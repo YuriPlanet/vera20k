@@ -686,7 +686,7 @@ export function createEngineController(deps: EngineControllerDeps) {
           sovietTag: tr().campaign.sovietTag,
           lang: state.lang,
         });
-        if (groups.length > 0) {
+        if (probe.campaigns?.length && groups.length > 0) {
           const matchedGroup =
             groups.find((g) => g.id === state.campaign.selectedCampaignId) ||
             groups.find((g) =>
