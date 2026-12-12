@@ -105,7 +105,6 @@ CMislEliteWarhead=CMISLEWH
 [BuildingTypes]
 0=TARGET
 1=FRAGILE
-2=PAD
 
 [Warheads]
 0=Special
@@ -162,19 +161,6 @@ Name=Mobile Target
 Strength=500
 Armor=heavy
 Speed=5
-
-[PAD]
-Name=Powered Pad
-Strength=1000
-Armor=heavy
-Foundation=2x2
-Power=-100
-Powered=yes
-Powered.KillSpawns=yes
-Spawns=HORNET
-SpawnsNumber=2
-SpawnRegenRate=600
-SpawnReloadRate=150
 
 [V3ROCKET]
 Name=V3 Rocket
@@ -282,6 +268,41 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
 [CMISLEWH]
 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
 "
+}
+
+/// The stock fixture stays Phobos-off so the other spawner tests keep their
+/// baseline. Phobos tests opt in explicitly instead of one fixture key
+/// switching the whole module on.
+fn phobos_spawner_rules_text() -> String {
+    spawner_rules_text().replace("[General]\n", "[General]\nPhobos=yes\n")
+}
+
+fn phobos_spawner_rules() -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        &phobos_spawner_rules_text(),
+    ))
+    .expect("Phobos spawner rules should parse")
+}
+
+fn powered_kill_spawns_rules_text() -> String {
+    phobos_spawner_rules_text()
+        .replace(
+            "[BuildingTypes]\n0=TARGET\n1=FRAGILE\n",
+            "[BuildingTypes]\n0=TARGET\n1=FRAGILE\n2=PAD\n",
+        )
+        .replace(
+            "[V3ROCKET]\n",
+            "[PAD]\nName=Powered Pad\nStrength=1000\nArmor=heavy\nFoundation=2x2\n\
+             Power=-100\nPowered=yes\nPowered.KillSpawns=yes\nSpawns=HORNET\n\
+             SpawnsNumber=2\nSpawnRegenRate=600\nSpawnReloadRate=150\n\n[V3ROCKET]\n",
+        )
+}
+
+fn powered_kill_spawns_rules() -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        &powered_kill_spawns_rules_text(),
+    ))
+    .expect("powered kill spawns rules should parse")
 }
 
 fn flat_terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
@@ -1114,7 +1135,7 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
 /// Phobos C4 self-damage (`ignore_defenses`, no passenger escape).
 #[test]
 fn powered_kill_spawns_destroys_out_aircraft_after_blackout() {
-    let rules = make_spawner_rules();
+    let rules = powered_kill_spawns_rules();
     let mut sim = flat_sim();
     let pad = sim
         .spawn_object("PAD", "Americans", 10, 10, 0, &rules)
@@ -1174,7 +1195,7 @@ fn powered_kill_spawns_destroys_out_aircraft_after_blackout() {
 /// full power.
 #[test]
 fn powered_kill_spawns_counts_a_toggled_off_building() {
-    let rules = make_spawner_rules();
+    let rules = powered_kill_spawns_rules();
     let mut sim = flat_sim();
     let pad = sim
         .spawn_object("PAD", "Americans", 10, 10, 0, &rules)
@@ -1235,7 +1256,7 @@ fn powered_kill_spawns_counts_a_toggled_off_building() {
 /// damage fire.
 #[test]
 fn powered_kill_spawns_runs_through_the_building_ai_shell() {
-    let rules = make_spawner_rules();
+    let rules = powered_kill_spawns_rules();
     let mut sim = flat_sim();
     let pad = sim
         .spawn_object("PAD", "Americans", 10, 10, 0, &rules)
@@ -1294,12 +1315,13 @@ fn powered_kill_spawns_runs_through_the_building_ai_shell() {
 /// the type key is off, and while Phobos is not switched on.
 #[test]
 fn powered_kill_spawns_is_inert_without_power_off_key_or_phobos() {
-    let key_off = spawner_rules_text().replace("Powered.KillSpawns=yes\n", "");
-    let with_phobos = key_off.replace("[General]\n", "[General]\nPhobos=yes\n");
+    let powered = powered_kill_spawns_rules_text();
+    let key_off = powered.replace("Powered.KillSpawns=yes\n", "");
+    let phobos_off = key_off.replace("Phobos=yes\n", "");
     for (name, text, low_power) in [
-        ("online", spawner_rules_text().to_string(), false),
-        ("key off", with_phobos, true),
-        ("Phobos off", key_off, true),
+        ("online", powered, false),
+        ("key off", key_off, true),
+        ("Phobos off", phobos_off, true),
     ] {
         let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
             .expect("powered pad rules");
@@ -1397,7 +1419,7 @@ fn launched_missile_destination(rules: &RuleSet, target_type: &str) -> (NavTarge
 
 #[test]
 fn missile_spawn_attack_cell_is_on_by_default_and_keeps_buildings() {
-    let rules = make_spawner_rules();
+    let rules = phobos_spawner_rules();
     let (destination, _) = launched_missile_destination(&rules, "MOBILE");
     assert_eq!(
         destination,
@@ -1414,7 +1436,7 @@ fn missile_spawn_attack_cell_is_on_by_default_and_keeps_buildings() {
 
 #[test]
 fn missile_spawn_attack_cell_aims_at_a_terrain_targets_cell() {
-    let rules = make_spawner_rules();
+    let rules = phobos_spawner_rules();
     let mut sim = flat_sim();
     let v3 = sim
         .spawn_object("V3", "Russians", 10, 10, 0, &rules)
@@ -1454,7 +1476,7 @@ fn missile_spawn_attack_cell_aims_at_a_terrain_targets_cell() {
 
 #[test]
 fn missile_spawn_attack_cell_can_restore_the_object_destination() {
-    let key_off = spawner_rules_text().replace(
+    let key_off = phobos_spawner_rules_text().replace(
         "[CombatDamage]\n",
         "[CombatDamage]\nMissileSpawnAttackCell=no\n",
     );
@@ -1467,8 +1489,8 @@ fn missile_spawn_attack_cell_can_restore_the_object_destination() {
         "the key off restores the original object destination"
     );
 
-    let phobos_off = spawner_rules_text().replace("Powered.KillSpawns=yes\n", "");
-    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&phobos_off))
+    let phobos_off = spawner_rules_text();
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(phobos_off))
         .expect("stock missile destination rules");
     let (destination, target) = launched_missile_destination(&rules, "MOBILE");
     assert_eq!(
