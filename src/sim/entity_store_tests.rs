@@ -120,6 +120,37 @@ fn make_entity(id: u64) -> GameEntity {
 }
 
 #[test]
+fn sparse_and_paged_ids_survive_slot_moves_and_removal() {
+    let mut store = EntityStore::new();
+    let ids = [1, 63, 64, 65, 128, 1 << 24, (1 << 32) + 1, u64::MAX];
+    for id in ids.into_iter().rev() {
+        store.insert(make_entity(id));
+    }
+    let old = store.slot_of(65).unwrap();
+    for id in ids {
+        store.insert(make_entity(id));
+    }
+    assert_eq!(store.len(), ids.len());
+    assert_ne!(store.slot_of(65), Some(old));
+    let mut twin = store.clone();
+    for id in [63, 64, 65, 1 << 24, u64::MAX] {
+        assert!(store.remove(id).is_some());
+        assert!(!store.contains(id));
+        assert!(twin.contains(id));
+    }
+    store.compact();
+    store.insert(make_entity(64));
+    for id in [1, 64, 128, (1 << 32) + 1] {
+        assert_eq!(store.get(id).unwrap().stable_id(), id);
+    }
+    for id in ids {
+        twin.remove(id);
+    }
+    assert!(twin.is_empty());
+    assert_eq!(store.len(), 4);
+}
+
+#[test]
 fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
     use crate::rules::object_type::BuildingHiddenOccupancyProfile;
     use crate::sim::occupancy::HiddenOccupationGrid;

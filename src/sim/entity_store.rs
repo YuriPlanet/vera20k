@@ -39,7 +39,10 @@ use std::num::NonZeroU32;
 mod components;
 mod hot_status;
 mod mut_views;
+mod slot_index;
 mod views;
+
+use slot_index::SlotIndex;
 
 pub(crate) use components::EntitySlot;
 use components::HotComponents;
@@ -91,8 +94,8 @@ pub struct EntityStore {
     /// Dense parallel columns owned directly by this store.
     cols: Columns,
     /// VERA-only: the id last given to [`Self::focus`] and its slot (`None`:
-    /// not stored), so an object's turn, which looks its own id up about a
-    /// hundred times, hashes it once ([`Self::slot`]). `slot_of` is the
+    /// not stored), so repeated lookups during an object’s turn share a single
+    /// index lookup ([`Self::slot`]). `slot_of` is the
     /// source of truth: every function that writes it re-reads the focused
     /// id's slot ([`Self::refocus`]), so a lookup answers the same with or
     /// without it. Never saved or hashed.
@@ -145,12 +148,8 @@ struct Columns {
     /// Records share the hot columns’ slot order. Movement, combat and team
     /// reads can address the actor without chasing an allocation per slot.
     entities: Vec<Option<GameEntity>>,
-    /// stable_id -> generational slot, for every slot that holds an entity.
-    /// `(u64, EntitySlot)` is 16 bytes — the same size as `(u64, u32)` due to
-    /// `u64` alignment — so hot lookups obtain the generational handle without
-    /// touching `generations`. Only looked up, never iterated, so its order
-    /// cannot reach a result.
-    slot_of: LookupMap<u64, EntitySlot>,
+    /// Rebuilt from the ordered columns on load. Never iterated for gameplay.
+    slot_of: SlotIndex,
     /// VERA-only: each slot's owner, beside the records for walks that
     /// ask only whose an object is ([`EntityStore::owner_of`]). The entity's
     /// own owner is the source of truth: [`EntityStore::insert`] copies it
@@ -258,7 +257,7 @@ impl Default for Columns {
             generations: Vec::new(),
             next_generation: NonZeroU32::MIN,
             entities: Vec::new(),
-            slot_of: LookupMap::default(),
+            slot_of: SlotIndex::default(),
             owners: Vec::new(),
             categories: Vec::new(),
             has_animation: Vec::new(),
@@ -1848,7 +1847,7 @@ impl EntityStore {
     }
 
     /// Direct dense slot access by table index, returning `(slot, stable_id)`
-    /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
+    /// if the slot currently holds a live entity. Avoids the `slot_of(id)` index
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
     pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
