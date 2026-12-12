@@ -377,6 +377,10 @@ impl RuleSet {
             }
         }
         if self.phobos {
+            if !self.combat_damage.phobos_missile_spawn_attack_cell {
+                b"phobos-missile-spawn-attack-cell-off-v1".hash(&mut hasher);
+                false.hash(&mut hasher);
+            }
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.
@@ -2894,6 +2898,10 @@ impl RuleSet {
             name.hash(hasher);
             object.powered.hash(hasher);
             object.powered_special.hash(hasher);
+            if self.phobos() && object.phobos_powered_kill_spawns {
+                b"phobos-powered-kill-spawns-v1".hash(hasher);
+                true.hash(hasher);
+            }
             let entry = self
                 .art_registry
                 .resolve_metadata_entry(&object.id, &object.image);

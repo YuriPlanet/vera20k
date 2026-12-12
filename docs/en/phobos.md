@@ -37,6 +37,7 @@ match reach the same answer from the same rules, mode and map
 - [Type select for buildings](phobos-building-type-selectable.md)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
+- [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` and `MissileSpawnAttackCell`)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
@@ -118,6 +119,7 @@ Supported extensions:
 - [Team-member considered-as types](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lets an existing unit fill a listed type's TaskForce slot in AI and `Create Team` recruitment)
 - [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload` for harvesters)
 - [Deploy direction and animation](phobos-deploy-direction.md) (`DeployDir`, `DeployingAnims`, `DeployingAnim.*` and `IsSimpleDeployer.*` for vehicles)
+- [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` clears and kills a blacked-out spawner's children; `MissileSpawnAttackCell` aims a launched missile at the target's cell)
 - [Global default values for some vanilla/Ares keys](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` and `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` back up the per-type keys)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`SubterraneanHeight` and `SubterraneanSpeed` globally and per TechnoType)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)

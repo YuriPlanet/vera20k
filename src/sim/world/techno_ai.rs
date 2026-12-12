@@ -1376,6 +1376,9 @@ fn techno_ai_shell(
     // `0x0043FE56`, whose early block consumes it. Only a structure writes it.
     let mut turret_rotate_sample = false;
     if category == EntityCategory::Structure {
+        // Phobos BuildingClass_AI_PoweredKillSpawns (hook 0x0043FBEF), at the
+        // start of BuildingClass::Update before its damage fire and Techno AI.
+        crate::sim::spawn_manager::phobos_powered_kill_spawns(sim, rules, id, &mut ctx.effects);
         update_building_damage_fire(
             sim.object_placement_scope_depth(),
             &mut sim.substrate,

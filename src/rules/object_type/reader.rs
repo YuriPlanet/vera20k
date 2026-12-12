@@ -1467,6 +1467,11 @@ impl ObjectType {
             units_gain_self_heal: section.read_int("UnitsGainSelfHeal", 0),
             powered: section.read_bool("Powered", false),
             powered_special: section.read_bool("PoweredSpecial", false),
+            // Phobos BuildingType `Powered.KillSpawns` (BuildingExt reads it
+            // only for BuildingType); other categories never turn Phobos on
+            // through a key they do not own.
+            phobos_powered_kill_spawns: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("Powered.KillSpawns", false)),
             // Original714404..71446C reads this block in this order,
             // retaining each current value across reached rules passes.
             can_disguise: section.read_bool("CanDisguise", false),

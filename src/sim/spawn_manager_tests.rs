@@ -17,10 +17,14 @@ use std::collections::BTreeMap;
 use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
-use crate::sim::spawn_manager::{SpawnManagerMode, SpawnSlotState, spawn_manager_ai};
+use crate::sim::components::NavTargetRef;
+use crate::sim::spawn_manager::{
+    SpawnManagerMode, SpawnSlotState, phobos_powered_kill_spawns, spawn_manager_ai,
+};
+use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::Simulation;
 use crate::sim::world::map_cell_in_bounds;
+use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 use crate::util::fixed_math::SimFixed;
 
 /// A V3 Launcher (missile pool of 1), a Dreadnought (missile pool of 2), an
@@ -101,6 +105,7 @@ CMislEliteWarhead=CMISLEWH
 [BuildingTypes]
 0=TARGET
 1=FRAGILE
+2=PAD
 
 [Warheads]
 0=Special
@@ -157,6 +162,19 @@ Name=Mobile Target
 Strength=500
 Armor=heavy
 Speed=5
+
+[PAD]
+Name=Powered Pad
+Strength=1000
+Armor=heavy
+Foundation=2x2
+Power=-100
+Powered=yes
+Powered.KillSpawns=yes
+Spawns=HORNET
+SpawnsNumber=2
+SpawnRegenRate=600
+SpawnReloadRate=150
 
 [V3ROCKET]
 Name=V3 Rocket
@@ -1087,5 +1105,375 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
             .unwrap()
             .lifecycle
             .object_alive()
+    );
+}
+
+/// Phobos `BuildingExt::ApplyPoweredKillSpawns` (hook `0x0043FBEF`): a
+/// `Powered.KillSpawns=yes` spawner that is offline clears both targets and
+/// kills only its `Attacking` and `ComingHome` aircraft. The kill is the
+/// Phobos C4 self-damage (`ignore_defenses`, no passenger escape).
+#[test]
+fn powered_kill_spawns_destroys_out_aircraft_after_blackout() {
+    let rules = make_spawner_rules();
+    let mut sim = flat_sim();
+    let pad = sim
+        .spawn_object("PAD", "Americans", 10, 10, 0, &rules)
+        .expect("spawn powered pad");
+    let target = sim
+        .spawn_object("TARGET", "Yuri", 20, 20, 0, &rules)
+        .expect("spawn target");
+    let (attacking, coming_home) = sim
+        .substrate
+        .update_spawn_manager(pad, |manager| {
+            manager.current_target = Some(TargetKind::Entity(target));
+            manager.queued_target = Some(TargetKind::Entity(target));
+            manager.mode = SpawnManagerMode::Launching;
+            manager.slots[0].state = SpawnSlotState::Attacking;
+            manager.slots[1].state = SpawnSlotState::ComingHome;
+            (
+                manager.slots[0].spawn.unwrap(),
+                manager.slots[1].spawn.unwrap(),
+            )
+        })
+        .expect("pad manager");
+    sim.power_states
+        .map_mut_for_test()
+        .entry(sim.interner.get("Americans").unwrap())
+        .or_default()
+        .set_total_output_for_test(0);
+    sim.power_states
+        .map_mut_for_test()
+        .get_mut(&sim.interner.get("Americans").unwrap())
+        .unwrap()
+        .set_total_drain_for_test(100);
+
+    phobos_powered_kill_spawns(&mut sim, &rules, pad, &mut FrameEffects::default());
+
+    let manager = sim
+        .substrate
+        .entities
+        .get(pad)
+        .and_then(|entity| entity.spawn_manager())
+        .expect("pad manager after the reset");
+    assert_eq!(manager.mode, SpawnManagerMode::Idle);
+    assert_eq!(manager.current_target, None);
+    assert_eq!(manager.queued_target, None);
+    for child in [attacking, coming_home] {
+        assert!(
+            sim.substrate
+                .entities
+                .get(child)
+                .is_none_or(|entity| !entity.lifecycle.object_alive()),
+            "the out child {child} is killed"
+        );
+    }
+}
+
+/// `IsPowerOnline` is the native shared state (`0x004555D0`), so a building
+/// switched off by its owner counts as offline even while the house has
+/// full power.
+#[test]
+fn powered_kill_spawns_counts_a_toggled_off_building() {
+    let rules = make_spawner_rules();
+    let mut sim = flat_sim();
+    let pad = sim
+        .spawn_object("PAD", "Americans", 10, 10, 0, &rules)
+        .expect("spawn powered pad");
+    let target = sim
+        .spawn_object("TARGET", "Yuri", 20, 20, 0, &rules)
+        .expect("spawn target");
+    let (attacking, coming_home) = sim
+        .substrate
+        .update_spawn_manager(pad, |manager| {
+            manager.current_target = Some(TargetKind::Entity(target));
+            manager.slots[0].state = SpawnSlotState::Attacking;
+            manager.slots[1].state = SpawnSlotState::ComingHome;
+            (
+                manager.slots[0].spawn.unwrap(),
+                manager.slots[1].spawn.unwrap(),
+            )
+        })
+        .expect("pad manager");
+    let owner = sim.interner.get("Americans").unwrap();
+    let state = sim
+        .power_states
+        .map_mut_for_test()
+        .entry(owner)
+        .or_default();
+    state.set_total_output_for_test(100);
+    state.set_total_drain_for_test(0);
+    sim.substrate
+        .entities
+        .get_mut(pad)
+        .unwrap()
+        .set_building_online_for_test(false);
+
+    phobos_powered_kill_spawns(&mut sim, &rules, pad, &mut FrameEffects::default());
+
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(pad)
+            .and_then(|entity| entity.spawn_manager())
+            .and_then(|manager| manager.current_target),
+        None
+    );
+    for child in [attacking, coming_home] {
+        assert!(
+            sim.substrate
+                .entities
+                .get(child)
+                .is_none_or(|entity| !entity.lifecycle.object_alive()),
+            "the out child {child} is killed"
+        );
+    }
+}
+
+/// The same blackout runs through `BuildingClass::Update`'s production
+/// dispatch (`techno_ai_shell` Structure branch), not only through a direct
+/// call to the ported body. Hook `0x0043FBEF` sits before the building's
+/// damage fire.
+#[test]
+fn powered_kill_spawns_runs_through_the_building_ai_shell() {
+    let rules = make_spawner_rules();
+    let mut sim = flat_sim();
+    let pad = sim
+        .spawn_object("PAD", "Americans", 10, 10, 0, &rules)
+        .expect("spawn powered pad");
+    let target = sim
+        .spawn_object("TARGET", "Yuri", 20, 20, 0, &rules)
+        .expect("spawn target");
+    let (attacking, coming_home) = sim
+        .substrate
+        .update_spawn_manager(pad, |manager| {
+            manager.current_target = Some(TargetKind::Entity(target));
+            manager.queued_target = Some(TargetKind::Entity(target));
+            manager.slots[0].state = SpawnSlotState::Attacking;
+            manager.slots[1].state = SpawnSlotState::ComingHome;
+            (
+                manager.slots[0].spawn.unwrap(),
+                manager.slots[1].spawn.unwrap(),
+            )
+        })
+        .expect("pad manager");
+    let owner = sim.interner.get("Americans").unwrap();
+    let state = sim
+        .power_states
+        .map_mut_for_test()
+        .entry(owner)
+        .or_default();
+    state.set_total_output_for_test(0);
+    state.set_total_drain_for_test(100);
+
+    assert!(
+        sim.object_ai_visit_one(pad, Some(&rules), &mut ObjectAiCtx::default()),
+        "the pad takes its building AI turn"
+    );
+
+    let manager = sim
+        .substrate
+        .entities
+        .get(pad)
+        .and_then(|entity| entity.spawn_manager())
+        .expect("pad manager after the building AI");
+    assert_eq!(manager.mode, SpawnManagerMode::Idle);
+    assert_eq!(manager.current_target, None);
+    assert_eq!(manager.queued_target, None);
+    for child in [attacking, coming_home] {
+        assert!(
+            sim.substrate
+                .entities
+                .get(child)
+                .is_none_or(|entity| !entity.lifecycle.object_alive()),
+            "the building AI hook kills out child {child}"
+        );
+    }
+}
+
+/// The same hook leaves the wing alone while the building has power, while
+/// the type key is off, and while Phobos is not switched on.
+#[test]
+fn powered_kill_spawns_is_inert_without_power_off_key_or_phobos() {
+    let key_off = spawner_rules_text().replace("Powered.KillSpawns=yes\n", "");
+    let with_phobos = key_off.replace("[General]\n", "[General]\nPhobos=yes\n");
+    for (name, text, low_power) in [
+        ("online", spawner_rules_text().to_string(), false),
+        ("key off", with_phobos, true),
+        ("Phobos off", key_off, true),
+    ] {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
+            .expect("powered pad rules");
+        let mut sim = flat_sim();
+        let pad = sim
+            .spawn_object("PAD", "Americans", 10, 10, 0, &rules)
+            .expect("spawn powered pad");
+        let target = sim
+            .spawn_object("TARGET", "Yuri", 20, 20, 0, &rules)
+            .expect("spawn target");
+        let (attacking, coming_home) = sim
+            .substrate
+            .update_spawn_manager(pad, |manager| {
+                manager.current_target = Some(TargetKind::Entity(target));
+                manager.queued_target = Some(TargetKind::Entity(target));
+                manager.slots[0].state = SpawnSlotState::Attacking;
+                manager.slots[1].state = SpawnSlotState::ComingHome;
+                (
+                    manager.slots[0].spawn.unwrap(),
+                    manager.slots[1].spawn.unwrap(),
+                )
+            })
+            .expect("pad manager");
+        let owner = sim.interner.get("Americans").unwrap();
+        let state = sim
+            .power_states
+            .map_mut_for_test()
+            .entry(owner)
+            .or_default();
+        state.set_total_output_for_test(if low_power { 0 } else { 100 });
+        state.set_total_drain_for_test(if low_power { 100 } else { 0 });
+
+        phobos_powered_kill_spawns(&mut sim, &rules, pad, &mut FrameEffects::default());
+
+        for child in [attacking, coming_home] {
+            assert!(
+                sim.substrate
+                    .entities
+                    .get(child)
+                    .is_some_and(|entity| entity.lifecycle.object_alive()),
+                "{name}: child {child} survives"
+            );
+        }
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(pad)
+                .and_then(|entity| entity.spawn_manager())
+                .and_then(|manager| manager.current_target),
+            Some(TargetKind::Entity(target)),
+            "{name}: the target stays"
+        );
+    }
+}
+
+/// Phobos `SpawnManagerClass_AI_SetDestinationForMissiles` (hook
+/// `0x006B75AC`): a launched missile aims at its target's centre cell instead
+/// of the object, so its impact follows the cell. A Building target keeps the
+/// object write.
+fn launched_missile_destination(rules: &RuleSet, target_type: &str) -> (NavTargetRef, u64) {
+    let mut sim = flat_sim();
+    let v3 = sim
+        .spawn_object("V3", "Russians", 10, 10, 0, rules)
+        .expect("spawn V3");
+    let target = sim
+        .spawn_object(target_type, "Yuri", 20, 10, 0, rules)
+        .expect("spawn target");
+    for _ in 0..4 {
+        sim.substrate.update_spawn_manager(v3, |manager| {
+            manager.set_target(Some(TargetKind::Entity(target)));
+            manager.update_timer = CdTimer::default();
+        });
+        spawn_manager_ai(&mut sim, rules, v3, &mut FrameEffects::default());
+    }
+    let child = sim
+        .substrate
+        .entities
+        .get(v3)
+        .and_then(|entity| entity.spawn_manager())
+        .and_then(|manager| manager.slots[0].spawn)
+        .expect("launched missile");
+    let missile = sim.substrate.entities.get(child).expect("missile alive");
+    assert!(
+        !missile.lifecycle.in_limbo(),
+        "the missile left its launcher"
+    );
+    (
+        missile
+            .navigation
+            .nav_com()
+            .expect("the launch set a destination"),
+        target,
+    )
+}
+
+#[test]
+fn missile_spawn_attack_cell_is_on_by_default_and_keeps_buildings() {
+    let rules = make_spawner_rules();
+    let (destination, _) = launched_missile_destination(&rules, "MOBILE");
+    assert_eq!(
+        destination,
+        NavTargetRef::cell(20, 10),
+        "the default aims at the target's cell"
+    );
+    let (destination, target) = launched_missile_destination(&rules, "TARGET");
+    assert_eq!(
+        destination,
+        NavTargetRef::Object { id: target },
+        "a Building target stays the object"
+    );
+}
+
+#[test]
+fn missile_spawn_attack_cell_aims_at_a_terrain_targets_cell() {
+    let rules = make_spawner_rules();
+    let mut sim = flat_sim();
+    let v3 = sim
+        .spawn_object("V3", "Russians", 10, 10, 0, &rules)
+        .expect("spawn V3");
+    let terrain_target = 9001;
+    let terrain_type = sim.interner.intern("TIBTRE01");
+    sim.terrain_objects.insert_constructed(
+        TerrainObjectState::for_test(terrain_target, terrain_type, 20, 10),
+        false,
+    );
+    for _ in 0..4 {
+        sim.substrate.update_spawn_manager(v3, |manager| {
+            manager.set_target(Some(TargetKind::Entity(terrain_target)));
+            manager.update_timer = CdTimer::default();
+        });
+        spawn_manager_ai(&mut sim, &rules, v3, &mut FrameEffects::default());
+    }
+    let child = sim
+        .substrate
+        .entities
+        .get(v3)
+        .and_then(|entity| entity.spawn_manager())
+        .and_then(|manager| manager.slots[0].spawn)
+        .expect("launched missile");
+    let destination = sim
+        .substrate
+        .entities
+        .get(child)
+        .and_then(|missile| missile.navigation.nav_com())
+        .expect("the launch set a destination");
+    assert_eq!(
+        destination,
+        NavTargetRef::cell(20, 10),
+        "a Terrain target also becomes its cell"
+    );
+}
+
+#[test]
+fn missile_spawn_attack_cell_can_restore_the_object_destination() {
+    let key_off = spawner_rules_text().replace(
+        "[CombatDamage]\n",
+        "[CombatDamage]\nMissileSpawnAttackCell=no\n",
+    );
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&key_off))
+        .expect("missile destination rules");
+    let (destination, target) = launched_missile_destination(&rules, "MOBILE");
+    assert_eq!(
+        destination,
+        NavTargetRef::Object { id: target },
+        "the key off restores the original object destination"
+    );
+
+    let phobos_off = spawner_rules_text().replace("Powered.KillSpawns=yes\n", "");
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&phobos_off))
+        .expect("stock missile destination rules");
+    let (destination, target) = launched_missile_destination(&rules, "MOBILE");
+    assert_eq!(
+        destination,
+        NavTargetRef::Object { id: target },
+        "Phobos off keeps the original object destination"
     );
 }

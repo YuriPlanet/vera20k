@@ -113,8 +113,10 @@
 //! `Conventional.IgnoreUnits`, `PlayAnimAboveSurface`, `PlayAnimUnderground`
 //! and `AnimZAdjust`, with the `[General]`
 //! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
-//! `WarheadAnimZAdjust` fallbacks), and the beacon placement options (`[General]
-//! AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`).
+//! `WarheadAnimZAdjust` fallbacks), the powered spawner blackout (a
+//! BuildingType's `Powered.KillSpawns`) and the missile target cell
+//! (`[CombatDamage] MissileSpawnAttackCell`), and the beacon placement options
+//! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
