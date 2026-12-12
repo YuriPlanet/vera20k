@@ -3,6 +3,53 @@
 
 use super::*;
 
+#[test]
+fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() {
+    let mut sim = Simulation::new();
+    let store = &mut sim.substrate.entities;
+    for id in 1..=4224 {
+        store.insert(GameEntity::test_default(id, "MTNK", "Americans", 8, 8));
+        if id % 3 == 0 {
+            store.owe_visit(id);
+        }
+    }
+    for id in (1..=4224).step_by(59) {
+        store.remove(id);
+    }
+    let store = &sim.substrate.entities;
+    let (observed, retained) = entity_digests(
+        store,
+        &sim.substrate.slave_managers,
+        &sim.substrate.miners,
+        &sim.bombs,
+        &sim.session,
+        None,
+    );
+    let expected: Vec<_> = store
+        .values()
+        .map(|entity| {
+            let id = entity.stable_id();
+            let mut hasher = StateHasher::new();
+            hash_entity_owed(
+                entity,
+                store.hot_of(id).unwrap(),
+                &sim.substrate.slave_managers,
+                &sim.substrate.miners,
+                &sim.bombs,
+                sim.session.binary_frame(),
+                store.owed_visits(id),
+                &mut hasher,
+            );
+            if sim.session.execution_topology().is_lockstep() {
+                entity.seldom.discovery.hash_network(&mut hasher);
+            }
+            hasher.finish()
+        })
+        .collect();
+    assert!(!retained);
+    assert_eq!(observed, expected);
+}
+
 #[cfg(all(test, tests_sim_world_t_z))]
 mod retained_cell_hash_tests {
     use super::*;

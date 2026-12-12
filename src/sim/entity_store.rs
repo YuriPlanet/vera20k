@@ -727,6 +727,13 @@ impl<'a> LiveSlot<'a> {
         self.store.get_slot(self.slot)
     }
 
+    /// The clock debt belongs to the same slot as the mission counter
+    /// into which a wake, save or hash folds it.
+    #[inline]
+    pub(crate) fn owed_visits(&self) -> u32 {
+        self.store.cols.sleep[self.slot.index()].owed
+    }
+
     /// The object's hot SoA row.
     #[inline]
     pub fn hot(&self) -> HotRow {
@@ -1034,29 +1041,6 @@ impl EntityStore {
     /// which `MissionCom::ai_counter` does not hold yet until woken.
     pub fn owed_visits(&self, stable_id: u64) -> u32 {
         self.cell(stable_id).map_or(0, |cell| cell.owed)
-    }
-
-    /// The visits each stored entity is owed, in [`Self::values`] order.
-    pub(crate) fn owed_in_value_order(&self) -> Vec<u32> {
-        self.cols
-            .entities
-            .iter()
-            .zip(&self.cols.sleep)
-            .filter(|(entity, _)| entity.is_some())
-            .map(|(_, cell)| cell.owed)
-            .collect()
-    }
-
-    /// Each stored entity's hot SoA row in [`Self::values`] order, without
-    /// repeating id-index lookups.
-    pub(crate) fn hot_in_value_order(&self) -> Vec<HotRow> {
-        self.cols
-            .entities
-            .iter()
-            .enumerate()
-            .filter(|(_, entity)| entity.is_some())
-            .map(|(slot, _)| self.cols.hot.row(slot))
-            .collect()
     }
 
     /// Wake `stable_id`, settling its owed visits.
