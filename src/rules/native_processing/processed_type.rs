@@ -652,6 +652,20 @@ pub struct TechnoTypeReferences {
     #[serde(default)]
     pub(super) water_image: Option<String>,
     pub(super) deploying_anim: Option<String>,
+    /// Phobos `[VehicleType] DeployingAnims=`; a present key replaces the list.
+    pub(super) deploying_anims: Vec<String>,
+    /// Phobos `DeployingAnim.KeepUnitVisible=`; default no.
+    pub(super) deploying_anim_keep_unit_visible: bool,
+    /// Phobos `DeployingAnim.ReverseForUndeploy=`; default yes.
+    pub(super) deploying_anim_reverse_for_undeploy: bool,
+    /// Phobos `DeployingAnim.UseUnitDrawer=`; default yes.
+    pub(super) deploying_anim_use_unit_drawer: bool,
+    /// Phobos `DeployingAnim.AllowAnyDirection=`; default no.
+    pub(super) deploying_anim_allow_any_direction: bool,
+    /// Phobos `[VehicleType] DeployDir=`: `0..7`, or `-1` to disable it.
+    pub(super) deploy_dir: Option<i32>,
+    /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
+    pub(super) is_simple_deployer_consider_pathfinding: bool,
     /// `Enslaves=` (+D40, `0x00714DD7..0x00714DEC`) through the InfantryType
     /// reader `0x0067BAC0`, and `Spawns=` (+D58, `0x00714E9E..0x00714EB3`)
     /// through the AircraftType reader `0x0067BD30`. Both are the same
@@ -703,6 +717,13 @@ impl TechnoTypeReferences {
             unloading_class: None,
             water_image: None,
             deploying_anim: None,
+            deploying_anims: Vec::new(),
+            deploying_anim_keep_unit_visible: false,
+            deploying_anim_reverse_for_undeploy: true,
+            deploying_anim_use_unit_drawer: true,
+            deploying_anim_allow_any_direction: false,
+            deploy_dir: None,
+            is_simple_deployer_consider_pathfinding: false,
             enslaves: None,
             spawns: None,
             occupy_weapon: None,
@@ -745,6 +766,14 @@ impl TechnoTypeReferences {
         object.unloading_class.clone_from(&self.unloading_class);
         object.bind_water_image(self.water_image.as_deref());
         object.deploying_anim.clone_from(&self.deploying_anim);
+        object.deploying_anims.clone_from(&self.deploying_anims);
+        object.deploying_anim_keep_unit_visible = self.deploying_anim_keep_unit_visible;
+        object.deploying_anim_reverse_for_undeploy = self.deploying_anim_reverse_for_undeploy;
+        object.deploying_anim_use_unit_drawer = self.deploying_anim_use_unit_drawer;
+        object.deploying_anim_allow_any_direction = self.deploying_anim_allow_any_direction;
+        object.deploy_dir = self.deploy_dir;
+        object.is_simple_deployer_consider_pathfinding =
+            self.is_simple_deployer_consider_pathfinding;
         object.enslaves.clone_from(&self.enslaves);
         object.spawns.clone_from(&self.spawns);
         object.occupy_weapon.clone_from(&self.occupy_weapon);

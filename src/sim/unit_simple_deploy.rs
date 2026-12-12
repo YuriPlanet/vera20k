@@ -228,7 +228,7 @@ pub(crate) fn update_unit_simple_deploy(
     }
     let deploy_to_land = object.deploy_to_land;
     let configured_anim = object.deploying_anim.as_deref();
-    let object_has_deploying_anim = configured_anim.is_some();
+    let object_has_deploying_anim = configured_anim.is_some() || !object.deploying_anims.is_empty();
     let active = if deploying {
         leaf.deploy_begin_active()
     } else {
@@ -324,9 +324,18 @@ pub(crate) fn update_unit_simple_deploy(
             .expect("same Unit")
             .landing_for_deploy()
     {
-        if let Some(name) = configured_anim
+        let anim_name = if object.deploying_anims.is_empty() {
+            configured_anim
+        } else {
+            let facing = substrate
+                .entities
+                .get(id)
+                .map_or(0, |entity| entity.body_facing_current(session.binary_frame()));
+            deploying_anim_for_facing(object, facing)
+        };
+        if let Some(name) = anim_name
             && !(deploying
-                && ares_simple_deploy_turning(
+                && simple_deploy_turning(
                     &mut substrate.entities,
                     &*interner,
                     houses,
@@ -360,7 +369,7 @@ pub(crate) fn update_unit_simple_deploy(
                     &mut *alpha_shapes,
                     id,
                     name,
-                    !deploying,
+                    !deploying && object.deploying_anim_reverse_for_undeploy,
                     rules,
                 )?
             };
@@ -468,12 +477,13 @@ fn apply_deploy_ammo_change(
     }
 }
 
-/// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a
-/// deployer with a `DeployingAnim=` first faces its type's `DeployDir`,
-/// else `[AudioVisual] DeployDir`, in eighth turns; until it does, it
-/// turns (Do_Turn, while its locomotor is not moving) and starts no
-/// animation (0x739C70, the shared sound tail). True while it turns.
-fn ares_simple_deploy_turning(
+/// Phobos `UnitClass_SimpleDeployer_Deploy` (hook 0x739AC0) direction gate,
+/// replacing the Ares `UnitClass_SimpleDeploy_Facing` hook (1004C2D0, hook
+/// 0x739B8A). A Phobos type uses its own `DeployDir=` (`-1` disables it),
+/// otherwise `[AudioVisual] DeployDir` only when the type has a deploying
+/// animation; `DeployingAnim.AllowAnyDirection=` removes the restriction.
+/// True while it turns.
+fn simple_deploy_turning(
     entities: &mut EntityStore,
     interner: &StringInterner,
     houses: &Houses,
@@ -481,34 +491,70 @@ fn ares_simple_deploy_turning(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    if rules.ares_form() {
-        let frame = binary_frame;
-        let Some(entity) = entities.get(id) else {
+    if !rules.phobos() && !rules.ares_form() {
+        return false;
+    }
+    let frame = binary_frame;
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    let dir = if rules.phobos() {
+        if object.deploying_anim_allow_any_direction {
             return false;
-        };
-        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        let dir = object.techno_combat().movement().deploy_dir().map_or_else(
+        }
+        match object.deploy_dir {
+            Some(dir) if dir < 0 => None,
+            Some(dir) => Some((dir as u16) & 7),
+            None => {
+                let has_deploying_anim =
+                    object.deploying_anim.is_some() || !object.deploying_anims.is_empty();
+                has_deploying_anim
+                    .then_some(((rules.general.deploy_dir >> 5) as u16) & 7)
+            }
+        }
+    } else {
+        Some(object.techno_combat().movement().deploy_dir().map_or_else(
             || ((((rules.general.deploy_dir as u16) >> 4) + 1) >> 1) & 7,
             u16::from,
-        );
-        let current = entity.body_facing_current(frame);
-        if (((current >> 12) + 1) >> 1) & 7 == dir {
-            return false;
-        }
-        let moving = crate::sim::movement::motion_query::is_moving_now(
-            entity,
-            crate::sim::movement::SpeedRules::new(rules, interner, houses),
-            frame,
-        );
-        if !moving && let Some(entity) = entities.get_mut(id) {
-            crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
-        }
-        true
-    } else {
-        false
+        ))
+    };
+    let Some(dir) = dir else {
+        return false;
+    };
+    let current = entity.body_facing_current(frame);
+    if (((current >> 12) + 1) >> 1) & 7 == dir {
+        return false;
     }
+    let moving = crate::sim::movement::motion_query::is_moving_now(
+        entity,
+        crate::sim::movement::SpeedRules::new(rules, interner, houses),
+        frame,
+    );
+    if !moving && let Some(entity) = entities.get_mut(id) {
+        crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
+    }
+    true
+}
+
+/// Phobos `GeneralUtils::GetItemForDirection`: a list of 2^n (`n >= 3`)
+/// directional animation types indexes by `DirStruct`; fewer than eight
+/// entries use the first item.
+fn deploying_anim_for_facing(object: &crate::rules::object_type::ObjectType, raw: u16) -> Option<&str> {
+    let items = &object.deploying_anims;
+    if items.is_empty() {
+        return object.deploying_anim.as_deref();
+    }
+    let bits_to = items.len().ilog2();
+    let Some(bits_to) = u32::try_from(bits_to).ok().filter(|bits| (3..=16).contains(bits)) else {
+        return items.first().map(String::as_str);
+    };
+    let offset = 1u32 << (bits_to - 3);
+    let mask_out = (1u32 << bits_to) - 1;
+    let index = (((((u32::from(raw) & 0xFFFF) >> (16 - bits_to - 1)) + 1) >> 1) + offset) & mask_out;
+    items.get(index as usize).map(String::as_str)
 }
 
 fn start_unit_deploy_anim(

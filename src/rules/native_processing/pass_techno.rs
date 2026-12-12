@@ -652,6 +652,48 @@ impl RulesPassProcessor {
                         read_member(&mut self.families, family, index)
                             .unit_shp
                             .read_pass(fixed_art.section_or_empty(&image), has_turret);
+                        // `UnitTypeExt::LoadFromINI` (Body.cpp 53-60) reads the
+                        // deploy keys in this order. `DeployingAnims` replaces
+                        // the whole list only when the key is present.
+                        let anims = crate::rules::phobos_switch::phobos_read(|| {
+                            self.resolve_existing_list_from(
+                                &raw,
+                                "DeployingAnims",
+                                RulesTypeFamily::Animation,
+                                0x800,
+                            )
+                        });
+                        crate::rules::phobos_switch::phobos_read(|| {
+                            let member = &mut read_member(&mut self.families, family, index)
+                                .techno_references;
+                            member.is_simple_deployer_consider_pathfinding = raw.read_bool(
+                                "IsSimpleDeployer.ConsiderPathfinding",
+                                member.is_simple_deployer_consider_pathfinding,
+                            );
+                            member.deploy_dir = raw
+                                .read_phobos_nullable_int("DeployDir", member.deploy_dir);
+                            member.deploying_anim_keep_unit_visible = raw.read_bool(
+                                "DeployingAnim.KeepUnitVisible",
+                                member.deploying_anim_keep_unit_visible,
+                            );
+                            member.deploying_anim_reverse_for_undeploy = raw.read_bool(
+                                "DeployingAnim.ReverseForUndeploy",
+                                member.deploying_anim_reverse_for_undeploy,
+                            );
+                            member.deploying_anim_use_unit_drawer = raw.read_bool(
+                                "DeployingAnim.UseUnitDrawer",
+                                member.deploying_anim_use_unit_drawer,
+                            );
+                            member.deploying_anim_allow_any_direction = raw.read_bool(
+                                "DeployingAnim.AllowAnyDirection",
+                                member.deploying_anim_allow_any_direction,
+                            );
+                        });
+                        if let Some(anims) = anims {
+                            read_member(&mut self.families, family, index)
+                                .techno_references
+                                .deploying_anims = anims;
+                        }
                         // `UnitTypeExt::LoadFromINI` reads the three
                         // `OreGathering.*` vectors in this order at the end
                         // of the UnitType body. An absent key retains the
