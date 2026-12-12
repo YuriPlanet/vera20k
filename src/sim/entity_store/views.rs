@@ -28,7 +28,7 @@ use crate::sim::world::MoveSoundState;
 use crate::sim::world::unit_post::TurretRotationLatch;
 
 use super::EntityStore;
-use super::components::EntitySlot;
+use super::components::{EntitySlot, HotAux, HotCore};
 use super::hot_status::HotStatus;
 
 #[inline]
@@ -50,7 +50,7 @@ fn assert_live_slot(generations: &[Option<NonZeroU32>], slot: EntitySlot) -> usi
 #[derive(Clone, Copy)]
 pub struct ChecksumColumns<'a> {
     categories: &'a [EntityCategory],
-    body_facings: &'a [FacingClass],
+    core: &'a [HotCore],
     entities: &'a [Option<Box<GameEntity>>],
 }
 
@@ -64,10 +64,10 @@ impl<'a> ChecksumColumns<'a> {
     ) -> impl Iterator<Item = (FacingClass, &'a GameEntity)> {
         self.categories
             .iter()
-            .zip(self.body_facings)
+            .zip(self.core)
             .zip(self.entities)
             .filter(move |&((&stored, _), _)| stored == category)
-            .filter_map(|((_, &facing), entity)| Some((facing, entity.as_deref()?)))
+            .filter_map(|((_, core), entity)| Some((core.body_facing(), entity.as_deref()?)))
     }
 
     /// Live entities in exact ascending stable-ID order.
@@ -81,37 +81,34 @@ impl<'a> ChecksumColumns<'a> {
 #[derive(Clone, Copy)]
 pub struct CombatColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
-    statuses: &'a [HotStatus],
-    body_facings: &'a [FacingClass],
-    attack_targets: &'a [TarCom],
-    stages: &'a [StageClass],
-    ion_blast_lifts: &'a [i8],
+    core: &'a [HotCore],
+    aux: &'a [HotAux],
 }
 
 impl<'a> CombatColumns<'a> {
     #[inline]
     pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
-        self.statuses[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].status()
     }
 
     #[inline]
     pub(crate) fn body_facing(self, slot: EntitySlot) -> FacingClass {
-        self.body_facings[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].body_facing()
     }
 
     #[inline]
     pub(crate) fn attack_target(self, slot: EntitySlot) -> TarCom {
-        self.attack_targets[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].attack_target()
     }
 
     #[inline]
     pub(crate) fn stage(self, slot: EntitySlot) -> StageClass {
-        self.stages[assert_live_slot(self.generations, slot)]
+        self.aux[assert_live_slot(self.generations, slot)].stage()
     }
 
     #[inline]
     pub(crate) fn ion_blast_lift(self, slot: EntitySlot) -> i8 {
-        self.ion_blast_lifts[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].ion_blast_lift()
     }
 }
 
@@ -119,39 +116,37 @@ impl<'a> CombatColumns<'a> {
 #[derive(Clone, Copy)]
 pub struct MovementColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
-    statuses: &'a [HotStatus],
-    body_facings: &'a [FacingClass],
-    attack_targets: &'a [TarCom],
-    body_frame_counters: &'a [BodyFrameCounter],
-    move_sounds: &'a [MoveSoundState],
+    core: &'a [HotCore],
+    aux: &'a [HotAux],
 }
 
 impl<'a> MovementColumns<'a> {
     #[inline]
     pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
-        self.statuses[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].status()
     }
 
     #[inline]
     pub(crate) fn body_facing(self, slot: EntitySlot) -> FacingClass {
-        self.body_facings[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].body_facing()
     }
 
     #[inline]
     pub(crate) fn has_attack_target(self, slot: EntitySlot) -> bool {
-        self.attack_targets[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)]
+            .attack_target()
             .target()
             .is_some()
     }
 
     #[inline]
     pub(crate) fn body_frame_counter(self, slot: EntitySlot) -> BodyFrameCounter {
-        self.body_frame_counters[assert_live_slot(self.generations, slot)]
+        self.aux[assert_live_slot(self.generations, slot)].body_frame_counter()
     }
 
     #[inline]
     pub(crate) fn move_sound(self, slot: EntitySlot) -> MoveSoundState {
-        self.move_sounds[assert_live_slot(self.generations, slot)]
+        self.aux[assert_live_slot(self.generations, slot)].move_sound()
     }
 }
 
@@ -159,49 +154,44 @@ impl<'a> MovementColumns<'a> {
 #[derive(Clone, Copy)]
 pub struct AiColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
-    statuses: &'a [HotStatus],
-    body_facings: &'a [FacingClass],
-    attack_targets: &'a [TarCom],
-    move_sounds: &'a [MoveSoundState],
-    unit_death_counters: &'a [UnitDeathCounter],
-    stages: &'a [StageClass],
-    turret_rotation_latches: &'a [TurretRotationLatch],
+    core: &'a [HotCore],
+    aux: &'a [HotAux],
 }
 
 impl<'a> AiColumns<'a> {
     #[inline]
     pub(crate) fn status(self, slot: EntitySlot) -> HotStatus {
-        self.statuses[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].status()
     }
 
     #[inline]
     pub(crate) fn body_facing(self, slot: EntitySlot) -> FacingClass {
-        self.body_facings[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].body_facing()
     }
 
     #[inline]
     pub(crate) fn attack_target(self, slot: EntitySlot) -> TarCom {
-        self.attack_targets[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].attack_target()
     }
 
     #[inline]
     pub(crate) fn move_sound(self, slot: EntitySlot) -> MoveSoundState {
-        self.move_sounds[assert_live_slot(self.generations, slot)]
+        self.aux[assert_live_slot(self.generations, slot)].move_sound()
     }
 
     #[inline]
     pub(crate) fn unit_death_counter(self, slot: EntitySlot) -> UnitDeathCounter {
-        self.unit_death_counters[assert_live_slot(self.generations, slot)]
+        self.aux[assert_live_slot(self.generations, slot)].unit_death_counter()
     }
 
     #[inline]
     pub(crate) fn stage(self, slot: EntitySlot) -> StageClass {
-        self.stages[assert_live_slot(self.generations, slot)]
+        self.aux[assert_live_slot(self.generations, slot)].stage()
     }
 
     #[inline]
     pub(crate) fn turret_rotation_latch(self, slot: EntitySlot) -> TurretRotationLatch {
-        self.turret_rotation_latches[assert_live_slot(self.generations, slot)]
+        self.core[assert_live_slot(self.generations, slot)].turret_rotation_latch()
     }
 }
 
@@ -298,38 +288,29 @@ impl PresentationHot {
 pub struct PresentationColumns<'a> {
     ids: &'a [u64],
     entities: &'a [Option<Box<GameEntity>>],
-    statuses: &'a [HotStatus],
-    body_facings: &'a [FacingClass],
-    attack_targets: &'a [TarCom],
-    body_frame_counters: &'a [BodyFrameCounter],
-    unit_firing_counters: &'a [UnitFiringCounter],
-    unit_death_counters: &'a [UnitDeathCounter],
-    foot_occupation_enableds: &'a [OccupationEnable],
-    last_fire_frames: &'a [LastFireFrame],
-    stages: &'a [StageClass],
-    flashings: &'a [Flashing],
-    ion_blast_lifts: &'a [i8],
-    airstrike_tints: &'a [AirstrikeTintState],
-    turret_anim_frames: &'a [TurretAnimCounter],
+    core: &'a [HotCore],
+    aux: &'a [HotAux],
 }
 
 impl<'a> PresentationColumns<'a> {
     #[inline]
     fn hot_at(self, slot: usize) -> PresentationHot {
+        let core = self.core[slot];
+        let aux = self.aux[slot];
         PresentationHot {
-            status: self.statuses[slot],
-            body_facing: self.body_facings[slot],
-            attack_target: self.attack_targets[slot],
-            body_frame_counter: self.body_frame_counters[slot],
-            unit_firing_counter: self.unit_firing_counters[slot],
-            unit_death_counter: self.unit_death_counters[slot],
-            foot_occupation_enabled: self.foot_occupation_enableds[slot],
-            last_fire_frame: self.last_fire_frames[slot],
-            stage: self.stages[slot],
-            flashing: self.flashings[slot],
-            ion_blast_lift: self.ion_blast_lifts[slot],
-            airstrike_tint: self.airstrike_tints[slot],
-            turret_anim_frame: self.turret_anim_frames[slot],
+            status: core.status(),
+            body_facing: core.body_facing(),
+            attack_target: core.attack_target(),
+            body_frame_counter: aux.body_frame_counter(),
+            unit_firing_counter: aux.unit_firing_counter(),
+            unit_death_counter: aux.unit_death_counter(),
+            foot_occupation_enabled: core.foot_occupation_enabled(),
+            last_fire_frame: aux.last_fire_frame(),
+            stage: aux.stage(),
+            flashing: aux.flashing(),
+            ion_blast_lift: core.ion_blast_lift(),
+            airstrike_tint: aux.airstrike_tint(),
+            turret_anim_frame: aux.turret_anim_frame(),
         }
     }
 
@@ -355,9 +336,38 @@ impl EntityStore {
         self.check_attached();
         ChecksumColumns {
             categories: &self.cols.categories,
-            body_facings: self.cols.hot.body_facings_slice(),
+            core: self.cols.hot.core_slice(),
             entities: &self.cols.entities,
         }
+    }
+
+    /// Primary hot cohort for `stable_id` in one lookup and one cache line.
+    #[inline]
+    pub(crate) fn core_of(&self, stable_id: u64) -> Option<HotCore> {
+        let slot = self.slot(stable_id)? as usize;
+        Some(self.cols.hot.core(slot))
+    }
+
+    /// Primary hot cohort at a live [`EntitySlot`] in one cache line.
+    #[inline]
+    pub(crate) fn core_at(&self, slot: EntitySlot) -> HotCore {
+        self.check_attached();
+        debug_assert!(
+            self.slot_matches(slot),
+            "stale EntitySlot {slot:?} read from EntityStore::core_at"
+        );
+        self.cols.hot.core(slot.index())
+    }
+
+    /// Secondary hot cohort at a live [`EntitySlot`] in one cache line.
+    #[inline]
+    pub(crate) fn aux_at(&self, slot: EntitySlot) -> HotAux {
+        self.check_attached();
+        debug_assert!(
+            self.slot_matches(slot),
+            "stale EntitySlot {slot:?} read from EntityStore::aux_at"
+        );
+        self.cols.hot.aux(slot.index())
     }
 
     /// Packed [`HotStatus`] for `stable_id` without touching its cold record.
@@ -480,8 +490,8 @@ impl EntityStore {
             .ids
             .iter()
             .zip(&self.cols.entities)
-            .zip(self.cols.hot.statuses_slice())
-            .filter_map(|((&id, entity), &status)| Some((id, entity.as_deref()?, status)))
+            .zip(self.cols.hot.core_slice())
+            .filter_map(|((&id, entity), core)| Some((id, entity.as_deref()?, core.status())))
     }
 
     /// Iterate live entity values paired with their packed [`HotStatus`] in
@@ -503,9 +513,9 @@ impl EntityStore {
             .categories
             .iter()
             .zip(&self.cols.entities)
-            .zip(self.cols.hot.statuses_slice())
+            .zip(self.cols.hot.core_slice())
             .filter(move |&((&stored, _), _)| stored == category)
-            .filter_map(|((_, entity), &status)| Some((entity.as_deref()?, status)))
+            .filter_map(|((_, entity), core)| Some((entity.as_deref()?, core.status())))
     }
 
     /// Narrow slot-indexed column view for combat passes.
@@ -514,11 +524,8 @@ impl EntityStore {
         self.check_attached();
         CombatColumns {
             generations: &self.cols.generations,
-            statuses: self.cols.hot.statuses_slice(),
-            body_facings: self.cols.hot.body_facings_slice(),
-            attack_targets: self.cols.hot.attack_targets_slice(),
-            stages: self.cols.hot.stages_slice(),
-            ion_blast_lifts: self.cols.hot.ion_blast_lifts_slice(),
+            core: self.cols.hot.core_slice(),
+            aux: self.cols.hot.aux_slice(),
         }
     }
 
@@ -528,11 +535,8 @@ impl EntityStore {
         self.check_attached();
         MovementColumns {
             generations: &self.cols.generations,
-            statuses: self.cols.hot.statuses_slice(),
-            body_facings: self.cols.hot.body_facings_slice(),
-            attack_targets: self.cols.hot.attack_targets_slice(),
-            body_frame_counters: self.cols.hot.body_frame_counters_slice(),
-            move_sounds: self.cols.hot.move_sounds_slice(),
+            core: self.cols.hot.core_slice(),
+            aux: self.cols.hot.aux_slice(),
         }
     }
 
@@ -542,13 +546,8 @@ impl EntityStore {
         self.check_attached();
         AiColumns {
             generations: &self.cols.generations,
-            statuses: self.cols.hot.statuses_slice(),
-            body_facings: self.cols.hot.body_facings_slice(),
-            attack_targets: self.cols.hot.attack_targets_slice(),
-            move_sounds: self.cols.hot.move_sounds_slice(),
-            unit_death_counters: self.cols.hot.unit_death_counters_slice(),
-            stages: self.cols.hot.stages_slice(),
-            turret_rotation_latches: self.cols.hot.turret_rotation_latches_slice(),
+            core: self.cols.hot.core_slice(),
+            aux: self.cols.hot.aux_slice(),
         }
     }
 
@@ -559,19 +558,8 @@ impl EntityStore {
         PresentationColumns {
             ids: &self.cols.ids,
             entities: &self.cols.entities,
-            statuses: self.cols.hot.statuses_slice(),
-            body_facings: self.cols.hot.body_facings_slice(),
-            attack_targets: self.cols.hot.attack_targets_slice(),
-            body_frame_counters: self.cols.hot.body_frame_counters_slice(),
-            unit_firing_counters: self.cols.hot.unit_firing_counters_slice(),
-            unit_death_counters: self.cols.hot.unit_death_counters_slice(),
-            foot_occupation_enableds: self.cols.hot.foot_occupation_enableds_slice(),
-            last_fire_frames: self.cols.hot.last_fire_frames_slice(),
-            stages: self.cols.hot.stages_slice(),
-            flashings: self.cols.hot.flashings_slice(),
-            ion_blast_lifts: self.cols.hot.ion_blast_lifts_slice(),
-            airstrike_tints: self.cols.hot.airstrike_tints_slice(),
-            turret_anim_frames: self.cols.hot.turret_anim_frames_slice(),
+            core: self.cols.hot.core_slice(),
+            aux: self.cols.hot.aux_slice(),
         }
     }
 }

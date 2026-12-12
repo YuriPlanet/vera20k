@@ -159,11 +159,15 @@ impl<'a> FireSubject<'a> {
     pub(crate) fn fire_error_with_resolved_hints(
         &self,
         firer_slot: Option<crate::sim::entity_store::EntitySlot>,
-        target_entity: Option<(&'a GameEntity, Option<&'a ObjectType>)>,
+        target_entity: Option<(
+            &'a GameEntity,
+            crate::sim::entity_store::HotStatus,
+            Option<&'a ObjectType>,
+        )>,
         preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
         check_range: bool,
     ) -> FireError {
-        let resolved = target_entity.map(|(entity, obj)| {
+        let resolved = target_entity.map(|(entity, status, obj)| {
             debug_assert_eq!(
                 self.target,
                 Some(TargetKind::Entity(entity.stable_id())),
@@ -171,7 +175,7 @@ impl<'a> FireSubject<'a> {
             );
             ResolvedTarget {
                 entity: Some(entity),
-                status: self.entities.status(entity.stable_id()).unwrap_or_default(),
+                status,
                 terrain: None,
                 obj,
             }
@@ -194,6 +198,7 @@ impl<'a> FireSubject<'a> {
         &self,
         firer: &FirerPart,
         target_entity: &'a GameEntity,
+        target_status: crate::sim::entity_store::HotStatus,
         target_obj: Option<&'a ObjectType>,
         preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
         check_range: bool,
@@ -218,10 +223,7 @@ impl<'a> FireSubject<'a> {
         );
         let resolved = ResolvedTarget {
             entity: Some(target_entity),
-            status: self
-                .entities
-                .status(target_entity.stable_id())
-                .unwrap_or_default(),
+            status: target_status,
             terrain: None,
             obj: target_obj,
         };
@@ -440,8 +442,10 @@ impl<'a> FireSubject<'a> {
             .entities
             .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
-        let body_facing_now = self.entities.body_facing_current_at(firer_slot, frame);
-        let firer_status = self.entities.status_at(firer_slot);
+        let firer_core = self.entities.core_at(firer_slot);
+        let firer_aux = self.entities.aux_at(firer_slot);
+        let body_facing_now = firer_core.body_facing().current(frame);
+        let firer_status = firer_core.status();
         let firer_facts = FirerFacts {
             enslaved: firer.seldom.slave.owner().is_some(),
             warped_out: firer_status.is_warped_out(),
@@ -483,7 +487,7 @@ impl<'a> FireSubject<'a> {
                                     > 0))
                 }),
             emp_remaining: firer.emp_remaining(),
-            death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
+            death_frame_counter: firer_aux.unit_death_counter().get(),
             webbed: firer.is_webbed(frame as i32),
             on_bridge: firer_status.on_bridge(),
             // Computed lazily by `WorldQuery::bridge_parasite_z_gap` only when
@@ -524,13 +528,12 @@ impl<'a> FireSubject<'a> {
             // FireError reads the actual Techno+314 Railgun pointer too.
             railgun_particles_live: firer.seldom.railgun_particle_system.system().is_some(),
             // T45: the object's own rearm countdown (`+0x2EC`).
-            rearming: self
-                .entities
-                .rearm_timer_at(firer_slot)
+            rearming: firer_core
+                .rearm_timer()
                 .remaining(self.session.binary_frame() as i32)
                 != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
-            firing_frame: self.entities.unit_firing_counter_at(firer_slot).get(),
+            firing_frame: firer_aux.unit_firing_counter().get(),
             cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
             current_weapon: firer.current_weapon_number(),
             draining_me: firer.drain.draining_me().is_some(),
@@ -571,7 +574,7 @@ impl<'a> FireSubject<'a> {
             // `+0x6AF` as it stood before this frame's `Facing_Update`: Unit AI
             // runs `Fire_At_Target @ 0x007365E1` first, and VERA commits the
             // new latch in `apply_unit_facing` after the fire phase.
-            turret_rotation_latch: self.entities.turret_rotation_latch_at(firer_slot).is_set(),
+            turret_rotation_latch: firer_core.turret_rotation_latch().is_set(),
             sequence: firer
                 .mission_leaf
                 .as_infantry()
@@ -620,7 +623,7 @@ impl<'a> FireSubject<'a> {
             frame: frame as i32,
             firer: firer_facts,
             firer_type,
-            firer_status: self.entities.status_at(firer_slot),
+            firer_status,
             transport: transport.map(GameEntity::stable_id),
             drain_target: firer.drain.target(),
             locomotor_target: firer.lift.target(),
@@ -657,10 +660,7 @@ impl<'a> FireSubject<'a> {
             ),
             Some(TargetKind::Entity(_)) => match (resolved.entity, resolved.obj) {
                 (Some(entity), Some(target_obj)) => {
-                    let target_status = self
-                        .entities
-                        .status(entity.stable_id())
-                        .unwrap_or_default();
+                    let target_status = resolved.status;
                     (
                         TargetFacts {
                             kind: match entity.category() {

@@ -1069,7 +1069,7 @@ fn compute_pure_unit(
                 obj,
                 &combat_weapon::attacker_facts(entity, obj),
                 Some(&target),
-                resolved_entity,
+                resolved_entity.map(|(t, _, obj)| (t, obj)),
                 view.entities,
                 view.terrain_objects,
                 view.overlay_grid,
@@ -1113,7 +1113,7 @@ fn compute_pure_unit(
                 .as_ref()
                 .and_then(|selected| selected.warhead.webby())
                 && resolved_entity
-                    .is_some_and(|(target, _)| target.web_outlasts_quarter(now, web.duration))
+                    .is_some_and(|(target, _, _)| target.web_outlasts_quarter(now, web.duration))
             {
                 return PostTurnPlan::Deferred;
             }
@@ -1498,7 +1498,7 @@ fn compute_pure_infantry(
                             obj,
                             &combat_weapon::attacker_facts(entity, obj),
                             Some(&target),
-                            resolved_entity,
+                            resolved_entity.map(|(t, _, obj)| (t, obj)),
                             view.entities,
                             view.terrain_objects,
                             view.overlay_grid,
@@ -1562,7 +1562,7 @@ fn compute_pure_infantry(
             obj,
             &combat_weapon::attacker_facts(entity, obj),
             Some(&target),
-            resolved_entity,
+            resolved_entity.map(|(t, _, obj)| (t, obj)),
             view.entities,
             view.terrain_objects,
             view.overlay_grid,
@@ -1893,18 +1893,19 @@ fn resolve_live_target<'a>(
     (u16, u16, SimFixed, SimFixed),
     Option<(
         &'a GameEntity,
+        crate::sim::entity_store::HotStatus,
         Option<&'a crate::rules::object_type::ObjectType>,
     )>,
 )> {
     match target {
         TargetKind::Entity(target_id) => {
-            if let Some(t) = view.entities.get(target_id) {
+            if let Some((t, status)) = view.entities.get_with_status(target_id) {
                 if t.health.current() <= 0 {
                     return None;
                 }
                 let coords = target_coords(t);
                 let obj = view.interner.object_type(t.type_ref(), view.rules);
-                return Some((coords, Some((t, obj))));
+                return Some((coords, Some((t, status, obj))));
             }
             let t = view.terrain_objects.objects().get(&target_id)?;
             if t.health() <= 0 {

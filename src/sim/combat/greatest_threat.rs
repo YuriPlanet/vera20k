@@ -1094,6 +1094,7 @@ impl<'a> ScanWorld<'a> {
         ctx: &ScanContext<'_>,
         state: &mut ScanState,
         candidate: &GameEntity,
+        candidate_status: crate::sim::entity_store::HotStatus,
         candidate_obj: &ObjectType,
         weapon_index: i32,
         preselected: Option<(
@@ -1119,6 +1120,7 @@ impl<'a> ScanWorld<'a> {
             self.overlays,
             self.power_states,
             candidate,
+            candidate_status,
             candidate_obj,
             weapon_index,
             preselected,
@@ -3913,6 +3915,7 @@ fn evaluate_candidate(
             ctx,
             state,
             candidate,
+            candidate_status,
             candidate_obj,
             weapon_index,
             selected.map(|s| (s.index, s.weapon, Some(s.warhead))),
@@ -4837,6 +4840,7 @@ fn probe_is_illegal(
     overlays: Option<&OverlayGrid>,
     power_states: &PowerStates,
     candidate: &GameEntity,
+    candidate_status: crate::sim::entity_store::HotStatus,
     candidate_obj: &ObjectType,
     weapon_index: i32,
     preselected: Option<(
@@ -4872,6 +4876,7 @@ fn probe_is_illegal(
     subject.fire_error_with_entity_target(
         firer_part,
         candidate,
+        candidate_status,
         Some(candidate_obj),
         preselected,
         false,

@@ -100,6 +100,8 @@ fn ecs_hot_component_columns_have_closed_ownership() {
     let files = source_files(&src_root);
 
     for (rel, struct_name) in [
+        ("sim/entity_store/components.rs", "HotCore"),
+        ("sim/entity_store/components.rs", "HotAux"),
         ("sim/entity_store/components.rs", "HotComponents"),
         ("sim/entity_store/components.rs", "HotRow"),
         ("sim/entity_store/hot_status.rs", "HotStatus"),

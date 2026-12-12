@@ -168,12 +168,13 @@ impl<'a> EntryReadContext<'a> {
             Some(facts) => {
                 let kept = facts.blocker_ref(slot.index(), || {
                     let entity = self.entities.get_slot(slot)?;
+                    let core = self.entities.core_at(slot);
                     Some(BlockerFacts::of(
                         entity,
-                        self.entities.mover_facts_at(slot),
-                        self.entities.body_facing_at(slot),
-                        self.entities.status_at(slot),
-                        self.entities.foot_occupation_enabled_at(slot),
+                        core.mover_facts(),
+                        core.body_facing(),
+                        core.status(),
+                        core.foot_occupation_enabled().get(),
                         frame,
                     ))
                 })?;
@@ -181,12 +182,13 @@ impl<'a> EntryReadContext<'a> {
             }
             None => {
                 let entity = self.entities.get_slot(slot)?;
+                let core = self.entities.core_at(slot);
                 Blocker::Live(
                     entity,
-                    self.entities.mover_facts_at(slot),
-                    self.entities.body_facing_at(slot),
-                    self.entities.status_at(slot),
-                    self.entities.foot_occupation_enabled_at(slot),
+                    core.mover_facts(),
+                    core.body_facing(),
+                    core.status(),
+                    core.foot_occupation_enabled().get(),
                     frame,
                 )
             }
@@ -1299,7 +1301,8 @@ impl<'a> EntryMover<'a> {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
         };
-        let attack_target_entity = match live.entities.attack_target_of(id) {
+        let mover_core = live.entities.core_of(id).unwrap_or_default();
+        let attack_target_entity = match mover_core.attack_target().target() {
             Some(crate::sim::combat::TargetKind::Entity(target)) => Some(target),
             _ => None,
         };
@@ -1331,11 +1334,11 @@ impl<'a> EntryMover<'a> {
             unrestricted_plain,
             plain_occupied_ok,
             has_tubes,
-            in_playfield: live.entities.in_playfield(id),
+            in_playfield: mover_core.status().in_playfield(),
             tethered: e.seldom.tether.partner().is_some(),
             infantry_tests_targets,
             mover_dir: crate::util::direction_tables::dir_from_facing16(
-                live.entities.body_facing_current(id, frame).unwrap_or(0),
+                mover_core.body_facing().current(frame),
             ),
             owner: e.owner(),
             asker_allies: live.alliances.asker_allies(live.interner, e.owner()),
