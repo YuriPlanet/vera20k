@@ -167,12 +167,11 @@ use crate::util::fixed_math::SimFixed;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ScanBatch {
     /// Sorted `(object_id, payload_index)` index (`u32::MAX` once taken).
-    /// Keeping payloads in a flat reusable slab eliminates per-scan `Box`
-    /// heap allocations and `madvise` drops in `take_batched_scan`.
+    /// Sort only these small entries. The answers stay in worker output order.
     #[serde(skip)]
     index: Vec<(u64, u32)>,
     #[serde(skip)]
-    payloads: Vec<BatchedScan>,
+    payloads: Vec<ScanAnswer>,
     /// `EntityStore::current_pass()` and `Houses::writes()` captured when this
     /// batch was installed, enabling O(1) unwritten-scanner fast validation.
     #[serde(skip)]
@@ -741,7 +740,7 @@ pub(in crate::sim::world) fn batched_scan_objects(logic: &LogicVector) -> usize 
 }
 
 /// Keep the pass's or step's `answers` ([`PassScans::answer`]) for its
-/// scans inside the batch's reusable flat slab.
+/// scans without moving their keys and outcomes a second time.
 pub(in crate::sim::world) fn install_scan_answers(
     scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
     answers: Vec<ScanAnswer>,
@@ -751,15 +750,12 @@ pub(in crate::sim::world) fn install_scan_answers(
 ) {
     if let Some(batch) = scan_batch_slot.as_mut() {
         batch.index.clear();
-        batch.payloads.clear();
         batch.index.reserve(answers.len());
-        batch.payloads.reserve(answers.len());
-        for (id, payload) in answers {
-            let slot = batch.payloads.len() as u32;
-            debug_assert!(slot != TAKEN_PAYLOAD);
-            batch.payloads.push(payload);
-            batch.index.push((id, slot));
+        for (slot, (id, _)) in answers.iter().enumerate() {
+            debug_assert!(slot < TAKEN_PAYLOAD as usize);
+            batch.index.push((*id, slot as u32));
         }
+        batch.payloads = answers;
         batch.index.sort_unstable_by_key(|&(id, _)| id);
         batch.entity_pass = entity_pass;
         batch.houses_writes = houses_writes;
@@ -1059,7 +1055,7 @@ pub(super) fn take_batched_scan(
     if payload_idx == TAKEN_PAYLOAD {
         return None;
     }
-    let answer = &mut batch.payloads[payload_idx as usize];
+    let answer = &mut batch.payloads[payload_idx as usize].1;
     // Another scan of the object leaves the answer for its own.
     if (answer.call, answer.mask, answer.scan_coord) != (call, mask, scan_coord) {
         return None;
@@ -1283,7 +1279,7 @@ pub(super) fn turn_scan_finds_nothing(
         .ok()
         .and_then(|index| {
             let slot = batch.index[index].1;
-            (slot != TAKEN_PAYLOAD).then(|| &batch.payloads[slot as usize])
+            (slot != TAKEN_PAYLOAD).then(|| &batch.payloads[slot as usize].1)
         })
         .is_some_and(|answer| {
             (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
@@ -1293,9 +1289,7 @@ pub(super) fn turn_scan_finds_nothing(
 
 /// Answers scans took.
 #[cfg(any(test, feature = "test-support"))]
-pub fn batched_scans_used(
-    scan_batch: Option<&crate::sim::world::techno_ai::ScanBatch>,
-) -> usize {
+pub fn batched_scans_used(scan_batch: Option<&crate::sim::world::techno_ai::ScanBatch>) -> usize {
     scan_batch.map_or(0, |batch| batch.used)
 }
 
@@ -1308,7 +1302,7 @@ impl ScanBatch {
     pub(super) fn answer_for(&self, id: u64) -> Option<&BatchedScan> {
         let pos = self.index.binary_search_by_key(&id, |&(s, _)| s).ok()?;
         let slot = self.index[pos].1;
-        (slot != TAKEN_PAYLOAD).then(|| &self.payloads[slot as usize])
+        (slot != TAKEN_PAYLOAD).then(|| &self.payloads[slot as usize].1)
     }
 }
 

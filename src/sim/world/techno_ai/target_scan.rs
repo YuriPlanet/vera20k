@@ -2051,9 +2051,7 @@ impl Simulation {
     ) -> Option<TargetKind> {
         // The computer's disguise detection draws during the scan
         // (Evaluate_Candidate 0x006F851C).
-        if let Some(rng) = result.take_scenario_rng() {
-            *scenario_rng = rng;
-        }
+        result.commit_scenario_rng(scenario_rng);
         if let Some(collected) = result.take_collected()
             && let Some(entity) = entities.get_mut(id)
         {

@@ -1164,8 +1164,9 @@ struct ScanState {
     /// VERA-only: the Scenario stream (Scenario+0x218) the scan draws from,
     /// copied from the world at its first draw and handed back through
     /// [`ThreatScanOutcome`] for the caller to commit. Only the computer's
-    /// disguise detection draws.
-    scenario_rng: Option<SimRng>,
+    /// disguise detection draws. Keep the thousand-byte table out of
+    /// every other scan and its answer as it moves through worker queues.
+    scenario_rng: Option<Box<SimRng>>,
     /// VERA-only: the draws so far, so side-by-side scoring can tell which
     /// candidate drew ([`flat_scores`]).
     scenario_draws: u32,
@@ -1184,7 +1185,7 @@ impl ScanContext<'_> {
         disguise_detection_roll(
             state
                 .scenario_rng
-                .get_or_insert_with(|| world.scenario_rng()),
+                .get_or_insert_with(|| Box::new(world.scenario_rng())),
             self.standing.house,
             self.rules,
         )
@@ -1559,7 +1560,7 @@ pub(crate) struct ThreatScanOutcome {
     collected: Option<Vec<DistributedFireCandidate>>,
     /// The Scenario stream after the scan's draws, `None` when it drew
     /// nothing ([`ScanContext::computer_detects_disguise`]).
-    scenario_rng: Option<SimRng>,
+    scenario_rng: Option<Box<SimRng>>,
     /// VERA-only: the scan refused a disguised candidate only because it was
     /// not blinking, so a blink starting later would have it roll
     /// (`techno_ai::scan_batch`).
@@ -1571,9 +1572,11 @@ impl ThreatScanOutcome {
         self.collected.take()
     }
 
-    /// The Scenario stream the scan left, for the caller to commit.
-    pub(crate) fn take_scenario_rng(&mut self) -> Option<SimRng> {
-        self.scenario_rng.take()
+    /// Apply a disguise roll only when the caller accepts the scan.
+    pub(crate) fn commit_scenario_rng(&mut self, stream: &mut SimRng) {
+        if let Some(after) = self.scenario_rng.take() {
+            *stream = *after;
+        }
     }
 
     /// The scan drew from the Scenario stream.
