@@ -87,6 +87,16 @@ class LinkedWorktreeTests(CheckoutTest):
                       checkout.prepare(self.worktree, self.main, None))
         self.assertEqual(vera_ini.game_dir((self.worktree / 'VERA.INI').read_bytes()), self.game.as_posix())
 
+    def test_portable_game_dir_uses_the_installation_as_its_base(self):
+        install = self.base / 'drive' / 'app'
+        install.mkdir(parents=True)
+        (self.main / 'VERA.INI').write_text(f'[Paths]\nInstallDir={install}\nGameDir=../../game\n')
+        (self.main / 'config.toml.launcher-bak').write_bytes(b'broken')
+        checkout.prepare(self.worktree, self.main, None)
+        data = (self.worktree / 'VERA.INI').read_bytes()
+        self.assertEqual(vera_ini.game_dir(data), self.game.as_posix())
+        self.assertNotIn(b'InstallDir=', data)
+
     def test_only_startup_options_follow_a_linked_checkout(self):
         (self.main / 'VERA.INI').write_bytes(b'[Paths]\nGameDir=../game\n[VERA]\nInputDelayTicks=2\nPlayerName=private\n[MultiPlayer]\nHandle=Jos\xe9\n')
         checkout.prepare(self.worktree, self.main, None)

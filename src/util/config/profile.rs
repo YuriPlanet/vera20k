@@ -112,9 +112,21 @@ impl<'a> StartupIni<'a> {
         }
     }
 
+    pub(super) fn installation(&self, directory: &Path) -> Result<Option<PathBuf>> {
+        Ok(self
+            .get("Paths", "InstallDir")?
+            .filter(|s| !s.is_empty())
+            .map(|path| join_folder(directory, Path::new(path))))
+    }
+
     pub(super) fn config(&self, directory: &Path, fallback: &Path) -> Result<GameConfig> {
         let game = self.get("Paths", "GameDir")?.filter(|s| !s.is_empty());
-        let ra2_dir = game.map_or_else(|| fallback.to_owned(), |path| directory.join(path));
+        let installation = self.installation(directory)?;
+        let base = installation.as_deref().unwrap_or(directory);
+        let ra2_dir = game.map_or_else(
+            || fallback.to_owned(),
+            |path| join_folder(base, Path::new(path)),
+        );
         let root = |key| -> Result<_> {
             Ok(self
                 .get("INI", key)?
@@ -209,7 +221,7 @@ impl PathsConfig {
     pub fn commit_migration(&self) -> std::io::Result<()> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(migration) = &self.migration {
-            migration.commit(self.settings_dir())?;
+            migration.commit(self.settings_dir(), &self.ra2_dir)?;
         }
         Ok(())
     }
@@ -223,6 +235,16 @@ pub fn profile_for_game(directory: &Path, game: &Path) -> Result<Vec<u8>> {
     );
     let path = profile_path(directory);
     let bytes = read_optional(&path)?.unwrap_or_else(new_profile);
+    let ini = StartupIni::new(&bytes);
+    if let Some(saved) = ini.get("Paths", "GameDir")?.filter(|s| !s.is_empty()) {
+        let root = ini.installation(directory)?;
+        let current = join_folder(root.as_deref().unwrap_or(directory), Path::new(saved));
+        if resolved_directory(&current) == resolved_directory(game) {
+            // A repair install selecting the same game must not pin a
+            // portable, relative path to today's drive letter.
+            return Ok(bytes);
+        }
+    }
     let value = ini_value(game.to_str().context("game folder is not UTF-8")?)?;
     Ok(set_ini_values(&bytes, "Paths", &[("GameDir", &value)]))
 }
@@ -235,7 +257,8 @@ pub fn select_game_folder(directory: &Path, game: &Path) -> Result<()> {
     );
     // Resolve a locator before checking the destination. A read-only asset
     // fallback must never redirect an explicit write into a different profile.
-    let config = GameConfig::read_profile(directory, game, &[])?;
+    let config =
+        GameConfig::read_explicit(directory, game, default_settings_dir().ok().as_deref())?;
     ensure!(
         !resolved_directory(config.paths.settings_dir()).starts_with(resolved_directory(game)),
         "VERA settings must be outside the game folder"

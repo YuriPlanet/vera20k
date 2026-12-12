@@ -31,7 +31,12 @@ def quote(text: str) -> str:
 
 
 def game_dir(raw: bytes) -> str | None:
-    return value(raw, 'Paths', 'GameDir')
+    game = value(raw, 'Paths', 'GameDir')
+    if game and not Path(game).is_absolute():
+        installation = value(raw, 'Paths', 'InstallDir')
+        if installation:
+            return str(Path(installation) / game)
+    return game
 
 
 def startup_profile(path: Path) -> tuple[Path, bytes]:
