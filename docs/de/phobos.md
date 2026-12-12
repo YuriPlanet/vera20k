@@ -90,6 +90,7 @@ Unterstützte Erweiterungen:
 - [Zielsuch- und Wachreichweiten](phobos-guard-range.md) (`AreaGuardRange` ersetzt `GuardRange` auf Area Guard, und `MaxGuardRange` begrenzt die verdoppelte Suchreichweite)
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lässt eine vorhandene Einheit den TaskForce-Platz eines aufgelisteten Typs bei KI- und `Create Team`-Rekrutierung füllen)
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload` steuern Wache, Entladen und Ernten)
+- [Entfaltungsrichtung und -animation](phobos-deploy-direction.md) (`DeployDir`, `DeployingAnims`, `DeployingAnim.*` und `IsSimpleDeployer.*` für Fahrzeuge)
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (Spawner-Farbindizes adressieren jeden `[Colors]`-Eintrag)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)

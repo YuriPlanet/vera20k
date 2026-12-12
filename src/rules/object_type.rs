@@ -1799,6 +1799,8 @@ pub struct ObjectType {
     pub deploy_dir: Option<i32>,
     /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
     pub is_simple_deployer_consider_pathfinding: bool,
+    /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: bit `1 << LandType`.
+    pub is_simple_deployer_disallowed_land_types: Option<u16>,
     /// Shared TechnoType+684 count limit; -1 is unlimited. Aircraft use
     /// their release/dock owners; Unit Reload and Building refill read it live.
     pub ammo: i32,

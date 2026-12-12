@@ -666,6 +666,8 @@ pub struct TechnoTypeReferences {
     pub(super) deploy_dir: Option<i32>,
     /// Phobos `[VehicleType] IsSimpleDeployer.ConsiderPathfinding=`.
     pub(super) is_simple_deployer_consider_pathfinding: bool,
+    /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: `LandType` bits.
+    pub(super) is_simple_deployer_disallowed_land_types: Option<u16>,
     /// `Enslaves=` (+D40, `0x00714DD7..0x00714DEC`) through the InfantryType
     /// reader `0x0067BAC0`, and `Spawns=` (+D58, `0x00714E9E..0x00714EB3`)
     /// through the AircraftType reader `0x0067BD30`. Both are the same
@@ -724,6 +726,7 @@ impl TechnoTypeReferences {
             deploying_anim_allow_any_direction: false,
             deploy_dir: None,
             is_simple_deployer_consider_pathfinding: false,
+            is_simple_deployer_disallowed_land_types: None,
             enslaves: None,
             spawns: None,
             occupy_weapon: None,
@@ -774,6 +777,8 @@ impl TechnoTypeReferences {
         object.deploy_dir = self.deploy_dir;
         object.is_simple_deployer_consider_pathfinding =
             self.is_simple_deployer_consider_pathfinding;
+        object.is_simple_deployer_disallowed_land_types =
+            self.is_simple_deployer_disallowed_land_types;
         object.enslaves.clone_from(&self.enslaves);
         object.spawns.clone_from(&self.spawns);
         object.occupy_weapon.clone_from(&self.occupy_weapon);

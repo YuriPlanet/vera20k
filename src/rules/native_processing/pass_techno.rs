@@ -670,6 +670,15 @@ impl RulesPassProcessor {
                                 "IsSimpleDeployer.ConsiderPathfinding",
                                 member.is_simple_deployer_consider_pathfinding,
                             );
+                            member.is_simple_deployer_disallowed_land_types = raw
+                                .read_string_with(
+                                    "IsSimpleDeployer.DisallowedLandTypes",
+                                    2048,
+                                    member.is_simple_deployer_disallowed_land_types,
+                                    |current, text| {
+                                        parse_disallowed_land_types(text).or(current)
+                                    },
+                                );
                             member.deploy_dir = raw
                                 .read_phobos_nullable_int("DeployDir", member.deploy_dir);
                             member.deploying_anim_keep_unit_visible = raw.read_bool(
@@ -1229,4 +1238,33 @@ impl RulesPassProcessor {
             0x80,
         )
     }
+}
+
+/// Phobos `LandTypeFlags` token list (`none` or a comma list of `LandType`
+/// names). Unknown or blank text keeps the previous value.
+fn parse_disallowed_land_types(text: &str) -> Option<u16> {
+    let mut flags = 0u16;
+    for token in text.split(',') {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        flags |= match token.to_ascii_lowercase().as_str() {
+            "none" => 0,
+            "clear" => 1 << 0,
+            "road" => 1 << 1,
+            "water" => 1 << 2,
+            "rock" => 1 << 3,
+            "wall" => 1 << 4,
+            "tiberium" => 1 << 5,
+            "beach" => 1 << 6,
+            "rough" => 1 << 7,
+            "ice" => 1 << 8,
+            "railroad" => 1 << 9,
+            "tunnel" => 1 << 10,
+            "weeds" => 1 << 11,
+            _ => return None,
+        };
+    }
+    Some(flags)
 }

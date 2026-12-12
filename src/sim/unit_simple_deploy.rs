@@ -547,14 +547,21 @@ fn deploying_anim_for_facing(object: &crate::rules::object_type::ObjectType, raw
     if items.is_empty() {
         return object.deploying_anim.as_deref();
     }
-    let bits_to = items.len().ilog2();
-    let Some(bits_to) = u32::try_from(bits_to).ok().filter(|bits| (3..=16).contains(bits)) else {
-        return items.first().map(String::as_str);
-    };
+    let index = deploying_anim_index(items.len(), raw);
+    items.get(index).map(String::as_str)
+}
+
+/// `GetItemForDirection` index: fewer than eight entries use the first;
+/// otherwise `2^floor(log2(n))` slots from the 16-bit facing.
+fn deploying_anim_index(count: usize, raw: u16) -> usize {
+    let bits_to = count.ilog2();
+    if !(3..=16).contains(&bits_to) {
+        return 0;
+    }
     let offset = 1u32 << (bits_to - 3);
     let mask_out = (1u32 << bits_to) - 1;
-    let index = (((((u32::from(raw) & 0xFFFF) >> (16 - bits_to - 1)) + 1) >> 1) + offset) & mask_out;
-    items.get(index as usize).map(String::as_str)
+    (((((u32::from(raw) & 0xFFFF) >> (16 - bits_to - 1)) + 1) >> 1) + offset) as usize
+        & mask_out as usize
 }
 
 fn start_unit_deploy_anim(

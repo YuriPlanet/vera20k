@@ -483,6 +483,26 @@ pub fn can_deploy_slash_unload(
                 return false;
             }
             if object.passengers <= 0 {
+                // Phobos `SimpleDeployerAllowedToDeploy` (UnitExt/Body.cpp
+                // 255-272): the cell's `LandType` must not be in
+                // `IsSimpleDeployer.DisallowedLandTypes=`, defaulting to
+                // water|beach for a `DeployToLand=` lander.
+                if rules.phobos() && object.is_simple_deployer {
+                    let disallowed = object
+                        .is_simple_deployer_disallowed_land_types
+                        .unwrap_or(if object.deploy_to_land {
+                            (1 << 2) | (1 << 6)
+                        } else {
+                            0
+                        });
+                    if disallowed != 0
+                        && let Some(terrain) = terrain
+                        && let Some(own) = terrain.native_fixed_cell_index(rx as i16, ry as i16)
+                        && disallowed & (1 << terrain.cells()[own].land_type) != 0
+                    {
+                        return false;
+                    }
+                }
                 return true;
             }
             // Ares 3.0 10049E70 (hook 0x700EEC): a `NoManualUnload`

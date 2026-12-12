@@ -984,6 +984,7 @@ impl ObjectType {
             deploying_anim_allow_any_direction: false,
             deploy_dir: None,
             is_simple_deployer_consider_pathfinding: false,
+            is_simple_deployer_disallowed_land_types: None,
             ammo: section.read_int("Ammo", -1),
             initial_ammo: section.read_int("InitialAmmo", -1),
             // Phobos UnitTypeExt only, so other categories neither read the

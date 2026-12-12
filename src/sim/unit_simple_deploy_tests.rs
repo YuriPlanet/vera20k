@@ -926,3 +926,15 @@ fn ammo_add_on_deploy_applies_when_the_animation_completes() {
         1
     );
 }
+
+/// Phobos `GeneralUtils::GetItemForDirection`: 20 and 40 animation types use
+/// 16 and 32 direction slots; fewer than eight always use the first.
+#[test]
+fn deploying_anim_index_uses_floor_power_of_two_direction_slots() {
+    assert_eq!(super::deploying_anim_index(3, 0x8000), 0);
+    assert_eq!(super::deploying_anim_index(7, 0x8000), 0);
+    assert_eq!(super::deploying_anim_index(20, 0x8000), 10);
+    assert_eq!(super::deploying_anim_index(40, 0x8000), 20);
+    assert!(super::deploying_anim_index(20, 0) < 16);
+    assert!(super::deploying_anim_index(40, 0) < 32);
+}
