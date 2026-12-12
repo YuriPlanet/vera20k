@@ -756,11 +756,13 @@ fn stage_role_choices(
     Vec<crate::ui::multiplayer_setup::SetupChoice>,
     Option<usize>,
 ) {
-    if stage.is_some_and(|stage| stage.roles.is_empty()) {
-        return (
-            vec![choice(-1, crate::i18n::tr("VERA:CampaignOwnHouse"))],
-            Some(0),
-        );
+    if let Some(stage) = stage.filter(|stage| stage.roles.is_empty()) {
+        let label = if stage_player_limit(stage) > 1 {
+            "VERA:CampaignSharedHouse"
+        } else {
+            "VERA:CampaignOwnHouse"
+        };
+        return (vec![choice(-1, crate::i18n::tr(label))], Some(0));
     }
     let mut choices = stage.map_or_else(Vec::new, |stage| {
         stage
@@ -943,6 +945,20 @@ mod tests {
     use super::*;
     use crate::skirmish_launch::SkirmishLaunchSession;
 
+    fn two_player_launch() -> SkirmishLaunchSession {
+        let profile = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
+        let mut launch: SkirmishLaunchSession =
+            serde_json::from_value(profile["launch"].clone()).unwrap();
+        launch.opponents.clear();
+        launch.ai_player_count = 0;
+        launch.humans[0].name = "ZHost".into();
+        let mut guest = launch.humans[0].clone();
+        guest.name = "AGuest".into();
+        guest.raw_slot_index = Some(1);
+        launch.humans.push(guest);
+        launch
+    }
+
     #[test]
     fn a_stage_without_roles_shows_its_implicit_house_as_read_only() {
         let manifest =
@@ -957,6 +973,107 @@ mod tests {
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0].value, -1);
         assert_eq!(choices[0].text, crate::i18n::tr("VERA:CampaignOwnHouse"));
+    }
+
+    #[test]
+    fn shared_campaign_seats_respect_stage_and_room_limits() {
+        let manifest = CampaignManifest::read(
+            "campaign.ini",
+            b"[Stage Solo]\nMap=a.map\n\
+              [Stage Pair]\nMap=b.map\nMinPlayers=2\n\
+              [Stage Group]\nMap=c.map\nMaxPlayers=128\n\
+              [Stage Named]\nMap=d.map\nMaxPlayers=3\n[Roles Named]\nLead=Blue\nWing=Blue\n"
+                .as_slice(),
+        )
+        .unwrap();
+        let limits = manifest
+            .stages
+            .iter()
+            .map(stage_player_limit)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            limits,
+            [
+                1,
+                2,
+                crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT as u8,
+                2
+            ]
+        );
+        let (choices, selected) = stage_role_choices(manifest.stage("Pair"), None);
+        assert_eq!(selected, Some(0));
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].value, -1);
+        assert_eq!(choices[0].text, crate::i18n::tr("VERA:CampaignSharedHouse"));
+    }
+
+    #[test]
+    fn shared_campaign_uses_the_map_player_for_each_connected_player() {
+        use crate::app::match_runtime::session::NetworkReturnContext;
+        use crate::rules::ini_parser::IniFile;
+
+        let manifest = CampaignManifest::read(
+            "campaign.ini",
+            b"[Stage First]\nMap=first.map\nMaxPlayers=4\n[Stage Solo]\nMap=solo.map\n".as_slice(),
+        )
+        .unwrap();
+        let stage = &manifest.stages[0];
+        let launch = two_player_launch();
+        let room = CampaignRoom::new(
+            "match".into(),
+            stage.id.clone(),
+            manifest.digest.clone(),
+            "a".repeat(64),
+            "b".repeat(64),
+            1,
+            stage_player_limit(stage),
+            1,
+            Vec::new(),
+            Default::default(),
+        )
+        .with_roster(launch.humans.iter(), stage);
+        assert_eq!(room.player_names().collect::<Vec<_>>(), ["AGuest", "ZHost"]);
+        assert!(
+            room.playing_sources()
+                .iter()
+                .all(|seat| seat.role.is_empty())
+        );
+        assert!(room.validate_stage_count(&manifest.stages[1]).is_err());
+        let mut invalid = room.clone();
+        invalid.assign_role(1, "Extra");
+        assert!(invalid.compile(launch.humans.iter(), stage, 0).is_err());
+
+        let map = IniFile::from_str("[Basic]\nPlayer=Blue\n[Houses]\n0=Red\n1=Blue\n");
+        let roster = crate::map::houses::parse_house_roster(&map, &[], None);
+        let authored = room.compile(launch.humans.iter(), stage, 0).unwrap();
+        let primary_houses = authored.primary_house_names(&roster, &map).unwrap();
+        assert_eq!(primary_houses, ["Blue", "Blue"]);
+        let start = PreparedCampaignStart {
+            authored,
+            primary_houses,
+            map_name: stage.map.clone(),
+            map_source: LoadedMapSource::LegacyFallback {
+                label: stage.map.clone(),
+            },
+            map_effective_digest: room.effective_map_digest().to_owned(),
+            local_source: room.source(&launch.local_player().name),
+            game_speed: 3,
+        };
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::LanLobby);
+        session
+            .accept_network_setup(launch, true, None, false)
+            .unwrap();
+        session.accept_campaign_room(Some(room), 3).unwrap();
+        session.prepare_network_timing(2, || 0).unwrap();
+        session.freeze_network_start(19, Some(start)).unwrap();
+        assert_eq!(session.network_source_sender(0), Some(1));
+        assert_eq!(session.network_source_sender(1), Some(0));
+        assert_eq!(session.network_owner_sources("Blue"), [0, 1]);
+        assert!(session.network_teammate_connected(0));
+        assert!(session.disconnect_network_participant(1));
+        assert!(!session.network_teammate_connected(0));
+        assert_eq!(session.network_source_owner(0).as_deref(), Some("Blue"));
     }
 
     #[test]
@@ -985,14 +1102,7 @@ mod tests {
             &b"[Stage First]\nMap=stable.map\nMinPlayers=2\nMaxPlayers=2\n[Roles First]\nBob=Shared\nAlice=Shared\n[Grants First]\nBob.Third=FullControl\nAlice.Third=UnitsOnly\nAlice.Fourth=FullControl\n"[..],
         ).unwrap();
         let stage = &manifest.stages[0];
-        let profile = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
-        let mut launch: SkirmishLaunchSession =
-            serde_json::from_value(profile["launch"].clone()).unwrap();
-        launch.humans[0].name = "ZHost".into();
-        let mut guest = launch.humans[0].clone();
-        guest.name = "AGuest".into();
-        guest.raw_slot_index = Some(1);
-        launch.humans.push(guest);
+        let mut launch = two_player_launch();
         let room = CampaignRoom::new(
             "match".into(),
             "First".into(),
@@ -1042,15 +1152,7 @@ mod tests {
         )
         .unwrap();
         let stage = &manifest.stages[0];
-        let profile = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
-        let mut launch: SkirmishLaunchSession =
-            serde_json::from_value(profile["launch"].clone()).unwrap();
-        launch.opponents.clear();
-        launch.ai_player_count = 0;
-        let mut guest = launch.humans[0].clone();
-        guest.name = "Guest".into();
-        guest.raw_slot_index = Some(1);
-        launch.humans.push(guest);
+        let launch = two_player_launch();
         let room = CampaignRoom::new(
             "match".into(),
             "First".into(),
@@ -1096,7 +1198,7 @@ mod tests {
         session.open_campaign_result(result).unwrap();
 
         let retry = room.with_roster(session.campaign_launch_humans(), stage);
-        assert_eq!(retry.player_names().collect::<Vec<_>>(), ["Player"]);
+        assert_eq!(retry.player_names().collect::<Vec<_>>(), ["ZHost"]);
         assert!(retry.validate_stage_count(stage).is_err());
     }
 }

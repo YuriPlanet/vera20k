@@ -1421,15 +1421,15 @@ by the room agreement before either side can enter a continuation.
 
 ### Multiplayer Campaign rooms
 
-Choose an installed series and stage in the room’s mode and map controls. The
-host sets the difficulty and assigns a distinct role to every playing
-connection. Clients check the stage’s minimum and effective maximum player
-counts, then compile the same House bindings, rule policy and control grants.
-The effective maximum also respects the number of roles and the room
-capacity. With no roles, the map’s `[Basic] Player` supplies one playing House.
-The game numbers playing sources in canonical player-name order. Roles that
-share a House keep separate source numbers and grants. A watcher has no role
-and does not occupy a House. [Campaign authoring, local checks and setup](campaign-manifest.md)
+Choose an installed series and stage in the room’s mode and map controls.
+The host sets the difficulty. On stages with roles, the host assigns a
+distinct role to every player. Without roles, set `MaxPlayers=2` in the
+stage to let two people share the House named by the map’s `[Basic] Player`.
+Each player has full control of that House and keeps a separate command
+source, numbered in canonical player-name order. Empty seats and watchers
+get no command source. Clients check the stage limits, available roles and
+room capacity before building the same House bindings, rules and grants.
+[Campaign authoring, local checks and setup](campaign-manifest.md)
 
 #### Options and admission
 

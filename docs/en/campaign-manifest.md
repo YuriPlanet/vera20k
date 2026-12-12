@@ -7,9 +7,9 @@ title: Campaign series
 
 **English** · [简体中文](../zh-CN/campaign-manifest.md) · [Deutsch](../de/campaign-manifest.md) · [العربية](../ar/campaign-manifest.md) · [Русский](../ru/campaign-manifest.md) · [Svenska](../sv/campaign-manifest.md) · [ไทย](../th/campaign-manifest.md) · [Türkçe](../tr/campaign-manifest.md)
 
-A series lives in `campaigns/<series>/campaign.ini`. Each stage names a map and can set rules, roles, routes and the state to carry into the next stage. The guide starts with one map. Add roles when the stage needs more players.
+A series lives in `campaigns/<series>/campaign.ini`. Each stage names a map and can set rules, roles, routes and the state to carry into the next stage. Players can share one faction or take separate roles.
 
-Use `asset campaign-check` to run a stage without opening a room. For a playable session, an authored stage can run in a room with one player or with one player per assigned role. Internet rooms also need lobby support. The ordinary **Campaign** menu uses the game’s `battlemd.ini` campaign list.
+Use `asset campaign-check` to run a stage without opening a room. To play together, host a LAN room. Internet rooms also need lobby support. The ordinary **Campaign** menu uses the game’s `battlemd.ini` campaign list.
 
 [Key reference](campaign-manifest-keys.md) lists the accepted values, defaults and read points for every section.
 
@@ -28,7 +28,9 @@ campaigns/broken-line/
 Map=maps/opening.map
 ```
 
-With this file, the authored stage uses the House named by the map’s `[Basic] Player`. The author check runs it with one local source. A room with the same stage has one playing seat.
+This stage has one seat and uses the House named by the map’s `[Basic] Player`. The author check runs it with one local source.
+
+To let up to four people play the same army, add `MaxPlayers=4` under `[Stage Opening]` and leave out `[Roles Opening]`. Everyone controls the same units and buildings and spends from one credit balance. The map stays unchanged. Add `MinPlayers=2` to require a partner. Set the player limits on each stage the group can reach.
 
 Save `campaign.ini` as UTF-8 and keep it within 64 KiB. Semicolons start comments. Section names, keys, stage IDs, role IDs and branch IDs compare without regard to ASCII case. IDs use ASCII letters, digits, underscores and hyphens. The map path is relative to the series directory and uses forward slashes. Both the manifest and its maps must resolve inside the series. Use ordinary file names, without drive letters, parent-directory segments or reserved Windows device names such as `CON` and `COM1`.
 
@@ -105,7 +107,7 @@ Set `NetworkDiplomacyBriefing=Yes` to show the mission and read-only role and au
 Put the series under `campaigns/<series>/` in the game folder or the active mod. Every player needs the same game build, rules and campaign files. Keep the directory layout, including any files included by the maps. If both locations contain a series with the same name, the active mod supplies it.
 
 1. Host a LAN room. In the mode list, choose the campaign by its title. **Standard multiplayer** returns to the regular game modes. The campaign list appears when the host has at least one readable `campaign.ini`.
-2. Pick a stage and difficulty. If the stage lists roles, assign one per player in the **Role** column. Two different roles can use the same House. A stage without a role list uses `[Basic] Player` and seats one player.
+2. Pick a stage and difficulty. If **Role** shows **Shared faction**, everyone controls `[Basic] Player` automatically. If the stage lists roles, assign one per player. Two different roles can use the same House.
 3. Start when the room is ready. A missing role, mismatched files or a player count outside the stage limits keeps the match from starting.
 
 Internet rooms require a WOL lobby advertising `campaign_rooms` and forwarding the campaign options at admission, at start and to watchers. Use LAN if the Internet lobby reports that campaign rooms are unavailable. [Networking reference](Networking.md#multiplayer-campaign-rooms)

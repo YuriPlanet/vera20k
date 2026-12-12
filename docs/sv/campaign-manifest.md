@@ -6,9 +6,9 @@ lang: sv
 
 # Kampanjserier
 
-En serie ligger i `campaigns/<serie>/campaign.ini`. Varje uppdrag anger en karta och kan ange regler, roller, vägar och det tillstånd som följer med till nästa uppdrag. Guiden börjar med en karta. Roller läggs till när uppdraget behöver fler spelare.
+En serie ligger i `campaigns/<serie>/campaign.ini`. Varje uppdrag anger en karta och kan ange regler, roller, vägar och det tillstånd som följer med till nästa uppdrag. Spelarna kan styra en gemensam fraktion eller ha olika roller.
 
-Kör `asset campaign-check` för att köra ett uppdrag utan att öppna ett rum. För en spelbar session kan ett författat uppdrag köras i ett rum med en spelare eller med en spelare per tilldelad roll. Internetrum kräver också lobby-stöd. Den vanliga menyn **Kampanj** använder spelets kampanjlista i `battlemd.ini`.
+Kör `asset campaign-check` för att testa ett uppdrag utan att öppna ett rum. Skapa ett LAN-rum för att spela tillsammans. Internetrum kräver också lobbystöd. Den vanliga menyn **Kampanj** använder spelets kampanjlista i `battlemd.ini`.
 
 [Nyckelöversikt](campaign-manifest-keys.md) listar tillåtna värden, standardvärden och läsplatser för varje avsnitt.
 
@@ -27,7 +27,9 @@ campaigns/broken-line/
 Map=maps/opening.map
 ```
 
-Med den här filen använder det författade uppdraget den fraktion som kartans `[Basic] Player` anger. Författarkontrollen kör det med en lokal källa. Ett rum med samma uppdrag har en spelplats.
+Uppdraget har en spelarplats och använder den fraktion som anges i kartans `[Basic] Player`. Den lokala kontrollen simulerar en spelare.
+
+Lägg till `MaxPlayers=4` under `[Stage Opening]` och utelämna `[Roles Opening]` för att låta upp till fyra spelare styra samma armé. Alla delar på enheter, byggnader och pengar. Kartan behöver inte ändras. Lägg till `MinPlayers=2` om det krävs minst två spelare. Ange spelargränser för varje uppdrag som gruppen kan nå.
 
 Spara `campaign.ini` som UTF-8 och håll den inom 64 KiB. Semikolon börjar en kommentar. Avsnittsnamn, nycklar samt uppdrags-, roll- och väg-ID:n jämförs utan hänsyn till ASCII-skiftläge. ID:n använder ASCII-bokstäver, siffror, understreck och bindestreck. Kartsökvägen är relativ till seriemappen och använder snedstreck. Både manifestet och dess kartor måste upplösas inom serien. Använd vanliga filnamn, utan enhetsbokstäver, överordnade katalogsegment eller reserverade Windows-enhetsnamn som `CON` och `COM1`.
 
@@ -104,7 +106,7 @@ Ange `NetworkDiplomacyBriefing=Yes` för att visa uppdraget och den skrivskyddad
 Lägg serien under `campaigns/<serie>/` i spelmappen eller den aktiva moden. Varje spelare behöver samma spelsbuild, regler och kampanjfiler. Behåll katalogstrukturen, inklusive alla filer som kartorna inkluderar. Om båda platserna innehåller en serie med samma namn levererar den aktiva moden den.
 
 1. Skapa ett LAN-rum. Välj kampanjen i moduslistan via dess titel. **Standard flerspelarläge** återgår till de vanliga spel lägena. Kampanjlistan visas när värden har minst en läsbar `campaign.ini`.
-2. Välj ett uppdrag och en svårighetsgrad. Om uppdraget listar roller tilldelar du en per spelare i kolumnen **Roll**. Två olika roller kan använda samma fraktion. Ett uppdrag utan rollistan använder `[Basic] Player` och har en spelplats.
+2. Välj uppdrag och svårighetsgrad. Om det står **Gemensam fraktion** i kolumnen **Roll** styr alla automatiskt fraktionen i `[Basic] Player`. Om uppdraget listar roller tilldelar du varje spelare en roll. Olika roller kan styra samma fraktion.
 3. Starta när rummet är redo. En saknad roll, avvikande filer eller ett spelarantal utanför uppdragets gränser hindrar matchen från att starta.
 
 Internetrum kräver en WOL-lobby som annonserar `campaign_rooms` och vidarebefordrar kampanjalternativen vid inträde, vid start och till skådare. Använd LAN om internetlobbyn rapporterar att kampanjrum inte är tillgängliga. [Nätverksöversikt](../en/Networking.md#multiplayer-campaign-rooms)

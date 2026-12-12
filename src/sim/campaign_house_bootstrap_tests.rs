@@ -705,6 +705,84 @@ fn authored_roles_receive_player_difficulty_and_credits_on_easy_and_hard() {
 }
 
 #[test]
+fn shared_campaign_players_control_one_house_with_one_budget_and_the_same_state() {
+    use crate::sim::control_authority::ControlScope;
+
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\nMaxPlayers=4\n".as_slice(),
+    )
+    .unwrap();
+    let stage = &manifest.stages[0];
+    let start = AuthoredCampaignStart::for_players(stage, 0, 0, Default::default(), 3).unwrap();
+    let first = construct_authored_campaign(&start, Some(0));
+    let player = first.interner.get("One").unwrap();
+    let computer = first.interner.get("Computer").unwrap();
+    assert_eq!(
+        first
+            .houses
+            .in_order()
+            .filter(|house| house.is_human())
+            .count(),
+        1
+    );
+    assert_eq!(first.houses[&player].economy().credits(), 1250);
+    assert_eq!(
+        first
+            .session
+            .network_sources(first.houses.len())
+            .collect::<Vec<_>>(),
+        [(0, 0), (1, 0), (2, 0)]
+    );
+    for source in 0..3 {
+        assert_eq!(
+            first.control_scope_for_source(source, player),
+            ControlScope::OwnFull
+        );
+        assert_eq!(
+            first.control_scope_for_source(source, computer),
+            ControlScope::None
+        );
+    }
+    assert_eq!(
+        first.control_scope_for_source(3, player),
+        ControlScope::None
+    );
+    let hash = first.state_hash();
+    for source in [Some(1), Some(2), None] {
+        let client = construct_authored_campaign(&start, source);
+        assert_eq!(client.session.watcher(), source.is_none());
+        assert_eq!(client.session.local_shared_house_source(), source);
+        assert_eq!(client.session.current_house(), Some(player));
+        assert_eq!(client.state_hash(), hash);
+    }
+}
+
+#[test]
+fn shared_campaign_replay_count_is_bounded_and_exclusive_to_implicit_players() {
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\nMaxPlayers=4\n".as_slice(),
+    )
+    .unwrap();
+    let solo =
+        AuthoredCampaignStart::from_stage(&manifest.stages[0], 0, 1, Default::default()).unwrap();
+    let mut encoded = serde_json::to_value(&solo).unwrap();
+    assert!(encoded.get("shared_players").is_none());
+    let legacy: AuthoredCampaignStart = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(legacy.player_count(), 1);
+    for count in [0, 1, 129] {
+        encoded["shared_players"] = count.into();
+        let bad: AuthoredCampaignStart = serde_json::from_value(encoded.clone()).unwrap();
+        assert!(bad.validate().is_err());
+    }
+    let mut named = serde_json::to_value(authored_start(1)).unwrap();
+    named["shared_players"] = 2.into();
+    let bad: AuthoredCampaignStart = serde_json::from_value(named).unwrap();
+    assert!(bad.validate().is_err());
+}
+
+#[test]
 fn authored_campaign_local_source_changes_only_the_view() {
     let start = authored_start(1);
     let first = construct_authored_campaign(&start, Some(0));

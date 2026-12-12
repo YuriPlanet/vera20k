@@ -132,11 +132,19 @@ pub fn prepare(
             ControlScope::None if row.allied => "VERA:CampaignAlliedHouse",
             ControlScope::None => "VERA:CampaignViewOnly",
         });
-        let role = row
-            .source
-            .and_then(|source| start.authored.roles().get(source));
-        lines.push(match role {
-            Some(role) => format!("{} · {house} · {access}", role.name),
+        let label = row.source.and_then(|source| {
+            if start.authored.roles().is_empty() && start.authored.player_count() > 1 {
+                session.campaign_room()?.player(i8::try_from(source).ok()?)
+            } else {
+                start
+                    .authored
+                    .roles()
+                    .get(source)
+                    .map(|role| role.name.as_str())
+            }
+        });
+        lines.push(match label {
+            Some(label) => format!("{label} · {house} · {access}"),
             None => format!("{house} · {access}"),
         });
     }

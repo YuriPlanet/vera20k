@@ -212,7 +212,7 @@ Das akzeptierte Match ist für die Rückkehr in einen behaltenen LAN/WOL-Raum ve
 
 ### Mehrspieler-Kampagnenräume <a id="multiplayer-campaign-rooms"></a>
 
-Wählen Sie in den Modus- und Kartensteuerungen des Raums eine installierte Serie und Bühne aus. Der Host legt den Schwierigkeitsgrad fest und weist jeder Spielverbindung eine bestimmte Rolle zu. Clients überprüfen die minimale und effektive maximale Spieleranzahl der Bühne und stellen dann die gleichen Hausbindungen, Regelrichtlinien und Kontrollzuschüsse zusammen. Das effektive Maximum berücksichtigt auch die Anzahl der Rollen und die Raumkapazität. Da es keine Rollen gibt, stellt `[Basic] Player` der Karte ein spielendes Haus zur Verfügung. Die Spielquellen werden in der kanonischen Reihenfolge der Spielernamen aufgeführt. Rollen, die sich ein Haus teilen, behalten separate Quellennummern und Zuteilungen. Ein Beobachter hat keine Rolle und besetzt kein Haus. [Campaign authoring, local checks and setup](campaign-manifest.md)
+Wählen Sie im Raum über die Modus- und Kartenlisten eine installierte Serie und eine Mission aus. Der Host legt den Schwierigkeitsgrad fest und weist bei Missionen mit Rollen jedem Spieler eine eigene Rolle zu. Ohne Rollen können mit `MaxPlayers=2` zwei Spieler die Fraktion aus `[Basic] Player` der Karte gemeinsam steuern. Jeder hat volle Kontrolle und erhält in der festen Reihenfolge der Spielernamen eine eigene Absendernummer für Befehle. Freie Plätze und Zuschauer erhalten keine Nummer. Die Clients prüfen die Spielergrenzen, die verfügbaren Rollen und die Raumkapazität und ermitteln dieselben Fraktionen, Regeln und Berechtigungen. [Kampagnen erstellen, prüfen und einrichten](campaign-manifest.md)
 
 #### Optionen und Zulassung
 

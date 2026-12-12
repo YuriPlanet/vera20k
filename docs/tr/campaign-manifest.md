@@ -6,9 +6,9 @@ lang: tr
 
 # Harekât serileri
 
-Bir seri `campaigns/<seri>/campaign.ini` dosyasında bulunur. Her görev bir harita belirtir ve kuralları, rolleri, güzergâhları ve sonraki göreve aktarılacak durumu ayarlayabilir. Kılavuz tek haritayla başlar. Görev daha fazla oyuncu gerektirdiğinde roller eklenir.
+Bir seri `campaigns/<seri>/campaign.ini` dosyasında bulunur. Her görev bir harita belirtir ve kuralları, rolleri, güzergâhları ve sonraki göreve aktarılacak durumu ayarlayabilir. Oyuncular aynı tarafı birlikte yönetebilir veya farklı roller üstlenebilir.
 
-`asset campaign-check` ile oda açmadan bir görevi çalıştırırsınız. Oynanabilir bir oturum için hazırlanmış görev, tek oyunculu bir odada ya da atanan her rol için bir oyuncuyla çalışır. İnternet odaları ayrıca lobi desteği gerektirir. Olağan **Harekât** menüsü, oyunun `battlemd.ini` harekât listesini kullanır.
+`asset campaign-check` ile oda açmadan bir görevi çalıştırabilirsiniz. Birlikte oynamak için LAN odası açın. İnternet odaları ayrıca lobi desteği gerektirir. Olağan **Harekât** menüsü, oyunun `battlemd.ini` harekât listesini kullanır.
 
 [Anahtar başvurusu](campaign-manifest-keys.md) her bölüm için kabul edilen değerleri, varsayılanları ve okuma noktalarını listeler.
 
@@ -27,7 +27,9 @@ campaigns/broken-line/
 Map=maps/opening.map
 ```
 
-Bu dosyayla hazırlanmış görev, haritanın `[Basic] Player` bölümünde adı geçen fraksiyonu kullanır. Yazar denetimi görevi tek yerel kaynakla çalıştırır. Aynı görevi içeren odada tek oyun yeri vardır.
+Bu görev tek kişiliktir ve haritanın `[Basic] Player` ayarında belirtilen tarafı kullanır. Yerel denetim görevi tek oyuncuyla çalıştırır.
+
+Aynı orduyu en fazla dört kişinin yönetebilmesi için `[Stage Opening]` bölümüne `MaxPlayers=4` ekleyin ve `[Roles Opening]` bölümünü atlayın. Oyuncular aynı birimleri, binaları ve bütçeyi paylaşır. Haritayı değiştirmeniz gerekmez. En az iki oyuncu gerekiyorsa `MinPlayers=2` ekleyin. Grubun ulaşabileceği her görev için oyuncu sınırlarını belirleyin.
 
 `campaign.ini` dosyasını UTF-8 olarak kaydedin ve 64 KiB sınırında tutun. Noktalı virgül yorum başlatır. Bölüm adları, anahtarlar, görev, rol ve güzergâh kimlikleri ASCII büyük-küçük harf duyarsız karşılaştırılır. Kimlikler ASCII harfleri, rakamları, alt çizgi ve tire kullanır. Harita yolu seri klasörüne göredir ve eğik çizgi kullanır. Hem bildirim hem de haritaları seri içinde çözümlenmelidir. Sürücü harfi, üst klasör bölümü veya `CON` ve `COM1` gibi ayrılmış Windows aygıt adları olmadan sıradan dosya adları kullanın.
 
@@ -104,7 +106,7 @@ Görevi ve salt okunur rol ile yetki özetini **Diplomasi** altında göstermek 
 Seriyi oyun klasöründe veya etkin modda `campaigns/<seri>/` altına koyun. Her oyuncu aynı oyun derlemesine, kurallara ve harekât dosyalarına ihtiyaç duyar. Haritaların eklediği dosyalar dahil klasör düzenini koruyun. İki konumda da aynı adlı seri varsa etkin mod sağlar.
 
 1. Bir LAN odası kurun. Mod listesinde harekâtı başlığıyla seçin. **Standart çok oyunculu** olağan oyun modlarına döner. Harekât listesi, sunucuda en az bir okunabilir `campaign.ini` olduğunda görünür.
-2. Bir görev ve zorluk seçin. Görev roller listeliyorsa **Rol** sütununda her oyuncuya bir rol atayın. İki farklı rol aynı fraksiyonu kullanabilir. Rol listesi olmayan görev `[Basic] Player` kullanır ve tek oyuncu yeri alır.
+2. Görevi ve zorluk seviyesini seçin. **Rol** sütununda **Ortak taraf** yazıyorsa tüm oyuncular otomatik olarak `[Basic] Player` ile belirtilen tarafı yönetir. Görevde roller varsa her oyuncuya bir rol atayın. Farklı roller aynı tarafı yönetebilir.
 3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller.
 
 İnternet odaları, `campaign_rooms` duyuran ve harekât seçeneklerini kabulde, başlangıçta ve izleyicilere ileten bir WOL lobisi gerektirir. İnternet lobisi harekât odalarının kullanılamadığını bildirirse LAN kullanın. [Ağ başvurusu](../en/Networking.md#multiplayer-campaign-rooms)

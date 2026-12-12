@@ -35,10 +35,17 @@ pub struct PlayingSource {
 }
 
 pub fn stage_player_limit(stage: &CampaignStage) -> u8 {
-    let declared = usize::from(stage.max_players.unwrap_or(u8::MAX));
-    declared
-        .min(stage.roles.len().max(1))
-        .min(NETWORK_PLAYER_SLOT_COUNT) as u8
+    let seats = if stage.roles.is_empty() {
+        // A stage can opt into sharing the map's player House with just a
+        // player count. Keep a plain single-player stage at one seat.
+        usize::from(stage.max_players.or(stage.min_players).unwrap_or(1))
+    } else {
+        stage
+            .roles
+            .len()
+            .min(usize::from(stage.max_players.unwrap_or(u8::MAX)))
+    };
+    seats.min(NETWORK_PLAYER_SLOT_COUNT) as u8
 }
 
 impl CampaignRoom {
@@ -247,8 +254,8 @@ impl CampaignRoom {
         let mut stage = stage.clone();
         if stage.roles.is_empty() {
             ensure!(
-                count == 1 && self.playing_sources[0].role.is_empty(),
-                "a campaign stage without roles permits one player"
+                self.playing_sources.iter().all(|seat| seat.role.is_empty()),
+                "a campaign stage without roles cannot assign a role"
             );
         } else {
             let mut assigned = BTreeSet::new();
@@ -269,11 +276,12 @@ impl CampaignRoom {
                 .grants
                 .retain(|grant| assigned.contains(&grant.role.to_ascii_lowercase()));
         }
-        AuthoredCampaignStart::from_stage(
+        AuthoredCampaignStart::for_players(
             &stage,
             stage_index,
             self.difficulty,
             self.carry_over.clone(),
+            count,
         )
     }
 }
