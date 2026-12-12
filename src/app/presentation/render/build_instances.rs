@@ -76,7 +76,12 @@ pub(super) struct WorldInstances {
     /// performance panel's Most CPU row (`RenderPhases::terrain`,
     /// `RenderPhases::objects`).
     pub spans: WorldSpans,
-    /// Per-frame particle presentation build counters (populated in `perf` builds).
+    /// Number of parents added by the visible object pass.
+    #[cfg(feature = "perf")]
+    pub object_plans: usize,
+    #[cfg(feature = "perf")]
+    pub display_effects: Duration,
+    /// Particle preparation is included in display_effects.
     #[cfg(feature = "perf")]
     pub particle_build: instances::ParticleBuildStats,
 }
@@ -371,6 +376,8 @@ pub(super) fn build_world_instances(
     let smudge_cuts = smudges.cuts(&terrain.walk);
     let smudge = smudges.instances;
 
+    #[cfg(feature = "perf")]
+    let before_objects = planned_objects.iter().len();
     let objects_started = Instant::now();
     {
         let images = match_state.match_presentation.voxel_images();
@@ -510,6 +517,8 @@ pub(super) fn build_world_instances(
             }
         }
     }
+    #[cfg(feature = "perf")]
+    let object_plans = planned_objects.iter().len().saturating_sub(before_objects);
     let objects_span = objects_started.elapsed();
     let mut particle_draws = crate::app::diagnostics::state::diagnostic_presentation_ms(
         diag,
@@ -562,6 +571,8 @@ pub(super) fn build_world_instances(
             }
         });
     #[cfg(feature = "perf")]
+    let display_started = Instant::now();
+    #[cfg(feature = "perf")]
     let mut particle_build = instances::ParticleBuildStats::default();
     if let Some(input) = display_inputs.as_ref() {
         // Prepare slot binding/light pieces without querying the shared FPS
@@ -599,6 +610,9 @@ pub(super) fn build_world_instances(
             stats,
         );
     }
+
+    #[cfg(feature = "perf")]
+    let display_effects = display_started.elapsed();
 
     // Every dynamic pose consumer, including Bullet46B0C0, has now populated
     // the shared pages; the draw passes encode them before the main pass.
@@ -1065,6 +1079,10 @@ pub(super) fn build_world_instances(
             terrain: terrain_span,
             objects: objects_span,
         },
+        #[cfg(feature = "perf")]
+        object_plans,
+        #[cfg(feature = "perf")]
+        display_effects,
         #[cfg(feature = "perf")]
         particle_build,
     }
