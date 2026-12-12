@@ -729,3 +729,54 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
         ]
     );
 }
+
+#[test]
+fn move_together_only_groups_eligible_moves_and_keeps_each_drawn_point() {
+    use crate::sim::command::{
+        Command, CommandEnvelope, CommandRecord, MegaMissionOrder, MegaMissionRecord,
+        MegaMissionTarget, MoveTogetherRecord,
+    };
+    let targets = [(11_u64, 10_u16), (18, 12), (31, 14)];
+    let feedback = targets.map(|(entity_id, target_rx)| {
+        CommandEnvelope::new(
+            Default::default(),
+            82,
+            Command::Move {
+                entity_id,
+                target_rx,
+                target_ry: 9,
+            },
+        )
+    });
+    let mut encoded = targets.map(|(id, x)| {
+        let mut record = CommandRecord::encode(0, 0, 81, &[]).unwrap();
+        MegaMissionRecord {
+            house_id: 0,
+            frame: 81,
+            source_id: id as i32,
+            order: MegaMissionOrder::Move {
+                target_x: x as i16,
+                target_y: 9,
+            },
+            auxiliary: MegaMissionTarget::Null,
+        }
+        .write_into(&mut record)
+        .unwrap();
+        CommandEnvelope::synchronized(record, 82)
+    });
+    let original = encoded.clone();
+    assert!(!orders::coordinate_moves(&mut encoded, &feedback, |id| id == 18));
+    assert_eq!(encoded, original);
+    assert!(orders::coordinate_moves(&mut encoded, &feedback, |id| id != 11));
+    assert_eq!(encoded[0], original[0]);
+    for (order, (id, x)) in encoded.iter().zip(targets).skip(1) {
+        let Command::SynchronizedRecord { record } = &order.payload else {
+            panic!("expected a synchronized move");
+        };
+        let move_order = MoveTogetherRecord::decode(record).unwrap();
+        assert_eq!(move_order.actor, id as u32);
+        assert_eq!(move_order.group, 18);
+        assert_eq!(move_order.destination, (x, 9));
+        assert_eq!(order.execute_tick, 82);
+    }
+}

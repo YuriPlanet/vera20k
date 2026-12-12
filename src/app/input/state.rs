@@ -295,6 +295,7 @@ pub struct MatchInputState {
     type_select: crate::app::types::TypeSelectInputState,
     /// VERA formation line: its held key and the line being drawn.
     formation_line: super::formation_line::FormationLineState,
+    move_together_key: Option<KeyCode>,
     /// VERA formation lock: which units keep their places in a move.
     formation_locks: super::formation_lock::FormationLocks,
     planning: crate::app::input::planning_mode::PlanningInputState,
@@ -527,6 +528,20 @@ impl MatchInputState {
 
     pub fn type_select_mut(&mut self) -> &mut crate::app::types::TypeSelectInputState {
         &mut self.type_select
+    }
+
+    pub fn press_move_together(&mut self, key: KeyCode) {
+        self.move_together_key = Some(key);
+    }
+
+    pub fn release_move_together(&mut self, key: KeyCode) {
+        if self.move_together_key == Some(key) {
+            self.move_together_key = None;
+        }
+    }
+
+    pub fn move_together_held(&self) -> bool {
+        self.move_together_key.is_some()
     }
 
     pub fn formation_line(&self) -> &super::formation_line::FormationLineState {
@@ -1135,6 +1150,7 @@ impl MatchInputState {
     }
 
     pub fn clear_held_keys(&mut self) {
+        self.move_together_key = None;
         self.keys_held.clear();
     }
 
@@ -1355,6 +1371,7 @@ impl MatchInputState {
             last_cheer_frame: -100,
             type_select: crate::app::types::TypeSelectInputState::default(),
             formation_line: super::formation_line::FormationLineState::default(),
+            move_together_key: None,
             formation_locks: super::formation_lock::FormationLocks::default(),
             planning: Default::default(),
             ferry: Default::default(),
@@ -1617,6 +1634,7 @@ impl MatchInputState {
         self.reset_cheer_clock();
         self.planning.reset();
         self.formation_line = Default::default();
+        self.move_together_key = None;
         self.formation_locks.clear();
         // Its building ids and frames belong to the world that ended.
         self.auto_repair = Default::default();
@@ -1738,6 +1756,7 @@ impl MatchInputState {
                     self.type_select.clear_held();
                 }
                 self.formation_line.release_key(released);
+                self.release_move_together(released);
             }
         }
         self.paused_at_last_event = paused;
@@ -1765,6 +1784,7 @@ impl MatchInputState {
     /// released again.
     pub fn clear_command_latches(&mut self) {
         self.formation_line.clear_key();
+        self.move_together_key = None;
         self.ferry.disarm();
         self.guard_zone.disarm();
         // A command-latch clear does not end the local planning mode. Keep

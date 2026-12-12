@@ -308,3 +308,49 @@ fn malformed_run_fails_safely_after_header_and_reset_clears_cached_lists() {
         DecodeFailureKind::InvalidCacheSlot(8)
     );
 }
+
+#[test]
+fn move_together_keeps_click_and_distinct_members_on_the_wire() {
+    use crate::sim::command::MoveTogetherRecord;
+    let orders = [5, 13, 39].map(|actor| MoveTogetherRecord {
+        house_id: 1,
+        frame: 42,
+        actor,
+        group: 5,
+        destination: (17, 26),
+    });
+    let records = orders.map(|entry| entry.encode().unwrap());
+    let info = FrameInfo {
+        house_id: 1,
+        event_frame: 42,
+        checksum: 0,
+        timing_word: 0,
+        delay: 0,
+    };
+    let packet = EventPacketCodec::default()
+        .encode_packet(
+            &[&records[0], &records[1], &records[2]],
+            info,
+            42,
+            NATIVE_EVENT_PACKET_CAPACITY,
+        )
+        .unwrap();
+    let mut remote = Vec::new();
+    EventPacketCodec::default()
+        .decode_packet(&packet.bytes, |record| {
+            if let Some(order) = MoveTogetherRecord::decode(&record) {
+                remote.push(order);
+            }
+            true
+        })
+        .unwrap();
+    assert_eq!(remote, orders);
+    assert_eq!(
+        packet
+            .mirrors
+            .iter()
+            .filter_map(MoveTogetherRecord::decode)
+            .collect::<Vec<_>>(),
+        orders
+    );
+}

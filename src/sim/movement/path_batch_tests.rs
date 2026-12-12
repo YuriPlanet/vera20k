@@ -2059,3 +2059,125 @@ fn a_new_gunner_slot_refuses_only_a_turreted_units_answer() {
         );
     }
 }
+
+fn group_order(
+    sim: &Simulation,
+    id: u64,
+    target: (u16, u16),
+    group: u32,
+) -> crate::sim::command::CommandEnvelope {
+    use crate::sim::command::{Command, CommandEnvelope, MoveTogetherRecord};
+    let owner = sim.substrate.entities.get(id).unwrap().owner();
+    let command = Command::Move {
+        entity_id: id,
+        target_rx: target.0,
+        target_ry: target.1,
+    };
+    let record = sim.encode_megamission_record(owner, &command).unwrap();
+    let together = MoveTogetherRecord::from_move(&record, group).unwrap();
+    CommandEnvelope::synchronized(together, sim.session.tick())
+}
+
+#[test]
+fn move_together_only_paces_the_requested_group_and_survives_a_save() {
+    use crate::sim::command::Command;
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n[IFV]\nSpeed=12\n");
+    let (mut sim, grid) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let fast = spawn(&mut sim, &rules, "IFV", (4, 7));
+    let slow = spawn(&mut sim, &rules, "TANK", (4, 10));
+    let independent = spawn(&mut sim, &rules, "IFV", (4, 13));
+    for id in [fast, slow, independent] {
+        rolling(&mut sim, id, EAST);
+    }
+    let orders = [
+        group_order(&sim, fast, (28, 7), 1),
+        group_order(&sim, slow, (28, 10), 1),
+        group_order(&sim, independent, (28, 13), 2),
+    ];
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    for _ in 0..65 {
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    }
+    let position = |id| sim.substrate.entities.get(id).unwrap().position.rx();
+    assert!(position(slow) > 5);
+    assert!(position(fast).abs_diff(position(slow)) <= 1);
+    assert!(position(independent) > position(fast) + 1);
+    let limit = |world: &Simulation, id| group_pace::limit(world.path_batch.as_ref(), id, 100);
+    assert!(limit(&sim, fast) < 100);
+    assert_eq!(limit(&sim, independent), 100);
+    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "moving", 0);
+    let resumed = crate::sim::snapshot::GameSnapshot::load(&bytes)
+        .unwrap()
+        .sim;
+    assert_eq!(limit(&resumed, fast), limit(&sim, fast));
+    let order = Command::Move {
+        entity_id: fast,
+        target_rx: 26,
+        target_ry: 8,
+    };
+    assert!(sim.apply_command("Americans", &order, Some(&rules)));
+    assert_eq!(limit(&sim, fast), 100);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: slow },
+        Some(&rules)
+    ));
+    assert_eq!(limit(&sim, slow), 100);
+}
+
+#[test]
+fn move_together_mixed_orders_are_deterministic_and_keep_distinct_destinations() {
+    let rules = rules();
+    let run = || {
+        let (mut sim, grid) = arena(&rules);
+        batch_path_searches(&mut sim.path_batch);
+        let ids = (0..4)
+            .map(|k| {
+                spawn(
+                    &mut sim,
+                    &rules,
+                    if k == 3 { "E1" } else { "TANK" },
+                    (5, 5 + 2 * k),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut hashes = Vec::new();
+        for t in 0..100 {
+            let orders = if t == 0 || t == 45 {
+                let goal = if t == 0 { (25, 12) } else { (9, 24) };
+                ids.iter()
+                    .map(|&id| group_order(&sim, id, goal, t + 1))
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+            if t == 1 {
+                let batch = sim.path_batch.as_ref().unwrap();
+                assert_eq!(batch.paced.len(), ids.len());
+                let slots: std::collections::BTreeSet<_> = ids
+                    .iter()
+                    .map(|&id| {
+                        let actor = sim.substrate.entities.get(id).unwrap();
+                        let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
+                            panic!("missing destination")
+                        };
+                        (rx, ry)
+                    })
+                    .collect();
+                assert!(slots.len() >= 3);
+            }
+            hashes.push(sim.state_hash());
+        }
+        hashes
+    };
+    let pool = |n| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .unwrap()
+            .install(&run)
+    };
+    assert_eq!(pool(1), pool(4));
+}

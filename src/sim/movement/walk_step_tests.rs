@@ -72,6 +72,7 @@ fn paid_walk_matches_original_numeric_facing_and_boundary_vectors() {
         advance(
             &mut entity,
             SimFixed::from_num(speed * 15),
+            i32::MAX,
             None,
             None,
             100,
@@ -189,6 +190,7 @@ fn same_cell_paid_walk_scold_clear_matches_original_commit_tail() {
         advance(
             &mut actor,
             SimFixed::from_num(90),
+            i32::MAX,
             None,
             None,
             100,

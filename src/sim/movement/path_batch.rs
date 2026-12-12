@@ -463,6 +463,8 @@ impl PassWindow {
 
 #[path = "formation_arrival.rs"]
 pub(super) mod formation_arrival;
+#[path = "group_pace.rs"]
+pub(crate) mod group_pace;
 #[path = "vehicle_files.rs"]
 mod vehicle_files;
 
@@ -471,6 +473,9 @@ mod vehicle_files;
 pub struct PathBatch {
     #[serde(default)]
     arrivals: BTreeMap<u64, formation_arrival::Arrival>,
+    /// Persistent voluntary pacing, scoped to the current move order.
+    #[serde(default)]
+    paced: BTreeMap<u64, group_pace::PaceMember>,
     /// Ordering for groups approaching a barrier. Unlike a ready
     /// answer, the order must survive across ticks and save/load.
     #[serde(default)]
@@ -550,6 +555,10 @@ impl std::hash::Hash for PathBatch {
         if !self.files.is_empty() {
             b"vehicle-files".hash(hasher);
             self.files.hash(hasher);
+        }
+        if !self.paced.is_empty() {
+            b"move-together".hash(hasher);
+            self.paced.hash(hasher);
         }
         if !self.arrivals.is_empty() {
             b"formation-arrivals".hash(hasher);
@@ -1268,6 +1277,13 @@ impl Simulation {
         };
         let started = Instant::now();
         batch.ready.clear();
+        batch.pace_orders(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            frame,
+            rules,
+        );
         if !batch.files.is_empty() {
             let grid = self.map.path_grid.as_deref();
             batch.files.retain(|&id, entry| {
