@@ -50,31 +50,38 @@
   .campaign-controls { column-gap:12px; }
 }
 
-/* Keep the navigation compact. Only tighten the labels when the tools
-   leave too little room for all five destinations. */
-header.top-bar, #sub-bar { padding-inline:max(16px, (100% - 2000px) / 2); }
-header.top-bar { height:60px; gap:12px; }
+/* Size the bars around their labels. Limit growth on short ultrawide
+   windows and leave any spare width between the tabs and account tools. */
+header.top-bar, #sub-bar {
+  --nav-text:clamp(14px, 10px + min(.34vw, .53vh) * var(--ui-scale, 1), 17px);
+  --nav-secondary:max(13px, .9 * var(--nav-text));
+  --nav-control:calc(10px + 2 * var(--nav-text));
+  padding-inline:max(16px, (100% - 2000px) / 2);
+}
+header.top-bar { height:calc(18px + 3 * var(--nav-text)); gap:12px; }
 .top-bar > div:first-child { flex:1; container:topbar / inline-size; }
-.top-bar > div:last-child { gap:8px; padding-block:0; }
-.top-bar > div:last-child > .btn-steel { width:38px; height:38px; }
-.top-bar > div:last-child > .btn-steel:not(#lang-toggle-btn) svg { width:19px; height:19px; }
-.top-bar #lang-toggle-btn { width:54px; }
+.top-bar > div:last-child { gap:calc(.6 * var(--nav-text)); padding-block:0; }
+.top-bar > div:last-child > .btn-steel { width:var(--nav-control); height:var(--nav-control); }
+.top-bar > div:last-child > .btn-steel:not(#lang-toggle-btn) svg { width:50%; height:50%; }
+.top-bar #lang-toggle-btn { width:calc(1.45 * var(--nav-control)); }
 .top-bar #primary-nav { min-width:0; }
-#brand-home-btn { padding-inline:4px 16px; margin-inline-end:4px; flex-shrink:0; }
-#brand-home-btn img { height:34px; }
+#brand-home-btn { padding-inline:4px var(--nav-text); margin-inline-end:4px; flex-shrink:0; }
+#brand-home-btn img { height:calc(var(--nav-control) - 4px); }
 #brand-home-btn[aria-current=page] { background:radial-gradient(ellipse at bottom,#2378dd4d,transparent 70%); }
 #primary-nav .top-nav-tab.top-nav-tab {
-  flex:0 1 auto; min-width:0; padding:0 20px; font-size:14px;
+  flex:0 1 auto; min-width:0; padding:0 1.45em; font-size:var(--nav-text);
   letter-spacing:.045em; overflow-wrap:anywhere; white-space:normal; line-height:1.2;
 }
-#sub-bar { height:38px; }
-#sub-nav { gap:24px; }
-#sub-nav .sub-nav-tab.sub-nav-tab { font-size:13px; letter-spacing:.04em; }
-#account-top-btn { gap:10px; padding-inline-start:4px; }
-#account-top-btn #top-player-name { font-size:14px; max-width:13ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#account-top-btn .portrait-frame { width:41px; height:41px; }
-#account-top-btn #top-online-dot { width:12px; height:12px; }
-.top-bar #top-auth-btn, .top-bar #update-badge-btn { font-size:13px; padding-inline:12px; height:38px; }
+#sub-bar { height:var(--nav-control); }
+#sub-nav { gap:calc(1.85 * var(--nav-secondary)); }
+#sub-nav .sub-nav-tab.sub-nav-tab { font-size:var(--nav-secondary); letter-spacing:.04em; }
+#account-top-btn { font-size:var(--nav-text); gap:.7em; padding-inline-start:4px; }
+#account-top-btn #top-player-name { font-size:inherit; max-width:13ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#account-top-btn #top-player-rank-sub { font-size:.8em; }
+#account-top-btn #top-player-badge svg { width:1.25em; height:1.25em; }
+#account-top-btn .portrait-frame { width:calc(var(--nav-control) + 3px); height:calc(var(--nav-control) + 3px); }
+#account-top-btn #top-online-dot { width:.85em; height:.85em; }
+.top-bar #top-auth-btn, .top-bar #update-badge-btn { font-size:var(--nav-secondary); padding-inline:.9em; height:var(--nav-control); }
 @media (max-width:1399px) {
   #account-top-btn > :first-child { display:none; }
   .top-bar > div:last-child { gap:5px; }
