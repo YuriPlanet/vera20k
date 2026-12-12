@@ -628,6 +628,11 @@ pub struct TechnoTypeReferences {
     /// AnimTypes.
     pub(super) explosion: Vec<String>,
     pub(super) destroy_anim: Vec<String>,
+    /// Phobos `DestroyAnim.Random=` (`Nullable<bool>`,
+    /// `Ext/TechnoType/Body.cpp:878`): `None` follows
+    /// `[General] DestroyAnim.Random`.
+    #[serde(default)]
+    pub(super) destroy_anim_random: Option<bool>,
     /// `NaturalParticleSystem=` (+764, `0x00713B9A..0x00713BD5`) and
     /// `RefinerySmokeParticleSystem=` (+774, `0x00713BCD..0x00713C05`), then the
     /// `DamageParticleSystems=` (`0x00713C2C`) and `DestroyParticleSystems=`
@@ -690,6 +695,7 @@ impl TechnoTypeReferences {
             powers_unit: None,
             explosion: Vec::new(),
             destroy_anim: Vec::new(),
+            destroy_anim_random: None,
             natural_particle_system: None,
             refinery_smoke_particle_system: None,
             damage_particle_systems: Vec::new(),
@@ -723,6 +729,7 @@ impl TechnoTypeReferences {
         object.powers_unit.clone_from(&self.powers_unit);
         object.explosion_anims.clone_from(&self.explosion);
         object.destroy_anims.clone_from(&self.destroy_anim);
+        object.phobos_destroy_anim_random = self.destroy_anim_random;
         object
             .natural_particle_system
             .clone_from(&self.natural_particle_system);

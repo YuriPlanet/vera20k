@@ -32,6 +32,7 @@ def free(path):
 
 shared, checkout, report, status, edit = sys.argv[1:]
 line = json.dumps({'shared': free(shared), 'checkout': free(checkout), 'cwd': os.getcwd(),
+                   'benchmark': free(Path(shared).parent / 'tests' / Path(checkout).name),
                    'package': os.environ.get('CARGO_PKG_NAME')}) + '\\n'
 # Recorded executables run at once, and Windows appends from two processes can interleave.
 with file_lock(Path(report + '.lock'), time.monotonic() + 30), open(report, 'a') as handle:
@@ -342,6 +343,18 @@ class CargoRunTests(unittest.TestCase):
         self.assertEqual(rendered[-4:], [
             '--features', 'dev-overlays,test-support,test-focus,tests-sim-combat', '--', '--exact'])
 
+    def test_filters_covering_every_group_reuse_the_same_cargo_features(self):
+        manifest = self.root / 'Cargo.toml'
+        one = '[package]\nname = "one"\n[package.metadata.test-groups]\none = ["sim"]\n'
+        base = ['test', '-p', 'one', '--lib']
+        for contents, filters in ((one, ['sim::a']), (one + 'two = ["net"]\n', ['sim::a', '--', 'net::b'])):
+            manifest.write_text(contents)
+            args = [*base, *filters]
+            selection = cargo_run.focused_groups(self.root, args)
+            self.assertEqual(selection, ('one', []))
+            self.assertEqual(cargo_run.cargo_args(args, None, selection), cargo_run.cargo_args(args, None))
+        self.assertEqual(cargo_run.focused_groups(self.root, [*base, 'net::b']), ('one', ['two']))
+
     def test_a_test_run_in_which_no_test_matched_fails(self):
         def run(*summaries):
             with tempfile.TemporaryDirectory() as directory:
@@ -403,7 +416,7 @@ class CargoRunTests(unittest.TestCase):
         (self.root / 'src/core_lib.rs').write_text('pub mod sim;\n')
         (self.root / 'src/Cargo.toml').write_text(
             '[package]\nname = "vera20k-core"\n\n[lib]\npath = "core_lib.rs"\n\n'
-            '[package.metadata.test-groups]\nsim = ["sim"]\n')
+            '[package.metadata.test-groups]\nsim = ["sim"]\nnet = ["net"]\n')
         commands = []
         actual_popen = subprocess.Popen
 
@@ -559,6 +572,46 @@ class CargoRunTests(unittest.TestCase):
             self.assertEqual(self.invoke(None, root=worktree), 0)
         self.assertIn(f'also has caches at {legacy}', stderr.getvalue())
         self.assertTrue(legacy.is_dir())
+
+    @unittest.skipUnless(os.name == 'posix', 'shared compile locks use flock')
+    def test_failed_second_compile_keeps_both_records_and_trims_only_after_the_first(self):
+        from tools import _cargo_cache as cache
+        for key in ('CARGO_BUILD_TARGET', 'CARGO_BUILD_BUILD_DIR', 'CARGO_BUILD_JOBS', 'VERA20K_SERIAL_CARGO'):
+            os.environ.pop(key, None)
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        peer = Path(home.name, 'peer').resolve()
+        subprocess.run(['git', '-C', str(self.root), 'worktree', 'add', '-q', '--detach', str(peer)], check=True)
+        store, namespace = cargo_run.build_store(peer)
+        target = cargo_run.owned_target(peer, namespace)
+        (target / 'debug' / '.fingerprint').mkdir(parents=True)
+        policy = cache.CachePolicy(min_free_bytes=0, free_headroom_bytes=0)
+        check = ['check', '-p', 'one', '--lib']
+        actual_popen = subprocess.Popen
+
+        def start(command, **kwargs):
+            if command[0] != 'cargo':
+                return actual_popen(command, **kwargs)
+            if kwargs['cwd'] == self.root:
+                self.assertNotIn('--jobs', command)
+                with self.assertRaises(TimeoutError):
+                    cargo_run.run(self.root, check, None, 0, policy=policy)
+                self.assertEqual(cargo_run.run(peer, check, None, 0, policy=policy), 7)
+                retention.assert_not_called()
+                return self.fake_cargo(artifact=False)(command, **kwargs)
+            self.assertEqual(command[2], '--jobs')
+            self.assertIn(command[3], ('1', '2'))
+            self.assertEqual(kwargs['env']['CARGO_TARGET_DIR'], str(target))
+            return self.fake_cargo(code=7, artifact=False)(command, **kwargs)
+
+        with patch.object(cargo_run, 'build_processes', return_value=[]), \
+             patch.object(cargo_run.subprocess, 'Popen', side_effect=start), \
+             patch.object(cache, 'retention_due', return_value=True), \
+             patch.object(cache, 'automatic_locked') as retention, redirect_stderr(io.StringIO()):
+            self.assertEqual(cargo_run.run(self.root, ['build'], None, 0, policy=policy), 0)
+        retention.assert_called_once()
+        roots = json.loads((store / 'cache-roots.json').read_text())['roots']
+        self.assertEqual({entry['checkout'] for entry in roots.values()}, {str(self.root), str(peer)})
 
     def test_low_free_space_blocks_before_cargo_or_label_publication(self):
         from tools import _cargo_cache
@@ -766,7 +819,7 @@ class CargoRunTests(unittest.TestCase):
     def test_tests_run_after_releasing_the_shared_lock_but_not_the_checkout_lock(self):
         result, _, reports = self.run_tests([(0, '')])
         self.assertEqual(result, 0)
-        self.assertEqual(reports, [{'shared': True, 'checkout': False,
+        self.assertEqual(reports, [{'shared': True, 'checkout': False, 'benchmark': False,
                                     'cwd': str(self.root / 'crate'), 'package': 'fixture'}])
         result, commands, reports = self.run_tests([(0, '')], '--no-run')
         self.assertEqual((result, reports), (0, []))
