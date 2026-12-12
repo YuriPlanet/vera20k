@@ -222,7 +222,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       roomTab: 'دردشة الغرفة',
       prefixLobby: '[الردهة]',
       prefixRoom: '[الغرفة]',
-      placeholder: 'اضغط Enter للدردشة أو / للأوامر',
+      placeholder: 'دردشة أو /help',
       transLabel: (l) => `الترجمة: ${l}`,
       onlineCommanders: 'القادة المتصلون',
       filterCommanders: 'تصفية القادة…',

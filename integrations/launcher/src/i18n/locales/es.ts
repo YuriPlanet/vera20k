@@ -222,7 +222,7 @@ export const ES_LOCALE: ExtraLocaleBundle = {
       roomTab: 'Chat de sala',
       prefixLobby: '[Lobby]',
       prefixRoom: '[Sala]',
-      placeholder: 'Pulsa Intro para chatear o / para comandos',
+      placeholder: 'Chat o /help',
       transLabel: (l) => `Trad.: ${l}`,
       onlineCommanders: 'Comandantes en línea',
       filterCommanders: 'Filtrar comandantes…',

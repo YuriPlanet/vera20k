@@ -1991,10 +1991,10 @@ html[lang="vi"] .top-nav-tab.top-nav-tab {
    Orbit View Subtle Credits Pill
    ========================================================================= */
 #orbit-view-actions {
-  position: fixed;
-  bottom: 3.75rem;
-  left: 50%;
-  transform: translateX(-50%) translateY(10px);
+  grid-area: stage;
+  place-self: end center;
+  margin-bottom: 1rem;
+  transform: translateY(10px);
   z-index: 25;
   opacity: 0;
   visibility: hidden;
@@ -2004,7 +2004,7 @@ html[lang="vi"] .top-nav-tab.top-nav-tab {
 body.planet-view:not(.credits-roll-active) #orbit-view-actions {
   opacity: 0.92;
   visibility: visible;
-  transform: translateX(-50%) translateY(0);
+  transform: translateY(0);
   pointer-events: auto;
   transition: opacity 280ms ease, transform 280ms ease, visibility 0s linear 0s;
 }

@@ -222,7 +222,7 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       roomTab: 'Rumschatt',
       prefixLobby: '[Lobby]',
       prefixRoom: '[Rum]',
-      placeholder: 'Tryck på Enter för att chatta eller / för kommandon',
+      placeholder: 'Chatt eller /help',
       transLabel: (l) => `Övers.: ${l}`,
       onlineCommanders: 'Befälhavare online',
       filterCommanders: 'Filtrera befälhavare…',

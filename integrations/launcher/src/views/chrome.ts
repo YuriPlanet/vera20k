@@ -781,8 +781,8 @@ export function renderChrome(ctx: ChromeViewContext): void {
     ?.setAttribute('aria-label', L('Send message', '发送消息', 'Nachricht senden', 'ส่งข้อความ', 'Gửi tin nhắn'));
   const cInp = document.getElementById('bottom-chat-input') as HTMLInputElement | null;
   if (cInp) cInp.placeholder = t.chat.placeholder;
-  document.getElementById('chat-toggle-btn')?.classList.toggle('drawer-toggle-active', state.chatOpen);
-  document.getElementById('players-toggle-btn')?.classList.toggle('drawer-toggle-active', state.playersOpen);
+  const chatToggle = document.getElementById('chat-toggle-btn');
+  if (chatToggle) chatToggle.title = `${t.chat.lobbyTab} · ${t.chat.roomTab}`;
   const sFilter = document.getElementById('social-filter') as HTMLInputElement | null;
   if (sFilter) sFilter.placeholder = t.chat.filterCommanders;
 }

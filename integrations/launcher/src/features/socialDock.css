@@ -1,0 +1,179 @@
+/* Keep the input and match controls in their own row. The middle track
+   collapses when neither chat nor the player list is open. */
+#play-workspace { container:workspace / size; }
+#play-layout {
+  display:grid;
+  grid-template-areas:"stage" "dock" "bar";
+  grid-template-columns:minmax(0, 1fr);
+  grid-template-rows:minmax(0, 1fr) auto 2.75rem;
+  height:100%;
+  max-width:1680px;
+  margin-inline:auto;
+  padding-inline:clamp(20px, 3.7vw, 80px);
+}
+@media (max-height:750px) {
+  #play-layout { padding-inline:20px; }
+}
+#social-bar { grid-area:bar; min-width:0; }
+#chat-controls { width:clamp(464px, 40cqw, 640px); flex:none; container:composer / inline-size; }
+#bottom-chat-input { text-overflow:ellipsis; }
+@container composer (width < 460px) {
+  #chat-controls > button { width:40px; }
+  #chat-channel-prefix { padding-inline:6px; gap:4px; }
+  #bottom-chat-input { padding-inline:7px; font-size:clamp(14px, .7rem, 16px); }
+  #bottom-chat-form button[type=submit] { width:30px; }
+}
+#social-bar button:focus-visible, .chat-drawer-panel button:focus-visible {
+  outline:2px solid #9ed5ff; outline-offset:-2px;
+}
+.chat-drawer-panel {
+  grid-area:dock;
+  position:relative;
+  min-width:0;
+  min-height:0;
+  /* Even at the minimum window size leave room for the roster and actions. */
+  --default-height:clamp(152px, 22.5cqh, 300px);
+  --max-height:clamp(136px, 100cqh - 396px, 560px);
+  height:clamp(120px, var(--dock-height, var(--default-height)), var(--max-height));
+  padding-block-start:8px;
+}
+.chat-resize-handle {
+  position:absolute; inset:0 0 auto; height:12px;
+  display:grid; place-items:center;
+  touch-action:none; cursor:ns-resize;
+}
+.chat-resize-handle span {
+  width:42px; height:3px;
+  background:#659ad280; border-radius:3px;
+}
+.chat-resize-handle:focus-visible { outline:1px solid #90caff; outline-offset:-2px; }
+.chat-resize-handle:is(:hover, :active, :focus-visible) span { background:#90caff; }
+.dock-heading { padding-inline:14px 8px; min-height:40px; }
+.chat-tabs { height:40px; gap:1em; }
+#chat-drawer { container:conversation / inline-size; }
+#chat-translate-sel { width:8em; font-size:clamp(12px, .66rem, 16px); }
+.chat-tabs .short-channel { display:none; }
+@container conversation (width < 460px) {
+  .chat-tabs .short-channel { display:inline; }
+  .chat-tabs .full-channel { display:none; }
+}
+.players-search { height:36px; padding-inline:14px; }
+#chat-messages, #social-list { overscroll-behavior:contain; }
+#chat-messages { padding:8px 16px; overflow-wrap:anywhere; }
+#chat-messages [data-chat-block]:not(:last-child) { margin-block-end:6px; }
+#chat-messages [data-chat-player] {
+  font-size:inherit; flex-shrink:1; min-width:0;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+#chat-messages [data-chat-msg-id] > :first-child { font-size:clamp(14px, .7rem, 17px); }
+#chat-messages [data-chat-block=system] { font-size:clamp(12px, .64rem, 16px); }
+#chat-messages > :only-child:not([data-chat-block]), #social-list > :only-child:not([data-social-player]) {
+  height:auto; min-height:100%; padding-block:6px; gap:5px;
+}
+
+@container workspace (width < 1620px) {
+  #play-layout:has(> .chat-drawer-panel:not(.hidden)) #chat-controls { flex:1; min-width:440px; }
+  #social-bar > :first-child:not(:has(> :not(.hidden))) { display:none; }
+  #chat-messages [data-chat-block=group] { display:flex; align-items:baseline; gap:12px; }
+  #chat-messages [data-chat-block=group] > :first-child { flex:none; max-width:32%; }
+  #chat-messages [data-chat-group-lines] { min-width:0; }
+  #chat-messages [data-chat-block] { padding-block:3px; }
+  #chat-messages { padding-block:4px; }
+  #players-drawer:not(.hidden) {
+    display:grid;
+    grid-template-columns:1fr minmax(240px, 30%) auto;
+    grid-template-rows:40px minmax(0, 1fr);
+    align-items:center;
+  }
+  #players-drawer .dock-heading { display:contents; }
+  #players-drawer-title { padding-left:14px; }
+  .players-search { grid-column:2; grid-row:1; height:32px; border:0; background:#020b1a99; }
+  #players-close-btn { margin-inline:8px; }
+  #social-list {
+    align-self:stretch; grid-column:1 / -1; display:grid;
+    grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));
+    align-content:start; column-gap:12px; border-top:1px solid #52a0f22e;
+  }
+  #social-list > :not([data-social-player]) { grid-column:1 / -1; }
+}
+
+/* Use a column when the two game panels still have room beside it.
+   The same track width keeps the input directly below the conversation. */
+@container workspace (min-width:1620px) {
+  #play-layout:has(> .chat-drawer-panel:not(.hidden)) {
+    --social-width:clamp(370px, var(--dock-width, min(25cqw, 480px)), min(560px, 100cqw - 1220px));
+    grid-template-areas:"stage dock" "bar bar";
+    grid-template-columns:minmax(0, 1fr) var(--social-width);
+    grid-template-rows:minmax(0, 1fr) 2.75rem;
+    column-gap:20px;
+    max-width:2120px;
+    padding-inline:clamp(24px, 2cqw, 48px);
+  }
+  .chat-drawer-panel {
+    height:auto;
+    margin-block:clamp(12px, 2vh, 26px) 10px;
+    padding:0 0 0 8px;
+  }
+  .chat-resize-handle { inset:0 auto 0 0; width:12px; height:auto; cursor:ew-resize; }
+  .chat-resize-handle span { height:42px; width:3px; }
+  .dock-heading { padding-inline:8px; }
+  .chat-tabs { gap:12px; }
+  .chat-tabs button { white-space:normal; flex-shrink:1; line-height:1.15; font-size:clamp(13px, .7rem, 16px); }
+  #chat-translate-sel { font-size:13px; }
+  #chat-controls { width:var(--social-width, 620px); }
+}
+
+/* The dock can shorten the stage even in tall windows. Use the actual
+   remaining height to compact toolbars before taking room from the lists. */
+#play-layout:has(> .chat-drawer-panel:not(.hidden)) #main-stage { container:game-panels / size; }
+@container game-panels (width < 1300px) {
+  #main-stage [data-room-seat-row] [data-seat-team] { padding-inline:6px 19px; }
+  #main-stage [data-scroll-key=lobbies-inspector-scroll] .inspector-tab { font-size:13px; letter-spacing:.02em; }
+  #main-stage [data-lobby-row] > :first-child .leading-tight {
+    font-size:12px; column-gap:4px; flex-wrap:wrap;
+  }
+  #main-stage[data-view=watch] .floating-glass .text-base { font-size:18px; line-height:1.25; }
+  #main-stage[data-view=watch] .floating-glass .bottom-3 { flex-wrap:wrap; }
+}
+@container game-panels (height < 650px) {
+  #main-stage[data-view=badges] > .flex-1 { overflow-y:auto; }
+  #main-stage[data-view=badges] > .flex-1 > .grid { min-height:340px; }
+  #main-stage[data-view=leaderboard] > .floating-glass { overflow-y:auto; }
+  #main-stage[data-view=leaderboard] > .floating-glass > .flex-1 { min-height:110px; }
+}
+@container game-panels (height < 500px) {
+  #main-stage[data-view=leaderboard] .floating-glass > :first-child { padding:8px 14px; gap:8px; }
+  #main-stage #lb-self-avatar-btn { width:48px; height:48px; }
+  #main-stage[data-view=leaderboard] .floating-glass svg[viewBox="0 0 256 56"] { width:140px; height:36px; }
+  #main-stage[data-view=leaderboard] .floating-glass > .grid { padding-block:6px; font-size:14px; }
+  #main-stage[data-view=room] > :has(.title-glow) { margin-bottom:8px; }
+  #main-stage[data-view=room] > :has(.title-glow) p { margin-top:3px; font-size:14px; }
+  #main-stage[data-view=room] #room-footer-actions { margin-top:9px; gap:10px; }
+  #main-stage[data-view=room] #room-footer-actions button,
+  #main-stage :is(#cta-primary-lobby, #cta-create-lobby, #cta-spectate-lobby) {
+    padding-inline:18px; height:40px; font-size:clamp(14px, .7rem, 16px);
+  }
+  #room-copy-invite-btn { height:36px; font-size:14px; }
+  #room-team-bar { gap:3px; padding:4px 7px; }
+  #room-team-bar > div { gap:4px; }
+  #room-team-bar > div > select { min-width:0; }
+  #room-team-bar :is(.inline-select, .name-sized-select-name) { font-size:13px; padding-left:4px; }
+  #room-team-bar .inline-select { height:32px; }
+  #main-stage [data-scroll-key=room-roster-scroll] { padding:5px 9px; min-height:94px; }
+  #main-stage [data-scroll-key=room-roster-scroll] + div {
+    padding:4px 10px; font-size:14px; max-height:72px; overflow-y:auto;
+  }
+  #room-spec-toggle { height:29px; font-size:14px; }
+  #main-stage .floating-glass:has(> #room-team-bar) { overflow-y:auto; }
+  #main-stage [data-campaign-faction-banner] { height:96px; }
+  #main-stage [data-campaign-faction-banner] > .absolute:last-child { padding:6px 12px; }
+  #main-stage [data-campaign-faction-banner] .title-glow { font-size:16px; }
+  #main-stage :has(> #lobby-cat-select) { padding:7px 10px; }
+  #main-stage :is(#lobby-filter-input, #lobby-cat-select, #refresh-lobbies-btn) { height:34px; }
+  #main-stage :has(> #lobby-cat-select) + .grid { padding-block:6px; font-size:14px; }
+}
+
+/* Preserve the entire live preview when its grid has to scroll. */
+#play-layout:has(> .chat-drawer-panel:not(.hidden)) #main-stage[data-view=watch] > .grid {
+  grid-auto-rows:max-content;
+}

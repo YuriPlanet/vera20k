@@ -1,5 +1,6 @@
 import './styles.css';
 import './features/play.css';
+import './features/socialDock.css';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
   DEFAULT_ENGINE_SETTINGS,
@@ -67,7 +68,6 @@ import { hydratePreferences, isPage, pages } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
-  launcherViewportScale,
   normalizeBackdropMode,
   normalizePathForCompare,
   preserveFocusedInputSelection,
@@ -100,6 +100,7 @@ import {
   setChatChannel as setChatChannelWithCtx,
   toggleChatDrawer as toggleChatDrawerWithCtx,
   togglePlayersDrawer as togglePlayersDrawerWithCtx,
+  wireSocialDock,
   type ChatDrawersContext,
 } from './views/chatDrawers';
 import {
@@ -1159,44 +1160,7 @@ function wireStaticListeners(): void {
   document.getElementById('players-toggle-btn')?.addEventListener('click', () => togglePlayersDrawer());
   document.getElementById('chat-toggle-btn')?.addEventListener('click', () => toggleChatDrawer());
 
-  const wireDrawerResize = (
-    handleId: string,
-    drawerId: string,
-    getHeight: () => number,
-    setHeight: (h: number) => void
-  ) => {
-    document.getElementById(handleId)?.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      const drawer = document.getElementById(drawerId);
-      if (!drawer) return;
-      e.preventDefault();
-      const startY = e.clientY;
-      // Pointer coordinates are in viewport pixels, saved drawer heights
-      // are in the footer's unscaled layout coordinates.
-      const scale = launcherViewportScale(window.innerWidth, window.innerHeight);
-      const startH = drawer.getBoundingClientRect().height / scale || getHeight();
-      const maxH = Math.min(560, Math.max(260, window.innerHeight / scale - 140));
-      const onMove = (ev: PointerEvent) => {
-        const nextH = Math.round(Math.max(220, Math.min(maxH, startH + (startY - ev.clientY) / scale)));
-        setHeight(nextH);
-        drawer.style.height = `${nextH}px`;
-      };
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    });
-  };
-  wireDrawerResize('chat-resize-handle', 'chat-drawer', () => state.chatHeightPx, (h) => {
-    state.chatHeightPx = h;
-  });
-  wireDrawerResize('players-resize-handle', 'players-drawer', () => state.playersHeightPx, (h) => {
-    state.playersHeightPx = h;
-  });
+  wireSocialDock();
 
   document.getElementById('bottom-chat-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1355,11 +1319,19 @@ function wireStaticListeners(): void {
           settingsClose.click();
           return;
         }
-        closeModal();
-        toggleChatDrawer(false);
-        togglePlayersDrawer(false);
+        if (!document.getElementById('modal-root')?.classList.contains('hidden')) {
+          closeModal();
+          return;
+        }
+        if (state.chatOpen) {
+          if (document.activeElement?.id === 'bottom-chat-input') document.getElementById('chat-toggle-btn')?.focus();
+          toggleChatDrawer(false);
+        } else if (state.playersOpen) {
+          togglePlayersDrawer(false);
+        }
         return;
       }
+      if (document.activeElement?.closest('#social-bar, .chat-drawer-panel')) return;
       if (!inInput && state.subTab === 'lobbies' && !state.planetView && document.getElementById('modal-root')?.classList.contains('hidden')) {
         const list = getFilteredLobbies();
         if (!list.length) return;

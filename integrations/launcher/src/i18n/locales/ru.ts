@@ -222,7 +222,7 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       roomTab: 'Чат комнаты',
       prefixLobby: '[Лобби]',
       prefixRoom: '[Комната]',
-      placeholder: 'Нажмите Enter для чата или / для команд',
+      placeholder: 'Чат или /help',
       transLabel: (l) => `Перевод: ${l}`,
       onlineCommanders: 'Командиры в сети',
       filterCommanders: 'Фильтр командиров…',

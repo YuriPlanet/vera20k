@@ -222,7 +222,7 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       roomTab: 'Oda Sohbeti',
       prefixLobby: '[Lobi]',
       prefixRoom: '[Oda]',
-      placeholder: 'Sohbet için Enter, komutlar için / tuşuna bas',
+      placeholder: 'Sohbet veya /help',
       transLabel: (l) => `Çeviri: ${l}`,
       onlineCommanders: 'Çevrim İçi Komutanlar',
       filterCommanders: 'Komutanları filtrele…',

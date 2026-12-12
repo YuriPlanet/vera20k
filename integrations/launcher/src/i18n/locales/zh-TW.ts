@@ -222,7 +222,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       roomTab: '房間聊天',
       prefixLobby: '[大廳]',
       prefixRoom: '[房間]',
-      placeholder: '按 Enter 傳送訊息，或輸入 / 使用指令',
+      placeholder: '聊天或 /help',
       transLabel: (l) => `翻譯：${l}`,
       onlineCommanders: '線上指揮官',
       filterCommanders: '篩選指揮官…',

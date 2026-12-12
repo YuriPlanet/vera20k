@@ -108,11 +108,10 @@ header.top-bar {
   #primary-nav .top-nav-tab.top-nav-tab { padding-inline:4px; }
 }
 #main-stage .floating-glass { background-color:rgba(3,14,32,.68); }
-#main-stage { padding-block:clamp(12px,2vh,26px); padding-inline:clamp(20px,3.7vw,80px); }
+#main-stage { padding-block-start:clamp(12px,2vh,26px); }
 #main-stage .title-glow { font-size:clamp(22px,2vw,34px); }
-/* Keep the scene and floating menus in window coordinates. Each page
-   and the persistent chat bar share the same logical layout width. */
-#main-stage, body > footer, #orbit-view-actions, #launch-transition-overlay > .glass-modal {
+/* Measure the available panel space after applying the launcher scale. */
+#play-workspace, #launch-transition-overlay > .glass-modal {
   zoom:var(--viewport-scale, 1);
 }
 /* The language menu is positioned from the flag's screen coordinates.
@@ -180,7 +179,7 @@ body:has(#main-stage select[data-dropdown-open], footer select[data-dropdown-ope
   .home-content footer, .home-content > header { margin-block:8px; }
   #preflight-setup-banner { margin-bottom:10px; padding:9px 14px; }
   .setup-step { padding:6px 9px; }
-  #main-stage { padding:10px 20px; }
+  #main-stage { padding-block-start:10px; }
   #main-stage .title-glow { font-size:22px; }
 }
 
@@ -235,9 +234,9 @@ body:has(#main-stage select[data-dropdown-open], footer select[data-dropdown-ope
   [data-scroll-key=room-options-scroll] .recessed-panel { padding-block:6px; }
 }
 
-/* The persistent chat and match strip sits outside the scrolling stage. */
 #main-stage {
-  padding-block-end:calc(2.75rem + 10px);
+  grid-area:stage;
+  padding-block-end:10px;
   overflow-y:auto;
   justify-content:safe center;
   scroll-padding-bottom:16px;

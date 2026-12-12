@@ -386,8 +386,6 @@ export interface LauncherState {
   playersOpen: boolean;
   chatChannel: 'lobby' | 'room';
   chatUnread: { lobby: boolean; room: boolean };
-  chatHeightPx: number;
-  playersHeightPx: number;
   translateLang: string;
   lastPagerName: string | null;
   pendingLocateName: string | null;
@@ -460,8 +458,6 @@ export function createInitialLauncherState(): LauncherState {
     playersOpen: false,
     chatChannel: 'lobby',
     chatUnread: { lobby: false, room: false },
-    chatHeightPx: 312,
-    playersHeightPx: 312,
     translateLang: 'en',
     lastPagerName: null,
     pendingLocateName: null,

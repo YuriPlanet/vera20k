@@ -2697,3 +2697,73 @@ describe('Startup reveal', () => {
     }
   });
 });
+
+describe('Docked chat and online players', () => {
+  const el = (id: string) => document.getElementById(id)!;
+  const key = (target: HTMLElement, key: string) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+  it('shares space with the current page and preserves a draft through switching, rerenders and Escape', async () => {
+    await app.boot();
+    app.setTopSection('multiplayer', 'lobbies');
+    const stage = el('main-stage');
+    const layout = el('play-layout');
+    const input = el('bottom-chat-input') as HTMLInputElement;
+    const search = el('lobby-filter-input');
+    for (const id of ['main-stage', 'players-drawer', 'chat-drawer', 'social-bar']) {
+      expect(el(id).parentElement).toBe(layout);
+    }
+    input.focus();
+    input.value = 'Next map?';
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    expect(el('chat-toggle-btn').getAttribute('aria-expanded')).toBe('true');
+    el('players-toggle-btn').click();
+    expect(el('players-drawer').classList.contains('hidden')).toBe(false);
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(el('chat-channel-prefix').getAttribute('aria-expanded')).toBe('false');
+    el('chat-toggle-btn').click();
+    expect(el('players-toggle-btn').getAttribute('aria-expanded')).toBe('false');
+    expect(el('lobby-filter-input')).toBe(search);
+
+    app.setTopSection('skirmish');
+    expect(el('main-stage')).toBe(stage);
+    expect(el('bottom-chat-input')).toBe(input);
+    expect(input.value).toBe('Next map?');
+    el('sk-change-map').click();
+    expect(el('modal-root').classList.contains('hidden')).toBe(false);
+    key(window.document.body, 'Escape');
+    expect(el('modal-root').classList.contains('hidden')).toBe(true);
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    input.focus();
+    key(input, 'Escape');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(document.activeElement).toBe(el('chat-toggle-btn'));
+    input.focus();
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    expect(input.value).toBe('Next map?');
+    app.toggleChatDrawer(false);
+  });
+
+  it('resizes on the current axis and restores automatic sizing independently', async () => {
+    await app.boot();
+    app.toggleChatDrawer(true);
+    const layout = el('play-layout');
+    const panel = el('chat-drawer');
+    const grip = el('chat-resize-handle');
+    Object.defineProperties(panel, { offsetWidth: { value: 440 }, offsetHeight: { value: 200 } });
+    Object.defineProperties(grip, { offsetWidth: { value: 440, configurable: true }, offsetHeight: { value: 12 } });
+    grip.focus();
+    key(grip, 'ArrowUp');
+    expect(layout.style.getPropertyValue('--dock-height')).toBe('224px');
+    Object.defineProperty(grip, 'offsetWidth', { value: 8 });
+    key(grip, 'ArrowRight');
+    expect(layout.style.getPropertyValue('--dock-width')).toBe('416px');
+    key(grip, 'Home');
+    expect(layout.style.getPropertyValue('--dock-width')).toBe('');
+    expect(layout.style.getPropertyValue('--dock-height')).toBe('224px');
+    el('players-toggle-btn').click();
+    el('players-resize-handle').dispatchEvent(new MouseEvent('dblclick'));
+    expect(layout.style.getPropertyValue('--dock-height')).toBe('');
+    app.togglePlayersDrawer(false);
+  });
+});

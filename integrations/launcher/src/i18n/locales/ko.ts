@@ -222,7 +222,7 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       roomTab: '방 채팅',
       prefixLobby: '[로비]',
       prefixRoom: '[방]',
-      placeholder: 'Enter로 채팅하거나 /로 명령어 입력',
+      placeholder: '채팅 또는 /help',
       transLabel: (l) => `번역: ${l}`,
       onlineCommanders: '접속 중인 사령관',
       filterCommanders: '사령관 필터…',
