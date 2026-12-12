@@ -142,7 +142,7 @@ export function snapshotScrollPositions(root: HTMLElement): ScrollSnapshot {
     if (top <= 0 && left <= 0) return;
     if (el.id) byId.set(el.id, { top, left });
     if (el.dataset.scrollKey) byKey.set(el.dataset.scrollKey, { top, left });
-    byIndex.set(idx, { top, left });
+    if (!el.id && !el.dataset.scrollKey) byIndex.set(idx, { top, left });
   });
   return {
     rootTop: root.scrollTop,
@@ -160,9 +160,10 @@ export function restoreScrollPositions(root: HTMLElement, snap: ScrollSnapshot):
   const nodes = root.querySelectorAll<HTMLElement>(SCROLLABLE_SELECTOR);
   nodes.forEach((el, idx) => {
     const saved =
-      (el.id ? snap.byId.get(el.id) : undefined) ??
-      (el.dataset.scrollKey ? snap.byKey.get(el.dataset.scrollKey) : undefined) ??
-      snap.byIndex.get(idx);
+      el.id || el.dataset.scrollKey
+        ? (el.id ? snap.byId.get(el.id) : undefined) ??
+          (el.dataset.scrollKey ? snap.byKey.get(el.dataset.scrollKey) : undefined)
+        : snap.byIndex.get(idx);
     if (!saved) return;
     if (saved.top > 0) el.scrollTop = saved.top;
     if (saved.left > 0) el.scrollLeft = saved.left;

@@ -38,8 +38,8 @@ function ensureMenuEl(): HTMLDivElement {
   el.className = 'vera-select-menu hidden';
   el.setAttribute('role', 'listbox');
   el.addEventListener('mousedown', (e) => {
-    // Keep focus stable and prevent outside-mousedown from closing before click commits.
-    e.preventDefault();
+    // Keep focus stable on item clicks while allowing native scrollbar thumb dragging on el itself.
+    if (e.target !== el) e.preventDefault();
     e.stopPropagation();
   });
   document.body.appendChild(el);

@@ -45,7 +45,7 @@ function ensureMenuEl(): HTMLDivElement {
   el.className = 'vera-select-menu vera-color-menu hidden';
   el.setAttribute('role', 'listbox');
   el.addEventListener('mousedown', (e) => {
-    e.preventDefault();
+    if (e.target !== el) e.preventDefault();
     e.stopPropagation();
   });
   document.body.appendChild(el);
@@ -173,6 +173,14 @@ function ensureGlobalListeners(): void {
       if (!activeAnchor) return;
       const target = e.target as Node | null;
       if (menuEl && target && (target === menuEl || menuEl.contains(target))) return;
+      if (
+        target &&
+        target !== document &&
+        target !== document.documentElement &&
+        !(target instanceof Element && target.contains(activeAnchor))
+      ) {
+        return;
+      }
       closeColorPickerMenu();
     },
     true

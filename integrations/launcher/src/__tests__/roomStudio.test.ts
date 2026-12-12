@@ -433,6 +433,13 @@ describe('Online Room Studio & protocol parity', () => {
     }
 
     // Open More Options covering the entire right glass panel (including the map, zero modal popup)
+    app.state.activeRoom.options.terrainDeformation = false;
+    app.state.activeRoom.options.noHarvesterAutoAttack = false;
+    app.state.activeRoom.watching = 'live';
+    app.renderAll();
+    // Stock defaults show zero non-default rule pills until a non-default rule is enabled
+    expect(document.querySelectorAll('[data-room-open-more]').length).toBe(0);
+
     const moreOptsBtn = document.getElementById('room-more-options-btn')!;
     expect(moreOptsBtn.closest('#room-footer-actions')).toBeNull();
     expect(moreOptsBtn.closest('.recessed-panel')).not.toBeNull();
@@ -446,6 +453,16 @@ describe('Online Room Studio & protocol parity', () => {
     expect(app.state.activeRoom.seats.some((s) => s.country === 'France')).toBe(false);
     const franceOpt = document.querySelector<HTMLOptionElement>('[data-seat-country] option[value="France"]')!;
     expect(franceOpt.disabled).toBe(true);
+
+    // Unholy Alliance (id 4, requires_bases) locks Bases ON and suppresses toggling it off
+    const uaModeSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-mode-sel')!;
+    uaModeSel.value = '4';
+    uaModeSel.dispatchEvent(new Event('change'));
+    expect(document.querySelector('.recessed-panel [data-opt-toggle="bases"]')).toBeNull();
+    // Restore Battle (id 1) before continuing
+    const restoreModeSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-mode-sel')!;
+    restoreModeSel.value = '1';
+    restoreModeSel.dispatchEvent(new Event('change'));
 
     // Set Superweapon Limit = 4, No Spy, Watching = off, Tech Level = 7, Fog of War = true inside full-panel More Options
     document.querySelector<HTMLElement>('.recessed-panel [data-ban-toggle="spy"]')!.click();
@@ -464,6 +481,22 @@ describe('Online Room Studio & protocol parity', () => {
     expect(document.querySelector('.map-art-frame')).not.toBeNull();
     // Active rules/bans surface as compact summary pills in the options box
     expect(document.querySelectorAll('[data-room-open-more]').length).toBeGreaterThan(0);
+
+    // Picking an AI's color from a human seat that was Random (with stale matching colorIdx) reassigns the AI to a distinct free color
+    if (!app.state.activeRoom.seats.some((s) => s.isAi)) {
+      document.querySelector<HTMLButtonElement>('[data-add-ai="0"]')!.click();
+    }
+    const aiSeat = app.state.activeRoom.seats.find((s) => s.isAi)!;
+    const hostSeat = app.state.activeRoom.seats[0];
+    hostSeat.colorRandom = true;
+    hostSeat.colorIdx = aiSeat.colorIdx;
+    const targetAiColor = aiSeat.colorIdx;
+    app.renderAll();
+    document.querySelector<HTMLButtonElement>(`[data-seat-color="${hostSeat.id}"]`)!.click();
+    document.querySelector<HTMLButtonElement>(`#vera-color-menu [data-color-pick="${targetAiColor}"]`)!.click();
+    expect(hostSeat.colorRandom).toBe(false);
+    expect(hostSeat.colorIdx).toBe(targetAiColor);
+    expect(aiSeat.colorIdx).not.toBe(targetAiColor);
 
     const unitsSel = document.getElementById('room-units-sel') as HTMLSelectElement;
     unitsSel.value = '5';

@@ -373,17 +373,17 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   if (r.watching !== 'live') {
     activeExtraRoomTags.push(`${t.watchingLabel}: ${r.watching === 'delayed' ? t.watchDelayed : t.watchOff}`);
   }
-  if (!r.options.terrainDeformation) activeExtraRoomTags.push(L('No Terrain Deform', '无地形变形', 'Keine Verformung', 'ปิดยุบพื้น', 'Tắt biến dạng'));
+  if (r.options.terrainDeformation) activeExtraRoomTags.push(t.optTerrainDeform);
   if (r.options.buildingQueue) activeExtraRoomTags.push(t.optBuildingQueue);
-  if (!r.allowSpectators) activeExtraRoomTags.push(L('No Spectators', '禁观战', 'Keine Zuschauer', 'ห้ามผู้ชม', 'Cấm khán giả'));
+  if (roomMode.observers_allowed && !r.allowSpectators) activeExtraRoomTags.push(L('No Spectators', '禁观战', 'Keine Zuschauer', 'ห้ามผู้ชม', 'Cấm khán giả'));
   if (r.options.techLevel !== 10) activeExtraRoomTags.push(`TL ${r.options.techLevel}`);
-  if (!r.options.bases) activeExtraRoomTags.push(L('No Bases', '无基地', 'Keine Basen', 'ไม่มีฐาน', 'Không căn cứ'));
+  if (!roomMode.requires_bases && !r.options.bases) activeExtraRoomTags.push(L('No Bases', '无基地', 'Keine Basen', 'ไม่มีฐาน', 'Không căn cứ'));
   if (!r.options.bridgesDestroyable) activeExtraRoomTags.push(L('Solid Bridges', '桥梁不可毁', 'Feste Brücken', 'สะพานไม่พัง', 'Cầu bất tử'));
   if (r.options.fogOfWar) activeExtraRoomTags.push(tr().engineUi.optFogOfWar);
   if (r.options.multiEngineer) activeExtraRoomTags.push(tr().engineUi.optMultiEngineer);
   if (r.options.harvesterTruce) activeExtraRoomTags.push(tr().engineUi.optHarvesterTruce);
-  if (!r.options.noHarvesterAutoAttack) activeExtraRoomTags.push(L('Harv Auto-Attack', '采矿车自动攻击', 'Sammler-Autoangriff', 'รถแร่ยิงอัตโนมัติ', 'Xe mỏ tự bắn'));
-  if (!r.options.allyChangeAllowed) activeExtraRoomTags.push(L('No Allies', '禁结盟', 'Keine Bündnisse', 'ห้ามพันธมิตร', 'Cấm liên minh'));
+  if (r.options.noHarvesterAutoAttack) activeExtraRoomTags.push(t.optNoHarv);
+  if (roomOnlineMode.allies_allowed && !r.options.allyChangeAllowed) activeExtraRoomTags.push(L('No Allies', '禁结盟', 'Keine Bündnisse', 'ห้ามพันธมิตร', 'Cấm liên minh'));
   if (r.options.extraUpgradeCrates) activeExtraRoomTags.push(t.optExtraUpgradeCrates);
 
   const groups =
@@ -797,6 +797,14 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           <span class="w-12 shrink-0"></span>
         </div>
         <div data-scroll-key="room-more-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-xs">
+          ${
+            missingRoomMap
+              ? `<div class="p-2.5 rounded-[3px] bg-[#2a1d06]/85 border border-[#f59e0b]/55 flex items-center justify-between gap-2 text-xs text-[#fde68a]">
+                  <span>${esc(L('Missing room map locally — download to sync readiness', '本地缺少该房间地图，需下载后才能准备就绪', 'Raumkarte fehlt lokal — zum Bereitmachen herunterladen', 'ยังไม่มีแผนที่ของห้องนี้ในเครื่อง — กรุณาดาวน์โหลดเพื่อซิงค์ความพร้อม', 'Chưa có bản đồ phòng trên máy — hãy tải về để đồng bộ sẵn sàng'))}</span>
+                  <button id="room-dl-map-btn" class="btn-amber h-7 px-3 rounded-[3px] font-bold uppercase cursor-pointer shrink-0">${esc(tr().library.download)}</button>
+                </div>`
+              : ''
+          }
           <div class="recessed-panel rounded-[3px] p-3 space-y-2">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
               <label class="flex items-center justify-between gap-2 min-w-0 text-[#98bce4]">
@@ -870,7 +878,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           <div class="recessed-panel rounded-[3px] p-3 space-y-1.5">
             <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7ca4cc]">${esc(L('Additional Rules', '附加规则', 'Zusätzliche Regeln', 'กฎเพิ่มเติม', 'Quy tắc bổ sung'))}</div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
-              ${renderRoomSwitch('data-opt-toggle="bases"', tr().engineUi.optBases, r.options.bases, !isHost)}
+              ${renderRoomSwitch('data-opt-toggle="bases"', tr().engineUi.optBases, roomMode.requires_bases ? true : r.options.bases, !isHost || roomMode.requires_bases)}
               ${renderRoomSwitch('data-opt-toggle="bridgesDestroyable"', tr().engineUi.optBridgeDestroy, r.options.bridgesDestroyable, !isHost)}
               ${renderRoomSwitch('data-opt-toggle="fogOfWar"', tr().engineUi.optFogOfWar, r.options.fogOfWar, !isHost)}
               ${renderRoomSwitch('data-opt-toggle="multiEngineer"', tr().engineUi.optMultiEngineer, r.options.multiEngineer, !isHost)}
@@ -1293,12 +1301,26 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             inUseLabel: L('In use', '已使用', 'Belegt', 'ถูกใช้แล้ว', 'Đang dùng'),
             onSelectColor: (pickedIndex) => {
               if (!s.colorRandom && s.colorIdx === pickedIndex) return;
+              const wasRandom = Boolean(s.colorRandom);
               const prevColor = s.colorIdx;
               if (isHost && state.activeRoom.seats.length <= palette.length) {
                 const otherAi = state.activeRoom.seats.find(
                   (x) => x.id !== s.id && x.isAi && !x.colorRandom && x.colorIdx === pickedIndex
                 );
-                if (otherAi) otherAi.colorIdx = prevColor;
+                if (otherAi) {
+                  const usedAfterPick = new Set<number>([pickedIndex]);
+                  for (const seat of state.activeRoom.seats) {
+                    if (seat.id !== s.id && seat.id !== otherAi.id && !seat.colorRandom) {
+                      usedAfterPick.add(seat.colorIdx);
+                    }
+                  }
+                  if (!wasRandom && prevColor !== pickedIndex && !usedAfterPick.has(prevColor)) {
+                    otherAi.colorIdx = prevColor;
+                  } else {
+                    const free = palette.find((c) => !usedAfterPick.has(c.index));
+                    if (free) otherAi.colorIdx = free.index;
+                  }
+                }
               }
               s.colorIdx = pickedIndex;
               s.colorRandom = false;
@@ -1364,6 +1386,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (optToggleEl?.dataset.optToggle) {
         if (liveRoom && !isHost) return;
         const k = optToggleEl.dataset.optToggle as keyof typeof state.activeRoom.options;
+        if (k === 'bases' && roomMode.requires_bases) return;
+        if ((k === 'buildOffAlly' || k === 'allyChangeAllowed') && !roomOnlineMode.allies_allowed) return;
         const cur = state.activeRoom.options[k];
         if (typeof cur === 'boolean') {
           (state.activeRoom.options[k] as boolean) = !cur;
