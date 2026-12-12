@@ -60,17 +60,19 @@ pub fn install_dialog(
     let positions = volume_positions(settings);
     let rows = audio
         .theme
-        .entries()
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| audio.theme.is_allowed(*index as i32))
+        .selectable_tracks()
         .enumerate()
         .map(|(row, (index, entry))| {
-            let text = strings.text(&entry.name_key);
+            let text = if entry.name_key.is_empty() {
+                // Custom tracks use their filename stem directly.
+                entry.key.clone()
+            } else {
+                strings.text(&entry.name_key)
+            };
             // Retail localized track name buffer holds up to 63 UTF-16 code units.
             let name = String::from_utf16_lossy(&text.encode_utf16().take(63).collect::<Vec<_>>());
             SoundTrackRow {
-                theme_index: index as i32,
+                theme_index: index,
                 text: format!(
                     "{:02} - {} [{}:{:02}]",
                     row + 1,
