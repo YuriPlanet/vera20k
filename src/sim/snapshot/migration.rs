@@ -361,11 +361,16 @@ const TIMER_BLINK_COLOR_FIVE: &[u8] = &[5, 0, 0, 0];
 /// so their infantry convert with none and take `[General]`, as those matches
 /// played.
 const PHOBOS_PRONE_SPEED_AND_LAND_ONLY: u32 = 0xEF9A_0D92;
+/// The writer after Phobos' `DestroyAnim.Random=` was added to processed
+/// techno references. Old saves leave that optional field as `None`.
+const PHOBOS_DESTROY_ANIM: u32 = 0xA024_1FB6;
+const DESTROY_ANIM_RANDOM_FIELD: (&str, &[&str]) =
+    ("TechnoTypeReferences", &["destroy_anim_random"]);
 const INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY: (&str, &[&str]) =
     ("InfantryArt", &["secondary_fire_sequence_land_only"]);
-// The merged writer stores main's prone-speed fields and this branch's
-// keep-target latch; its test build's added overlay fields give the layout
-// the frozen save check and players on this build name.
+// The merged writer stores main's destroy-anim reference and prone-speed
+// fields together with this branch's keep-target latch; its test build's
+// overlay fields give the layout the frozen save check names.
 const PHOBOS_PRONE_SPEED_AND_KEEP_TARGET: u32 = 0xA77B_E06C;
 const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
 const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
@@ -388,7 +393,8 @@ macro_rules! with_projectile_and_missing_cameo {
         &[$($field,)* PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER, MISSING_CAMEO_FIELD,
           TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
           TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD,
-          INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY, KEEP_TARGET_ON_MOVE_FIELD]
+          INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY, DESTROY_ANIM_RANDOM_FIELD,
+          KEEP_TARGET_ON_MOVE_FIELD]
     };
 }
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
@@ -2471,6 +2477,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_VEINHOLE_WEEDS
         | PHOBOS_TEAM_CONSIDERED_AS
         | PHOBOS_TIMER_BLINK_COLOR
+        | PHOBOS_DESTROY_ANIM
         | PHOBOS_KEEP_TARGET_ON_MOVE
         | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
         | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET => &[],
@@ -2485,13 +2492,19 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET {
         &[]
     } else if source == PHOBOS_KEEP_TARGET_ON_MOVE {
-        &[INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY]
-    } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
+        &[
+            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            DESTROY_ANIM_RANDOM_FIELD,
+        ]
+    } else if source == PHOBOS_DESTROY_ANIM {
         &[KEEP_TARGET_ON_MOVE_FIELD]
+    } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
+        &[DESTROY_ANIM_RANDOM_FIELD, KEEP_TARGET_ON_MOVE_FIELD]
     } else if source == PHOBOS_TEAM_CONSIDERED_AS {
         &[
             TIMER_BLINK_COLOR_FIELD,
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
         ]
     } else if source == PHOBOS_MISSING_CAMEO {
@@ -2503,6 +2516,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TEAM_CONSIDERED_AS,
             TIMER_BLINK_COLOR_FIELD,
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
         ]
     } else if source == PROJECTILE_PHOBOS_FIELDS {
@@ -2515,6 +2529,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TEAM_CONSIDERED_AS,
             TIMER_BLINK_COLOR_FIELD,
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
         ]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
@@ -2586,15 +2601,19 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TEAM_CONSIDERED_AS,
             TIMER_BLINK_COLOR_FIELD,
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
         ]
     } else if source == PHOBOS_TIMER_BLINK_COLOR {
-        // It has every timer field; only the prone ART answer and this
-        // branch's latch are newer.
+        // It has every timer field; only the prone ART answer and both newer
+        // fields are absent.
         &[
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+            DESTROY_ANIM_RANDOM_FIELD,
             KEEP_TARGET_ON_MOVE_FIELD,
         ]
+    } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
+        &[DESTROY_ANIM_RANDOM_FIELD, KEEP_TARGET_ON_MOVE_FIELD]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -3026,6 +3045,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3059,6 +3079,7 @@ mod tests {
             &[
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3082,6 +3103,51 @@ mod tests {
         assert_eq!(decoded.timer_blink_color_scheme(), 5);
     }
 
+    /// The prone-speed writer predates the optional DestroyAnim.Random answer
+    /// and this branch's keep-target latch.
+    #[test]
+    fn the_prone_speed_writer_lacks_the_destroy_anim_and_keep_answers() {
+        let previous =
+            previous_layout(PHOBOS_PRONE_SPEED_AND_LAND_ONLY).expect("the prone-speed writer");
+        assert_eq!(
+            previous.common_absent_fields,
+            &[DESTROY_ANIM_RANDOM_FIELD, KEEP_TARGET_ON_MOVE_FIELD]
+        );
+    }
+
+    /// An old world leaves the optional answer unset, so the General answer
+    /// keeps deciding.
+    #[test]
+    fn the_prone_speed_writer_converts_destroy_anim_random_to_none() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let previous =
+            previous_layout(PHOBOS_PRONE_SPEED_AND_LAND_ONLY).expect("the prone-speed writer");
+        let processed = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nDestroyAnim.Random=no\n\
+             [VehicleTypes]\n0=T\n[T]\nImage=A\n",
+        ))
+        .process_with_fixed_art(&IniFile::from_str("[A]\n"))
+        .unwrap();
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        let rules = RuleSet::from_processed_rules(&decoded).unwrap();
+        assert_eq!(
+            rules.object("T").unwrap().phobos_destroy_anim_random,
+            None,
+            "an absent per-type answer follows [General]"
+        );
+        assert!(
+            !rules.phobos_globals.destroy_anim_random,
+            "the saved General answer still decides"
+        );
+    }
+
     /// The timer-blink writer lacks the ART image answer for the land-only
     /// secondary sequences and the keep-target latch. Its infantry convert
     /// with none, so the `[General]` answer those matches played keeps deciding,
@@ -3099,7 +3165,8 @@ mod tests {
             previous.common_absent_fields,
             &[
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                KEEP_TARGET_ON_MOVE_FIELD
+                DESTROY_ANIM_RANDOM_FIELD,
+                KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
@@ -3194,6 +3261,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3302,6 +3370,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3351,6 +3420,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3390,6 +3460,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3420,6 +3491,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3451,6 +3523,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3491,6 +3564,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3532,6 +3606,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3590,6 +3665,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3648,6 +3724,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3695,6 +3772,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
@@ -3738,6 +3816,7 @@ mod tests {
                 TEAM_CONSIDERED_AS,
                 TIMER_BLINK_COLOR_FIELD,
                 INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
+                DESTROY_ANIM_RANDOM_FIELD,
                 KEEP_TARGET_ON_MOVE_FIELD,
             ]
         );
