@@ -2277,6 +2277,10 @@ fn advance_one_simulation_frame(
         // the cursor's kept answers, which ask the live world. Answered now,
         // with the world home, they are one tick late at most however many
         // ticks in a row are lent; no draw may find the world home between.
+        // As in the draw (`render_game`), a lookup they make that misses
+        // stamps a private word, never the process's Dummy, until the world
+        // is lent.
+        let asking = state.process_assets.shared_cell_dummy.detach();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
             state.frontend.chrome.screen(),
@@ -2328,6 +2332,7 @@ fn advance_one_simulation_frame(
             .match_state
             .match_presentation
             .prepare_lend(&mut state.match_state.sim_runtime);
+        drop(asking);
         state
             .match_state
             .sim_runtime

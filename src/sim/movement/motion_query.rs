@@ -123,12 +123,7 @@ pub(crate) fn blocker_motion_and_slot_a4(entity: &GameEntity) -> (Option<bool>, 
     let slot_a4 = TrackFamily::from_kind(kind)
         .and_then(|family| locomotor.track_progress(family))
         .is_some_and(|track| {
-            let path_head = entity
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .first()
-                .copied();
+            let path_head = entity.navigation.path_replay().first_direction();
             super::drive_track::occupant_can_use_track(&track, path_head)
         });
     (moving, slot_a4)
@@ -150,11 +145,7 @@ pub(crate) fn ground_process_rests(entity: &GameEntity, binary_frame: u32) -> bo
         || entity.lift.may_end()
         || entity.navigation.nav_com().is_some()
         || entity.navigation.destination_setter_owed()
-        || !entity
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .is_empty()
+        || entity.navigation.path_replay().first_direction().is_some()
         || entity.foot_speed.speed_fraction_is_positive()
         || entity.navigation.path_runtime().scold_latch_raw() != 0
         || entity.body_facing.is_rotating(binary_frame)
@@ -218,6 +209,6 @@ pub(crate) fn is_really_moving_now(
     }
 }
 
-#[cfg(all(test, any(tests_sim_movement, tests_sim_world_c_o)))]
+#[cfg(all(test, any(tests_sim_motion, tests_sim_world_c_o)))]
 #[path = "motion_query_tests.rs"]
 pub(crate) mod tests;

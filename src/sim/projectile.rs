@@ -3132,6 +3132,7 @@ fn ordinary_motion_candidate(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(tests_sim_p_s)]
 #[test]
 fn original_ordinary_repeated_live_gravity_preserves_both_coordinate_versions() {
     use crate::util::native_x87::NativeF64Bits;
@@ -3233,6 +3234,7 @@ fn vertical_velocity_ramp(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(tests_sim_p_s)]
 #[test]
 fn original_vertical_repeated_motion_preserves_binary64_and_integer_add_order() {
     use crate::util::native_x87::NativeF64Bits;

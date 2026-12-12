@@ -461,9 +461,20 @@ impl PassWindow {
     }
 }
 
+#[path = "formation_arrival.rs"]
+pub(super) mod formation_arrival;
+#[path = "vehicle_files.rs"]
+mod vehicle_files;
+
 /// The path searches waiting for the next frame, and this frame's answers.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PathBatch {
+    #[serde(default)]
+    arrivals: BTreeMap<u64, formation_arrival::Arrival>,
+    /// Ordering for groups approaching a barrier. Unlike a ready
+    /// answer, the order must survive across ticks and save/load.
+    #[serde(default)]
+    files: BTreeMap<u64, vehicle_files::Entry>,
     /// Foots whose request waited this frame, and which request each repeats.
     pending: Vec<(u64, WaitingRequest)>,
     /// The urgency of each code-2 re-path the last pass left out, which the
@@ -535,6 +546,14 @@ impl std::hash::Hash for PathBatch {
         }
         if self.next_repath != [0; 2] {
             self.next_repath.hash(hasher);
+        }
+        if !self.files.is_empty() {
+            b"vehicle-files".hash(hasher);
+            self.files.hash(hasher);
+        }
+        if !self.arrivals.is_empty() {
+            b"formation-arrivals".hash(hasher);
+            self.arrivals.hash(hasher);
         }
     }
 }
@@ -680,6 +699,7 @@ struct ReadySlot {
 struct BatchedSearch {
     key: FootSearchKey,
     found: Result<Vec<i32>, MovePathFailure>,
+    files: Option<crate::sim::pathfinding::FileApproach>,
 }
 
 /// What a core search reads from its request and its mover besides the
@@ -726,6 +746,8 @@ struct FootSearchKey {
     movement_zone: MovementZone,
     /// The mover's half of AStar's allowHS.
     allow_zone_hierarchy: bool,
+    /// A newly attached follower needs the route's final direction.
+    corridor_allowed: bool,
     threat_coefficient: u64,
     owner: InternedId,
     veterancy: u16,
@@ -906,7 +928,93 @@ pub(super) fn defer_path_search_in(
     true
 }
 
+/// The first search pass precedes the driver's mission promotion. A
+/// plain ground move queued on an idle guard has the same entry rules
+/// as the move itself. Include that pending order when forming files
+/// without changing mission timing or admitting a step.
+pub(super) fn corridor_move(actor: &GameEntity) -> bool {
+    actor.mission.effective().known() == Some(MissionType::Move)
+        || (actor.mission.current().known() == Some(MissionType::Guard)
+            && actor.mission.queued().known() == Some(MissionType::Move)
+            && actor.category() == EntityCategory::Unit
+            && matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { .. }))
+            && actor.attack_target.target().is_none()
+            && actor.navigation.nav_queue().is_empty()
+            && actor
+                .locomotor
+                .as_ref()
+                .is_some_and(|l| l.active_kind() == LocomotorKind::Drive))
+}
+
 impl PathBatch {
+    /// A cell move is committed before the next live pass. Enrol a
+    /// stationary driver in that pass instead of spending its first
+    /// turn asking for a route. The ordinary budget, live search key,
+    /// heading and cell checks still decide whether the route is used.
+    pub(crate) fn prepare_move(
+        &mut self,
+        actor: &GameEntity,
+        terrain: Option<&ResolvedTerrainGrid>,
+        frame: u32,
+        interner: &StringInterner,
+        rules: &RuleSet,
+    ) {
+        let Some(loco) = actor.locomotor.as_ref() else {
+            return;
+        };
+        if loco.active_kind() != LocomotorKind::Drive
+            || actor.on_bridge()
+            || actor.unit_follower().is_some()
+            || !actor.is_live_on_map()
+            || actor.active_tube().is_some()
+            || actor.seldom.tether.partner().is_some()
+            || !actor.navigation.nav_queue().is_empty()
+        {
+            return;
+        }
+        let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
+            return;
+        };
+        let Some(dest) = no_queue_destination(actor) else {
+            return;
+        };
+        let (start, goal) = super::movement_tick::core_search_cells(actor, dest, terrain);
+        if start != goal && goal == (rx, ry) {
+            // A redirect replaces the slot immediately, even when the
+            // driver must finish a track before it can request a route.
+            // That track's head still belongs to the previous order.
+            let moving = actor.navigation.path_replay().first_direction().is_some()
+                || loco
+                    .track_progress(super::track_process::TrackFamily::Drive)
+                    .is_some_and(|p| p.turn_index() >= 0);
+            let start = if moving {
+                (actor.position.rx(), actor.position.ry())
+            } else {
+                start
+            };
+            let distance = u32::from(start.0.abs_diff(rx).max(start.1.abs_diff(ry)));
+            let window = crate::sim::components::FIND_PATH_WINDOW_WORDS as u32;
+            if distance > window
+                && let Some(obj) = interner.object_type(actor.type_ref(), rules)
+                && !obj.is_train
+            {
+                let speed = crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed);
+                if speed > 0 {
+                    let travel = (distance + 2 * window).max(4 * window);
+                    let timeout = (travel * 256).div_ceil(speed as u32);
+                    self.arrivals.insert(
+                        actor.stable_id(),
+                        formation_arrival::Arrival::new(actor.owner(), goal, frame, timeout),
+                    );
+                }
+            }
+            if !moving {
+                self.pending
+                    .push((actor.stable_id(), WaitingRequest::NoQueue));
+            }
+        }
+    }
+
     /// The request `id`'s `request` registers as: a code-2 re-path the last
     /// pass left out keeps the urgency it had, and a no-queue request of a
     /// Foot whose recursion it left out registers as that recursion. Asking
@@ -1160,6 +1268,28 @@ impl Simulation {
         };
         let started = Instant::now();
         batch.ready.clear();
+        if !batch.files.is_empty() {
+            let grid = self.map.path_grid.as_deref();
+            batch.files.retain(|&id, entry| {
+                if !rules.general.astar_corridor {
+                    return false;
+                }
+                if entry.active(&self.substrate.entities, id, grid, frame) {
+                    return true;
+                }
+                if let Some(grid) = grid
+                    && let Some(actor) = self.substrate.entities.get(id)
+                    && let Some(keep) = entry.reroute_after(actor, grid)
+                    && let Some(actor) = self.substrate.entities.get_mut(id)
+                {
+                    // The track already in motion and the order survive.
+                    // End only the pending queue before the closed lane.
+                    let queue = actor.navigation.path_replay_mut();
+                    queue.terminate_at(usize::from(queue.cursor()) + keep);
+                }
+                false
+            });
+        }
         #[cfg(any(test, feature = "test-support"))]
         batch.answered.clear();
         // Last pass's left-outs went into this frame's registrations.
@@ -1232,6 +1362,27 @@ impl Simulation {
         for (id, request) in turn {
             match turns.next().unwrap_or(Turn::Searched(None)) {
                 Turn::Searched(answer) => {
+                    if request == WaitingRequest::NoQueue
+                        && let Some(route) = &answer
+                        && let Some(files) = route.files
+                        && route.found.as_ref().is_ok_and(|steps| !steps.is_empty())
+                        && let Some(entry) = vehicle_files::Entry::new(
+                            files,
+                            &route.key,
+                            frame,
+                            &self.interner,
+                            rules,
+                        )
+                        && entry.active(
+                            &self.substrate.entities,
+                            id,
+                            self.map.path_grid.as_deref(),
+                            frame,
+                        )
+                    {
+                        batch.arrivals.entry(id).or_insert_with(|| entry.arrival());
+                        batch.files.entry(id).or_insert(entry);
+                    }
                     let slot = ReadySlot {
                         claimed: false,
                         request,
@@ -1736,7 +1887,7 @@ fn batched_search(
         let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
         threat_memos.get_prepared(zones.hierarchy_generation(), &key)
     });
-    let (found, read_own_cell) = foot_core_search(
+    let (found, read_own_cell, files) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1776,6 +1927,7 @@ fn batched_search(
         return None;
     }
     Some(BatchedSearch {
+        files,
         key: foot_search_key(
             playfield_bounds,
             entities,
@@ -1842,7 +1994,11 @@ fn foot_search_key(
     // passive tests read the one the type name finds.
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
     let is_train = interner.object_type(actor.type_ref(), rules)?.is_train;
-    let mission = actor.mission.effective();
+    let mission = if rules.general.astar_corridor && !is_train && corridor_move(actor) {
+        MissionId::from_known(MissionType::Move)
+    } else {
+        actor.mission.effective()
+    };
     let reads = search_reads(actor, interner, rules)?;
     let (start, goal) = super::movement_tick::core_search_cells(actor, goal, terrain);
     Some(FootSearchKey {
@@ -1869,6 +2025,7 @@ fn foot_search_key(
             request,
             is_train,
         ),
+        corridor_allowed: rules.general.astar_corridor && actor.unit_follower().is_none(),
         threat_coefficient: foot_path_threat_coefficient(entities, teams, id).bits(),
         owner: actor.owner(),
         veterancy: actor.veterancy.rank(),

@@ -159,9 +159,10 @@ python -m tools.cargo_run -- build --locked --release --no-default-features --bi
 A test run that names one part of one crate compiles only that part's tests:
 
 ```sh
-python -m tools.cargo_run -- test -p vera20k-core --lib sim::combat::gattling
+python -m tools.cargo_run -- test -p vera20k-sim-runtime --lib sim::combat::gattling
+python -m tools.cargo_run -- test -p vera20k-sim-runtime --lib air_motion_matches_original_queries_independently_of_orders_and_restore
 python -m tools.cargo_run -- test -p vera20k --lib app::input::camera::
-python -m tools.cargo_run --all-tests -- test -p vera20k-core --lib sim::combat::gattling
+python -m tools.cargo_run --all-tests -- test -p vera20k-sim-runtime --lib sim::combat::gattling
 python -m tools.group_tests list
 python -m tools.group_tests check
 python -m tools.group_tests tag
@@ -184,14 +185,32 @@ test module is declared
 every test as before. Only the `test-focus` feature narrows a build, to the groups
 whose features are on.
 
-The runner adds those features when every filter names a module path within
-one or two groups of one package selected with `-p`. It reads those prefixes
-from the manifests. The module ownership audit still runs alongside Cargo.
-When the selected groups already cover the crate, the runner uses the normal
-test executable and incremental cache. Libtest still receives every filter.
-Bare test names, filters spanning more than two groups, `--workspace` and
-`--all-tests` before `--` also compile all tests. A filter that matches no tests
-exits 101.
+For one package selected with `-p`, use filters starting with the complete
+module root, such as `sim::movement::`. The runner reads the manifest and
+selects at most two independent groups. A parent Cargo feature can include
+a smaller group. For example, movement includes the motion queries, driving,
+jumpjet and locomotor tests. Editing one of these modules still runs the
+broader movement checks in the fast PR plan. A whole-crate selection reuses
+the ordinary test executable and incremental cache.
+
+A single short name on a default-feature `--lib` run can also select a group.
+The runner checks for a unique literal occurrence in Rust source, including
+untracked files, and requires a direct test declaration. It checks again
+after waiting for a compile slot. A module named via `#[path]` can carry
+its own group declaration. An unresolved path alias, explicit output format
+or target runner in the environment disables short-name inference. If a
+custom runner bypasses the recorder and the result of an inferred run is
+unknown, the command fails with a diagnostic instead of repeating a test
+that may have run. Libtest gets the original filter. If the inferred
+group has no match, the runner retries with the full crate compiled. For
+`--exact`, use the complete test path.
+
+Ambiguous names, partial short names, mixed short and qualified filters,
+more than two independent groups, `--workspace` and `--all-tests` before
+`--` keep full compilation. In particular, a name beginning with
+`simulation_` cannot select a group just because it starts with `sim`.
+A run with no matching tests exits 101. The module ownership audit still
+runs alongside Cargo.
 
 Measured on the same one-value edit with the same command, with every test
 compiled and with one group (November 2026, Cargo time):
@@ -216,7 +235,9 @@ Test code that more than one group uses:
 
 - A test module that code outside the groups uses (a `#[cfg(test)]` function or
   impl in production files) is marked `#[cfg(test)] // shared by test groups` and
-  compiles in every test build.
+  compiles in every test build. Keep shared helpers available and put the
+  owning cfg (for example `#[cfg(tests_sim_world_c_o)]`) on the test
+  functions or private test submodules in that file.
 - A test module another group's tests use lists that group after its own:
   `#[cfg(all(test, any(tests_sim_h_o, tests_sim_movement)))]`.
   `python -m tools.group_tests lend <test module path> <group>` writes it, and
@@ -277,6 +298,10 @@ hosts two unlabelled native builds can overlap in different worktrees.
   use the same cache root and policy. Admission requires free space above
   the reserve equal to the retention headroom, capped at 2 GiB when both
   profiles are warm. The runner reports the worker limit when it shares.
+- When either job finishes, a waiting warm job can take the open slot
+  under the same checks and worker limits. A surviving second job must
+  hold a live ownership lock for this handoff. Older runners without it
+  finish before another pair can start.
 - Set `VERA20K_SERIAL_CARGO=1` for exclusive compilation. Explicit Cargo job
   counts, target overrides, other profiles, labels, maintenance, Windows
   and older runners retain exclusive compilation.
@@ -625,6 +650,16 @@ history hash tests. After each native `--profile fast --bin vera20k` build it
 uses `--resolve` and verifies the tag in the game's `--version` output outside
 the timed interval. These are build latencies. Measure gameplay with
 `tools.scale_bench`.
+
+Use `--motion` to replace the pathfinding edit with a fresh marker in the
+movement query. The harness runs the corresponding test by short name,
+checks the marker and the passing case, and reports the compiled test count
+as `registered`. For a slot handoff, use `--refill-tree "$THIRD_TREE"`
+instead. This requires a third clean detached worktree at the same commit.
+Each round starts a pathfinding test, then a playable build, then another
+pathfinding test from the third tree. Check the game joined the first test
+before interpreting the third test's wait. A third request still allows
+at most two compilers at once.
 
 On an Apple M4 Mac mini with 16 GB of RAM, Python 3.13.2 and Rust 1.98.1,
 both trials used `d588e6c6a7` for the sources and baseline runner and

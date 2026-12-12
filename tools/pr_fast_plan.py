@@ -440,7 +440,9 @@ def plan_for_files(
     for package, groups in found.items():
         if package in (CLIENT, 'vera20k-arch-guards') or not groups:
             continue
-        if len(groups) > MAX_DIFF_GROUPS:
+        # A movement run already builds its motion subgroup. Count only
+        # independent groups against the cap, preserving all libtest filters.
+        if len(crates[package].required_groups(groups)) > MAX_DIFF_GROUPS:
             notes.append(
                 f'PR touches {len(groups)} {package} test groups (> {MAX_DIFF_GROUPS}); '
                 f'skipping diff-scoped {package} tests to keep PR CI fast'

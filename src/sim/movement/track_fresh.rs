@@ -172,13 +172,94 @@ struct FreshCall<'a> {
     frame_effects: FrameEffects<'a>,
 }
 
+#[inline]
 fn path_word(entity: &GameEntity, index: usize) -> Option<u8> {
-    entity
-        .navigation
-        .path_replay()
-        .remaining_directions()
-        .get(index)
-        .copied()
+    let queue = entity.navigation.path_replay();
+    if index == 0 {
+        queue.first_direction()
+    } else {
+        queue.remaining_directions().get(index).copied()
+    }
+}
+
+/// A short wait behind a friendly vehicle already leaving along this
+/// line costs less than braking, turning and driving out of the lane.
+/// Never change entry permission or the deadline for an urgent retry.
+pub(super) fn clearing_lane(
+    grid: Option<&PathGrid>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    driver: &GameEntity,
+    cell: (i16, i16),
+    direction: u8,
+    frame: u32,
+) -> bool {
+    if direction >= 8
+        || driver.unit_follower().is_some()
+        || !super::path_batch::corridor_move(driver)
+    {
+        return false;
+    }
+    let deck = driver.on_bridge();
+    if (deck && direction % 2 != 0) || (!deck && path_word(driver, 1) != Some(direction)) {
+        return false;
+    }
+    let Some(peers) = occupancy.get(cell.0 as u16, cell.1 as u16) else {
+        return false;
+    };
+    let layer = if deck {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    peers.iter_layer(layer).any(|p| {
+        if p.entity_id == driver.stable_id() || p.is_building {
+            return false;
+        }
+        let Some(other) = entities.get(p.entity_id) else {
+            return false;
+        };
+        if driver.owner() != other.owner()
+            || other.category() != EntityCategory::Unit
+            || other.on_bridge() != deck
+        {
+            return false;
+        }
+        let headed =
+            crate::util::direction_tables::dir_from_facing16(other.body_facing_current(frame))
+                == direction;
+        let continuing = path_word(other, 0) == Some(direction);
+        let rolling = other
+            .locomotor
+            .as_ref()
+            .and_then(|l| l.track_progress(TrackFamily::Drive))
+            .is_some_and(|p| p.turn_index() >= 0);
+        if deck {
+            return continuing || (rolling && headed);
+        }
+        // On the ground keep the queue only while the driver ahead
+        // is heading the same way, the orders are still parallel and
+        // the next stretch has space on both sides.
+        let route = |e: &GameEntity| {
+            let NavTargetRef::Cell { rx, ry } = e.navigation.nav_com()? else {
+                return None;
+            };
+            Some(((e.position.rx(), e.position.ry()), (rx, ry)))
+        };
+        headed
+            && (continuing || rolling)
+            && route(driver)
+                .zip(route(other))
+                .is_some_and(|(mine, theirs)| {
+                    grid.is_some_and(|g| {
+                        g.can_follow_on_ground(
+                            mine,
+                            theirs,
+                            crate::sim::components::FIND_PATH_WINDOW_WORDS as u16,
+                        )
+                    })
+                })
+    })
 }
 
 impl Simulation {
@@ -269,52 +350,20 @@ impl Simulation {
         } else {
             None
         };
-        match head {
-            //4B281C: the no-queue arm and its continuations (track_path).
-            None => self.track_no_queue_arm(call),
-            Some(direction) => self.track_fresh_arm(call, direction),
+        if let Some(direction) = head {
+            return self.track_fresh_arm(call, direction);
         }
-    }
-
-    /// 0x4B281C..0x4B2845 then track_path's request and continuations. A found
-    /// route resumes head selection in the same call (0x4B3282..0x4B3298).
-    fn track_no_queue_arm(&mut self, call: &mut FreshCall<'_>) -> Result<bool, String> {
-        let id = call.id;
-        let frame = self.session.binary_frame() as i32;
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Drive/Ship no-queue owner")?;
-        //4B281C..4B2845: the Foot+640 exact-zero wait.
-        if !actor
-            .navigation
-            .path_runtime()
-            .movement_timer()
-            .expired(frame)
-        {
-            return Ok(false);
-        }
-        let destination = track_destination(actor).ok_or("no-queue arm without destination")?;
-        // A batched request (outer no-queue, retry recursion, or second-stage
-        // code-4/5 re-entry) waits for the next frame's batch as if the timer
-        // still ran (`path_batch`, a sim-scale deviation), unless it heads for
-        // the Foot's own cell. A recursion registers as that recursion, and
-        // the request that takes its answer resumes with the recursion's
-        // arguments.
-        let resumed = answered_recursion(self.path_batch.as_ref(), id)
-            .and_then(ProcessMovementArgs::of_recursion);
-        if Self::defer_path_search(
+        let Some((destination, args)) = track_no_queue_arm(
             &mut self.path_batch,
-            &self.map.resolved_terrain,
-            &self.map.overlay_grid,
             &self.substrate.entities,
+            &self.map,
+            self.session.binary_frame() as i32,
             id,
-            call.args.waiting_request(),
-        ) {
+            call.args,
+        )?
+        else {
             return Ok(false);
-        }
-        let args = resumed.unwrap_or(call.args);
+        };
         let call = &mut call.with_args(args);
         let request = track_path_request(
             self.playfield_bounds(),
@@ -344,6 +393,50 @@ impl Simulation {
             }
         }
     }
+}
+
+/// A driver with no directions can wait, register a search, or resume
+/// with the arguments saved when its request was deferred.
+fn track_no_queue_arm(
+    batch: &mut Option<super::path_batch::PathBatch>,
+    entities: &EntityStore,
+    map: &WorldMap,
+    frame: i32,
+    id: u64,
+    args: ProcessMovementArgs,
+) -> Result<Option<(DriveCoord, ProcessMovementArgs)>, String> {
+    let actor = entities
+        .get(id)
+        .ok_or("retired Drive/Ship no-queue owner")?;
+    //4B281C..4B2845: the Foot+640 exact-zero wait.
+    if !actor
+        .navigation
+        .path_runtime()
+        .movement_timer()
+        .expired(frame)
+    {
+        return Ok(None);
+    }
+    let destination = track_destination(actor).ok_or("no-queue arm without destination")?;
+    // A batched request (outer no-queue, retry recursion, or second-stage
+    // code-4/5 re-entry) waits for the next frame's batch as if the timer
+    // still ran (`path_batch`, a sim-scale deviation), unless it heads for
+    // the Foot's own cell. A recursion registers as that recursion, and
+    // the request that takes its answer resumes with the recursion's
+    // arguments.
+    let resumed =
+        answered_recursion(batch.as_ref(), id).and_then(ProcessMovementArgs::of_recursion);
+    if super::path_batch::defer_path_search_in(
+        batch,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        entities,
+        id,
+        args.waiting_request(),
+    ) {
+        return Ok(None);
+    }
+    Ok(Some((destination, resumed.unwrap_or(args))))
 }
 
 fn track_path_request(
@@ -424,6 +517,13 @@ impl Simulation {
                 id,
                 u16::from(direction) << 13,
             );
+            return Ok(false);
+        }
+        if self
+            .path_batch
+            .as_ref()
+            .is_some_and(|batch| batch.file_waiting(actor, frame))
+        {
             return Ok(false);
         }
         //4B345B..4B34D1: Mark0, Unit+1AC(cell, dir, height, 0, 1), Mark1.
@@ -606,7 +706,23 @@ impl Simulation {
                 self.stop_or_take_next_waypoint(id, rules, &mut call.frame_effects);
                 Ok(false)
             }
-            FreshDispatch::BlockedDelay => self.track_blocked_delay(call),
+            FreshDispatch::BlockedDelay => {
+                let following = rules.general.astar_corridor
+                    && !object.is_train
+                    && call.family == TrackFamily::Drive
+                    && self.substrate.entities.get(id).is_some_and(|driver| {
+                        clearing_lane(
+                            self.map.path_grid.as_deref(),
+                            &self.substrate.occupancy,
+                            &self.substrate.entities,
+                            driver,
+                            cell,
+                            direction,
+                            frame,
+                        )
+                    });
+                self.track_blocked_delay(call, following)
+            }
             FreshDispatch::Gate { .. } => {
                 //4B35EC..4B3602: the gate question, answer discarded.
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
@@ -723,7 +839,11 @@ impl Simulation {
     }
 
     /// 0x4B3607..0x4B3A94: the first candidate's code-2 ladder.
-    fn track_blocked_delay(&mut self, call: &mut FreshCall<'_>) -> Result<bool, String> {
+    fn track_blocked_delay(
+        &mut self,
+        call: &mut FreshCall<'_>,
+        following: bool,
+    ) -> Result<bool, String> {
         let id = call.id;
         let rules = call.rules;
         let frame = self.session.binary_frame();
@@ -744,6 +864,18 @@ impl Simulation {
         //4B36BC..4B36EF / 4B39D1..4B3A0E: urgency 2 once the latched
         //blockage timer expired, else 1; Find_Path(cell(destination), 0, u).
         let urgency = runtime.code2_urgency(frame);
+        // Keep the queued directions while the file is moving. A sustained
+        // blockage still escalates to the normal urgent re-path.
+        if urgency == 1
+            && (following
+                || self
+                    .path_batch
+                    .as_ref()
+                    .is_some_and(|batch| batch.follows_file(actor)))
+        {
+            self.substrate.track_first_rejected_tail(id);
+            return Ok(false);
+        }
         let destination = super::path_batch::code2_ladder_destination(actor)
             .ok_or("Drive/Ship code-2 ladder without a track locomotor")?;
         // A batched re-path waits for the next frame's batch as if the timer
@@ -1481,7 +1613,7 @@ pub(super) fn track_can_enter_with_facts(
 ) -> Result<u8, String> {
     let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
     let native_cell = terrain.native_cell_identity(cell);
-    foot_can_enter_with_facts(
+    let code = foot_can_enter_with_facts(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1507,7 +1639,65 @@ pub(super) fn track_can_enter_with_facts(
         },
         rules,
         facts,
-    )
+    )?;
+    // Two diagonals can intersect even if neither destination is
+    // occupied. Give the driver already on the crossing priority.
+    if code == 0
+        && rules.general.astar_corridor
+        && direction < 8
+        && direction % 2 != 0
+        && entities.get(id).is_some_and(|a| {
+            !a.on_bridge()
+                && a.unit_follower().is_none()
+                && a.locomotor.as_ref().is_some_and(|l| {
+                    l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Drive
+                })
+        })
+        && crossing_in_use(occupancy, entities, id, cell, direction)
+    {
+        return Ok(2);
+    }
+    Ok(code)
+}
+
+fn crossing_in_use(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    id: u64,
+    cell: (i16, i16),
+    direction: u8,
+) -> bool {
+    let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[usize::from(direction)];
+    let a = (cell.0.wrapping_sub(dx as i16), cell.1);
+    let b = (cell.0, cell.1.wrapping_sub(dy as i16));
+    let crossing = |from: (i16, i16), to: (i16, i16)| {
+        let Some(list) = occupancy.get(from.0 as u16, from.1 as u16) else {
+            return false;
+        };
+        list.iter_layer(MovementLayer::Ground).any(|p| {
+            if p.entity_id == id || p.is_building {
+                return false;
+            }
+            let Some(actor) = entities.get(p.entity_id) else {
+                return false;
+            };
+            let Some(loco) = actor.locomotor.as_ref() else {
+                return false;
+            };
+            let family = TrackFamily::Drive;
+            let (Some(track), Some(head)) = (loco.track_progress(family), loco.track_head(family))
+            else {
+                return false;
+            };
+            if track.turn_index() < 0 || actor.on_bridge() {
+                return false;
+            }
+            coord_cell(head) == to
+                || super::track_host::track_handoff_coord(family, &track, head, head.z)
+                    .is_some_and(|via| coord_cell(via) == to)
+        })
+    };
+    crossing(a, b) || crossing(b, a)
 }
 
 pub(super) fn track_object<'r>(
@@ -2197,6 +2387,115 @@ pub(super) fn fresh_heading_ready(body_facing: u16, direction: u8) -> bool {
 mod tests {
     use super::*;
     use crate::sim::mission::MissionId;
+
+    #[test]
+    fn only_a_driver_continuing_on_the_same_deck_keeps_a_follower_in_lane() {
+        use crate::sim::occupancy::CellListInsertion;
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[VehicleTypes]\n0=CAR\n[CAR]\nStrength=400\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        let driver = sim
+            .spawn_object("CAR", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let other = sim
+            .spawn_object("CAR", "Americans", 11, 10, 0, &rules)
+            .unwrap();
+        let frame = sim.session.binary_frame();
+        let a = sim.substrate.entities.get_mut(driver).unwrap();
+        a.set_on_bridge(true);
+        a.mission
+            .assign_transition(MissionId::from_known(MissionType::Move), frame);
+        let follows = |sim: &Simulation| {
+            clearing_lane(
+                None,
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                sim.substrate.entities.get(driver).unwrap(),
+                (11, 10),
+                2,
+                frame,
+            )
+        };
+        let route = |sim: &mut Simulation, dirs| {
+            sim.substrate
+                .entities
+                .get_mut(other)
+                .unwrap()
+                .navigation
+                .path_replay_mut()
+                .set_directions_for_test(dirs);
+        };
+        route(&mut sim, vec![2; 3]);
+        assert!(!follows(&sim));
+        sim.substrate.occupancy.remove(11, 10, other);
+        sim.substrate
+            .entities
+            .get_mut(other)
+            .unwrap()
+            .set_on_bridge(true);
+        sim.substrate.occupancy.add(
+            11,
+            10,
+            other,
+            MovementLayer::Bridge,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+        assert!(follows(&sim));
+        route(&mut sim, vec![6; 3]);
+        assert!(!follows(&sim));
+        route(&mut sim, Vec::new());
+        assert!(!follows(&sim));
+    }
+
+    #[test]
+    fn a_crossing_diagonal_waits_only_for_a_committed_step() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[VehicleTypes]\n0=CAR\n[CAR]\nStrength=400\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        let other = sim
+            .spawn_object("CAR", "Americans", 10, 11, 0, &rules)
+            .unwrap();
+        let crossing = |sim: &Simulation| {
+            crossing_in_use(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                0,
+                (11, 11),
+                3,
+            )
+        };
+        assert!(!crossing(&sim));
+        let set = |sim: &mut Simulation, turn, cell: (i32, i32)| {
+            let loco = sim
+                .substrate
+                .entities
+                .get_mut(other)
+                .unwrap()
+                .locomotor
+                .as_mut()
+                .unwrap();
+            assert!(loco.ensure_installed_track_state());
+            assert!(loco.store_track_head(
+                TrackFamily::Drive,
+                Some(DriveCoord {
+                    x: cell.0 * 256 + 128,
+                    y: cell.1 * 256 + 128,
+                    z: 0
+                })
+            ));
+            loco.store_track_progress(
+                TrackFamily::Drive,
+                crate::sim::components::TrackProgress::for_test(turn, 1, false, 0),
+            );
+        };
+        set(&mut sim, 9, (11, 10));
+        assert!(crossing(&sim));
+        set(&mut sim, -1, (11, 10));
+        assert!(!crossing(&sim));
+        set(&mut sim, 18, (11, 11));
+        assert!(!crossing(&sim));
+    }
 
     #[test]
     fn train_extends_its_remaining_head_toward_the_original_destination() {
