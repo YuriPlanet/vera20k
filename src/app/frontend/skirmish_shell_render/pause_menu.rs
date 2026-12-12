@@ -117,8 +117,8 @@ pub fn render_pause_menu_shell(
                 return Some(caption(pause.value_caption(slider)));
             }
             match id {
-                TITLE => Some(match menus.options_page() {
-                    Some(page) => caption((page.dialog.category().heading(), "Game Controls")),
+                TITLE => Some(match &page_layout {
+                    Some(layout) => caption((layout.page_heading(layout.category), "Game Controls")),
                     None => caption(template.title().caption()),
                 }),
                 // The common handler shows the hovered control's 6040B0 help
@@ -179,7 +179,7 @@ pub fn render_pause_menu_shell(
                 rules,
                 strings,
                 &page.dialog,
-                page_layout.scale,
+                page_layout,
                 column,
                 &[],
             );

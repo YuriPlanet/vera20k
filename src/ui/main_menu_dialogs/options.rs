@@ -292,24 +292,8 @@ pub enum LauncherButton {
     InGameKeyboard,
     /// Open Themes, including music selection and the volume sliders.
     InGameSound,
-    /// VERA's link on the in-game General page to the Experimental page: the
-    /// column's seven rows are all a 640x480 sidebar has.
+    /// Link from the in-game General page to Experimental settings.
     InGameExperimental,
-}
-
-impl LauncherButton {
-    /// Whether it sits among the page's own controls, rather than being one
-    /// of the right-hand column's.
-    pub fn on_page(self, category: Category) -> bool {
-        match self {
-            Self::InGameKeyboard | Self::InGameSound => category != Category::GameControls,
-            Self::CheckForUpdates
-            | Self::EditLayout
-            | Self::SetWindowSize
-            | Self::InGameExperimental => true,
-            _ => false,
-        }
-    }
 }
 
 /// VERA's battle zoom: the Options combo that took the place of gamemd's

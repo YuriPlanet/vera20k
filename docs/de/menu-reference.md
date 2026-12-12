@@ -126,6 +126,8 @@ Unter Windows wählt die Grafik-API-Liste der Anzeigeseite oder `GraphicsAPI=` u
 
 ## 2. In einem Spiel
 
+In der Kampagne und im Gefecht finden Sie unter **Spielsteuerung** rechts sieben Schaltflächen. Über **Oberfläche** erreichen Sie Radar, Lebensbalken und Layout, über **Maus** die Befehle und das Scrollverhalten. **Sound** öffnet die Musiktitel und Lautstärkeregler. Das Ausgabegerät finden Sie auf unterstützten Plattformen unter **Allgemein** neben der Sprache. In Netzwerkspielen bleiben die fünf Direktzugriffe und die vollständigen Optionsseiten erhalten.
+
 ```
 In a match
 ├─ In-game menu (Esc or the sidebar Options tab; pauses the local game while open)
@@ -134,8 +136,10 @@ In a match
 │   │   ├─ Keyboard → key bindings
 │   │   ├─ Display → Display Options, including Set Window Size beside Zoom (desktop)
 │   │   ├─ Gameplay → Game Options, including Connection and Game Speed in non-relay Internet matches (sent on Resume)
-│   │   ├─ General → language, menus, startup and Experimental settings
-│   │   └─ Back → pause menu
+│   │   ├─ General → language, menus, startup, Experimental and the audio output device in single player
+│   │   ├─ Interface (single player) → radar, health bars, timers and Edit Layout
+│   │   ├─ Mouse (single player, Controls on Android) → scrolling, orders, beacons, wheel zoom and queues
+│   │   └─ Back → Game Controls from a settings tab, then the pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
 │   ├─ Abort Mission → Leave / Restart (campaign) or Observe (network) / Resume Mission
 │   │      In a WOL tournament this is Surrender instead: OK / Cancel
@@ -176,7 +180,7 @@ Entfernen Sie hier ein Element, sobald es repariert ist.
 
 - Die drei Lautstärkeregler finden Sie unter „Audiooptionen“, „Musiktitel“ und in den Soundoptionen von WOL.
 - Scrollrate, Ziellinien, Versteckte Objekte anzeigen und Tooltips werden sowohl auf der Spielsteuerung als auch auf einer Optionsseite angezeigt.
-- Unter „Spielsteuerung“ stehen rechts „Sound“, „Tastatur“, „Anzeige“, „Spielablauf“ und „Allgemein“, ganz unten „Zurück“. „Sound“ öffnet „Musiktitel“. „Tastatur“ und „Musiktitel“ sind auch über „Steuerung“ und „Audiooptionen“ erreichbar.
+- In Netzwerkspielen sind „Tastatur“ und „Musiktitel“ auch über „Steuerung“ und „Audiooptionen“ erreichbar.
 - Vollbild, Leistungsstatistiken und Sprache finden Sie sowohl im Front-End-Esc-Menü als auch in den Optionen.
 - Bei Online-Spielen gibt es zwei Schieberegler für die Spielgeschwindigkeit, die unterschiedlich wirken und unterschiedliche Bereiche haben.
 

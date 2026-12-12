@@ -29,6 +29,7 @@ use crate::ui::shell::in_game_shell;
 use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageSpec};
 use crate::ui::shell::modal::{FOOTER_TEMPLATE, template_on};
 use crate::ui::shell::page::{self, PageCue, PageEvent};
+use crate::ui::shell::pause_menu::PauseMenuTemplate;
 use crate::ui::skirmish_shell::COMBO_FACE_H;
 
 mod launcher_pages;
@@ -284,7 +285,7 @@ const IN_GAME_FIRST_ROW_UNDER_FF_GROUP: i32 = IN_GAME_FIRST_ROW + 80;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OptionsSurface {
     Launcher,
-    InGame,
+    InGame(PauseMenuTemplate),
     /// The settings area above the Esc menu's footer, in device pixels.
     EscMenu(RectPx),
 }
@@ -315,6 +316,18 @@ pub struct LauncherOptionsLayout {
     density_percent: u32,
     surface: OptionsSurface,
 }
+
+/// Campaign and skirmish keep these tabs in place while changing settings.
+/// The first five are also the shortcuts on the network Game Controls page.
+pub(crate) const MATCH_TABS: [LauncherButton; 7] = [
+    LauncherButton::InGameSound,
+    LauncherButton::InGameKeyboard,
+    LauncherButton::Category(Category::Display),
+    LauncherButton::Category(Category::Gameplay),
+    LauncherButton::Category(Category::General),
+    LauncherButton::Category(Category::Interface),
+    LauncherButton::Category(Category::Controls),
+];
 
 /// Game Controls has its own layout. Keep the two speed rows level with
 /// their captions and put Tooltips beside Target Lines. Units are dialog units.
@@ -576,6 +589,39 @@ impl LauncherOptionsLayout {
         }
     }
 
+    /// Local settings share Game Controls' navigation. Network settings keep
+    /// the category column and put the child dialogs on their respective pages.
+    fn has_match_tabs(&self) -> bool {
+        self.category == Category::GameControls
+            || self.surface == OptionsSurface::InGame(PauseMenuTemplate::Offline)
+    }
+
+    pub fn button_on_page(&self, button: LauncherButton) -> bool {
+        match button {
+            LauncherButton::InGameKeyboard | LauncherButton::InGameSound => !self.has_match_tabs(),
+            LauncherButton::CheckForUpdates
+            | LauncherButton::EditLayout
+            | LauncherButton::SetWindowSize
+            | LauncherButton::InGameExperimental => true,
+            _ => false,
+        }
+    }
+
+    /// The tab label also titles its page when a single-player game is paused.
+    pub fn page_heading(&self, category: Category) -> &'static str {
+        if self.has_match_tabs() {
+            match category {
+                Category::Display => "VERA:DisplayPage",
+                Category::Gameplay => "VERA:GameplayPage",
+                Category::Interface => "VERA:InterfacePage",
+                Category::Controls if !cfg!(target_os = "android") => "VERA:MousePage",
+                _ => category.heading(),
+            }
+        } else {
+            category.heading()
+        }
+    }
+
     /// Game Controls uses the pause menu's column for its child dialogs and
     /// settings, with Back pinned to the bottom. On the Game Options page,
     /// allow room for Internet controls where the relay does not own speed.
@@ -583,7 +629,7 @@ impl LauncherOptionsLayout {
         (width, height): (i32, i32),
         column: &[RectPx],
         category: Category,
-        internet: bool,
+        template: PauseMenuTemplate,
         ff_group: bool,
         game_speed: bool,
         window: (u32, u32),
@@ -592,18 +638,11 @@ impl LauncherOptionsLayout {
         let px = |rect: RectPx| in_game_shell::ordinary_child_rect(rect, width, height);
         let mut controls = Vec::new();
         if let Some((&back, rows)) = column.split_last() {
-            let quick = [
-                LauncherButton::InGameSound,
-                LauncherButton::InGameKeyboard,
-                LauncherButton::Category(Category::Display),
-                LauncherButton::Category(Category::Gameplay),
-                LauncherButton::Category(Category::General),
-            ];
             let categories = Category::ALL.map(LauncherButton::Category);
-            let links = if category == Category::GameControls {
-                quick.as_slice()
-            } else {
-                categories.as_slice()
+            let links: &[LauncherButton] = match (template, category) {
+                (PauseMenuTemplate::Offline, _) => &MATCH_TABS,
+                (_, Category::GameControls) => &MATCH_TABS[..5],
+                _ => &categories,
             };
             for (&button, &rect) in links.iter().zip(rows) {
                 controls.push((Control::Button(button), rect));
@@ -620,7 +659,7 @@ impl LauncherOptionsLayout {
             screen: window,
             battle_frame: window,
             density_percent: 100,
-            surface: OptionsSurface::InGame,
+            surface: OptionsSurface::InGame(template),
         };
         let controls = &mut layout.controls;
         if category == Category::GameControls {
@@ -644,7 +683,7 @@ impl LauncherOptionsLayout {
                     LauncherCheckboxId::CommanderFeedback
                     | LauncherCheckboxId::OriginalAi
                     | LauncherCheckboxId::AllowCheats,
-                ) => !internet,
+                ) => template != PauseMenuTemplate::Internet,
                 _ => true,
             })
             .collect();
@@ -664,6 +703,18 @@ impl LauncherOptionsLayout {
             let x = ROW_X + 90 * i32::from(HAS_CHECK_FOR_UPDATES);
             let link = Control::Button(LauncherButton::InGameExperimental);
             controls.push((link, px(dlu_rect(x, end + 6, 83, 15))));
+        }
+        // Sound and Keyboard already have their own tabs in a solo match.
+        // Leave the remaining audio setting beside Language on General.
+        if template == PauseMenuTemplate::Offline {
+            let device = Setting::List(LauncherComboId::AudioOutput);
+            if category == Category::General && device.available() {
+                let dx = dlu_rect(230, 0, 0, 0).x - dlu_rect(ROW_X, 0, 0, 0).x;
+                page_rows(controls, &[device], first_row, |rect| {
+                    px(rect.translate(dx, 0))
+                });
+            }
+            return layout;
         }
         let shortcut = match category {
             Category::Controls => Some(LauncherButton::InGameKeyboard),
@@ -825,7 +876,7 @@ impl LauncherOptionsLayout {
 /// full name keeps one row, and above the face when the face sits in the
 /// screen's lower half (the launcher page's Audio band), so the list stays
 /// clear of the status line. On the wide page, whose Audio column is beside
-/// the right panel, it opens to the left. VERA's own list; retail's lists
+/// the right panel, or beside Language in a solo match, it opens to the left. VERA's own list; retail's lists
 /// hang under their face at its width.
 fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize) -> Option<RectPx> {
     if rows == 0 {
@@ -839,7 +890,8 @@ fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize)
     } else {
         face.y + face.h + 1
     };
-    let x = if layout.is_wide() {
+    let beside_language = layout.category == Category::General && layout.has_match_tabs();
+    let x = if layout.is_wide() || beside_language {
         face.x - face.w
     } else {
         face.x
@@ -927,8 +979,7 @@ impl OptionsDialogState {
         layout: &LauncherOptionsLayout,
         label: PageLabel,
     ) -> (Cow<'_, str>, ShellAlign) {
-        let inline =
-            layout.surface == OptionsSurface::InGame && layout.category == Category::GameControls;
+        let inline = layout.category == Category::GameControls;
         let text = match label {
             PageLabel::Heading => self.text(layout.category.heading()),
             PageLabel::Section(category) => self.text(category.heading()),
@@ -1001,7 +1052,11 @@ impl OptionsDialogState {
         }
     }
 
-    pub fn shell_button_label(&self, id: LauncherButton) -> Cow<'_, str> {
+    fn shell_button_label(
+        &self,
+        id: LauncherButton,
+        layout: &LauncherOptionsLayout,
+    ) -> Cow<'_, str> {
         self.text(match id {
             LauncherButton::Exit(LauncherParentResult::Keyboard)
             | LauncherButton::InGameKeyboard => "GUI:Keyboard",
@@ -1009,14 +1064,7 @@ impl OptionsDialogState {
             LauncherButton::Exit(LauncherParentResult::Mods) => crate::ui::mods_shell::TITLE_KEY,
             LauncherButton::Exit(LauncherParentResult::Terminal) => return Cow::Borrowed(""),
             LauncherButton::Category(Category::LauncherMain) => "VERA:Previous",
-            LauncherButton::Category(category) if self.category == Category::GameControls => {
-                match category {
-                    Category::Display => "VERA:DisplayPage",
-                    Category::Gameplay => "VERA:GameplayPage",
-                    _ => category.heading(),
-                }
-            }
-            LauncherButton::Category(category) => category.heading(),
+            LauncherButton::Category(category) => layout.page_heading(category),
             LauncherButton::InGameBack => "GUI:Back",
             LauncherButton::CheckForUpdates => "VERA:CheckForUpdates",
             LauncherButton::EditLayout => "VERA:LayoutEdit",
@@ -1024,7 +1072,7 @@ impl OptionsDialogState {
                 let (width, height) = self.launch_window_size;
                 return Cow::Owned(format!("{width}x{height}"));
             }
-            LauncherButton::InGameSound if self.category == Category::GameControls => "GUI:Sound",
+            LauncherButton::InGameSound if layout.has_match_tabs() => "GUI:Sound",
             LauncherButton::InGameSound => "VERA:Themes",
             LauncherButton::InGameExperimental => Category::Experimental.heading(),
         })
@@ -1246,7 +1294,7 @@ impl OptionsDialogState {
             Control::Setting(setting) => return Some(setting.text().1),
             Control::Button(id) => id,
         };
-        let in_game = layout.surface == OptionsSurface::InGame;
+        let in_game = matches!(layout.surface, OptionsSurface::InGame(_));
         Some(match id {
             LauncherButton::Category(category) => return category.help(),
             LauncherButton::InGameBack if self.category == Category::GameControls => {
@@ -1411,7 +1459,7 @@ impl OptionsDialogState {
                     .with(Prop::Enabled, Value::Bool(self.button_enabled(id)))
                     .with(
                         Prop::Text,
-                        Value::Text(self.shell_button_label(id).into_owned()),
+                        Value::Text(self.shell_button_label(id, layout).into_owned()),
                     )
                     .with(Prop::Toggled, Value::Bool(self.shell_button_selected(id))),
             }
@@ -1950,23 +1998,18 @@ mod tests {
         }
     }
 
-    /// The menu the in-game page goes with, as the app lays it out: B5, or
-    /// FF for `internet`, with the column `category`'s page gives it.
+    /// The pause menu the app would build for this settings page.
     fn in_game_menu(
         (width, height): (i32, i32),
         category: Category,
-        internet: bool,
+        template: PauseMenuTemplate,
     ) -> PauseMenuLayout {
         let mut menu = pause_menu_layout(
             width,
             height,
             in_game_shell::allied_fixture_layout(width, height),
             [125, 25],
-            if internet {
-                PauseMenuTemplate::Internet
-            } else {
-                PauseMenuTemplate::Offline
-            },
+            template,
         );
         menu.show_options_column();
         if category == Category::Gameplay {
@@ -1979,12 +2022,18 @@ mod tests {
 
     /// A page on the in-game menu in a shell of `size` pixels.
     fn in_game(size: (i32, i32), category: Category, internet: bool) -> LauncherOptionsLayout {
+        let template = if internet {
+            PauseMenuTemplate::Internet
+        } else {
+            PauseMenuTemplate::Offline
+        };
+        let menu = in_game_menu(size, category, template);
         LauncherOptionsLayout::in_game(
             size,
-            in_game_menu(size, category, internet).page_column(),
+            menu.page_column(),
             category,
-            internet,
-            internet && category == Category::Gameplay,
+            menu.template,
+            menu.internet.is_some(),
             true,
             (1920, 1080),
         )
@@ -2013,8 +2062,11 @@ mod tests {
         let click = |dialog: &mut OptionsDialogState, id| click_in_game(dialog, id, false);
         let quick = in_game((640, 480), Category::GameControls, false);
         assert!(quick.trackbar_rect(LauncherTrackbarId::Score).is_none());
-        assert_eq!(dialog.shell_button_label(B::InGameSound), "Sound");
-        assert_eq!(dialog.shell_button_label(B::InGameKeyboard), "Keyboard");
+        assert_eq!(dialog.shell_button_label(B::InGameSound, &quick), "Sound");
+        assert_eq!(
+            dialog.shell_button_label(B::InGameKeyboard, &quick),
+            "Keyboard"
+        );
         assert!(quick.button_rect(B::SetWindowSize).is_none());
         assert_eq!(button(&quick, B::InGameSound).y, 227);
         assert_eq!(button(&quick, B::InGameKeyboard).y, 252);
@@ -2027,13 +2079,6 @@ mod tests {
             [Event::InGameKeyboardRequested]
         );
 
-        assert!(
-            quick
-                .button_rect(B::Category(Category::Interface))
-                .is_none()
-        );
-        click(&mut dialog, B::Category(Category::General));
-        assert_eq!(dialog.category(), Category::General);
         click(&mut dialog, B::Category(Category::Interface));
         assert_eq!(dialog.category(), Category::Interface);
         let sidebar = in_game((640, 480), dialog.category(), false);
@@ -2060,7 +2105,6 @@ mod tests {
             click(&mut dialog, B::InGameKeyboard).events,
             [Event::InGameKeyboardRequested]
         );
-        click(&mut dialog, B::Category(Category::Audio));
         assert_eq!(
             click(&mut dialog, B::InGameSound).events,
             [Event::InGameSoundRequested]
@@ -2081,27 +2125,135 @@ mod tests {
             B::Category(Category::Display),
             B::Category(Category::Gameplay),
             B::Category(Category::General),
-            B::InGameBack,
+            B::Category(Category::Interface),
+            B::Category(Category::Controls),
         ];
         for size in [(640, 480), (800, 600), (1024, 768), (1920, 1080)] {
-            for internet in [false, true] {
-                let menu = in_game_menu(size, Category::GameControls, internet);
-                let layout = in_game(size, Category::GameControls, internet);
-                let column = menu.page_column();
-                let buttons: Vec<_> = layout.buttons().collect();
-                assert_eq!(buttons.len(), expected.len());
-                for (i, ((id, rect), wanted)) in buttons.into_iter().zip(expected).enumerate() {
-                    assert_eq!(id, wanted);
-                    assert!(!id.on_page(layout.category));
-                    let row = if id == B::InGameBack {
-                        column.len() - 1
-                    } else {
-                        i
+            for template in [
+                PauseMenuTemplate::Offline,
+                PauseMenuTemplate::Network,
+                PauseMenuTemplate::Internet,
+            ] {
+                let menu = in_game_menu(size, Category::GameControls, template);
+                let (back, rows) = menu.page_column().split_last().unwrap();
+                for page in [
+                    Category::GameControls,
+                    Category::Interface,
+                    Category::Controls,
+                    Category::Display,
+                    Category::Gameplay,
+                    Category::General,
+                    Category::Experimental,
+                ] {
+                    let layout = LauncherOptionsLayout::in_game(
+                        size,
+                        menu.page_column(),
+                        page,
+                        template,
+                        false,
+                        true,
+                        (1920, 1080),
+                    );
+                    let buttons: Vec<_> = layout
+                        .buttons()
+                        .filter(|(id, _)| !layout.button_on_page(*id))
+                        .collect();
+                    let (last, tabs) = buttons.split_last().unwrap();
+                    assert_eq!(*last, (B::InGameBack, *back));
+                    let full = Category::ALL.map(B::Category);
+                    let wanted: &[B] = match (template, page) {
+                        (PauseMenuTemplate::Offline, _) => &expected,
+                        (_, Category::GameControls) => &expected[..5],
+                        _ => &full,
                     };
-                    assert_eq!(rect, column[row]);
+                    assert_eq!(tabs.len(), wanted.len());
+                    for ((&tab, &id), &rect) in tabs.iter().zip(wanted).zip(rows) {
+                        assert_eq!(tab, (id, rect));
+                        assert!(rect.y + rect.h <= back.y);
+                    }
+                    if page == Category::GameControls {
+                        assert_eq!(buttons.len(), layout.buttons().count());
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn offline_tabs_switch_from_interface_to_mouse_without_leaving_game_controls() {
+        use LauncherButton as B;
+        let mut dialog = state();
+        dialog.set_in_game_controls(String::new(), Vec::new(), 0);
+        dialog.select_category(Category::GameControls);
+        for (page, name, setting) in [
+            (
+                Category::Interface,
+                "Interface",
+                LauncherCheckboxId::HdRadar,
+            ),
+            (
+                Category::Controls,
+                if cfg!(target_os = "android") {
+                    "Controls"
+                } else {
+                    "Mouse"
+                },
+                LauncherCheckboxId::RightClickOrders,
+            ),
+        ] {
+            let id = B::Category(page);
+            let before = in_game((640, 480), dialog.category(), false);
+            assert_eq!(dialog.shell_button_label(id, &before), name);
+            assert_eq!(click_in_game(&mut dialog, id, false).result, None);
+            assert_eq!(dialog.category(), page);
+            let after = in_game((640, 480), page, false);
+            assert_eq!(dialog.shell_button_label(id, &after), name);
+            assert!(dialog.shell_button_selected(id));
+            assert!(after.checkbox_rect(setting).is_some());
+        }
+        click_in_game(&mut dialog, B::InGameBack, false);
+        assert_eq!(dialog.category(), Category::GameControls);
+    }
+
+    #[test]
+    fn offline_general_leaves_the_device_picker_accessible_beside_language() {
+        use super::super::AudioOutputChoice;
+        let layout = in_game((640, 480), Category::General, false);
+        let id = LauncherComboId::AudioOutput;
+        assert!(
+            in_game((640, 480), Category::General, true)
+                .combo_rect(id)
+                .is_none()
+        );
+        if !Setting::List(id).available() {
+            assert!(layout.combo_rect(id).is_none());
+            return;
+        }
+        let mut dialog = state();
+        dialog.select_category(Category::General);
+        dialog.set_audio_outputs(
+            vec![AudioOutputChoice {
+                id: "test".into(),
+                name: "Test speakers".into(),
+                short: "Speakers".into(),
+            }],
+            None,
+            String::new(),
+        );
+        let face = layout.combo_rect(id).unwrap();
+        let language = layout.combo_rect(LauncherComboId::Language).unwrap();
+        assert_eq!(face.y, language.y);
+        assert!(language.x + language.w < face.x);
+        dialog.shell_mouse_down(face.x + 5, face.y + 5, &layout);
+        let popup = dialog.shell_popup(&layout).unwrap();
+        assert_eq!(popup.combo, id);
+        assert!(popup.rect.x >= 0 && popup.rect.x + popup.rect.w <= 640 - 168);
+        let row = popup.row_rect(1);
+        dialog.shell_mouse_down(row.x + 8, row.y + row.h / 2, &layout);
+        assert_eq!(
+            dialog.drain_output().events,
+            [LauncherOptionsEvent::AudioOutputSelected("test".into())]
+        );
     }
 
     #[test]
@@ -2117,7 +2269,8 @@ mod tests {
                 (Category::General, "General"),
             ] {
                 let shortcut = B::Category(category);
-                assert_eq!(dialog.shell_button_label(shortcut), label);
+                let quick = in_game((640, 480), Category::GameControls, internet);
+                assert_eq!(dialog.shell_button_label(shortcut, &quick), label);
                 assert_eq!(click_in_game(&mut dialog, shortcut, internet).result, None);
                 assert_eq!(dialog.category(), category);
                 assert_eq!(
@@ -2134,13 +2287,13 @@ mod tests {
         use LauncherCheckboxId as Check;
         use LauncherTrackbarId as Slider;
         let size = (640, 480);
-        let menu = in_game_menu(size, Category::GameControls, true);
+        let menu = in_game_menu(size, Category::GameControls, PauseMenuTemplate::Internet);
         for show_speed in [true, false] {
             let layout = LauncherOptionsLayout::in_game(
                 size,
                 menu.page_column(),
                 Category::GameControls,
-                true,
+                menu.template,
                 false,
                 show_speed,
                 (640, 480),
@@ -2203,7 +2356,15 @@ mod tests {
         ] {
             let pages = [Category::GameControls].into_iter().chain(Category::ALL);
             for category in pages.chain([Category::Experimental]) {
-                let menu = in_game_menu(size, category, internet);
+                let menu = in_game_menu(
+                    size,
+                    category,
+                    if internet {
+                        PauseMenuTemplate::Internet
+                    } else {
+                        PauseMenuTemplate::Offline
+                    },
+                );
                 let layout = in_game(size, category, internet);
                 for (id, rect) in trackbars(&layout) {
                     assert!(
@@ -2222,7 +2383,7 @@ mod tests {
                     .chain(
                         layout
                             .buttons()
-                            .filter(|(id, _)| id.on_page(category))
+                            .filter(|(id, _)| layout.button_on_page(*id))
                             .map(|(_, rect)| rect),
                     )
                     .chain(

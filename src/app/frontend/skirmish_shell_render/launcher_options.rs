@@ -59,13 +59,14 @@ pub fn paint_page(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     dialog: &OptionsDialogState,
-    scale: ShellScale,
+    layout: &LauncherOptionsLayout,
     column: ColumnArt,
     covered: &[RectPx],
 ) -> HudPaint {
+    let scale = layout.scale;
     let (gui, panel) = dialog.shell_gui();
     let art = |id| match dialog.shell_control(id)? {
-        Control::Button(button) if button.on_page(dialog.category()) => {
+        Control::Button(button) if layout.button_on_page(button) => {
             Some(ButtonArt::ModalSqueezed)
         }
         Control::Button(_) => match column {
@@ -135,7 +136,7 @@ pub fn paint_options_settings(
         rules,
         strings,
         settings,
-        layout.scale,
+        layout,
         ColumnArt::Hidden,
         list.as_slice(),
     );
@@ -359,7 +360,7 @@ pub fn render_launcher_options(
             rules,
             strings,
             dialog,
-            scale,
+            &layout,
             column,
             &[],
         )

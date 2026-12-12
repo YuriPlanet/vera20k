@@ -319,8 +319,8 @@ pub struct InternetControlsLayout {
     pub values: [RectPx; 2],
 }
 
-/// One slot per settings category, plus Back at the foot of the sidebar.
-const OPTIONS_COLUMN: usize = crate::ui::main_menu_dialogs::options::Category::ALL.len() + 1;
+/// Seven match tabs fit above Back at the minimum 640x480 size.
+const OPTIONS_COLUMN: usize = crate::ui::main_menu_dialogs::options::shell::MATCH_TABS.len() + 1;
 
 pub type PauseMenuButtonStates = [PauseMenuButtonState; PauseMenuButton::ALL.len()];
 
@@ -636,8 +636,8 @@ mod tests {
                 menu.enable_shared_pause();
                 menu.show_options_column();
                 let (back, rows) = menu.page_column().split_last().unwrap();
-                assert_eq!(rows, (0..6).map(row).collect::<Vec<_>>());
-                assert!(row(5).y + row(5).h <= resume.y, "{width}x{height}");
+                assert_eq!(rows, (0..7).map(row).collect::<Vec<_>>());
+                assert!(row(6).y + row(6).h <= resume.y, "{width}x{height}");
                 assert_eq!(*back, resume);
                 assert_eq!(menu.buttons().count(), 0);
             }

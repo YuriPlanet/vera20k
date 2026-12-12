@@ -132,6 +132,8 @@ The Audio page's Output Device list picks where the music and sound play. Its fi
 
 ## 2. In a match
 
+In campaign and skirmish, open **Game Controls** to see all seven tabs on the right. You can switch directly between settings. **Sound** opens Themes and the volume sliders. Choose the output device beside Language in **General** on supported platforms. Network matches keep the five shortcuts and the full Options pages.
+
 ```
 In a match
 ├─ In-game menu (Esc or the sidebar Options tab; pauses the local game while open)
@@ -140,8 +142,10 @@ In a match
 │   │   ├─ Keyboard → key bindings
 │   │   ├─ Display → Display Options, including Set Window Size beside Zoom (desktop)
 │   │   ├─ Gameplay → Game Options, including Connection and Game Speed in non-relay Internet matches (sent on Resume)
-│   │   ├─ General → language, menus, startup and Experimental settings
-│   │   └─ Back → pause menu
+│   │   ├─ General → language, menus, startup, Experimental and the audio output device in single player
+│   │   ├─ Interface (single player) → radar, health bars, timers and Edit Layout
+│   │   ├─ Mouse (single player, Controls on Android) → scrolling, orders, beacons, wheel zoom and queues
+│   │   └─ Back → Game Controls from a settings tab, then the pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
 │   ├─ Abort Mission → Leave / Restart (campaign) or Observe (network) / Resume Mission
 │   │      In a WOL tournament this is Surrender instead: OK / Cancel
@@ -182,7 +186,7 @@ Remove an item here once it is fixed.
 
 - Audio Options, Themes and WOL Sound Options share the three volume sliders.
 - Scroll Rate, Target Lines, See Hidden Objects and Tooltips appear on both Game Controls and an Options page.
-- The right column of Game Controls lists Sound, Keyboard, Display, Gameplay and General, with Back at the bottom. Sound opens Themes. Controls and Audio Options also link to Keyboard and Themes.
+- In network matches, the Controls and Audio Options pages also open Keyboard and Themes.
 - Full Screen, Performance Stats and Language are in both the front-end Esc menu and Options.
 - Online matches have two Game Speed sliders that apply differently and have different ranges.
 

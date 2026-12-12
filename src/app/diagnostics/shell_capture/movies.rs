@@ -2610,6 +2610,7 @@ impl MoviesCapture {
                     "defeat-returned-escape",
                 CampaignStartTarget::Restart(RestartTarget::DefeatReturnedRepeatedEnter) =>
                     "defeat-returned-repeated-enter",
+                CampaignStartTarget::Restart(RestartTarget::GameControls) => "game-controls",
                 CampaignStartTarget::Restart(RestartTarget::Restate) => "restate",
                 CampaignStartTarget::Restart(RestartTarget::ObjectiveExpiry) =>
                     "objective-expired-after-menu",

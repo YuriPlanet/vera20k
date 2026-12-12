@@ -119,6 +119,7 @@ const CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_NO: &str = "campaign-all1-defeat-re
 const CHECKPOINT_CAMPAIGN_ALL1_SAVED_VICTORY: &str = "campaign-all1-saved-victory";
 const CHECKPOINT_CAMPAIGN_ALL1_SAVED_RESTART: &str = "campaign-all1-saved-restart";
 const CHECKPOINT_CAMPAIGN_ALL1_MENU_REPLAY: &str = "campaign-all1-menu-replay";
+const CHECKPOINT_CAMPAIGN_ALL1_CONTROLS: &str = "campaign-all1-controls";
 const CHECKPOINT_CAMPAIGN_ALL1_RESTATE: &str = "campaign-all1-restate";
 const CHECKPOINT_CAMPAIGN_SOV1_OPENING_LOCKED: &str = "campaign-sov1-opening-locked";
 const CHECKPOINT_CAMPAIGN_SOV1_OPENING_PAN: &str = "campaign-sov1-opening-pan";
@@ -228,7 +229,7 @@ const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
 /// Skirmish dialogs reached through the running game's keys and buttons.
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 8] = [
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 10] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
     (
         "skirmish-pause-controls",
@@ -247,6 +248,11 @@ const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 8]
         "skirmish-pause-general",
         skirmish::InGameMenuTarget::General,
     ),
+    (
+        "skirmish-pause-interface",
+        skirmish::InGameMenuTarget::Interface,
+    ),
+    ("skirmish-pause-mouse", skirmish::InGameMenuTarget::Mouse),
     ("skirmish-pause-sound", skirmish::InGameMenuTarget::Sound),
     (
         "skirmish-pause-keyboard",
@@ -843,6 +849,9 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_CAMPAIGN_ALL1_MENU_REPLAY => Ok(Self::CampaignRestart(
                 movies::RestartTarget::MenuDefeatReplayed,
             )),
+            CHECKPOINT_CAMPAIGN_ALL1_CONTROLS => {
+                Ok(Self::CampaignRestart(movies::RestartTarget::GameControls))
+            }
             CHECKPOINT_CAMPAIGN_ALL1_RESTATE => {
                 Ok(Self::CampaignRestart(movies::RestartTarget::Restate))
             }
@@ -1048,6 +1057,9 @@ impl ShellCaptureCheckpoint {
             }
             Self::CampaignRestart(movies::RestartTarget::MenuDefeatReplayed) => {
                 CHECKPOINT_CAMPAIGN_ALL1_MENU_REPLAY
+            }
+            Self::CampaignRestart(movies::RestartTarget::GameControls) => {
+                CHECKPOINT_CAMPAIGN_ALL1_CONTROLS
             }
             Self::CampaignRestart(movies::RestartTarget::Restate) => {
                 CHECKPOINT_CAMPAIGN_ALL1_RESTATE

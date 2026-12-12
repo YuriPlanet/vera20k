@@ -116,6 +116,8 @@ pub enum InGameMenuTarget {
     Display,
     Gameplay,
     General,
+    Interface,
+    Mouse,
     Sound,
     Keyboard,
     /// B5's Abort: the abort confirmation B6.
@@ -128,9 +130,12 @@ impl InGameMenuTarget {
         use crate::ui::pause_menu::InGameMenuState;
         match self {
             Self::Menu => InGameMenuState::Menu,
-            Self::Controls | Self::Display | Self::Gameplay | Self::General => {
-                InGameMenuState::GameControls
-            }
+            Self::Controls
+            | Self::Display
+            | Self::Gameplay
+            | Self::General
+            | Self::Interface
+            | Self::Mouse => InGameMenuState::GameControls,
             Self::Sound => InGameMenuState::Sound,
             Self::Keyboard => InGameMenuState::Keyboard,
             Self::AbortConfirm => InGameMenuState::AbortConfirm,
@@ -2631,6 +2636,8 @@ impl SkirmishCapture {
             Target::Display => Some(("Display", LauncherButton::Category(Category::Display))),
             Target::Gameplay => Some(("Gameplay", LauncherButton::Category(Category::Gameplay))),
             Target::General => Some(("General", LauncherButton::Category(Category::General))),
+            Target::Interface => Some(("Interface", LauncherButton::Category(Category::Interface))),
+            Target::Mouse => Some(("Mouse", LauncherButton::Category(Category::Controls))),
             Target::Keyboard => Some(("Keyboard", LauncherButton::InGameKeyboard)),
             Target::Sound => Some(("Sound", LauncherButton::InGameSound)),
             _ => None,
@@ -2645,6 +2652,8 @@ impl SkirmishCapture {
             Target::Display => Some(Category::Display),
             Target::Gameplay => Some(Category::Gameplay),
             Target::General => Some(Category::General),
+            Target::Interface => Some(Category::Interface),
+            Target::Mouse => Some(Category::Controls),
             _ => None,
         };
         ensure!(
