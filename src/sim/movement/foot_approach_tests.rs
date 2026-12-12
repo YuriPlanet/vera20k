@@ -709,4 +709,79 @@ fn stop_when_in_range_stops_a_moving_mover_and_keeps_its_target() {
     let actor = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(actor.attack_target.target(), Some(target));
     assert_eq!(actor.navigation.nav_com(), None);
+    let loco = actor.locomotor.as_ref().unwrap();
+    assert_eq!(
+        loco.track_destination(crate::sim::movement::track_process::TrackFamily::Drive),
+        None,
+        "StopMoving clears the destination"
+    );
+    assert_eq!(
+        loco.track_head(crate::sim::movement::track_process::TrackFamily::Drive),
+        Some(head),
+        "AbortMotion (0x4DF0D0) clears NavCom only; the committed head is native-retained"
+    );
+}
+
+/// `0x4D5A1A` sends an in-range mover outside the playfield to the NavQueue
+/// arm instead of the epilogue, so the stop hook at `0x4D5A34` never runs.
+#[test]
+fn stop_when_in_range_skips_a_mover_outside_the_playfield() {
+    let queued = NavTargetRef::cell(10, 8);
+    let rules = tank_rules_with("ApproachTarget.StopWhenInRange=yes\n", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D5A1A);
+    let tank = sim
+        .spawn_object_at_height("TANK", "Americans", 2, 8, 0, 0, &rules)
+        .expect("tank spawns");
+    let enemy = sim
+        .spawn_object_at_height("TANK", "Russians", 4, 8, 0, 0, &rules)
+        .expect("enemy spawns");
+    let actor = sim.substrate.entities.get_mut(tank).unwrap();
+    actor
+        .attack_target
+        .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+    actor.navigation.set_nav_queue_for_test(vec![queued]);
+    actor.set_in_playfield(false);
+
+    let answer = sim
+        .approach_foot_target(tank, &rules, None, &mut FrameEffects::default())
+        .expect("Approach runs");
+
+    assert_eq!(answer, Some(queued));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .unwrap()
+            .navigation
+            .nav_com(),
+        Some(queued)
+    );
+}
+
+/// Phobos returns from the stop hook without stopping a limbo mover; the
+/// native return still follows, so its retained NavCom stays.
+#[test]
+fn stop_when_in_range_does_not_stop_a_mover_in_limbo() {
+    let rules = tank_rules_with("ApproachTarget.StopWhenInRange=yes\n", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D5A34);
+    let tank = sim
+        .spawn_object_at_height("TANK", "Americans", 2, 8, 0, 0, &rules)
+        .expect("tank spawns");
+    let enemy = sim
+        .spawn_object_at_height("TANK", "Russians", 4, 8, 0, 0, &rules)
+        .expect("enemy spawns");
+    let actor = sim.substrate.entities.get_mut(tank).unwrap();
+    actor
+        .attack_target
+        .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+    actor
+        .navigation
+        .set_nav_com_for_test(Some(NavTargetRef::cell(10, 8)));
+    actor.lifecycle.set_in_limbo_for_test(true);
+
+    let answer = sim.approach_foot_target(tank, &rules, None, &mut FrameEffects::default());
+
+    assert_eq!(answer, Ok(None));
+    let actor = sim.substrate.entities.get(tank).unwrap();
+    assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(10, 8)));
 }

@@ -827,9 +827,10 @@ impl Simulation {
     }
 
     /// Phobos `ApproachTarget.StopWhenInRange` hook at `0x4D5A34`:
-    /// `FootClass::Stop_Moving` (NavComAux and NavCom clear) and then the
-    /// locomotor's `Stop_Moving`, only while `Is_Really_Moving_Now` holds.
-    /// A stopped mover keeps its Target and remains in range.
+    /// `FootClass::StopMoving` (the active locomotor's `Stop_Moving`) and then
+    /// `FootClass::AbortMotion` (`0x004DF0D0`, NavComAux and NavCom clear),
+    /// only while `Is_Really_Moving_Now` holds. A stopped mover keeps its
+    /// Target and does not search for a ring cell.
     fn stop_approach_motion(
         &mut self,
         id: u64,
@@ -847,13 +848,15 @@ impl Simulation {
         if !moving {
             return;
         }
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.navigation.stop_moving();
-        }
         if let Err(cause) = self.locomotor_stop_moving(id, rules) {
             log::debug!("Phobos Approach stop for {id}: {cause}");
         }
+        // Native order: StopMoving(), its locomotor effects, then
+        // AbortMotion()'s NavCom clear.
         self.apply_call_follow_ups(rules, frame_effects);
+        if let Some(actor) = self.substrate.entities.get_mut(id) {
+            actor.navigation.stop_moving();
+        }
     }
 }
 
@@ -1235,9 +1238,6 @@ pub(crate) fn approach_target_is_noop(
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return true;
     };
-    if rules.approach_target_pursuit_for(object) || approach_stop_when_in_range(object, rules) {
-        return false;
-    }
     if actor.category() == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
         return false;
     }
@@ -1258,6 +1258,9 @@ pub(crate) fn approach_target_is_noop(
     }
     if matches!(target, TargetKind::Entity(target_id) if actor.lift.target() == Some(target_id)) {
         return true;
+    }
+    if rules.approach_target_pursuit_for(object) || approach_stop_when_in_range(object, rules) {
+        return false;
     }
     let Some((index, selected)) = foot_target_weapon(
         entities,
@@ -1558,21 +1561,36 @@ impl Simulation {
             return Ok(None);
         }
 
-        // Phobos ApproachTarget.StopWhenInRange (hook 0x4D5A34): a moving
-        // mover whose Target is in range stops before the native in-range
-        // return; a still one keeps its pending destination.
-        let stop_in_range = approach_stop_when_in_range(object, rules)
-            && !(object.open_topped
-                && self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|actor| actor.passenger_role().passenger_count() > 0));
-        if can_fire && stop_in_range {
-            self.stop_approach_motion(id, rules, frame_effects);
+        // Phobos ApproachTarget.StopWhenInRange (hook 0x4D5A34): once the
+        // Target is in range the native return follows whether or not the
+        // mover may be stopped; only a mover that is not in limbo, is really
+        // moving and is not an open-topped transport with passengers stops.
+        let stop_key = approach_stop_when_in_range(object, rules);
+        let in_limbo = self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| actor.lifecycle.in_limbo());
+        //0x4D5A1A: an in-range mover outside the playfield skips the epilogue
+        // at 0x4D5A34 and takes the NavQueue arm, so the stop hook never runs.
+        let in_playfield = self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| actor.in_playfield());
+        let open_topped_passengers = object.open_topped
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|actor| actor.passenger_role().passenger_count() > 0);
+        if can_fire && stop_key && in_playfield {
+            if !in_limbo && !open_topped_passengers {
+                self.stop_approach_motion(id, rules, frame_effects);
+            }
             return Ok(None);
         }
-        if rules.approach_target_pursuit_for(object) && !(can_fire && stop_in_range) {
+        if !in_limbo && rules.approach_target_pursuit_for(object) && !(can_fire && stop_key) {
             // Phobos ApproachTarget.PursuitTarget (hook 0x4D57EA):
             // SetDestination(Target, 1), then the native 0x4D5A34 return.
             self.assign_destination_represented(id, Some(target_reference), rules, frame_effects)
