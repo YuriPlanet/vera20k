@@ -1005,6 +1005,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument('--retire-export-plan', metavar='PLAN',
                       help='Retire reviewed exact legacy Rust libtest exports from a pinned JSON plan')
     parser.add_argument('--dry-run', action='store_true', help='Preview cache or saved/exported build retirement')
+    parser.add_argument('--if-low-space', action='store_true',
+                        help='With --trim-cache --dry-run, queue a full preview only below the free-space reserve')
     parser.add_argument('--cache-gib', help='Total compiler cache budget (default/env: 32 GiB)')
     parser.add_argument('--incremental-gib', help='Incremental cache budget (default/env: 4 GiB)')
     parser.add_argument('--min-free-gib', help='Minimum volume free-space target (default/env: 12 GiB)')
@@ -1023,6 +1025,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('--profile and --from-label are only valid with --resolve')
     if options.dry_run and not (options.trim_cache or options.retire_label or options.retire_export_plan):
         parser.error('--dry-run requires --trim-cache, --retire-label or --retire-export-plan')
+    if options.if_low_space and not (options.trim_cache and options.dry_run):
+        parser.error('--if-low-space requires --trim-cache --dry-run')
     if (options.retire_label or options.retire_export_plan) and (options.cargo or cache_options):
         parser.error('Retirement accepts no Cargo arguments or cache budgets')
     if options.trim_cache and options.cargo:
@@ -1059,7 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
         if options.trim_cache or cache_options:
             policy = CachePolicy.from_env(options.cache_gib, options.incremental_gib, options.min_free_gib)
             if options.trim_cache:
-                receipt = trim(root, policy, wait_seconds, dry_run=options.dry_run)
+                receipt = trim(root, policy, wait_seconds, dry_run=options.dry_run, if_low_space=options.if_low_space)
                 print(json.dumps(receipt, indent=2))
                 return 2 if receipt['errors'] else 0
             return run(root, args, options.label, wait_seconds, policy=policy, **focus)

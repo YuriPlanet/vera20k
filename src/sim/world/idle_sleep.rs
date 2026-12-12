@@ -15,7 +15,9 @@
 //! - nothing it reads outside itself has changed: the client's pending voice
 //!   set and its cell's hidden state (the Mark owners wake every object, and
 //!   an infantryman never sleeps on a cell that could hide him, where the
-//!   Behind indicator reads how the screen shows him); a
+//!   Behind indicator reads how the screen shows him; a building stays
+//!   awake where its next visit may act on the indicator: constructing it
+//!   failed, and each try takes a native unique ID); a
 //!   building's owner's power (the note compared at each visit); a ground
 //!   building in an infantryman's cell, and radiation there on the frames it
 //!   applies (both read at each visit); and nothing it writes outside itself
@@ -568,13 +570,19 @@ pub(super) fn sleep_after_turn(
     }
     let sleep = match entities.category_of(id) {
         Some(EntityCategory::Structure) => building_sleep(
+            occupancy,
+            hidden_occupation,
             &*entities,
             slave_managers,
             bombs,
             interner,
+            terrain_objects,
             session,
+            fog,
+            alliances,
             object_custom_sounds,
             power_states,
+            terrain,
             id,
             rules,
         ),
@@ -690,14 +698,21 @@ pub(super) fn extension_ai_acts(
 
 /// The frame plain idle building `id` may sleep until and its owner
 /// note, or `None` to stay awake.
+#[allow(clippy::too_many_arguments)]
 fn building_sleep(
+    occupancy: &OccupancyGrid,
+    hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
     power_states: &PowerStates,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
 ) -> Option<(u32, u8)> {
@@ -805,7 +820,24 @@ fn building_sleep(
                 && (object.ammo == -1
                     || entity.ammo().is_none_or(|a| a.current() >= object.ammo))))
         && building_operational_state(entities, interner, power_states, session.binary_frame(), id, rules)
-            == Some(entity.building.building_last_operational.is_operational());
+            == Some(entity.building.building_last_operational.is_operational())
+        // Keep retrying a failed Behind indicator. A custom foundation can
+        // also change whether this cell hides the building without waking it.
+        && !super::techno_ai::behind_indicator_may_act(
+            hidden_occupation,
+            occupancy,
+            entities,
+            terrain_objects,
+            terrain,
+            interner,
+            session,
+            fog,
+            alliances,
+            id,
+            entity,
+            object,
+            rules,
+        );
     if !idle {
         return None;
     }
