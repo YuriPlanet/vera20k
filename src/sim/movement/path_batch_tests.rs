@@ -39,8 +39,10 @@ impl Simulation {
 
     /// A pass's searches alone, within `bounds`.
     fn answer_searches_within(&mut self, rules: &RuleSet, bounds: RepathBounds) {
-        let nothing = (0, |_: &Simulation, _: usize| None::<()>);
-        self.answer_path_searches_within(rules, bounds, nothing);
+        if let Some(work) = self.prepare_path_turn(rules) {
+            let (answers, _) = self.run_path_turn(&work, rules, bounds, (0, |_| None::<()>));
+            self.commit_path_turn(rules, work, answers);
+        }
     }
 }
 
@@ -379,7 +381,6 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
             &sim.interner,
             &rules,
         );
-        let counts = sim.movement_pass_cache.current_blocker_plane();
         let dummy = sim
             .map
             .resolved_terrain
@@ -390,32 +391,9 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
         let before = search_steps();
         let answer = dummy.detached(|| {
             batched_search(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                sim.map.path_grid.as_deref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
+                &sim.search_inputs(&rules, None),
                 tank,
                 repath,
-                &rules,
-                &grid,
-                counts,
-                None,
-                &sim.approach_threat_memos,
                 None,
                 &mut redirected_at,
             )
@@ -1155,7 +1133,13 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
     let (mut sim, [tank, infantry]) = jam(&rules);
     batch_path_searches(&mut sim.path_batch);
     let batch = sim.path_batch.as_mut().unwrap();
-    batch.left_out_code2.insert(tank, 2);
+    batch.dispatch.take(
+        &mut vec![(tank, URGENT)],
+        &mut [0; 2],
+        &mut 0,
+        &mut BTreeMap::new(),
+        0,
+    );
     batch.left_out_recursions.insert(
         infantry,
         WaitingRequest::StraightReentry { allow_retry: true },
@@ -1516,6 +1500,115 @@ fn interleaved_searches_keep_each_request_once_in_its_own_queue_order() {
     }
 }
 
+/// One turn of a pass over `pending`, one registration per Foot in
+/// ascending id: from `next` on, wrapping round to the lowest ids, the first
+/// `limit` it takes, in that order, and the rest it leaves out; `next` then
+/// moves to the first one left out, if any.
+fn take_turn<'a>(
+    pending: &'a [(u64, WaitingRequest)],
+    next: &mut u64,
+    limit: usize,
+    chosen: &mut Vec<(u64, WaitingRequest)>,
+) -> impl Iterator<Item = (u64, WaitingRequest)> + 'a {
+    // In a jam most registrations wait. Copy only the bounded prefix in
+    // service order and leave the rest in the original allocation.
+    let split = pending.partition_point(|&(id, _)| id < *next);
+    let (low, high) = pending.split_at(split);
+    let mut remaining = high.iter().chain(low).copied();
+    chosen.extend(remaining.by_ref().take(limit));
+    if let Some((id, _)) = remaining.clone().next() {
+        *next = id;
+    }
+    remaining
+}
+
+/// Compare independent bucket selection to the former sorted queue,
+/// including replacement, wrap inside a page and arbitrarily sparse IDs.
+#[test]
+fn dispatch_matches_sorted_turns_carry_and_retries() {
+    let mut dispatch = path_schedule::Dispatch::default();
+    let mut retries = BTreeMap::new();
+    let mut cursors = [65, 4095, u64::MAX];
+    let mut seed = 0x39df_152b_0991_u64;
+    let mut draw = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for pass in 0..60 {
+        let limit = [0, 1, 3, 83, 256, 1500][pass % 6];
+        let mut pending = Vec::new();
+        for _ in 0..(pass * 43) {
+            let id = match draw() % 6 {
+                0 => u64::MAX - draw() % 130,
+                1 => draw(),
+                _ => draw() % 701,
+            };
+            let request = match draw() % 5 {
+                0 => WaitingRequest::NoQueue,
+                1 => CODE2,
+                2 => URGENT,
+                3 => WaitingRequest::RetryRecursion,
+                _ => WaitingRequest::StraightReentry {
+                    allow_retry: draw() & 1 == 0,
+                },
+            };
+            pending.push((id, request));
+        }
+        let sorted: BTreeMap<_, _> = pending.iter().copied().collect();
+        let mut turn = Vec::new();
+        let mut held = BTreeMap::new();
+        let mut left = BTreeMap::new();
+        let mut next = cursors;
+        let mut counts = [0; 3];
+        for lane in 0..3 {
+            let queue: Vec<_> = sorted
+                .iter()
+                .filter(|&(_, r)| r.repath_turn().unwrap_or(2) == lane)
+                .map(|(&id, &r)| (id, r))
+                .collect();
+            counts[lane] = queue.len().min(limit);
+            for (id, r) in take_turn(&queue, &mut next[lane], limit, &mut turn) {
+                if r.is_recursion() {
+                    left.insert(id, r);
+                }
+                held.extend(code2_urgency(&(id, r)));
+            }
+        }
+        let [a, b, mut ordinary] = cursors;
+        let mut repath = [a, b];
+        let actual = dispatch.take(
+            &mut pending,
+            &mut repath,
+            &mut ordinary,
+            &mut retries,
+            limit,
+        );
+        assert!(pending.is_empty());
+        assert_eq!(actual.waiting, sorted.len());
+        assert_eq!(actual.requests, turn);
+        assert_eq!(actual.repaths, [counts[0], counts[1]]);
+        assert_eq!([repath[0], repath[1], ordinary], next);
+        cursors = next;
+        assert_eq!(retries, left);
+        for (index, (id, r)) in turn.into_iter().enumerate() {
+            if let Some(lane) = r.repath_turn() {
+                if index % 4 == 2 {
+                    held.extend(code2_urgency(&(id, r)));
+                } else {
+                    dispatch.release(id, lane);
+                }
+            }
+        }
+        assert_eq!(dispatch.len(), held.len());
+        assert!(dispatch.iter().eq(held.iter().map(|(&id, &u)| (id, u))));
+        for id in sorted.keys() {
+            assert_eq!(dispatch.urgency(*id), held.get(id).copied());
+        }
+    }
+}
+
 /// Over the cap a pass takes the registrations from the next turn on,
 /// wrapping round to the lowest ids, and moves the turn to the first one it
 /// leaves out; under it a pass takes them all and keeps the turn.
@@ -1622,8 +1715,6 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             register_as(&mut sim, &ladders, repath);
             sim.answer_searches_within(&rules, within(u64::MAX));
             assert_eq!(sim.path_batch.as_ref().unwrap().answered, ladders);
-            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
-            let counts = sim.movement_pass_cache.current_blocker_plane();
             let dummy = sim
                 .map
                 .resolved_terrain
@@ -1636,32 +1727,9 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                     let before = search_steps();
                     let answer = dummy.detached(|| {
                         batched_search(
-                            sim.playfield_bounds(),
-                            sim.playfield_size_height(),
-                            sim.object_placement_scope_depth(),
-                            &sim.substrate.occupancy,
-                            &sim.substrate.raw_cell_occupation,
-                            &sim.substrate.entities, &sim.substrate.slave_managers,
-                            &sim.interner,
-                            &sim.terrain_objects,
-                            &sim.session,
-                            &sim.debug_tools,
-                            &sim.fog,
-                            &sim.house_alliances,
-                            &*sim.team_script_vm,
-                            &sim.houses,
-                            sim.map.zone_grid.as_ref(),
-                            sim.map.path_grid.as_deref(),
-                            sim.map.resolved_terrain.as_ref(),
-                            sim.map.overlay_grid.as_ref(),
-                            &sim.ares_firestorm,
+                            &sim.search_inputs(&rules, None),
                             id,
                             repath,
-                            &rules,
-                            &grid,
-                            counts,
-                            None,
-                            &sim.approach_threat_memos,
                             None,
                             &mut None,
                         )
@@ -1710,11 +1778,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             sim.answer_searches_within(&rules, within(1));
             let batch = sim.path_batch.as_ref().unwrap();
             assert_eq!(batch.answered, [ladders[3]]);
-            let waiting: Vec<_> = batch
-                .left_out_code2
-                .iter()
-                .map(|(&id, &u)| (id, u))
-                .collect();
+            let waiting: Vec<_> = batch.dispatch.iter().collect();
             let mut expected: Vec<_> = ladders[4..].iter().map(|&id| (id, urgency)).collect();
             expected.insert(0, (ladders[0], urgency));
             assert_eq!(waiting, expected);

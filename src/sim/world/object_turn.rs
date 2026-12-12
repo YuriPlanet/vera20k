@@ -1672,87 +1672,26 @@ impl Simulation {
         } else {
             0
         };
-        // The searches with the scans beside them count toward PATHFINDING;
-        // the area ends before scans answered by themselves count toward
-        // TARGETING.
-        let searched = {
-            let _area =
-                crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
-            self.answer_path_searches_within(
+        let path_area =
+            crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
+        let work = self.prepare_path_turn(rules);
+        let reads = self.turn_scan_inputs();
+        let answer_scan = |index| scans.as_ref()?.answer(&reads, index);
+        let scanned = if let Some(work) = work {
+            let (answers, scanned) = self.run_path_turn(
+                &work,
                 rules,
                 crate::sim::movement::path_batch::RepathBounds::PASS,
-                (objects, |world: &Simulation, index: usize| {
-                    scans.as_ref()?.answer(
-                        world.playfield_bounds(),
-                        world.playfield_size_height(),
-                        &world.substrate.logic,
-                        &world.substrate.display,
-                        &world.substrate.occupancy,
-                        &world.substrate.raw_cell_occupation,
-                        &world.substrate.entities,
-                        &world.substrate.miners,
-                        &world.bombs,
-                        &world.substrate.voxel_anims,
-                        &world.interner,
-                        &world.type_tech_levels,
-                        &world.terrain_objects,
-                        &world.session,
-                        &world.scenario_rng,
-                        &world.fog,
-                        &world.house_alliances,
-                        &world.active_wave_links,
-                        &*world.team_script_vm,
-                        &world.houses,
-                        world.map.zone_grid.as_ref(),
-                        world.map.path_grid.as_deref(),
-                        world.map.resolved_terrain.as_ref(),
-                        world.map.overlay_grid.as_ref(),
-                        &world.power_states,
-                        &world.planning,
-                        index,
-                    )
-                }),
-            )
-        };
-        let scanned = match searched {
-            Some(scanned) => scanned,
-            // A pass with no search to run answers its scans by themselves.
-            None => {
-                let _area =
-                    crate::sim::frame_profile::area(crate::sim::frame_profile::phase::TARGETING);
-                let world = &*self;
-                crate::sim::parallel::filter_map_indices(objects, |index| {
-                    scans.as_ref()?.answer(
-                        world.playfield_bounds(),
-                        world.playfield_size_height(),
-                        &world.substrate.logic,
-                        &world.substrate.display,
-                        &world.substrate.occupancy,
-                        &world.substrate.raw_cell_occupation,
-                        &world.substrate.entities,
-                        &world.substrate.miners,
-                        &world.bombs,
-                        &world.substrate.voxel_anims,
-                        &world.interner,
-                        &world.type_tech_levels,
-                        &world.terrain_objects,
-                        &world.session,
-                        &world.scenario_rng,
-                        &world.fog,
-                        &world.house_alliances,
-                        &world.active_wave_links,
-                        &*world.team_script_vm,
-                        &world.houses,
-                        world.map.zone_grid.as_ref(),
-                        world.map.path_grid.as_deref(),
-                        world.map.resolved_terrain.as_ref(),
-                        world.map.overlay_grid.as_ref(),
-                        &world.power_states,
-                        &world.planning,
-                        index,
-                    )
-                })
-            }
+                (objects, answer_scan),
+            );
+            self.commit_path_turn(rules, work, answers);
+            drop(path_area);
+            scanned
+        } else {
+            drop(path_area);
+            let _area =
+                crate::sim::frame_profile::area(crate::sim::frame_profile::phase::TARGETING);
+            crate::sim::parallel::filter_map_indices(objects, answer_scan)
         };
         if scans.is_some() {
             self.substrate.entities.begin_pass();

@@ -398,6 +398,70 @@ pub(in crate::sim::world) struct PassScans<'a> {
     now: u32,
 }
 
+/// One read-only scan view for the turn list. A scan has no path
+/// schedule, mutable entity store or event callbacks to synchronize.
+pub(in crate::sim::world) struct TurnScanInputs<'a> {
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    logic: &'a LogicVector,
+    display: &'a DisplayLayers,
+    occupancy: &'a OccupancyGrid,
+    raw_occupation: &'a RawCellOccupationGrid,
+    entities: &'a EntityStore,
+    miners: &'a crate::sim::miner::MinerStore,
+    bombs: &'a crate::sim::bomb::BombList,
+    voxel_anims: &'a VoxelAnimStore,
+    interner: &'a StringInterner,
+    type_tech_levels: &'a TypeTechLevels,
+    terrain_objects: &'a TerrainObjectStore,
+    session: &'a ScenarioSession,
+    rng: &'a SimRng,
+    fog: &'a FogState,
+    alliances: &'a HouseAlliances,
+    active_wave_links: &'a ActiveWaveLinks,
+    teams: &'a dyn TeamRoster,
+    houses: &'a Houses,
+    zone_grid: Option<&'a ZoneGrid>,
+    path_grid: Option<&'a PathGrid>,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
+    power_states: &'a PowerStates,
+    planning: &'a PlanningState,
+}
+
+impl Simulation {
+    pub(in crate::sim::world) fn turn_scan_inputs(&self) -> TurnScanInputs<'_> {
+        TurnScanInputs {
+            playfield_bounds: self.playfield_bounds(),
+            playfield_size_height: self.playfield_size_height(),
+            logic: &self.substrate.logic,
+            display: &self.substrate.display,
+            occupancy: &self.substrate.occupancy,
+            raw_occupation: &self.substrate.raw_cell_occupation,
+            entities: &self.substrate.entities,
+            miners: &self.substrate.miners,
+            bombs: &self.bombs,
+            voxel_anims: &self.substrate.voxel_anims,
+            interner: &self.interner,
+            type_tech_levels: &self.type_tech_levels,
+            terrain_objects: &self.terrain_objects,
+            session: &self.session,
+            rng: &self.scenario_rng,
+            fog: &self.fog,
+            alliances: &self.house_alliances,
+            active_wave_links: &self.active_wave_links,
+            teams: &*self.team_script_vm,
+            houses: &self.houses,
+            zone_grid: self.map.zone_grid.as_ref(),
+            path_grid: self.map.path_grid.as_deref(),
+            terrain: self.map.resolved_terrain.as_ref(),
+            overlays: self.map.overlay_grid.as_ref(),
+            power_states: &self.power_states,
+            planning: &self.planning,
+        }
+    }
+}
+
 impl PassScans<'_> {
     /// The id of the `index`th object to take a turn in `world`, as the pass
     /// finds it, and the answer to the scan that turn is due to run; `None`
@@ -406,34 +470,37 @@ impl PassScans<'_> {
     /// on any threads.
     pub(in crate::sim::world) fn answer(
         &self,
-        playfield_bounds: Option<PlayfieldBounds>,
-        playfield_size_height: Option<i32>,
-        logic: &LogicVector,
-        display: &DisplayLayers,
-        occupancy: &OccupancyGrid,
-        raw_occupation: &RawCellOccupationGrid,
-        entities: &EntityStore,
-        miners: &crate::sim::miner::MinerStore,
-        bombs: &crate::sim::bomb::BombList,
-        voxel_anims: &VoxelAnimStore,
-        interner: &StringInterner,
-        type_tech_levels: &TypeTechLevels,
-        terrain_objects: &TerrainObjectStore,
-        session: &ScenarioSession,
-        rng: &SimRng,
-        fog: &FogState,
-        alliances: &HouseAlliances,
-        active_wave_links: &ActiveWaveLinks,
-        teams: &dyn TeamRoster,
-        houses: &Houses,
-        zone_grid: Option<&ZoneGrid>,
-        path_grid: Option<&PathGrid>,
-        terrain: Option<&ResolvedTerrainGrid>,
-        overlays: Option<&OverlayGrid>,
-        power_states: &PowerStates,
-        planning: &PlanningState,
+        reads: &TurnScanInputs<'_>,
         index: usize,
     ) -> Option<ScanAnswer> {
+        let &TurnScanInputs {
+            playfield_bounds,
+            playfield_size_height,
+            logic,
+            display,
+            occupancy,
+            raw_occupation,
+            entities,
+            miners,
+            bombs,
+            voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            rng,
+            fog,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            power_states,
+            planning,
+        } = reads;
         // Only the Logic list's objects take a turn.
         let id = *logic.as_slice().get(index)?;
         let slot = entities.resolve_slot(logic.entity_slots().get(index).copied().flatten(), id)?;
