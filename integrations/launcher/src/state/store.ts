@@ -385,6 +385,7 @@ export interface LauncherState {
   showLargeMapStarts: boolean;
   planetView: boolean;
   socialPanels: { multiplayer: SocialPanel; other: SocialPanel };
+  lobbyPreviewEnded: boolean;
   readonly chatOpen: boolean;
   readonly playersOpen: boolean;
   chatChannel: 'lobby' | 'room';
@@ -465,6 +466,7 @@ export function createInitialLauncherState(): LauncherState {
     showLargeMapStarts: false,
     planetView: false,
     socialPanels: { multiplayer: 'chat', other: null },
+    lobbyPreviewEnded: false,
     get chatOpen() { return this.socialPanels[socialPanelGroup(this)] === 'chat'; },
     get playersOpen() { return this.socialPanels[socialPanelGroup(this)] === 'players'; },
     chatChannel: 'lobby',
@@ -1290,7 +1292,7 @@ export function mapText(id: string) {
 }
 
 export function isLiveOnline(): boolean {
-  return isTauriRuntime() && !isSimulatedLobby();
+  return isTauriRuntime() && (!isSimulatedLobby() || state.lobbyPreviewEnded);
 }
 
 export function hasActiveRoom(): boolean {

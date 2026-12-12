@@ -2864,15 +2864,21 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
   async function performSignOut(): Promise<void> {
     if (!isTauriRuntime()) return;
-    try {
-      await signOutLobby();
-    } catch {
-      // ignore
+    const live = isLiveOnline();
+    if (live) {
+      try {
+        await signOutLobby();
+      } catch {
+        // Still clear the local session when the server is unavailable.
+      }
+    } else {
+      // Leaving the development fixture must never sign out a real account.
+      state.lobbyPreviewEnded = true;
     }
     clearLocalOnlineSessionState();
     showToast(L('Signed out of VERA 20000 Online', '已退出 VERA 20000 Online', 'Von VERA 20000 Online abgemeldet', 'ออกจากระบบ VERA 20000 Online แล้ว', 'Đã đăng xuất VERA 20000 Online'), 'info');
     renderAll();
-    void refreshOnlinePublicData();
+    if (live) void refreshOnlinePublicData();
   }
 
   async function triggerRealWatchMatch(matchId: string): Promise<void> {

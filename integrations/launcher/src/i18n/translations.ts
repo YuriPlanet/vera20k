@@ -640,7 +640,7 @@ export const I18N: Record<UiLang, Translations> = {
     },
     onlineUi: {
       signInBtn: 'Sign In',
-      signOutBtn: 'Sign Out',
+      signOutBtn: 'Log Out',
       playAsGuestBtn: 'Play as Guest',
       connectingLabel: 'Connecting…',
       connectedWs: 'LIVE WS',

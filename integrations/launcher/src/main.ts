@@ -669,7 +669,6 @@ const chromeCtx: ChromeViewContext = {
   renderAll: () => renderAll(),
   setTopSection,
   setSubTab,
-  openActiveRoom,
   toggleQuickMatch: () => roomActions.toggleQuickMatch(),
   openAccountModal: (tab) => commandModals.openAccountModal(tab),
   openUpdatesCenter: () => updatesCtrl.openUpdatesCenter(),

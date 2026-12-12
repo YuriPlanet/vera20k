@@ -228,6 +228,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.topSection = 'multiplayer';
   app.state.subTab = 'lobbies';
   app.state.socialPanels = { multiplayer: 'chat', other: null };
+  app.state.lobbyPreviewEnded = false;
   app.state.showSpawnOverlay = true;
   app.state.user.activeMod = null;
   app.state.user.isGuest = false;
@@ -361,6 +362,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.activeRoom.spectators = [{ id: 'sp1', name: 'Observer_Kai', os: 21.2, isMe: false }];
 
   mocks.isTauriRuntime.mockReturnValue(false);
+  mocks.isSimulatedLobby.mockReturnValue(false);
   mocks.saveConfig.mockResolvedValue(undefined);
   mocks.loadConfig.mockResolvedValue(null);
   mocks.detectInstall.mockResolvedValue(null);

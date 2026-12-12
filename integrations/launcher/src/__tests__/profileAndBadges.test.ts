@@ -31,6 +31,35 @@ afterEach(() => {
 });
 
 describe('Commander Profile, Avatars, Rank & Achievement Badges', () => {
+  it('lets a guest log out from Profile and shows Sign In after disconnecting', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Guest';
+    app.state.user.isGuest = true;
+    app.setTopSection('multiplayer', 'profile');
+    const button = document.querySelector<HTMLButtonElement>('#prof-signout-btn')!;
+    expect(button.textContent?.trim()).toBe('Log Out');
+    button.click();
+    await flushAsync();
+    expect(mocks.signOutLobby).toHaveBeenCalledTimes(1);
+    expect(app.state.online.connected).toBe(false);
+    expect(document.getElementById('prof-signout-btn')).toBeNull();
+    expect(document.getElementById('prof-signin-btn')).not.toBeNull();
+  });
+
+  it('ends the simulated lobby locally without touching a real account', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.isSimulatedLobby.mockReturnValue(true);
+    app.setTopSection('multiplayer', 'profile');
+    expect(document.querySelector('#sub-nav [data-sub="room"]')).not.toBeNull();
+    document.getElementById('prof-signout-btn')!.click();
+    await flushAsync();
+    expect(mocks.signOutLobby).not.toHaveBeenCalled();
+    expect(document.getElementById('prof-signin-btn')).not.toBeNull();
+    expect(document.getElementById('prof-signout-btn')).toBeNull();
+    expect(document.querySelector('#sub-nav [data-sub="room"]')).toBeNull();
+  });
+
   it('bundles all 21 commander avatars and updates header, leaderboard, and persisted config via the Profile portrait picker', async () => {
     const readJpegDimensions = (filePath: string): { width: number; height: number } => {
       const buf = fs.readFileSync(filePath);
