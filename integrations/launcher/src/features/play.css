@@ -366,7 +366,6 @@ input[type=search]::-webkit-search-cancel-button { cursor:pointer; }
   #main-stage [data-room-seat-row] [data-seat-start] { width:64px; }
   #main-stage [data-room-seat-row] [data-seat-team] { width:43px; }
   #main-stage [data-room-seat-row] [data-seat-diff] { max-width:76px; }
-  #main-stage [data-room-seat-row] [data-room-seat-os] { font-size:12px; }
   #main-stage [data-scroll-key=room-roster-scroll] { padding:7px 10px; }
   #room-team-bar { gap:3px; padding:6px 8px; }
   #room-team-bar .inline-select { font-size:13px; padding-left:5px; }

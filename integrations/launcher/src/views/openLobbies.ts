@@ -561,7 +561,6 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                         ${sb ? renderRankBadgeSvg(sb, 17, { lang: state.lang }) : ''}
                         <span class="truncate font-medium">${esc(localizeGenericRosterLabel(slot.name))}</span>
                       </span>
-                      ${slot.os ? `<span class="font-mono text-[#7cb6ee] shrink-0">${slot.os.toFixed(0)}</span>` : ''}
                     </div>
                   `;
                     })

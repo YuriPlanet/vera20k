@@ -80,7 +80,6 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       balanceOs: '⚖ Balansera efter OS',
       teamStarts: 'Lagstarter',
       teamColors: 'Lagfärger',
-      avgOs: 'Snitt-OS',
       joinTeam: (title) => `Gå med i ${title}`,
       openSlot: 'Ledig plats',
       takeSeat: 'Ta plats',

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -1288,12 +1288,14 @@ export async function uploadRoomMap(mapPath: string): Promise<RoomMapUploadResul
 export async function downloadRoomMap(
   veraBin: string | null,
   sha256: string,
-  fileName: string
+  fileName: string,
+  onTransfer: () => void
 ): Promise<RoomMapDownloadResult> {
   return invoke<RoomMapDownloadResult>('lobby_download_room_map', {
     veraBin,
     sha256,
     fileName,
+    onTransfer: new Channel<void>(onTransfer),
   });
 }
 

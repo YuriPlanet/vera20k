@@ -174,17 +174,3 @@ export function bookmarkRandomSeed(seedEntry: SavedMapSeed): void {
   }
   void persistConfig();
 }
-
-export function computeRoomReadySignature(): string {
-  const rm = state.online.room;
-  const opts = rm.hostOptions || {};
-  const meta = (opts.map_metadata || {}) as Record<string, unknown>;
-  const launch = (opts.launch || {}) as Record<string, unknown>;
-  const mapKey = String(meta.sha256 || launch.selected_map_file || state.activeRoom.mapId || '');
-  const humans = state.activeRoom.seats
-    .filter((s) => !s.isAi)
-    .map((s) => s.name.toLowerCase())
-    .sort()
-    .join(',');
-  return `${rm.channelName}|${mapKey}|${humans}`;
-}

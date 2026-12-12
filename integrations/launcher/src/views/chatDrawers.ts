@@ -52,9 +52,11 @@ function renderSingleChatLineHtml(item: ChatMessage): string {
 function renderSystemChatBlockHtml(m: ChatMessage): string {
   const domId = getChatMsgDomId(m);
   return `
-    <div data-chat-block="system" data-chat-msg-id="${domId}" class="px-2.5 py-1.5 rounded-[4px] bg-[#0b1f3b]/50 border-l-2 border-[#52a0f2]/65 text-[12px] text-[#9ec6ee] flex items-baseline justify-between gap-2">
-      <span class="min-w-0 break-words">${esc(m.text)}</span>
-      <span class="font-mono text-[10px] text-[#5e83ab] shrink-0">${esc(m.time)}</span>
+    <div data-chat-block="system" data-chat-notice="${m.notice || 'info'}" data-chat-msg-id="${domId}">
+      ${m.details
+        ? `<details><summary>${esc(m.text)}</summary><p>${esc(m.details)}</p></details>`
+        : `<span>${esc(m.text)}</span>`}
+      <time>${esc(m.time)}</time>
     </div>`;
 }
 
@@ -403,22 +405,30 @@ export function renderChatDrawer(ctx: ChatDrawersContext): void {
 
   // Fast path 2: Incremental append (with optional front ring-buffer eviction up to 250 cap)
   if (prevSnap && prevSnap.sig === sig && prevSnap.messages.length > 0 && box.children.length > 0) {
-    const firstCur = msgs[0];
-    const droppedCount = prevSnap.messages.indexOf(firstCur);
-    const overlapLen = droppedCount >= 0 ? prevSnap.messages.length - droppedCount : -1;
+    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= 40;
+    // Resolved notices can disappear between player messages. Keep the rest of the
+    // conversation mounted so readers don't lose their place or open disclosures.
+    let previous = prevSnap.messages;
+    if (previous.some((m, i) => m.notice && msgs[i] !== m)) {
+      const current = new Set(msgs);
+      previous = previous.filter(m => {
+        if (!m.notice || current.has(m)) return true;
+        const id = chatMsgToDomId.get(m);
+        if (id) box.querySelector(`[data-chat-msg-id="${id}"]`)?.remove();
+        return false;
+      });
+    }
+    const droppedCount = previous.length ? previous.indexOf(msgs[0]) : 0;
+    const overlapLen = droppedCount >= 0 ? previous.length - droppedCount : -1;
     const prefixMatches =
       droppedCount >= 0 &&
       overlapLen <= msgs.length &&
-      prevSnap.messages.slice(droppedCount).every((m, idx) => m === msgs[idx]);
+      previous.slice(droppedCount).every((m, idx) => m === msgs[idx]);
 
     if (prefixMatches && msgs.length >= overlapLen) {
-      const wasNearBottom =
-        box.scrollHeight <= box.clientHeight ||
-        box.scrollHeight - box.scrollTop - box.clientHeight <= 40;
-
       // Remove evicted front messages if the 250-message cap dropped items
       for (let d = 0; d < droppedCount; d++) {
-        const evictedId = chatMsgToDomId.get(prevSnap.messages[d]);
+        const evictedId = chatMsgToDomId.get(previous[d]);
         if (!evictedId) continue;
         const msgNode = box.querySelector<HTMLElement>(`[data-chat-msg-id="${evictedId}"]`);
         if (!msgNode) continue;
@@ -510,7 +520,7 @@ export function renderChatDrawer(ctx: ChatDrawersContext): void {
 }
 
 /**
- * Targeted in-place rating/badge refresh on `#social-list` rows when `ladder` records arrive,
+ * Targeted in-place badge refresh on `#social-list` rows when `ladder` records arrive,
  * without replacing `#social-list` innerHTML or disturbing hover/scroll state.
  */
 export function patchSocialListRatingsDom(): boolean {
@@ -527,13 +537,6 @@ export function patchSocialListRatingsDom(): boolean {
     const badgeHost = row.querySelector<HTMLElement>('[data-social-badge]');
     if (badgeHost) {
       badgeHost.innerHTML = lad?.badge ? rankChevronSvg(lad.badge, 18) : '';
-    }
-    const osEl = row.querySelector<HTMLElement>('[data-social-os]');
-    if (osEl) {
-      const hasRanked = Boolean(lad && lad.rank > 0);
-      osEl.textContent = hasRanked && lad ? `OS ${lad.os.toFixed(1)}` : tr().online;
-      osEl.classList.toggle('text-[#7ec2ff]', hasRanked);
-      osEl.classList.toggle('text-[#6c92ba]', !hasRanked);
     }
   });
   return true;
@@ -607,7 +610,6 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
             ${m.clan_tag ? `<span class="text-[10.5px] font-mono text-[#7cb8ff]">[${esc(m.clan_tag)}]</span>` : ''}
             ${isBuddy ? `<span class="text-[#fbbf24] text-[11px]">★</span>` : ''}
           </div>
-          <span data-social-os class="font-mono text-[11px] shrink-0 ${lad && lad.rank > 0 ? 'text-[#7ec2ff]' : 'text-[#6c92ba]'}">${esc(lad && lad.rank > 0 ? `OS ${lad.os.toFixed(1)}` : tr().online)}</span>
         </div>
       `;
       })
@@ -637,7 +639,6 @@ export function renderSocialList(q: string, ctx: ChatDrawersContext): void {
           <span class="font-medium text-[#eef6ff] truncate">${esc(p.name)}</span>
           ${p.buddy ? `<span class="text-[#fbbf24] text-[11px]">★</span>` : ''}
         </div>
-        <span class="font-mono text-[11px] text-[#7ec2ff] shrink-0">OS ${p.os.toFixed(1)}</span>
       </div>
     `
     )

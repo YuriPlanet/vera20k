@@ -80,7 +80,6 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       balanceOs: '⚖ موازنة حسب OS',
       teamStarts: 'بدايات الفرق',
       teamColors: 'ألوان الفرق',
-      avgOs: 'متوسط OS',
       joinTeam: (title) => `انضمام إلى ${title}`,
       openSlot: 'خانة شاغرة',
       takeSeat: 'حجز خانة',
