@@ -1222,16 +1222,129 @@ impl Simulation {
                     // the ore field.
                     if !deploy_pending
                         && !unloading
-                        && self.travelling_stopped_off_ore_elevation(master, rules, registry)?
+                        && terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref())
+                        && let Some((own, own_on_bridge, short, long)) =
+                            self.substrate.entities.get(master).map(|owner| {
+                                let object = entity_object_type(&self.interner, owner, rules);
+                                (
+                                    (owner.position.rx(), owner.position.ry()),
+                                    owner.on_bridge(),
+                                    crate::sim::miner::ore_scan::scan_cells(
+                                        crate::sim::miner::ore_scan::harvester_value(
+                                            object,
+                                            crate::sim::miner::ore_scan::HarvesterKey::ShortScan,
+                                            rules.general.slave_miner_short_scan,
+                                        ),
+                                    ),
+                                    crate::sim::miner::ore_scan::scan_cells(
+                                        crate::sim::miner::ore_scan::harvester_value(
+                                            object,
+                                            crate::sim::miner::ore_scan::HarvesterKey::LongScan,
+                                            rules.general.slave_miner_long_scan,
+                                        ),
+                                    ),
+                                )
+                            })
                     {
-                        self.substrate
-                            .set_manager_state(master, ManagerState::Scanning, i32::MAX);
-                        if self.substrate.slave_manager(master).is_some() {
-                            self.substrate.update_slave_manager(master, |manager| {
-                                manager.ai_timer.start(now, 30)
-                            });
+                        let short_native =
+                            crate::sim::miner::ore_scan::scan_for_tiberium_within_elevation(
+                                self.playfield_bounds(),
+                                self.playfield_size_height(),
+                                &self.substrate.occupancy,
+                                &self.substrate.raw_cell_occupation,
+                                &self.substrate.entities,
+                                &self.substrate.slave_managers,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.session,
+                                &self.debug_tools,
+                                &self.object_placement_scope,
+                                &self.fog,
+                                &self.house_alliances,
+                                &*self.team_script_vm,
+                                &self.houses,
+                                &self.map,
+                                &self.ares_firestorm,
+                                rules,
+                                registry,
+                                crate::sim::miner::ore_scan::HarvestField::Ore,
+                                master,
+                                short,
+                                Some(MAX_DEPLOY_ELEVATION_DELTA),
+                            )?;
+                        let short_answer =
+                            harvest_cell_ask(&self.trigger_runtime, master, short_native)
+                                .and_then(|ask| self.decide(rules, ask).answer);
+                        if harvest_cell_answer(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            short_native,
+                            short_answer,
+                        )
+                        .is_none()
+                        {
+                            let long_native = crate::sim::miner::ore_scan::scan_for_tiberium(
+                                self.playfield_bounds(),
+                                self.playfield_size_height(),
+                                &self.substrate.occupancy,
+                                &self.substrate.raw_cell_occupation,
+                                &self.substrate.entities,
+                                &self.substrate.slave_managers,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.session,
+                                &self.debug_tools,
+                                &self.object_placement_scope,
+                                &self.fog,
+                                &self.house_alliances,
+                                &*self.team_script_vm,
+                                &self.houses,
+                                &self.map,
+                                &self.ares_firestorm,
+                                rules,
+                                registry,
+                                crate::sim::miner::ore_scan::HarvestField::Ore,
+                                master,
+                                long,
+                            )?;
+                            let long_answer =
+                                harvest_cell_ask(&self.trigger_runtime, master, long_native)
+                                    .and_then(|ask| self.decide(rules, ask).answer);
+                            if let Some(field) = harvest_cell_answer(
+                                self.playfield_bounds(),
+                                self.playfield_size_height(),
+                                long_native,
+                                long_answer,
+                            ) && off_elevation_deploy_spot_in_range(
+                                self.playfield_bounds(),
+                                self.playfield_size_height(),
+                                &self.substrate.occupancy,
+                                &self.substrate.raw_cell_occupation,
+                                &self.substrate.entities,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.map,
+                                self.session.binary_frame(),
+                                master,
+                                own,
+                                own_on_bridge,
+                                field,
+                                short,
+                                rules,
+                            ) {
+                                self.substrate.set_manager_state(
+                                    master,
+                                    ManagerState::Scanning,
+                                    i32::MAX,
+                                );
+                                if self.substrate.slave_manager(master).is_some() {
+                                    self.substrate.update_slave_manager(master, |manager| {
+                                        manager.ai_timer.start(now, 30)
+                                    });
+                                }
+                                return Ok(());
+                            }
                         }
-                        return Ok(());
                     }
                     presume_master_deployed(&mut self.substrate, master);
                     if !self.deploy_mcv(master, rules, registry, frame_effects) {
@@ -1420,152 +1533,70 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// Whether a `Travelling` Slave Miner stopped driving on a different cliff
-    /// elevation from the nearest ore field while a same-elevation deploy spot
-    /// exists within slave range of that field. Always `false` on flat maps.
-    fn travelling_stopped_off_ore_elevation(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<bool, TiberiumImageError> {
-        if !terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref()) {
-            return Ok(false);
-        }
-        let Some(owner) = self.substrate.entities.get(master) else {
-            return Ok(false);
-        };
-        let own = (owner.position.rx(), owner.position.ry());
-        let own_on_bridge = owner.on_bridge();
-        let object = entity_object_type(&self.interner, owner, rules);
-        let short =
-            crate::sim::miner::ore_scan::scan_cells(crate::sim::miner::ore_scan::harvester_value(
-                object,
-                crate::sim::miner::ore_scan::HarvesterKey::ShortScan,
-                rules.general.slave_miner_short_scan,
-            ));
-        let long =
-            crate::sim::miner::ore_scan::scan_cells(crate::sim::miner::ore_scan::harvester_value(
-                object,
-                crate::sim::miner::ore_scan::HarvesterKey::LongScan,
-                rules.general.slave_miner_long_scan,
-            ));
-        let short_native = crate::sim::miner::ore_scan::scan_for_tiberium_within_elevation(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.object_placement_scope,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            &self.map,
-            &self.ares_firestorm,
-            rules,
-            registry,
-            crate::sim::miner::ore_scan::HarvestField::Ore,
-            master,
-            short,
-            Some(MAX_DEPLOY_ELEVATION_DELTA),
-        )?;
-        let short_answer = harvest_cell_ask(&self.trigger_runtime, master, short_native)
-            .and_then(|ask| self.decide(rules, ask).answer);
-        if harvest_cell_answer(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            short_native,
-            short_answer,
-        )
-        .is_some()
-        {
-            return Ok(false);
-        }
-        let long_native = crate::sim::miner::ore_scan::scan_for_tiberium(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.object_placement_scope,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            &self.map,
-            &self.ares_firestorm,
-            rules,
-            registry,
-            crate::sim::miner::ore_scan::HarvestField::Ore,
-            master,
-            long,
-        )?;
-        let long_answer = harvest_cell_ask(&self.trigger_runtime, master, long_native)
-            .and_then(|ask| self.decide(rules, ask).answer);
-        let Some(field) = harvest_cell_answer(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            long_native,
-            long_answer,
-        ) else {
-            return Ok(false);
-        };
-        let terrain = self.map.resolved_terrain.as_ref();
-        if crate::sim::miner::ore_scan::entity_within_cell_elevation(
+/// Whether `own` (possibly on a high bridge deck) sits on a different cliff
+/// elevation from `field` while a same-elevation deploy spot exists within
+/// slave harvesting range of `field`.
+fn off_elevation_deploy_spot_in_range(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    master: u64,
+    own: (u16, u16),
+    own_on_bridge: bool,
+    field: (u16, u16),
+    short: i32,
+    rules: &RuleSet,
+) -> bool {
+    let terrain = map.resolved_terrain.as_ref();
+    if crate::sim::miner::ore_scan::entity_within_cell_elevation(
+        terrain,
+        own,
+        own_on_bridge,
+        field,
+        MAX_DEPLOY_ELEVATION_DELTA,
+    ) {
+        return false;
+    }
+    let Some(spot) = find_deploy_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        terrain,
+        map.overlay_grid.as_ref(),
+        binary_frame,
+        master,
+        field,
+        rules,
+    ) else {
+        return false;
+    };
+    let max_spot_dist =
+        crate::sim::miner::ore_scan::scan_cells(rules.general.slave_miner_slave_scan).max(short);
+    let spot_dist = cell_distance(
+        (spot.0 as i16).wrapping_sub(field.0 as i16),
+        (spot.1 as i16).wrapping_sub(field.1 as i16),
+    );
+    spot_dist <= max_spot_dist
+        && crate::sim::miner::ore_scan::cells_within_elevation(
             terrain,
-            own,
-            own_on_bridge,
+            spot,
             field,
             MAX_DEPLOY_ELEVATION_DELTA,
-        ) {
-            return Ok(false);
-        }
-        let Some(spot) = find_deploy_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            self.map.zone_grid.as_ref(),
-            self.map.path_grid.as_deref(),
-            terrain,
-            self.map.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            master,
-            field,
-            rules,
-        ) else {
-            return Ok(false);
-        };
-        let max_spot_dist =
-            crate::sim::miner::ore_scan::scan_cells(rules.general.slave_miner_slave_scan)
-                .max(short);
-        let spot_dist = cell_distance(
-            (spot.0 as i16).wrapping_sub(field.0 as i16),
-            (spot.1 as i16).wrapping_sub(field.1 as i16),
-        );
-        Ok(spot_dist <= max_spot_dist
-            && crate::sim::miner::ore_scan::cells_within_elevation(
-                terrain,
-                spot,
-                field,
-                MAX_DEPLOY_ELEVATION_DELTA,
-            ))
-    }
+        )
 }
 
 /// States 2 and 3's write of state 4 (frame MAX) ahead of

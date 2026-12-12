@@ -4,7 +4,7 @@
 //! calls. Local contexts retain call arguments, recursion guards and ordered
 //! publication receipts; they never own competing gameplay state.
 
-use super::world_fire::{object_get_coords, retaliation_reaches};
+use super::world_fire::object_get_coords;
 use super::*;
 use crate::rules::ruleset::SoundName;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
@@ -2129,12 +2129,9 @@ fn commit_entity(
                 death
                     .receiver_stage_trace
                     .push(ReceiverStageTrace::ShouldRetaliate { target_id });
-                let native = combat_targeting::should_retaliate(
-                    &world.substrate.occupancy,
-                    &world.substrate.entities,
-                    &world.substrate.slave_managers,
+                let native = combat_targeting::should_retaliate_from_substrate(
+                    &world.substrate,
                     &world.bombs,
-                    &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
                     &world.session,
@@ -2143,8 +2140,7 @@ fn commit_entity(
                     &world.active_wave_links,
                     &*world.team_script_vm,
                     &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
+                    &world.map,
                     &world.power_states,
                     rules,
                     target_id,
@@ -2163,86 +2159,36 @@ fn commit_entity(
                 .and_then(|ask| world.decide(rules, ask).answer);
                 wasm_retaliate.map_or(native, |answer| answer == 1)
             };
-            if retaliates
-                && retaliation_reaches(
-                    &world.substrate.occupancy,
-                    &world.substrate.entities,
-                    &world.bombs,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.fog,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    &world.power_states,
-                    rules,
-                    target_id,
-                    attacker_id,
-                )
-            {
-                world.override_mission_on_damage_response(target_id, attacker_id, rules);
-                world.apply_call_follow_ups(rules, run.effects());
-            } else if !retaliates
-                && wasm_retaliate != Some(0)
-                && attacker_id != RAD_NO_ATTACKER
-                && combat_targeting::slave_miner_should_return_fire(
-                    &world.substrate.occupancy,
-                    &world.substrate.entities,
-                    &world.substrate.slave_managers,
-                    &world.bombs,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.fog,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    &world.power_states,
-                    rules,
-                    target_id,
-                    attacker_id,
-                )
-            {
-                let _ = crate::sim::mission::authority::leave_target_represented(
-                    &world.substrate.entities,
-                    &mut world.substrate.call_follow_ups,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.house_alliances,
-                    &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    target_id,
-                    Some(TargetKind::Entity(attacker_id)),
-                    rules,
-                    true,
-                );
-                world.apply_call_follow_ups(rules, run.effects());
-                // Mark mobile Slave Miners' return-fire target as passively
-                // acquired so `retaliate_and_scan` drops it once out of range
-                // (`FireError::Range`) and off-mission clears drop it on
-                // `Unload`/`Stop`/`Sleep`.
-                if world
-                    .substrate
-                    .entities
-                    .get(target_id)
-                    .is_some_and(|entity| {
-                        entity.category() == EntityCategory::Unit
-                            && entity.attack_target.target()
-                                == Some(TargetKind::Entity(attacker_id))
-                    })
-                    && let Some(scan) = world.substrate.entities.passive_scan_mut(target_id)
-                {
-                    scan.mark_acquired();
+            match combat_targeting::resolve_retaliation_action(
+                &mut world.substrate,
+                &world.bombs,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.fog,
+                &world.house_alliances,
+                &world.active_wave_links,
+                &world.houses,
+                &world.map,
+                &world.power_states,
+                rules,
+                target_id,
+                attacker_id,
+                retaliates,
+                wasm_retaliate == Some(0),
+            ) {
+                combat_targeting::RetaliationAction::None => {}
+                combat_targeting::RetaliationAction::OverrideMission => {
+                    world.override_mission_on_damage_response(target_id, attacker_id, rules);
+                    world.apply_call_follow_ups(rules, run.effects());
+                }
+                combat_targeting::RetaliationAction::SlaveMinerTargetQueued => {
+                    world.apply_call_follow_ups(rules, run.effects());
+                    combat_targeting::mark_slave_miner_return_fire_acquired(
+                        &mut world.substrate.entities,
+                        target_id,
+                        attacker_id,
+                    );
                 }
             }
             let retaliation = if retaliates {

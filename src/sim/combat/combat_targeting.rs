@@ -684,6 +684,205 @@ pub(crate) fn slave_miner_should_return_fire(
     verses_ok && subject.in_range()
 }
 
+/// Convenience wrapper over [`should_retaliate`] taking `&ObjectSubstrate` and
+/// `&WorldMap` directly from `world_receiver`.
+pub(crate) fn should_retaliate_from_substrate(
+    substrate: &crate::sim::world::ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &dyn TeamRoster,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    victim_id: u64,
+    source_id: u64,
+) -> bool {
+    should_retaliate(
+        &substrate.occupancy,
+        &substrate.entities,
+        &substrate.slave_managers,
+        bombs,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        power_states,
+        rules,
+        victim_id,
+        source_id,
+    )
+}
+
+/// Follow-up action for a surviving victim's retaliation tail in
+/// `world_receiver`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetaliationAction {
+    None,
+    OverrideMission,
+    SlaveMinerTargetQueued,
+}
+
+/// Resolve whether a damaged entity should issue a native `Override_Mission`
+/// retaliation (`retaliates && retaliation_reaches`) or, for a Slave Miner
+/// (`SMIN` / `YAREFN`) whose native retaliation was refused without a Wasm
+/// veto, queue a target-only return-fire assignment.
+pub(crate) fn resolve_retaliation_action(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    target_id: u64,
+    attacker_id: u64,
+    retaliates: bool,
+    wasm_vetoed: bool,
+) -> RetaliationAction {
+    if retaliates {
+        if super::world_fire::retaliation_reaches(
+            &substrate.occupancy,
+            &substrate.entities,
+            bombs,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            power_states,
+            rules,
+            target_id,
+            attacker_id,
+        ) {
+            return RetaliationAction::OverrideMission;
+        }
+        return RetaliationAction::None;
+    }
+    if !wasm_vetoed
+        && attacker_id != super::RAD_NO_ATTACKER
+        && maybe_queue_slave_miner_return_fire(
+            substrate,
+            bombs,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            houses,
+            map,
+            power_states,
+            rules,
+            target_id,
+            attacker_id,
+        )
+    {
+        return RetaliationAction::SlaveMinerTargetQueued;
+    }
+    RetaliationAction::None
+}
+
+/// Queue a target-only return-fire assignment for a Slave Miner (`SMIN` /
+/// `YAREFN`) when [`slave_miner_should_return_fire`] admits `attacker_id`.
+/// Returns `true` when a follow-up was queued so the caller can flush
+/// follow-ups and call [`mark_slave_miner_return_fire_acquired`].
+pub(crate) fn maybe_queue_slave_miner_return_fire(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    target_id: u64,
+    attacker_id: u64,
+) -> bool {
+    if !slave_miner_should_return_fire(
+        &substrate.occupancy,
+        &substrate.entities,
+        &substrate.slave_managers,
+        bombs,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        power_states,
+        rules,
+        target_id,
+        attacker_id,
+    ) {
+        return false;
+    }
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        target_id,
+        Some(TargetKind::Entity(attacker_id)),
+        rules,
+        true,
+    );
+    true
+}
+
+/// Mark a mobile Slave Miner's return-fire target as passively acquired so
+/// `retaliate_and_scan` drops it once out of range (`FireError::Range`) and
+/// off-mission clears drop it on `Unload`/`Stop`/`Sleep`.
+pub(crate) fn mark_slave_miner_return_fire_acquired(
+    entities: &mut EntityStore,
+    target_id: u64,
+    attacker_id: u64,
+) {
+    if entities.get(target_id).is_some_and(|entity| {
+        entity.category() == EntityCategory::Unit
+            && entity.attack_target.target() == Some(TargetKind::Entity(attacker_id))
+    }) && let Some(scan) = entities.passive_scan_mut(target_id)
+    {
+        scan.mark_acquired();
+    }
+}
+
 /// Original708A8E stores the old score;708A9F..A8 refuses on C0.
 pub(super) fn retaliation_score_refuses(current: MaskedX87Value, attacker: MaskedX87Value) -> bool {
     let current = X87Chop53::load_f64(X87Chop53::store_f64_masked_chop(current));
