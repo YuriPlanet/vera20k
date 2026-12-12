@@ -715,6 +715,13 @@ impl ParticleSystem {
         self.done_spawning
     }
 
+    fn advance_lifetime(&mut self) {
+        self.lifetime = self.lifetime.wrapping_sub(1);
+        if self.lifetime == 0 {
+            self.mark_done_spawning();
+        }
+    }
+
     /// ParticleSystem virtual F8 ->6301E0: set the native completion byte.
     /// Subtype AI controls emission; SystemAI62FD60 owns done-and-empty
     /// retirement. Existing children, Alive and expiry broadcasts stay intact.
@@ -963,7 +970,7 @@ pub struct ParticleSystemStore {
 /// simulation reads them, so they may differ between games.
 #[derive(Debug, Clone)]
 struct PresentedSystems {
-    systems: BTreeMap<u64, ParticleSystem>,
+    systems: crate::util::dense_id_map::DenseIdMap<ParticleSystem>,
     /// The id the next presentation system or particle takes.
     next_id: u64,
     /// The unique id (AbstractClass+10) the next one takes: a particle's
@@ -987,14 +994,14 @@ struct PresentedSystems {
     /// Set while presentation particles are made or run
     /// ([`crate::sim::particles::spawn::begin_presenting_particles`]).
     running: bool,
-    /// The systems a frame's walk visits, lent by [`ParticleSystemStore::take_presented_walk`].
-    walk: Vec<u64>,
+    /// Deferred visits in ascending system id order.
+    walk: Vec<smoke::PresentedVisit>,
 }
 
 impl Default for PresentedSystems {
     fn default() -> Self {
         Self {
-            systems: BTreeMap::new(),
+            systems: Default::default(),
             next_id: PRESENTED_ID_BASE,
             next_unique_id: 1,
             rng: SimRng::new(PRESENTED_RNG_SEED),
@@ -1306,16 +1313,7 @@ impl ParticleSystemStore {
         Some((system, rng))
     }
 
-    /// The presentation systems a frame's walk visits, in the order they were
-    /// made, lent until [`Self::return_presented_walk`].
-    pub(crate) fn take_presented_walk(&mut self) -> Vec<u64> {
-        let mut walk = std::mem::take(&mut self.presented.walk);
-        walk.extend(self.presented.systems.keys());
-        walk
-    }
-
-    /// Give back the list [`Self::take_presented_walk`] lent.
-    pub(crate) fn return_presented_walk(&mut self, mut walk: Vec<u64>) {
+    fn return_presented_walk(&mut self, mut walk: Vec<smoke::PresentedVisit>) {
         walk.clear();
         self.presented.walk = walk;
     }
@@ -1655,6 +1653,91 @@ mod tests {
         );
         assert_eq!(particle.lifetime_remaining(), 0);
         assert_eq!(sim.scenario_rng.logical_state(), rng_before);
+    }
+
+    #[test]
+    fn presentation_smoke_workers_match_ordered_motion_expiry_and_random_streams() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[Particles]\n0=Puff\n[Puff]\nBehavesLike=Smoke\nMaxEC=11\nVelocity=7.25\nDeacc=0.052\nWindEffect=1\n\
+                 [ParticleSystems]\n0=PuffSys\n1=PuffSparks\n\
+                 [PuffSys]\nBehavesLike=Smoke\nHoldsWhat=Puff\nSpawnFrames=3\nSpawnCutoff=99\nLifetime=26\n\
+                 [PuffSparks]\nBehavesLike=Spark\nHoldsWhat=Puff\nParticleCap=6\n\
+                 SparkSpawnFrames=1\n",
+            ))
+            .expect("particle rules");
+        let mut sim = Simulation::with_seed(7);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        crate::sim::anim_class::present_effect_anims(&mut sim.effect_anims);
+        for i in 0..151 {
+            let name = if i % 21 == 0 { "PuffSparks" } else { "PuffSys" };
+            crate::sim::particles::spawn::spawn_effect_particle_system(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.effect_anims,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                rules.ps_type_id_by_name(name).unwrap(),
+                IVec3::new(0x880, 0x880, 0),
+                None,
+                None,
+                IVec3::ZERO,
+                None,
+                &rules,
+            );
+        }
+        let mut ordered = sim.clone();
+        let mut drift_seen = false;
+        for frame in 1..=48 {
+            for (scene, batch) in [(&mut sim, true), (&mut ordered, false)] {
+                scene.session.set_binary_frame_for_test(frame);
+                scene.visit_presented_systems(&rules, batch);
+            }
+            if frame == 5 {
+                let inputs = smoke::SmokeFrame {
+                    terrain: sim.map.resolved_terrain.as_ref(),
+                    entities: &sim.substrate.entities,
+                    voxels: &sim.substrate.voxel_anims,
+                    terrain_objects: &sim.terrain_objects,
+                    rules: &rules,
+                    frame: 7,
+                };
+                let mut copy = sim.substrate.particle_systems.clone();
+                drift_seen = copy
+                    .prepare_presented(&inputs, true)
+                    .iter()
+                    .any(|visit| matches!(visit, smoke::PresentedVisit::Drift(_)));
+            }
+            let bytes = |s: &Simulation| {
+                let systems: Vec<_> = s.particle_systems().presented_systems().collect();
+                crate::util::save_codec::serialize(&systems).unwrap()
+            };
+            assert!(
+                bytes(&sim) == bytes(&ordered),
+                "smoke diverged on frame {frame}"
+            );
+            assert_eq!(
+                sim.substrate.particle_systems.presented.rng.logical_state(),
+                ordered
+                    .substrate
+                    .particle_systems
+                    .presented
+                    .rng
+                    .logical_state()
+            );
+            assert_eq!(
+                sim.scenario_rng.logical_state(),
+                ordered.scenario_rng.logical_state()
+            );
+        }
+        assert!(drift_seen);
     }
 
     /// A presentation system's particles take every draw from the

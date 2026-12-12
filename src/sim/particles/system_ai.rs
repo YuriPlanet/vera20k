@@ -462,10 +462,7 @@ pub(super) fn finish_system_visit(object_substrate: &mut ObjectSubstrate, id: u6
     // (`0x006301E0`) whose whole body is `*(byte*)(this+0xF8) = 1`. A negative
     // lifetime (`Lifetime=` absent, which is every stock Spark system) walks
     // past zero and never triggers it, exactly as here.
-    sys.lifetime = sys.lifetime.wrapping_sub(1);
-    if sys.lifetime == 0 {
-        sys.mark_done_spawning();
-    }
+    sys.advance_lifetime();
 
     // `alive && this[+0xF8] && particle_count == 0`, from the same function
     // (with Ares' records empty too, 10026C70).

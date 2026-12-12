@@ -846,15 +846,37 @@ impl Simulation {
     /// walked in the order they were made; one made during the walk waits
     /// for the next frame.
     pub(crate) fn advance_presented_particle_systems(&mut self, rules: &RuleSet) {
+        self.visit_presented_systems(rules, true);
+    }
+
+    pub(super) fn visit_presented_systems(&mut self, rules: &RuleSet, batch: bool) {
         let _particles = crate::sim::frame_profile::particle_area();
-        let walk = self.substrate.particle_systems.take_presented_walk();
+        let frame = super::smoke::SmokeFrame {
+            terrain: self.map.resolved_terrain.as_ref(),
+            entities: &self.substrate.entities,
+            voxels: &self.substrate.voxel_anims,
+            terrain_objects: &self.terrain_objects,
+            rules,
+            frame: self.session.binary_frame(),
+        };
+        let walk = self
+            .substrate
+            .particle_systems
+            .prepare_presented(&frame, batch);
         if !walk.is_empty() {
             let presentation = begin_presenting_particles(
                 &mut self.substrate.particle_systems,
                 self.map.resolved_terrain.as_ref(),
                 &self.map.shared_cell_dummy,
             );
-            for &id in &walk {
+            for &visit in &walk {
+                let id = match visit {
+                    super::smoke::PresentedVisit::Drift(id) => {
+                        self.substrate.particle_systems.finish_smoke_drift(id);
+                        continue;
+                    }
+                    super::smoke::PresentedVisit::Full(id) => id,
+                };
                 super::system_ai::tick_particle_system(
                     self,
                     rules,
