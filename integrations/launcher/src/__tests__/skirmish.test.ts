@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HdMapPreview, LocalMapEntry, MapCardPreview, ProbeResult } from '../backend/tauriBridge';
+import { I18N } from '../i18n/translations';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
   type LauncherTestApp,
@@ -88,17 +89,74 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
 
     app.handleEngineExit({
       pid: 42, mode, label: 'VERA20k', runDir: '/tmp/run', exitCode: failure ? 1 : 0,
-      result: failure ? 'failed' : 'quit', reason: null, failure, rulesParts: null,
+      result: failure ? 'failed' : 'quit', reason: failure ? 'ExpectedRulesDigest mismatch' : null,
+      failure, rulesParts: null,
       durationSeconds: 0, frames: 0, watch: false, logTail: null,
     });
+    const status = document.getElementById('diag-rules-status');
+    if (failure) {
+      expect(status?.textContent).toBe(I18N.en.engineUi.skirmishRulesRefreshing);
+      expect(document.querySelector('#modal-root h2')?.textContent).toBe(I18N.en.engineUi.skirmishRulesMismatch);
+      expect(document.querySelector('#modal-root details:not([open])')?.textContent).toContain('ExpectedRulesDigest');
+      expect(document.getElementById('toast-root')?.textContent).not.toContain('ExpectedRulesDigest');
+    }
     const launch = app.triggerRealSkirmishLaunch();
     expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
     expect(mocks.launchSkirmish).not.toHaveBeenCalled();
     finishProbe(probe('3'.repeat(64)));
     await launch;
+    if (failure) expect(status?.textContent).toBe(I18N.en.engineUi.skirmishRulesRefreshed);
     expect(mocks.launchSkirmish).toHaveBeenCalledWith(
       expect.objectContaining({ expectedRulesDigest: '3'.repeat(64) })
     );
+  });
+
+  it('explains a failed refresh and retries the probe without reusing rejected rules', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.lang = 'zh-CN';
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.engine.liveProbeJson = {
+      ...sampleProbe(),
+      game_modes: [{ id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: '2'.repeat(64) }],
+    };
+    app.state.skirmish.mapPath = '/maps/all_the_fury.map';
+    mocks.runVeraProbe.mockRejectedValueOnce('probe failed').mockRejectedValueOnce('probe failed');
+    app.handleEngineExit({
+      pid: 44, mode: 'skirmish', label: 'All The Fury', runDir: '/tmp/run', exitCode: 1,
+      result: 'failed', reason: 'ExpectedRulesDigest mismatch', failure: 'rules_mismatch',
+      rulesParts: null, durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    await flushAsync();
+    expect(document.getElementById('diag-rules-status')?.textContent)
+      .toBe(I18N['zh-CN'].engineUi.skirmishRulesRefreshFailed);
+    document.getElementById('diag-ok')!.click();
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.runVeraProbe).toHaveBeenCalledTimes(2);
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+
+    mocks.runVeraProbe.mockResolvedValueOnce({
+      ...sampleProbe(),
+      game_modes: [{ id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: '3'.repeat(64) }],
+    });
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 45 });
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedRulesDigest: '3'.repeat(64) })
+    );
+  });
+
+  it('leaves online rules mismatches to the room agreement', () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.handleEngineExit({
+      pid: 46, mode: 'online', label: 'Room', runDir: '/tmp/run', exitCode: 1, result: 'failed',
+      reason: 'ExpectedRulesDigest mismatch', failure: 'rules_mismatch', rulesParts: null,
+      durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    expect(document.getElementById('diag-rules-status')).toBeNull();
+    expect(document.getElementById('modal-root')?.textContent).toContain('ExpectedRulesDigest mismatch');
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
   });
 
   it('renders Mods rules breakdown without leaked #acc-hide-on-launch and has zero duplicate DOM IDs across views', async () => {

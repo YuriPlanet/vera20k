@@ -565,6 +565,7 @@ export function createEngineController(deps: EngineControllerDeps) {
 
   let activeEngineProbeSeq = 0;
   let activeEngineProbePromise: Promise<void> | null = null;
+  let skirmishRulesNeedRefresh = false;
   let lastVersionProbedBin: string | null = null;
 
   function resetLastVersionProbedBin(): void {
@@ -656,6 +657,7 @@ export function createEngineController(deps: EngineControllerDeps) {
         );
         if (seq !== activeEngineProbeSeq) return;
         state.engine.liveProbeJson = probe;
+        skirmishRulesNeedRefresh = false;
         if (typeof probe.version === 'string') {
           state.engine.versionStr = probe.version;
           lastVersionProbedBin = probeBin;
@@ -711,6 +713,19 @@ export function createEngineController(deps: EngineControllerDeps) {
     })();
     activeEngineProbePromise = run;
     return run;
+  }
+
+  // Keep the country and mode lists available during a refresh, but never
+  // reuse a rejected agreement if the probe fails or is superseded.
+  async function ensureSkirmishRulesReady(invalidate = false): Promise<boolean> {
+    if (invalidate) skirmishRulesNeedRefresh = true;
+    if (invalidate || (skirmishRulesNeedRefresh && !state.engine.probing)) {
+      await refreshEngineProbe(true);
+    }
+    while (state.engine.probing && activeEngineProbePromise) {
+      await activeEngineProbePromise;
+    }
+    return !skirmishRulesNeedRefresh;
   }
 
   function buildAchievementEvalContext(): AchievementEvalContext {
@@ -926,8 +941,14 @@ export function createEngineController(deps: EngineControllerDeps) {
         notifyUnlockedAchievements(newlyUnlockedBadges);
       }
     } else {
-      showToast(`${eu.resultFailed}: ${ev.reason || `exit ${ev.exitCode}`}`, 'warning');
-      openEnhancedExitDiagModal(ev, getPostMatchContext(ev, launchMeta));
+      const ctx = getPostMatchContext(ev, launchMeta);
+      if (ev.mode === 'skirmish' && ev.failure === 'rules_mismatch') {
+        showToast(eu.skirmishRulesMismatch, 'warning');
+        openEnhancedExitDiagModal(ev, ctx, ensureSkirmishRulesReady(true));
+      } else {
+        showToast(`${eu.resultFailed}: ${ev.reason || `exit ${ev.exitCode}`}`, 'warning');
+        openEnhancedExitDiagModal(ev, ctx);
+      }
     }
     renderAll();
     const isOnlinePlayerExit = ev.mode === 'online' && !ev.watch;
@@ -1004,11 +1025,8 @@ export function createEngineController(deps: EngineControllerDeps) {
       }
     }
     state.engine.lastLaunchMeta = null;
-    // The game menu can save new rules. A failed skirmish can also expose
-    // settings changed outside the launcher since the last probe.
-    if (ev.mode === 'direct' || (ev.mode === 'skirmish' && ev.failure === 'rules_mismatch')) {
-      void refreshEngineProbe(true);
-    }
+    // The game menu can save new rules while the launcher is in the background.
+    if (ev.mode === 'direct') void ensureSkirmishRulesReady(true);
     void listLocalReplays(state.engine.veraBin)
       .then((cat) => {
         if (cat) {
@@ -1089,8 +1107,9 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   async function triggerRealSkirmishLaunch(): Promise<void> {
-    while (state.engine.probing && activeEngineProbePromise) {
-      await activeEngineProbePromise;
+    if (!(await ensureSkirmishRulesReady())) {
+      showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
+      return;
     }
     if (!isTauriRuntime() || !state.engine.veraBin || !state.engine.ra2Dir) {
       showToast(
