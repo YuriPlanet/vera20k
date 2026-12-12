@@ -989,13 +989,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             difficulty: HouseDifficulty::from_native(opponent.difficulty.as_i32())
                 .expect("native AI difficulty"),
             commander: None,
-            ai_profile: if session.original_ai_slots.contains(&opponent.raw_slot_index) {
-                crate::rules::vera_ai::AiProfile::Original
-            } else if opponent.difficulty == crate::skirmish_launch::AiDifficulty::Vera {
-                crate::rules::vera_ai::AiProfile::Adaptive
-            } else {
-                crate::rules::vera_ai::AiProfile::Vera
-            },
+            ai_profile: session.computer_profile(opponent),
             previous_vera: session
                 .previous_vera_slots
                 .contains(&opponent.raw_slot_index),
@@ -1165,10 +1159,8 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
-            // VERA improvement (docs/en/vera-ai.md): a computer slot plays VERA
-            // AI unless the match turns it off (`[General] VeraAI=no`), the
-            // launch seats it as Original AI or the slots build a campaign
-            // world. Humans keep Original AI.
+            // The chosen seat determines the controller unless the match
+            // requires Original AI for everyone. Humans keep Original AI.
             let profile = if !rules.general.vera_ai || sim.session.uses_campaign_world() {
                 crate::rules::vera_ai::AiProfile::Original
             } else {
