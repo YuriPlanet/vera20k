@@ -231,6 +231,35 @@ fn simulation_config_hash_covers_retained_references_and_range() {
             "DeployingAnim",
             unit_edit(|unit| unit.deploying_anim = Some("NAME".into())),
         ),
+        ("DeployDir", unit_edit(|unit| unit.deploy_dir = Some(1))),
+        (
+            "DeployingAnims",
+            unit_edit(|unit| unit.deploying_anims = vec!["NAME".into()]),
+        ),
+        (
+            "DeployingAnim.KeepUnitVisible",
+            unit_edit(|unit| unit.deploying_anim_keep_unit_visible = true),
+        ),
+        (
+            "DeployingAnim.ReverseForUndeploy",
+            unit_edit(|unit| unit.deploying_anim_reverse_for_undeploy = false),
+        ),
+        (
+            "DeployingAnim.UseUnitDrawer",
+            unit_edit(|unit| unit.deploying_anim_use_unit_drawer = false),
+        ),
+        (
+            "DeployingAnim.AllowAnyDirection",
+            unit_edit(|unit| unit.deploying_anim_allow_any_direction = true),
+        ),
+        (
+            "IsSimpleDeployer.ConsiderPathfinding",
+            unit_edit(|unit| unit.is_simple_deployer_consider_pathfinding = true),
+        ),
+        (
+            "IsSimpleDeployer.DisallowedLandTypes",
+            unit_edit(|unit| unit.is_simple_deployer_disallowed_land_types = Some(1)),
+        ),
         (
             "Enslaves",
             unit_edit(|unit| unit.enslaves = Some("NAME".into())),

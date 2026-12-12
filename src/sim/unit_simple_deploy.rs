@@ -327,79 +327,95 @@ pub(crate) fn update_unit_simple_deploy(
         let anim_name = if object.deploying_anims.is_empty() {
             configured_anim
         } else {
-            let facing = substrate
-                .entities
-                .get(id)
-                .map_or(0, |entity| entity.body_facing_current(session.binary_frame()));
+            let facing = substrate.entities.get(id).map_or(0, |entity| {
+                entity.body_facing_current(session.binary_frame())
+            });
             deploying_anim_for_facing(object, facing)
         };
-        if let Some(name) = anim_name
-            && !(deploying
-                && simple_deploy_turning(
-                    &mut substrate.entities,
-                    &*interner,
-                    houses,
-                    session.binary_frame(),
-                    id,
-                    rules,
-                ))
-        {
-            let anim_id = if let Some(anim_id) = retained {
-                anim_id
-            } else {
-                start_unit_deploy_anim(
-                    object_placement_scope.depth(),
-                    &mut *substrate,
-                    &mut *interner,
-                    &mut *terrain_objects,
-                    ore_growth_config,
-                    &mut *ore_growth_state,
-                    session,
-                    &mut *rng,
-                    &mut *native_unique_ids_slot,
-                    &mut *lifecycle_test_events,
-                    &mut *sounds,
-                    &mut *projectiles,
-                    &mut *waves,
-                    &mut map.resolved_terrain,
-                    &map.shared_cell_dummy,
-                    &mut map.overlay_grid,
-                    &mut map.smudge_grid,
-                    &mut *dirty_cells,
-                    &mut *alpha_shapes,
-                    id,
-                    name,
-                    !deploying && object.deploying_anim_reverse_for_undeploy,
-                    rules,
-                )?
-            };
-            let anim = substrate
-                .anims
-                .get(anim_id)
-                .ok_or("deployment animation missing after construction")?;
-            let config = rules
-                .art()
-                .anim_runtime_config(interner.resolve(anim.type_id()))
-                .ok_or("deployment animation type is unbound")?;
-            let (start, rate) = (config.start, i32::from(config.rate_logic_frames));
-            let (entity, stage) = substrate
-                .entities
-                .get_mut_with_stage(id)
-                .expect("same Unit");
-            stage.restart(start, session.binary_frame() as i32, rate);
-            if deploying {
-                entity.mission_leaf.set_unit_deploy_begin_active(1);
-            } else {
-                entity.mission_leaf.set_unit_deploy_reverse_active(1);
-            }
-        } else if !(deploying && object_has_deploying_anim) {
+        // A type with `DeployDir=` but no deploying animation still turns
+        // before it deploys (Phobos `UnitClass_SimpleDeployer_Deploy`, hook
+        // 0x739AC0). Ares only gates types that carry a deploying animation.
+        let turns =
+            deploying && (anim_name.is_some() || (rules.phobos() && object.deploy_dir.is_some()));
+        let turning = turns
+            && simple_deploy_turning(
+                &mut substrate.entities,
+                &*interner,
+                houses,
+                session.binary_frame(),
+                id,
+                rules,
+            );
+        if turning {
+            // Hold the transition open while the unit turns, so its Unload
+            // visit keeps returning to this updater. The stock Ares path only
+            // turns types that already start a deploying animation.
             substrate
                 .entities
                 .get_mut(id)
                 .expect("same Unit")
                 .mission_leaf
-                .set_unit_deployed(u8::from(deploying));
-            deployment_changed = true;
+                .set_unit_deploy_begin_active(1);
+        } else {
+            if let Some(name) = anim_name {
+                let anim_id = if let Some(anim_id) = retained {
+                    anim_id
+                } else {
+                    start_unit_deploy_anim(
+                        object_placement_scope.depth(),
+                        &mut *substrate,
+                        &mut *interner,
+                        &mut *terrain_objects,
+                        ore_growth_config,
+                        &mut *ore_growth_state,
+                        session,
+                        &mut *rng,
+                        &mut *native_unique_ids_slot,
+                        &mut *lifecycle_test_events,
+                        &mut *sounds,
+                        &mut *projectiles,
+                        &mut *waves,
+                        &mut map.resolved_terrain,
+                        &map.shared_cell_dummy,
+                        &mut map.overlay_grid,
+                        &mut map.smudge_grid,
+                        &mut *dirty_cells,
+                        &mut *alpha_shapes,
+                        id,
+                        name,
+                        !deploying && object.deploying_anim_reverse_for_undeploy,
+                        rules,
+                    )?
+                };
+                let anim = substrate
+                    .anims
+                    .get(anim_id)
+                    .ok_or("deployment animation missing after construction")?;
+                let config = rules
+                    .art()
+                    .anim_runtime_config(interner.resolve(anim.type_id()))
+                    .ok_or("deployment animation type is unbound")?;
+                let (start, rate) = (config.start, i32::from(config.rate_logic_frames));
+                let (entity, stage) = substrate
+                    .entities
+                    .get_mut_with_stage(id)
+                    .expect("same Unit");
+                stage.restart(start, session.binary_frame() as i32, rate);
+                if deploying {
+                    entity.mission_leaf.set_unit_deploy_begin_active(1);
+                } else {
+                    entity.mission_leaf.set_unit_deploy_reverse_active(1);
+                }
+            } else if !(deploying && object_has_deploying_anim) {
+                let entity = substrate.entities.get_mut(id).expect("same Unit");
+                entity.mission_leaf.set_unit_deployed(u8::from(deploying));
+                if deploying {
+                    entity.mission_leaf.set_unit_deploy_begin_active(0);
+                } else {
+                    entity.mission_leaf.set_unit_deploy_reverse_active(0);
+                }
+                deployment_changed = true;
+            }
         }
     }
     // Undeploy739E56..739E6C: IsDisguised41C010 then ClearDisguise746720.
@@ -502,18 +518,19 @@ fn simple_deploy_turning(
         return false;
     };
     let dir = if rules.phobos() {
-        if object.deploying_anim_allow_any_direction {
-            return false;
-        }
+        let has_deploying_anim =
+            object.deploying_anim.is_some() || !object.deploying_anims.is_empty();
         match object.deploy_dir {
             Some(dir) if dir < 0 => None,
             Some(dir) => Some((dir as u16) & 7),
-            None => {
-                let has_deploying_anim =
-                    object.deploying_anim.is_some() || !object.deploying_anims.is_empty();
-                has_deploying_anim
-                    .then_some(((rules.general.deploy_dir >> 5) as u16) & 7)
+            // `AllowAnyDirection` removes the inherited animation-facing
+            // restriction only; an explicit `DeployDir` still turns. It is a
+            // ground-unit key, so a `DeployToLand` lander keeps its facing.
+            None if object.deploying_anim_allow_any_direction && !object.deploy_to_land => None,
+            None if has_deploying_anim && rules.general.deploy_dir >= 0 => {
+                Some(((rules.general.deploy_dir >> 5) as u16) & 7)
             }
+            None => None,
         }
     } else {
         Some(object.techno_combat().movement().deploy_dir().map_or_else(
@@ -542,7 +559,10 @@ fn simple_deploy_turning(
 /// Phobos `GeneralUtils::GetItemForDirection`: a list of 2^n (`n >= 3`)
 /// directional animation types indexes by `DirStruct`; fewer than eight
 /// entries use the first item.
-fn deploying_anim_for_facing(object: &crate::rules::object_type::ObjectType, raw: u16) -> Option<&str> {
+fn deploying_anim_for_facing(
+    object: &crate::rules::object_type::ObjectType,
+    raw: u16,
+) -> Option<&str> {
     let items = &object.deploying_anims;
     if items.is_empty() {
         return object.deploying_anim.as_deref();

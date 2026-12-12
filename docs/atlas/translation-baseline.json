@@ -2039,13 +2039,13 @@
     },
     "zh-CN/phobos-deploy-direction.md": {
       "source": "en/phobos-deploy-direction.md",
-      "sourceHash": "0bbaa90bda4a8e38aae454bcea62c1b04082f216255b1ec4eca995c2b2ad04a8",
-      "translationHash": "eb5db18444fbdef4bafb39d9c599f42e00391cf16ab8bf1cca36bdd9b0d4106e"
+      "sourceHash": "169d63f200507422e4e02dc5479f316ef547da0e9a3ce722bc5b76d2a8cc5b83",
+      "translationHash": "7477d50620765797f732cb06d40db24f7b6a05991168ee750121031c863c46f0"
     },
     "de/phobos-deploy-direction.md": {
       "source": "en/phobos-deploy-direction.md",
-      "sourceHash": "0bbaa90bda4a8e38aae454bcea62c1b04082f216255b1ec4eca995c2b2ad04a8",
-      "translationHash": "b4af63401b9f401a636a78f1257a7aafebd1b26d712288376987948e6f6aef52"
+      "sourceHash": "169d63f200507422e4e02dc5479f316ef547da0e9a3ce722bc5b76d2a8cc5b83",
+      "translationHash": "4261a8f02744fd7ba82f1a75f72b62150ae1916306461b295eff3073171d1400"
     }
     }
   }

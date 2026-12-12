@@ -679,8 +679,15 @@ impl RulesPassProcessor {
                                         parse_disallowed_land_types(text).or(current)
                                     },
                                 );
-                            member.deploy_dir = raw
-                                .read_phobos_nullable_int("DeployDir", member.deploy_dir);
+                            let previous_deploy_dir = member.deploy_dir;
+                            let deploy_dir =
+                                raw.read_phobos_nullable_int("DeployDir", previous_deploy_dir);
+                            // `Nullable<FacingType>` accepts 0-7 and -1 (no
+                            // restriction); other values leave the previous
+                            // layer's value in place.
+                            if matches!(deploy_dir, Some(-1..=7)) {
+                                member.deploy_dir = deploy_dir;
+                            }
                             member.deploying_anim_keep_unit_visible = raw.read_bool(
                                 "DeployingAnim.KeepUnitVisible",
                                 member.deploying_anim_keep_unit_visible,

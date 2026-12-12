@@ -15,7 +15,7 @@ Entfaltungsanimationen abspielen und die Einheit währenddessen sichtbar halten:
 
 ```ini
 [AudioVisual]
-DeployDir=64                       ; globale Standardrichtung, 1/8 Drehung
+DeployDir=2                        ; globale Standardrichtung, 0-7 (1/8 Drehung)
 
 [VehicleTypes]
 0=MCV
@@ -34,9 +34,11 @@ IsSimpleDeployer.DisallowedLandTypes=water,beach
 Entfalter vor dem Entfalten dreht. `-1` schaltet die Einschränkung ab. Ein
 Fahrzeug mit `DeployingAnim=` oder `DeployingAnims=` erbt
 `[AudioVisual] DeployDir=`, wenn der Typ den Schlüssel weglässt; ohne
-Entfaltungsanimation gilt keine Standardeinschränkung.
-`DeployingAnim.AllowAnyDirection=yes` hebt die durch die Animation erzwungene
-Richtung auf und gilt für Bodeneinheiten.
+Entfaltungsanimation gilt keine Standardeinschränkung, ein ausdrückliches
+`DeployDir=` dreht die Einheit aber weiterhin vor dem Entfalten.
+`DeployingAnim.AllowAnyDirection=yes` hebt nur die von der Animation geerbte
+Richtungsbindung auf; ein ausdrückliches `DeployDir=` gilt weiterhin. Der
+Schlüssel gilt für Bodeneinheiten.
 
 `DeployingAnims=` ersetzt das einzelne `DeployingAnim=`. Die Zahl der
 Richtungsplätze ist die größte Zweierpotenz, die nicht größer als die
@@ -47,6 +49,10 @@ läuft immer die erste Animation.
 während die Entfaltungsanimation läuft. `DeployingAnim.ReverseForUndeploy=no`
 spielt die Animation beim Abbau vorwärts. `DeployingAnim.UseUnitDrawer=no`
 zeichnet die Animation mit ihrer eigenen Palette statt mit den Einheitsfarben.
+
+`IsSimpleDeployer.ConsiderPathfinding=yes` führt zusätzlich den
+`IsClearToMove`-Passierbarkeitstest der Einheit vor dem Entfalten aus; auf einer
+nicht passierbaren Zelle erscheint der Cursor für verbotenes Entfalten.
 
 `IsSimpleDeployer.DisallowedLandTypes=` verbietet das Entfalten auf den
 gelisteten Geländetypen. Ohne Schlüssel gilt für einen `DeployToLand=`-Lander
@@ -63,11 +69,7 @@ Phobos `UnitTypeExt` (`DeployDir`, `DeployingAnims`, `DeployingAnim.*`,
 
 Regeln werden in `src/rules/native_processing/pass_techno.rs` gelesen und auf
 `ObjectType` projiziert. Richtung, Animationswahl und Rückwärtslauf liegen in
-`src/sim/unit_simple_deploy.rs`. Die Körpersichtbarkeit liegt in
+`src/sim/unit_simple_deploy.rs`. Die Zellprüfungen beim Entfalten liegen in
+`src/sim/deploy.rs`. Die Körpersichtbarkeit liegt in
 `src/app/presentation/instances/shp.rs`, der Palettenzugriff in
 `src/app/presentation/instances/overlays.rs`.
-
-## Restpunkte
-
-`IsSimpleDeployer.ConsiderPathfinding=yes` führt derzeit nur die
-Geländetyp-Prüfung aus; der `IsClearToMove`-Passierbarkeitstest fehlt.

@@ -927,6 +927,94 @@ fn ammo_add_on_deploy_applies_when_the_animation_completes() {
     );
 }
 
+/// Phobos `UnitClass_SimpleDeployer_Deploy` (hook 0x739AC0) turns a type that
+/// has an explicit `DeployDir=` even when it has no deploying animation; the
+/// transition stays open until the facing is reached, then deploys.
+#[test]
+fn explicit_deploy_dir_turns_a_simple_deployer_without_animation() {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [VehicleTypes]\n0=SCHP\n\
+         [SCHP]\nStrength=300\nSpeed=6\nIsSimpleDeployer=yes\nDeployDir=2\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         SpeedType=Wheel\nMovementZone=Normal\n\
+         [Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str("")).unwrap();
+    assert!(rules.phobos(), "a VehicleType DeployDir opens Phobos");
+    let mut sim = Simulation::with_seed(0);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let id = sim
+        .spawn_object("SCHP", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let mut effects = FrameEffects::default();
+    assert_eq!(
+        sim.unit_simple_mission_unload(id, &rules, &mut effects)
+            .unwrap(),
+        1,
+        "the turn keeps the Unload visit pending"
+    );
+    assert!(sim.substrate.entities.get(id).unwrap().unit_deploying());
+    assert!(!sim.substrate.entities.get(id).unwrap().is_fully_deployed());
+    for frame in 0..200 {
+        let mut effects = FrameEffects::default();
+        let result = sim
+            .unit_simple_mission_unload(id, &rules, &mut effects)
+            .unwrap();
+        tick(&mut sim, &rules);
+        if sim.substrate.entities.get(id).unwrap().is_fully_deployed() {
+            assert_eq!(
+                result, 450,
+                "the finished Unload queues Guard on frame {frame}"
+            );
+            break;
+        }
+        assert_eq!(
+            result, 1,
+            "the turn keeps the Unload visit pending on frame {frame}"
+        );
+    }
+    assert!(
+        sim.substrate.entities.get(id).unwrap().is_fully_deployed(),
+        "the explicit DeployDir turn did not finish"
+    );
+    let entity = sim.substrate.entities.get(id).unwrap();
+    assert!(!entity.unit_deploying());
+    assert!(entity.deploy_anim().is_none());
+    let facing = entity.body_facing_current(sim.session.binary_frame());
+    assert_eq!((((facing >> 12) + 1) >> 1) & 7, 2);
+}
+
+/// `IsSimpleDeployer.ConsiderPathfinding=yes` runs the same
+/// `CellClass::IsClearToMove(speed, true, true, -1, zone, -1, bridge)` check
+/// Phobos does, so a terrain cell the unit's speed type cannot enter refuses
+/// deployment while the clear cell still allows it.
+#[test]
+fn consider_pathfinding_rejects_an_impassable_cell() {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [VehicleTypes]\n0=SCHP\n\
+         [SCHP]\nStrength=300\nSpeed=6\nIsSimpleDeployer=yes\n\
+         IsSimpleDeployer.ConsiderPathfinding=yes\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         SpeedType=Wheel\nMovementZone=Normal\n\
+         [Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str("")).unwrap();
+    assert!(rules.phobos(), "a ConsiderPathfinding key opens Phobos");
+    let mut sim = Simulation::with_seed(0);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let id = sim
+        .spawn_object("SCHP", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    assert!(sim.can_deploy_slash_unload(id, &rules));
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32, [(10, 10)]);
+    assert!(
+        !sim.can_deploy_slash_unload(id, &rules),
+        "the path check must reject water for a Wheel/Normal unit"
+    );
+}
+
 /// Phobos `GeneralUtils::GetItemForDirection`: 20 and 40 animation types use
 /// 16 and 32 direction slots; fewer than eight always use the first.
 #[test]
