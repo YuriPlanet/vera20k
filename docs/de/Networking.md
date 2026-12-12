@@ -212,7 +212,9 @@ Das akzeptierte Match ist für die Rückkehr in einen behaltenen LAN/WOL-Raum ve
 
 ### Mehrspieler-Kampagnenräume <a id="multiplayer-campaign-rooms"></a>
 
-Wählen Sie im Raum über die Modus- und Kartenlisten eine installierte Serie und eine Mission aus. Der Host legt den Schwierigkeitsgrad fest und weist bei Missionen mit Rollen jedem Spieler eine eigene Rolle zu. Ohne Rollen können mit `MaxPlayers=2` zwei Spieler die Fraktion aus `[Basic] Player` der Karte gemeinsam steuern. Jeder hat volle Kontrolle und erhält in der festen Reihenfolge der Spielernamen eine eigene Absendernummer für Befehle. Freie Plätze und Zuschauer erhalten keine Nummer. Die Clients prüfen die Spielergrenzen, die verfügbaren Rollen und die Raumkapazität und ermitteln dieselben Fraktionen, Regeln und Berechtigungen. [Kampagnen erstellen, prüfen und einrichten](campaign-manifest.md)
+Im normalen Mehrspielerraum teilen Sie sich Armee und Geld, wenn Sie denselben nummerierten Startplatz wählen (mit `+` markiert). Das gilt auch für beide Partner im Koop-Modus. Die Wahl desselben Landes allein reicht dafür nicht.
+
+Wählen Sie im Raum über die Modus- und Kartenlisten eine installierte Kampagne oder eigene Serie und eine Mission aus. Der Host legt den Schwierigkeitsgrad fest und kann mehreren Spielern dieselbe Rolle zuweisen. Ohne Rollen steuern alle Spieler gemeinsam die Fraktion aus `[Basic] Player` der Karte. Jeder hat volle Kontrolle und erhält in der festen Reihenfolge der Spielernamen eine eigene Absendernummer für Befehle. Freie Plätze und Zuschauer erhalten keine Nummer. Die Clients prüfen die Spielergrenzen, die verfügbaren Rollen und die Raumkapazität und ermitteln dieselben Fraktionen, Regeln und Berechtigungen. [Kampagnen erstellen, prüfen und einrichten](campaign-manifest.md)
 
 #### Optionen und Zulassung
 
@@ -228,7 +230,7 @@ LAN sendet `ExtendedOptions { agreement, current_speed, game_speed, admissions, 
 
 Der Kampagnenraum trägt `series`, `stage`, `manifest_sha256`, `map_sha256`, `effective_map_digest`, `attempt`, `player_limit`, `difficulty`, `playing_sources` und `carry_over`. Eine Spielzeile enthält `player` und `role`. Spieler und Beobachter rekonstruieren aus installierten Inhalten. Der Manifest-Digest deckt die genauen `campaign.ini`-Bytes ab, der Map-Digest deckt die genaue Map-Datei ab und der effektive Map-Digest deckt die analysierte Map ab, nachdem INI sie einschließt. Der Launcher vergleicht diese Beweise, bevor er den Start zulässt.
 
-Online benötigt ein Kampagnenraum eine Lobby, die `campaign_rooms` anbietet (HostOptions `campaign` in [the lobby protocol](lobby-protocol.md)). In der VERA-Lobby ist dies nicht der Fall, daher heißt es dort im Spiel, dass Online-Kampagnenräume nicht verfügbar sind. LAN bleibt für die gleichen installierten Serien und passenden Builds verfügbar.
+Online benötigt ein Kampagnenraum eine Lobby, die `campaign_rooms` anbietet (HostOptions `campaign` in [the lobby protocol](lobby-protocol.md)). Fehlt diese Funktion, können Sie mit denselben installierten Serien und passenden Builds über LAN spielen.
 
 #### Zwischensequenzen und Bühnenwechsel
 

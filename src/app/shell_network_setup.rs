@@ -1057,8 +1057,11 @@ fn install_setup(
     }
     multiplayer_setup.set(Some(setup_ui));
     let mut protocol = NetworkSetupProtocol::new(dialog, quick_match);
-    if dialog.modern && !quick_match {
-        protocol.campaign_catalog = campaign_room::discover(config.game_config());
+    if dialog.modern
+        && !quick_match
+        && (!dialog.wol() || crate::app::shell_wol::lobby_campaign_rooms(wol))
+    {
+        protocol.campaign_catalog = campaign_room::discover(config.game_config(), process_assets);
     }
     // VERA's online room publishes its host's Watching from Create Game,
     // also when it comes back after a match; Quick Match's lobby decides.

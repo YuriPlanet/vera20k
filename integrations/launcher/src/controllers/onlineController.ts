@@ -257,17 +257,30 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }));
 
     const occupiedCount = humanSeats.length + opponents.length;
-    const aiSlotCap = Math.max(8, Math.min(30, Math.max(r.maxUsers, occupiedCount)));
+    // The engine keeps eight raw AI rows and extends them only as far
+    // as the last AI, independent of how many people may join.
+    const aiSlotCap = Math.max(8, opponents.length ? occupiedCount : 0);
     const aiSlots = Array.from({ length: aiSlotCap }, (_, idx) => ({
       slot_index: idx,
       valid: idx >= humanSeats.length && idx < occupiedCount,
     }));
 
-    const humanNodes = allHumans.map((h, idx) => ({
-      observer: h.role === 'Observer',
-      priority: idx,
-      source_order: idx,
-    }));
+    // Keep every controller in the network roster. Only the lowest seated
+    // row on an explicit start constructs a House, in the engine's colour
+    // order. Random players and observers keep independent entries.
+    const claimedStarts = new Set<number>();
+    const humanNodes = allHumans.flatMap((human) => {
+      const start = human.slot.start_position;
+      if (mode.shared_start_positions && human.role !== 'Observer' && typeof start === 'object') {
+        if (claimedStarts.has(start.Position)) return [];
+        claimedStarts.add(start.Position);
+      }
+      return [{
+        observer: human.role === 'Observer',
+        priority: human.slot.color_index,
+        source_order: human.raw_slot_index,
+      }];
+    }).sort((a, b) => a.priority - b.priority || a.source_order - b.source_order);
 
     const openCount = Math.max(0, r.maxUsers - occupiedCount - Math.max(0, r.closedSeats));
     const observersAllowed = r.allowSpectators && mode.observers_allowed;

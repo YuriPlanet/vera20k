@@ -342,22 +342,17 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const roomMaxCap = roomMode.setup_player_limit ?? 30;
   const roomTeamOptions = [2, 3, 4, 5, 6, 8, 10, 12, 15, ...(roomMode.must_ally ? [] : [0])];
   const startsNeeded = (() => {
-    if (r.teamsCount >= 2 && roomMode.shared_start_positions) {
-      return countStartsNeeded(roomSeatViews.map((s) => s.team));
-    }
+    if (!roomMode.shared_start_positions || roomMode.class === 'Cooperative') return r.seats.length;
     const seenSharedStarts = new Set<number>();
-    let total = 0;
+    const ownerTeams: number[] = [];
     for (const s of r.seats) {
-      if (!s.isAi && s.start > 0 && roomMode.shared_start_positions) {
-        if (!seenSharedStarts.has(s.start)) {
-          seenSharedStarts.add(s.start);
-          total += 1;
-        }
-      } else {
-        total += 1;
+      if (!s.isAi && s.start > 0) {
+        if (seenSharedStarts.has(s.start)) continue;
+        seenSharedStarts.add(s.start);
       }
+      ownerTeams.push(s.team);
     }
-    return total;
+    return r.teamsCount >= 2 ? countStartsNeeded(ownerTeams) : ownerTeams.length;
   })();
   const roomSharesBases =
     r.teamsCount >= 2 && roomMode.shared_start_positions && r.seats.length > roomMapCap && startsNeeded <= roomMapCap;

@@ -333,7 +333,7 @@ pub(super) fn options(
         .network_setup()
         .ok_or_else(|| anyhow!("no online setup"))?
         .clone();
-    let campaign = campaign_room::publication(game_config, &match_state.session)?;
+    let campaign = campaign_room::publication(game_config, process_assets, &match_state.session)?;
     let map_metadata = if let Some(room) = &campaign {
         let (file, metadata) =
             campaign_room::online_map_metadata(game_config, process_assets, room)?;

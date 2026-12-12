@@ -481,7 +481,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         );
         return Ok(());
     }
-    let room = match campaign_room::publication(game_config, session) {
+    let room = match campaign_room::publication(game_config, process_assets, session) {
         Ok(Some(room)) => room,
         Ok(None) => return Ok(()),
         Err(error) => {

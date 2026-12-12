@@ -813,31 +813,53 @@ impl MatchSession {
             .find(|row| self.network_vacancy(*row) == Some(NetworkVacancy::Open))
     }
 
-    /// The seat the host's Add AI fills: the first Open one of the map's,
-    /// then, in a room sharing bases, a spare row past them. There the AI
-    /// starts on a teammate's start, beside them (`teams::team_starts`). The
-    /// host's options carry an AI on every row, on LAN as online.
+    /// Add AI uses the same free rows as a joining player. With Teams off,
+    /// a shared human start leaves a separate start for the AI.
     pub fn network_ai_seat(&self) -> Option<u8> {
-        self.network_open_seat()
-            .or_else(|| self.network_spare_seats().next())
+        self.network_free_row(false)
     }
 
-    /// The rows past the map's seats that seat a player in a room sharing
-    /// bases ([`Self::network_shares_bases`]), those no one holds or is
-    /// joining; none in any other room.
+    /// Extra controllers use rows but no extra map starts. Numbered teams
+    /// can also share their bases when no explicit start was picked.
+    fn shared_start_rows(&self) -> usize {
+        if !self.network_several_observers() || self.campaign_room().is_some() {
+            return 0;
+        }
+        self.network_setup().map_or(0, |launch| {
+            launch
+                .humans
+                .iter()
+                .filter(|human| !human.is_observer())
+                .count()
+                - launch.human_start_owners().count()
+        })
+    }
+
     fn network_spare_seats(&self) -> impl Iterator<Item = u8> + '_ {
         let rows = NETWORK_PLAYER_SLOT_COUNT as u8;
-        let first = if self.campaign_room().is_none() && self.network_shares_bases() {
-            self.network_player_row_limit()
-        } else {
-            rows
-        };
-        (first..rows).filter(|row| {
-            !matches!(
-                self.network_vacancy(*row),
+        let first = self.network_player_row_limit();
+        let taken = |row| {
+            matches!(
+                self.network_vacancy(row),
                 None | Some(NetworkVacancy::Waiting)
             )
-        })
+        };
+        let available = if self.campaign_room().is_none() && self.network_shares_bases() {
+            usize::from(rows)
+        } else {
+            let extra = self.shared_start_rows();
+            if extra == 0 {
+                0
+            } else {
+                let used = (first..rows)
+                    .filter(|&row| taken(row) && !self.network_row_for_observer(row))
+                    .count();
+                extra.saturating_sub(used)
+            }
+        };
+        (first..rows)
+            .filter(move |&row| !taken(row))
+            .take(available)
     }
 
     /// A joining node's row and role: [`Self::network_free_row`] for what it
@@ -888,7 +910,7 @@ impl MatchSession {
         if self.network_shares_bases() {
             return false;
         }
-        let limit = self.network_slot_test_rows();
+        let limit = self.network_slot_test_rows() + self.shared_start_rows() as i32;
         let observer_row = self.network_observer_row();
         let several = self.network_several_observers();
         let observers = launch

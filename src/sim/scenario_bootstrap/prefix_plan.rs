@@ -253,8 +253,8 @@ impl AuthoredCampaignStart {
                     && !role.house.is_empty()
                     && roles
                         .insert(role.name.to_ascii_lowercase(), &role.house)
-                        .is_none(),
-                "invalid or duplicate campaign role '{}'",
+                        .is_none_or(|house| house.eq_ignore_ascii_case(&role.house)),
+                "invalid or conflicting campaign role '{}'",
                 role.name
             );
         }
@@ -335,25 +335,25 @@ impl AuthoredCampaignStart {
         ini: &crate::rules::ini_parser::IniFile,
     ) -> anyhow::Result<(Vec<u8>, Vec<ControlGrant>)> {
         let sources = self.primary_houses(roster, ini)?;
-        let grants = self
-            .grants
-            .iter()
-            .map(|grant| {
-                let source = self
-                    .roles
-                    .iter()
-                    .position(|role| role.name.eq_ignore_ascii_case(&grant.role))
-                    .ok_or_else(|| anyhow::anyhow!("unknown campaign role '{}'", grant.role))?;
-                Ok(ControlGrant {
+        let mut grants = Vec::new();
+        for grant in &self.grants {
+            let house = Self::authored_house_index(roster, &grant.house)?;
+            // Grants follow the assigned role, even when two distinct roles
+            // happen to control the same primary House.
+            for (source, role) in self.roles.iter().enumerate() {
+                if !role.name.eq_ignore_ascii_case(&grant.role) {
+                    continue;
+                }
+                grants.push(ControlGrant {
                     source: i8::try_from(source)?,
-                    house: Self::authored_house_index(roster, &grant.house)?,
+                    house,
                     level: match grant.scope {
                         ManifestControlScope::FullControl => ControlGrantLevel::FullControl,
                         ManifestControlScope::UnitsOnly => ControlGrantLevel::UnitsOnly,
                     },
-                })
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
+                });
+            }
+        }
         Ok((sources, grants))
     }
 }

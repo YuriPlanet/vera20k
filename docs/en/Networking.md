@@ -1421,11 +1421,15 @@ by the room agreement before either side can enter a continuation.
 
 ### Multiplayer Campaign rooms
 
-Choose an installed series and stage in the room’s mode and map controls.
-The host sets the difficulty. On stages with roles, the host assigns a
-distinct role to every player. Without roles, set `MaxPlayers=2` in the
-stage to let two people share the House named by the map’s `[Basic] Player`.
-Each player has full control of that House and keeps a separate command
+In a regular multiplayer room, choose another player's numbered start
+(marked `+`) to share their army and credits. This also works for both
+partners in Cooperative. Choosing the same country alone leaves two armies.
+
+The campaign picker lists installed game and mod campaigns alongside
+custom series. Choose the campaign, stage and difficulty. Without roles,
+all players control the House named by the map’s `[Basic] Player`. On stages
+with roles, the host can assign the same role to several players. They
+share the role’s House and grants. Every player keeps a separate command
 source, numbered in canonical player-name order. Empty seats and watchers
 get no command source. Clients check the stage limits, available roles and
 room capacity before building the same House bindings, rules and grants.
@@ -1450,14 +1454,14 @@ The campaign room carries `series`, `stage`, `manifest_sha256`, `map_sha256`,
 `effective_map_digest`, `attempt`, `player_limit`, `difficulty`,
 `playing_sources` and `carry_over`. A playing row contains `player` and `role`.
 Players and watchers reconstruct from installed content. The manifest digest
-covers the exact `campaign.ini` bytes, the map digest covers the exact map
+covers the exact `campaign.ini` bytes or the mission list and routes built
+locally for an installed series. The map digest covers the exact map
 file, and the effective map digest covers the parsed map after INI includes.
 The launcher compares those proofs before admitting the start.
 
 Online, a campaign room needs a lobby that offers `campaign_rooms` (HostOptions
-`campaign` in [the lobby protocol](lobby-protocol.md)). VERA's lobby does not, so the
-game says there that online campaign rooms are unavailable. LAN remains available for
-the same installed series and matching builds.
+`campaign` in [the lobby protocol](lobby-protocol.md)). If the lobby does not advertise
+this feature, host on LAN with the same installed series and matching builds.
 
 #### Cutscenes and stage changes
 

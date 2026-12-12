@@ -35,17 +35,12 @@ pub struct PlayingSource {
 }
 
 pub fn stage_player_limit(stage: &CampaignStage) -> u8 {
-    let seats = if stage.roles.is_empty() {
-        // A stage can opt into sharing the map's player House with just a
-        // player count. Keep a plain single-player stage at one seat.
-        usize::from(stage.max_players.or(stage.min_players).unwrap_or(1))
-    } else {
-        stage
-            .roles
-            .len()
-            .min(usize::from(stage.max_players.unwrap_or(u8::MAX)))
-    };
-    seats.min(NETWORK_PLAYER_SLOT_COUNT) as u8
+    // Both named roles and the map's default faction can have multiple
+    // controllers. Only the stage and room limits count people.
+    stage
+        .max_players
+        .unwrap_or(u8::MAX)
+        .min(NETWORK_PLAYER_SLOT_COUNT as u8)
 }
 
 impl CampaignRoom {
@@ -141,16 +136,10 @@ impl CampaignRoom {
             .map(|seat| seat.player.as_str())
     }
 
-    pub fn assign_role(&mut self, prior: usize, role_name: &str) {
-        if let Some(existing) = self
-            .playing_sources
-            .iter()
-            .position(|seat| seat.role.eq_ignore_ascii_case(role_name))
-        {
-            let previous = self.playing_sources[prior].role.clone();
-            self.playing_sources[existing].role = previous;
+    pub fn assign_role(&mut self, source: usize, role_name: &str) {
+        if let Some(seat) = self.playing_sources.get_mut(source) {
+            seat.role = role_name.to_owned();
         }
-        self.playing_sources[prior].role = role_name.to_owned();
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -205,17 +194,22 @@ impl CampaignRoom {
                             .iter()
                             .find(|role| role.name.eq_ignore_ascii_case(&seat.role))
                     })
-                    .filter(|role| assigned.insert(role.name.to_ascii_lowercase()))
+                    .inspect(|role| {
+                        assigned.insert(role.name.to_ascii_lowercase());
+                    })
                     .map_or_else(String::new, |role| role.name.clone());
                 PlayingSource { player, role }
             })
             .collect();
+        // Fill vacant roles first. Extra players join the first role, even
+        // when continuing into a stage with fewer roles than the last one.
         for seat in &mut self.playing_sources {
             if seat.role.is_empty()
                 && let Some(role) = stage
                     .roles
                     .iter()
                     .find(|role| assigned.insert(role.name.to_ascii_lowercase()))
+                    .or_else(|| stage.roles.first())
             {
                 seat.role.clone_from(&role.name);
             }
@@ -267,7 +261,9 @@ impl CampaignRoom {
                         .roles
                         .iter()
                         .find(|role| role.name.eq_ignore_ascii_case(&seat.role))
-                        .filter(|role| assigned.insert(role.name.to_ascii_lowercase()))
+                        .inspect(|role| {
+                            assigned.insert(role.name.to_ascii_lowercase());
+                        })
                         .cloned()
                         .with_context(|| format!("unavailable campaign role for {}", seat.player))
                 })

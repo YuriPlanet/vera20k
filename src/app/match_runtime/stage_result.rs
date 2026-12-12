@@ -38,6 +38,7 @@ pub enum StageCommitOutcome {
 
 pub fn prepare_open(
     game_config: Option<&crate::util::config::GameConfig>,
+    process_assets: &crate::app::process_assets::ProcessAssets,
     session: &mut MatchSession,
     sim_runtime: &SimHost,
     outcome: HouseOutcomeKind,
@@ -45,7 +46,7 @@ pub fn prepare_open(
     if session.local_connection_watches() {
         return StageOpenOutcome::WatchReturn;
     }
-    let captured = capture(game_config, session, sim_runtime, outcome)
+    let captured = capture(game_config, process_assets, session, sim_runtime, outcome)
         .and_then(|result| session.open_campaign_result(result));
     if let Err(error) = captured {
         log::warn!("Cannot open campaign stage result: {error:#}");
@@ -64,6 +65,7 @@ pub fn prepare_open(
 
 fn capture(
     game_config: Option<&crate::util::config::GameConfig>,
+    process_assets: &crate::app::process_assets::ProcessAssets,
     session: &MatchSession,
     sim_runtime: &SimHost,
     outcome: HouseOutcomeKind,
@@ -72,7 +74,7 @@ fn capture(
     let room = session
         .campaign_room()
         .context("campaign room disappeared")?;
-    let manifest = campaign_room::load_manifest(game_config, room)?;
+    let manifest = campaign_room::load_manifest(game_config, process_assets, room)?;
     let sim = &sim_runtime
         .runtime()
         .context("finished campaign world disappeared")?

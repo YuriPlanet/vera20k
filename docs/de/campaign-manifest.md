@@ -27,9 +27,9 @@ campaigns/broken-line/
 Map=maps/opening.map
 ```
 
-Diese Mission hat einen Spielerplatz und verwendet die Fraktion aus `[Basic] Player` der Karte. Die lokale Prüfung simuliert einen Spieler.
+Alle Spieler im Raum steuern standardmäßig die Fraktion aus `[Basic] Player`. Sie teilen sich Einheiten, Gebäude und Guthaben. Die lokale Prüfung simuliert weiterhin einen Spieler.
 
-Damit bis zu vier Personen dieselbe Armee steuern können, füge unter `[Stage Opening]` die Zeile `MaxPlayers=4` ein und lass `[Roles Opening]` weg. Alle teilen sich Einheiten, Gebäude und Guthaben. Die Karte bleibt unverändert. Mit `MinPlayers=2` sind mindestens zwei Spieler erforderlich. Lege die Spielergrenzen für jede erreichbare Mission fest.
+Die Karte bleibt unverändert. Für zwei bis vier Spieler trägst du unter `[Stage Opening]` die Werte `MinPlayers=2` und `MaxPlayers=4` ein. Mit `MaxPlayers=1` bleibt die Mission für einen Spieler reserviert.
 
 Speichere `campaign.ini` als UTF-8 und halte sie unter 64 KiB. Semikolons beginnen Kommentare. Abschnittsnamen, Schlüssel, Missions-, Rollen- und Routen-IDs werden ohne Rücksicht auf ASCII-Groß- und Kleinschreibung verglichen. IDs verwenden ASCII-Buchstaben, Ziffern, Unterstriche und Bindestriche. Der Kartenpfad ist relativ zum Serienordner und verwendet Schrägstriche. Manifest und Karten müssen innerhalb der Serie auflösbar sein. Verwende gewöhnliche Dateinamen ohne Laufwerksbuchstaben, übergeordnete Pfadsegmente oder reservierte Windows-Gerätenamen wie `CON` und `COM1`.
 
@@ -105,8 +105,8 @@ Setze `NetworkDiplomacyBriefing=Yes`, um die Mission sowie die schreibgeschützt
 
 Lege die Serie unter `campaigns/<Serie>/` im Spielordner oder im aktiven Mod ab. Alle Spieler brauchen denselben Spielbuild, dieselben Regeln und dieselben Kampagnendateien. Behalte den Ordneraufbau bei, einschließlich aller von den Karten eingebundenen Dateien. Enthalten beide Orte eine Serie mit demselben Namen, liefert der aktive Mod sie.
 
-1. Erstelle einen LAN-Raum. Wähle die Kampagne in der Modusliste über ihren Titel. **Standard-Mehrspieler** führt zu den üblichen Spielmodi zurück. Die Kampagnenliste erscheint, wenn der Host mindestens eine lesbare `campaign.ini` hat.
-2. Wähle eine Mission und einen Schwierigkeitsgrad. Steht in der Spalte **Rolle** der Eintrag **Gemeinsame Fraktion**, steuern alle automatisch die Fraktion aus `[Basic] Player`. Gibt es Rollen, weise jedem Spieler eine zu. Verschiedene Rollen können dieselbe Fraktion steuern.
+1. Erstelle einen LAN-Raum. Die Modusliste enthält installierte Kampagnen und eigene Serien. Wähle eine installierte Kampagne und Karte direkt aus. Dafür musst du weder Karten entpacken noch eine `campaign.ini` erstellen.
+2. Wähle Mission und Schwierigkeitsgrad. Bei **Gemeinsame Fraktion** steuern alle die Fraktion aus `[Basic] Player`. Mehrere Spieler können sich eine Rolle samt Fraktion und Berechtigungen teilen. Ein `+` kennzeichnet belegte Rollen. Der Raum vergibt zuerst freie Rollen und weist weitere Spieler der ersten Rolle zu. Prüfe die Verteilung vor dem Start.
 3. Starte, wenn der Raum bereit ist. Eine fehlende Rolle, abweichende Dateien oder eine Spielerzahl außerhalb der Missionsgrenzen verhindern den Start.
 
 Interneträume brauchen eine WOL-Lobby, die `campaign_rooms` bewirbt und die Kampagnenoptionen bei der Aufnahme, beim Start und an Zuschauer weitergibt. Verwende LAN, wenn die Internetlobby meldet, dass Kampagnenräume nicht verfügbar sind. [Netzwerk-Referenz](../en/Networking.md#multiplayer-campaign-rooms)

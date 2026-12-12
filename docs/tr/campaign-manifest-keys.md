@@ -22,7 +22,7 @@ lang: tr
 | `Map` | Göreli yol | Zorunlu | Oda doğrulaması ve harita yükleyici bu dosyayı seri klasöründen açar. Örnek `Map=maps/opening.map`. Çözümlenen yol seri klasöründe kalmalı. |
 | `MapSha256` | 64 onaltılık rakam | — | Harita kontrolünde dosyanın SHA-256 özeti bu değerle karşılaştırılır. Anahtar atlandığında da oyuncular kendi dosyalarını karşılaştırır. |
 | `MinPlayers` | 1–128 | `1` | Başlatmadan önce en az bu kadar oyuncu gerekir. İki rol de şartsa `MinPlayers=2` kullanın. İzleyiciler sayılmaz. |
-| `MaxPlayers` | 1–128 | Rol sayısı, rol yoksa `MinPlayers` (varsayılan 1) | Rol yoksa `MaxPlayers=2` iki oyuncunun aynı tarafı yönetmesini sağlar. Roller varsa her oyuncuya ayrı bir rol gerekir. Oda kapasitesi her zaman geçerlidir. |
+| `MaxPlayers` | 1–128 | Oda kapasitesi | Aynı tarafı paylaşanlar da ayrı oyuncular olarak sayılır. `MaxPlayers=2` en fazla iki oyuncuya izin verir. Oda kapasitesi her zaman geçerlidir. |
 | `Title` | Metin | `ID` | Görev seçici ve sonuç ekranı bu adı gösterir. Örnek `Title=Yarma`. |
 | `Title.<locale>` | Metin | `Title` | Görev seçimi ve sonuçlar, arayüz diline uygun başlığı kullanır. Örnek `Title.tr=Yarma`. Yedek sırası `[Campaign] Title.<locale>` ile aynıdır. |
 
@@ -30,7 +30,7 @@ lang: tr
 
 | Anahtar | Değerler | Varsayılan | Kullanıldığı yer ve etkisi |
 | --- | --- | --- | --- |
-| `RoleId=HouseId` | Haritadaki taraf kimliği | Tüm oyuncular için `[Basic] Player` | Kurulum ve başlangıçta rolü haritanın `[Houses]` listesindeki bir tarafa bağlar. `Lead=Americans` ve `Support=Americans` aynı birincil tarafı paylaşır. Her rol tek oyuncuya verilir. |
+| `RoleId=HouseId` | Haritadaki taraf kimliği | Tüm oyuncular için `[Basic] Player` | Oyuncular bir rolü ve yetkilerini paylaşabilir. `Lead=Americans` ve `Support=Americans` gibi farklı roller aynı tarafı yönetirken ayrı yetkilere sahip olabilir. |
 
 ## `[Grants <id>]`
 

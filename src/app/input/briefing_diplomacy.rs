@@ -132,20 +132,20 @@ pub fn prepare(
             ControlScope::None if row.allied => "VERA:CampaignAlliedHouse",
             ControlScope::None => "VERA:CampaignViewOnly",
         });
-        let label = row.source.and_then(|source| {
-            if start.authored.roles().is_empty() && start.authored.player_count() > 1 {
-                session.campaign_room()?.player(i8::try_from(source).ok()?)
-            } else {
-                start
-                    .authored
-                    .roles()
-                    .get(source)
-                    .map(|role| role.name.as_str())
+        let role = row
+            .source
+            .and_then(|source| start.authored.roles().get(source));
+        let player = row
+            .source
+            .filter(|_| start.authored.player_count() > 1)
+            .and_then(|source| session.campaign_room()?.playing_sources().get(source));
+        lines.push(match (player, role) {
+            (Some(seat), Some(role)) => {
+                format!("{} · {} · {house} · {access}", seat.player, role.name)
             }
-        });
-        lines.push(match label {
-            Some(label) => format!("{label} · {house} · {access}"),
-            None => format!("{house} · {access}"),
+            (Some(seat), None) => format!("{} · {house} · {access}", seat.player),
+            (None, Some(role)) => format!("{} · {house} · {access}", role.name),
+            (None, None) => format!("{house} · {access}"),
         });
     }
     menus.set_restate_text(lines.join("\n"));

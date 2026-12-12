@@ -26,6 +26,7 @@ use winit::event::{KeyEvent, MouseButton};
 pub(crate) fn stage_result_open(state: &mut AppState, outcome: HouseOutcomeKind) {
     match stage_result::prepare_open(
         state.config.game_config(),
+        &state.process_assets,
         &mut state.match_state.session,
         &state.match_state.sim_runtime,
         outcome,

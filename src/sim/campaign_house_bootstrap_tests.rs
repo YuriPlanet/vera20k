@@ -759,6 +759,41 @@ fn shared_campaign_players_control_one_house_with_one_budget_and_the_same_state(
 }
 
 #[test]
+fn shared_campaign_role_grants_follow_each_controller_but_not_another_role_on_the_house() {
+    use crate::sim::control_authority::ControlScope;
+
+    let mut start = authored_start(1);
+    start.roles[0].house = "Two".into();
+    start.roles.push(start.roles[1].clone());
+    let sim = construct_authored_campaign(&start, Some(2));
+    let player = sim.interner.get("Two").unwrap();
+    let other = sim.interner.get("Computer").unwrap();
+    assert_eq!(sim.session.current_house(), Some(player));
+    for source in 0..3 {
+        assert_eq!(
+            sim.control_scope_for_source(source, player),
+            ControlScope::OwnFull
+        );
+        assert_eq!(
+            sim.control_scope_for_source(source, other),
+            if source == 0 {
+                ControlScope::None
+            } else {
+                ControlScope::UnitsOnly
+            }
+        );
+    }
+    let json = serde_json::to_string(&start).unwrap();
+    let rebuilt: AuthoredCampaignStart = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        sim.state_hash(),
+        construct_authored_campaign(&rebuilt, Some(0)).state_hash()
+    );
+    start.roles[2].house = "One".into();
+    assert!(start.validate().is_err());
+}
+
+#[test]
 fn shared_campaign_replay_count_is_bounded_and_exclusive_to_implicit_players() {
     let manifest = CampaignManifest::read(
         "campaign.ini",

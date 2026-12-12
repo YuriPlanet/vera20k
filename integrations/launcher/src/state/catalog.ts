@@ -368,7 +368,7 @@ export const STOCK_ROOM_MODES: readonly StockRoomMode[] = [
     allies_allowed: false,
     must_ally: false,
     observers_allowed: false,
-    shared_start_positions: false,
+    shared_start_positions: true,
     setup_player_limit: 2,
     requires_bases: false,
   },
