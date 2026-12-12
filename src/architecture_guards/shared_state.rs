@@ -261,6 +261,35 @@ fn pool_entries_say_how_their_tasks_treat_the_cell_dummy() {
     );
 }
 
+/// The game draw reads the live world whenever no world copy stands
+/// (`SimHost::presentation`), and a lookup that misses stamps the Dummy,
+/// which is simulation state: a peer that draws a frame and one that does
+/// not would part. `render_game` holds the process's Dummy detached from its
+/// first statement, so whatever the draw looks up on its thread stays
+/// private to it.
+#[test]
+fn the_game_draw_holds_the_process_dummy_detached() {
+    const DETACH: &str = "let _drawing = state.process_assets.shared_cell_dummy.detach();";
+    let files = production_files_in(&["app/presentation/render/mod.rs"]);
+    let (_, text) = files.first().expect("the game draw's file");
+    let draw = &text[text.find("pub fn render_game<").expect("render_game")..];
+    let opens = draw
+        .find(") -> Result<GameRenderOutput> {")
+        .expect("its body");
+    let body = &draw[opens..];
+    let first = body
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("//"))
+        .expect("a statement");
+    assert_eq!(
+        first, DETACH,
+        "render_game must open with the process Dummy's detached run; see the \
+         `SharedCellDummy` doc in src/map/resolved_terrain/native_cell.rs"
+    );
+}
+
 /// `found` (file -> count) against `pins` (file, count, reason).
 fn assert_pins(found: &BTreeMap<&str, usize>, pins: &[(&str, usize, &str)], rule: &str) {
     let pinned: BTreeMap<&str, usize> =
