@@ -169,22 +169,27 @@ fn build_area_providers_survive_the_presentation_copy() {
 
     let expected = sim.build_area_provider_cells(&rules, owner);
     assert_eq!(expected, [(10, 10), (10, 11), (11, 10), (11, 11)]);
-    let frame = PresentationFrame::of_test(&sim, &rules);
+    let mut host = crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test();
+    host.install(Some(SimRuntime {
+        simulation: sim,
+        resources: Arc::new(SimResources::new(rules)),
+    }));
+    let mut cache = crate::app::presentation::frame_cache::PresentationFrameCache::default();
+    let inactive = cache.frame(&host).unwrap();
+    assert!(inactive.build_area_provider_cells(owner).is_empty());
+
+    cache.capture_build_area(&host, true);
+    let frame = cache.frame(&host).unwrap();
     assert_eq!(frame.build_area_provider_cells(owner), expected);
     assert!(frame.build_area_provider_cells(other).is_empty());
+    let prep = cache.prepare_lend(&mut host);
+    assert!(host.lend_prepared(Box::new(|_| Box::new(())), prep));
+    assert_eq!(cache.frame(&host).unwrap().build_area_provider_cells(owner), expected);
+    assert!(host.take_job_result().is_some());
 
-    let mut runtime = SimRuntime {
-        simulation: sim,
-        resources: Arc::new(SimResources::new(rules.clone())),
-    };
-    // This copy's entity store is deliberately detached: drawing reads the
-    // frame's records instead, including the build-area provider cells.
-    let _copy = runtime.presentation_copy(Some(owner), None);
-    assert_eq!(
-        frame.build_area_provider_cells(owner),
-        expected,
-        "the frame keeps the provider geometry drawing sees"
-    );
+    cache.capture_build_area(&host, false);
+    host.write_sim(crate::app::match_runtime::sim_host::SimWrite::Command);
+    assert!(cache.frame(&host).unwrap().build_area_provider_cells(owner).is_empty());
 }
 
 /// The line walks visit exactly the records that can draw a tactical line
