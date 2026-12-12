@@ -417,6 +417,23 @@ reads it. `--seat-vera-ai-ini 2:<path>` has `Computer2` alone read VERA AI's
 values from that file, so two VERA AIs with different values can play each
 other. These options are for testing only.
 
+For a team skirmish give one team number per computer in seat order, with
+1 to 15 for teams and zero for an unteamed seat. For example, record a 2v2 on Arena and verify
+the written file by playing it back in a fresh simulation.
+
+```sh
+"$sim_bench" --map Arena.mmx --scenario skirmish --watchers 1 --computers 4 \
+  --difficulty hard --countries Russia,America,Iraq,Yuri --teams 1,1,2,2 \
+  --seed 912 --ticks 6000 --record-skirmish-replay arena.json --verify-recording
+```
+
+Replay recording accepts the ordinary country, team and difficulty settings. A recording cannot carry a benchmark income cut or alternate
+commander settings. Keep the executable that made each replay to verify its
+decisions when comparing two revisions. In a head-to-head run, `--previous-vera`
+selects the older team AI and a seat INI changes only settings. Comparing two
+different commander implementations requires running both versions of the
+decision code.
+
 A change to the commander is tried in a round of about 100 matches on 12
 maps, small and large, land, island and naval, from both seats and as all
 three sides: against itself with the change off, against VERA AI without its

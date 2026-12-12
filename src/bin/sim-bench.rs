@@ -207,8 +207,8 @@ use vera20k_core::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use vera20k_core::sim::scenario_session::ScenarioGameMode;
 use vera20k_core::sim::world::Simulation;
 use vera20k_core::skirmish_launch::{
-    AiDifficulty, LaunchCountry, LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession,
-    computer_house_name,
+    AiDifficulty, LaunchCountry, LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SKIRMISH_TEAMS,
+    SkirmishLaunchSession, computer_house_name,
 };
 
 use sim_bench_match::MatchScenario;
@@ -486,7 +486,8 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                         .map_err(|_| "--teams needs numbers like 1,1,2,2")?;
                     args.teams.push(match team {
                         0 => LaunchTeam::None,
-                        n => LaunchTeam::Team(n - 1),
+                        1..=SKIRMISH_TEAMS => LaunchTeam::Team(team - 1),
+                        _ => return Err(format!("--teams values must be 0 to {SKIRMISH_TEAMS}")),
                     });
                 }
             }
@@ -1985,6 +1986,7 @@ mod skirmish_roster_tests {
             assert!(recording(&[flag, value]).is_err());
         }
         assert!(recording(&["--teams", "1,A"]).is_err());
+        assert!(recording(&["--teams", "1,255"]).is_err());
     }
 }
 
