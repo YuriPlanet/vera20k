@@ -150,6 +150,9 @@ pub enum SkirmishCommand {
     ToggleMoney,
     /// `/build`: toggles instant build.
     ToggleBuild,
+    /// `/build anywhere [open|close]` (or `/buildanywhere`): sets or toggles
+    /// the trainer's build-anywhere switch; None toggles.
+    BuildAnywhere(Option<bool>),
     /// `/reveal`: toggles persistent full-map visibility.
     ToggleReveal,
     /// `/power`: toggles infinite power for the local house.
@@ -160,6 +163,15 @@ pub enum SkirmishCommand {
     ToggleOre,
     /// `/elite`: promotes the selected units to Elite.
     Elite,
+}
+
+/// The open/close words `/build anywhere` accepts, in English and Chinese.
+fn parse_on_off(word: &str) -> Result<bool, &'static str> {
+    match word.to_ascii_lowercase().as_str() {
+        "open" | "on" | "yes" | "1" | "开" => Ok(true),
+        "close" | "off" | "no" | "0" | "关" => Ok(false),
+        _ => Err("VERA:CheatUsage"),
+    }
 }
 
 pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static str> {
@@ -183,7 +195,15 @@ pub fn parse_skirmish_command(line: &str) -> Result<SkirmishCommand, &'static st
             None => SkirmishCommand::ToggleMoney,
         }
     } else if name.eq_ignore_ascii_case("build") || name.eq_ignore_ascii_case("instantbuild") {
-        SkirmishCommand::ToggleBuild
+        match words.next() {
+            None => SkirmishCommand::ToggleBuild,
+            Some(word) if word.eq_ignore_ascii_case("anywhere") => {
+                SkirmishCommand::BuildAnywhere(words.next().map(parse_on_off).transpose()?)
+            }
+            Some(_) => return Err(USAGE),
+        }
+    } else if name.eq_ignore_ascii_case("buildanywhere") {
+        SkirmishCommand::BuildAnywhere(words.next().map(parse_on_off).transpose()?)
     } else if name.eq_ignore_ascii_case("power") || name.eq_ignore_ascii_case("infinitepower") {
         SkirmishCommand::TogglePower
     } else if name.eq_ignore_ascii_case("reveal")
@@ -1580,6 +1600,26 @@ mod tests {
         assert_eq!(
             parse_skirmish_command("/power"),
             Ok(SkirmishCommand::TogglePower)
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere open"),
+            Ok(SkirmishCommand::BuildAnywhere(Some(true)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere close"),
+            Ok(SkirmishCommand::BuildAnywhere(Some(false)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere"),
+            Ok(SkirmishCommand::BuildAnywhere(None))
+        );
+        assert_eq!(
+            parse_skirmish_command("/buildanywhere 开"),
+            Ok(SkirmishCommand::BuildAnywhere(Some(true)))
+        );
+        assert_eq!(
+            parse_skirmish_command("/build anywhere maybe"),
+            Err("VERA:CheatUsage")
         );
         assert_eq!(
             parse_skirmish_command("/infinitepower"),

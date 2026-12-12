@@ -613,6 +613,9 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::ToggleOre => skirmish_toggle_ore(state),
         SkirmishCommand::ToggleMoney => skirmish_toggle_infinite_money(state),
         SkirmishCommand::ToggleBuild => skirmish_toggle_instant_build(state),
+        SkirmishCommand::BuildAnywhere(requested) => {
+            skirmish_set_build_anywhere(state, requested)
+        }
         SkirmishCommand::ToggleReveal => skirmish_toggle_reveal(state),
         SkirmishCommand::TogglePower => skirmish_toggle_infinite_power(state),
         SkirmishCommand::Elite => skirmish_promote_selected(state),
@@ -853,6 +856,18 @@ fn skirmish_toggle_reveal(state: &mut AppState) -> Result<String, &'static str> 
     skirmish_edit_trainer_flags(state, |flags| {
         flags.reveal_map = !flags.reveal_map;
         format!("Full map: {}", on_off(flags.reveal_map))
+    })
+}
+
+/// `/build anywhere open|close` sets the trainer's build-anywhere switch; the
+/// bare form toggles it. Placement still keeps occupancy and map bounds.
+fn skirmish_set_build_anywhere(
+    state: &mut AppState,
+    requested: Option<bool>,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(state, |flags| {
+        flags.build_anywhere = requested.unwrap_or(!flags.build_anywhere);
+        format!("Build anywhere: {}", on_off(flags.build_anywhere))
     })
 }
 
