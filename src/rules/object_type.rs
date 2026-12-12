@@ -1466,6 +1466,21 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt::ApproachTarget_StopWhenInRange`;
     /// `None` inherits `[General] ApproachTarget.StopWhenInRange=`.
     pub approach_target_stop_when_in_range: Option<bool>,
+    /// Phobos `TechnoTypeExt::KeepTargetOnMove` (`KeepTargetOnMove=`):
+    /// a Unit's ordinary Move order keeps its current attack target, and a
+    /// per-unit flag (`GameEntity::keep_target_on_move`) then re-asks the
+    /// range each `UnitClass::AI`. Default false.
+    pub keep_target_on_move: bool,
+    /// `KeepTargetOnMove.Weapon=`, the GetWeapon slot the per-tick range
+    /// check measures with. `-1` (default) selects against the target.
+    pub keep_target_on_move_weapon: i32,
+    /// `KeepTargetOnMove.NoMorePursuit=`, default true: true gives the target
+    /// up when it leaves range while the Unit stops; false queues Attack on
+    /// Guard instead of dropping it.
+    pub keep_target_on_move_no_more_pursuit: bool,
+    /// `KeepTargetOnMove.ExtraDistance=` in leptons, added to the measured
+    /// weapon's range; negative values subtract. Default 0.
+    pub keep_target_on_move_extra_distance: i32,
     /// TechnoType+D34 (constructor711530, ReadINI7144C9): permit Approach
     /// to discard a retained destination too far from the current target.
     pub can_recalc_approach_target: bool,

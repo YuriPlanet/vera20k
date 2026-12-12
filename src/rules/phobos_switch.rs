@@ -72,6 +72,9 @@
 //! overrides), the ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
+//! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,
+//! `KeepTargetOnMove.Weapon`, `KeepTargetOnMove.NoMorePursuit` and
+//! `KeepTargetOnMove.ExtraDistance`), the
 //! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's

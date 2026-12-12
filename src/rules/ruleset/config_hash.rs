@@ -687,32 +687,50 @@ impl RuleSet {
             // ApproachTarget.PursuitTarget and StopWhenInRange change where a
             // mover ends up and when it stops; hash only authored values so a
             // Phobos game without them keeps its earlier digest.
-            let approach_targets: BTreeMap<
-                (crate::rules::object_type::ObjectCategory, String),
-                _,
-            > = self
-                .object_list
-                .iter()
-                .filter(|object| {
-                    object.approach_target_pursuit_target()
-                        || object.approach_target_stop_when_in_range().is_some()
-                })
-                .map(|object| {
-                    (
-                        (object.category, object.id.to_ascii_uppercase()),
+            let approach_targets: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.approach_target_pursuit_target()
+                            || object.approach_target_stop_when_in_range().is_some()
+                    })
+                    .map(|object| {
                         (
-                            object.approach_target_pursuit_target(),
-                            object.approach_target_stop_when_in_range(),
-                        ),
-                    )
-                })
-                .collect();
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.approach_target_pursuit_target(),
+                                object.approach_target_stop_when_in_range(),
+                            ),
+                        )
+                    })
+                    .collect();
             if self.general.approach_target_stop_when_in_range || !approach_targets.is_empty() {
                 b"phobos-approach-target-v1".hash(&mut hasher);
                 self.general
                     .approach_target_stop_when_in_range
                     .hash(&mut hasher);
                 approach_targets.hash(&mut hasher);
+            }
+            // KeepTargetOnMove changes whether a mover keeps firing at what it
+            // already had; hash only types that author it.
+            let keep_targets: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| object.keep_target_on_move)
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.keep_target_on_move_weapon,
+                                object.keep_target_on_move_no_more_pursuit,
+                                object.keep_target_on_move_extra_distance,
+                            ),
+                        )
+                    })
+                    .collect();
+            if !keep_targets.is_empty() {
+                b"phobos-keep-target-on-move-v1".hash(&mut hasher);
+                keep_targets.hash(&mut hasher);
             }
         }
         // Placement preview is drawing-only, but its authored rules are part

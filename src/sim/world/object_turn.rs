@@ -3779,6 +3779,8 @@ impl Simulation {
                 sim.cleanup_aircraft_dummy_cells(stable_id, rules, &mut object_ctx.effects);
             }
             // UnitClass::AI after FootClass::AI, before its second Ready/Commence.
+            // Phobos' 0x00736480 hook runs UpdateKeepTargetOnMove here.
+            sim.update_keep_target_on_move(stable_id, rules, &mut object_ctx.effects);
             crate::sim::miner::miner_system::unit_ai_clear_harvesting(
                 &mut sim.substrate,
                 stable_id,

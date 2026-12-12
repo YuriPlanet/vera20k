@@ -2006,6 +2006,16 @@
       "source": "en/phobos-harvester.md",
       "sourceHash": "20e8c419664f5077b8e9b80ae5d5753de806fcbcb6f224b36ac51e662fd26583",
       "translationHash": "979ce64464b4a87734fa1e8a2e6aea46097d73c5b62af5bb8e7f994371f49094"
+    },
+    "de/phobos-keep-target-on-move.md": {
+      "source": "en/phobos-keep-target-on-move.md",
+      "sourceHash": "44bfe27a775d627c33f3349467f7680af2fbbfaa76487d67f8394aa1230174be",
+      "translationHash": "a5a268ec89ec6507c04722cc55e4573a608a152b1ae7946090816659e8193c11"
+    },
+    "zh-CN/phobos-keep-target-on-move.md": {
+      "source": "en/phobos-keep-target-on-move.md",
+      "sourceHash": "44bfe27a775d627c33f3349467f7680af2fbbfaa76487d67f8394aa1230174be",
+      "translationHash": "17d68f06e3fc24d1ce494832fd645043d7eeae2e60c29649b9e809030a9bb93f"
     }
   }
 }
