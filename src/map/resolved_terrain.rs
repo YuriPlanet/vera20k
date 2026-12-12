@@ -1767,6 +1767,13 @@ impl ResolvedTerrainGrid {
         self.level_span.min
     }
 
+    /// O(1) read of the maintained signed maximum cell level for hot per-entity
+    /// queries (same bound checked by [`Self::level_span`]).
+    #[inline]
+    pub fn level_span_max(&self) -> i8 {
+        self.level_span.max
+    }
+
     /// Epoch of mutable cell access; see the field note.
     pub fn mutation_epoch(&self) -> u64 {
         self.mutation_epoch

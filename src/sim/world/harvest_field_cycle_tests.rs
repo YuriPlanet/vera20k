@@ -548,3 +548,52 @@ fn guard_key_harvester_arm_asks_the_issuing_house_under_the_fix() {
         );
     }
 }
+
+/// A War/Chrono Miner stationary on top of an elevated bridge deck
+/// (`on_bridge == true`) above an ore cell must not extract ore from the
+/// ground plane four levels underneath, even if already in `MinerState::Harvest`.
+#[test]
+fn harvester_on_bridge_deck_does_not_extract_ore_underneath() {
+    use crate::map::bridge_facts::{
+        BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
+    };
+
+    let mut s = row_scene(&serde_json::json!({
+        "name": "harvester_on_bridge_no_dig",
+        "mission": "harvest",
+        "status": 1,
+        "miner_cell": [15, 15],
+        "unlimbo_at_cell": true,
+        "ore": [[15, 15, 0, 0, 5]],
+    }));
+    s.sim.ore_growth_config = OreGrowthConfig::disabled();
+    {
+        let terrain = s.sim.map.resolved_terrain.as_mut().unwrap();
+        let cell = terrain.cell_mut_for_test(15, 15).unwrap();
+        cell.bridge_facts.raw_flags =
+            BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_TRANSITION | BRIDGE_FLAG_ANCHOR_SELF;
+    }
+    if let Some(miner) = s.sim.substrate.entities.get_mut(s.miner) {
+        miner.on_bridge.store(true);
+        miner.position.set_z_for_test(4);
+    }
+
+    let mut last = None;
+    for _ in 0..30 {
+        last = Some(frame(&mut s));
+    }
+    let last = last.unwrap();
+    assert_eq!(
+        last.bales, 0,
+        "a harvester on a bridge deck must not cut ore from beneath the deck"
+    );
+    assert!(
+        !last.harvesting,
+        "harvesting flag must clear after harvest_ore_tick rejects an on_bridge miner"
+    );
+    assert_eq!(
+        bales_at(&s, (15, 15)),
+        Some(5),
+        "ore underneath the bridge deck must remain untouched"
+    );
+}
