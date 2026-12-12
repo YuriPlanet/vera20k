@@ -228,13 +228,16 @@ pub(crate) fn update_unit_simple_deploy(
     }
     let deploy_to_land = object.deploy_to_land;
     let configured_anim = object.deploying_anim.as_deref();
-    let object_has_deploying_anim = configured_anim.is_some();
+    let object_has_deploying_anim = configured_anim.is_some() || !object.deploying_anims.is_empty();
     let active = if deploying {
         leaf.deploy_begin_active()
     } else {
         leaf.deploy_reverse_active()
     } != 0;
     let retained = entity.deploy_anim();
+    // Phobos applies `Ammo.AddOnDeploy` only when this visit completed the
+    // requested transition, after the native Updater has written 6E0.
+    let mut deployment_changed = false;
     // The same hook raises InAir only for a `DeployToLand=` type.
     if deploying && !entity.landing_for_deploy() && height > 0 && (!rules.ares() || deploy_to_land)
     {
@@ -265,6 +268,7 @@ pub(crate) fn update_unit_simple_deploy(
             .expect("same Unit");
         if stage.value() >= threshold {
             entity.mission_leaf.set_unit_deployed(u8::from(deploying));
+            deployment_changed = true;
             if deploying {
                 entity.mission_leaf.set_unit_deploy_begin_active(0);
             } else {
@@ -320,72 +324,98 @@ pub(crate) fn update_unit_simple_deploy(
             .expect("same Unit")
             .landing_for_deploy()
     {
-        if let Some(name) = configured_anim
-            && !(deploying
-                && ares_simple_deploy_turning(
-                    &mut substrate.entities,
-                    &*interner,
-                    houses,
-                    session.binary_frame(),
-                    id,
-                    rules,
-                ))
-        {
-            let anim_id = if let Some(anim_id) = retained {
-                anim_id
-            } else {
-                start_unit_deploy_anim(
-                    object_placement_scope.depth(),
-                    &mut *substrate,
-                    &mut *interner,
-                    &mut *terrain_objects,
-                    ore_growth_config,
-                    &mut *ore_growth_state,
-                    session,
-                    &mut *rng,
-                    &mut *native_unique_ids_slot,
-                    &mut *lifecycle_test_events,
-                    &mut *sounds,
-                    &mut *projectiles,
-                    &mut *waves,
-                    &mut map.resolved_terrain,
-                    &map.shared_cell_dummy,
-                    &mut map.overlay_grid,
-                    &mut map.smudge_grid,
-                    &mut *dirty_cells,
-                    &mut *alpha_shapes,
-                    id,
-                    name,
-                    !deploying,
-                    rules,
-                )?
-            };
-            let anim = substrate
-                .anims
-                .get(anim_id)
-                .ok_or("deployment animation missing after construction")?;
-            let config = rules
-                .art()
-                .anim_runtime_config(interner.resolve(anim.type_id()))
-                .ok_or("deployment animation type is unbound")?;
-            let (start, rate) = (config.start, i32::from(config.rate_logic_frames));
-            let (entity, stage) = substrate
-                .entities
-                .get_mut_with_stage(id)
-                .expect("same Unit");
-            stage.restart(start, session.binary_frame() as i32, rate);
-            if deploying {
-                entity.mission_leaf.set_unit_deploy_begin_active(1);
-            } else {
-                entity.mission_leaf.set_unit_deploy_reverse_active(1);
-            }
-        } else if !(deploying && object_has_deploying_anim) {
+        let anim_name = if object.deploying_anims.is_empty() {
+            configured_anim
+        } else {
+            let facing = substrate.entities.get(id).map_or(0, |entity| {
+                entity.body_facing_current(session.binary_frame())
+            });
+            deploying_anim_for_facing(object, facing)
+        };
+        // A type with `DeployDir=` but no deploying animation still turns
+        // before it deploys (Phobos `UnitClass_SimpleDeployer_Deploy`, hook
+        // 0x739AC0). Ares only gates types that carry a deploying animation.
+        let turns =
+            deploying && (anim_name.is_some() || (rules.phobos() && object.deploy_dir.is_some()));
+        let turning = turns
+            && simple_deploy_turning(
+                &mut substrate.entities,
+                &*interner,
+                houses,
+                session.binary_frame(),
+                id,
+                rules,
+            );
+        if turning {
+            // Hold the transition open while the unit turns, so its Unload
+            // visit keeps returning to this updater. The stock Ares path only
+            // turns types that already start a deploying animation.
             substrate
                 .entities
                 .get_mut(id)
                 .expect("same Unit")
                 .mission_leaf
-                .set_unit_deployed(u8::from(deploying));
+                .set_unit_deploy_begin_active(1);
+        } else {
+            if let Some(name) = anim_name {
+                let anim_id = if let Some(anim_id) = retained {
+                    anim_id
+                } else {
+                    start_unit_deploy_anim(
+                        object_placement_scope.depth(),
+                        &mut *substrate,
+                        &mut *interner,
+                        &mut *terrain_objects,
+                        ore_growth_config,
+                        &mut *ore_growth_state,
+                        session,
+                        &mut *rng,
+                        &mut *native_unique_ids_slot,
+                        &mut *lifecycle_test_events,
+                        &mut *sounds,
+                        &mut *projectiles,
+                        &mut *waves,
+                        &mut map.resolved_terrain,
+                        &map.shared_cell_dummy,
+                        &mut map.overlay_grid,
+                        &mut map.smudge_grid,
+                        &mut *dirty_cells,
+                        &mut *alpha_shapes,
+                        id,
+                        name,
+                        !deploying && object.deploying_anim_reverse_for_undeploy,
+                        rules,
+                    )?
+                };
+                let anim = substrate
+                    .anims
+                    .get(anim_id)
+                    .ok_or("deployment animation missing after construction")?;
+                let config = rules
+                    .art()
+                    .anim_runtime_config(interner.resolve(anim.type_id()))
+                    .ok_or("deployment animation type is unbound")?;
+                let (start, rate) = (config.start, i32::from(config.rate_logic_frames));
+                let (entity, stage) = substrate
+                    .entities
+                    .get_mut_with_stage(id)
+                    .expect("same Unit");
+                stage.restart(start, session.binary_frame() as i32, rate);
+                if deploying {
+                    entity.mission_leaf.set_unit_deploy_begin_active(1);
+                } else {
+                    entity.mission_leaf.set_unit_deploy_reverse_active(1);
+                }
+            } else if !(deploying && object_has_deploying_anim) {
+                let entity = substrate.entities.get_mut(id).expect("same Unit");
+                entity.mission_leaf.set_unit_deployed(u8::from(deploying));
+                if deploying {
+                    entity.mission_leaf.set_unit_deploy_begin_active(0);
+                } else {
+                    entity.mission_leaf.set_unit_deploy_reverse_active(0);
+                }
+                deployment_changed = true;
+            }
         }
     }
     // Undeploy739E56..739E6C: IsDisguised41C010 then ClearDisguise746720.
@@ -398,6 +428,9 @@ pub(crate) fn update_unit_simple_deploy(
         && disguise.is_disguised()
     {
         disguise.clear_unit();
+    }
+    if deployment_changed {
+        apply_deploy_ammo_change(&mut *substrate, &*interner, rules, session, id, deploying);
     }
     // The native updaters request these sounds on every admitted visit,
     // independently of whether this call finished or merely waited.
@@ -412,12 +445,61 @@ pub(crate) fn update_unit_simple_deploy(
     )
 }
 
-/// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a
-/// deployer with a `DeployingAnim=` first faces its type's `DeployDir`,
-/// else `[AudioVisual] DeployDir`, in eighth turns; until it does, it
-/// turns (Do_Turn, while its locomotor is not moving) and starts no
-/// animation (0x739C70, the shared sound tail). True while it turns.
-fn ares_simple_deploy_turning(
+/// Phobos `UnitExt::HandleOnDeployAmmoChange` (`src/Ext/Unit/Body.cpp`), called
+/// by the full SimpleDeployer replacements at `0x739AC0`/`0x739CD0` when a
+/// deploy or undeploy completes. `Convert.Deploy` supplies the cap only while
+/// Ares can perform the conversion; the original type's `Ammo=` otherwise.
+/// A changed count starts the native `StartReloading` clock
+/// (`TechnoClass::StartReloading @ 0x006FB080`).
+fn apply_deploy_ammo_change(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    session: &ScenarioSession,
+    id: u64,
+    deploying: bool,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let delta = rules.ammo_add_on_deploy_for(object);
+    if delta == 0 {
+        return;
+    }
+    let maximum = if deploying && rules.ares_form() {
+        object
+            .techno_combat()
+            .convert_deploy()
+            .and_then(|target| rules.object_in_category(target.category, &target.id))
+            // Phobos uses maxAmmoOverride only when it is >= 0; a converted
+            // type's negative Ammo= falls back to the current type.
+            .filter(|target| target.ammo >= 0)
+            .map_or(object.ammo, |target| target.ammo)
+    } else {
+        object.ammo
+    };
+    let now = session.binary_frame() as i32;
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    if entity
+        .ammo_mut()
+        .is_some_and(|ammo| ammo.change_for_deploy(delta, maximum))
+    {
+        entity.start_reloading_ammo(object, now);
+    }
+}
+
+/// Phobos `UnitClass_SimpleDeployer_Deploy` (hook 0x739AC0) direction gate,
+/// replacing the Ares `UnitClass_SimpleDeploy_Facing` hook (1004C2D0, hook
+/// 0x739B8A). A Phobos type uses its own `DeployDir=` (`-1` disables it),
+/// otherwise `[AudioVisual] DeployDir` only when the type has a deploying
+/// animation; `DeployingAnim.AllowAnyDirection=` removes the restriction.
+/// True while it turns.
+fn simple_deploy_turning(
     entities: &mut EntityStore,
     interner: &StringInterner,
     houses: &Houses,
@@ -425,34 +507,81 @@ fn ares_simple_deploy_turning(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    if rules.ares_form() {
-        let frame = binary_frame;
-        let Some(entity) = entities.get(id) else {
-            return false;
-        };
-        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        let dir = object.techno_combat().movement().deploy_dir().map_or_else(
+    if !rules.phobos() && !rules.ares_form() {
+        return false;
+    }
+    let frame = binary_frame;
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    let dir = if rules.phobos() {
+        let has_deploying_anim =
+            object.deploying_anim.is_some() || !object.deploying_anims.is_empty();
+        match object.deploy_dir {
+            Some(dir) if dir < 0 => None,
+            Some(dir) => Some((dir as u16) & 7),
+            // `AllowAnyDirection` removes the inherited animation-facing
+            // restriction only; an explicit `DeployDir` still turns. It is a
+            // ground-unit key, so a `DeployToLand` lander keeps its facing.
+            None if object.deploying_anim_allow_any_direction && !object.deploy_to_land => None,
+            None if has_deploying_anim && rules.general.deploy_dir >= 0 => {
+                Some(((rules.general.deploy_dir >> 5) as u16) & 7)
+            }
+            None => None,
+        }
+    } else {
+        Some(object.techno_combat().movement().deploy_dir().map_or_else(
             || ((((rules.general.deploy_dir as u16) >> 4) + 1) >> 1) & 7,
             u16::from,
-        );
-        let current = entity.body_facing_current(frame);
-        if (((current >> 12) + 1) >> 1) & 7 == dir {
-            return false;
-        }
-        let moving = crate::sim::movement::motion_query::is_moving_now(
-            entity,
-            crate::sim::movement::SpeedRules::new(rules, interner, houses),
-            frame,
-        );
-        if !moving && let Some(entity) = entities.get_mut(id) {
-            crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
-        }
-        true
-    } else {
-        false
+        ))
+    };
+    let Some(dir) = dir else {
+        return false;
+    };
+    let current = entity.body_facing_current(frame);
+    if (((current >> 12) + 1) >> 1) & 7 == dir {
+        return false;
     }
+    let moving = crate::sim::movement::motion_query::is_moving_now(
+        entity,
+        crate::sim::movement::SpeedRules::new(rules, interner, houses),
+        frame,
+    );
+    if !moving && let Some(entity) = entities.get_mut(id) {
+        crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
+    }
+    true
+}
+
+/// Phobos `GeneralUtils::GetItemForDirection`: a list of 2^n (`n >= 3`)
+/// directional animation types indexes by `DirStruct`; fewer than eight
+/// entries use the first item.
+fn deploying_anim_for_facing(
+    object: &crate::rules::object_type::ObjectType,
+    raw: u16,
+) -> Option<&str> {
+    let items = &object.deploying_anims;
+    if items.is_empty() {
+        return object.deploying_anim.as_deref();
+    }
+    let index = deploying_anim_index(items.len(), raw);
+    items.get(index).map(String::as_str)
+}
+
+/// `GetItemForDirection` index: fewer than eight entries use the first;
+/// otherwise `2^floor(log2(n))` slots from the 16-bit facing.
+fn deploying_anim_index(count: usize, raw: u16) -> usize {
+    let bits_to = count.ilog2();
+    if !(3..=16).contains(&bits_to) {
+        return 0;
+    }
+    let offset = 1u32 << (bits_to - 3);
+    let mask_out = (1u32 << bits_to) - 1;
+    (((((u32::from(raw) & 0xFFFF) >> (16 - bits_to - 1)) + 1) >> 1) + offset) as usize
+        & mask_out as usize
 }
 
 fn start_unit_deploy_anim(

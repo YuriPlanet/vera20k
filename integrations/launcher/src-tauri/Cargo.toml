@@ -2,7 +2,7 @@
 name = "vera20k-desktop-launcher"
 # The game's version: the Release workflow builds the launcher with the game,
 # from the same commit, and refuses a dev build whose launcher version differs.
-version = "0.4.9"
+version = "0.5.0"
 description = "Native desktop multiplayer launcher for VERA20k"
 authors = ["YuriPlanet"]
 license = "GPL-3.0-only"

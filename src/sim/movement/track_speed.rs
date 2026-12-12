@@ -268,6 +268,11 @@ pub(super) fn advance_pure_with_track(
         slowdown_distance: object.map_or(0, |o| o.slowdown_distance),
         sinking: entity.sinking.is_active(),
         crush_slowdown: entity.foot_speed.crush_slowdown(),
+        crush_slowdown_multiplier: object
+            .map_or(super::drive_locomotion::CRUSH_SLOWDOWN_CAP, |object| {
+                NativeF64Bits::from_bits(object.crush_slowdown_multiplier(rules).to_bits())
+            }),
+        skip_crush_slowdown: object.is_some_and(|object| object.skip_crush_slowdown(rules)),
     };
     let mut applied = entity.foot_speed.native_applied_fraction();
     let mut new_target = None;
@@ -743,6 +748,10 @@ mod tests {
                 slowdown_distance: integer(input, "slowdown", 500),
                 sinking: input["sinking"].as_bool().unwrap_or(false),
                 crush_slowdown: input["crush"].as_bool().unwrap_or(false),
+                crush_slowdown_multiplier: crate::util::native_x87::NativeF64Bits::from_bits(
+                    0x3fc9_9999_9999_999a,
+                ),
+                skip_crush_slowdown: false,
             };
             let mut measured = false;
             let step = track_speed_prefix(

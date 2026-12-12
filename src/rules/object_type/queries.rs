@@ -857,6 +857,107 @@ impl ObjectType {
                 .unwrap_or(rules.general.explodes_during_buildup)
     }
 
+    /// Phobos `Parasite.AllowWaterExit`: the type's value, else `[General]`'s.
+    /// `None` keeps the original release rule, the type's `Naval=` byte. Only
+    /// a game with Phobos switched on reads it.
+    pub fn parasite_allow_water_exit(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Option<bool> {
+        if !rules.phobos() {
+            return None;
+        }
+        self.phobos_parasite_allow_water_exit
+            .or(rules.general.parasite_allow_water_exit)
+    }
+
+    /// Phobos `TiltsWhenCrushes.Vehicles`: the type's value, else the stock
+    /// `TiltsWhenCrushes=` byte. Only a game with Phobos switched on reads the
+    /// Phobos key; without it the stock byte answers as before.
+    pub fn tilts_when_crushes_vehicles(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return self.tilts_when_crushes;
+        }
+        self.phobos_tilts_when_crushes_vehicles
+            .unwrap_or(self.tilts_when_crushes)
+    }
+
+    /// Phobos `TiltsWhenCrushes.Overlays`: the type's value, else the stock
+    /// `TiltsWhenCrushes=` byte.
+    pub fn tilts_when_crushes_overlays(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return self.tilts_when_crushes;
+        }
+        self.phobos_tilts_when_crushes_overlays
+            .unwrap_or(self.tilts_when_crushes)
+    }
+
+    /// Phobos `CrushForwardTiltPerFrame`: the authored rate, else the stock
+    /// `-0.02` for a Ship crushing an overlay and `-0.050000001` otherwise.
+    /// A non-finite authored value keeps the stock answer.
+    pub fn crush_forward_tilt_per_frame(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        overlay: bool,
+        ship: bool,
+    ) -> f32 {
+        if rules.phobos()
+            && let Some(value) = self.phobos_crush_forward_tilt_per_frame
+            && value.is_finite()
+        {
+            let rate = value as f32;
+            if rate.is_finite() {
+                return rate;
+            }
+        }
+        if overlay && ship {
+            f32::from_bits(0xbca3_d70a)
+        } else {
+            f32::from_bits(0xbd4c_cccd)
+        }
+    }
+
+    /// Phobos `CrushOverlayExtraForwardTilt`: the authored rate, else the
+    /// stock `+0.02`. A non-finite authored value keeps the stock answer.
+    pub fn crush_overlay_extra_forward_tilt(&self, rules: &crate::rules::ruleset::RuleSet) -> f32 {
+        if rules.phobos()
+            && let Some(value) = self.phobos_crush_overlay_extra_forward_tilt
+            && value.is_finite()
+        {
+            let rate = value as f32;
+            if rate.is_finite() {
+                return rate;
+            }
+        }
+        f32::from_bits(0x3ca3_d70a)
+    }
+
+    /// Phobos `CrushSlowdownMultiplier`: the type's value, else `[General]`,
+    /// else the stock `0.2`. A negative or non-finite authored value is
+    /// refused (keeps the fallback) so bad map data cannot invert speed.
+    pub fn crush_slowdown_multiplier(&self, rules: &crate::rules::ruleset::RuleSet) -> f64 {
+        let value = if rules.phobos() {
+            self.phobos_crush_slowdown_multiplier
+                .or(rules.general.crush_slowdown_multiplier)
+        } else {
+            None
+        };
+        value
+            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            .unwrap_or(0.2)
+    }
+
+    /// Phobos `SkipCrushSlowdown`: the type's value, else `[General]`, else
+    /// false. Only a game with Phobos switched on reads the keys.
+    pub fn skip_crush_slowdown(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        self.phobos_skip_crush_slowdown
+            .or(rules.general.skip_crush_slowdown)
+            .unwrap_or(false)
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {
@@ -1043,6 +1144,17 @@ impl ObjectType {
         self.is_dropship
     }
 
+    /// Phobos `TechnoTypeExt::ApproachTarget_PursuitTarget`.
+    pub const fn approach_target_pursuit_target(&self) -> bool {
+        self.approach_target_pursuit_target
+    }
+
+    /// Phobos `TechnoTypeExt::ApproachTarget_StopWhenInRange`; `None`
+    /// inherits `[General] ApproachTarget.StopWhenInRange=`.
+    pub const fn approach_target_stop_when_in_range(&self) -> Option<bool> {
+        self.approach_target_stop_when_in_range
+    }
+
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`, unset when the key is
     /// absent.
     pub const fn infantry_auto_deploy(&self) -> Option<bool> {
@@ -1050,15 +1162,49 @@ impl ObjectType {
     }
 
     /// Phobos `InfantryTypeExt::ProneSpeed`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn prone_speed(&self) -> Option<f64> {
         self.prone_speed
+    }
+
+    /// Phobos `InfantryTypeExt::SecondaryFireSequenceLandOnly`, the ART key of
+    /// the Image section; unset when neither that section nor an earlier pass
+    /// set it.
+    pub const fn secondary_fire_sequence_land_only(&self) -> Option<bool> {
+        self.secondary_fire_sequence_land_only
     }
 
     /// Phobos `UnitTypeExt::DamagedSpeed`, unset when the key is absent.
     #[inline]
     pub(crate) const fn damaged_speed(&self) -> Option<NativeF64Bits> {
         self.damaged_speed
+    }
+
+    /// Phobos `UnitTypeExt::Sinkable`, unset when the key is absent.
+    pub const fn sinkable(&self) -> Option<bool> {
+        self.sinkable
+    }
+
+    /// Phobos `UnitTypeExt::SinkSpeed`, unset when the key is absent.
+    pub const fn sink_speed(&self) -> Option<i32> {
+        self.sink_speed
+    }
+
+    /// Phobos `UnitTypeExt::Sinkable_SquidGrab`, unset when the key is absent.
+    pub const fn sinkable_squid_grab(&self) -> Option<bool> {
+        self.sinkable_squid_grab
+    }
+
+    /// Test fixture for a Phobos sink key that is normally INI-only.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_sinking_for_test(
+        &mut self,
+        sinkable: Option<bool>,
+        sink_speed: Option<i32>,
+        sinkable_squid_grab: Option<bool>,
+    ) {
+        self.sinkable = sinkable;
+        self.sink_speed = sink_speed;
+        self.sinkable_squid_grab = sinkable_squid_grab;
     }
 
     /// Phobos `AircraftTypeExt::FlyNoWobbles`, unset when the key is absent.
@@ -1311,6 +1457,7 @@ impl ObjectType {
 
     pub(crate) fn project_infantry_art(&mut self, art: InfantryArt) {
         self.crawls = art.crawls;
+        self.secondary_fire_sequence_land_only = art.secondary_fire_sequence_land_only;
         [
             self.fire_up_frame,
             self.fire_prone_frame,

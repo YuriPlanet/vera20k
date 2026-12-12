@@ -8,6 +8,8 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::FacingClass;
+use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::rng::SimRng;
 use crate::sim::world::cell_objects;
 use crate::sim::world::map_size_diamond;
@@ -31,6 +33,7 @@ RefundPercent=50%
 5=SHIP
 6=SKIFF
 7=SUB
+8=EQUALSHIP
 [AircraftTypes]
 0=JET
 [BuildingTypes]
@@ -80,6 +83,15 @@ SpeedType=Float
 MovementZone=Water
 Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}
 Weight=4
+Explosion=EXPA,EXPB,EXPC
+[EQUALSHIP]
+Strength=100
+Naval=yes
+Speed=6
+SpeedType=Float
+MovementZone=Water
+Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}
+Weight=3
 Explosion=EXPA,EXPB,EXPC
 [SKIFF]
 Strength=100
@@ -154,6 +166,8 @@ End=10
 End=10
 [DESTA]
 End=10
+CreateUnit=PLAIN
+CreateUnit.InheritTurretFacings=yes
 ";
 
 fn rules() -> RuleSet {
@@ -1406,5 +1420,561 @@ fn destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save() {
         sim.state_hash(),
         before,
         "the frozen palette enters simulation hashing"
+    );
+}
+
+
+const PICK_TYPES: &str = "\
+[ONE]
+Strength=100
+DestroyAnim=DESTA
+DestroyAnim.Random=no
+[ODD]
+Strength=100
+DestroyAnim=D0,D1,D2,D3,D4,D5,D6,D7,D8
+DestroyAnim.Random=no
+[EVEN]
+Strength=100
+DestroyAnim=E0,E1,E2,E3,E4,E5,E6,E7
+DestroyAnim.Random=no
+[RANDOM]
+Strength=100
+DestroyAnim=R0,R1,R2,R3,R4,R5,R6,R7
+DestroyAnim.Random=yes
+[TURRET]
+Strength=100
+Turret=yes
+DestroyAnim=DESTA
+DestroyAnim.Random=no
+[GLOBAL]
+Strength=100
+DestroyAnim=E0,E1,E2,E3,E4,E5,E6,E7
+[MAKEINF]
+Strength=100
+DestroyAnim=M0
+";
+
+const PICK_ART: &str = "\
+[D0]
+End=10
+[D1]
+End=10
+[D2]
+End=10
+[D3]
+End=10
+[D4]
+End=10
+[D5]
+End=10
+[D6]
+End=10
+[D7]
+End=10
+[D8]
+End=10
+[E0]
+End=10
+[E1]
+End=10
+[E2]
+End=10
+[E3]
+End=10
+CreateUnit=PLAIN
+CreateUnit.InheritFacings=yes
+[E4]
+End=10
+[E5]
+End=10
+[E6]
+End=10
+[E7]
+End=10
+[R0]
+End=10
+[R1]
+End=10
+[R2]
+End=10
+[R3]
+End=10
+[R4]
+End=10
+[R5]
+End=10
+[R6]
+End=10
+[R7]
+End=10
+[M0]
+End=10
+MakeInfantry=0
+MakeInfantryOwner=Random
+";
+
+/// `RULES` plus the pick fixtures, so the stock `DestroyAnim` path can be
+/// compared with the Phobos one on the same retail-shaped `PLAIN` section.
+fn pick_text(global_random: Option<bool>, types: &str) -> String {
+    let mut text = RULES.replace(
+        "7=SUB\n",
+        "7=SUB\n8=ONE\n9=ODD\n10=EVEN\n11=RANDOM\n12=TURRET\n13=GLOBAL\n14=MAKEINF\n",
+    );
+    if let Some(random) = global_random {
+        text = text.replace(
+            "[General]\n",
+            &format!(
+                "[General]\nDestroyAnim.Random={}\n",
+                if random { "yes" } else { "no" }
+            ),
+        );
+    }
+    text + types + "\n[STOCKONE]\nStrength=100\nDestroyAnim=DESTA\n"
+}
+
+fn pick_rules(text: &str) -> RuleSet {
+    let art_text = format!("{ART}\n{PICK_ART}\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(text),
+        &IniFile::from_str(&art_text),
+    )
+    .expect("destroy-anim pick rules");
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(&art_text));
+    for name in [
+        "DESTA", "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "E0", "E1", "E2", "E3",
+        "E4", "E5", "E6", "E7", "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "M0",
+    ] {
+        art.bind_anim_frame_count_for_test(name, 10);
+    }
+    rules.install_art_fixture(art);
+    rules
+}
+
+fn kill_destroy_anim(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+    let warhead = sim.test_parts_mut().interner.intern("KILLWH");
+    let hit = EntityDamageEvent::direct_receiver(
+        id,
+        100_000,
+        0,
+        RAD_NO_ATTACKER,
+        None,
+        warhead,
+        ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    sim.commit_noncombat_aoe_hits(
+        rules,
+        None,
+        &[hit],
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+}
+
+/// Runs the production damage receiver through Unit death and answers the one
+/// DestroyAnim it created, the Scenario RNG clone taken before the pick, and
+/// the state after.
+fn play_destroy(
+    rules: &RuleSet,
+    kind: &str,
+    raw_facing: u16,
+) -> (u64, InternedId, String, SimRng, String) {
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, rules, kind, 12, 12);
+    let owner = sim.test_parts().houses.order()[0];
+    {
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        entity.body_facing = FacingClass::new(raw_facing, 0);
+        entity.barrel_facing = Some(FacingClass::new(raw_facing, 0));
+    }
+    let before_rng = sim.test_parts().scenario_rng.clone();
+    kill_destroy_anim(&mut sim, rules, id);
+    let played = anims(&sim);
+    assert_eq!(played.len(), 1, "{kind} plays one DestroyAnim");
+    (
+        id,
+        owner,
+        played[0].0.clone(),
+        before_rng,
+        sim.test_parts().scenario_rng.native_state_hex(),
+    )
+}
+
+/// Phobos `ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:15-43`) and the
+/// `UnitClass_Destroy_DestroyAnim` hook (`0x738807`): random off selects by
+/// the unit's body DirType; a short list stays at index 0; random on takes
+/// `RandomRanged(0, count - 1)`, and a one-entry list takes no draw.
+#[test]
+fn phobos_destroy_anim_pick_uses_facing_and_consumes_only_the_documented_draws() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    assert!(rules.phobos(), "a Phobos key turns the extension on");
+    let even = rules.object("EVEN").expect("EVEN type");
+    assert_eq!(even.phobos_destroy_anim_random, Some(false));
+    assert_eq!(
+        rules.object("GLOBAL").unwrap().phobos_destroy_anim_random,
+        None,
+        "an absent per-type key follows [General]"
+    );
+    assert!(!rules.phobos_globals.destroy_anim_random);
+
+    for (kind, raw, expected) in [
+        ("ODD", 0x0000, "D8"),
+        ("ODD", 0xffff, "D8"),
+        ("EVEN", 0x0000, "E0"),
+        ("EVEN", 0x2480, "E0"),
+        ("EVEN", 0x8000, "E3"),
+        ("EVEN", 0xff80, "E6"),
+        ("ONE", 0xffff, "DESTA"),
+        ("TURRET", 0x1234, "DESTA"),
+        ("GLOBAL", 0x8000, "E3"),
+    ] {
+        let (_, _, played, before, after) = play_destroy(&rules, kind, raw);
+        assert_eq!(played, expected, "{kind} at {raw:#06x}");
+        assert_eq!(
+            before.native_state_hex(),
+            after,
+            "{kind} non-random pick takes no draw"
+        );
+    }
+
+    let rules = pick_rules(&pick_text(Some(true), PICK_TYPES));
+    assert!(rules.phobos());
+    assert!(rules.phobos_globals.destroy_anim_random);
+    assert_eq!(
+        rules.object("ONE").unwrap().phobos_destroy_anim_random,
+        Some(false)
+    );
+    let (_, _, one, before, after) = play_destroy(&rules, "ONE", 0xffff);
+    assert_eq!(one, "DESTA");
+    assert_eq!(
+        before.native_state_hex(),
+        after,
+        "the per-type no override suppresses the draw"
+    );
+
+    let (_, _, picked, mut expected_rng, after) = play_destroy(&rules, "RANDOM", 0x0000);
+    let index = expected_rng.next_range_i32_inclusive(0, 7);
+    assert_eq!(picked, format!("R{index}"), "one RandomRanged draw");
+    assert_eq!(after, expected_rng.native_state_hex());
+
+    let (_, _, picked, mut expected_rng, after) = play_destroy(&rules, "GLOBAL", 0x0000);
+    let index = expected_rng.next_range_i32_inclusive(0, 7);
+    assert_eq!(
+        picked,
+        format!("E{index}"),
+        "a type without the key follows [General]"
+    );
+    assert_eq!(after, expected_rng.native_state_hex());
+}
+
+/// Phobos `ProcessDestroyAnims` stores the victim owner, the dead unit as
+/// invoker, `FromDeathUnit` and the inherited body/turret facings
+/// (`Ext/AnimType/Body.cpp:52-70`); the stock producer stores none of them.
+#[test]
+fn phobos_destroy_anim_stores_owner_invoker_and_death_facings() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, &rules, "EVEN", 12, 12);
+    let owner = sim.test_parts().houses.order()[0];
+    {
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        entity.body_facing = FacingClass::new(0x8000, 0);
+        entity.barrel_facing = Some(FacingClass::new(0x8000, 0));
+    }
+    kill_destroy_anim(&mut sim, &rules, id);
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(anim.owner_house(), Some(owner));
+    assert_eq!(anim.invoker(), Some(id));
+    assert_eq!(anim.invoker_house(), Some(owner));
+    assert!(anim.from_death_unit());
+    assert_eq!(anim.death_unit_facing(), Some(0x80));
+    assert!(!anim.death_unit_has_turret());
+    assert_eq!(anim.death_unit_turret_facing(), None);
+}
+
+/// `SetAnimOwnerHouseKind` (`Ext/Anim/Body.cpp:112-126`) also honors a
+/// `MakeInfantry=` type's `MakeInfantryOwner` and marks the anim remappable;
+/// a `CreateUnit.Owner` would override it.
+#[test]
+fn phobos_destroy_anim_make_infantry_owner_uses_its_selector() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    let mut sim = sim(7);
+    let m0 = sim.test_parts_mut().interner.intern("M0");
+    let anim_type = sim
+        .test_parts()
+        .interner
+        .anim_type_config(m0, &rules)
+        .expect("M0 anim runtime config");
+    assert_eq!(anim_type.make_infantry, 0);
+    assert_eq!(
+        anim_type.phobos_make_infantry_owner,
+        crate::rules::ares_warhead::HouseSelector::Random
+    );
+    let id = spawn(&mut sim, &rules, "MAKEINF", 12, 12);
+    kill_destroy_anim(&mut sim, &rules, id);
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(
+        sim.test_parts().interner.resolve(anim.type_id()),
+        "M0",
+        "the MAKEINF type plays M0"
+    );
+    assert!(anim.from_death_unit());
+    let owner = anim.owner_house();
+    assert!(owner.is_some());
+    assert!(matches!(
+        anim.remap(),
+        Some(crate::sim::anim_class::AnimRemap::House(remap_owner)) if Some(remap_owner) == owner
+    ), "MakeInfantryOwner marks the anim remappable");
+}
+
+/// `Turret=yes` makes `ProcessDestroyAnims` store
+/// `DeathUnitHasTurret` and the secondary facing.
+#[test]
+fn phobos_destroy_anim_stores_the_turret_facing_only_with_a_turret() {
+    let rules = pick_rules(&pick_text(Some(false), PICK_TYPES));
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, &rules, "TURRET", 12, 12);
+    let owner = sim.test_parts().houses.order()[0];
+    {
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        entity.body_facing = FacingClass::new(0x1234, 0);
+        entity.barrel_facing = Some(FacingClass::new(0x1234, 0));
+    }
+    kill_destroy_anim(&mut sim, &rules, id);
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(anim.owner_house(), Some(owner));
+    assert!(anim.death_unit_has_turret());
+    assert_eq!(
+        anim.death_unit_turret_facing(),
+        Some(0x1234),
+        "the 16-bit secondary facing is stored without quantization"
+    );
+}
+
+/// Without a Phobos key the stock `Random__Next() % count` pick runs, draws
+/// even for one entry, and stores no owner/invoker/death facts.
+#[test]
+fn stock_destroy_anim_pick_keeps_its_one_draw_and_no_death_facts() {
+    let text = RULES.replace("7=SUB\n", "7=SUB\n8=STOCKONE\n")
+        + "\n[STOCKONE]\nStrength=100\nDestroyAnim=DESTA\n";
+    let rules = rules_from(&text);
+    assert!(!rules.phobos());
+    let mut sim = sim(7);
+    let id = spawn(&mut sim, &rules, "STOCKONE", 12, 12);
+    let before = sim.test_parts().scenario_rng.native_state_hex();
+    kill_destroy_anim(&mut sim, &rules, id);
+    assert_eq!(anims(&sim)[0].0, "DESTA");
+    assert_ne!(
+        sim.test_parts().scenario_rng.native_state_hex(),
+        before,
+        "the stock pick always draws"
+    );
+    let anim = sim
+        .test_parts()
+        .substrate
+        .anims
+        .iter()
+        .last()
+        .map(|(_, anim)| anim)
+        .expect("one DestroyAnim");
+    assert_eq!(anim.owner_house(), None);
+    assert_eq!(anim.invoker(), None);
+    assert!(!anim.from_death_unit());
+    assert_eq!(anim.death_unit_facing(), None);
+}
+
+/// Phobos `UnitTypeExt::Sinkable` overrides the stock type gate at
+/// `0x737DE2`: `yes` lets a non-Naval, under-weight vehicle sink on Water,
+/// while `no` makes a stock deep-draught ship use `Death_Explosion`.
+#[test]
+fn phobos_sinkable_overrides_the_stock_type_gate() {
+    let text = RULES
+        .replace(
+            "[PLAIN]\nStrength=100\n",
+            "[PLAIN]\nStrength=100\nSpeedType=Float\nMovementZone=Water\nSinkable=yes\n",
+        )
+        .replace(
+            "[SHIP]\nStrength=100\n",
+            "[SHIP]\nStrength=100\nSinkable=no\n",
+        );
+    let rules = rules_from(&text);
+    assert!(rules.phobos(), "a Sinkable key turns Phobos on");
+
+    let mut sim = water_cell_sim(&rules, true);
+    let plain = spawn(&mut sim, &rules, "PLAIN", 12, 12);
+    kill(&mut sim, &rules, plain);
+    assert!(
+        anims(&sim).is_empty(),
+        "Sinkable=yes bypasses Naval/Weight and plays no explosion"
+    );
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(plain)
+            .unwrap()
+            .sinking
+            .is_active()
+    );
+
+    let mut sim = water_cell_sim(&rules, true);
+    let ship = spawn(&mut sim, &rules, "SHIP", 12, 12);
+    kill(&mut sim, &rules, ship);
+    assert!(
+        !anims(&sim).is_empty(),
+        "Sinkable=no suppresses a stock ship's sinking path"
+    );
+    assert!(
+        !sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .sinking
+            .is_active()
+    );
+}
+
+/// With Phobos on and no `Sinkable=` key, Phobos's strict `Weight >` default
+/// applies; the stock gate keeps `>=` when Phobos is off.
+#[test]
+fn phobos_sinkable_default_uses_the_phobos_strict_weight_gate() {
+    let stock = rules_from(RULES);
+    assert!(!stock.phobos());
+    let phobos = rules_from(&RULES.replace(
+        "[General]\n",
+        "[General]\nPhobos=yes\n",
+    ));
+    assert!(phobos.phobos(), "the explicit switch turns Phobos on");
+
+    let mut sim = water_cell_sim(&stock, true);
+    let stock_ship = spawn(&mut sim, &stock, "EQUALSHIP", 12, 12);
+    kill(&mut sim, &stock, stock_ship);
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(stock_ship)
+            .unwrap()
+            .sinking
+            .is_active(),
+        "the stock `>=` gate sinks a hull at the exact threshold"
+    );
+    assert!(anims(&sim).is_empty());
+
+    let mut sim = water_cell_sim(&phobos, true);
+    let phobos_ship = spawn(&mut sim, &phobos, "EQUALSHIP", 12, 12);
+    kill(&mut sim, &phobos, phobos_ship);
+    assert!(
+        !sim.test_parts()
+            .substrate
+            .entities
+            .get(phobos_ship)
+            .unwrap()
+            .sinking
+            .is_active(),
+        "Phobos's strict `Weight >` default explodes a hull at the exact threshold"
+    );
+    assert!(
+        !anims(&sim).is_empty(),
+        "the no-sink path plays the ordinary death explosion"
+    );
+}
+
+/// `[General] Sinkable=` supplies the default, and a per-type key wins.
+#[test]
+fn phobos_global_sinkable_default_yields_to_the_type() {
+    let text = RULES
+        .replace("[General]\n", "[General]\nSinkable=yes\n")
+        .replace(
+            "[PLAIN]\nStrength=100\n",
+            "[PLAIN]\nStrength=100\nSpeedType=Float\nMovementZone=Water\n",
+        )
+        .replace(
+            "[SKIFF]\nStrength=100\n",
+            "[SKIFF]\nStrength=100\nSinkable=no\n",
+        );
+    let rules = rules_from(&text);
+    assert!(rules.phobos());
+
+    let mut sim = water_cell_sim(&rules, true);
+    let global = spawn(&mut sim, &rules, "PLAIN", 12, 12);
+    kill(&mut sim, &rules, global);
+    assert!(
+        anims(&sim).is_empty(),
+        "the global default lets a non-Naval vehicle sink"
+    );
+
+    let mut sim = water_cell_sim(&rules, true);
+    let local = spawn(&mut sim, &rules, "SKIFF", 12, 12);
+    kill(&mut sim, &rules, local);
+    assert!(
+        !anims(&sim).is_empty(),
+        "the per-type Sinkable=no wins over the global yes"
+    );
+}
+
+/// Phobos `0x7364DC` replaces the native five-lepton step with the type's
+/// `SinkSpeed=`, defaulting to `[General] SinkSpeed=` (5).
+#[test]
+fn phobos_sink_speed_changes_the_per_frame_descent() {
+    let text = RULES.replace(
+        "[SHIP]\nStrength=100\n",
+        "[SHIP]\nStrength=100\nSinkSpeed=11\n",
+    );
+    let rules = rules_from(&text);
+    let mut sim = water_cell_sim(&rules, true);
+    let ship = spawn(&mut sim, &rules, "SHIP", 12, 12);
+    kill(&mut sim, &rules, ship);
+    let before = position_world_coord(
+        &sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .position,
+    )
+    .z;
+    sim.tick_ship_sinking(
+        ship,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let after = position_world_coord(
+        &sim.test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .unwrap()
+            .position,
+    )
+    .z;
+    assert_eq!(
+        after,
+        before - 11,
+        "SinkSpeed=11 replaces the stock five-lepton descent"
     );
 }

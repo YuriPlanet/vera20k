@@ -2358,7 +2358,7 @@ mod receiver {
                 recover_ares_emp_foot_mission(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
-            &sim.substrate.miners,
+                    &sim.substrate.miners,
                     &sim.interner,
                     &sim.session,
                     &sim.houses,
@@ -2562,6 +2562,9 @@ mod receiver {
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
+                Some(&sim.substrate.raw_cell_occupation),
+                sim.map.zone_grid.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 target,
                 &rules

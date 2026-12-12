@@ -33,6 +33,27 @@ pub struct PhobosGlobals {
     /// default **no**: a tracked laser stops following a firer whose type
     /// changes while this is set (`Ext/Rules/Body.cpp:279`).
     pub laser_position_update_stop_on_firer_convert: bool,
+    /// `[General] AllowBeaconHotKeyInSinglePlayer=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:1050`): the PlaceBeacon key also enters the mode in
+    /// campaign and skirmish games (`Ext/Beacon/Hooks.cpp`: hook
+    /// `0x5370A0` skips the GameMode test and resumes at `0x5370AE`).
+    pub allow_beacon_hot_key_in_single_player: bool,
+    /// `[General] AutoRemoveEarliestBeacon=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:1048`): placing a fourth beacon removes the oldest
+    /// one instead of refusing (`Ext/House/Hooks.cpp`: the
+    /// `BeaconsPlacedOrder` hooks and `0x4AC9B2`).
+    pub auto_remove_earliest_beacon: bool,
+    /// `[General] DestroyAnim.Random=`, constructor default **yes**
+    /// (`Ext/Rules/Body.cpp:222`, `Body.h:681`): a destroyed unit's
+    /// `DestroyAnim=` list takes a random entry; `no` selects by facing.
+    /// A TechnoType's `DestroyAnim.Random` overrides this.
+    pub destroy_anim_random: bool,
+    /// `[General] TypeSelectUseIFVMode=`, constructor default **no**
+    /// (`Ext/Rules/Body.h`): a Gunner unit's type-select key includes its
+    /// current weapon mode. The player's `[Phobos] TypeSelectUseIFVMode`
+    /// switch must also be on for the mode to become the default group;
+    /// explicit `WeaponGroupAsN` labels still separate modes.
+    pub type_select_use_ifv_mode: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -45,13 +66,17 @@ impl Default for PhobosGlobals {
             shrapnel_obey_warhead_trigger_conditions: true,
             ignore_invoker_state: true,
             laser_position_update_stop_on_firer_convert: false,
+            allow_beacon_hot_key_in_single_player: false,
+            auto_remove_earliest_beacon: false,
+            destroy_anim_random: true,
+            type_select_use_ifv_mode: false,
         }
     }
 }
 
 impl PhobosGlobals {
-    /// `RulesExt::LoadFromINIFile` reads these from `[CombatDamage]` and
-    /// `[AudioVisual]`.
+    /// `RulesExt::LoadFromINIFile` reads these from `[General]`,
+    /// `[CombatDamage]` and `[AudioVisual]`.
     pub fn from_ini(ini: &IniFile) -> Self {
         crate::rules::phobos_switch::phobos_read(|| Self::read_ini(ini))
     }
@@ -60,6 +85,7 @@ impl PhobosGlobals {
         let defaults = Self::default();
         let combat = ini.section("CombatDamage");
         let audio = ini.section("AudioVisual");
+        let general = ini.section("General");
         Self {
             shrapnel_affects_ground: combat.map_or(defaults.shrapnel_affects_ground, |section| {
                 section.read_bool("Shrapnel.AffectsGround", defaults.shrapnel_affects_ground)
@@ -112,7 +138,43 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            allow_beacon_hot_key_in_single_player: general.map_or(
+                defaults.allow_beacon_hot_key_in_single_player,
+                |section| {
+                    section.read_bool(
+                        "AllowBeaconHotKeyInSinglePlayer",
+                        defaults.allow_beacon_hot_key_in_single_player,
+                    )
+                },
+            ),
+            auto_remove_earliest_beacon: general.map_or(
+                defaults.auto_remove_earliest_beacon,
+                |section| {
+                    section.read_bool(
+                        "AutoRemoveEarliestBeacon",
+                        defaults.auto_remove_earliest_beacon,
+                    )
+                },
+            ),
+            destroy_anim_random: general.map_or(defaults.destroy_anim_random, |section| {
+                section.read_bool("DestroyAnim.Random", defaults.destroy_anim_random)
+            }),
+            type_select_use_ifv_mode: general.map_or(
+                defaults.type_select_use_ifv_mode,
+                |section| {
+                    section.read_bool("TypeSelectUseIFVMode", defaults.type_select_use_ifv_mode)
+                },
+            ),
         }
+    }
+
+    /// Whether the gameplay inputs in this block differ from their defaults.
+    /// `TypeSelectUseIFVMode` is a client input switch, so it is not part of
+    /// the simulation rules digest.
+    pub(crate) fn rules_digest_default(&self) -> bool {
+        let mut gameplay = *self;
+        gameplay.type_select_use_ifv_mode = Self::default().type_select_use_ifv_mode;
+        gameplay == Self::default()
     }
 }
 
@@ -137,5 +199,50 @@ mod tests {
         let globals = PhobosGlobals::from_ini(&both);
         assert!(globals.shrapnel_affects_ground);
         assert!(globals.laser_position_update_stop_on_firer_convert);
+    }
+
+    #[test]
+    fn general_beacon_keys_default_off_and_read_independently() {
+        let plain = IniFile::from_str("[General]\nPhobos=yes\n");
+        let globals = PhobosGlobals::from_ini(&plain);
+        assert!(!globals.allow_beacon_hot_key_in_single_player);
+        assert!(!globals.auto_remove_earliest_beacon);
+
+        let hotkey = IniFile::from_str("[General]\nAllowBeaconHotKeyInSinglePlayer=yes\n");
+        let globals = PhobosGlobals::from_ini(&hotkey);
+        assert!(globals.allow_beacon_hot_key_in_single_player);
+        assert!(
+            !globals.auto_remove_earliest_beacon,
+            "each [General] key reads on its own"
+        );
+
+        let removal = IniFile::from_str("[General]\nAutoRemoveEarliestBeacon=yes\n");
+        let globals = PhobosGlobals::from_ini(&removal);
+        assert!(globals.auto_remove_earliest_beacon);
+        assert!(!globals.allow_beacon_hot_key_in_single_player);
+    }
+
+    #[test]
+    fn general_destroy_anim_random_reads_independently() {
+        let no = IniFile::from_str("[General]\nDestroyAnim.Random=no\n");
+        assert!(!PhobosGlobals::from_ini(&no).destroy_anim_random);
+        let yes = IniFile::from_str("[General]\nDestroyAnim.Random=yes\n");
+        assert!(PhobosGlobals::from_ini(&yes).destroy_anim_random);
+        assert!(
+            PhobosGlobals::from_ini(&IniFile::from_str("")).destroy_anim_random,
+            "the constructor default is yes"
+        );
+    }
+
+    #[test]
+    fn general_type_select_use_ifv_mode_defaults_off() {
+        let plain = IniFile::from_str("[General]\nPhobos=yes\n");
+        assert!(!PhobosGlobals::from_ini(&plain).type_select_use_ifv_mode);
+
+        let yes = IniFile::from_str("[General]\nTypeSelectUseIFVMode=yes\n");
+        assert!(PhobosGlobals::from_ini(&yes).type_select_use_ifv_mode);
+
+        let no = IniFile::from_str("[General]\nTypeSelectUseIFVMode=no\n");
+        assert!(!PhobosGlobals::from_ini(&no).type_select_use_ifv_mode);
     }
 }

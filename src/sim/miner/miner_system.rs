@@ -225,6 +225,12 @@ pub(super) enum LookingAt {
     Search,
     /// The search after its scan, on the cell the module let stand.
     Decided { cell: Option<(u16, u16)> },
+    /// Phobos `HarvesterScanAfterUnload` (`0x73E730`): the long scan over the
+    /// recorded cell, before the destination setter picks the nearer one.
+    Rescanned {
+        archive: crate::sim::combat::TargetKind,
+        cell: Option<(u16, u16)>,
+    },
     /// The search's answer (`0x0073E869`), after the destination setter when
     /// it sent the miner.
     Searched { found: bool },
@@ -254,6 +260,10 @@ pub(super) enum HarvestCellThen {
     Cutting,
     /// State 1's full-cargo archive.
     CuttingArchive,
+    /// Phobos `HarvesterScanAfterUnload`: state 0's long scan over the archive.
+    ScanAfterUnload {
+        archive: crate::sim::combat::TargetKind,
+    },
 }
 
 impl HarvestCellThen {
@@ -263,6 +273,9 @@ impl HarvestCellThen {
             Self::Looking => MinerAt::Looking(LookingAt::Decided { cell }),
             Self::Cutting => MinerAt::Cutting(CuttingAt::Decided { cell }),
             Self::CuttingArchive => MinerAt::Cutting(CuttingAt::Archive { cell }),
+            Self::ScanAfterUnload { archive } => {
+                MinerAt::Looking(LookingAt::Rescanned { archive, cell })
+            }
         }
     }
 }
@@ -796,6 +809,51 @@ fn harvest_looking(
                     .get(id)
                     .and_then(|entity| entity.archive_target());
                 if let Some(archive) = archive {
+                    let object = interner.object_type(snap.type_id, rules);
+                    // Phobos `UnitClass_MissionHarvest_HarvesterScanAfterUnload`
+                    // (`0x73E730`): a non-Weeder harvester with the switch on
+                    // rescans and keeps a cell nearer than its recorded one.
+                    let rescan = rules.phobos()
+                        && object.is_some_and(|object| {
+                            !object.weeder
+                                && object.harvester_scan_after_unload.unwrap_or(
+                                    rules.general.phobos_harvester_scan_after_unload,
+                                )
+                        });
+                    if rescan {
+                        // `Scan_For_Tiberium(&cellBuffer, TiberiumLongScan /
+                        // LeptonsPerCell, 0)`: the hook reads the stock
+                        // RulesClass field, not Ares' `Harvester.LongScan`.
+                        let range = super::ore_scan::scan_cells(rules.tiberium_long_scan());
+                        let field = harvest_field(interner, snap.type_id, rules);
+                        return Ok(MinerAsk::HarvestCell {
+                            native: super::ore_scan::scan_for_tiberium(
+                                playfield_bounds,
+                                playfield_size_height,
+                                &substrate.occupancy,
+                                &substrate.raw_cell_occupation,
+                                &substrate.entities,
+                                &substrate.slave_managers,
+                                interner,
+                                terrain_objects,
+                                session,
+                                debug_tools,
+                                object_placement_scope,
+                                fog,
+                                alliances,
+                                teams,
+                                &*houses,
+                                &*map,
+                                ares_firestorm,
+                                rules,
+                                overlay_registry,
+                                field,
+                                id,
+                                range,
+                            )?,
+                            then: HarvestCellThen::ScanAfterUnload { archive },
+                        });
+                    }
                     assign_archive_destination(
                         &substrate.entities,
                         &mut substrate.call_follow_ups,
@@ -813,6 +871,59 @@ fn harvest_looking(
                     return Ok(MinerAsk::Drain(MinerAt::Looking(LookingAt::Archived)));
                 }
                 LookingAt::Teleport
+            }
+            LookingAt::Rescanned { archive, cell } => {
+                // `0x73E730`: `pCell` replaces the recorded focus when its
+                // `DistanceFrom` is above zero and below the focus's.
+                let focus = match archive {
+                    crate::sim::combat::TargetKind::Cell(x, y) => {
+                        Some((i64::from(x), i64::from(y)))
+                    }
+                    crate::sim::combat::TargetKind::Entity(entity_id) => substrate
+                        .entities
+                        .get(entity_id)
+                        .map(|entity| {
+                            (
+                                i64::from(entity.position.rx()),
+                                i64::from(entity.position.ry()),
+                            )
+                        }),
+                };
+                let chosen = match cell {
+                    Some((x, y)) => {
+                        let distance = (i64::from(x) - i64::from(snap.rx)).pow(2)
+                            + (i64::from(y) - i64::from(snap.ry)).pow(2);
+                        let nearer = focus.is_none_or(|(fx, fy)| {
+                            distance
+                                < (fx - i64::from(snap.rx)).pow(2)
+                                    + (fy - i64::from(snap.ry)).pow(2)
+                        });
+                        if distance > 0 && nearer {
+                            crate::sim::combat::TargetKind::Cell(x, y)
+                        } else {
+                            archive
+                        }
+                    }
+                    None => archive,
+                };
+                assign_archive_destination(
+                    &substrate.entities,
+                    &mut substrate.call_follow_ups,
+                    &substrate.voxel_anims,
+                    &*interner,
+                    terrain_objects,
+                    session,
+                    alliances,
+                    &*houses,
+                    map,
+                    rules,
+                    id,
+                    chosen,
+                );
+                if let Some(entity) = substrate.entities.get_mut(id) {
+                    entity.set_archive_target(None);
+                }
+                return Ok(MinerAsk::Drain(MinerAt::Looking(LookingAt::Archived)));
             }
             LookingAt::Archived => {
                 if let Some(entity) = substrate.entities.get_mut(id) {
@@ -1097,9 +1208,21 @@ fn arm_stage(substrate: &mut ObjectSubstrate, id: u64, now: u32, rate: u32) {
 }
 
 /// `HarvesterLoadRate=` as the StageClass rate (Rules+0x1520). A Weeder's
-/// weed arm arms the same stage at three times that (`0x0073D4F4`).
-fn load_rate(field: super::ore_scan::HarvestField, rules: &RuleSet) -> u32 {
-    let rate = rules.general.harvester_load_rate.max(0) as u32;
+/// weed arm arms the same stage at three times that (`0x0073D4F4`). Phobos
+/// `HarvesterLoadRate=` (`UnitTypeExt`, hooks `0x73D515`/`0x73D5D5`/`0x73E951`)
+/// replaces the global with the type's own value.
+fn load_rate(
+    field: super::ore_scan::HarvestField,
+    rules: &RuleSet,
+    object: Option<&crate::rules::object_type::ObjectType>,
+) -> u32 {
+    let rate = if rules.phobos() {
+        object.and_then(|object| object.harvester_load_rate)
+    } else {
+        None
+    }
+    .unwrap_or(rules.general.harvester_load_rate)
+    .max(0) as u32;
     if field == super::ore_scan::HarvestField::Weed {
         rate.saturating_mul(3)
     } else {
@@ -1175,12 +1298,13 @@ fn harvest_cutting(
             CuttingAt::Enter => {
                 let now = session.binary_frame();
                 let field = harvest_field(interner, snap.type_id, rules);
+                let object = interner.object_type(snap.type_id, rules);
                 if substrate
                     .entities
                     .stage(id)
                     .is_some_and(|stage| stage.rate() == 0)
                 {
-                    arm_stage(&mut *substrate, id, now, load_rate(field, rules));
+                    arm_stage(&mut *substrate, id, now, load_rate(field, rules, object));
                 }
                 if substrate
                     .entities
@@ -1458,7 +1582,7 @@ fn harvest_ore_tick(
             &mut *substrate,
             id,
             now,
-            load_rate(super::ore_scan::HarvestField::Weed, rules),
+            load_rate(super::ore_scan::HarvestField::Weed, rules, object),
         );
         return Ok(amount > 0);
     }
@@ -1490,7 +1614,7 @@ fn harvest_ore_tick(
         &mut *substrate,
         id,
         now,
-        load_rate(super::ore_scan::HarvestField::Ore, rules),
+        load_rate(super::ore_scan::HarvestField::Ore, rules, object),
     );
     Ok(true)
 }

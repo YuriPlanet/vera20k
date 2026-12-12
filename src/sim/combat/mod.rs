@@ -122,6 +122,8 @@ mod garrison_oracle_tests;
 mod homing_shipyard_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod kratos_warhead_money_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod phobos_turret_recoil_tests;
 // Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so
 // this stock golden only holds without the capability.
 #[cfg(all(test, tests_sim_combat_d_z, not(feature = "phobos")))]

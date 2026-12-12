@@ -1185,21 +1185,29 @@ impl Simulation {
                     }
                     crate::map::cell_index::NativeCellIdentity::Dummy => false,
                 };
-            let tilt = object.tilts_when_crushes
-                && (slowdown
-                    || (wall
-                        && crate::sim::combat::veterancy::is_crusher(
-                            entity.veterancy.rank_kind(),
-                            object,
-                        )));
+            let crusher_on_wall = wall
+                && crate::sim::combat::veterancy::is_crusher(entity.veterancy.rank_kind(), object);
+            let vehicle_tilt = slowdown && object.tilts_when_crushes_vehicles(rules);
+            //The keys decide the whole scenario; VERA applies them to the Drive
+            //4B19F7 base write as well as the 73B05B extra, so false means the
+            //documented "does not tilt" answer in both places. The Ship base
+            //arm 6A108D is not connected yet (see the docs residual).
+            let overlay_tilt = crusher_on_wall && object.tilts_when_crushes_overlays(rules);
+            let tilt_rate = if vehicle_tilt {
+                Some(object.crush_forward_tilt_per_frame(rules, false, false))
+            } else if overlay_tilt {
+                Some(object.crush_forward_tilt_per_frame(rules, true, false))
+            } else {
+                None
+            };
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 // A failed gate retains the flag; there is no per-frame clear.
                 if slowdown {
                     entity.foot_speed.arm_crush_slowdown();
                 }
-                if tilt {
+                if let Some(rate) = tilt_rate {
                     entity.rocking_mut().set_vel_forwards_native(
-                        crate::util::native_x87::NativeF32Bits::from_bits(0xbd4c_cccd),
+                        crate::util::native_x87::NativeF32Bits::from_bits(rate.to_bits()),
                     );
                 }
             }

@@ -762,7 +762,7 @@ describe('campaignMeta', () => {
       veraBin: null,
       veraDataDir: null,
       versionStr: null,
-      probeJson: null,
+      rulesDigest: null,
       openModal: (html: string) => {
         postMatchHtml = html;
         const el = document.createElement('div');

@@ -672,6 +672,16 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> M
             update: PureMove::NoOp,
         };
     }
+    // Phobos `FootExt::CannotMove`: a stationary Vehicle does not consume a
+    // path, turn its hull or drive, even if one survived an older order.
+    if entity_object_type(view.interner, entity, view.rules)
+        .is_some_and(|object| view.rules.fixed_vehicle_for(object))
+    {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::NoOp,
+        };
+    }
     if view.entities.is_locomotor_resting_at(slot) {
         let slope = sampled_slope_change(entity, view.resolved_terrain);
         return MovePlan::Pure {
@@ -1067,10 +1077,7 @@ fn compute_walk(
         .then(|| view.interner.object_type(entity.type_ref(), view.rules))
         .flatten();
     let prone_crawls = prone_type.map(|obj| obj.crawls);
-    #[cfg(feature = "phobos")]
-    let prone_multiplier = prone_type.map(|obj| view.rules.prone_speed_for(obj));
-    #[cfg(not(feature = "phobos"))]
-    let prone_multiplier = None;
+    let prone_multiplier = prone_type.and_then(|obj| view.rules.prone_speed_for(obj));
     let object = view.interner.object_type(entity.type_ref(), view.rules);
     let adjusted_speed = super::foot_speed::adjusted_speed(
         entity,

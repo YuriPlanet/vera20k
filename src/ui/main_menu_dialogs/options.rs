@@ -1325,7 +1325,7 @@ impl Setting {
 
     /// Whether this build has it: the browser's has no VSync, High Refresh
     /// Rate or HD Map Previews, and only Windows has a Graphics API to pick.
-    const fn available(self) -> bool {
+    pub const fn available(self) -> bool {
         match self {
             Self::Checkbox(
                 LauncherCheckboxId::VSync | LauncherCheckboxId::HighRefreshRateInBattle,
@@ -1341,6 +1341,8 @@ impl Setting {
 /// A row of the settings table: a setting, the page it sits on, its caption
 /// and its status help, retail's string-table keys or VERA's own labels.
 pub struct Row {
+    /// Persistent desktop options protocol ID, independent of row order.
+    pub id: &'static str,
     pub setting: Setting,
     pub page: Category,
     pub caption: &'static str,
@@ -1360,6 +1362,7 @@ macro_rules! row {
     };
     ($page:ident, $kind:ident($id:ident), $caption:expr, $help:expr) => {
         Row {
+            id: stringify!($id),
             setting: Setting::$kind($kind::$id),
             page: Category::$page,
             caption: $caption,

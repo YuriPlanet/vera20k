@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from functools import cached_property
 import os
 from pathlib import Path
 import re
@@ -32,7 +33,7 @@ FOCUS_FEATURE = 'test-focus'
 # and says so on the same line.
 SHARED_MARK = '// shared by test groups'
 
-_ATTRIBUTE = re.compile(r'^([ \t]*)#\[cfg\(', re.M)
+_ATTRIBUTE = re.compile(r'#\[cfg\(')
 _MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
 _TOP_MOD = re.compile(r'^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]', re.M)
 _MOD_DECL_IN_ROOT = re.compile(
@@ -60,16 +61,35 @@ def is_group_feature(name: str) -> bool:
 
 @dataclass(frozen=True)
 class Crate:
+    """Manifest metadata. Only source-based queries need to inspect Rust modules."""
     package: str
-    top_modules: frozenset[str]
     prefixes: tuple[tuple[str, str], ...]  # (module path prefix, group), longest first
     features: frozenset[str]
-    manifest: str = ''      # relative to the checkout
-    crate_root: str = ''    # the library's root file, relative to the checkout
-    build_script: str = ''  # relative to the checkout; empty without one
-    library: str = ''       # the library target's name, as Cargo names it
-    owned_files: frozenset[str] = frozenset()  # exact repo-relative .rs files owned by this crate
-    owned_dirs: frozenset[str] = frozenset()   # repo-relative directory prefixes (trailing `/`) owned by this crate
+    root: Path
+    manifest: str      # relative to the checkout
+    crate_root: str    # the library's root file, relative to the checkout
+    build_script: str  # relative to the checkout, empty without one
+    library: str       # the library target's name, as Cargo names it
+
+    @cached_property
+    def _root_text(self) -> str:
+        return (self.root / self.crate_root).read_text(encoding='utf-8')
+
+    @cached_property
+    def top_modules(self) -> frozenset[str]:
+        return frozenset(_TOP_MOD.findall(self._root_text))
+
+    @cached_property
+    def _ownership(self) -> tuple[frozenset[str], frozenset[str]]:
+        return _root_ownership(self.root, self.crate_root, self._root_text)
+
+    @property
+    def owned_files(self) -> frozenset[str]:
+        return self._ownership[0]
+
+    @property
+    def owned_dirs(self) -> frozenset[str]:
+        return self._ownership[1]
 
     @property
     def groups(self) -> list[str]:
@@ -102,7 +122,7 @@ def manifests(root: Path) -> dict[str, tuple[str, str, dict]]:
         manifest = Path(member) / 'Cargo.toml'
         if not (root / manifest).is_file():
             continue
-        data = tomllib.loads((root / manifest).read_text(encoding='utf-8'))
+        data = workspace if member == '.' else tomllib.loads((root / manifest).read_text(encoding='utf-8'))
         package = data.get('package', {})
         if 'test-groups' not in package.get('metadata', {}):
             continue
@@ -213,6 +233,8 @@ def _root_ownership(root: Path, crate_root: str, text: str) -> tuple[frozenset[s
         if not file_path.is_file():
             continue
         file_text = file_path.read_text(encoding='utf-8')
+        if not _PATH_STRING.search(file_text):
+            continue
         parent_dir = Path(rel_file).parent
         for match in _MOD_DECL_IN_ROOT.finditer(file_text):
             attrs, kind = match.group(1), match.group(3)
@@ -267,14 +289,12 @@ def load(root: Path) -> dict[str, Crate]:
                           key=lambda item: -len(item[0]))
         member = Path(manifest).parent
         build = data['package'].get('build', 'build.rs' if (root / member / 'build.rs').is_file() else '')
-        root_text = (root / crate_root).read_text(encoding='utf-8')
-        owned_files, owned_dirs = _root_ownership(root, crate_root, root_text)
         crates[package] = Crate(
-            package, frozenset(_TOP_MOD.findall(root_text)),
-            tuple(prefixes), frozenset(data.get('features', {})), manifest, crate_root,
-            os.path.normpath(member / build).replace(os.sep, '/') if build else '',
-            data.get('lib', {}).get('name', package.replace('-', '_')),
-            owned_files, owned_dirs)
+            package=package, prefixes=tuple(prefixes), features=frozenset(data.get('features', {})),
+            root=root, manifest=manifest, crate_root=crate_root,
+            build_script=os.path.normpath(member / build).replace(os.sep, '/') if build else '',
+            library=data.get('lib', {}).get('name', package.replace('-', '_')),
+        )
     return crates
 
 
@@ -382,29 +402,31 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             package, base = crate.package, module_path(relative)
         text = path.read_bytes().decode('utf-8')
         for match in _ATTRIBUTE.finditer(text):
-            start = match.end(1)
+            start = match.start()
+            indent = text[text.rfind('\n', 0, start) + 1:start]
+            if indent.strip(' \t'):
+                continue
             end = _attribute_end(text, start)
             terms = _conjuncts(text[match.end():end - 2]) if end else None
             if terms is None:
                 continue
             # The item follows on this line or after further attributes and comments.
-            rest = text[end:]
-            line_end = rest.find('\n')
-            trailer = (rest if line_end < 0 else rest[:line_end]).rstrip('\r')
-            position = 0
+            line_end = text.find('\n', end)
+            trailer = text[end:line_end if line_end >= 0 else len(text)]
+            position = end
             while True:
-                skipped = re.compile(r'\s*(?://[^\n]*|#\[)').match(rest, position)
+                skipped = re.compile(r'\s*(?://[^\n]*|#\[)').match(text, position)
                 if not skipped:
                     break
                 if skipped.group().endswith('#['):
-                    position = _attribute_end(rest, skipped.end() - 2) or len(rest)
+                    position = _attribute_end(text, skipped.end() - 2) or len(text)
                 else:
                     position = skipped.end()
-            name = _MOD.match(rest, position)
+            name = _MOD.match(text, position)
             if not name:
                 continue
             mod_base = '::'.join(_enclosing_inline_mods(text, start)) if is_root else base
-            found.append(TestMod(path, start, end, text.count('\n', 0, start) + 1, match.group(1), terms,
+            found.append(TestMod(path, start, end, text.count('\n', 0, start) + 1, indent, terms,
                                  SHARED_MARK in trailer,
                                  f'{mod_base}::{name.group(1)}' if mod_base else name.group(1), package))
     return found

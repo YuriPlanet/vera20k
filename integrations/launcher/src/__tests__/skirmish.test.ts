@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HdMapPreview, LocalMapEntry, MapCardPreview, ProbeResult } from '../backend/tauriBridge';
+import { I18N } from '../i18n/translations';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
   type LauncherTestApp,
@@ -29,6 +30,135 @@ afterEach(() => {
 });
 
 describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
+  it.each([
+    ['current engine', '5'.repeat(64)],
+    ['network-only probe', undefined],
+  ] as const)('uses only the selected mode’s offline rules for launch and diagnostics (%s)', async (_, offline) => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 42 });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    const probe = {
+      ...sampleProbe(),
+      game_modes: [
+        { id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: '2'.repeat(64) },
+        { id: 2, rules_digest: '3'.repeat(64), offline_rules_digest: offline },
+      ],
+    };
+    app.state.engine.liveProbeJson = probe;
+    app.state.skirmish.mapPath = '/maps/all_the_fury.map';
+    app.state.skirmish.gameMode = 2;
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(
+      expect.objectContaining({ gameMode: 2, expectedVersion: probe.version, expectedRulesDigest: offline ?? null })
+    );
+
+    // A later probe must not replace the agreement sent at launch.
+    app.state.engine.liveProbeJson = sampleProbe();
+    app.handleEngineExit({
+      pid: 42, mode: 'skirmish', label: 'All The Fury', runDir: '/tmp/run', exitCode: 1,
+      result: 'failed', reason: 'Failed to start', failure: null, rulesParts: null,
+      durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+      document.getElementById('diag-copy')!.click();
+      expect(copy).toHaveBeenCalledWith(expect.stringContaining(`Rules Digest: ${offline ?? 'unknown'}\n`));
+    } finally {
+      copy.mockRestore();
+    }
+  });
+
+  it.each([
+    ['direct', null],
+    ['skirmish', 'rules_mismatch'],
+  ] as const)('waits for updated rules after a %s exit', async (mode, failure) => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 43 });
+    const probe = (digest: string) => ({
+      ...sampleProbe(),
+      game_modes: [{ id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: digest }],
+    });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.engine.liveProbeJson = probe('2'.repeat(64));
+    app.state.engine.versionStr = app.state.engine.liveProbeJson.version;
+    app.state.skirmish.mapPath = '/maps/all_the_fury.map';
+    let finishProbe!: (result: ProbeResult) => void;
+    mocks.runVeraProbe.mockReturnValueOnce(new Promise<ProbeResult>((resolve) => { finishProbe = resolve; }));
+
+    app.handleEngineExit({
+      pid: 42, mode, label: 'VERA20k', runDir: '/tmp/run', exitCode: failure ? 1 : 0,
+      result: failure ? 'failed' : 'quit', reason: failure ? 'ExpectedRulesDigest mismatch' : null,
+      failure, rulesParts: null,
+      durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    const status = document.getElementById('diag-rules-status');
+    if (failure) {
+      expect(status?.textContent).toBe(I18N.en.engineUi.skirmishRulesRefreshing);
+      expect(document.querySelector('#modal-root h2')?.textContent).toBe(I18N.en.engineUi.skirmishRulesMismatch);
+      expect(document.querySelector('#modal-root details:not([open])')?.textContent).toContain('ExpectedRulesDigest');
+      expect(document.getElementById('toast-root')?.textContent).not.toContain('ExpectedRulesDigest');
+    }
+    const launch = app.triggerRealSkirmishLaunch();
+    expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+    finishProbe(probe('3'.repeat(64)));
+    await launch;
+    if (failure) expect(status?.textContent).toBe(I18N.en.engineUi.skirmishRulesRefreshed);
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedRulesDigest: '3'.repeat(64) })
+    );
+  });
+
+  it('explains a failed refresh and retries the probe without reusing rejected rules', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.lang = 'zh-CN';
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.engine.liveProbeJson = {
+      ...sampleProbe(),
+      game_modes: [{ id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: '2'.repeat(64) }],
+    };
+    app.state.skirmish.mapPath = '/maps/all_the_fury.map';
+    mocks.runVeraProbe.mockRejectedValueOnce('probe failed').mockRejectedValueOnce('probe failed');
+    app.handleEngineExit({
+      pid: 44, mode: 'skirmish', label: 'All The Fury', runDir: '/tmp/run', exitCode: 1,
+      result: 'failed', reason: 'ExpectedRulesDigest mismatch', failure: 'rules_mismatch',
+      rulesParts: null, durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    await flushAsync();
+    expect(document.getElementById('diag-rules-status')?.textContent)
+      .toBe(I18N['zh-CN'].engineUi.skirmishRulesRefreshFailed);
+    document.getElementById('diag-ok')!.click();
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.runVeraProbe).toHaveBeenCalledTimes(2);
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+
+    mocks.runVeraProbe.mockResolvedValueOnce({
+      ...sampleProbe(),
+      game_modes: [{ id: 1, rules_digest: '1'.repeat(64), offline_rules_digest: '3'.repeat(64) }],
+    });
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 45 });
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedRulesDigest: '3'.repeat(64) })
+    );
+  });
+
+  it('leaves online rules mismatches to the room agreement', () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.handleEngineExit({
+      pid: 46, mode: 'online', label: 'Room', runDir: '/tmp/run', exitCode: 1, result: 'failed',
+      reason: 'ExpectedRulesDigest mismatch', failure: 'rules_mismatch', rulesParts: null,
+      durationSeconds: 0, frames: 0, watch: false, logTail: null,
+    });
+    expect(document.getElementById('diag-rules-status')).toBeNull();
+    expect(document.getElementById('modal-root')?.textContent).toContain('ExpectedRulesDigest mismatch');
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+  });
+
   it('renders Mods rules breakdown without leaked #acc-hide-on-launch and has zero duplicate DOM IDs across views', async () => {
     app.state.engine.liveProbeJson = sampleProbe();
     app.setTopSection('library', 'mods');
@@ -369,14 +499,36 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(app.state.skirmish.seats[0].start).toBe(5);
     expect(app.state.skirmish.seats.slice(1).every((s) => s.start !== 5)).toBe(true);
 
-    // Room-style team cards: switch human to Team B via Join Team button, and cycle color swatch
+    // Room-style team cards: switch human to Team B via Join Team button, and pick color from dropdown list
     const joinTeamB = document.querySelector<HTMLButtonElement>('[data-sk-join-team="1"]')!;
     expect(joinTeamB).not.toBeNull();
     joinTeamB.click();
     expect(app.state.skirmish.seats[0].team).toBe(1);
     const prevColor = app.state.skirmish.seats[0].colorIndex;
+    const targetColor = prevColor === 4 ? 5 : 4;
     document.querySelector<HTMLButtonElement>(`[data-sk-color-btn="${app.state.skirmish.seats[0].id}"]`)!.click();
-    expect(app.state.skirmish.seats[0].colorIndex).not.toBe(prevColor);
+    const colorMenu = document.getElementById('vera-color-menu')!;
+    expect(colorMenu).not.toBeNull();
+    expect(colorMenu.classList.contains('hidden')).toBe(false);
+    const pickOpt = colorMenu.querySelector<HTMLButtonElement>(`[data-color-pick="${targetColor}"]`)!;
+    expect(pickOpt).not.toBeNull();
+    pickOpt.click();
+    expect(app.state.skirmish.seats[0].colorIndex).toBe(targetColor);
+    expect(colorMenu.classList.contains('hidden')).toBe(true);
+    expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(12);
+
+    // Start Skirmish and Change Map live cleanly in the bottom action bar outside the glass panels;
+    // More Options sits quietly inside the recessed options panel instead of crowding the CTA bar.
+    const skFooter = document.getElementById('skirmish-footer-actions')!;
+    const skStartBtn = document.getElementById('skirmish-spawn-btn')!;
+    const skChangeMapBtn = document.getElementById('sk-change-map')!;
+    const skMoreOptsBtn = document.getElementById('sk-more-options-btn')!;
+    expect(skFooter).not.toBeNull();
+    expect(skFooter.closest('.floating-glass')).toBeNull();
+    expect(skFooter.contains(skStartBtn)).toBe(true);
+    expect(skFooter.contains(skChangeMapBtn)).toBe(true);
+    expect(skFooter.contains(skMoreOptsBtn)).toBe(false);
+    expect(skMoreOptsBtn.closest('.recessed-panel')).not.toBeNull();
 
     // Open Skirmish Change Map picker modal, star favorite, filter favorites, and switch to 4P map
     document.querySelector<HTMLButtonElement>('#sk-change-map')!.click();
@@ -415,13 +567,62 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(app.state.skirmish.seats.length).toBe(4);
     expect(app.state.skirmish.seats.slice(2).every((s) => s.aiDifficulty === 2)).toBe(true);
 
-    // 1-click Balance, Team Starts, Team Colors buttons
-    document.querySelector<HTMLButtonElement>('#sk-balance-btn')!.click();
-    document.querySelector<HTMLButtonElement>('#sk-starts-btn')!.click();
-    document.querySelector<HTMLButtonElement>('#sk-colors-btn')!.click();
+    // Duplicate top-bar + Add AI / counter and Balance / Starts / Colors buttons are removed (available via team headers & Quick Team Setup)
+    expect(document.getElementById('sk-add-ai')).toBeNull();
+    expect(document.getElementById('sk-balance-btn')).toBeNull();
+    expect(document.getElementById('sk-starts-btn')).toBeNull();
+    expect(document.getElementById('sk-colors-btn')).toBeNull();
+    runTeamTool('balance');
+    runTeamTool('starts');
+    runTeamTool('colors');
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(4);
 
-    // Toggle all 5 newly exposed Skirmish rules options + Tech Level 5 and launch
+    // Core YR match options stay inline while mode header, tech level, and niche toggles live in More Options modal
+    for (const hiddenInlineId of [
+      'sk-mode-sel',
+      'sk-tech',
+      'sk-opt-bases',
+      'sk-opt-bridges',
+      'sk-opt-fog',
+      'sk-opt-multi-eng',
+      'sk-opt-harv-truce',
+      'sk-opt-allies',
+    ]) {
+      expect(document.getElementById(hiddenInlineId)).toBeNull();
+    }
+
+    // Preserves scroll position inside scrollable Skirmish panes across same-view re-renders
+    const rosterScroll = document.querySelector<HTMLElement>('[data-scroll-key="sk-roster-scroll"]')!;
+    const optionsScroll = document.querySelector<HTMLElement>('[data-scroll-key="sk-options-scroll"]')!;
+    rosterScroll.scrollTop = 185;
+    optionsScroll.scrollTop = 92;
+    app.renderAll();
+    expect(document.querySelector<HTMLElement>('[data-scroll-key="sk-roster-scroll"]')!.scrollTop).toBe(185);
+    expect(document.querySelector<HTMLElement>('[data-scroll-key="sk-options-scroll"]')!.scrollTop).toBe(92);
+
+    // Open More Options covering the entire right panel (including the map) to adjust Tech Level and Additional Rules
+    document.getElementById('sk-more-options-btn')!.click();
+    assertNoDuplicateIds('skirmish-more-options-inline');
+    expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('.map-art-frame')).toBeNull();
+    const techSel = document.querySelector<HTMLSelectElement>('.recessed-panel #sk-tech')!;
+    expect(techSel).not.toBeNull();
+    techSel.value = '8';
+    techSel.dispatchEvent(new Event('change'));
+    expect(app.state.skirmish.techLevel).toBe(8);
+    const fogCb = document.querySelector<HTMLInputElement>('.recessed-panel #sk-opt-fog')!;
+    fogCb.checked = true;
+    fogCb.dispatchEvent(new Event('change'));
+    expect(app.state.skirmish.fogOfWar).toBe(true);
+    document.getElementById('sk-more-options-back')!.click();
+    expect(document.getElementById('sk-tech')).toBeNull();
+    expect(document.querySelector('.map-art-frame')).not.toBeNull();
+    // Active non-default rules render as compact summary pills in the options box
+    const pillTexts = Array.from(document.querySelectorAll<HTMLElement>('[data-sk-open-more]')).map((el) =>
+      el.textContent?.trim()
+    );
+    expect(pillTexts).toContain('TL 8');
+
     mocks.isTauriRuntime.mockReturnValue(true);
     mocks.launchSkirmish.mockResolvedValueOnce({
       pid: 4242,
@@ -436,24 +637,16 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
       cb.dispatchEvent(new Event('change'));
     };
     setCheck('sk-opt-build-ally', true);
-    setCheck('sk-opt-fog', true);
-    setCheck('sk-opt-multi-eng', true);
-    setCheck('sk-opt-harv-truce', true);
-    setCheck('sk-opt-allies', false);
-    const techSel = document.querySelector<HTMLSelectElement>('#sk-tech')!;
-    techSel.value = '5';
-    techSel.dispatchEvent(new Event('change'));
+    setCheck('sk-opt-crates', true);
+    setCheck('sk-opt-sw', true);
 
     document.querySelector<HTMLButtonElement>('#skirmish-spawn-btn')!.click();
     await flushAsync();
     expect(mocks.launchSkirmish).toHaveBeenCalledWith(
       expect.objectContaining({
-        techLevel: 5,
         buildOffAlly: true,
-        fogOfWar: true,
-        multiEngineer: true,
-        harvesterTruce: true,
-        alliesAllowed: false,
+        crates: true,
+        superweapons: true,
       })
     );
   });

@@ -898,7 +898,6 @@ impl crate::sim::world::Simulation {
     /// stops do to damage or the aircraft setter they leave for the world
     /// ([`CallFollowUp`](crate::sim::world::CallFollowUp)): the caller holding
     /// the world applies it as its call returns.
-    #[cfg(test)]
     pub(crate) fn locomotor_stop_moving(
         &mut self,
         id: u64,

@@ -281,7 +281,13 @@ pub(crate) fn dispatch_foot_mission(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|entity| entity.is_deployed()) =>
+                .is_some_and(|entity| entity.is_deployed())
+                || sim
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| sim.object_type(entity.type_ref(), rules))
+                    .is_some_and(|object| rules.fixed_vehicle_for(object)) =>
         {
             MissionHandlerEvaluation {
                 delay: 1,
@@ -1219,6 +1225,21 @@ pub(crate) fn dispatch_foot_mission(
         }
         (EntityCategory::Infantry, Some(MissionType::AreaGuard)) => {
             evaluate_foot_area_guard(sim, id, rules, ctx)
+        }
+        // Phobos `UnitClass_Mission_Hunt_DisallowMoving @ 0x0073EFC4`:
+        // a stationary Vehicle queues Guard and takes the Guard body.
+        (EntityCategory::Unit, Some(MissionType::Hunt))
+            if sim
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|entity| sim.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| rules.fixed_vehicle_for(object)) =>
+        {
+            MissionHandlerEvaluation {
+                delay: 1,
+                queue: Some(MissionType::Guard),
+            }
         }
         // `UnitClass::Mission_Hunt @ 0x0073EFC0`'s deploy arm; every other
         // Unit tail-calls the Foot body (`0x0073F08C`).
@@ -3254,9 +3275,54 @@ pub(super) fn evaluate_foot_area_guard(
         rules,
         id,
     );
-    if sim.substrate.entities.get(id).is_some_and(|entity| {
-        entity.category() == EntityCategory::Unit && entity.is_harvester(sim.miner(id))
-    }) {
+    // Phobos `FootClass_MissionAreaGuard_Miner` (`0x4D6D34`): a human-owned
+    // harvester whose type sets `Harvester.CanGuardArea=` skips the stock
+    // harvest queue and continues as an ordinary Foot area guard; a
+    // `Harvester.CanGuardArea.RequireTarget=` type needs a live Area-range
+    // target, and takes the stock queue when there is none.
+    let harvester = sim.substrate.entities.get(id).and_then(|entity| {
+        (entity.category() == EntityCategory::Unit && entity.is_harvester(sim.miner(id)))
+            .then(|| (entity.type_ref(), entity.owner()))
+    });
+    let phobos_guard = harvester.is_some_and(|(type_ref, owner)| {
+        let object = sim.interner.object_type(type_ref, rules);
+        let human = sim
+            .houses
+            .get(&owner)
+            .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
+        if !(rules.phobos() && human && object.is_some_and(|object| object.harvester_can_guard_area))
+        {
+            return false;
+        }
+        if object.is_none_or(|object| !object.harvester_can_guard_area_require_target) {
+            return true;
+        }
+        let outcome = crate::sim::combat::combat_targeting::greatest_threat_for_entity(
+            &sim.substrate.entities,
+            &sim.substrate.occupancy,
+            rules,
+            &sim.interner,
+            id,
+            None,
+            None,
+            false,
+            crate::sim::combat::threat_range::ScanMission::AreaGuard,
+            None,
+            Default::default(),
+            None,
+            None,
+        );
+        // The scan's Scenario draws and scanner writes commit as every other
+        // passive scan's do before the branch reads its pick.
+        Simulation::commit_threat_scan(
+            &mut sim.scenario_rng,
+            &mut sim.substrate.entities,
+            id,
+            outcome,
+        )
+        .is_some()
+    });
+    if harvester.is_some() && !phobos_guard {
         // Foot4D6D34..4D6D68: Queue(Harvest,0), unconditional Commence,
         // then Scenario RandomRanged(1,10)+1. Commence is deliberately not
         // gated by ReadyToCommence; the shared dispatcher writes this delay

@@ -3,7 +3,7 @@
 //! transport bookkeeping. Reliable delivery is supplied by the connection owner.
 
 use crate::sim::command_queue::FrameInfo;
-use crate::sim::world::{NetworkCommandQueues, NetworkQueueError};
+use crate::sim::world::{NetworkQueueError, NetworkQueues};
 
 use super::event_packet::{
     EncodeBlock, EventPacketCodec, EventPacketHeader, NATIVE_EVENT_PACKET_CAPACITY,
@@ -258,7 +258,7 @@ impl CommandExchange {
     /// after servicing receives and ACKs through the reliable transport owner.
     pub fn send_frame(
         &mut self,
-        queues: &mut NetworkCommandQueues<'_>,
+        queues: &mut impl NetworkQueues,
         house_id: i8,
         frame: u32,
         max_ahead: u32,
@@ -348,7 +348,7 @@ impl CommandExchange {
         source_house: i8,
         packet: &[u8],
         initial_checksum: u32,
-        queues: &mut NetworkCommandQueues<'_>,
+        queues: &mut impl NetworkQueues,
         wait_elapsed_buckets: u32,
     ) -> Result<(), CommandExchangeError> {
         let peer = self

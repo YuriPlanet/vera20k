@@ -548,16 +548,82 @@ impl RuleSet {
                 .unwrap_or(self.general.infantry_auto_deploy)
     }
 
+    /// Phobos `Ammo.AddOnDeploy`: a Vehicle type's signed rounds on a completed
+    /// simple-deploy deploy or undeploy, effective only while the Phobos switch
+    /// is on. Other TechnoTypes have no UnitTypeExt and answer 0.
+    pub fn ammo_add_on_deploy_for(&self, ty: &ObjectType) -> i32 {
+        if self.phobos() && ty.category == crate::rules::object_type::ObjectCategory::Vehicle {
+            ty.ammo_add_on_deploy
+        } else {
+            0
+        }
+    }
+
+    /// Phobos `FootExt::CannotMove` treats a VehicleType whose `Speed` is zero
+    /// as permanently stationary (`src/Ext/Foot/Body.cpp`). The game reads
+    /// `TechnoTypeClass+0x678`; the movement hooks are
+    /// `UnitClass_AssignDestination_DisallowMoving @ 0x00741AA7` and
+    /// `UnitClass_RotationAI_DisallowMoving @ 0x00736B60`. The Phobos switch
+    /// gates the behaviour, but this keyless feature has no own key.
+    pub fn fixed_vehicle_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Vehicle
+            && ty.speed == 0
+    }
+
+    /// Phobos `NoTurret.TrackTarget`: the VehicleType's nullable override, then
+    /// `[General]`, effective only while the Phobos switch is on. The two
+    /// consumers are `UnitClass_GetFireError @ 0x007410BB` and
+    /// `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E`.
+    pub fn no_turret_track_target_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Vehicle
+            && ty
+                .no_turret_track_target
+                .unwrap_or(self.general.no_turret_track_target)
+    }
+
+    /// Phobos `ApproachTarget.PursuitTarget`: the type's value, effective
+    /// only while the Phobos switch is on.
+    pub fn approach_target_pursuit_for(&self, ty: &ObjectType) -> bool {
+        self.phobos() && ty.approach_target_pursuit_target()
+    }
+
+    /// Phobos `ApproachTarget.StopWhenInRange`: the type's nullable, then
+    /// `[General]`, effective only while the Phobos switch is on.
+    pub fn approach_target_stop_when_in_range_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty
+                .approach_target_stop_when_in_range()
+                .unwrap_or(self.general.approach_target_stop_when_in_range)
+    }
+
     /// Phobos `ProneSpeed`, resolved the way the hook at original `0x00521D94`
     /// resolves it: the InfantryType's own value, then the global that the
-    /// type's `Crawls=` selects.
-    #[cfg(feature = "phobos")]
-    pub fn prone_speed_for(&self, ty: &ObjectType) -> f64 {
-        ty.prone_speed().unwrap_or(if ty.crawls {
-            self.general.prone_speed_crawls
-        } else {
-            self.general.prone_speed_no_crawls
+    /// type's `Crawls=` selects. `None` while the Phobos switch is off, so a
+    /// game without any key keeps the retail integer arms.
+    pub fn prone_speed_for(&self, ty: &ObjectType) -> Option<f64> {
+        self.phobos().then(|| {
+            ty.prone_speed().unwrap_or(if ty.crawls {
+                self.general.prone_speed_crawls
+            } else {
+                self.general.prone_speed_no_crawls
+            })
         })
+    }
+
+    /// Phobos `SecondaryFireSequenceLandOnly`, resolved the way
+    /// `InfantryClass_DoAction_Water` (`0x51D7E0`) resolves it: the infantry
+    /// image's ART value, then `[General]`, defaulting to true. `true` sends a
+    /// swimming man's `SecondaryFire`/`SecondaryProne` request to `WetAttack`;
+    /// `false` keeps the retail YR behaviour of playing the land sequence
+    /// above water. The whole feature stays off while Phobos is off.
+    pub fn secondary_fire_sequence_land_only_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Infantry
+            && ty
+                .secondary_fire_sequence_land_only()
+                .unwrap_or(self.general.secondary_fire_sequence_land_only)
     }
 
     /// Phobos `MindControl.IgnoreSize`: the type's own nullable, then
@@ -657,6 +723,24 @@ impl RuleSet {
             self.fly_no_wobbles,
             ty.is_dropship(),
         )
+    }
+
+    /// Phobos `[General] FixRepairStepCost`: share the type's cost over the
+    /// fractional `Strength / RepairStep` step count instead of the truncated
+    /// integer one retail `0x007120D0` uses. Only while Phobos plays and the
+    /// key is on; with Phobos on and the key off,
+    /// `sim::production::repair_step_cost` still takes the hook's integer
+    /// fallback rather than retail's x87 path.
+    pub fn fix_repair_step_cost(&self) -> bool {
+        self.phobos() && self.general.fix_repair_step_cost
+    }
+
+    /// Phobos `[General] ReadyToNextMission.MovingCheck`: whether a moving
+    /// Unit or Infantry still defers its next mission. Retail always does;
+    /// with Phobos playing, the key's default `false` lets it commence in
+    /// motion and `true` restores the retail defer.
+    pub fn ready_to_next_mission_moving_check(&self) -> bool {
+        !self.phobos() || self.general.ready_to_next_mission_moving_check
     }
 
     /// Phobos `DamagedSpeed`, resolved the way the Drive `0x004B3DF0` / Ship

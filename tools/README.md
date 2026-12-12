@@ -184,13 +184,14 @@ test module is declared
 every test as before. Only the `test-focus` feature narrows a build, to the groups
 whose features are on.
 
-The runner adds those features itself. When a test run names one crate with `-p`
-and every filter is a module path from the crate root (`sim::combat::`, not
-`gattling_`) that falls inside one or two groups, it builds with `test-focus` and
-those groups and prints `Test groups: sim-combat-d-z of vera20k-core`. Every other
-test run compiles every test: no filter, a bare test name, a filter that spans
-three or more groups, `--workspace`, or `--all-tests` before `--`. A test run in
-which no test matched exits 101, focused or not, so a mistyped filter cannot pass.
+The runner adds those features when every filter names a module path within
+one or two groups of one package selected with `-p`. It reads those prefixes
+from the manifests. The module ownership audit still runs alongside Cargo.
+When the selected groups already cover the crate, the runner uses the normal
+test executable and incremental cache. Libtest still receives every filter.
+Bare test names, filters spanning more than two groups, `--workspace` and
+`--all-tests` before `--` also compile all tests. A filter that matches no tests
+exits 101.
 
 Measured on the same one-value edit with the same command, with every test
 compiled and with one group (November 2026, Cargo time):
@@ -203,8 +204,8 @@ compiled and with one group (November 2026, Cargo time):
 With no test at all the engine crate rebuilds in about 8 s and the client crate in
 about 10 s, and a group adds roughly 0.05 s per 1,000 test lines it compiles: the
 client crate cannot go far below half, and an engine group should stay under about
-65,000 compiled lines. Each group, and each pair of groups a run names, is its
-own build of the crate's tests. Its first build compiles them from nothing, and it
+65,000 compiled lines. Each distinct selection that narrows the
+crate's tests has its own build. Its first build compiles them from nothing, and it
 keeps its own incremental cache (0.5 to 1.3 GiB) and test executable (0.13 to
 0.18 GiB); the build of every test keeps 2.6 GiB and 0.3 GiB for the engine. The
 cache retention below treats them like any other build: its budgets and the
@@ -251,10 +252,10 @@ incrementally, so a play-test, capture or other run after an edit rebuilds in a 
 time. Keep timing and performance numbers on `--release`. The runner records, labels and
 resolves `fast` host executables as it does `release` and `debug` ones.
 
-A timing run needs the same quiet: `tools.scale_bench` takes the shared lock
-for each timed run (`cargo_run.build_lock`), so a cooperating build waits for
-it as it would for another build, and the run starts only once no Cargo or
-rustc is running.
+`tools.scale_bench` takes the repository lock exclusively for every timed
+run. It waits for both Cargo and rustc to leave the machine and for tests
+started by this runner to finish. Waiting for exclusivity blocks new
+admissions once the benchmark holds the queue lock.
 
 `--wait-seconds 60` bounds the wait (default one hour). Ctrl-C interrupts the
 runner. It does not kill other owners. Failed commands retain their exit code,
@@ -262,21 +263,37 @@ produce no label and leave compiler diagnostics visible. Source edits during a
 run fail validation even if Cargo succeeds: labelled builds compare file
 contents, other runs compare sizes and timestamps.
 
-One kernel lock in the shared Git directory serializes cooperating worktrees.
-The runner also waits for any observed `cargo` or `rustc` process on this host.
-Unwrapped Cargo can still start after that observation: all sessions must use the
-runner to eliminate the check/start race. This coordinates one repository's
-worktrees; independent repository clones do not share the lock.
+The repository lock covers all worktrees sharing a Git directory. On POSIX
+hosts two unlabelled native builds can overlap in different worktrees.
 
-`cargo test` holds that lock only while Cargo compiles. Cargo hands each test
-executable to a recorder, and the runner starts them after releasing the lock, with
-the arguments, environment and working directory Cargo gave them. They run at the
-same time (the client suite fills the cores the core suite leaves idle near its
-end); the first streams its output and each later one prints when those before it
-end. Every executable runs to its end, and any failure exits 101. A
-second lock per checkout stays held until the tests finish, so another run from the
-same checkout waits instead of relinking a running test. A runner configured for the
-host target in Cargo configuration takes precedence; the tests then run under the lock.
+- The first build keeps its usual worker count. A focused library test or a
+  single-package `check --lib` can join a debug build, check, Clippy run,
+  test or a `build --profile fast --bin vera20k`. The joining job uses at
+  most two Cargo workers.
+- The fast game can also join a focused test or single-package library
+  check if it has already been built in that checkout. It uses at most
+  four workers. Two fast builds cannot overlap.
+- The joining profile must already have Cargo fingerprints. Both jobs must
+  use the same cache root and policy. Admission requires free space above
+  the reserve equal to the retention headroom, capped at 2 GiB when both
+  profiles are warm. The runner reports the worker limit when it shares.
+- Set `VERA20K_SERIAL_CARGO=1` for exclusive compilation. Explicit Cargo job
+  counts, target overrides, other profiles, labels, maintenance, Windows
+  and older runners retain exclusive compilation.
+
+The runner waits for any other observed Cargo or rustc process on the host.
+Only descendants of a live peer holding a compile slot may overlap. Use the
+runner in every worktree. Independent clones have separate locks and an
+unwrapped process can still start after inspection.
+
+Registry updates and dependency seeding stay serialized. The last compiler
+out checks retention, including on failure. Each checkout holds its own lock
+through testing to prevent relinking a running executable. Cargo hands the
+test recorder each executable's arguments, environment and working directory.
+The runner releases the compile lock before launching the tests in parallel.
+The first streams its output and the others print in order. Every executable
+runs to completion and any failure exits 101. A configured host target runner
+takes precedence and executes tests under the compile lock.
 
 Every run ends with one stderr line saying where its time went, including after a
 failure, for example
@@ -364,8 +381,11 @@ worktree, so the runner starts one only when it can matter:
 Between passes the cache can exceed its budgets; the free-space reserve is still
 measured on every invocation. Defaults are **40 GiB total compiler
 cache**, **16 GiB incremental cache**, and **12 GiB minimum free space** per cache
-volume. A pass that finds the reserve short trims until **8 GiB of headroom**
-above it is free, so the next build does not need another pass at once. Set
+volume. When the reserve is short, retention aims to free **8 GiB of headroom**
+above it. It seeks the full amount from disposable files and idle profiles.
+Before discarding another active profile's entire incremental cache it allows
+the last quarter of the headroom (at most 2 GiB) to go unmet. With the defaults
+that protects active caches once 18 GiB is free. Set
 `VERA20K_CACHE_GIB`, `VERA20K_INCREMENTAL_GIB`, `VERA20K_MIN_FREE_GIB` and
 `VERA20K_FREE_HEADROOM_GIB`, or pass `--cache-gib`, `--incremental-gib`, and
 `--min-free-gib` before `--`; they set the policy the next pass applies. Sizes
@@ -424,8 +444,8 @@ directory (`debug`, `fast`, `release`) at a time and least recently used first,
 so the most recent work keeps all of its own. Recency is the last run the
 registry records for that profile, or its cache's last run where none is
 recorded; a run registers when it starts and when Cargo ends. A short reserve evicts profiles in
-that order until the headroom is free; the budgets evict only profiles unused for
-an hour (`ACTIVE_PROFILE_SECONDS`). Outside a clear, working sessions and sessions
+that order subject to the headroom rule above. The budgets evict only profiles
+unused for an hour (`ACTIVE_PROFILE_SECONDS`). Outside a clear, working sessions and sessions
 containing links or unknown files stay protected. Shared compiler objects are eligible only when every inode alias
 is accounted for in registered caches and required debug-reference paths survive.
 Unknown external hardlinks remain protected; the cleaner never unlinks a required
@@ -570,6 +590,63 @@ successful builds, and discovery verifies executable bytes. Cross-target and
 other custom-profile builds (such as `shipping`) still support explicit
 paths/labels; they are not auto-run by host tooling. Conventional target paths
 are not a fallback.
+
+## Measuring concurrent Cargo builds
+
+`tools.bench_cargo` compares runners on the **same two dedicated, clean,
+detached worktrees** of one source commit. Each worktree keeps its own
+target throughout. Use two disposable checkouts because the harness edits
+and restores a Rust source file in each. Leave both checkouts alone during
+the run. Run the harness from the checkout containing the updated tools.
+
+For example, with `TEST_TREE` and `GAME_TREE` set to the absolute paths of
+two worktrees at `d588e6c6a7`, keep the output outside those worktrees.
+
+```sh
+python -m tools.cargo_run --trim-cache --dry-run
+python -m tools.bench_cargo "$TEST_TREE" "$GAME_TREE" --runner "$TEST_TREE" --rounds 5 > before.jsonl
+python -m tools.bench_cargo "$TEST_TREE" "$GAME_TREE" --rounds 5 > after.jsonl
+```
+
+The first invocation selects the runner from the baseline test tree. The
+second uses the current tools. To check for changes in machine load, run
+them again in reverse order with new output names. Each invocation excludes
+its first solo test and game build (round zero) from the medians on stderr.
+The JSON lines include those warm-ups, lock wait, Cargo and retention time,
+and the packages Cargo reported compiling. Check for unrelated lock waits
+or retention passes before interpreting the results.
+
+Each round includes two solo edits and both orders of the pair. The second
+edit starts when the first runner announces its Cargo command. Wall time
+starts after writing the edit and ends when the runner exits, including
+test execution or publishing the executable. Every edit has a unique tag.
+The harness checks that the renamed pathfinding test passed among the five
+history hash tests. After each native `--profile fast --bin vera20k` build it
+uses `--resolve` and verifies the tag in the game's `--version` output outside
+the timed interval. These are build latencies. Measure gameplay with
+`tools.scale_bench`.
+
+On an Apple M4 Mac mini with 16 GB of RAM, Python 3.13.2 and Rust 1.98.1,
+both trials used `d588e6c6a7` for the sources and baseline runner and
+`09b947d84b` for the updated runner. The table gives median seconds from
+baseline to updated. “Second” means an edit during the other build.
+
+| Edit | First five rounds | Time saved | Three more rounds, reversed runner order |
+| --- | ---: | ---: | ---: |
+| Test second | 11.49 → 1.81 s | 84% | 12.73 → 1.67 s |
+| Game second | 12.27 → 8.60 s | 30% | 11.77 → 9.19 s |
+| Test first | 3.94 → 1.81 s | 54% | 4.47 → 2.47 s |
+| Game first | 8.60 → 7.94 s | 8% | 10.80 → 7.50 s |
+| Test solo | 5.20 → 2.29 s | 56% | 4.28 → 1.88 s |
+| Game solo | 10.63 → 9.06 s | 15% | 11.40 → 8.00 s |
+
+All 16 pairs shared the compile lock with the updated runner. In the first
+five rounds median lock wait for a test arriving second fell from 7.1 s to
+0.0 s and for a game from 1.6 s to 0.0 s, at 0.1 s reporting precision.
+One game starting first in the repeat waited 20.6 s for an unrelated lock
+owner before the pair started. That sample remains in the repeat. Machine
+load varied and solo game builds retained the same worker count. These
+figures cover warm edits on one host.
 
 ## Shell pitfalls
 

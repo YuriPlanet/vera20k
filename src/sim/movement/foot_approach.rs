@@ -825,6 +825,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
         }
     }
+
 }
 
 /// The head of Approach ([`Simulation::approach_target`]) for a Unit
@@ -1136,6 +1137,15 @@ pub(crate) fn owns_foot_approach(
         && interner.object_type(actor.type_ref(), rules).is_some()
 }
 
+/// Phobos `ApproachTarget.StopWhenInRange`: the type's nullable value,
+/// falling back to `[General]`, effective only while Phobos is on.
+fn approach_stop_when_in_range(
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    rules.approach_target_stop_when_in_range_for(object)
+}
+
 /// Read-only check whether [`Simulation::approach_target`] for `id` will return
 /// without mutating simulation state or drawing RNG (either because the head
 /// and deploy arms do not apply and `owns_foot_approach` is false, or because
@@ -1216,6 +1226,9 @@ pub(crate) fn approach_target_is_noop(
     }
     if matches!(target, TargetKind::Entity(target_id) if actor.lift.target() == Some(target_id)) {
         return true;
+    }
+    if rules.approach_target_pursuit_for(object) || approach_stop_when_in_range(object, rules) {
+        return false;
     }
     let Some((index, selected)) = foot_target_weapon(
         entities,
@@ -1514,6 +1527,69 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, frame_effects);
             return Ok(None);
+        }
+
+        // Phobos ApproachTarget.StopWhenInRange (hook 0x4D5A34): once the
+        // Target is in range the native return follows whether or not the
+        // mover may be stopped; only a mover that is not in limbo, is really
+        // moving and is not an open-topped transport with passengers stops.
+        let stop_key = approach_stop_when_in_range(object, rules);
+        let in_limbo = self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| actor.lifecycle.in_limbo());
+        //0x4D5A1A: an in-range mover outside the playfield skips the epilogue
+        // at 0x4D5A34 and takes the NavQueue arm, so the stop hook never runs.
+        let in_playfield = self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| actor.in_playfield());
+        let open_topped_passengers = object.open_topped
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|actor| actor.passenger_role().passenger_count() > 0);
+        if can_fire && stop_key && in_playfield {
+            if !in_limbo && !open_topped_passengers {
+                // Phobos `ApproachTarget.StopWhenInRange` hook at `0x4D5A34`:
+                // `FootClass::StopMoving` (the active locomotor's
+                // `Stop_Moving`) and then `FootClass::AbortMotion`
+                // (`0x004DF0D0`, NavComAux and NavCom clear), only while
+                // `Is_Really_Moving_Now` holds. A stopped mover keeps its
+                // Target and does not search for a ring cell. Both callees
+                // take the world themselves, so this body stays here rather
+                // than in a world-taking helper the object-pass knot counts.
+                let frame = self.session.binary_frame();
+                let moving = self.substrate.entities.get(id).is_some_and(|actor| {
+                    super::motion_query::is_really_moving_now(
+                        actor,
+                        super::SpeedRules::new(rules, &self.interner, &self.houses),
+                        frame,
+                    )
+                });
+                if moving {
+                    if let Err(cause) = self.locomotor_stop_moving(id, rules) {
+                        log::debug!("Phobos Approach stop for {id}: {cause}");
+                    }
+                    // Native order: StopMoving(), its locomotor effects, then
+                    // AbortMotion()'s NavCom clear.
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    if let Some(actor) = self.substrate.entities.get_mut(id) {
+                        actor.navigation.stop_moving();
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        if !in_limbo && rules.approach_target_pursuit_for(object) && !(can_fire && stop_key) {
+            // Phobos ApproachTarget.PursuitTarget (hook 0x4D57EA):
+            // SetDestination(Target, 1), then the native 0x4D5A34 return.
+            self.assign_destination_represented(id, Some(target_reference), rules, frame_effects)
+                .map_err(|e| format!("Approach pursuit destination: {e}"))?;
+            return Ok(Some(target_reference));
         }
 
         // Read target+48 before NavCom+48. Neither retained Cell receiver is a
@@ -3448,6 +3524,18 @@ fn take_validated_batched_approach(
     rules: &RuleSet,
 ) -> Option<FootApproachPlan> {
     if approach_batch.is_empty() {
+        return None;
+    }
+    let direct_pursuit = entities
+        .get(id)
+        .and_then(|actor| interner.object_type(actor.type_ref(), rules))
+        .is_some_and(|object| {
+            rules.approach_target_pursuit_for(object) || approach_stop_when_in_range(object, rules)
+        });
+    if direct_pursuit {
+        // These two keys change the destination outside the parallel
+        // planner's geometry (target-as-destination or an early stop), so
+        // their actors take the serial Approach.
         return None;
     }
     let index = approach_batch

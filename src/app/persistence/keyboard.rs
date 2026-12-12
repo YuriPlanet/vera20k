@@ -23,6 +23,11 @@ pub fn startup(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
     HotkeyBindings::from_ini_bytes(bytes.as_deref().or(archive))
 }
 pub fn save(root: &Path, bindings: &HotkeyBindings) -> std::io::Result<()> {
+    profile_file::update(root, |bytes| transform(bytes, bindings))
+}
+
+/// Compose a keyboard edit with other profile edits in the same transaction.
+pub fn transform(bytes: &[u8], bindings: &HotkeyBindings) -> Vec<u8> {
     let ini = IniFile::from_str(&bindings.to_ini_string());
     let entries = ini.section_or_empty("Hotkey");
     let mut entries = entries.raw_entries().collect::<Vec<_>>();
@@ -31,7 +36,7 @@ pub fn save(root: &Path, bindings: &HotkeyBindings) -> std::io::Result<()> {
         // keyboard from falling back to the archive on the next load.
         entries.push(("StopObject", "0"));
     }
-    profile_file::update(root, |bytes| replace_ini_section(bytes, "Hotkey", &entries))
+    replace_ini_section(bytes, "Hotkey", &entries)
 }
 pub fn reset(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
     let defaults = HotkeyBindings::reload_from_ini_bytes(archive);
