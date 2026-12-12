@@ -82,7 +82,6 @@ and executes the saved command before it accepts the fixture.
 | `phobos-timer-blink-color.sav` | `88e5cda1c8` (Phobos `TimerBlinkColorScheme` runtime switch) | `skirmish` |
 | `phobos-keep-target-on-move.sav` | `a169875fd6` (Phobos `[VehicleType] KeepTargetOnMove`) | `skirmish` |
 | `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
-| `phobos-prone-speed-and-keep-target.sav` | `277742f1a4` (merged Phobos prone speed, land-only sequences and `KeepTargetOnMove`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -261,9 +260,9 @@ answers absent: the type answers from `[General]`, which is how those matches
 played. It predates the merged current writer.
 
 The merged current writer stores both the keep-target latch and the
-prone-speed/land-only answers, layout `0xC1ECE1B8`. The
-`phobos-prone-speed-and-keep-target` fixture was saved through it. A save from
-either branch writer converts by filling only the field that branch lacked.
+prone-speed/land-only answers, layout `0xA77BE06C` with the dev-overlay fields
+the frozen save check compiles in. A save from either branch writer converts by
+filling only the field that branch lacked.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
