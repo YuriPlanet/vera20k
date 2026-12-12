@@ -35,6 +35,15 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
     } else {
         ""
     };
+    let deploy_ammo = if input["add_on_deploy"].is_i64() {
+        format!(
+            "Ammo=5\nInitialAmmo={}\nAmmo.AddOnDeploy={}\nReload=100\n",
+            input["initial_ammo"].as_i64().unwrap_or(0),
+            input["add_on_deploy"].as_i64().unwrap()
+        )
+    } else {
+        String::new()
+    };
     let ini = IniFile::from_str(&format!(
         "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
          [VehicleTypes]\n0=SCHP\n[Animations]\n0=SCHPDEPL\n\
@@ -42,7 +51,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
          Locomotor={{92612C46-F71F-11d1-AC9F-006008055BB5}}\n\
          SpeedType=Hover\nMovementZone=Fly\nJumpjetSpeed=30\n\
          JumpjetClimb=10\nJumpjetHeight=500\nJumpjetNoWobbles=yes\n\
-         IsSimpleDeployer={}\nDeployToLand={}\n{animation}\
+         IsSimpleDeployer={}\nDeployToLand={}\n{animation}{deploy_ammo}\
          [AudioVisual]\nDeployDir=2\n\
          [Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n",
         input["simple"].as_bool().unwrap_or(true),
@@ -480,7 +489,11 @@ fn altitude(sim: &Simulation, id: u64) -> i32 {
 }
 
 fn begin_landing_cycle() -> (Simulation, RuleSet, u64) {
-    let (mut sim, rules, id) = fixture(&json!({}));
+    begin_landing_cycle_with(&json!({}))
+}
+
+fn begin_landing_cycle_with(input: &Value) -> (Simulation, RuleSet, u64) {
+    let (mut sim, rules, id) = fixture(input);
     assert!(sim.apply_command(
         "Russians",
         &Command::Move {
@@ -741,4 +754,175 @@ fn ares_simple_deployer_converts_to_its_convert_deploy_type() {
     let entity = sim.substrate.entities.get(id).unwrap();
     assert_eq!(sim.interner.resolve(entity.type_ref()), "SDEP2");
     assert_eq!(entity.mission_leaf.as_unit().unwrap().deployed(), 0);
+}
+
+/// Phobos `Ammo.AddOnDeploy` reads a VehicleType's signed delta on both
+/// completed transitions. This fixture has no DeployingAnim, so the first
+/// Unload deploy completes immediately and the next visit undeploys.
+fn deploy_ammo_rules(
+    ammo: i32,
+    initial: i32,
+    add: i32,
+    convert: Option<(&str, i32)>,
+    phobos: bool,
+) -> RuleSet {
+    let mut ini = String::from("[General]\n");
+    if !phobos {
+        ini.push_str("Phobos=no\n");
+    }
+    ini.push_str("[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n[VehicleTypes]\n0=ADEP\n");
+    if convert.is_some() {
+        ini.push_str("1=ADEP2\n");
+    }
+    ini.push_str(&format!(
+        "[ADEP]\nStrength=300\nSpeed=6\nAmmo={ammo}\nInitialAmmo={initial}\n\
+         Reload=100\nAmmo.AddOnDeploy={add}\nIsSimpleDeployer=yes\n{}\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n",
+        convert
+            .map(|_| "Convert.Deploy=ADEP2\n")
+            .unwrap_or_default()
+    ));
+    if let Some((_, target_ammo)) = convert {
+        ini.push_str(&format!(
+            "[ADEP2]\nStrength=300\nSpeed=6\nAmmo={target_ammo}\n\
+             Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n"
+        ));
+    }
+    ini.push_str("[Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n");
+    RuleSet::from_ini_with_fixed_art_for_test(&IniFile::from_str(&ini), &IniFile::from_str(""))
+        .unwrap()
+}
+
+fn deploy_ammo_fixture(rules: &RuleSet) -> (Simulation, u64) {
+    let mut sim = Simulation::with_seed(0);
+    crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    let id = sim
+        .spawn_object("ADEP", "Russians", 10, 10, 64, rules)
+        .unwrap();
+    (sim, id)
+}
+
+fn deploy_ammo(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
+    sim.unit_simple_mission_unload(id, rules, &mut FrameEffects::default())
+        .expect("Unload deploy");
+    sim.substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .ammo()
+        .unwrap()
+        .current()
+}
+
+#[test]
+fn ammo_add_on_deploy_applies_on_deploy_and_undeploy_and_starts_reloading() {
+    // Phobos adds the same signed value on both transitions: the undeploy
+    // clause calls HandleOnDeployAmmoChange without inverting `add`.
+    for (initial, add, after_deploy, after_undeploy) in [(4, -2, 2, 0), (2, 2, 4, 5)] {
+        let rules = deploy_ammo_rules(5, initial, add, None, true);
+        let (mut sim, id) = deploy_ammo_fixture(&rules);
+        assert_eq!(deploy_ammo(&mut sim, &rules, id), after_deploy);
+        assert!(
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .ammo_reload_timer()
+                .remaining(0)
+                > 0,
+            "a changed count starts StartReloading"
+        );
+        assert!(sim.substrate.entities.get(id).unwrap().is_fully_deployed());
+
+        assert_eq!(deploy_ammo(&mut sim, &rules, id), after_undeploy);
+        assert!(!sim.substrate.entities.get(id).unwrap().is_fully_deployed());
+    }
+}
+
+#[test]
+fn ammo_add_on_deploy_clamps_at_both_ends() {
+    for (initial, add, expected) in [(0, -3, 0), (4, 3, 5), (2, 10, 5)] {
+        let rules = deploy_ammo_rules(5, initial, add, None, true);
+        let (mut sim, id) = deploy_ammo_fixture(&rules);
+        assert_eq!(
+            deploy_ammo(&mut sim, &rules, id),
+            expected,
+            "initial {initial}, add {add}"
+        );
+        if expected == initial {
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .get(id)
+                    .unwrap()
+                    .ammo_reload_timer()
+                    .remaining(0),
+                0,
+                "a clamped no-op does not start StartReloading"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_deploy_conversion_caps_the_added_ammo_at_the_target_type() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = deploy_ammo_rules(2, 1, 3, Some(("ADEP2", 5)), true);
+    let (mut sim, id) = deploy_ammo_fixture(&rules);
+    assert_eq!(deploy_ammo(&mut sim, &rules, id), 4);
+    let entity = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(sim.interner.resolve(entity.type_ref()), "ADEP2");
+    assert_eq!(entity.ammo().unwrap().current(), 4);
+    assert_eq!(entity.mission_leaf.as_unit().unwrap().deployed(), 0);
+}
+
+#[test]
+fn the_ammo_add_key_is_ignored_with_the_phobos_switch_off() {
+    let rules = deploy_ammo_rules(5, 2, 3, None, false);
+    let (mut sim, id) = deploy_ammo_fixture(&rules);
+    assert_eq!(deploy_ammo(&mut sim, &rules, id), 2);
+}
+
+#[test]
+fn ammo_add_on_deploy_applies_when_the_animation_completes() {
+    let (mut sim, rules, id) =
+        begin_landing_cycle_with(&json!({"add_on_deploy": -2, "initial_ammo": 5}));
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().ammo().unwrap().current(),
+        5
+    );
+
+    advance_until(
+        &mut sim,
+        &rules,
+        400,
+        "fully deployed Unit after the forward animation",
+        |sim| {
+            let entity = sim.substrate.entities.get(id).unwrap();
+            entity.is_fully_deployed() && !entity.unit_deploying()
+        },
+    );
+    let entity = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(entity.ammo().unwrap().current(), 3);
+    assert!(entity.ammo_reload_timer().remaining(0) > 0);
+
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::DeployMcv { entity_id: id },
+        Some(&rules)
+    ));
+    advance_until(
+        &mut sim,
+        &rules,
+        400,
+        "completed undeployment after the reverse animation",
+        |sim| {
+            let entity = sim.substrate.entities.get(id).unwrap();
+            !entity.is_fully_deployed() && !entity.unit_deploying()
+        },
+    );
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().ammo().unwrap().current(),
+        1
+    );
 }

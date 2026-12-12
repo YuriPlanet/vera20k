@@ -1448,6 +1448,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         }`;
       });
 
+      const prevScrollTop = listEl.scrollTop;
       listEl.innerHTML =
         filtered.length === 0
           ? `<div class="p-6 text-center text-xs text-[#8eb4dc]">${esc(eu.noLocalMapsFound)}</div>`
@@ -1470,6 +1471,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               `;
               })
               .join('');
+      listEl.scrollTop = prevScrollTop;
 
       listEl.querySelectorAll<HTMLElement>('[data-sk-hover-map]').forEach((row) => {
         row.addEventListener('mouseenter', () => scheduleHoverPreview(row.dataset.skHoverMap!));
@@ -1712,6 +1714,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         if (filtered.length > 0 && !filtered.some((mp) => mp.path === previewPath)) {
           previewPath = filtered[0].path;
         }
+        const prevScrollTop = listEl.scrollTop;
         listEl.innerHTML =
           filtered.length === 0
             ? `<div class="p-6 text-center text-xs text-[#8eb4dc]">${esc(eu.noLocalMapsFound)}</div>`
@@ -1730,6 +1733,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               `;
                 })
                 .join('');
+        listEl.scrollTop = prevScrollTop;
 
         listEl.querySelectorAll<HTMLElement>('[data-pick-local-map]').forEach((el) => {
           el.addEventListener('mouseenter', () => scheduleHoverPreview(el.dataset.pickLocalMap!));

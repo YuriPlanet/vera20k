@@ -2006,6 +2006,16 @@
       "source": "en/phobos-harvester.md",
       "sourceHash": "20e8c419664f5077b8e9b80ae5d5753de806fcbcb6f224b36ac51e662fd26583",
       "translationHash": "979ce64464b4a87734fa1e8a2e6aea46097d73c5b62af5bb8e7f994371f49094"
+    },
+    "de/phobos-ammo-add-on-deploy.md": {
+      "source": "en/phobos-ammo-add-on-deploy.md",
+      "sourceHash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
+      "translationHash": "d053be7f989ab5abaa67ec346d56b51427cb5e76002da76e4413945557434f14"
+    },
+    "zh-CN/phobos-ammo-add-on-deploy.md": {
+      "source": "en/phobos-ammo-add-on-deploy.md",
+      "sourceHash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
+      "translationHash": "4abafc35074b0291a1d42278b79ceee376b226c1a5b9f61d34f59b533844f13d"
     }
   }
 }

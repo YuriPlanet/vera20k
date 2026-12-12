@@ -235,6 +235,9 @@ pub(crate) fn update_unit_simple_deploy(
         leaf.deploy_reverse_active()
     } != 0;
     let retained = entity.deploy_anim();
+    // Phobos applies `Ammo.AddOnDeploy` only when this visit completed the
+    // requested transition, after the native Updater has written 6E0.
+    let mut deployment_changed = false;
     // The same hook raises InAir only for a `DeployToLand=` type.
     if deploying && !entity.landing_for_deploy() && height > 0 && (!rules.ares() || deploy_to_land)
     {
@@ -265,6 +268,7 @@ pub(crate) fn update_unit_simple_deploy(
             .expect("same Unit");
         if stage.value() >= threshold {
             entity.mission_leaf.set_unit_deployed(u8::from(deploying));
+            deployment_changed = true;
             if deploying {
                 entity.mission_leaf.set_unit_deploy_begin_active(0);
             } else {
@@ -386,6 +390,7 @@ pub(crate) fn update_unit_simple_deploy(
                 .expect("same Unit")
                 .mission_leaf
                 .set_unit_deployed(u8::from(deploying));
+            deployment_changed = true;
         }
     }
     // Undeploy739E56..739E6C: IsDisguised41C010 then ClearDisguise746720.
@@ -399,6 +404,9 @@ pub(crate) fn update_unit_simple_deploy(
     {
         disguise.clear_unit();
     }
+    if deployment_changed {
+        apply_deploy_ammo_change(&mut *substrate, &*interner, rules, session, id, deploying);
+    }
     // The native updaters request these sounds on every admitted visit,
     // independently of whether this call finished or merely waited.
     Simulation::emit_deploy_action_sound(
@@ -410,6 +418,54 @@ pub(crate) fn update_unit_simple_deploy(
         if deploying { 27 } else { 31 },
         rules,
     )
+}
+
+/// Phobos `UnitExt::HandleOnDeployAmmoChange` (`src/Ext/Unit/Body.cpp`), called
+/// by the full SimpleDeployer replacements at `0x739AC0`/`0x739CD0` when a
+/// deploy or undeploy completes. `Convert.Deploy` supplies the cap only while
+/// Ares can perform the conversion; the original type's `Ammo=` otherwise.
+/// A changed count starts the native `StartReloading` clock
+/// (`TechnoClass::StartReloading @ 0x006FB080`).
+fn apply_deploy_ammo_change(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    session: &ScenarioSession,
+    id: u64,
+    deploying: bool,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let delta = rules.ammo_add_on_deploy_for(object);
+    if delta == 0 {
+        return;
+    }
+    let maximum = if deploying && rules.ares_form() {
+        object
+            .techno_combat()
+            .convert_deploy()
+            .and_then(|target| rules.object_in_category(target.category, &target.id))
+            // Phobos uses maxAmmoOverride only when it is >= 0; a converted
+            // type's negative Ammo= falls back to the current type.
+            .filter(|target| target.ammo >= 0)
+            .map_or(object.ammo, |target| target.ammo)
+    } else {
+        object.ammo
+    };
+    let now = session.binary_frame() as i32;
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    if entity
+        .ammo_mut()
+        .is_some_and(|ammo| ammo.change_for_deploy(delta, maximum))
+    {
+        entity.start_reloading_ammo(object, now);
+    }
 }
 
 /// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a

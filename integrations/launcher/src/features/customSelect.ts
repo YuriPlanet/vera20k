@@ -38,8 +38,8 @@ function ensureMenuEl(): HTMLDivElement {
   el.className = 'vera-select-menu hidden';
   el.setAttribute('role', 'listbox');
   el.addEventListener('mousedown', (e) => {
-    // Keep focus stable and prevent outside-mousedown from closing before click commits.
-    e.preventDefault();
+    // Keep focus stable on item clicks while allowing native scrollbar thumb dragging on el itself.
+    if (e.target !== el) e.preventDefault();
     e.stopPropagation();
   });
   document.body.appendChild(el);
@@ -115,8 +115,18 @@ function setHighlight(nextIdx: number, scrollIntoView = true): void {
     btn.classList.toggle('is-highlighted', idx === highlightedIdx);
   });
   const activeBtn = activeOptionButtons[highlightedIdx];
-  if (scrollIntoView && activeBtn && typeof activeBtn.scrollIntoView === 'function') {
-    activeBtn.scrollIntoView({ block: 'nearest' });
+  if (scrollIntoView && activeBtn && menuEl) {
+    // Scroll only the dropdown menu itself — avoid Element.scrollIntoView() which can
+    // also shift ancestor scroll containers on WKWebView.
+    const itemTop = activeBtn.offsetTop;
+    const itemBottom = itemTop + activeBtn.offsetHeight;
+    const viewTop = menuEl.scrollTop;
+    const viewBottom = viewTop + menuEl.clientHeight;
+    if (itemTop < viewTop) {
+      menuEl.scrollTop = Math.max(0, itemTop - 4);
+    } else if (itemBottom > viewBottom) {
+      menuEl.scrollTop = itemBottom - menuEl.clientHeight + 4;
+    }
   }
 }
 

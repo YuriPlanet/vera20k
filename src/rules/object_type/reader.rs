@@ -949,6 +949,13 @@ impl ObjectType {
             deploying_anim: None,
             ammo: section.read_int("Ammo", -1),
             initial_ammo: section.read_int("InitialAmmo", -1),
+            // Phobos UnitTypeExt only, so other categories neither read the
+            // key nor open the Phobos switch with it.
+            ammo_add_on_deploy: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_int("Ammo.AddOnDeploy", 0))
+            } else {
+                0
+            },
             // TechnoTypeClass::ReadINI71486A..7148B2, raw signed frames.
             // The retained section folds each reached pass with its current
             // member as the next default; no time conversion or clamp.

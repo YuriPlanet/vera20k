@@ -740,6 +740,22 @@ impl RuleSet {
                 approach_targets.hash(&mut hasher);
             }
         }
+        // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
+        // deploy or undeploy; hash only authored non-zero values so a Phobos
+        // game without the key keeps its earlier digest.
+        let deploy_ammo: BTreeMap<String, i32> = self
+            .object_list
+            .iter()
+            .filter(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Vehicle
+                    && object.ammo_add_on_deploy != 0
+            })
+            .map(|object| (object.id.to_ascii_uppercase(), object.ammo_add_on_deploy))
+            .collect();
+        if self.phobos && !deploy_ammo.is_empty() {
+            b"phobos-ammo-add-on-deploy-v1".hash(&mut hasher);
+            deploy_ammo.hash(&mut hasher);
+        }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
         // the digest: only hash a non-default global or a building that

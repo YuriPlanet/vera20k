@@ -74,6 +74,7 @@
 //! overrides), the ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
+//! simple-deploy ammo change (a VehicleType's `Ammo.AddOnDeploy`), the
 //! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's

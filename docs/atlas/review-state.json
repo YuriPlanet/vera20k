@@ -890,6 +890,30 @@
       "updated": "2026-12-11T17:52:06Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-ammo-add-on-deploy.md": {
+      "status": "ok",
+      "note": "AI review: verified the Vehicle-only UnitTypeExt read, both SimpleDeployer hooks 0x739AC0/0x739CD0, the Convert.Deploy cap and its native capacity interaction, StartReloading gating, config hash, and rules and sim tests including the animated completion path",
+      "hash": "dfda4cbb3b6876bb35c75367b82caa3832f21b3400a11d24c5be343dc4ee9949",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-ammo-add-on-deploy.md": {
+      "status": "ok",
+      "note": "AI review: verified the Vehicle-only UnitTypeExt read, both SimpleDeployer hooks 0x739AC0/0x739CD0, the Convert.Deploy cap and its native capacity interaction, StartReloading gating, config hash, and rules and sim tests including the animated completion path",
+      "hash": "4abafc35074b0291a1d42278b79ceee376b226c1a5b9f61d34f59b533844f13d",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ammo-add-on-deploy.md": {
+      "status": "ok",
+      "note": "AI review: verified the Vehicle-only UnitTypeExt read, both SimpleDeployer hooks 0x739AC0/0x739CD0, the Convert.Deploy cap and its native capacity interaction, StartReloading gating, config hash, and rules and sim tests including the animated completion path",
+      "hash": "d053be7f989ab5abaa67ec346d56b51427cb5e76002da76e4413945557434f14",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }
