@@ -626,6 +626,11 @@ pub struct ObjectType {
     /// takes `Random__Next() % count` from it, exactly as it does for
     /// `Explosion=` — one draw each, explosion first.
     pub destroy_anims: Vec<String>,
+    /// Phobos `DestroyAnim.Random=` (`Nullable<bool>`,
+    /// `Ext/TechnoType/Body.cpp:878`): the TechnoType override for the
+    /// `[General]` random pick; `None` follows
+    /// `PhobosGlobals::destroy_anim_random`.
+    pub phobos_destroy_anim_random: Option<bool>,
     /// `Trainable=` (TechnoType `+0xC8E`) — whether this object can gain
     /// veterancy from its kills.
     ///
@@ -940,6 +945,24 @@ pub struct ObjectType {
     pub ai_build_this: bool,
     /// Whether this type may appear in multiplayer starting-unit generation.
     pub allowed_to_start_in_multiplayer: bool,
+    /// Phobos `UnitTypeExt::Sinkable` (`Sinkable=`, `Nullable<bool>`): whether
+    /// this vehicle sinks instead of exploding when it dies. Unset defers to
+    /// `[General] Sinkable`, then to the original gate:
+    /// `Weight >= ShipSinkingWeight`, `Naval=`, not `Underwater=` and not
+    /// `Organic=`. The hook at `0x737DE2` still applies the water-cell and
+    /// not-warping checks after this answer. Only vehicles read the key.
+    pub(crate) sinkable: Option<bool>,
+    /// Phobos `UnitTypeExt::SinkSpeed` (`SinkSpeed=`, `Nullable<int>`): leptons
+    /// per frame this vehicle falls while sinking. Unset defers to
+    /// `[General] SinkSpeed`, whose default is 5. Only vehicles read the key;
+    /// aircraft keep the stock 5.
+    pub(crate) sink_speed: Option<i32>,
+    /// Phobos `UnitTypeExt::Sinkable_SquidGrab` (`Sinkable.SquidGrab=`,
+    /// `Nullable<bool>`): whether a Giant Squid cull sinks this vehicle
+    /// directly. Unset defers to `[General] Sinkable.SquidGrab`, whose default
+    /// is true. `false` makes the cull deal `Strength` as `C4Warhead=` fatal
+    /// damage instead, so the ordinary death path decides whether it sinks.
+    pub(crate) sinkable_squid_grab: Option<bool>,
     /// `Prerequisite=` (`TechnoTypeClass+0x638`, items `+0x63C`, count
     /// `+0x648`), parsed in each rules pass that reads it
     /// (`crate::rules::prerequisite`).
@@ -1047,6 +1070,27 @@ pub struct ObjectType {
     /// `None` inherits `[General] Parasite.AllowWaterExit`, then the type's
     /// `Naval=` answer.
     pub phobos_parasite_allow_water_exit: Option<bool>,
+    /// Phobos `UnitTypeExt::TiltsWhenCrushes_Vehicles` (`Nullable<bool>`):
+    /// whether the vehicle tilts when it crushes another vehicle. `None`
+    /// inherits the stock `TiltsWhenCrushes=` byte.
+    pub phobos_tilts_when_crushes_vehicles: Option<bool>,
+    /// Phobos `UnitTypeExt::TiltsWhenCrushes_Overlays` (`Nullable<bool>`):
+    /// whether the vehicle tilts when it crushes an overlay such as a wall.
+    /// `None` inherits the stock `TiltsWhenCrushes=` byte.
+    pub phobos_tilts_when_crushes_overlays: Option<bool>,
+    /// Phobos `UnitTypeExt::CrushForwardTiltPerFrame` (`Nullable<double>`):
+    /// the forward rocking rate written while crushing. `None` keeps the
+    /// stock -0.02 (Ship overlay) or -0.050000001 answers.
+    pub phobos_crush_forward_tilt_per_frame: Option<f64>,
+    /// Phobos `UnitTypeExt::CrushOverlayExtraForwardTilt` (`Valueable<double>`,
+    /// default 0.02): the forward rate added after an overlay is crushed.
+    pub phobos_crush_overlay_extra_forward_tilt: Option<f64>,
+    /// Phobos `UnitTypeExt::CrushSlowdownMultiplier` (`Nullable<double>`):
+    /// the crush speed-fraction cap; `None` inherits `[General]`.
+    pub phobos_crush_slowdown_multiplier: Option<f64>,
+    /// Phobos `UnitTypeExt::SkipCrushSlowdown` (`Nullable<bool>`): whether the
+    /// type skips the crush speed cap; `None` inherits `[General]`.
+    pub phobos_skip_crush_slowdown: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is

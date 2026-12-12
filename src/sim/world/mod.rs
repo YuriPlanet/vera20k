@@ -95,9 +95,12 @@ pub use frame_effects::{
 };
 pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
-    NetworkQueuePass,
+    NetworkQueuePass, NetworkQueues,
 };
 pub use type_tech_levels::TypeTechLevels;
+// The sound target the audio reads, kept in `vera20k-sim-world` so the audio
+// does not depend on this crate.
+pub use vera20k_sim_world::sim::world::TriggerSoundTarget;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -771,7 +774,6 @@ pub use sim_events::AresUnitLostLine;
 pub use sim_events::FireOriginSnapshot;
 pub use sim_events::SimFireEvent;
 pub use sim_events::SimSoundEvent;
-pub use sim_events::TriggerSoundTarget;
 pub(crate) use sim_frame_upkeep::announce_super_weapon_building_complete;
 #[cfg(any(test, feature = "test-support"))]
 pub use sim_frame_upkeep::install_fixture_path_grid;

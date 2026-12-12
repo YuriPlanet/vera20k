@@ -194,6 +194,7 @@ impl ObjectType {
             // Type references (`TechnoTypeReferences`).
             explosion_anims: Vec::new(),
             destroy_anims: Vec::new(),
+            phobos_destroy_anim_random: None,
             trainable: section.read_bool("Trainable", category != ObjectCategory::Building),
             burst_delays: std::array::from_fn(|index| {
                 if category == ObjectCategory::Vehicle {
@@ -598,6 +599,24 @@ impl ObjectType {
             },
             phobos_parasite_allow_water_exit: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
+            }),
+            phobos_tilts_when_crushes_vehicles: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("TiltsWhenCrushes.Vehicles", None)
+            }),
+            phobos_tilts_when_crushes_overlays: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("TiltsWhenCrushes.Overlays", None)
+            }),
+            phobos_crush_forward_tilt_per_frame: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("CrushForwardTiltPerFrame", None)
+            }),
+            phobos_crush_overlay_extra_forward_tilt: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_double("CrushOverlayExtraForwardTilt", None),
+            ),
+            phobos_crush_slowdown_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("CrushSlowdownMultiplier", None)
+            }),
+            phobos_skip_crush_slowdown: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("SkipCrushSlowdown", None)
             }),
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
@@ -1476,6 +1495,29 @@ impl ObjectType {
                 section.read_bool("WaterBound", default)
             },
             naval: section.read_bool("Naval", false),
+            // Phobos UnitTypeExt reads these in its own UnitTypeClass
+            // LoadFromINI hook; only vehicles own that extension.
+            sinkable: phobos_read(|| {
+                if category == ObjectCategory::Vehicle {
+                    section.read_phobos_nullable_bool("Sinkable", None)
+                } else {
+                    None
+                }
+            }),
+            sink_speed: phobos_read(|| {
+                if category == ObjectCategory::Vehicle {
+                    section.read_phobos_nullable_int("SinkSpeed", None)
+                } else {
+                    None
+                }
+            }),
+            sinkable_squid_grab: phobos_read(|| {
+                if category == ObjectCategory::Vehicle {
+                    section.read_phobos_nullable_bool("Sinkable.SquidGrab", None)
+                } else {
+                    None
+                }
+            }),
             number_impassable_rows: section.read_int("NumberImpassableRows", -1),
 
             // Rules' ordered processor publishes the retained reader result.

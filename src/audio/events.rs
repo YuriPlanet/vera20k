@@ -329,7 +329,7 @@ pub enum GameSoundEvent {
     /// launch, so the cue is played only when the deferment expires
     /// (`0x0053A044`, `VocClass::PlayAtPos @ 0x00750920`, pan `0x2000`, volume
     /// `1.0f` — centred and full-volume). See
-    /// [`crate::sim::world::SimSoundEvent::LightningStormBegan`].
+    /// `SimSoundEvent::LightningStormBegan` in the simulation.
     ///
     /// The EVA line is not gated on the launching house: native calls
     /// `VoxClass::PlayEVA` behind `[0x00A8B538]` only, a client-side flag that
@@ -677,7 +677,7 @@ impl GameSoundEvent {
 /// [`GameSoundEvent::SuperWeaponActivated`] and
 /// the app's `match_runtime::sound_dispatch::superweapon_launch_cue`. Their
 /// EVA suppression flag `[0x00A8B538]` is the current house's defeat
-/// ([`crate::sim::world::Simulation::local_player_defeated`]).
+/// (`Simulation::local_player_defeated`).
 #[derive(Debug, Default)]
 pub struct SoundEventQueue {
     events: Vec<GameSoundEvent>,

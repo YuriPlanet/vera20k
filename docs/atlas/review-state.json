@@ -27,6 +27,30 @@
       "ai": true,
       "human": false
     },
+    "en/phobos-crush-tilt.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks 0x73B05B, 0x741941, 0x4B19F7/0x4B1A4B, 0x6A108D, 0x4B1150/0x6A0813 and 0x4B1146/0x6A0809, the nullable type keys and [General] fallbacks, stock-off behaviour and VERA owners checked",
+      "hash": "8a2e7dceaf9f9dc67fc2b54007a1957291a76f0d67ecc9ef1bf63fa4903026d7",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-crush-tilt.md": {
+      "status": "ok",
+      "note": "AI review: German translation of the reviewed English page; hooks, keys, defaults and VERA owners checked",
+      "hash": "7d56b58d62b46b0bcf80b16d331659bea293de2e6a474abb4fc4ee9650668055",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-crush-tilt.md": {
+      "status": "ok",
+      "note": "AI review: Chinese translation of the reviewed English page; hooks, keys, defaults and VERA owners checked",
+      "hash": "3ac6e800553010fc93a1706a2b0fb7e15d4dd171df52a696e47f06ed88e013dc",
+      "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
     "en/npatch.md": {
       "status": "ok",
       "note": "AI review after NPatch split and main merge",

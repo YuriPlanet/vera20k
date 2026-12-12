@@ -462,6 +462,46 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
+            // Phobos crush tilt and slowdown keys change vehicle motion and
+            // the crush speed cap. Fold them only when a game authors a global
+            // or type key, so a stock game keeps its old digest.
+            let crush_tilt_changed = self.general.crush_slowdown_multiplier.is_some()
+                || self.general.skip_crush_slowdown.is_some()
+                || self.object_list.iter().any(|object| {
+                    object.phobos_tilts_when_crushes_vehicles.is_some()
+                        || object.phobos_tilts_when_crushes_overlays.is_some()
+                        || object.phobos_crush_forward_tilt_per_frame.is_some()
+                        || object.phobos_crush_overlay_extra_forward_tilt.is_some()
+                        || object.phobos_crush_slowdown_multiplier.is_some()
+                        || object.phobos_skip_crush_slowdown.is_some()
+                });
+            if crush_tilt_changed {
+                b"phobos-crush-tilt-v1".hash(&mut hasher);
+                (
+                    self.general.crush_slowdown_multiplier.map(f64::to_bits),
+                    self.general.skip_crush_slowdown,
+                )
+                    .hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.phobos_tilts_when_crushes_vehicles,
+                                object.phobos_tilts_when_crushes_overlays,
+                                object.phobos_crush_forward_tilt_per_frame.map(f64::to_bits),
+                                object
+                                    .phobos_crush_overlay_extra_forward_tilt
+                                    .map(f64::to_bits),
+                                object.phobos_crush_slowdown_multiplier.map(f64::to_bits),
+                                object.phobos_skip_crush_slowdown,
+                            ),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
         }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
@@ -1575,6 +1615,7 @@ impl RuleSet {
                             &object.spawns,
                             &object.explosion_anims,
                             &object.destroy_anims,
+                            &object.phobos_destroy_anim_random,
                             &object.dead_bodies,
                         ),
                         (
@@ -2350,6 +2391,24 @@ impl RuleSet {
                 b"phobos-crate-goodie-reroll-v1".hash(&mut hasher);
                 crate_goodie_rerolls.hash(&mut hasher);
             }
+            let sinking_globals = (
+                self.general.sinkable,
+                self.general.sink_speed,
+                self.general.sinkable_squid_grab,
+            );
+            let sinking_types = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let value = (
+                    object.sinkable,
+                    object.sink_speed,
+                    object.sinkable_squid_grab,
+                );
+                (value != (None, None, None)).then_some((&object.id, value))
+            }));
+            if sinking_globals != (None, 5, true) || !sinking_types.is_empty() {
+                b"phobos-sinking-v1".hash(&mut hasher);
+                sinking_globals.hash(&mut hasher);
+                sinking_types.hash(&mut hasher);
+            }
         }
         self.combat_damage.splash_list.hash(&mut hasher);
         self.combat_damage.death_weapon.hash(&mut hasher);
@@ -2758,26 +2817,42 @@ impl RuleSet {
         let mut types = self.anim_type_names.clone();
         types.extend(self.art_registry.scheduler_anim_types().iter().cloned());
         let mut phobos_anim_owners = Vec::new();
+        let mut phobos_death_fact_flags = Vec::new();
         for name in types {
             name.hash(hasher);
             let config = self.art_registry.anim_runtime_config(&name);
             config.hash(hasher);
             if self.phobos()
                 && let Some(config) = config
-                && (config.phobos_make_infantry_owner
-                    != crate::rules::ares_warhead::HouseSelector::Victim
-                    || config.phobos_create_unit.is_some())
             {
-                phobos_anim_owners.push((
-                    name,
-                    config.phobos_make_infantry_owner,
-                    config.phobos_create_unit,
-                ));
+                if config.phobos_make_infantry_owner
+                    != crate::rules::ares_warhead::HouseSelector::Victim
+                    || config.phobos_create_unit.is_some()
+                {
+                    phobos_anim_owners.push((
+                        name.clone(),
+                        config.phobos_make_infantry_owner,
+                        config.phobos_create_unit,
+                    ));
+                }
+                if config.phobos_create_unit_inherit_facings
+                    || config.phobos_create_unit_inherit_turret_facings
+                {
+                    phobos_death_fact_flags.push((
+                        name,
+                        config.phobos_create_unit_inherit_facings,
+                        config.phobos_create_unit_inherit_turret_facings,
+                    ));
+                }
             }
         }
         if !phobos_anim_owners.is_empty() {
             b"phobos-anim-owner-v1".hash(hasher);
             phobos_anim_owners.hash(hasher);
+        }
+        if !phobos_death_fact_flags.is_empty() {
+            b"phobos-anim-death-facts-v1".hash(hasher);
+            phobos_death_fact_flags.hash(hasher);
         }
         let buildings = self
             .object_list

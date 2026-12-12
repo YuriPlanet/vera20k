@@ -83,6 +83,19 @@ pub struct AnimObject {
     /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
     #[serde(default)]
     pub(super) invoker_house: Option<InternedId>,
+    /// Phobos `AnimExt::FromDeathUnit` (`Ext/Anim/Body.h:26`): the anim came
+    /// from `AnimTypeExt::ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:55`).
+    #[serde(default)]
+    pub(super) from_death_unit: bool,
+    /// Phobos `AnimExt::DeathUnitFacing` (`Ext/Anim/Body.h:24`): the destroyed unit's body direction.
+    #[serde(default)]
+    pub(super) death_unit_facing: Option<u8>,
+    /// Phobos `AnimExt::DeathUnitHasTurret` (`Ext/Anim/Body.h:27`).
+    #[serde(default)]
+    pub(super) death_unit_has_turret: bool,
+    /// Phobos `AnimExt::DeathUnitTurretFacing` (`Ext/Anim/Body.h:25`, `DirStruct`, 16-bit raw).
+    #[serde(default)]
+    pub(super) death_unit_turret_facing: Option<u16>,
     /// Derived reverse index of Building+5C8's damage-fire slot, rebuilt on
     /// load. It survives owner expiry until the Anim's own UnInit broadcast.
     #[serde(skip)]
@@ -495,6 +508,10 @@ impl AnimObject {
             building_anim: false,
             invoker: None,
             invoker_house: None,
+            from_death_unit: false,
+            death_unit_facing: None,
+            death_unit_has_turret: false,
+            death_unit_turret_facing: None,
             damage_fire_slot: None,
             completed: false,
             start_sound_active: false,
@@ -530,6 +547,26 @@ impl AnimObject {
     /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
     pub fn invoker_house(&self) -> Option<InternedId> {
         self.invoker_house
+    }
+
+    /// Phobos `AnimExt::FromDeathUnit`: a destruction-animation receipt.
+    pub fn from_death_unit(&self) -> bool {
+        self.from_death_unit
+    }
+
+    /// Phobos `AnimExt::DeathUnitFacing`: the destroyed unit's body DirType.
+    pub fn death_unit_facing(&self) -> Option<u8> {
+        self.death_unit_facing
+    }
+
+    /// Phobos `AnimExt::DeathUnitHasTurret` (`Ext/Anim/Body.h:27`).
+    pub fn death_unit_has_turret(&self) -> bool {
+        self.death_unit_has_turret
+    }
+
+    /// Phobos `AnimExt::DeathUnitTurretFacing`: the turret's 16-bit direction.
+    pub fn death_unit_turret_facing(&self) -> Option<u16> {
+        self.death_unit_turret_facing
     }
 
     /// The bullet whose expiry ends this anim (`AnimClass+0x17C`).
@@ -596,6 +633,17 @@ impl AnimObject {
             b"anim-invoker-v1".hash(hasher);
             self.invoker.hash(hasher);
             self.invoker_house.hash(hasher);
+        }
+        if self.from_death_unit
+            || self.death_unit_facing.is_some()
+            || self.death_unit_has_turret
+            || self.death_unit_turret_facing.is_some()
+        {
+            b"anim-death-unit-v1".hash(hasher);
+            self.from_death_unit.hash(hasher);
+            self.death_unit_facing.hash(hasher);
+            self.death_unit_has_turret.hash(hasher);
+            self.death_unit_turret_facing.hash(hasher);
         }
         if let Some(state) = &self.flaming_guy {
             b"anim-flaming-guy-v1".hash(hasher);
