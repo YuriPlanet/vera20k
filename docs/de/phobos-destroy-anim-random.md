@@ -42,8 +42,8 @@ Eintrag, daher ändert nur dieser Schalter den RNG-Strom.
 - 8 oder mehr Einträge mit ungerader Anzahl: der letzte Eintrag;
 - 8 oder mehr Einträge mit gerader Anzahl:
   `floor((facing / 256.0) * (count - 1))`, sodass die Liste über die 256
-  Richtungen verteilt ist und der letzte Eintrag erst bei Richtung 255 erreicht
-  wird.
+  Richtungen verteilt ist; der letzte Eintrag wird nie gewählt, und Richtung 255
+  erreicht höchstens Index `count - 2`.
 
 Quelle ist `AnimTypeExt::ProcessDestroyAnims` in
 `src/Ext/AnimType/Body.cpp` (Phobos develop, Zeilen 8-73), erreicht über
@@ -90,6 +90,11 @@ nicht mitführt.
   ihre Palettenzuweisung.
 - Der Typ-Schlüssel wird für jeden TechnoType gelesen (wie bei Phobos), aber
   außerhalb des Einheiten-Todeszweigs liest ihn niemand.
+- Der Schadens-Hook bei `0x00737F6D` läuft vor `Destroy()`, daher zieht ein Typ
+  mit `Explosion=` bei Phobos `DestroyAnim` vor der Explosion. VERA zieht in
+  seinem einen Einheiten-Todesproduzenten `Explosion=` zuerst; bei beiden
+  Schlüsseln und einer mehrteiligen zufälligen `DestroyAnim` kann deshalb ein
+  anderer Anim gewählt und der Zufallsstrom anders verbraucht werden.
 - `CreateUnit.Owner=Killer`/`Invoker` und die `CreateUnit`-Erzeugung selbst sind
   getrennte Arbeit; die gespeicherten Richtungs- und Turmfakten sind sonst
   vollständig.

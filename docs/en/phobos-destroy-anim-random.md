@@ -40,7 +40,8 @@ this is the one place where the switch changes the RNG stream.
 - 8 or more entries and an odd count: the last entry;
 - 8 or more entries and an even count:
   `floor((facing / 256.0) * (count - 1))`, so the list is spread over the 256
-  directions and the last entry is reached only at facing 255.
+  directions; the last entry is never selected, and facing 255 reaches at most
+  index `count - 2`.
 
 The source is `AnimTypeExt::ProcessDestroyAnims` in
 `src/Ext/AnimType/Body.cpp` (Phobos develop, lines 8-73), reached from
@@ -87,5 +88,10 @@ victim because the shared Unit death producer does not carry the killing House.
   reads it outside the Unit death arm.
 - `CreateUnit.Owner=Killer`/`Invoker` and the `CreateUnit` spawn itself remain
   separate work; the stored facing and turret facts are otherwise complete.
+- The damage hook at `0x00737F6D` runs before `Destroy()`, so a type that also
+  has `Explosion=` draws `DestroyAnim` before the explosion in Phobos. VERA's
+  single Unit death producer draws `Explosion=` first; types with both keys and
+  a multi-entry random `DestroyAnim` can therefore pick a different anim and
+  consume the stream in a different order.
 - The shipped `DestroyAnim` list parse and the stock random stream are unchanged
   while Phobos is off.

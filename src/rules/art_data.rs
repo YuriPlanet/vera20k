@@ -772,7 +772,8 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             make_infantry,
             // Hashed in `RuleSet::hash_building_slot_config` only when
             // `rules.phobos()` is on, so stock and Ares-only games stay
-            // unaffected by `MakeInfantryOwner=` / `CreateUnit=`.
+            // unaffected by `MakeInfantryOwner=` / `CreateUnit=`, including
+            // the two `CreateUnit.Inherit…Facings` flags.
             phobos_make_infantry_owner: _,
             ares_make_infantry_owner,
             ares_custom_palette,
@@ -1159,18 +1160,26 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
     // `CreateUnit` is a `Nullable<TechnoTypeClass*>`: `none` clears it and an
     // authored name is a presence signal here. A name no factory resolves is
     // treated as present (the type itself is not modeled).
-    let create_unit = crate::rules::ares_switch::not_ares_read(|| {
-        section
-            .read_name("CreateUnit", 0x80)
-            .filter(|name| !crate::rules::ini_parser::is_native_none_type_name(name))
-            .map(|_| {
-                (
-                    crate::rules::ares_warhead::HouseSelector::Victim
-                        .read(section, "CreateUnit.Owner"),
-                    section.read_ares_bool("CreateUnit.RemapAnim", false),
-                )
-            })
-    });
+    let (create_unit, inherit_create_unit_facings, inherit_create_unit_turret_facings) =
+        crate::rules::ares_switch::not_ares_read(|| {
+            let create_unit = section
+                .read_name("CreateUnit", 0x80)
+                .filter(|name| !crate::rules::ini_parser::is_native_none_type_name(name))
+                .map(|_| {
+                    (
+                        crate::rules::ares_warhead::HouseSelector::Victim
+                            .read(section, "CreateUnit.Owner"),
+                        section.read_ares_bool("CreateUnit.RemapAnim", false),
+                    )
+                });
+            (
+                create_unit,
+                create_unit.is_some()
+                    && section.read_ares_bool("CreateUnit.InheritFacings", false),
+                create_unit.is_some()
+                    && section.read_ares_bool("CreateUnit.InheritTurretFacings", false),
+            )
+        });
     AnimTypeRuntimeConfig {
         art_body_read: true,
         image: section.read_string("Image", &section.name, 0x19),
@@ -1221,10 +1230,8 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
             None
         },
         phobos_create_unit: create_unit,
-        phobos_create_unit_inherit_facings: create_unit.is_some()
-            && section.read_ares_bool("CreateUnit.InheritFacings", false),
-        phobos_create_unit_inherit_turret_facings: create_unit.is_some()
-            && section.read_ares_bool("CreateUnit.InheritTurretFacings", false),
+        phobos_create_unit_inherit_facings: inherit_create_unit_facings,
+        phobos_create_unit_inherit_turret_facings: inherit_create_unit_turret_facings,
         bouncer: section.read_bool("Bouncer", false),
         spawns: None,
         spawn_count: section.read_int("SpawnCount", 0).min(SPAWN_COUNT_LIMIT),

@@ -38,7 +38,7 @@ DestroyAnim.Random=        ; 布尔，默认继承 [General] DestroyAnim.Random
 - 少于 8 项：恒取第 0 项，与朝向无关；
 - 8 项及以上且为奇数：取最后一项；
 - 8 项及以上且为偶数：`floor((facing / 256.0) * (count - 1))`，即把列表铺满
-  256 个方向，只有朝向 255 才取到最后一项。
+  256 个方向；最后一项永远不会被选中，朝向 255 最多取到索引 `count - 2`。
 
 实现来源为 Phobos develop 的 `src/Ext/AnimType/Body.cpp` 中
 `AnimTypeExt::ProcessDestroyAnims`（第 8-73 行），从
@@ -79,6 +79,10 @@ VERA20K 尚未实现 `CreateUnit=` 的单位生成；这些事实先保存在动
 - 只有 Unit 死亡生产函数使用这套选择；飞行器没有 `DestroyAnim`，建筑继续走
   自己的 `DestructionEffects` 路径和调色板分配。
 - 每个科技类型都会读取该键（与 Phobos 一致），但 Unit 死亡分支之外没有读者。
+- 伤害钩子 `0x00737F6D` 在 `Destroy()` 之前运行，所以同时带 `Explosion=` 的
+  类型在 Phobos 中先抽 `DestroyAnim`、后抽爆炸。VERA 的统一 Unit 死亡生产函数
+  先抽 `Explosion=`；两者都带且 `DestroyAnim` 为多项随机时，可能选到不同动画，
+  随机流顺序也不同。
 - `CreateUnit.Owner`/`MakeInfantryOwner` 的 `Killer`/`Invoker` 选择器与
   `CreateUnit` 生成本身是独立工作；除此之外，保存的朝向与炮塔事实已经完整。
 - Phobos 关闭时，现有 `DestroyAnim` 列表解析与原版随机流保持不变。
