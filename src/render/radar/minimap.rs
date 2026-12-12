@@ -170,10 +170,10 @@ pub fn logic_order_updates<'a>(
             ))
         },
     );
-    logic_order
-        .iter()
-        .zip(prepared)
-        .map(|(&stable_id, prepared)| {
+    prepared
+        .into_iter()
+        .zip(logic_order)
+        .map(|(prepared, &stable_id)| {
             let entity = frame.object(stable_id)?;
             Some(prepared.unwrap_or_else(|| {
                 build_radar_object_update(

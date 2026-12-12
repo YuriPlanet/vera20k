@@ -319,15 +319,6 @@ impl Simulation {
         .map(|_| ())
     }
 
-    /// Advance exactly one authoritative simulation frame.
-    ///
-    /// This is the sole Main_Tick-shaped entry point, reached in production
-    /// only through `advance_app_frame` (F09), which always polls the trigger
-    /// definitions installed at scenario init, with the frame's `rules`. The
-    /// fixture-only `advance_tick` adapter and the replay fixture runners are
-    /// `#[cfg(test)]`; they and focused frame tests may pass `poll_triggers`
-    /// false to leave the poll out, also with map triggers installed, as when
-    /// a test isolates the House rung's Tag raise.
     /// A frame's Dummy stamps are simulation state, so no frame may run on
     /// a thread that holds a detached run of its Dummy, where they would
     /// stamp a private word (the game draw holds one while it draws).
@@ -338,6 +329,15 @@ impl Simulation {
         );
     }
 
+    /// Advance exactly one authoritative simulation frame.
+    ///
+    /// This is the sole Main_Tick-shaped entry point, reached in production
+    /// only through `advance_app_frame` (F09), which always polls the trigger
+    /// definitions installed at scenario init, with the frame's `rules`. The
+    /// fixture-only `advance_tick` adapter and the replay fixture runners are
+    /// `#[cfg(test)]`; they and focused frame tests may pass `poll_triggers`
+    /// false to leave the poll out, also with map triggers installed, as when
+    /// a test isolates the House rung's Tag raise.
     pub(crate) fn advance_master_frame(
         &mut self,
         commands: &[CommandEnvelope],
