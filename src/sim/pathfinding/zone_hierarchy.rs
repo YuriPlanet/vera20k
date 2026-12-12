@@ -725,16 +725,21 @@ pub enum ZonePrecheckOutcome {
 struct PrecheckNode {
     parent: Option<usize>,
     zone: ZoneId,
-    cost: NativeF32Bits,
+    #[cfg(any(test, feature = "test-support"))]
     depth: u32,
 }
 
-/// The queue orders nodes by their cost through the shared native heap.
-/// Signed binary32 costs compare through the existing deterministic FP owner;
-/// original ftol's consumed low dword may be negative in raw overflow controls.
-#[inline(always)]
-fn by_cost(nodes: &[PrecheckNode]) -> impl Fn(&usize, &usize) -> bool + '_ {
-    move |a, b| precheck_cost_less(nodes[*a].cost, nodes[*b].cost)
+/// Compare the costs in the heap itself. Fetch the predecessor record only
+/// after removing the winner. Equal costs retain the normal heap order.
+#[derive(Clone, Copy)]
+struct QueuedZone {
+    index: usize,
+    cost: NativeF32Bits,
+}
+
+#[inline]
+fn by_cost(a: &QueuedZone, b: &QueuedZone) -> bool {
+    precheck_cost_less(a.cost, b.cost)
 }
 
 /// Deterministic finite binary32 order for the precheck heap, matching
@@ -1147,7 +1152,7 @@ struct PrecheckScratch {
     /// The best cost each zone has been reached with in the running search.
     best: SearchTable<NativeF32Bits>,
     nodes: Vec<PrecheckNode>,
-    heap: NativeHeap<usize>,
+    heap: NativeHeap<QueuedZone>,
 }
 
 impl Default for PrecheckScratch {
@@ -1228,17 +1233,24 @@ fn search_precheck_level_in(
     nodes.push(PrecheckNode {
         parent: None,
         zone: start,
-        cost: NativeF32Bits::from_bits(0),
+        #[cfg(any(test, feature = "test-support"))]
         depth: 0,
     });
     best.set(start as usize, NativeF32Bits::from_bits(0));
-    heap.push(0, by_cost(nodes));
+    heap.push(
+        QueuedZone {
+            index: 0,
+            cost: NativeF32Bits::from_bits(0),
+        },
+        by_cost,
+    );
     #[cfg(any(test, feature = "test-support"))]
     let mut pops = Vec::new();
 
-    while let Some(index) = heap.pop(by_cost(nodes)) {
-        let node = &nodes[index];
-        let (zone, cost, depth) = (node.zone, node.cost, node.depth);
+    while let Some(QueuedZone { index, cost }) = heap.pop(by_cost) {
+        let zone = nodes[index].zone;
+        #[cfg(any(test, feature = "test-support"))]
+        let depth = nodes[index].depth;
         #[cfg(any(test, feature = "test-support"))]
         pops.push((level, zone, cost.bits(), depth));
         if zone == goal {
@@ -1257,6 +1269,13 @@ fn search_precheck_level_in(
         for edge in graph.edges(zone) {
             let neighbor = edge.neighbor;
             if neighbor as usize > zone_count {
+                continue;
+            }
+            // Without a threat term all edge costs are nonnegative. An
+            // equal or cheaper visit cannot be improved through this node.
+            // A threat lookup can contribute a signed cost and must run.
+            let previous = best.get(neighbor as usize);
+            if threat.is_none() && previous.is_some_and(|old| !precheck_cost_less(cost, old)) {
                 continue;
             }
             let Some(record) = graph.record(neighbor) else {
@@ -1295,10 +1314,7 @@ fn search_precheck_level_in(
                 continue;
             };
             let new_cost = precheck_edge_cost(cost, base_cost, threat_cost, edge.flag);
-            if best
-                .get(neighbor as usize)
-                .is_some_and(|best| !precheck_cost_less(new_cost, best))
-            {
+            if previous.is_some_and(|best| !precheck_cost_less(new_cost, best)) {
                 continue;
             }
             if threat.is_some() {
@@ -1321,10 +1337,16 @@ fn search_precheck_level_in(
                 nodes.push(PrecheckNode {
                     parent: Some(index),
                     zone: neighbor,
-                    cost: new_cost,
+                    #[cfg(any(test, feature = "test-support"))]
                     depth: depth + 1,
                 });
-                heap.push(next, by_cost(nodes));
+                heap.push(
+                    QueuedZone {
+                        index: next,
+                        cost: new_cost,
+                    },
+                    by_cost,
+                );
             }
         }
     }
