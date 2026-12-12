@@ -24,19 +24,23 @@ def _worker(root: Path, folder: Path):
     # while sleeping. The next Git event restarts it after logout or a crash.
     os.nice(10)
     busy_since = None
+
+    def report(status):
+        cache._write(folder / 'status.json', dict(status, pid=os.getpid(), checked_unix=time.time()))
+
     with cargo_run.file_lock(folder / 'worker.lock', time.monotonic()):
         while ((folder / 'enabled').is_file() and
                cache._json(folder / 'enabled')['version'] == Path(__file__).parents[1].name):
             try:
                 sustained = busy_since is not None and time.monotonic() - busy_since >= 180
-                status = storage_maintenance.maintain(root, sustained=sustained)
+                status = storage_maintenance.maintain(root, sustained=sustained, on_queue=report)
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 status = {'state': 'error', 'error': str(error)[:500]}
-            if status['state'] == 'busy' and status['free_bytes'] < 26_000_000_000:
+            if status['state'] == 'busy' and status['free_bytes'] < storage_maintenance.QUEUE_BELOW:
                 busy_since = busy_since or time.monotonic()
             else:
                 busy_since = None
-            cache._write(folder / 'status.json', dict(status, pid=os.getpid(), checked_unix=time.time()))
+            report(status)
             time.sleep(20 if status['state'] == 'busy' else 60)
 
 

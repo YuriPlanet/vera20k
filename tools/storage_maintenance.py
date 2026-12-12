@@ -17,16 +17,26 @@ from tools import cargo_run
 # Refill with room for a build. A shortfall must never cost a warm working set.
 POLICY = cache.CachePolicy(cache_bytes=sys.maxsize, incremental_bytes=sys.maxsize,
                            min_free_bytes=30_000_000_000, free_headroom_bytes=6 * cache.GIB)
+QUEUE_BELOW = 28_000_000_000
 BACKOFF = 10 * 60
 
 
-def _open_roots(directory: Path) -> set[Path]:
-    """Protect binaries in use outside the build runner as well."""
+def _open_roots(checkouts: dict[Path, Path]) -> set[Path]:
+    """Protect apps, editors, dev servers and terminals outside the build runner."""
     files = subprocess.check_output(['/usr/sbin/lsof', '-nP', '-u', str(os.getuid()), '-Fn0'],
                                     timeout=15)
-    prefix = b'n' + os.fsencode(directory) + b'/'
-    return {directory / os.fsdecode(name[len(prefix):].split(b'/', 1)[0])
-            for name in files.split(b'\0') if name.startswith(prefix)}
+    names = {field[1:] for raw in files.split(b'\0')
+             if (field := raw.lstrip(b'\n')).startswith(b'n/')}
+    busy = set()
+    for target, checkout in checkouts.items():
+        cache_path, source = os.fsencode(target), os.fsencode(checkout)
+        # Our own build lock and unrelated caches are under the primary tree.
+        ignored = (source + b'/.git/', source + b'/target/')
+        if any(name == cache_path or name.startswith(cache_path + b'/') or name == source
+               or (name.startswith(source + b'/') and not name.startswith(ignored))
+               for name in names):
+            busy.add(target)
+    return busy
 
 
 def _cold_roots(root: Path, store: Path, now: float) -> set[Path]:
@@ -38,7 +48,7 @@ def _cold_roots(root: Path, store: Path, now: float) -> set[Path]:
     cache._plain(directory)
     if directory.stat().st_dev != root.stat().st_dev:
         return set()
-    cold = set()
+    cold = {}
     for name, entry in cache._json(registry)['roots'].items():
         target = Path(name)
         used = entry.get('last_use_unix')
@@ -54,11 +64,11 @@ def _cold_roots(root: Path, store: Path, now: float) -> set[Path]:
         times = entry.get('profile_use_unix', {})
         if any((target / profile / '.fingerprint').is_dir() and
                (not checkout.exists() or profile in times) for profile in cargo_run.HOST_PROFILES):
-            cold.add(target)
-    return cold - _open_roots(directory) if cold else set()
+            cold[target] = checkout
+    return cold.keys() - _open_roots(cold) if cold else set()
 
 
-def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False) -> dict:
+def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False, on_queue=None) -> dict:
     free = shutil.disk_usage(root).free
     if free >= POLICY.min_free_bytes:
         return {'state': 'reserve_met', 'free_bytes': free}
@@ -68,13 +78,20 @@ def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False) -> d
     if os.environ.get('CARGO_TARGET_DIR'):
         raise ValueError('Run maintenance without a target override')
     last = store / 'idle-sweep.json'
-    if not dry_run and not wait_seconds and last.exists() and 0 <= time.time() - last.stat().st_mtime < BACKOFF:
+    scheduled = not dry_run and not wait_seconds
+
+    def cooling_down():
+        return scheduled and last.exists() and 0 <= time.time() - last.stat().st_mtime < BACKOFF
+
+    if cooling_down():
         return {'state': 'cooldown', 'free_bytes': free}
     # During continuous builds an idle gap might never come. Only join the
     # regular FIFO for sustained pressure with a known cold cache. Nobody
     # already running or waiting is preempted. Recheck under the build lock.
-    if sustained and free < 26_000_000_000 and _cold_roots(root, store, time.time()):
-        wait_seconds = 600
+    if sustained and free < QUEUE_BELOW and _cold_roots(root, store, time.time()):
+        wait_seconds = 30 * 60
+        if on_queue is not None:
+            on_queue({'state': 'queued', 'free_bytes': free})
     if not wait_seconds and cargo_run.build_processes():
         return {'state': 'busy', 'free_bytes': free}
     try:
@@ -83,6 +100,8 @@ def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False) -> d
             free = shutil.disk_usage(root).free
             if free >= POLICY.min_free_bytes:
                 return {'state': 'reserve_met', 'free_bytes': free}
+            if cooling_down():
+                return {'state': 'cooldown', 'free_bytes': free}
             cold = _cold_roots(root, store, time.time())
             if not cold:
                 return {'state': 'no_idle_cache', 'free_bytes': free}
@@ -92,7 +111,10 @@ def maintain(root: Path, *, dry_run=False, wait_seconds=0, sustained=False) -> d
                     'removed_bytes': receipt['removed_allocated_bytes'],
                     'profiles': receipt.get('evicted_profiles', [])}
     except TimeoutError:
-        return {'state': 'busy', 'free_bytes': free}
+        # A long wait can span another sweep or an archive transfer.
+        free = shutil.disk_usage(root).free
+        state = 'reserve_met' if free >= POLICY.min_free_bytes else 'busy'
+        return {'state': state, 'free_bytes': free}
 
 
 def main():

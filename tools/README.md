@@ -818,12 +818,14 @@ more, it skips the cache inventory. Below 30 GB it seeks another 6 GiB of
 headroom from idle caches. It uses the build queue, existing ownership checks,
 binary dependency inspection, fresh free-space readings and a ten-minute
 cooldown between passes. It skips busy builds and tests. After three minutes
-of continuous contention below 26 GB with a cold cache available, it can wait
-its turn behind existing requests for up to ten minutes. The ordinary Cargo
+of continuous contention below 28 GB with a cold cache available, it can wait
+its turn behind existing requests for up to 30 minutes. It reports when it is
+queued and checks free space and the cooldown again on admission. The ordinary Cargo
 admission threshold stays at 12 GiB.
 
 Only registered caches in the primary target directory, unused for at
-least an hour and without open files or a build owner, enter this sweep.
+least an hour and without a build owner, enter this sweep. Open files in the
+cache or checkout, including a running development server, protect the cache.
 Live checkouts additionally require a recorded host profile use. The sweep
 cannot select recent incremental sessions to reach its target. If nothing
 qualifies, free space may remain below 30 GB. No user files, worktrees,

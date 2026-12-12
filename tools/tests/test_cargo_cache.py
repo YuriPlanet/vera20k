@@ -605,14 +605,51 @@ class CacheTests(unittest.TestCase):
     def test_maintenance_joins_fifo_only_with_sustained_pressure_and_cold_cache(self):
         self.used('debug', 7200)
         self.write('debug/.fingerprint/crate/fingerprint')
-        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=25_000_000_000)), \
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=27_000_000_000)), \
                 patch.object(storage_maintenance, '_open_roots', return_value=set()), \
                 patch.object(cargo_run, 'build_processes', return_value=['cargo']), \
                 patch.object(cargo_run, 'build_lock', side_effect=TimeoutError) as lock:
             self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'busy')
             lock.assert_not_called()
             self.assertEqual(storage_maintenance.maintain(self.root, sustained=True)['state'], 'busy')
-            lock.assert_called_once_with(self.store / 'cargo.lock', 600)
+            lock.assert_called_once_with(self.store / 'cargo.lock', 1800)
+
+    def test_queued_visit_refreshes_measurements_and_honors_a_new_sweep(self):
+        self.used('debug', 7200)
+        queued = []
+        low = SimpleNamespace(free=24_000_000_000)
+        high = SimpleNamespace(free=34_000_000_000)
+        with patch.object(cache.shutil, 'disk_usage', side_effect=[low, high]), \
+                patch.object(storage_maintenance, '_cold_roots', return_value={self.target}), \
+                patch.object(cargo_run, 'build_lock', side_effect=TimeoutError):
+            result = storage_maintenance.maintain(self.root, sustained=True, on_queue=queued.append)
+            self.assertEqual(queued, [dict(state='queued', free_bytes=low.free)])
+            self.assertEqual(result, dict(state='reserve_met', free_bytes=high.free))
+
+        @contextmanager
+        def wait_for_sweep(path, seconds):
+            cache._write(self.store / 'idle-sweep.json', {})
+            yield
+
+        with patch.object(cache.shutil, 'disk_usage', return_value=low), \
+                patch.object(storage_maintenance, '_cold_roots', return_value={self.target}), \
+                patch.object(cargo_run, 'build_lock', side_effect=wait_for_sweep), \
+                patch.object(cache, 'trim_locked', side_effect=AssertionError):
+            result = storage_maintenance.maintain(self.root, sustained=True)
+            self.assertEqual(result['state'], 'cooldown')
+
+    @unittest.skipUnless(os.name == 'posix', 'lsof process inspection')
+    def test_development_server_protects_only_its_checkout(self):
+        target = self.target.with_name('other')
+        checkouts = {self.target: self.root, target: self.root.with_name('linked')}
+        other = checkouts[target]
+        names = [other / 'launcher/node_modules/server', self.store / 'cargo.lock',
+                 self.target.with_name('unrelated') / 'debug/game', self.root.with_name(self.root.name + '2')]
+        output = b''.join(b'fcwd\0n' + os.fsencode(name) + b'\0\n' for name in names)
+        with patch.object(subprocess, 'check_output', return_value=output):
+            self.assertEqual(storage_maintenance._open_roots(checkouts), {target})
+        with patch.object(subprocess, 'check_output', return_value=b'n' + os.fsencode(self.target / 'debug/app')):
+            self.assertEqual(storage_maintenance._open_roots(checkouts), {self.target})
 
     def test_idle_maintenance_skips_open_and_locked_caches(self):
         self.used('debug', 7200)
