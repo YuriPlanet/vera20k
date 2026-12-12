@@ -61,11 +61,13 @@ pub mod sim {
 
     pub mod anim_class {
         pub mod runtime_state;
+        pub mod world_coord;
 
         pub use runtime_state::{
             AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime, COMBAT_EXPLOSION_DRAW_FLAGS,
             COMBAT_EXPLOSION_Z_ADJUST,
         };
+        pub use world_coord::AnimWorldCoord;
     }
 
     pub mod combat {
@@ -184,6 +186,14 @@ pub mod sim {
         pub use track_state::{TrackFamily, TrackInvocation, TrackProgress, invocation_budget};
     }
 
+    pub mod multiplayer_checksum {
+        pub mod retail;
+
+        pub use retail::{
+            ChecksumObject, RTTI_ANIM, RetailChecksumAccumulator, SYNC_EXEMPT_ANIM_ID,
+        };
+    }
+
     pub mod production {
         pub use vera20k_sim_base::sim::production_types;
         pub mod state;
@@ -207,6 +217,7 @@ pub mod sim {
     pub mod snapshot {
         pub mod retired_driver;
         pub mod saved_ids;
+        pub mod static_sound;
     }
 
     pub mod superweapon {
@@ -225,7 +236,15 @@ pub mod sim {
 
     pub mod world {
         pub mod frame_channel;
+        pub mod network_queue;
         #[cfg(feature = "unit-ai-split")]
         pub mod per_cell_profile;
+        pub mod sound_target;
+
+        pub use network_queue::{
+            NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,
+            NetworkQueues,
+        };
+        pub use sound_target::TriggerSoundTarget;
     }
 }
