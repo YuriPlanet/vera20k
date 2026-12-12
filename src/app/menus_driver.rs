@@ -16,6 +16,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::pause_menu::{OptionsPageOutput, PauseMenuAction};
+use crate::app::input::precedence::ScreenPage;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -1289,17 +1290,6 @@ impl App {
         apply_saved_game_effects(state, effects);
     }
 
-    pub(super) fn refresh_load_saved_game_hover(state: &mut AppState) {
-        let results = crate::app::shell_load_saved_game::handle_load_saved_game_mouse_move(
-            &state.renderer.gpu,
-            &mut state.frontend.chrome,
-            &state.shell_layout,
-            &state.match_state.input,
-            &mut state.saved_games,
-        );
-        App::apply_saved_game_input(state, results);
-    }
-
     pub(crate) fn saved_game_mouse(state: &mut AppState, pressed: bool) {
         saved_game_pointer(state, Some(pressed));
     }
@@ -1376,12 +1366,21 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
             }
             SavedGameEffect::RefreshMainMenuHover => {
                 if *state.frontend.chrome.screen() == GameScreen::MainMenu {
-                    App::refresh_load_saved_game_hover(state);
+                    App::screen_pointer(state, ScreenPage::LoadSavedGame, None);
                 }
             }
             SavedGameEffect::OpenReplays => {
                 let slide = crate::app::frontend::shell_transition::ShellSlideKind::LoadSavedGame;
-                App::leave_shell_dialog(state, slide, App::open_replays);
+                App::leave_shell_dialog(state, slide, |state| {
+                    crate::app::shell_movies_credits::open_replays(
+                        &state.renderer,
+                        &state.shell_layout,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.replays,
+                        &mut state.dialogs,
+                    );
+                });
             }
             SavedGameEffect::LeaveMainMenuLoadPage => {
                 let slide = crate::app::frontend::shell_transition::ShellSlideKind::LoadSavedGame;

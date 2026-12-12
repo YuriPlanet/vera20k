@@ -1711,10 +1711,6 @@ impl App {
             .begin_offline(SessionMode::Campaign, None);
         state.process_assets.use_own_personal_rules();
         state.shell_art.release_in_game_pictures();
-        Self::open_replays(state);
-    }
-
-    pub(super) fn open_replays(state: &mut AppState) {
         super::shell_movies_credits::open_replays(
             &state.renderer,
             &state.shell_layout,
@@ -1735,7 +1731,7 @@ impl App {
                 &state.saved_games,
             );
             if state.frontend.chrome.shell_route() == ShellRoute::LoadSavedGame {
-                Self::refresh_load_saved_game_hover(state);
+                Self::screen_pointer(state, ScreenPage::LoadSavedGame, None);
             }
         });
     }
