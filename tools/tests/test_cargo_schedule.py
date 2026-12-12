@@ -1,4 +1,5 @@
 """The compile lock remains exclusive except for a bounded pair of Cargo jobs."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import replace
 import os
@@ -257,6 +258,103 @@ class ScheduleTests(unittest.TestCase):
                 with self.assertRaises(TimeoutError), self.admit(self.other):
                     self.fail('cut ahead of a queued exclusive owner')
                 self.assertTrue(first.finish_cargo())
+
+    def test_waiting_cold_build_can_lend_one_spare_slot(self):
+        cold = self.store / 'targets/cold'
+        with ExitStack() as running:
+            first = running.enter_context(self.admit(self.target, options=['build']))
+            first.start_cargo()
+
+            def while_waiting(_delay):
+                # The cold checkout cannot join. A later warm check can,
+                # but it must pass the same safety checks as a normal peer.
+                self.idle.return_value = ['123 rustc']
+                with self.assertRaises(TimeoutError), self.admit(self.other):
+                    self.fail('overlapped unwrapped compiler')
+                self.idle.return_value = []
+                with self.admit(self.other) as check:
+                    self.assertTrue(check.joining)
+                    check.start_cargo()
+                    self.assertFalse(check.finish_cargo())
+                with self.assertRaises(TimeoutError), self.admit(self.other):
+                    self.fail('bypassed the same waiter a second time')
+                self.assertTrue(first.finish_cargo())
+                running.close()
+
+            with patch.object(schedule.time, 'sleep', side_effect=while_waiting) as wait:
+                with schedule.admission(self.store, cold, self.policy, time.monotonic()+10,
+                                        CHECK, profile='debug', labelled=False, focused=False) as next_job:
+                    self.assertFalse(next_job.joining)
+                    wait.assert_called_once()
+
+    def test_new_request_cannot_steal_the_first_free_slot(self):
+        with ExitStack() as running:
+            first = running.enter_context(self.admit(self.target, options=['build']))
+            first.start_cargo()
+
+            def release(_delay):
+                self.assertTrue(first.finish_cargo())
+                running.close()
+                with self.assertRaises(TimeoutError), self.admit(self.other):
+                    self.fail('late arrival became primary ahead of the waiting build')
+                with self.assertRaises(TimeoutError), cargo_run.build_lock(self.store / 'cargo.lock', 0):
+                    self.fail('exclusive work overtook the waiting build')
+
+            with patch.object(schedule.time, 'sleep', side_effect=release):
+                with schedule.admission(self.store, self.other, self.policy, time.monotonic()+10,
+                                        ['build'], profile='debug', labelled=False, focused=False) as next_job:
+                    self.assertFalse(next_job.joining)
+        self.assertEqual(list((self.store / 'cargo.waiters').glob('*.wait')), [])
+
+    def test_crashed_exclusive_request_does_not_block_the_queue(self):
+        code = """
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+from tools import cargo_run
+with patch.object(cargo_run, 'build_processes', return_value=[]):
+    with cargo_run.build_lock(Path(sys.argv[1]) / 'cargo.lock', 5):
+        os._exit(17)
+"""
+        child = subprocess.run([sys.executable, '-c', code, str(self.store)], timeout=15)
+        self.assertEqual(child.returncode, 17)
+        with self.admit(self.target) as first:
+            self.assertFalse(first.joining)
+        self.assertEqual(list((self.store / 'cargo.waiters').glob('*.wait')), [])
+
+    def test_benchmark_gives_queued_work_a_turn_while_recorded_tests_finish(self):
+        order = []
+
+        def wait_for_queue(length):
+            deadline = time.monotonic() + 5
+            while len(list((self.store / 'cargo.waiters').glob('*.wait'))) != length:
+                if time.monotonic() >= deadline:
+                    self.fail('request did not join the build queue')
+                time.sleep(0.01)
+
+        def benchmark():
+            with scale_bench.quiet_machine(10):
+                order.append('sample')
+
+        def compile_one():
+            with schedule.admission(self.store, self.other, self.policy, time.monotonic()+10,
+                                    CHECK, profile='debug', labelled=False, focused=False) as job:
+                job.start_cargo()
+                order.append('compile')
+                job.finish_cargo()
+
+        with patch.object(cargo_run, 'build_store', return_value=(self.store, 'test')), \
+                ThreadPoolExecutor(max_workers=2) as workers:
+            with cargo_run.recorded_test_lock(self.store, 'test'):
+                with cargo_run.file_lock(self.store / 'cargo.queue', time.monotonic()):
+                    sample = workers.submit(benchmark)
+                    wait_for_queue(1)
+                    build = workers.submit(compile_one)
+                    wait_for_queue(2)
+                build.result(timeout=5)
+                self.assertEqual(order, ['compile'])
+            sample.result(timeout=5)
+            self.assertEqual(order, ['compile', 'sample'])
 
     def test_warm_builds_still_require_space_above_the_hard_reserve(self):
         (self.target / 'debug/.fingerprint').mkdir(parents=True)

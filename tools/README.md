@@ -274,9 +274,11 @@ time. Keep timing and performance numbers on `--release`. The runner records, la
 resolves `fast` host executables as it does `release` and `debug` ones.
 
 `tools.scale_bench` takes the repository lock exclusively for every timed
-run. It waits for both Cargo and rustc to leave the machine and for tests
-started by this runner to finish. Waiting for exclusivity blocks new
-admissions once the benchmark holds the queue lock.
+run. If a recorded test is still running when the benchmark gets its turn,
+the benchmark goes to the back of the queue once, keeping the original
+deadline. This lets pending builds run during the test. On its next turn
+it waits for all compilers and recorded tests before timing. The timed
+sample itself stays exclusive.
 
 `--wait-seconds 60` bounds the wait (default one hour). Ctrl-C interrupts the
 runner. It does not kill other owners. Failed commands retain their exit code,
@@ -287,6 +289,15 @@ contents, other runs compare sizes and timestamps.
 The repository lock covers all worktrees sharing a Git directory. On POSIX
 hosts two unlabelled native builds can overlap in different worktrees.
 
+- Requests from updated runners register in arrival order, including each
+  benchmark sample. If the first waiting build cannot use a spare slot,
+  one compatible build may join the running compiler ahead of it. The
+  waiting build keeps its place for the next free primary slot. A queued
+  exclusive job at the front never offers a slot.
+- Tickets in `owned-builds/cargo.waiters` are temporary. A process lock
+  identifies a live ticket. Crashed processes are skipped, and runners
+  remove their tickets on cancellation or timeout. Older runners still
+  respect the shared locks but do not participate in ticket ordering.
 - The first build keeps its usual worker count. A focused library test or a
   single-package `check --lib` can join a debug build, check, Clippy run,
   test or a `build --profile fast --bin vera20k`. The joining job uses at
