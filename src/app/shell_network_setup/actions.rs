@@ -602,6 +602,7 @@ fn toggle(
         )
         .ok_or_else(|| anyhow::anyhow!("no setup"))?
     };
+    use crate::ui::skirmish_shell::game_options::pathfinder;
     anyhow::ensure!(current.enabled(control), "disabled checkbox");
     let mut options = session
         .network_setup()
@@ -644,6 +645,9 @@ fn toggle(
         crate::ui::multiplayer_setup::FIX_ORIGINAL_BUGS => {
             let rules = &mut options.host_rules;
             rules.fix_original_bugs = !rules.fix_original_bugs;
+        }
+        id if let Some(retail) = pathfinder::choice(id) => {
+            options.host_rules.retail_pathfinding = retail;
         }
         _ => anyhow::bail!("unknown setup checkbox"),
     }

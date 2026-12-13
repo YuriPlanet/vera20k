@@ -3,6 +3,7 @@
 //! and the Options page's Building Production Queue, which a network room's
 //! host shares, and the Options page's Original AI, which only offline games
 //! play. VERA-only.
+//! Pathfinding is chosen independently in skirmish and in each room.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
 //! it was retired for New Mod (docs/en/modding.md); `persistence::rules_profile`
@@ -77,6 +78,10 @@ pub struct PersonalRules {
     /// recorded without it reads in a build from before the switch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     fix_original_bugs: bool,
+    /// Skirmish preference or the room's choice. Old recordings and a
+    /// standard game carry no override for the default VERA20K pathfinder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    retail_pathfinding: bool,
 }
 
 impl PersonalRules {
@@ -157,6 +162,14 @@ impl PersonalRules {
         self.fix_original_bugs
     }
 
+    pub fn set_retail_pathfinding(&mut self, on: bool) {
+        self.retail_pathfinding = on;
+    }
+
+    pub fn retail_pathfinding(&self) -> bool {
+        self.retail_pathfinding
+    }
+
     pub fn set_per_factory_queues(&mut self, on: bool) {
         self.per_factory_queues = on;
     }
@@ -179,6 +192,7 @@ impl PersonalRules {
             || self.building_production_queue
             || self.original_ai
             || self.fix_original_bugs
+            || self.retail_pathfinding
             || self.per_factory_queues
     }
 
@@ -231,6 +245,9 @@ impl PersonalRules {
         if self.fix_original_bugs {
             general.push_str("FixOriginalBugs=yes\n");
         }
+        if self.retail_pathfinding {
+            general.push_str("AStarCorridor=no\n");
+        }
         if self.per_factory_queues {
             general.push_str("PerFactoryQueues=yes\n");
         }
@@ -279,6 +296,9 @@ impl PersonalRules {
         }
         if self.fix_original_bugs {
             header.push_str("FixOriginalBugs=yes\n");
+        }
+        if self.retail_pathfinding {
+            header.push_str("RetailPathfinding=yes\n");
         }
         Some(IniFile::from_str(&header).native_crc())
     }
@@ -607,6 +627,29 @@ mod tests {
         // Keys the root already sets, from a mod, stay.
         let modded = b"[Warheads]\n0=NUKE\n[NUKE]\nDeform=25%\nDeformRadius=2\n";
         assert_eq!(scenario(modded, true).1, (0.25, 3, 2));
+    }
+
+    #[test]
+    fn pathfinder_choice_reaches_scenario_rules_and_survives_recording() {
+        let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let mut own = PersonalRules::default();
+        for retail in [false, true, false] {
+            own.set_retail_pathfinding(retail);
+            let recorded = serde_json::to_value(&own).unwrap();
+            assert_eq!(recorded.get("retail_pathfinding").is_some(), retail);
+            owner.use_personal_rules(serde_json::from_value(recorded).unwrap());
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            assert_eq!(rules.general.astar_corridor, !retail);
+            assert_eq!(owner.personal_rules_compatibility_crc().is_some(), retail);
+        }
     }
 
     /// The Options box reaches the simulation through the scenario's rules,

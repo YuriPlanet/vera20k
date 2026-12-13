@@ -18,6 +18,7 @@ use crate::ui::shell::layout_data;
 use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::page::{self as page_nodes, PageEvent};
 use crate::ui::skirmish_shell::SkirmishStatics;
+use crate::ui::skirmish_shell::game_options::pathfinder;
 use vera20k_gui::shell::combobox::ComboPopup;
 use vera20k_gui::shell::list::{ListMetrics, ListScrollPart, ShellListGeometry};
 use vera20k_gui::shell::trackbar::TrackbarRange;
@@ -920,6 +921,7 @@ pub fn game_options_controls(page: RoomBox) -> Vec<u16> {
         RoomBox::GameOptions => CHECKBOXES
             .into_iter()
             .chain(SESSION_CHECKBOXES)
+            .chain(pathfinder::IDS)
             .chain(OPTION_TRACKBARS)
             .chain([TECH_LEVEL])
             .collect(),
@@ -980,6 +982,7 @@ pub struct SetupView {
     pub session_checks: [bool; 5],
     /// [`ROOM_CHECKBOXES`]' states.
     pub room_checks: [bool; 9],
+    pub retail_pathfinding: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
     /// VERA's header rows, by the row on the page.
@@ -1056,6 +1059,7 @@ impl SetupView {
             ACCEPT => !self.dialog.host && self.accept_enabled,
             0x54E | BASES if self.short_game_locked => false,
             id if CHECKBOXES.contains(&id)
+                || pathfinder::choice(id).is_some()
                 || SESSION_CHECKBOXES.contains(&id)
                 || ROOM_CHECKBOXES.contains(&id) =>
             {
@@ -1875,6 +1879,12 @@ impl MultiplayerSetupLayout {
             EMOTE => self.emote,
             GAME_OPTIONS_OK => self.game_options.map(|popup| popup.ok),
             GAME_OPTIONS_PAGE => self.game_options.map(|popup| popup.page),
+            id if pathfinder::IDS.contains(&id) => pathfinder::rect(
+                id,
+                self.game_options?.dialog,
+                self.page.scale,
+                pathfinder::ROOM_TOP,
+            ),
             SUPERWEAPON_LIMIT_CAPTION => self.game_options.map(|_| self.superweapon_limit_label),
             TECH_LEVEL_CAPTION => self.game_options.map(|_| self.tech_level_label),
             CAMPAIGN_SERIES => Some(self.mode_label),
@@ -2315,6 +2325,7 @@ fn game_options_spec() -> NodeSpec {
     };
     NodeSpec::new(NodeKind::Dialog)
         .children(option_spec(checkboxes, trackbars))
+        .children(pathfinder::widgets())
         // Its caption names the page it turns to (`props`).
         .child(node(NodeKind::Button, GAME_OPTIONS_PAGE))
         // VERA's box closes on Enter or Escape as on OK.
@@ -2434,6 +2445,9 @@ pub fn sync(
             }
             Some(rect)
         });
+        if box_page == Some(RoomBox::GameOptions) && !view.campaign {
+            pathfinder::sync(gui, root, scale, view.retail_pathfinding, view.dialog.wol());
+        }
         let nodes: Vec<(NodeId, u16)> = gui
             .tree()
             .children(root)
@@ -2764,6 +2778,12 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
             control if team_join_row(control).is_some() => SetupAction::Join { control },
             _ => return None,
         },
+        PageEvent::Toggled(control, _)
+            if let Some(retail) = pathfinder::choice(control)
+                && (retail == view.retail_pathfinding || !view.enabled(control)) =>
+        {
+            return None;
+        }
         PageEvent::Toggled(control, _) => SetupAction::Toggle { control },
         PageEvent::Picked(control, row) => SetupAction::Select {
             control,
@@ -2905,6 +2925,7 @@ mod tests {
             checks: [false; 5],
             session_checks: [false; 5],
             room_checks: [false; 9],
+            retail_pathfinding: false,
             row_icons: std::array::from_fn(|_| None),
             headers: std::array::from_fn(|_| None),
             lobby_enabled: false,
@@ -2941,6 +2962,53 @@ mod tests {
             dialog(true, SetupFlavor::Wol, true).button_label(START),
             None
         );
+    }
+
+    #[test]
+    fn pathfinder_is_shared_and_only_a_change_by_the_host_edits_the_room() {
+        for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
+            let mut view = vera_room_view();
+            view.dialog = dialog(true, flavor, true);
+            let page = RoomBox::GameOptions;
+            let pick = |view: &SetupView, id| action(view, page, PageEvent::Toggled(id, true));
+            assert_eq!(pick(&view, pathfinder::VERA), None);
+            assert_eq!(
+                pick(&view, pathfinder::RETAIL),
+                Some(SetupAction::Toggle {
+                    control: pathfinder::RETAIL
+                })
+            );
+            view.retail_pathfinding = true;
+            assert_eq!(pick(&view, pathfinder::RETAIL), None);
+            view.locked = true;
+            assert_eq!(pick(&view, pathfinder::VERA), None);
+            view.locked = false;
+            view.dialog = dialog(false, flavor, true);
+            assert_eq!(pick(&view, pathfinder::VERA), None);
+            let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
+            let ui = MultiplayerSetupState {
+                game_options: true,
+                ..Default::default()
+            };
+            let controller = widgets(&ui, &view, &layout);
+            let gui = controller.gui();
+            let root = controller.root_in(GAME_OPTIONS_BOX).unwrap();
+            for id in [pathfinder::VERA, pathfinder::RETAIL] {
+                let node = gui.find_id(root, i32::from(id)).unwrap();
+                assert_eq!(
+                    gui.get(node, Prop::Visible).unwrap(),
+                    Some(&Value::Bool(true))
+                );
+                assert_eq!(
+                    gui.get(node, Prop::Enabled).unwrap(),
+                    Some(&Value::Bool(false))
+                );
+                assert_eq!(
+                    gui.get(node, Prop::Checked).unwrap(),
+                    Some(&Value::Bool(id == pathfinder::RETAIL))
+                );
+            }
+        }
     }
 
     /// The open popup takes every press, over the room's rows too; closed,

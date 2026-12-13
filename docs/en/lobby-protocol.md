@@ -209,9 +209,9 @@ for a seat, first first, each once and at most 30; the game leaves it out while 
 waits, and the host's game seats the first when a seat frees. A lobby from before it
 refuses it in the same way; the host's game then stops queueing in that room, says so
 and sends its options again, before it turns Teams Off if the lobby still refuses. `launch.options.host_rules`, the rules a VERA room plays, is
-`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, personal_rules?:<base64>}`: the host's
-Terrain Deformation, its Superweapon Limit, its Building Production Queue and its
-[Fix Original Gameplay Bugs](original-bug-fixes.md). `personal_rules`, the host's `VERARULES.INI`
+`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, retail_pathfinding?:true, personal_rules?:<base64>}`: the host's
+Terrain Deformation, Superweapon Limit, Building Production Queue,
+[Fix Original Gameplay Bugs](original-bug-fixes.md) and Retail pathfinding. `personal_rules`, the host's `VERARULES.INI`
 in standard base64 of at most 8,192 bytes (10,924 characters), came from games before the
 file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off, and
 the object while all are; every player's match plays them in place of the player's own. A
@@ -220,16 +220,16 @@ game then turns it off, says so and sends its options again, keeping the other r
 lobby from before the Building Production Queue refuses options that carry
 `building_production_queue`; since such a lobby may list matches, the host's game turns
 the queue off on any refusal of options that carry it, says so and sends its options
-again, before anything but No Harvester Auto-Attack and Fix Original Gameplay Bugs. A lobby from before Fix Original
-Gameplay Bugs refuses options that carry `fix_original_bugs`; such a lobby lists matches
-too, so the host's game turns it off on any refusal of options that carry it, says so and
-sends its options again, before anything else.
+again. On refusal the host retries without `retail_pathfinding` first, then without
+`fix_original_bugs`, then without No Harvester Auto-Attack, and finally without the queue.
+Omitting `retail_pathfinding` selects VERA20K. Retail games are unranked and ineligible
+for survival scores. The host may switch back to VERA20K before starting to restore
+normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
 [No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
 is off, and every player's match plays it. A lobby from before it refuses options that
 carry it; such a lobby may list matches too, so the host's game turns it off on any
-refusal of options that carry it, says so and sends its options again, before anything
-but Fix Original Gameplay Bugs. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
+refusal of options that carry it, says so and sends its options again. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
 `extra_upgrade_crates`, with 400 `invalid_options`: Quick Match plays the original game.
 `launch.options.upgrade_crate_limit` (integer `2..=1024`, left out at `0`) and
 `launch.options.extra_upgrade_crates` (`true`, left out while off) carry VERA's crate switches

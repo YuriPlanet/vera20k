@@ -642,6 +642,9 @@ pub struct HostRules {
     /// options that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fix_original_bugs: bool,
+    /// The room host can opt into original movement for this match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retail_pathfinding: bool,
     /// The host's `[VERA] WasmBudget=`, 0 while unset. Left out while unset.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wasm_budget: u32,
@@ -663,6 +666,7 @@ impl HostRules {
             && self.superweapon_limit == 0
             && !self.building_production_queue
             && !self.fix_original_bugs
+            && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
     }
@@ -678,6 +682,9 @@ impl HostRules {
             superweapon_limit: own.superweapon_limit(),
             building_production_queue: own.building_production_queue(),
             fix_original_bugs: own.fix_original_bugs(),
+            // Every room starts on VERA20K, independent of the host's
+            // last skirmish. Retail makes an online game unranked.
+            retail_pathfinding: false,
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
             retired_personal_rules: None,
@@ -695,6 +702,7 @@ impl HostRules {
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
         rules.set_fix_original_bugs(self.fix_original_bugs);
+        rules.set_retail_pathfinding(self.retail_pathfinding);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
         Ok(rules)
@@ -2039,6 +2047,22 @@ mod tests {
             played.superweapon_limit(),
             crate::rules::personal_rules::SUPERWEAPON_LIMIT_MAX
         );
+    }
+
+    #[test]
+    fn pathfinding_is_a_room_choice_independent_of_previous_skirmishes() {
+        let mut own = PersonalRules::default();
+        own.set_retail_pathfinding(true);
+        let mut room = HostRules::from_own(&own);
+        assert!(room.is_empty());
+        assert!(!room.personal_rules().unwrap().retail_pathfinding());
+        assert_eq!(serde_json::to_value(&room).unwrap(), serde_json::json!({}));
+        room.retail_pathfinding = true;
+        assert!(!room.is_empty());
+        let wire = serde_json::to_value(&room).unwrap();
+        assert_eq!(wire, serde_json::json!({"retail_pathfinding": true}));
+        let received: HostRules = serde_json::from_value(wire).unwrap();
+        assert!(received.personal_rules().unwrap().retail_pathfinding());
     }
 
     /// A room carries its host's Fix Original Gameplay Bugs and every player

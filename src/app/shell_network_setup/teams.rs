@@ -53,10 +53,8 @@ pub fn lobby_refused_option(
     Some(line)
 }
 
-/// A lobby from before the room's newest options, Fix Original Gameplay
-/// Bugs, No Harvester Auto-Attack and the Building Production Queue, refuses
-/// options that carry them, whether or not it lists matches: the host turns
-/// the newest it sends off, in that order, and sends its options again.
+/// Older lobbies may refuse the latest host rules even when they list
+/// matches. Retry without the newest active override first.
 /// `None` when the refused options carried none, so the refusal stands.
 pub fn lobby_refused_newest_option(
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -72,7 +70,10 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if options.host_rules.fix_original_bugs {
+    let line = if options.host_rules.retail_pathfinding {
+        options.host_rules.retail_pathfinding = false;
+        "VERA:RetailPathfindingNotTaken"
+    } else if options.host_rules.fix_original_bugs {
         options.host_rules.fix_original_bugs = false;
         "VERA:FixOriginalBugsNotTaken"
     } else if options.no_harvester_auto_attack {
@@ -520,9 +521,8 @@ mod tests {
     use super::*;
 
     /// Any lobby that refuses options carrying the room's newest options may
-    /// be from before them, so the host drops Fix Original Gameplay Bugs, then
-    /// No Harvester Auto-Attack, then the building queue, and keeps its other
-    /// rules; a refusal of options without them stands.
+    /// be from before them. The host drops the newest one first and keeps
+    /// the other rules. A refusal of options without them stands.
     #[test]
     fn refused_newest_options_are_dropped_newest_first_and_the_other_rules_kept() {
         use crate::app::match_runtime::session::NetworkReturnContext;
@@ -534,9 +534,17 @@ mod tests {
         launch.options.host_rules.building_production_queue = true;
         launch.options.host_rules.superweapon_limit = 7;
         launch.options.host_rules.fix_original_bugs = true;
+        launch.options.host_rules.retail_pathfinding = true;
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
         room.accept_network_setup(launch, true, None, true).unwrap();
+        assert_eq!(
+            refused_newest_option(&mut room),
+            Some("VERA:RetailPathfindingNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(!options.host_rules.retail_pathfinding);
+        assert!(options.host_rules.fix_original_bugs);
         assert_eq!(
             refused_newest_option(&mut room),
             Some("VERA:FixOriginalBugsNotTaken")

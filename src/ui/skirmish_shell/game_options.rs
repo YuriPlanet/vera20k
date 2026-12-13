@@ -20,6 +20,8 @@ use vera20k_gui::shell::trackbar::TrackbarRange;
 
 use super::SkirmishShellLayout;
 
+pub mod pathfinder;
+
 /// The page's button: the room's button text.
 pub const GAME_OPTIONS_LABEL: &str = "GUI:GameOptions";
 pub const GAME_OPTIONS_HELP: &str = "VERA:SkirmishGameOptionsHelp";
@@ -129,6 +131,7 @@ pub struct MatchRules {
     pub superweapon_limit: u8,
     pub terrain_deformation: bool,
     pub fix_original_bugs: bool,
+    pub retail_pathfinding: bool,
     pub skirmish_cheats: bool,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
@@ -151,9 +154,10 @@ impl MatchRules {
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
-            GameOptionsControl::Superweapons | GameOptionsControl::Slider(_) | GameOptionsControl::Ok => {
-                None
-            }
+            GameOptionsControl::Superweapons
+            | GameOptionsControl::Pathfinding
+            | GameOptionsControl::Slider(_)
+            | GameOptionsControl::Ok => None,
         }
     }
 
@@ -202,6 +206,7 @@ pub enum GameOptionsControl {
     /// The button that opens VERA's Superweapons page.
     Superweapons,
     FixOriginalBugs,
+    Pathfinding,
     Ok,
 }
 
@@ -250,11 +255,15 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => 15,
             Self::FixOriginalBugs => 16,
             Self::Superweapons => 17,
+            Self::Pathfinding => pathfinder::CAPTION as i32,
         }
     }
 
     /// The control widget `id` is, or whose caption it is.
     fn of_id(id: i32) -> Option<Self> {
+        if pathfinder::IDS.contains(&u16::try_from(id).ok()?) {
+            return Some(Self::Pathfinding);
+        }
         GameOptionsSlider::ALL
             .into_iter()
             .find(|slider| slider_label_id(*slider) == id)
@@ -291,6 +300,7 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
             Self::Superweapons => crate::ui::skirmish_shell::superweapons::TITLE_LABEL,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
+            Self::Pathfinding => pathfinder::LABEL,
             Self::Ok => return None,
         })
     }
@@ -312,6 +322,7 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
             Self::Superweapons => crate::ui::skirmish_shell::superweapons::HELP,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
+            Self::Pathfinding => pathfinder::HELP,
             Self::Ok => return None,
         })
     }
@@ -458,8 +469,14 @@ pub fn sync(
         NodeSpec::new(NodeKind::Dialog)
             .children(labels)
             .children(controls)
+            .children(pathfinder::widgets())
     });
     page::sync_rects(gui, root, |id| {
+        if let Some(rect) =
+            pathfinder::rect(id, layout.dialog, layout.scale, pathfinder::SKIRMISH_TOP)
+        {
+            return Some(rect);
+        }
         let id = i32::from(id);
         if let Some(slider) = GameOptionsSlider::ALL
             .into_iter()
@@ -498,6 +515,13 @@ pub fn sync(
         let checked = Value::Bool(open.rules.checked(control));
         page::set(gui, root, control.id() as u16, Prop::Checked, checked);
     }
+    pathfinder::sync(
+        gui,
+        root,
+        layout.scale,
+        open.rules.retail_pathfinding,
+        false,
+    );
     Some(root)
 }
 
@@ -523,7 +547,9 @@ pub fn pointer(
         match event {
             PageEvent::Cue(cue) => cues.push(cue),
             PageEvent::Toggled(id, on) => {
-                if let Some(control) = GameOptionsControl::of_id(id.into()) {
+                if let Some(retail) = pathfinder::choice(id) {
+                    open.rules.retail_pathfinding = retail;
+                } else if let Some(control) = GameOptionsControl::of_id(id.into()) {
                     open.toggle(control, on);
                 }
             }
@@ -703,6 +729,39 @@ mod tests {
         }
         fn rules(&self) -> MatchRules {
             self.1.game_options().unwrap().rules
+        }
+    }
+
+    #[test]
+    fn pathfinder_labels_select_exactly_one_even_when_clicked_twice() {
+        let mut open = Open::new(MatchRules::default());
+        let layout = layout();
+        for (id, retail, dy) in [
+            (pathfinder::RETAIL, true, 8),
+            (pathfinder::RETAIL, true, 8),
+            (pathfinder::VERA, false, 8),
+            (pathfinder::RETAIL, true, -2),
+            (pathfinder::VERA, false, 20),
+        ] {
+            let rect = pathfinder::rect(id, layout.dialog, layout.scale, pathfinder::SKIRMISH_TOP)
+                .unwrap();
+            let (x, y) = (rect.x + 40, rect.y + dy);
+            assert_eq!(open.mouse_down(x, y), [PageCue::Checkbox]);
+            assert!(!open.mouse_up(x, y));
+            assert_eq!(open.rules().retail_pathfinding, retail);
+            assert_eq!(
+                hovered(open.0.gui()).and_then(GameOptionsControl::status_help_key),
+                Some(pathfinder::HELP)
+            );
+            let root = open.0.root_in(DIALOG).unwrap();
+            for choice in [pathfinder::VERA, pathfinder::RETAIL] {
+                let gui = open.0.gui();
+                let node = gui.find_id(root, i32::from(choice)).unwrap();
+                assert_eq!(
+                    gui.get(node, Prop::Checked).unwrap(),
+                    Some(&Value::Bool(choice == id))
+                );
+            }
         }
     }
 

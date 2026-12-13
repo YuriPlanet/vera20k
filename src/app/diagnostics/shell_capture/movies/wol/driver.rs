@@ -1785,6 +1785,19 @@ impl WolCapture {
                             == Some(crate::ui::multiplayer_setup::RoomBox::GameOptions),
                         "Game Options did not turn back to its first page"
                     );
+                    use crate::ui::skirmish_shell::game_options::pathfinder;
+                    ensure!(
+                        !setup_view(host)?.retail_pathfinding,
+                        "room inherited Retail"
+                    );
+                    for id in [pathfinder::RETAIL, pathfinder::VERA, pathfinder::RETAIL] {
+                        setup_click(host, layout.control_rect(id).context("pathfinder choice")?);
+                        ensure!(
+                            setup_view(host)?.retail_pathfinding == (id == pathfinder::RETAIL),
+                            "pathfinder selection did not reach the room"
+                        );
+                    }
+                    self.event(frame, "Game Options selected Retail pathfinding");
                 }
                 if self.target == WolTarget::ModernTeams {
                     use crate::app::input::multiplayer_setup as room_input;

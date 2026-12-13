@@ -827,6 +827,10 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_fix_original_bugs(on);
     }
 
+    pub fn set_retail_pathfinding(&mut self, on: bool) {
+        self.sources.personal_rules.set_retail_pathfinding(on);
+    }
+
     /// Experimental per-factory independent queues, read by the next scenario.
     pub fn set_per_factory_queues(&mut self, on: bool) {
         self.sources.personal_rules.set_per_factory_queues(on);
