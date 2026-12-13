@@ -52,9 +52,6 @@ const LIST_TEXT_INSET: RectPx = RectPx::new(5, 0, 5, 0);
 /// Padding inside the size and player filter combos, clear of the 2 px bevel
 /// and the right dropdown arrow.
 const FILTER_TEXT_INSET: RectPx = RectPx::new(5, 0, COMBO_ARROW_RESERVE_W, 0);
-/// Maximum visible rows in an open filter dropdown before its native scrollbar
-/// activates, keeping the upward-flipped list comfortably inside the dialog.
-const FILTER_VISIBLE_ROWS: i32 = 8;
 /// VERA: the selected map's author under the preview.
 const AUTHOR: u16 = super::CHOOSE_MAP_AUTHOR;
 const BUTTONS: [(u16, ChooseMapModalButton); 4] = [
@@ -109,7 +106,6 @@ fn spec() -> NodeSpec {
             NodeSpec::new(NodeKind::Combo)
                 .id(id.into())
                 .with(Prop::OpenAnywhere, Value::Bool(true))
-                .with(Prop::VisibleRows, Value::Int(FILTER_VISIBLE_ROWS))
                 .with(Prop::TextInset, Value::Rect(FILTER_TEXT_INSET))
         }))
         // The column's captions sit centred in the buttons.
@@ -130,9 +126,9 @@ fn spec() -> NodeSpec {
                 .tooltip(""),
         )
         .children(HEADINGS.map(|(id, ..)| text(id, centred.clone())))
-        // Centred in the two-line credit band beneath the preview bezel so
-        // short credits sit cleanly in the middle and long names wrap evenly.
-        .child(text(AUTHOR, centred))
+        // Keep dimensions on the first visible line even if a long author
+        // wraps beyond the two lines available under the preview.
+        .child(text(AUTHOR, align(ShellAlign::H_CENTER)))
 }
 
 /// Puts the chooser's dialog on top of the controller (dropping whatever a
@@ -333,7 +329,7 @@ pub fn shown_texts<'a>(
     HEADINGS
         .map(|(id, ..)| (id, true))
         .into_iter()
-        .chain([(AUTHOR, true)])
+        .chain([(AUTHOR, false)])
         .filter_map(|(id, centred)| match page::get(gui, root, id, Prop::Text) {
             Some(Value::Text(text)) if !text.is_empty() => {
                 Some((text.as_str(), layout.rect(id), centred))

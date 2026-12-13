@@ -1235,8 +1235,13 @@ mod tests {
 
     #[test]
     fn size_and_capacity_dropdowns_accept_pointer_selections() {
+        for (width, height) in [(640, 480), (800, 600)] {
+            check_filter_selection(compute_choose_map_modal_layout(width, height));
+        }
+    }
+
+    fn check_filter_selection(layout: ChooseMapModalLayout) {
         use crate::ui::skirmish_shell::{choose_map_page, page::Pointer};
-        let layout = compute_choose_map_modal_layout(800, 600);
         let modes = stock_skirmish_modes();
         let mut controller = crate::ui::shell::controller::DialogController::default();
         let mut modal =
@@ -1262,11 +1267,14 @@ mod tests {
                 "filter {index} popup {:?} must stay above the status bar",
                 popup.rect
             );
-            if index == 1 {
-                assert_eq!(popup.visible_rows, 8);
-                assert!(popup.scrollbar().is_some());
-            }
-            let row = popup.row_rect(1).unwrap();
+            assert!(popup.scrollbar().is_none());
+            let option = if index == 1 {
+                // Even two-player maps must be reachable without scrolling.
+                map_browser::CAPACITIES.len() - 1
+            } else {
+                1
+            };
+            let row = popup.row_rect(option).unwrap();
             for at in [Pointer::Move, Pointer::Down, Pointer::Up] {
                 choose_map_page::pointer(
                     &mut controller,
@@ -1280,7 +1288,8 @@ mod tests {
                 );
             }
         }
-        assert_eq!((modal.filters.size, modal.filters.players), (1, 1));
+        assert_eq!(modal.filters.size, 1);
+        assert_eq!(map_browser::CAPACITIES[modal.filters.players], 2);
     }
 
     /// The wheel over Choose Map's map list scrolls it three rows a notch, up
