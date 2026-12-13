@@ -535,7 +535,7 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             hot.stage_mut(),
             mission,
             200,
-            false,
+            None,
             rules
                 .object(row["building"].as_str().unwrap())
                 .unwrap()
