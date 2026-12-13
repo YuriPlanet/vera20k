@@ -1584,7 +1584,8 @@ command stream above is an intentional adaptation.
   per-building superweapon launch. Record 0x36 carries one
   player's dropship loadout as a count and up to fifteen candidate indices in
   a 16-byte body. It is positional: entry `k` is slot `k` (dropship `k / 5`),
-  255 an empty slot. The 0x33 body is a native House slot byte, an
+  255 an empty slot, 254 the map's fixed unit kept in that slot, 200 + n the
+  dropship's initial unit n, and any value below 200 a candidate index. The 0x33 body is a native House slot byte, an
   inner economic opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
