@@ -179,10 +179,7 @@ impl BombList {
         );
         for &carrier in &self.carriers {
             debug_assert!(
-                substrate
-                    .entities
-                    .get(carrier)
-                    .is_some_and(GameEntity::is_object_alive),
+                substrate.entities.is_object_alive(carrier),
                 "the authoritative bomb record outlives carrier {carrier}"
             );
         }
@@ -198,8 +195,8 @@ pub(crate) fn bomb_fuse_expired(
     session: &ScenarioSession,
     carrier: u64,
 ) -> bool {
-    entities.get(carrier).is_some_and(|entity| {
-        !entity.lifecycle.in_limbo()
+    entities.status(carrier).is_some_and(|status| {
+        !status.in_limbo()
             && bombs
                 .record(carrier)
                 .is_some_and(|bomb| bomb.expired(session.binary_frame() as i32))
@@ -507,8 +504,8 @@ pub fn bomb_ticking_coord(
     bombs: &BombList,
     carrier: u64,
 ) -> Option<AnimWorldCoord> {
-    let entity = entities.get(carrier)?;
-    (bombs.has_bomb(carrier) && !entity.lifecycle.in_limbo())
+    let (entity, status) = entities.get_with_status(carrier)?;
+    (bombs.has_bomb(carrier) && !status.in_limbo())
         .then(|| Simulation::movement_sound_world(entity))
 }
 
@@ -545,10 +542,10 @@ impl Simulation {
         // 0x00438C7C..0x00438C99: a valid retained cue in limbo calls
         // VocHandle::StopAndClear405D40 before the visibility countdown.
         for &carrier in &bombs.carriers {
-            let Some(entity) = substrate.entities.get(carrier) else {
+            let Some((entity, status)) = substrate.entities.get_with_status(carrier) else {
                 continue;
             };
-            if entity.lifecycle.in_limbo()
+            if status.in_limbo()
                 && bombs
                     .record(carrier)
                     .is_some_and(|bomb| bomb.ticking_sound.is_some())
@@ -575,8 +572,8 @@ impl Simulation {
         // object whose type has a nonzero BombSight (`0x006F6D70`), `Limbo`
         // takes it out (`0x006F6B7A`). Coordinates are GetCoords (`vt+0x48`).
         let mut detectors = Vec::new();
-        for entity in substrate.entities.values() {
-            if entity.lifecycle.in_limbo() || !entity.lifecycle.object_alive() {
+        for (entity, status) in substrate.entities.values_with_status() {
+            if status.in_limbo() || !status.is_object_alive() {
                 continue;
             }
             let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -585,20 +582,20 @@ impl Simulation {
             if object.bomb_sight != 0 {
                 detectors.push((
                     house_bit(order, entity.owner()),
-                    object_get_coords(entity, resolved_terrain.as_ref()),
+                    object_get_coords(entity, status.on_bridge(), resolved_terrain.as_ref()),
                     object.bomb_sight.wrapping_shl(8),
                 ));
             }
         }
         let mut refreshed = Vec::with_capacity(bombs.carriers.len());
         for &carrier in &bombs.carriers {
-            let Some(entity) = substrate.entities.get(carrier) else {
+            let Some((entity, status)) = substrate.entities.get_with_status(carrier) else {
                 continue;
             };
             let Some(bomb) = bombs.records.get(&carrier) else {
                 continue;
             };
-            let center = object_get_coords(entity, resolved_terrain.as_ref());
+            let center = object_get_coords(entity, status.on_bridge(), resolved_terrain.as_ref());
             let mut seen_by = house_bit(order, bomb.planter_house);
             for &(house, detector, range) in &detectors {
                 if seen_by & house == 0 && within_bomb_sight(detector, center, range) {
@@ -657,10 +654,10 @@ pub(crate) fn bomb_attach(
     let live = |id| {
         substrate
             .entities
-            .get(id)
-            .filter(|entity| entity.lifecycle.object_alive())
+            .get_with_status(id)
+            .filter(|(_, status)| status.is_object_alive())
     };
-    let Some(planter_entity) = live(planter) else {
+    let Some((planter_entity, _)) = live(planter) else {
         return;
     };
     if !ares && planter_entity.category() != EntityCategory::Infantry {
@@ -670,15 +667,18 @@ pub(crate) fn bomb_attach(
     let Some(target) = target else {
         return;
     };
-    let Some(carrier) = live(target) else {
+    let Some((carrier, carrier_status)) = live(target) else {
         return;
     };
     if bombs.records.contains_key(&target) {
         return;
     }
     let position = carrier.position;
-    let world_z_leptons =
-        crate::sim::movement::ground_pose::object_world_z_leptons(carrier, terrain);
+    let world_z_leptons = crate::sim::movement::ground_pose::object_world_z_leptons(
+        carrier,
+        carrier_status.on_bridge(),
+        terrain,
+    );
     let start_frame = binary_frame as i32;
     // `BombListClass::Attach`'s inlined constructor (`0x00438EFD`):
     // capture the bound cue only after the attach gates admit the bomb.
@@ -1080,8 +1080,8 @@ impl Simulation {
     ) -> Option<BombBlast> {
         let bomb = bombs.records.remove(&carrier)?;
         bombs.carriers.remove(&carrier);
-        let entity = substrate.entities.get(carrier)?;
-        if entity.lifecycle.in_limbo() {
+        let (entity, status) = substrate.entities.get_with_status(carrier)?;
+        if status.in_limbo() {
             log::info!("BOMB {carrier} went off in limbo, silently");
             // The limbo branch joins Detonate's VocHandle405FD0 tail
             // (0x00438759 -> 0x00438989..0x00438995).
@@ -1120,7 +1120,7 @@ impl Simulation {
                 bridge_hut,
             )
         };
-        let location = object_location(entity, resolved_terrain.as_ref());
+        let location = object_location(entity, status.on_bridge(), resolved_terrain.as_ref());
         Some(BombBlast {
             source: bomb.planter.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
             location: ProjectileCoord::new(location.x, location.y, location.z),
@@ -1140,14 +1140,14 @@ impl Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(carrier) else {
+        let Some(status) = self.substrate.entities.status(carrier) else {
             return false;
         };
         let expired = self
             .bombs
             .record(carrier)
             .is_some_and(|bomb| bomb.expired(self.session.binary_frame() as i32));
-        if !expired || entity.lifecycle.in_limbo() {
+        if !expired || status.in_limbo() {
             return false;
         }
         self.bomb_detonate(carrier, rules, overlay_registry, frame_effects)

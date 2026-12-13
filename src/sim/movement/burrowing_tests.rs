@@ -99,9 +99,11 @@ fn below_ground_drive_routes_through_burrowable_cell_then_resumes_object_target(
         &rules,
         &mut FrameEffects::default(),
     );
+    let (mover_entity, mover_status) = sim.substrate.entities.get_with_status(mover).unwrap();
     assert_eq!(
         super::air_movement::current_fly_height(
-            sim.substrate.entities.get(mover).unwrap(),
+            mover_entity,
+            mover_status.on_bridge(),
             sim.resolved_terrain(),
         ),
         -1

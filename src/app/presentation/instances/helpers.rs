@@ -914,7 +914,7 @@ mod tests {
                     fog.mark_visible_for_owner(local, cell[0], cell[1]);
                 }
             }
-            let mut building = GameEntity::new_at_frame_zero_for_test(
+            let (building, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 7,
                 top[0],
                 top[1],
@@ -928,18 +928,24 @@ mod tests {
                 0,
                 false,
             );
-            building
-                .lifecycle
+            let status = hot.status_mut_for_test();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["active"].as_bool().unwrap_or(true));
-            building
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
             let coord = crate::sim::movement::ground_pose::position_world_coord(&building.position);
             assert_eq!(
                 serde_json::json!([coord.x, coord.y, coord.z]),
                 native["object_coords"]
             );
-            let building = ObjectRecord::of_test(&building);
+            let building = ObjectRecord::of_test_in_with_row(
+                &building,
+                hot,
+                None,
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+            );
             let admitted = |purpose| {
                 tactical_entity_admission(
                     purpose,
@@ -1002,7 +1008,7 @@ mod tests {
                 "aircraft" => EntityCategory::Aircraft,
                 other => panic!("unexpected native class {other}"),
             };
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 7,
                 10,
                 20,
@@ -1016,11 +1022,12 @@ mod tests {
                 0,
                 true,
             );
-            entity
-                .lifecycle
+            let status = hot.status_mut_for_test();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
             // Native fixture supplies its coordinate independently of class
             // construction; match it rather than testing Infantry's default slot.
@@ -1050,7 +1057,12 @@ mod tests {
             if revealed {
                 fog.mark_visible_for_owner(local, 10, 20);
             }
-            let entity = ObjectRecord::of_test(&entity);
+            let entity = ObjectRecord::of_test_in_with_row(
+                &entity,
+                hot,
+                None,
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+            );
             let admitted = |purpose| {
                 tactical_entity_admission(
                     purpose,
@@ -1085,7 +1097,7 @@ mod tests {
         *sim.fog_mut_for_test() = FogState::new(64, 64);
         let owner = sim.intern("Americans");
         let type_ref = sim.intern("BEAG");
-        let mut aircraft = GameEntity::new_at_frame_zero_for_test(
+        let (mut aircraft, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             40,
             40,
@@ -1101,8 +1113,10 @@ mod tests {
         );
         aircraft.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
         aircraft.position.set_exact_z_leptons_for_test(Some(900));
-        aircraft.lifecycle.set_in_limbo_for_test(true);
-        sim.entities_mut_for_test().insert(aircraft);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
+        sim.entities_mut_for_test().insert_pair((aircraft, hot));
         sim.reveal(1);
         // A headless Reveal commits no exact Z; lift the aircraft back to 900
         // and resubmit its display, as a takeoff does.
@@ -1182,6 +1196,7 @@ mod tests {
                 5,
                 true,
             )
+            .0
         };
         let enemy_entity = entity(enemy);
         let own_entity = entity(viewer);
@@ -1274,10 +1289,10 @@ mod tests {
         };
         let building = sim
             .entities_mut_for_test()
-            .insert(object(1, EntityCategory::Structure));
+            .insert_pair(object(1, EntityCategory::Structure));
         let unit = sim
             .entities_mut_for_test()
-            .insert(object(2, EntityCategory::Unit));
+            .insert_pair(object(2, EntityCategory::Unit));
         let mut fog = FogState::new(16, 16);
         // Seen once, out of current sight now.
         fog.set_ground_bits_for_test(viewer, 3, 3, 0x08);
@@ -1298,7 +1313,7 @@ mod tests {
             "AMERICANS".to_string(),
             std::collections::BTreeSet::from(["FRENCH".to_string()]),
         );
-        let own_building = sim.entities_mut_for_test().insert(
+        let own_building = sim.entities_mut_for_test().insert_pair(
             GameEntity::new_at_frame_zero_for_test(
                 3,
                 3,
@@ -1314,7 +1329,7 @@ mod tests {
                 false,
             ),
         );
-        let allied_building = sim.entities_mut_for_test().insert(
+        let allied_building = sim.entities_mut_for_test().insert_pair(
             GameEntity::new_at_frame_zero_for_test(
                 4,
                 3,
@@ -1348,7 +1363,7 @@ mod tests {
         // A multi-cell enemy building scouted from the south-east (anchor still
         // shrouded) stays visible while any footprint cell is explored and
         // unfogged, then hides once FogCell stamps every occupied cell.
-        let mut big = GameEntity::new_at_frame_zero_for_test(
+        let (mut big, big_hot) = GameEntity::new_at_frame_zero_for_test(
             5,
             6,
             6,
@@ -1365,7 +1380,7 @@ mod tests {
         big.seldom
             .type_facts
             .set_foundation_for_test("2x2".to_string().into());
-        let big_id = sim.entities_mut_for_test().insert(big);
+        let big_id = sim.entities_mut_for_test().insert_pair((big, big_hot));
         let big_pos = Position::new(6, 6, 0, None, Default::default(), Default::default());
         for &(x, y) in &[(6, 6), (7, 6), (6, 7), (7, 7)] {
             sim.fog_mut_for_test()
@@ -1577,8 +1592,8 @@ mod tests {
             "startup fog_of_war must freeze the building in FogState"
         );
 
-        let entity = sim.entities().get(bldg_id).unwrap();
-        let record = ObjectRecord::of_test_in(entity, sim.resolved_terrain(), &rules);
+        let (entity, hot) = sim.entities().get_with_hot(bldg_id).unwrap();
+        let record = ObjectRecord::of_test_in_with_row(entity, hot, sim.resolved_terrain(), &rules);
         let projection = fog_radar_projection();
 
         // Living viewer under FogOfWar=true: live fogged building is hidden

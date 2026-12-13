@@ -56,7 +56,7 @@ pub fn placement_preview_for_owner_with_overlays(
     ry: u16,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<BuildingPlacementPreview> {
-    let obj = rules.object(type_id)?;
+    let obj = rules.object_in_category(ObjectCategory::Building, type_id)?;
     let (width, height) = obj.foundation.dimensions();
     // One fork covers admission, ground/shroud reads and wall filler queries;
     // none of the cursor's nested lookups may stamp simulation's live Dummy.
@@ -359,12 +359,14 @@ pub fn place_production_with_overlays<'k>(
     // there is no requested-type/held-type equality test.
     let (category, cell, selection) = match request {
         ProductionPlacement::Building { type_id, cell } => {
-            let Some(object) = sim.interner.key_object_type(type_id, rules) else {
-                return Err(CommandRefusal::Other);
-            };
-            if object.category != ObjectCategory::Building {
-                return Err(CommandRefusal::Other);
+            let object = match type_id {
+                InternKey::Id(id) => {
+                    sim.interner
+                        .object_type_in_category(id, ObjectCategory::Building, rules)
+                }
+                InternKey::Name(name) => rules.object_in_category(ObjectCategory::Building, name),
             }
+            .ok_or(CommandRefusal::Other)?;
             let Some(mut selection) = super::ProductionSelection::for_type(rules, object) else {
                 return Err(CommandRefusal::Other);
             };
@@ -545,10 +547,12 @@ pub fn place_production_with_overlays<'k>(
             // Source: factory_infantry_output native notification controls;
             // a fallback GI can occupy14,15 while radar6 names15,15.
             if owner_is_human(&sim.session, &sim.houses, owner_id)
-                && let Some(factory_entity) = sim.substrate.entities.get(producer)
+                && let Some((factory_entity, factory_status)) =
+                    sim.substrate.entities.get_with_status(producer)
             {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
                     factory_entity,
+                    factory_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 sim.sound_events
@@ -1061,7 +1065,7 @@ fn evaluate_building_placement(
         overlays,
         rules,
         owner,
-        rules.object(type_id),
+        rules.object_in_category(ObjectCategory::Building, type_id),
         rx,
         ry,
         overlay_registry,
@@ -1294,9 +1298,14 @@ impl Simulation {
         }
         let owner_name = self.interner.resolve(owner);
         let mut cells = std::collections::BTreeSet::new();
-        for entity in self.substrate.entities.values() {
+        for (entity, status) in self
+            .substrate
+            .entities
+            .values_of_category_with_status(EntityCategory::Structure)
+        {
             if !entity_provides_build_area(
                 entity,
+                status,
                 &self.interner,
                 &self.session,
                 &self.house_alliances,
@@ -1433,6 +1442,7 @@ fn accepts_upgrade_at(
 /// placement outline so the drawn area cannot drift from the real query.
 fn entity_provides_build_area(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
@@ -1440,10 +1450,7 @@ fn entity_provides_build_area(
     owner: &str,
 ) -> bool {
     // A dying structure provides no build-area adjacency during its window.
-    if entity.death.is_dying()
-        || entity.lifecycle.in_limbo()
-        || entity.category() != EntityCategory::Structure
-    {
+    if status.is_dying() || status.in_limbo() {
         return false;
     }
     let ares = rules.ares_form();
@@ -1505,8 +1512,8 @@ pub fn is_within_build_area(
     if placed_adjacent < 0 {
         return false;
     }
-    for e in entities.values() {
-        if !entity_provides_build_area(e, interner, session, alliances, rules, owner) {
+    for (e, status) in entities.values_of_category_with_status(EntityCategory::Structure) {
+        if !entity_provides_build_area(e, status, interner, session, alliances, rules, owner) {
             continue;
         }
         //4A8F21..4A8FB9 uses declared dimensions for the placed ring;

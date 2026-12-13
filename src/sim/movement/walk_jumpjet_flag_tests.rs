@@ -122,7 +122,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
     failed_path_receiver(&mut sim, id, &rules);
     let actor = sim.entities().get(id).unwrap();
     assert!(actor.navigation.nav_com().is_none());
-    assert!(actor.attack_target.target().is_none());
+    assert!(sim.entities().attack_target_of(id).is_none());
     assert!(
         actor
             .locomotor

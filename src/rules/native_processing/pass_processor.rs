@@ -47,7 +47,7 @@ const SIDE_LIMIT: usize = 1 << u8::BITS;
 
 /// VERA indexes Countries in two bytes (`CountryIdx`); gamemd's array has no
 /// bound. A VERA20k bound.
-const COUNTRY_LIMIT: usize = 1 << u16::BITS;
+pub(super) const COUNTRY_LIMIT: usize = 1 << u16::BITS;
 
 /// The longest `[Sides]` membership list VERA builds: one entry per Country
 /// VERA can hold. gamemd keeps duplicates and has no bound, so a Side that

@@ -339,7 +339,7 @@ impl Simulation {
         use crate::sim::components::NavTargetRef;
         use crate::sim::movement::ground_pose::object_get_coords;
         use crate::util::native_x87::distance_3d_leptons;
-        let Some(actor) = self.substrate.entities.get(actor_id) else {
+        let Some((actor, actor_status)) = self.substrate.entities.get_with_status(actor_id) else {
             return Ok(VehicleCaptureOutcome::default());
         };
         if actor.category() != EntityCategory::Infantry {
@@ -362,7 +362,8 @@ impl Simulation {
         }) {
             return Ok(VehicleCaptureOutcome::default());
         }
-        let Some(target) = self.substrate.entities.get(target_id) else {
+        let Some((target, target_status)) = self.substrate.entities.get_with_status(target_id)
+        else {
             return Ok(VehicleCaptureOutcome::default());
         };
         if target.category() != EntityCategory::Unit
@@ -387,8 +388,16 @@ impl Simulation {
             Some(actor_id),
             rules,
         )?;
-        let from = object_get_coords(actor, self.map.resolved_terrain.as_ref());
-        let to = object_get_coords(target, self.map.resolved_terrain.as_ref());
+        let from = object_get_coords(
+            actor,
+            actor_status.on_bridge(),
+            self.map.resolved_terrain.as_ref(),
+        );
+        let to = object_get_coords(
+            target,
+            target_status.on_bridge(),
+            self.map.resolved_terrain.as_ref(),
+        );
         let xyz = |point: crate::sim::components::DriveCoord| [point.x, point.y, point.z];
         let distance = distance_3d_leptons(xyz(from), xyz(to));
         if approach.z.wrapping_sub(from.z).wrapping_abs()
@@ -649,8 +658,8 @@ pub fn click_order_receivers(entities: &EntityStore, selection: &[u64], ares: bo
         .iter()
         .copied()
         .filter(|&id| {
-            !entities.get(id).is_some_and(|entity| {
-                entity.berserk.is_active() || (ares && entity.deactivated.is_offline())
+            !entities.get_with_status(id).is_some_and(|(entity, status)| {
+                entity.berserk.is_active() || (ares && status.is_offline())
             })
         })
         .collect()
@@ -790,7 +799,7 @@ pub fn unit_repair_action_with(
     {
         return None;
     }
-    let target = entities.get(target_id)?;
+    let (target, target_core) = entities.get_with_core(target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules)?;
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(UnitRepairAction::Move);
@@ -818,6 +827,7 @@ pub fn unit_repair_action_with(
         actor_id,
         target_id,
         target,
+        target_core,
         target_type,
         rules,
     )
@@ -831,9 +841,11 @@ fn vanilla_unit_heal_arm(
     actor_id: u64,
     target_id: u64,
     target: &crate::sim::game_entity::GameEntity,
+    target_core: crate::sim::entity_store::HotCore,
     target_type: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
 ) -> Option<UnitRepairAction> {
+    let target_status = target_core.status();
     // The target's vt+80 (`0x0073FDBD`); every GameEntity is a Techno
     // (vt+7C).
     let vehicle = crate::sim::combat::vehicle_like(
@@ -845,12 +857,14 @@ fn vanilla_unit_heal_arm(
                 let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
                 crate::sim::movement::air_movement::is_low_flying_in_query(
                     target,
+                    target_status,
                     &cells,
                     Some((rules, interner)),
                 )
             } else {
                 crate::sim::movement::air_movement::is_low_flying(
                     target,
+                    target_status,
                     None,
                     Some((rules, interner)),
                 )
@@ -867,7 +881,7 @@ fn vanilla_unit_heal_arm(
         return None;
     }
     // Rules+16F8 is the fixed 1.0 threshold, not an INI condition key.
-    (!target.health.is_full(target_type.strength)).then_some(UnitRepairAction::Repair)
+    (!target_core.health().is_full(target_type.strength)).then_some(UnitRepairAction::Repair)
 }
 
 /// `0x0073FDE1..0x0073FE06`: an Aircraft (WhatAmI 2) whose GetCoords
@@ -914,7 +928,10 @@ fn ares_heal_verses_positive(
     target_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(target)) = (entities.get(actor_id), entities.get(target_id)) else {
+    let (Some((actor_slot, actor)), Some(target)) = (
+        entities.get_in_hot_slot(actor_id),
+        entities.get(target_id),
+    ) else {
         return false;
     };
     let (Some(actor_type), Some(target_type)) = (
@@ -928,7 +945,7 @@ fn ares_heal_verses_positive(
         rules,
         actor,
         actor_type,
-        &combat::combat_weapon::attacker_facts(actor, actor_type),
+        &combat::combat_weapon::attacker_facts(actor, entities.mission_at(actor_slot), actor_type),
         Some(&combat::TargetKind::Entity(target_id)),
         entities,
         terrain_objects,
@@ -982,9 +999,9 @@ fn ares_unit_heal_arm(
     if target_id == actor_id || keys.force_move {
         return select;
     }
-    let target = entities.get(target_id)?;
+    let (target, target_core) = entities.get_with_core(target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules)?;
-    if target.health.is_full(target_type.strength)
+    if target_core.health().is_full(target_type.strength)
         || aircraft_rests_on_building(occupancy, terrain, target)
         || !ares_heal_verses_positive(
             entities,
@@ -1154,7 +1171,7 @@ pub fn infantry_heal_action_with(
     {
         return None;
     }
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, target_core)) = entities.get_with_core(target_id) else {
         return terrain_objects
             .get(target_id)
             .map(|_| InfantryHealAction::AttackSupport);
@@ -1163,7 +1180,7 @@ pub fn infantry_heal_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(InfantryHealAction::AttackSupport);
     }
-    let damaged = !target.health.is_full(target_type.strength);
+    let damaged = !target_core.health().is_full(target_type.strength);
     let infantry = target.category() == EntityCategory::Infantry;
     if rules.ares() {
         if damaged
@@ -1337,7 +1354,7 @@ fn unit_building_click_action_with(
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
     let actor = entities.get(actor_id)?;
-    let target = entities.get(target_id)?;
+    let (target, target_status) = entities.get_with_status(target_id)?;
     if actor.category() != EntityCategory::Unit
         || !control.can_order(actor.owner())
         || !combat::combat_weapon::is_ally_by_object(
@@ -1346,7 +1363,7 @@ fn unit_building_click_action_with(
             target.owner(),
             actor.owner(),
         )
-        || target.is_warped_out()
+        || target_status.is_warped_out()
         || target.category() != EntityCategory::Structure
         || crate::sim::radio::receive::can_load_query(
             occupancy,
@@ -1710,7 +1727,7 @@ fn passenger_click_action(
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
     let actor = entities.get(actor_id)?;
-    let target = entities.get(target_id)?;
+    let (target, target_status) = entities.get_with_status(target_id)?;
     let infantry = match actor.category() {
         EntityCategory::Infantry => true,
         EntityCategory::Unit => false,
@@ -1739,7 +1756,7 @@ fn passenger_click_action(
         actor.owner(),
         target.owner(),
     ) || !control.can_order(actor.owner())
-        || target.is_warped_out()
+        || target_status.is_warped_out()
         || target.is_warping_in()
         || (!infantry && actor_id == target_id)
         || (target_obj.passengers <= 0 && !tunnel && !hospital_entry && !armory_entry)
@@ -1874,10 +1891,10 @@ pub fn unit_self_deploy_site_refused(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> bool {
     use crate::rules::locomotor_type::SpeedType;
-    let Some(entity) = substrate
+    let Some((entity, status)) = substrate
         .entities
-        .get(id)
-        .filter(|entity| entity.category() == EntityCategory::Unit)
+        .get_with_status(id)
+        .filter(|(entity, _)| entity.category() == EntityCategory::Unit)
     else {
         return false;
     };
@@ -1920,7 +1937,7 @@ pub fn unit_self_deploy_site_refused(
     if object.is_simple_deployer
         || object.passengers <= 0
         || entity.bunker.link().installed_in().is_some()
-        || entity.on_bridge()
+        || status.on_bridge()
     {
         return false;
     }
@@ -1958,7 +1975,11 @@ pub fn unit_self_deploy_site_refused(
         });
     stranded
         || (object.speed_type != SpeedType::Hover
-            && crate::sim::movement::air_movement::current_fly_height(entity, terrain) != 0)
+            && crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) != 0)
 }
 
 impl Simulation {
@@ -2256,12 +2277,13 @@ fn techno_controllable_for(
     if !player_actor(actor.owner()) || actor.bunker.link().installed_in().is_some() {
         return false;
     }
+    let status = entities.status_at(slot);
     if object.spawned
         || actor.parasite.is_paralyzed(session.binary_frame())
-        || actor.is_warped_out()
+        || status.is_warped_out()
         || actor.is_warping_in()
         || actor.seldom.slave.owner().is_some()
-        || actor.deactivated.is_offline()
+        || status.is_offline()
         // Firestorm 2.0 `Can_Player_Move` 0x00631E40 asks Is_Immobilized,
         // which also holds a webbed infantryman (`0x004D5B10`).
         || actor.is_immobilized(
@@ -2378,7 +2400,7 @@ fn techno_active_for(
     };
     // Firestorm 2.0 `Can_Player_Fire` 0x00632160 asks Is_Immobilized,
     // which also refuses a webbed infantryman (`0x004D5B10`).
-    !actor.deactivated.is_offline()
+    !entities.status_at(slot).is_offline()
         && !actor.is_immobilized(binary_frame as i32, entities.unit_death_counter_at(slot))
         && player_actor(actor.owner())
         && interner
@@ -2405,7 +2427,7 @@ pub(crate) fn ares_engineer_enemy_building_action(
 ) -> EngineerBuildingAction {
     let allow_damage = !session.uses_campaign_world()
         && (session.execution_topology().is_lockstep() || session.game_options().multi_engineer);
-    let Some(building) = entities.get(building_id) else {
+    let Some((building, building_core)) = entities.get_with_core(building_id) else {
         return EngineerBuildingAction::Capture;
     };
     let Some(object) = interner.object_type(building.type_ref(), rules) else {
@@ -2415,7 +2437,7 @@ pub(crate) fn ares_engineer_enemy_building_action(
     let tech = houses
         .get(&building.initial_owner())
         .is_some_and(|house| house.multiplay_passive());
-    let ratio = building.health.current() as f32 / object.strength as f32;
+    let ratio = building_core.health().current() as f32 / object.strength as f32;
     if allow_damage
         && (!tech || !globals.engineer_always_capture_tech)
         && f32::from_bits(rules.general.engineer_capture_level.bits()) < ratio
@@ -2499,14 +2521,15 @@ impl Simulation {
         target_id: u64,
         rules: &RuleSet,
     ) -> Option<EngineerBuildingAction> {
-        let actor = self.substrate.entities.get(actor_id)?;
+        let (actor, actor_core) = self.substrate.entities.get_with_core(actor_id)?;
         if actor.category() != EntityCategory::Infantry
             || !self.object_type(actor.type_ref(), rules)?.engineer
             || !control.can_order(actor.owner())
         {
             return None;
         }
-        let target = self.substrate.entities.get(target_id)?;
+        let (target, target_core) = self.substrate.entities.get_with_core(target_id)?;
+        let target_status = target_core.status();
         if target.category() != EntityCategory::Structure {
             return None;
         }
@@ -2532,7 +2555,7 @@ impl Simulation {
                 .get(&target.owner())
                 .is_some_and(|house| house.multiplay_passive())
                 && object.can_be_occupied
-                && !target.is_warped_out();
+                && !target_status.is_warped_out();
             if !allied && !passive_occupation {
                 if !object.capturable {
                     return None;
@@ -2556,7 +2579,7 @@ impl Simulation {
                         if matches!(
                             X87::compare(
                                 X87::load_f32(rules.general.engineer_capture_level),
-                                target.health.ratio(object.strength),
+                                target_core.health().ratio(object.strength),
                             ),
                             MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
                         ) {
@@ -2569,8 +2592,8 @@ impl Simulation {
             }
             //ConditionGreen is the native forced1.0, not an authored key.
             if object.hospital
-                && !actor
-                    .health
+                && !actor_core
+                    .health()
                     .is_full(self.object_type(actor.type_ref(), rules)?.strength)
             {
                 return Some(EngineerBuildingAction::EnterHospital);
@@ -2591,7 +2614,7 @@ impl Simulation {
                 return Some(EngineerBuildingAction::Repair(true));
             }
             let full = matches!(
-                target.health.compare_ratio(object.strength, 1.0),
+                target_core.health().compare_ratio(object.strength, 1.0),
                 crate::util::native_x87::MaskedX87Ordering::Equal
                     | crate::util::native_x87::MaskedX87Ordering::Unordered
             );
@@ -2605,6 +2628,7 @@ impl Simulation {
         }
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             target,
+            target_status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         //51E52F..51E547: signed truncation by256 then packed-word narrowing.
@@ -2911,7 +2935,10 @@ fn announce_bridge_repair(
 /// (`0x007F0A38`: dedup 8, blink 100, unique 0) has no uniqueness
 /// dedupe, so on stock data the radar accepts every capture. The type's
 /// `CaptureEvaEvent=` (`Type+0x1554`, `0x00448443..0x00448459`) rides
-/// along for the app's local-new-owner branch.
+/// along for the app's local-new-owner branch. Phobos' ChangeOwner wrapper
+/// clears the whole announce block when the type's `IsVehicle`/`IsStrange`
+/// answer holds, so a considered vehicle publishes neither the radar request
+/// nor the capture EVA event.
 pub(crate) fn announce_building_capture(
     entities: &EntityStore,
     interner: &mut StringInterner,
@@ -2940,10 +2967,25 @@ pub(crate) fn announce_building_capture(
     {
         return;
     }
-    let (tech_building, capture_eva_event) = interner
+    let (tech_building, capture_eva_event, considered_vehicle) = interner
         .object_type(type_ref, rules)
-        .map(|obj| (obj.needs_engineer, obj.capture_eva_event.clone()))
-        .unwrap_or((false, None));
+        .map(|obj| {
+            (
+                obj.needs_engineer,
+                obj.capture_eva_event.clone(),
+                obj.is_1x1_with_undeploy(),
+            )
+        })
+        .unwrap_or((false, None, false));
+    // Phobos `BuildingClass_SetOwningHouse_Wrapper` (VTABLE 0x7E4290) clears
+    // ChangeOwner's announce argument when `IsStrange` (the same
+    // BuildingClass +0x80 -> 0x465D40 answer) holds. The wrapper's capture
+    // EVA fix therefore suppresses the whole announce block for a considered
+    // vehicle; `BuildingTypeExt::ConsideredVehicle` can make that true even
+    // without a 1x1 foundation or `UndeploysInto`.
+    if rules.phobos() && considered_vehicle {
+        return;
+    }
     let capture_eva_event = capture_eva_event.map(|name| interner.intern(&name));
     // Ares 3.0 10013E40 (hook 0x0044840B): the tech block's LostEvaEvent
     // and Message.Lost/Message.Capture labels.
@@ -2998,8 +3040,11 @@ fn infantry_per_cell_building_admission(
     rules: &RuleSet,
 ) -> InfantryPerCellBuildingAdmission {
     use crate::sim::components::NavTargetRef;
+    let Some(slot) = entities.slot_of(infantry.stable_id()) else {
+        return InfantryPerCellBuildingAdmission::MissionNotAdmitted;
+    };
     if !matches!(
-        infantry.mission.effective().known(),
+        entities.mission_at(slot).effective().known(),
         Some(MissionType::Capture | MissionType::AreaGuard | MissionType::Patrol)
     ) {
         return InfantryPerCellBuildingAdmission::MissionNotAdmitted;
@@ -3029,7 +3074,7 @@ fn infantry_per_cell_building_admission(
         return InfantryPerCellBuildingAdmission::NoMatchingGroundBuilding;
     };
     if nav_object == Some(building_id)
-        || infantry.attack_target.target().is_some_and(|attack| {
+        || entities.attack_target_at(slot).target().is_some_and(|attack| {
             matches!(attack, crate::sim::combat::TargetKind::Entity(id) if id == building_id)
         })
     {
@@ -3057,13 +3102,14 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<BuildingEntryResult, super::FrameAdvanceError> {
-        let Some(infantry) = self.substrate.entities.get(id) else {
+        let Some((slot, infantry)) = self.substrate.entities.get_in_hot_slot(id) else {
             return Ok(BuildingEntryResult::default());
         };
         if infantry.navigation.nav_com().is_some() {
             return Ok(BuildingEntryResult::default());
         }
-        if infantry.mission.current().known() != Some(MissionType::AreaGuard) {
+        if self.substrate.entities.mission_at(slot).current().known() != Some(MissionType::AreaGuard)
+        {
             self.infantry_enter_idle_mode(id, rules, registry, frame_effects);
         }
         let Some(infantry) = self.substrate.entities.get(id) else {
@@ -3163,9 +3209,11 @@ impl Simulation {
         }
         let cell = (engineer.position.rx(), engineer.position.ry());
         let owner = engineer.owner();
-        let Some(building) = self.substrate.entities.get(building_id) else {
+        let Some((building, building_hot)) = self.substrate.entities.get_with_hot(building_id)
+        else {
             return Ok(BuildingEntryResult::default());
         };
+        let building_status = building_hot.status();
         let Some(object) = self.object_type(building.type_ref(), rules) else {
             return Ok(BuildingEntryResult::default());
         };
@@ -3180,9 +3228,10 @@ impl Simulation {
                         .houses
                         .get(&building.owner())
                         .is_some_and(|house| house.multiplay_passive()));
-            let full = building.health.current() == object.strength;
-            let refused_capture = building.mission.current().known() == Some(MissionType::Selling)
-                || building.is_warped_out();
+            let full = building_hot.health().current() == object.strength;
+            let refused_capture =
+                building_hot.mission().current().known() == Some(MissionType::Selling)
+                    || building_status.is_warped_out();
             let capturable = object.capturable;
             let native_type_index = self
                 .interner
@@ -3220,7 +3269,7 @@ impl Simulation {
                     && self.session.game_options().multi_engineer)
                     .then(|| {
                         multi_engineer_damage(
-                            building.health,
+                            building_hot.health(),
                             object.strength,
                             rules.general.condition_red,
                         )
@@ -3452,6 +3501,7 @@ impl Simulation {
         //519B90/50B6F0 gates insertion itself, including radar dedup state.
         let hut_location = crate::sim::movement::ground_pose::object_location(
             building,
+            building_status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         )
         .into();
@@ -3666,12 +3716,18 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), super::FrameAdvanceError> {
-        let Some(coord) = self.substrate.entities.get(building_id).map(|building| {
-            crate::sim::movement::ground_pose::object_get_coords(
-                building,
-                self.map.resolved_terrain.as_ref(),
-            )
-        }) else {
+        let Some(coord) =
+            self.substrate
+                .entities
+                .get_with_status(building_id)
+                .map(|(building, status)| {
+                    crate::sim::movement::ground_pose::object_get_coords(
+                        building,
+                        status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    )
+                })
+        else {
             return Ok(());
         };
         self.infantry_scatter_from(
@@ -3714,13 +3770,13 @@ impl Simulation {
         let Some((pending, health, bridge_hut, cell)) = self
             .substrate
             .entities
-            .get(building_id)
-            .and_then(|building| {
+            .get_with_core(building_id)
+            .and_then(|(building, core)| {
                 let pending = building.building.pending_c4_detonation.pending()?;
                 let object = self.interner.object_type(building.type_ref(), rules)?;
                 Some((
                     pending,
-                    building.health.current(),
+                    core.health().current(),
                     object.bridge_repair_hut,
                     (building.position.rx(), building.position.ry()),
                 ))

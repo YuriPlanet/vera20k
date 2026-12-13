@@ -170,7 +170,7 @@ impl Scene {
     }
 
     fn assert_state(&self, expected: &Value, context: &str) {
-        let plane = self.sim.substrate.entities.get(self.victim).unwrap();
+        let (plane, plane_hot) = self.sim.substrate.entities.get_with_hot(self.victim).unwrap();
         let loco = plane.locomotor.as_ref().unwrap();
         let coord = crate::sim::movement::ground_pose::position_world_coord(&plane.position);
         let nav = match plane.navigation.nav_com() {
@@ -179,7 +179,7 @@ impl Scene {
             None => Value::Null,
         };
         let actual = json!({
-            "position": [coord.x, coord.y, coord.z], "health": plane.health.current(),
+            "position": [coord.x, coord.y, coord.z], "health": plane_hot.health().current(),
             "nav": nav, "source": self.object_ref(plane.lift.source()),
             "target": self.object_ref(self.sim.substrate.entities.get(self.firer).unwrap().lift.target()),
             "lifted": plane.lift.swap_active(), "released": plane.lift.may_end(),
@@ -188,7 +188,7 @@ impl Scene {
             "active_kind": kind_name(loco.active_kind()),
             "contact": self.object_ref(plane.seldom.radio_contacts.slot(0)),
             "pad_contact": self.object_ref(self.pad.and_then(|id| self.sim.substrate.entities.get(id).unwrap().seldom.radio_contacts.slot(0))),
-            "mission": plane.mission.current().raw(), "queued": plane.mission.queued().raw(),
+            "mission": plane_hot.mission().current().raw(), "queued": plane_hot.mission().queued().raw(),
         });
         for (key, value) in actual.as_object().unwrap() {
             assert_eq!(value, &expected[key], "{context}: {key}");

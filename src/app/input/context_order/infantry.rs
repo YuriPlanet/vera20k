@@ -83,7 +83,11 @@ pub(super) fn infantry_attack_action_with(
         rules,
         actor,
         object,
-        &combat_weapon::attacker_facts(actor, object),
+        &combat_weapon::attacker_facts(
+            actor,
+            sim.entities().mission(actor_id).unwrap_or_default(),
+            object,
+        ),
         Some(&TargetKind::Entity(target_id)),
         sim.entities(),
         sim.terrain_objects(),

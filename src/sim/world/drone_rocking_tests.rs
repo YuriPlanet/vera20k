@@ -123,7 +123,7 @@ impl DroneScene {
         }
         let (drone, tank) = (actors[0], actors[1]);
         assert_eq!(
-            sim.substrate.entities.get(drone).unwrap().health.current(),
+            sim.substrate.entities.health(drone).unwrap().current(),
             drone_strength
         );
         let truck = rules.object("TRUCKA").unwrap();
@@ -181,9 +181,9 @@ impl DroneScene {
                 assert_eq!(shot.weapon_slot, WeaponSlot::Primary);
                 assert_eq!(shot.target, TargetKind::Entity(self.tank));
                 actual_shot = true;
-                let source = self.sim.substrate.entities.get(self.drone).unwrap();
-                assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-                assert!(source.lifecycle.in_limbo());
+                let source_core = self.sim.substrate.entities.core_of(self.drone).unwrap();
+                assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
+                assert!(source_core.status().in_limbo());
             }
             actual_bullet |= self.sim.projectiles.iter().any(|(_, bullet)| {
                 bullet.source_id() == self.drone
@@ -194,11 +194,11 @@ impl DroneScene {
                         .projectile_type()
                         .is_some_and(|id| self.sim.interner.resolve(id) == "JUMP")
             });
-            let source = self.sim.substrate.entities.get(self.drone).unwrap();
-            let victim = self.sim.substrate.entities.get(self.tank).unwrap();
-            let health = victim.health.current();
-            assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-            assert!(victim.lifecycle.object_alive() && health > 0);
+            let (source, source_core) = self.sim.substrate.entities.get_with_core(self.drone).unwrap();
+            let (victim, victim_core) = self.sim.substrate.entities.get_with_core(self.tank).unwrap();
+            let health = victim_core.health().current();
+            assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
+            assert!(victim_core.status().is_object_alive() && health > 0);
             if health < previous_health {
                 assert!(
                     actual_shot && actual_bullet,
@@ -208,7 +208,7 @@ impl DroneScene {
                     previous_health - health,
                     self.rules.weapon("DroneJump").unwrap().damage
                 );
-                assert!(source.lifecycle.in_limbo());
+                assert!(source_core.status().in_limbo());
                 assert_eq!(source.parasite.class().unwrap().victim(), Some(self.tank));
                 assert_eq!(victim.parasite.eater(), Some(self.drone));
                 return self.sim.session.binary_frame();
@@ -277,11 +277,11 @@ impl DroneScene {
     }
 
     fn assert_linked_and_mobile(&self) {
-        let source = self.sim.substrate.entities.get(self.drone).unwrap();
-        let target = self.sim.substrate.entities.get(self.tank).unwrap();
-        assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-        assert!(source.lifecycle.in_limbo());
-        assert!(target.lifecycle.object_alive() && target.health.current() > 0);
+        let (source, source_core) = self.sim.substrate.entities.get_with_core(self.drone).unwrap();
+        let (target, target_core) = self.sim.substrate.entities.get_with_core(self.tank).unwrap();
+        assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
+        assert!(source_core.status().in_limbo());
+        assert!(target_core.status().is_object_alive() && target_core.health().current() > 0);
         assert_eq!(source.parasite.class().unwrap().victim(), Some(self.tank));
         assert_eq!(target.parasite.eater(), Some(self.drone));
         assert!(
@@ -370,12 +370,12 @@ fn stock_infested_tank_moves_and_fires_while_its_body_is_rocking() {
     let mut previous = None;
     for _ in 0..280 {
         let shots = scene.step();
-        let source = scene.sim.substrate.entities.get(scene.drone);
-        let tank = scene.sim.substrate.entities.get(scene.tank);
+        let source = scene.sim.substrate.entities.core_of(scene.drone);
+        let tank = scene.sim.substrate.entities.get_with_core(scene.tank);
         let state = (
-            source.map(|entity| (entity.health.current(), entity.lifecycle.in_limbo())),
-            tank.map(|entity| entity.health.current()),
-            tank.and_then(|entity| entity.rocking.as_ref())
+            source.map(|core| (core.health().current(), core.status().in_limbo())),
+            tank.map(|(_, core)| core.health().current()),
+            tank.and_then(|(entity, _)| entity.rocking.as_ref())
                 .is_some_and(|rocking| {
                     [rocking.angle_sideways(), rocking.angle_forwards()]
                         .iter()
@@ -390,11 +390,11 @@ fn stock_infested_tank_moves_and_fires_while_its_body_is_rocking() {
                 "frame{} source/host/visible={state:?} pose={:?} rock={:?} shots={:?}",
                 scene.sim.session.binary_frame() - 1,
                 tank.map(
-                    |entity| crate::sim::movement::ground_pose::position_world_coord(
+                    |(entity, _)| crate::sim::movement::ground_pose::position_world_coord(
                         &entity.position
                     )
                 ),
-                tank.and_then(|entity| entity.rocking.as_ref())
+                tank.and_then(|(entity, _)| entity.rocking.as_ref())
                     .map(|rocking| rocking.native_bits()),
                 shots
                     .iter()
@@ -433,8 +433,8 @@ fn stock_infested_tank_moves_and_fires_while_its_body_is_rocking() {
                 .unwrap_or_else(|| panic!(
                     "rocked105mm Bullet retired in its firing frame: fire={:?} target={:?} bullets={:?}\n{}",
                     shot.fire_coord,
-                    scene.sim.substrate.entities.get(other).map(|entity| (
-                        entity.health.current(),
+                    scene.sim.substrate.entities.get_with_core(other).map(|(entity, core)| (
+                        core.health().current(),
                         crate::sim::movement::ground_pose::position_world_coord(&entity.position)
                     )),
                     scene.sim.projectiles.iter().collect::<Vec<_>>(),
@@ -465,24 +465,24 @@ fn stock_terror_drone_sonic_release_retains_rates_then_naturally_settles() {
     let angles = scene.angles();
     assert!(scene.rules.warhead("SonicWarhead").unwrap().sonic);
     scene.receive(scene.tank, "SonicWarhead", 1);
-    let source = scene.sim.substrate.entities.get(scene.drone).unwrap();
-    assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-    assert!(!source.lifecycle.in_limbo());
+    let (source, source_core) = scene.sim.substrate.entities.get_with_core(scene.drone).unwrap();
+    assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
+    assert!(!source_core.status().in_limbo());
     assert_eq!(source.parasite.class().unwrap().victim(), None);
-    let host = scene.sim.substrate.entities.get(scene.tank).unwrap();
+    let (host, host_core) = scene.sim.substrate.entities.get_with_core(scene.tank).unwrap();
     assert_eq!(host.parasite.eater(), None);
     assert!(!host.parasite.is_paralyzed(scene.sim.session.binary_frame()));
     // ExitUnit62A862 clears only sideways angle, not forwards or either rate.
     assert_eq!(scene.angles(), [SimFixed::ZERO, angles[1]]);
     assert_eq!(scene.rates(), rates);
-    let health = host.health.current();
+    let health = host_core.health().current();
     let mut settled = false;
     for _ in 0..180 {
         scene.step();
-        let host = scene.sim.substrate.entities.get(scene.tank).unwrap();
-        assert!(host.lifecycle.object_alive());
+        let (host, host_core) = scene.sim.substrate.entities.get_with_core(scene.tank).unwrap();
+        assert!(host_core.status().is_object_alive());
         assert_eq!(host.parasite.eater(), None);
-        assert_eq!(host.health.current(), health, "release must end real bites");
+        assert_eq!(host_core.health().current(), health, "release must end real bites");
         if scene.rates() == [SimFixed::ZERO; 2] && scene.angles() == [SimFixed::ZERO; 2] {
             settled = true;
             break;
@@ -502,13 +502,7 @@ fn stock_terror_drone_own_bites_kill_the_host_and_release_its_live_owner() {
     let mut fatal = false;
     for _ in 0..rof * 5 + 3 {
         scene.step();
-        if scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.tank)
-            .is_none_or(|host| !host.lifecycle.object_alive())
-        {
+        if !scene.sim.substrate.entities.is_object_alive(scene.tank) {
             fatal = true;
             assert_eq!(scene.sim.session.binary_frame(), first + (rof * 5) as u32);
             break;
@@ -522,9 +516,9 @@ fn stock_terror_drone_own_bites_kill_the_host_and_release_its_live_owner() {
         scene.step();
     }
     assert!(!scene.sim.substrate.entities.contains(scene.tank));
-    let source = scene.sim.substrate.entities.get(scene.drone).unwrap();
-    assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-    assert!(!source.lifecycle.in_limbo());
+    let (source, source_core) = scene.sim.substrate.entities.get_with_core(scene.drone).unwrap();
+    assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
+    assert!(!source_core.status().in_limbo());
     assert_eq!(source.parasite.class().unwrap().victim(), None);
     assert_eq!(source.parasite.class().unwrap().grapple_anim(), None);
 }
@@ -540,8 +534,11 @@ fn stock_terror_drone_owner_death_clears_the_link_without_erasing_host_rock() {
     let rates = scene.rates();
     let angles = scene.angles();
     scene.receive(scene.drone, "Super", 100_000);
-    let source = scene.sim.substrate.entities.get(scene.drone).unwrap();
-    assert_eq!(source.health.current(), 0, "actual fatal owner receiver");
+    assert_eq!(
+        scene.sim.substrate.entities.health(scene.drone).unwrap().current(),
+        0,
+        "actual fatal owner receiver"
+    );
     assert!(
         scene
             .sim
@@ -568,8 +565,8 @@ fn stock_terror_drone_owner_death_clears_the_link_without_erasing_host_rock() {
         scene.step();
     }
     assert!(!scene.sim.substrate.entities.contains(scene.drone));
-    let host = scene.sim.substrate.entities.get(scene.tank).unwrap();
-    assert!(host.lifecycle.object_alive() && host.health.current() > 0);
+    let (host, host_core) = scene.sim.substrate.entities.get_with_core(scene.tank).unwrap();
+    assert!(host_core.status().is_object_alive() && host_core.health().current() > 0);
     assert_eq!(host.parasite.eater(), None);
 }
 
@@ -641,9 +638,8 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
         .sim
         .substrate
         .entities
-        .get(scene.tank)
+        .health(scene.tank)
         .unwrap()
-        .health
         .current();
     scene.step();
     scene.assert_linked_and_mobile();
@@ -652,9 +648,8 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
             .sim
             .substrate
             .entities
-            .get(scene.tank)
+            .health(scene.tank)
             .unwrap()
-            .health
             .current(),
         before - 50
     );
@@ -663,16 +658,16 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
 
 fn compare_drone_actor(sim: &Simulation, rules: &RuleSet, id: u64, native: &serde_json::Value) {
     use serde_json::json;
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
     let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     assert_eq!(json!(entity.native_unique_id()), native["native_id"]);
-    assert_eq!(json!(entity.health.current()), native["health"]);
+    assert_eq!(json!(core.health().current()), native["health"]);
     assert_eq!(
-        json!(u8::from(entity.lifecycle.object_alive())),
+        json!(u8::from(core.status().is_object_alive())),
         native["alive"]
     );
     assert_eq!(
-        json!(u8::from(entity.lifecycle.in_limbo())),
+        json!(u8::from(core.status().in_limbo())),
         native["limbo"]
     );
     assert_eq!(
@@ -681,7 +676,12 @@ fn compare_drone_actor(sim: &Simulation, rules: &RuleSet, id: u64, native: &serd
     );
     if let Some(expected) = native.get("primary_current_raw") {
         assert_eq!(
-            json!(entity.body_facing_current(sim.session.binary_frame())),
+            json!(
+                sim.substrate
+                    .entities
+                    .body_facing_current(id, sim.session.binary_frame())
+                    .unwrap()
+            ),
             *expected
         );
     }
@@ -702,7 +702,10 @@ fn compare_drone_actor(sim: &Simulation, rules: &RuleSet, id: u64, native: &serd
                 native["secondary_current_raw"],
                 native["primary_current_raw"]
             );
-            entity.body_facing_current(sim.session.binary_frame())
+            sim.substrate
+                .entities
+                .body_facing_current(id, sim.session.binary_frame())
+                .unwrap()
         };
         assert_eq!(json!(secondary), *expected);
     }
@@ -966,12 +969,18 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
             .collect();
         let anim_count = scene.sim.anims().count();
         let (_, draws) = crate::sim::rng::trace_draws(|| {
+            let body_facing = scene
+                .sim
+                .substrate
+                .entities
+                .body_facing_current(scene.tank, frame)
+                .unwrap();
             let target = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
             assert!(!crate::sim::rocking::update(
                 target,
                 scene.rules.object("MTNK").unwrap(),
                 scene.rules.general.fallback_coefficient,
-                frame
+                body_facing
             ));
             scene.sim.parasite_ai_for_victim(
                 scene.tank,
@@ -1047,6 +1056,8 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
                 );
             }
             let target = scene.sim.substrate.entities.get(scene.tank).unwrap();
+            let body_facing = scene.sim.substrate.entities.body_facing(scene.tank).unwrap();
+            let attack_target = scene.sim.substrate.entities.attack_target_of(scene.tank);
             let flh = crate::sim::combat::fire_coord::fire_coordinate(
                 &scene.sim.substrate.entities,
                 &scene.sim.interner,
@@ -1054,7 +1065,11 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
                 scene.sim.map.resolved_terrain.as_ref(),
                 scene.sim.session.binary_frame(),
                 &scene.rules,
-                &crate::sim::combat::fire_coord::FireSource::of_entity(target),
+                &crate::sim::combat::fire_coord::FireSource::of_entity(
+                    target,
+                    body_facing,
+                    attack_target,
+                ),
                 scene.rules.object("MTNK").unwrap(),
                 0,
                 0,

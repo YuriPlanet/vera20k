@@ -115,12 +115,13 @@ fn wait_for(
             entity.owner() == owner && sim.test_parts().interner.resolve(entity.type_ref()) == "AMCV"
         })
         .map(|(id, entity)| {
+            let mission = sim.entities().mission(id).unwrap();
             (
                 id,
                 position_world_coord(&entity.position),
                 motion_query::is_moving(entity),
-                entity.mission.current(),
-                entity.mission.queued(),
+                mission.current(),
+                mission.queued(),
                 entity.navigation.nav_com(),
                 entity.locomotor.as_ref().map(|loco| loco.active_kind()),
                 entity.seldom.radio_contacts.slot(0),
@@ -142,9 +143,11 @@ fn placed_type(sim: &Simulation, owner: InternedId, name: &str) -> Option<u64> {
     sim.entities().iter_sorted().find_map(|(id, entity)| {
         (entity.owner() == owner
             && sim.test_parts().interner.resolve(entity.type_ref()) == name
-            && entity.is_active()
-            && !entity.in_limbo()
-            && !entity.building_up())
+            && sim.entities().get_with_hot(id).is_some_and(|(_, hot)| {
+                hot.status().is_active()
+                    && !hot.status().in_limbo()
+                    && !entity.building_up(hot.mission())
+            }))
         .then_some(id)
     })
 }
@@ -233,7 +236,7 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
         type_id,
     )
     .unwrap();
-    assert!(scene.sim().entities().get(held).unwrap().in_limbo());
+    assert!(scene.sim().entities().in_limbo(held));
     assert_eq!(
         scene.sim().test_parts().houses[&owner].economy().spent_credits() - paid_before,
         price
@@ -269,18 +272,20 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
             scene
                 .sim()
                 .entities()
-                .get(held)
-                .is_some_and(|entity| !entity.in_limbo() && !entity.building_up())
+                .get_with_hot(held)
+                .is_some_and(|(entity, hot)| {
+                    !hot.status().in_limbo() && !entity.building_up(hot.mission())
+                })
         }
     });
     (rx, ry)
 }
 
 fn isolated_source(sim: &Simulation, mover: u64, at: (u16, u16)) -> bool {
-    sim.entities().iter_sorted().all(|(id, entity)| {
+    sim.entities().iter_with_status().all(|(id, entity, status)| {
         id == mover
-            || entity.in_limbo()
-            || !entity.is_active()
+            || status.in_limbo()
+            || !status.is_active()
             || !matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
@@ -335,7 +340,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     let starting: Vec<_> = sim
         .entities()
         .iter_sorted()
-        .filter(|(_, entity)| entity.owner() == owner && !entity.in_limbo())
+        .filter(|&(id, entity)| entity.owner() == owner && !sim.entities().in_limbo(id))
         .collect();
     assert_eq!(starting.len(), 1);
     let initial_mcv = starting[0].0;
@@ -466,8 +471,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         "MOON_STAGING tick={} mover={mover} from={from:?} source={source:?} moving={:?} mission={:?} queued={:?} nav={:?}",
         sim.test_parts().session.tick(),
         motion_query::is_moving(sim.entities().get(mover).unwrap()),
-        sim.entities().get(mover).unwrap().mission.current(),
-        sim.entities().get(mover).unwrap().mission.queued(),
+        sim.entities().mission(mover).unwrap().current(),
+        sim.entities().mission(mover).unwrap().queued(),
         sim.entities().get(mover).unwrap().navigation.nav_com()
     );
     advance(
@@ -558,7 +563,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         ),
         Ok(7)
     );
-    let health = sim.entities().get(mover).unwrap().health.current();
+    let health = sim.entities().health(mover).unwrap().current();
     let losses = sim.test_parts().houses[&owner].stats().units_lost();
     advance(
         &mut scene,
@@ -601,23 +606,24 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         600,
         "arrival enters living sinking rather than C4",
         |scene| {
-            let entity = scene
+            let (entity, hot) = scene
                 .sim()
                 .entities()
-                .get(mover)
+                .get_with_hot(mover)
                 .expect("C4 removed AMCV before living sink");
             assert!(
-                entity.health.current() > 0 && entity.is_object_alive(),
+                hot.health().current() > 0 && hot.status().is_object_alive(),
                 "AMCV took C4 instead of living sink"
             );
             entity.sinking.is_active()
         },
     );
     let sim = scene.sim();
-    let entity = sim.entities().get(mover).unwrap();
+    let (entity, hot) = sim.entities().get_with_hot(mover).unwrap();
+    let status = hot.status();
     assert_eq!((entity.position.rx(), entity.position.ry()), wall);
-    assert_eq!(entity.health.current(), health);
-    assert!(entity.is_object_alive() && entity.lifecycle.cell_marked());
+    assert_eq!(hot.health().current(), health);
+    assert!(status.is_object_alive() && status.cell_marked());
     assert!(entity.navigation.nav_com().is_none());
     assert_eq!(
         sim.test_parts().houses[&owner].stats().units_lost(),

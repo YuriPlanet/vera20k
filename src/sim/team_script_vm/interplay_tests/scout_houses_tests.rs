@@ -112,11 +112,13 @@ fn scout_draws_from_the_global_building_array_including_dead_and_limbo_entries()
         .spawn_object("GAPOWR", "Americans", 20, 20, 0, &rules)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(limbo)
+        .status_mut_for_test(limbo)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
-    sim.entities_mut_for_test().get_mut(dead).unwrap().health = crate::sim::combat::Health::new(0);
+    *sim.entities_mut_for_test()
+        .health_mut_for_test(dead)
+        .unwrap() = crate::sim::combat::Health::new(0);
     let script = sim.interner_mut_for_test().intern("Scout");
     let team = sim
         .team_script_vm_mut()
@@ -233,8 +235,8 @@ fn retail_coop_scout_action_moves_after_reload_and_releases_its_team_slot() {
         "Scout reaches script EOF"
     );
     assert!(sim.team_script_vm().team_for_member(member).is_none());
-    let actor = sim.entities().get(member).unwrap();
-    assert!(actor.lifecycle.object_alive());
+    let (actor, actor_status) = sim.entities().get_with_status(member).unwrap();
+    assert!(actor_status.is_object_alive());
     assert_ne!(
         (actor.position.rx(), actor.position.ry()),
         (origin.rx(), origin.ry())

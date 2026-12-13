@@ -673,9 +673,8 @@ fn garrison_arrival_raises_entered_by_only_for_an_admitted_infantryman() {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(building)
+            .health_mut_for_test(building)
             .unwrap()
-            .health
             .set_for_test(health);
         install(&mut sim, &rules, "1,0,0");
         attach_object_trigger_tag(

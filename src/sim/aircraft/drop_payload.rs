@@ -292,9 +292,9 @@ fn drop_passenger(
     passenger: u64,
     ammo: i32,
 ) -> Result<(DriveCoord, u8), DepartureFailure> {
-    match substrate.entities.get(passenger) {
+    match substrate.entities.status(passenger) {
         None => return Err(DepartureFailure::MissingPassenger),
-        Some(rider) if !(rider.lifecycle.object_alive() && rider.lifecycle.in_limbo()) => {
+        Some(status) if !(status.is_object_alive() && status.in_limbo()) => {
             return Err(DepartureFailure::NotReady);
         }
         Some(_) => {}
@@ -307,11 +307,15 @@ fn drop_passenger(
             .get(passenger)
             .is_some_and(|rider| rider.category() != EntityCategory::Infantry)
     {
-        let Some(plane_entity) = substrate.entities.get(plane) else {
+        let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
             return Err(DepartureFailure::Placement);
         };
         let [x, y] = ground_pose::position_world_xy(&plane_entity.position);
-        let z = ground_pose::object_world_z_leptons(plane_entity, map.resolved_terrain.as_ref());
+        let z = ground_pose::object_world_z_leptons(
+            plane_entity,
+            plane_status.on_bridge(),
+            map.resolved_terrain.as_ref(),
+        );
         let landing = DriveCoord {
             x: (x & !0x7F) | 0x80,
             y: (y & !0x7F) | 0x80,
@@ -321,16 +325,19 @@ fn drop_passenger(
     }
     let frame = session.binary_frame();
     let terrain = map.resolved_terrain.as_ref();
-    let Some(plane_entity) = substrate.entities.get(plane) else {
+    let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
+        return Err(DepartureFailure::Placement);
+    };
+    let Some(plane_facing) = substrate.entities.body_facing_current(plane, frame) else {
         return Err(DepartureFailure::Placement);
     };
     // GetCoords (`0x00415C93`): the landing point keeps the plane's Z.
     let [x, y] = drop_world_xy(
         ground_pose::position_world_xy(&plane_entity.position),
-        plane_entity.body_facing_current(frame),
+        plane_facing,
         ammo,
     );
-    let z = ground_pose::object_world_z_leptons(plane_entity, terrain);
+    let z = ground_pose::object_world_z_leptons(plane_entity, plane_status.on_bridge(), terrain);
     let point = DriveCoord { x, y, z };
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::CellAt([x, y, z]));
@@ -505,8 +512,12 @@ pub(crate) fn spawn_parachuted(
     };
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::Queue(passenger, mission));
-    if let Some(rider) = sim.substrate.entities.get_mut(passenger) {
-        crate::sim::mission::authority::queue_entity_mission_deferred(rider, mission);
+    if let Some((rider, rider_mission)) = sim.substrate.entities.get_mut_with_mission(passenger) {
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            rider,
+            rider_mission,
+            mission,
+        );
     }
     if category != EntityCategory::Infantry {
         return Ok(());
@@ -605,9 +616,9 @@ fn paradrop(
     // over a bridge drops later as if onto a deck. Its locomotor layer is the
     // OnBridge projection.
     if flags & BRIDGE_FLAG_STRUCTURAL != 0
-        && let Some(rider) = entities.get_mut(passenger)
+        && let Some((rider, status)) = entities.get_mut_with_status(passenger)
     {
-        rider.on_bridge.store(true);
+        status.on_bridge_mut().store(true);
         if let Some(locomotor) = rider.locomotor.as_mut() {
             locomotor.store_ground_layer(true);
         }
@@ -664,15 +675,17 @@ fn paradrop(
     // Unlimbo places the passenger at the spot PlaceInfantryInCell chose; the
     // falling Z keeps the plane's. OnBridge, from this cell or an earlier
     // refused one, makes GetHeight measure the fall to the deck's height.
-    let on_bridge = entities.get_mut(passenger).is_some_and(|rider| {
-        if rider.category() == EntityCategory::Infantry {
-            rider.seldom.sub_cell.hold(spot);
-        } else {
-            rider.seldom.sub_cell.release();
-        }
-        rider.passenger_role_mut().clear_carrier_relation();
-        rider.on_bridge()
-    });
+    let on_bridge = entities
+        .get_mut_with_status(passenger)
+        .is_some_and(|(rider, status)| {
+            if rider.category() == EntityCategory::Infantry {
+                rider.seldom.sub_cell.hold(spot);
+            } else {
+                rider.seldom.sub_cell.release();
+            }
+            rider.passenger_role_mut().clear_carrier_relation();
+            status.on_bridge()
+        });
     if !begin_parachute_descent(entities, passenger, landing.z) {
         return Err(DepartureFailure::ParachuteAttach);
     }
@@ -711,16 +724,25 @@ fn land_tail(
         entity.passenger_role_mut().clear_transporter();
         entity.seldom.on_carryall.set(false);
     }
-    let Some(plane_entity) = substrate.entities.get(plane) else {
+    let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
         return;
     };
     #[cfg(any(test, feature = "test-support"))]
     {
-        let location = ground_pose::object_location(plane_entity, resolved_terrain.as_ref());
+        let location = ground_pose::object_location(
+            plane_entity,
+            plane_status.on_bridge(),
+            resolved_terrain.as_ref(),
+        );
         observe(Observed::PlayAt([location.x, location.y, location.z]));
     }
     sounds.emit(SimSoundEvent::ChuteSound {
-        world: ground_pose::object_location(plane_entity, resolved_terrain.as_ref()).into(),
+        world: ground_pose::object_location(
+            plane_entity,
+            plane_status.on_bridge(),
+            resolved_terrain.as_ref(),
+        )
+        .into(),
     });
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::CellAt([landing.x, landing.y, landing.z]));
@@ -748,9 +770,9 @@ fn restore_plane_passes(
     plane: u64,
 ) {
     let frame = binary_frame as i32;
-    if let Some(plane_entity) = entities.get_mut(plane) {
+    if let Some((plane_entity, rearm_timer)) = entities.get_mut_with_rearm_timer(plane) {
         plane_entity.mission_leaf.restore_paradrop_passes();
-        plane_entity.seldom.rearm_timer.start(frame, 0);
+        rearm_timer.start(frame, 0);
     }
 }
 
@@ -824,14 +846,18 @@ mod tests {
         );
         aircraft.set_owner_for_test(sim.interner.intern("Americans"));
         aircraft.set_type_ref_for_test(sim.interner.intern("PDPLANE"));
-        aircraft.body_facing.snap(0x8000, 0);
         aircraft.install_ammo_for_test(Some(TechnoAmmo::new(4)));
         let mut cargo = PassengerCargo::new(8, 0.0);
         cargo.board_forced_chain(&[(passenger_id, 1.0)]);
         aircraft.set_passenger_role_for_test(PassengerRole::transport(cargo));
         sim.substrate.entities.insert(aircraft);
+        sim.substrate
+            .entities
+            .body_facing_mut(aircraft_id)
+            .unwrap()
+            .snap(0x8000, 0);
 
-        let mut passenger = GameEntity::new_at_frame_zero_for_test(
+        let (mut passenger, passenger_hot) = GameEntity::new_at_frame_zero_for_test(
             passenger_id,
             50,
             20,
@@ -848,7 +874,9 @@ mod tests {
         passenger.set_is_voxel_for_test(false);
         passenger.set_sub_cell_for_test(Some(2));
         passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(aircraft_id, false));
-        sim.substrate.entities.insert(passenger);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(passenger, passenger_hot);
     }
 
     fn set_ammo(entities: &mut EntityStore, id: u64, ammo: i32) {
@@ -921,11 +949,10 @@ mod tests {
             for row in sweep["samples"].as_array().unwrap() {
                 let mut sim = Simulation::new();
                 insert_loaded_paradrop_pair(&mut sim, 1, 2);
-                let plane = sim.substrate.entities.get_mut(1).unwrap();
+                let (plane, body_facing) =
+                    sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
                 plane.position.put_world_xy([12928, 5248]);
-                plane
-                    .body_facing
-                    .snap(row["facing"].as_u64().unwrap() as u16, 0);
+                body_facing.snap(row["facing"].as_u64().unwrap() as u16, 0);
                 set_ammo(
                     &mut sim.substrate.entities,
                     1,
@@ -1016,9 +1043,8 @@ mod tests {
             insert_loaded_paradrop_pair(&mut sim, 1, 2);
             sim.substrate
                 .entities
-                .get_mut(1)
+                .body_facing_mut(1)
                 .unwrap()
-                .body_facing
                 .snap(0x7F, 0);
             // An even Ammo after the decrement turns right.
             set_ammo(&mut sim.substrate.entities, 1, 1);
@@ -1031,10 +1057,10 @@ mod tests {
                 &rules,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let passenger = sim.substrate.entities.get(2).unwrap();
+            let (passenger, passenger_status) = sim.substrate.entities.get_with_status(2).unwrap();
             if blocked {
                 assert_eq!(cargo(&sim.substrate.entities, 1), vec![2]);
-                assert!(passenger.lifecycle.in_limbo());
+                assert!(passenger_status.in_limbo());
                 assert!(!passenger.is_falling_down());
             } else {
                 assert!(cargo(&sim.substrate.entities, 1).is_empty());
@@ -1042,7 +1068,7 @@ mod tests {
                     (passenger.position.rx(), passenger.position.ry()),
                     native_cell
                 );
-                assert!(!passenger.lifecycle.in_limbo());
+                assert!(!passenger_status.in_limbo());
             }
         }
     }
@@ -1148,10 +1174,10 @@ mod tests {
                 &rules,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let passenger = sim.substrate.entities.get(2).unwrap();
+            let (passenger, passenger_status) = sim.substrate.entities.get_with_status(2).unwrap();
             (
                 passenger.passenger_role().is_inside_transport(),
-                passenger.on_bridge(),
+                passenger_status.on_bridge(),
             )
         };
 
@@ -1195,10 +1221,8 @@ mod tests {
             let rearm = sim
                 .substrate
                 .entities
-                .get(aircraft_id)
+                .rearm_timer(aircraft_id)
                 .unwrap()
-                .seldom
-                .rearm_timer
                 .timer();
 
             drop_payload(
@@ -1219,16 +1243,27 @@ mod tests {
                 plane.mission_leaf.as_aircraft().unwrap().paradrop_passes(),
                 2
             );
-            assert_eq!(plane.seldom.rearm_timer.timer(), rearm);
-            let passenger = sim.substrate.entities.get(passenger_id).unwrap();
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .rearm_timer(aircraft_id)
+                    .unwrap()
+                    .timer(),
+                rearm
+            );
+            let (passenger, passenger_status) = sim
+                .substrate
+                .entities
+                .get_with_status(passenger_id)
+                .unwrap();
             assert_eq!(
                 passenger.passenger_role().inside_transport_id(),
                 Some(aircraft_id)
             );
             assert!(!passenger.is_falling_down());
-            assert!(passenger.lifecycle.object_alive() && passenger.lifecycle.in_limbo());
+            assert!(passenger_status.is_object_alive() && passenger_status.in_limbo());
             assert!(
-                !passenger.lifecycle.cell_marked() && !passenger.seldom.in_logic_vector.is_member()
+                !passenger_status.cell_marked() && !passenger.seldom.in_logic_vector.is_member()
             );
             assert_eq!(
                 passenger.seldom.discovery.discovered_by_current_house(),
@@ -1264,7 +1299,7 @@ mod tests {
         let mut sim = Simulation::new();
         insert_loaded_paradrop_pair(&mut sim, 1, 2);
         sim.substrate.entities.remove(2);
-        let mut tank = GameEntity::new_at_frame_zero_for_test(
+        let (mut tank, tank_hot) = GameEntity::new_at_frame_zero_for_test(
             2,
             50,
             20,
@@ -1279,7 +1314,9 @@ mod tests {
             true,
         );
         tank.set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
-        sim.substrate.entities.insert(tank);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(tank, tank_hot);
         let plane_z = 1500;
         let plane = sim.substrate.entities.get_mut(1).unwrap();
         plane.position.put_world_xy([50 * 256 + 30, 20 * 256 + 200]);
@@ -1304,8 +1341,8 @@ mod tests {
             "{observed:?}"
         );
         assert!(cargo(&sim.substrate.entities, 1).is_empty());
-        let tank = sim.substrate.entities.get(2).unwrap();
-        assert!(tank.is_falling_down() && !tank.lifecycle.in_limbo());
+        let (tank, tank_status) = sim.substrate.entities.get_with_status(2).unwrap();
+        assert!(tank.is_falling_down() && !tank_status.in_limbo());
         assert_eq!(
             (tank.position.rx(), tank.position.ry()),
             (50, 20),
@@ -1399,12 +1436,12 @@ mod tests {
                     .any(|call| matches!(call, Observed::DoAction(..))),
                 "a Unit plays no Paradrop action: {observed:?}"
             );
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let mission = sim.substrate.entities.mission(id).unwrap();
             assert!(
-                entity.mission.queued() == expected || entity.mission.current() == expected,
+                mission.queued() == expected || mission.current() == expected,
                 "{kind} human={human}: requested {expected:?}, current {:?}, queued {:?}",
-                entity.mission.current(),
-                entity.mission.queued()
+                mission.current(),
+                mission.queued()
             );
         }
     }
@@ -1529,7 +1566,7 @@ mod tests {
             "{observed:?}"
         );
         assert_eq!(
-            sim.substrate.entities.get(id).unwrap().mission.queued(),
+            sim.substrate.entities.mission(id).unwrap().queued(),
             MissionId::NONE
         );
     }

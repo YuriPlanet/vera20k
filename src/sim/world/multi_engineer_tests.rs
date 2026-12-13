@@ -74,16 +74,13 @@ fn enter(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         .infantry_per_cell_building_entry(engineer, rules, None, &mut FrameEffects::default())
         .unwrap();
     assert!(result.return_before_foot);
-    sim.substrate
-        .entities
-        .get(engineer)
-        .is_some_and(|engineer| engineer.is_object_alive())
+    sim.substrate.entities.is_object_alive(engineer)
 }
 
 fn health_and_owner(sim: &Simulation, building: u64) -> (i32, &str) {
-    let building = sim.substrate.entities.get(building).unwrap();
+    let (building, hot) = sim.substrate.entities.get_with_hot(building).unwrap();
     (
-        building.health.current(),
+        hot.health().current(),
         sim.interner.resolve(building.owner()),
     )
 }
@@ -119,9 +116,8 @@ fn multi_engineers_wear_a_hostile_building_to_its_red_line_then_capture_it() {
     let (mut sim, building) = scene(rules, ScenarioGameMode::Skirmish, true);
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(400);
     assert!(!enter(&mut sim, rules, building));
     assert_eq!(health_and_owner(&sim, building), (93, "Americans"));

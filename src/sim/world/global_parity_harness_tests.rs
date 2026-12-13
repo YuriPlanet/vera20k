@@ -149,13 +149,13 @@ pub(super) fn print_replay_summary(name: &str, sim: &Simulation) {
         .keys_sorted()
         .into_iter()
         .map(|id| {
-            let e = parts.substrate.entities.get(id).unwrap();
-            let scan = parts.substrate.entities.passive_scan(id).unwrap();
+            let (e, hot) = parts.substrate.entities.get_with_hot(id).unwrap();
+            let scan = hot.passive_scan();
             serde_json::json!({"id":id,"type":sim.resolve(e.type_ref()),
-            "health":e.health.current(),"position":e.position,"mission":e.mission,
-            "target":e.attack_target,"nav":e.navigation.nav_com(),
+            "health":hot.health().current(),"position":e.position,"mission":hot.mission(),
+            "target":hot.attack_target(),"nav":e.navigation.nav_com(),
             "passive_timer":scan.timer(),"last_scan":scan.last_scan_frame(),
-            "rearm":e.seldom.rearm_timer.timer()})
+            "rearm":hot.rearm_timer().timer()})
         })
         .collect();
     println!(
@@ -508,9 +508,16 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
         {
             let parts = sim.test_parts();
             let entity = parts.substrate.entities.get(1).unwrap();
+            let body_facing = parts.substrate.entities.body_facing(1).unwrap();
             let call = &native["calls"][0];
             assert_eq!(
-                u64::from(entity.body_facing_byte(parts.session.binary_frame() - 1)),
+                u64::from(
+                    parts
+                        .substrate
+                        .entities
+                        .body_facing_byte(1, parts.session.binary_frame() - 1)
+                        .unwrap()
+                ),
                 call["sampled_after"].as_u64().unwrap() >> 8,
                 "ROT={rot}: same-frame native sample"
             );
@@ -528,12 +535,12 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
             assert!(drive.head_to().is_none());
             if rot > 0 {
                 assert_eq!(
-                    u64::from(entity.body_facing.current(parts.session.binary_frame() - 1)),
+                    u64::from(body_facing.current(parts.session.binary_frame() - 1)),
                     call["sampled_after"].as_u64().unwrap(),
                     "full16-bit native sample, before the next binary frame"
                 );
                 assert_eq!(
-                    entity.body_facing.timer_start_frame(),
+                    body_facing.timer_start_frame(),
                     Some(call["timer_start"].as_u64().unwrap() as u32)
                 );
             }

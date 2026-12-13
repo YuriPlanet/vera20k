@@ -67,12 +67,12 @@ impl Simulation {
                 }
                 NativeCellIdentity::Dummy => None,
             };
-            let e = self
+            let (e, status) = self
                 .substrate
                 .entities
-                .get(id)
+                .get_with_status(id)
                 .expect("query does not remove listener");
-            if !e.lifecycle.object_alive() || first_building != Some(building) {
+            if !status.is_object_alive() || first_building != Some(building) {
                 continue;
             }
             if e.navigation

@@ -41,11 +41,12 @@ fn response_world(frame: u32, attacker_at: (u16, u16)) -> Simulation {
         EntityCategory::Structure,
     );
     sim.entities_mut_for_test().insert(victim);
-    let mut attacker =
+    let attacker =
         GameEntity::test_default(2, "ATTACKER", "Enemy", attacker_at.0, attacker_at.1);
-    attacker.lifecycle.set_in_limbo_for_test(false);
-    attacker.lifecycle.set_cell_marked_for_test(true);
     sim.entities_mut_for_test().insert(attacker);
+    let status = sim.entities_mut_for_test().status_mut_for_test(2).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
     sim
 }
 
@@ -187,11 +188,17 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
     ));
     sim.set_playfield_size_height_for_test(Some(8));
+    let (victim, victim_hot) = native::candidate(&row["victim"], 1, "VICTIM");
     sim.entities_mut_for_test()
-        .insert(native::candidate(&row["victim"], 1, "VICTIM"));
-    let mut defender = native::candidate(input, 3, "DEFENDER");
-    defender.lifecycle.set_in_limbo_for_test(false);
-    sim.entities_mut_for_test().insert(defender);
+        .insert_with_hot_for_test(victim, victim_hot);
+    let (defender, defender_hot) = native::candidate(input, 3, "DEFENDER");
+    sim.entities_mut_for_test()
+        .insert_with_hot_for_test(defender, defender_hot);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(3)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     let member_identity = TeamMemberTypeIdentity {
         category: ObjectCategory::Vehicle,
         id: test_intern("DEFENDER"),
@@ -252,10 +259,12 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
             .member_count(),
         0
     );
-    let defender = sim.entities().get(3).unwrap();
-    assert_eq!(defender.attack_target.target(), Some(TargetKind::Entity(2)));
     assert_eq!(
-        defender.mission.queued().known(),
+        sim.entities().attack_target_of(3),
+        Some(TargetKind::Entity(2))
+    );
+    assert_eq!(
+        sim.entities().mission(3).unwrap().queued().known(),
         Some(crate::sim::mission::MissionType::Rescue)
     );
 }

@@ -26,6 +26,9 @@ const DEFAULT_SLOWDOWN_DISTANCE: i32 = 500;
 /// them in `FlyLocomotionClass::UpdateFlightMotion` (`0x004CD600`), `0x004CE145..0x004CE2DB`.
 pub(crate) fn fly_speed_facts(
     entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
+    on_bridge: bool,
+    has_target: bool,
     distance: i32,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules_context: Option<(
@@ -48,8 +51,8 @@ pub(crate) fn fly_speed_facts(
                     )
             });
     FlySpeedFacts {
-        health: entity.health.current(),
-        height: current_fly_height(entity, terrain),
+        health: health.current(),
+        height: current_fly_height(entity, on_bridge, terrain),
         distance,
         slow: FlySlowFacts {
             aircraft,
@@ -62,7 +65,7 @@ pub(crate) fn fly_speed_facts(
             ammo: entity.ammo().map_or(-1, |a| a.current()),
         },
         hunter_seeker: object.is_some_and(|o| o.hunter_seeker),
-        target: entity.attack_target.target().is_some(),
+        target: has_target,
         slowdown_distance: object.map_or(DEFAULT_SLOWDOWN_DISTANCE, |o| o.slowdown_distance),
     }
 }
@@ -71,9 +74,12 @@ pub(crate) fn fly_speed_facts(
 /// its missing native owner, and Foot+6A0 paralysis
 /// ([`FootParasite::is_paralyzed`](crate::sim::combat::parasite::FootParasite::is_paralyzed))
 /// is not read here yet; do not substitute deploy state.
-pub(crate) fn fly_coordinate_admitted(entity: &crate::sim::game_entity::GameEntity) -> bool {
+pub(crate) fn fly_coordinate_admitted(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
     !entity.locomotor.as_ref().is_some_and(|l| !l.is_powered())
-        && !super::locomotor_owner::owner_is_warping(entity)
+        && !super::locomotor_owner::owner_is_warping(entity, status)
 }
 
 /// `FlyLocomotionClass::Get_Status @ 0x004CFE50` (ILocomotion `+0x90`): 1
@@ -116,10 +122,11 @@ pub struct AirMovementTickStats {
 /// [`object_world_z_leptons`]: super::ground_pose::object_world_z_leptons
 pub fn current_fly_height(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> i32 {
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-    queried_flight_height(entity, cells.as_ref())
+    queried_flight_height(entity, on_bridge, cells.as_ref())
 }
 
 /// Aircraft IFlyControl41B6A0 through its shared live cargo/radio owner.
@@ -139,6 +146,7 @@ pub fn aircraft_landing_base(
 /// isolated query, so a miss stamps its own dummy, not the simulation's.
 pub fn queried_flight_height(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> i32 {
     let Some(z) = entity.position.exact_z_leptons() else {
@@ -149,7 +157,7 @@ pub fn queried_flight_height(
             z,
             ..super::ground_pose::position_world_coord(&entity.position)
         },
-        entity.on_bridge(),
+        on_bridge,
         cells,
     )
 }
@@ -173,6 +181,7 @@ pub fn object_height_in_query(
 /// object is neither low nor high. This is not the complement of +54.
 pub(crate) fn is_low_flying(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
@@ -180,18 +189,19 @@ pub(crate) fn is_low_flying(
     )>,
 ) -> bool {
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-    query_flight_predicate(entity, cells.as_ref(), rules_context, false)
+    query_flight_predicate(entity, status, cells.as_ref(), rules_context, false)
 }
 
 pub(crate) fn is_low_flying_in_query(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
 ) -> bool {
-    query_flight_predicate(entity, Some(cells), rules_context, false)
+    query_flight_predicate(entity, status, Some(cells), rules_context, false)
 }
 
 /// Object virtual+54 /5F6B90 and Aircraft41B920. The two Rules-designated
@@ -200,6 +210,7 @@ pub(crate) fn is_low_flying_in_query(
 /// object_flight_height. Missing Rules context cannot dispatch named types.
 pub fn is_high_flying(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
@@ -207,24 +218,26 @@ pub fn is_high_flying(
     )>,
 ) -> bool {
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-    query_flight_predicate(entity, cells.as_ref(), rules_context, true)
+    query_flight_predicate(entity, status, cells.as_ref(), rules_context, true)
 }
 
 /// The existing high-flight dispatch through a caller-owned query identity.
 /// Presentation supplies an isolated query so drawing cannot stamp lockstep state.
 pub fn is_high_flying_in_query(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
 ) -> bool {
-    query_flight_predicate(entity, Some(cells), rules_context, true)
+    query_flight_predicate(entity, status, Some(cells), rules_context, true)
 }
 
 fn query_flight_predicate(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
@@ -235,7 +248,7 @@ fn query_flight_predicate(
     if let Some(moving) = missile_flight_override(entity, rules_context) {
         return moving == high;
     }
-    if !entity.lifecycle.cell_marked() {
+    if !status.cell_marked() {
         return false;
     }
     // Fast path: when exact Z is in `[0, HIGH_FLIGHT_THRESHOLD_LEPTONS)`, off a
@@ -245,7 +258,7 @@ fn query_flight_predicate(
     // < HIGH_FLIGHT_THRESHOLD_LEPTONS` holds without loading the cell array.
     if let Some(z) = entity.position.exact_z_leptons()
         && (0..crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32).contains(&z)
-        && !entity.on_bridge()
+        && !status.on_bridge()
         && let Some(cells) = cells
         && cells.terrain().level_span_min() >= 0
     {
@@ -254,7 +267,7 @@ fn query_flight_predicate(
             return !high;
         }
     }
-    let height = queried_flight_height(entity, cells);
+    let height = queried_flight_height(entity, status.on_bridge(), cells);
     (height >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32) == high
 }
 
@@ -263,6 +276,7 @@ fn query_flight_predicate(
 /// when the predicate reads it: a caller asking again may keep the height.
 pub(crate) fn flight_predicate_with(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
@@ -274,7 +288,7 @@ pub(crate) fn flight_predicate_with(
         // Aircraft41B920 returns moving; Aircraft41B980 returns !moving.
         return moving == high;
     }
-    object_flight_predicate(entity.lifecycle.cell_marked(), height, high)
+    object_flight_predicate(status.cell_marked(), height, high)
 }
 
 /// Shared Object virtual+50/+54 (5F6B60/5F6B90), after class overrides.
@@ -343,6 +357,8 @@ pub(crate) fn type_flight_level(
 /// [`FlyRuntime::step_height`]: super::fly_height::FlyRuntime::step_height
 pub(crate) fn update_fly_height(
     entity: &mut crate::sim::game_entity::GameEntity,
+    status: &mut crate::sim::entity_store::HotStatus,
+    health: crate::sim::combat::Health,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules_context: Option<(
         &crate::rules::ruleset::RuleSet,
@@ -365,8 +381,8 @@ pub(crate) fn update_fly_height(
             .passenger_role()
             .cargo()
             .is_some_and(|cargo| cargo.count() != 0);
-    let world_z = super::ground_pose::object_world_z_leptons(entity, terrain);
-    let on_bridge = entity.on_bridge();
+    let on_bridge = status.on_bridge();
+    let world_z = super::ground_pose::object_world_z_leptons(entity, on_bridge, terrain);
     let loco = entity
         .locomotor
         .as_mut()
@@ -379,7 +395,7 @@ pub(crate) fn update_fly_height(
             ground_z,
             on_bridge,
             bridge_deck_z,
-            health: entity.health.current(),
+            health: health.current(),
             has_passenger,
             is_dropship: object.is_some_and(|o| o.is_dropship),
             flight_level,
@@ -391,7 +407,7 @@ pub(crate) fn update_fly_height(
                 }),
         });
     entity.position.put_z(output.world_z);
-    entity.on_bridge.store(output.on_bridge);
+    status.on_bridge_mut().store(output.on_bridge);
     output
 }
 
@@ -462,7 +478,7 @@ pub(crate) mod tests {
 
         // MoveTo retains the cell's centre as the Fly destination and marks
         // it moving (`0x004CCE1C..0x004CCE6E`); no route.
-        let e = sim.substrate.entities.get(1).expect("has entity");
+        let (e, status) = sim.substrate.entities.get_with_status(1).expect("has entity");
         let fly = e.locomotor.as_ref().and_then(|l| l.fly_runtime()).unwrap();
         assert!(fly.moving());
         let destination = fly.destination();
@@ -475,7 +491,11 @@ pub(crate) mod tests {
         // Should trigger ascending.
         let loco = e.locomotor.as_ref().expect("has loco");
         assert_eq!(
-            loco.air_phase(current_fly_height(e, sim.map.resolved_terrain.as_ref())),
+            loco.air_phase(current_fly_height(
+                e,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref()
+            )),
             AirMovePhase::Ascending
         );
     }
@@ -538,7 +558,11 @@ pub(crate) mod tests {
             e.locomotor
                 .as_ref()
                 .unwrap()
-                .air_phase(current_fly_height(e, sim.map.resolved_terrain.as_ref())),
+                .air_phase(current_fly_height(
+                    e,
+                    sim.substrate.entities.on_bridge(e.stable_id()),
+                    sim.map.resolved_terrain.as_ref()
+                )),
             AirMovePhase::Landed
         );
     }

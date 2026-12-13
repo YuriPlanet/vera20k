@@ -41,10 +41,10 @@ impl Simulation {
         let fly = self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                entity.lifecycle.object_alive
-                    && !entity.lifecycle.in_limbo
+            .get_with_status(stable_id)
+            .is_some_and(|(entity, status)| {
+                status.is_object_alive()
+                    && !status.in_limbo()
                     && entity
                         .locomotor
                         .as_ref()
@@ -114,14 +114,18 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let admitted = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.lifecycle.object_alive
-                && entity.health.current() > 0
-                && entity
-                    .locomotor
-                    .as_ref()
-                    .is_some_and(|l| l.is_powered() && l.fly_runtime().is_some())
-        });
+        let admitted = self
+            .substrate
+            .entities
+            .get_with_core(id)
+            .is_some_and(|(entity, core)| {
+                core.status().is_object_alive()
+                    && core.is_alive()
+                    && entity
+                        .locomotor
+                        .as_ref()
+                        .is_some_and(|l| l.is_powered() && l.fly_runtime().is_some())
+            });
         if !admitted {
             return false;
         }
@@ -244,7 +248,7 @@ impl Simulation {
                     None,
                 )
             {
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
+                if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
                     entity
                         .locomotor
                         .as_mut()
@@ -252,7 +256,7 @@ impl Simulation {
                         .fly_runtime_mut()
                         .unwrap()
                         .reject_landing_cell();
-                    entity.on_bridge.store(false);
+                    status.on_bridge_mut().store(false);
                 }
                 foot_mark_remove(
                     self.playfield_bounds(),
@@ -268,8 +272,10 @@ impl Simulation {
                     rules,
                     registry,
                 );
+                let (entity, status) = self.substrate.entities.get_with_status(id).unwrap();
                 let height = crate::sim::movement::air_movement::current_fly_height(
-                    self.substrate.entities.get(id).unwrap(),
+                    entity,
+                    status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 );
                 set_object_height(
@@ -360,8 +366,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|e| !e.lifecycle.in_limbo)
+            .status(id)
+            .is_some_and(|status| !status.in_limbo())
         {
             foot_mark_put(
                 self.playfield_bounds(),
@@ -398,19 +404,27 @@ impl Simulation {
         rules: &RuleSet,
     ) {
         use crate::sim::movement::{fly_height::TakeoffFacing, ground_pose};
-        let entity = substrate.entities.get(id).expect("admitted Fly callback");
+        let (entity, status) = substrate
+            .entities
+            .get_with_status(id)
+            .expect("admitted Fly callback");
         let xy = ground_pose::position_world_xy(&entity.position);
-        let height = Self::fly_bridge_relative_height(entity, resolved_terrain.as_ref(), false);
+        let height = Self::fly_bridge_relative_height(
+            entity,
+            status.on_bridge(),
+            resolved_terrain.as_ref(),
+            false,
+        );
         let landing_base = crate::sim::aircraft::landing_base::landing_base(
             entity,
             &substrate.entities,
             Some((rules, interner)),
         );
-        let entity = substrate
+        let (entity, body_facing) = substrate
             .entities
-            .get_mut(id)
+            .get_mut_with_body_facing(id)
             .expect("admitted Fly callback");
-        entity.ensure_fly_secondary_facing();
+        entity.ensure_fly_secondary_facing(*body_facing);
         let state = entity
             .locomotor
             .as_mut()
@@ -421,7 +435,7 @@ impl Simulation {
         match state.complete_takeoff(height, landing_base) {
             TakeoffFacing::Unchanged => {}
             TakeoffFacing::SecondaryToPrimaryDestination => {
-                let desired = entity.body_facing.destination();
+                let desired = body_facing.destination();
                 entity
                     .barrel_facing
                     .as_mut()
@@ -435,7 +449,7 @@ impl Simulation {
                     destination.x.wrapping_sub(xy[0]),
                     destination.y.wrapping_sub(xy[1]),
                 );
-                entity.body_facing.set(desired, session.binary_frame());
+                body_facing.set(desired, session.binary_frame());
                 entity
                     .locomotor
                     .as_mut()

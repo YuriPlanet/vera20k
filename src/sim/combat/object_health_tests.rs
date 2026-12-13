@@ -9,23 +9,30 @@ fn corpus() -> &'static Value {
 /// The scalar and callback-mutation comparisons call the same Object body as
 /// production. This adapter supplies only storage and explicitly observed sinks.
 struct LocalHealthHost<'a, F> {
-    entity: &'a mut GameEntity,
+    health: &'a mut Health,
+    status: &'a mut crate::sim::entity_store::HotStatus,
     strength: &'a Cell<i32>,
     npatch: bool,
     callback: F,
 }
 
-impl<F: FnMut(&mut GameEntity, HealthCallback)> ObjectHealthHost for LocalHealthHost<'_, F> {
+impl<F: FnMut(&mut Health, &mut crate::sim::entity_store::HotStatus, HealthCallback)>
+    ObjectHealthHost for LocalHealthHost<'_, F>
+{
     fn npatch_fixes(&self) -> bool {
         self.npatch
     }
 
-    fn object(&self) -> Option<&GameEntity> {
-        Some(self.entity)
+    fn health(&self) -> Option<Health> {
+        Some(*self.health)
     }
 
-    fn object_mut(&mut self) -> Option<&mut GameEntity> {
-        Some(self.entity)
+    fn health_mut(&mut self) -> Option<&mut Health> {
+        Some(self.health)
+    }
+
+    fn is_object_alive(&self) -> bool {
+        self.status.is_object_alive()
     }
 
     fn current_strength(&self) -> Option<i32> {
@@ -33,12 +40,13 @@ impl<F: FnMut(&mut GameEntity, HealthCallback)> ObjectHealthHost for LocalHealth
     }
 
     fn invoke(&mut self, callback: HealthCallback) {
-        (self.callback)(self.entity, callback);
+        (self.callback)(self.health, self.status, callback);
     }
 }
 
 fn observe_virtual(
-    entity: &mut GameEntity,
+    health: &mut Health,
+    status: &mut crate::sim::entity_store::HotStatus,
     callback: HealthCallback,
     mode: &str,
     kill_argument: i64,
@@ -61,8 +69,8 @@ fn observe_virtual(
         HealthCallback::Destroy => 1,
         HealthCallback::Tag { .. } => unreachable!(),
     };
-    let before = entity.health.current();
-    let alive_before = u8::from(entity.lifecycle.object_alive());
+    let before = health.current();
+    let alive_before = u8::from(status.is_object_alive());
     let mutation = match (callback, mode) {
         (HealthCallback::Changed, "heal_zero") => Some(0),
         (HealthCallback::Changed, "heal_negative") => Some(-17),
@@ -72,9 +80,9 @@ fn observe_virtual(
         _ => None,
     };
     let mut writes = Vec::new();
-    if let Some(health) = mutation {
-        entity.health.set_for_test(health);
-        writes.push(json!({"field":"actual", "value":health}));
+    if let Some(hp) = mutation {
+        health.set_for_test(hp);
+        writes.push(json!({"field":"actual", "value":hp}));
     }
     if matches!(
         (callback, mode),
@@ -82,12 +90,12 @@ fn observe_virtual(
             | (HealthCallback::Destroy, "destroy_clear_alive")
             | (HealthCallback::Kill, "kill_clear_alive")
     ) {
-        entity.lifecycle.set_object_alive_for_test(false);
+        status.lifecycle_mut_for_test().set_object_alive_for_test(false);
         writes.push(json!({"field":"alive", "value":0}));
     }
     callbacks.push(json!({"slot":slot,"argument":argument,"health_before":before,
-                    "alive_before":alive_before,"supplied_writes":writes,"health_after":entity.health.current(),
-                    "alive_after":u8::from(entity.lifecycle.object_alive())}));
+                    "alive_before":alive_before,"supplied_writes":writes,"health_after":health.current(),
+                    "alive_after":u8::from(status.is_object_alive())}));
 }
 
 #[test]
@@ -100,20 +108,21 @@ fn actual_signed_object_commit_matches_original_packet_results_and_callbacks() {
         for row in rows {
             let input = &row["input"];
             let output = &row["output"];
-            let mut entity = GameEntity::test_default(1, "X", "Americans", 2, 2);
-            entity
-                .health
-                .set_for_test(input["current"].as_i64().unwrap() as i32);
-            entity
-                .lifecycle
+            let mut health = Health::new(input["current"].as_i64().unwrap() as i32);
+            let mut status = crate::sim::entity_store::HotStatus::default();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["alive"] == 1);
             let mut packet = input["damage"].as_i64().unwrap() as i32;
             let admitted = packet != 0;
             let mut callbacks = Vec::new();
             let strength = Cell::new(input["strength"].as_i64().unwrap() as i32);
-            let callback = |entity: &mut GameEntity, callback: HealthCallback| {
+            let callback = |health: &mut Health,
+                            status: &mut crate::sim::entity_store::HotStatus,
+                            callback: HealthCallback| {
                 observe_virtual(
-                    entity,
+                    health,
+                    status,
                     callback,
                     input["callback"].as_str().unwrap(),
                     0,
@@ -121,7 +130,8 @@ fn actual_signed_object_commit_matches_original_packet_results_and_callbacks() {
                 );
             };
             let mut host = LocalHealthHost {
-                entity: &mut entity,
+                health: &mut health,
+                status: &mut status,
                 strength: &strength,
                 npatch: false,
                 callback,
@@ -138,7 +148,7 @@ fn actual_signed_object_commit_matches_original_packet_results_and_callbacks() {
             );
             drop(host);
             assert_eq!(
-                entity.health.current(),
+                health.current(),
                 output["actual"].as_i64().unwrap() as i32,
                 "{input}"
             );
@@ -153,7 +163,7 @@ fn actual_signed_object_commit_matches_original_packet_results_and_callbacks() {
                 "{input}"
             );
             assert_eq!(
-                u8::from(entity.lifecycle.object_alive()),
+                u8::from(status.is_object_alive()),
                 output["alive"].as_u64().unwrap() as u8,
                 "{input}"
             );
@@ -189,13 +199,18 @@ fn receiver_commit_keeps_negative_heal_on_exact_zero_techno_tail_and_wide_hits()
         (-17, 1, true, -17, DamageState::Unaffected, false, false),
     ] {
         let mut world = crate::sim::world::Simulation::new();
-        let mut entity = GameEntity::test_default(1, "X", "Americans", 2, 2);
+        let mut entity = crate::sim::game_entity::GameEntity::test_default(1, "X", "Americans", 2, 2);
         entity.set_type_ref_for_test(interner.intern("X"));
         entity.set_owner_for_test(interner.intern("Americans"));
-        entity.health.set_for_test(hp);
-        entity.lifecycle.set_object_alive_for_test(alive);
         world.interner = interner.clone();
         world.substrate.entities.insert(entity);
+        {
+            let (_, mut hot) = world.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+            hot.health_mut().set_for_test(hp);
+            hot.status_mut()
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(alive);
+        }
         *world
             .substrate
             .entities
@@ -230,7 +245,7 @@ fn receiver_commit_keeps_negative_heal_on_exact_zero_techno_tail_and_wide_hits()
         )
         .unwrap();
         assert_eq!(
-            world.substrate.entities.get(1).unwrap().health.current(),
+            world.substrate.entities.health(1).unwrap().current(),
             expected
         );
         assert_eq!(
@@ -279,17 +294,20 @@ fn is_full_matches_the_masked_ratio_compare() {
 #[test]
 fn npatch_exact_yellow_hit_crosses_once() {
     let strength = Cell::new(100);
-    let mut entity = GameEntity::test_default(1, "X", "Americans", 2, 2);
-    entity.health.set_for_test(100);
-    entity.lifecycle.set_object_alive_for_test(true);
+    let mut health = Health::new(100);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
     let mut results = Vec::new();
     let mut yellow_tags = Vec::new();
     for damage in [50, 10] {
         let mut host = LocalHealthHost {
-            entity: &mut entity,
+            health: &mut health,
+            status: &mut status,
             strength: &strength,
             npatch: true,
-            callback: |_: &mut GameEntity, callback: HealthCallback| {
+            callback: |_: &mut Health,
+                       _: &mut crate::sim::entity_store::HotStatus,
+                       callback: HealthCallback| {
                 if let HealthCallback::Tag {
                     kind: kind @ (39 | 42),
                     ..
@@ -313,7 +331,7 @@ fn npatch_exact_yellow_hit_crosses_once() {
     }
     assert_eq!(results, [DamageState::Yellow, DamageState::Damaged]);
     assert_eq!(yellow_tags, [39, 42]);
-    assert_eq!(entity.health.current(), 40);
+    assert_eq!(health.current(), 40);
 }
 
 #[path = "object_health_trigger_tests.rs"]

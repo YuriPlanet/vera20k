@@ -54,9 +54,13 @@ fn accounting_fixture(category: EntityCategory, loss_index: i32) -> (Simulation,
     actor.set_owner_for_test(sim.intern("VICTIM"));
     actor.set_type_ref_for_test(sim.intern(kind));
     actor.set_category_for_test(category);
-    actor.health.set_for_test(0);
     actor.initialize_building_loss_index(loss_index);
     sim.substrate.entities.insert(actor);
+    sim.substrate
+        .entities
+        .health_mut_for_test(1)
+        .unwrap()
+        .set_for_test(0);
     (sim, rules)
 }
 

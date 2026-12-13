@@ -92,7 +92,7 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
             };
             // No Wakeup receiver reads a Type; these are declared leaf priors.
             let type_id = sim.interner.intern("NATIVE_WAKEUP_CONTROL");
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 10,
                 10,
@@ -106,16 +106,17 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
                 5,
                 false,
             );
-            entity
-                .lifecycle
+            let status = hot.status_mut_for_test();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["alive"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["cell_marked"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(int(&input["current"])),
                 suspended: MissionId::from_raw(int(&prior["suspended"])),
                 queued: MissionId::from_raw(int(&input["queued"])),
@@ -142,9 +143,9 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
                 sim.trigger_runtime
                     .replace_trigger_tag_attachment(TagAttachment::Object(id), Some(tag));
             }
-            originals.push((index, entity.clone()));
+            originals.push((index, entity.clone(), hot));
             if order.iter().any(|v| int(v) as usize == index) {
-                sim.substrate.entities.insert(entity);
+                sim.substrate.entities.insert_with_hot_for_test(entity, hot);
             }
         }
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
@@ -163,24 +164,28 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
             &mut FrameEffects::default(),
         );
         assert_eq!(result, int(&control["ret"]) != 0, "{name}");
-        for (index, mut expected) in originals {
-            let actual = sim.substrate.entities.get(ids[index]).unwrap_or(&expected);
+        for (index, expected, mut expected_hot) in originals {
+            let (actual, actual_hot) = sim
+                .substrate
+                .entities
+                .get_with_hot(ids[index])
+                .unwrap_or((&expected, expected_hot));
             let after = &control["after"][index];
+            let expected_mission = expected_hot.mission();
             let fixture = MissionTestFixture {
                 current: MissionId::from_raw(int(&after["current"])),
-                suspended: expected.mission.suspended(),
+                suspended: expected_mission.suspended(),
                 queued: MissionId::from_raw(int(&after["queued"])),
                 movement_bypass_latch: int(&after["bypass"]) as u8,
-                handler_state: expected.mission.handler_state(),
-                mission_start_frame: expected.mission.mission_start_frame(),
-                ai_counter: expected.mission.ai_counter(),
-                dispatch_timer: expected.mission.dispatch_timer(),
+                handler_state: expected_mission.handler_state(),
+                mission_start_frame: expected_mission.mission_start_frame(),
+                ai_counter: expected_mission.ai_counter(),
+                dispatch_timer: expected_mission.dispatch_timer(),
             };
-            // Serialize the observed actor before mutating the expected prior.
-            let actual = save_codec::serialize(actual).unwrap();
-            expected.mission.apply_test_fixture(fixture);
+            expected_hot.mission_mut_for_test().apply_test_fixture(fixture);
+            assert_eq!(actual_hot, expected_hot, "{name} actor{index} hot");
             assert_eq!(
-                actual,
+                save_codec::serialize(actual).unwrap(),
                 save_codec::serialize(&expected).unwrap(),
                 "{name} actor{index}"
             );
@@ -437,9 +442,8 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(id)
+                .mission(id)
                 .unwrap()
-                .mission
                 .current()
                 .known(),
             Some(MissionType::Sleep)
@@ -480,15 +484,7 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
     for candidate in [&mut sim, &mut restored] {
         let before: Vec<_> = prisoners
             .iter()
-            .map(|&id| {
-                candidate
-                    .substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .mission
-                    .clone()
-            })
+            .map(|&id| candidate.substrate.entities.mission(id).unwrap())
             .collect();
         let rng = rng_state(
             &candidate.scenario_rng,
@@ -506,10 +502,11 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
             1
         );
         for (&id, before) in prisoners.iter().zip(before) {
-            let entity = candidate.substrate.entities.get(id).unwrap();
-            assert_eq!(entity.mission.current(), before.current());
-            assert_eq!(entity.mission.queued().known(), Some(MissionType::Guard));
-            assert_eq!(entity.mission.dispatch_timer(), before.dispatch_timer());
+            let (entity, hot) = candidate.substrate.entities.get_with_hot(id).unwrap();
+            let mission = hot.mission();
+            assert_eq!(mission.current(), before.current());
+            assert_eq!(mission.queued().known(), Some(MissionType::Guard));
+            assert_eq!(mission.dispatch_timer(), before.dispatch_timer());
             assert_eq!(entity.owner(), candidate.interner.get("Neutral").unwrap());
             assert!(
                 !candidate
@@ -545,13 +542,7 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
                 1,
                 &rules,
             );
-            let mission = candidate
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .mission
-                .clone();
+            let mission = candidate.substrate.entities.mission(id).unwrap();
             assert_eq!(mission.current().known(), Some(MissionType::Guard));
             assert_eq!(mission.queued(), crate::sim::mission::MissionId::NONE);
         }
@@ -569,8 +560,8 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
     assert_eq!(sim.trigger_runtime, restored.trigger_runtime);
     for &id in &prisoners {
         assert_eq!(
-            sim.substrate.entities.get(id).unwrap().mission,
-            restored.substrate.entities.get(id).unwrap().mission
+            sim.substrate.entities.mission(id).unwrap(),
+            restored.substrate.entities.mission(id).unwrap()
         );
     }
 }

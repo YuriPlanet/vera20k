@@ -34,6 +34,110 @@ fn radar_invisible_to_house_reads_nullable_passes() {
 }
 
 #[test]
+fn considered_vehicle_overrides_the_stock_building_vehicle_gate() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=SMALL1\n1=WIDE\n2=SMALLNO\n3=NOUNDEPLOY\n4=WIDEYES\n\
+             [VehicleTypes]\n0=TANK\n\
+             [SMALL1]\nStrength=100\nUndeploysInto=TANK\n\
+             [WIDE]\nStrength=100\nUndeploysInto=TANK\n\
+             [SMALLNO]\nStrength=100\nUndeploysInto=TANK\nConsideredVehicle=no\n\
+             [NOUNDEPLOY]\nStrength=100\nConsideredVehicle=yes\n\
+             [WIDEYES]\nStrength=100\nUndeploysInto=TANK\nConsideredVehicle=yes\n\
+             [TANK]\nStrength=100\nConsideredVehicle=yes\n",
+        ),
+        &IniFile::from_str(
+            "[SMALL1]\nFoundation=1x1\n\
+             [WIDE]\nFoundation=2x2\n\
+             [SMALLNO]\nFoundation=1x1\n\
+             [NOUNDEPLOY]\nFoundation=2x2\n\
+             [WIDEYES]\nFoundation=2x2\n",
+        ),
+    )
+    .expect("considered vehicle rules");
+
+    assert!(rules.phobos());
+    let small = rules.object("SMALL1").unwrap();
+    assert_eq!(small.phobos_considered_vehicle(), None);
+    assert!(small.is_1x1_with_undeploy());
+    assert!(!rules.object("WIDE").unwrap().is_1x1_with_undeploy());
+    let small_no = rules.object("SMALLNO").unwrap();
+    assert_eq!(small_no.phobos_considered_vehicle(), Some(false));
+    assert!(!small_no.is_1x1_with_undeploy());
+    assert!(rules.object("NOUNDEPLOY").unwrap().is_1x1_with_undeploy());
+    assert!(rules.object("WIDEYES").unwrap().is_1x1_with_undeploy());
+    let vehicle = rules.object("TANK").unwrap();
+    assert_eq!(
+        vehicle.phobos_considered_vehicle(),
+        None,
+        "the key is ignored on a VehicleType"
+    );
+    assert!(!vehicle.is_1x1_with_undeploy());
+}
+
+#[test]
+fn considered_vehicle_building_key_opens_phobos() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BUILD\n\
+         [BUILD]\nStrength=100\nConsideredVehicle=yes\n",
+    ))
+    .expect("building rules");
+
+    assert!(rules.phobos(), "the BuildingType key is a Phobos input");
+    assert_eq!(
+        rules.object("BUILD").unwrap().phobos_considered_vehicle(),
+        Some(true)
+    );
+}
+
+#[test]
+fn considered_vehicle_is_ignored_when_phobos_is_off() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nPhobos=no\n\
+             [BuildingTypes]\n0=SMALL\n\
+             [VehicleTypes]\n0=TANK\n\
+             [SMALL]\nStrength=100\nUndeploysInto=TANK\nConsideredVehicle=no\n\
+             [TANK]\nStrength=100\n",
+        ),
+        &IniFile::from_str("[SMALL]\nFoundation=1x1\n"),
+    )
+    .expect("stock rules");
+
+    assert!(!rules.phobos(), "the explicit Phobos=no keeps it off");
+    let small = rules.object("SMALL").unwrap();
+    assert_eq!(small.phobos_considered_vehicle(), None);
+    assert!(small.is_1x1_with_undeploy(), "the stock answer remains");
+}
+
+#[test]
+fn considered_vehicle_on_a_non_building_does_not_turn_phobos_on() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nConsideredVehicle=yes\n",
+    ))
+    .expect("vehicle rules");
+
+    assert!(!rules.phobos());
+    assert_eq!(
+        rules.object("TANK").unwrap().phobos_considered_vehicle(),
+        None
+    );
+}
+
+#[test]
 fn self_heal_gain_type_parses_nullable_and_resolves_class_defaults() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
@@ -729,4 +833,43 @@ fn phobos_custom_pip_frames_and_offsets_bind_and_open_the_switch() {
     assert_eq!(object.empty_spawns_pip_frame(), 6);
     assert_eq!(object.spawns_pip_size(), Some([1, -2]));
     assert_eq!(object.spawns_pip_offset(), [7, -8]);
+}
+
+#[test]
+fn phobos_barracks_exit_cell_is_a_building_point2d_and_opens_the_switch() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\nBarracksExitCell=2,0\n",
+    ))
+    .expect("building with BarracksExitCell");
+    assert!(rules.phobos(), "BarracksExitCell opens the runtime switch");
+    assert_eq!(
+        rules.object("BARR").unwrap().phobos_barracks_exit_cell,
+        Some([2, 0])
+    );
+
+    let cleared = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\nBarracksExitCell=<default>\n",
+    ))
+    .expect("cleared BarracksExitCell");
+    assert_eq!(
+        cleared.object("BARR").unwrap().phobos_barracks_exit_cell,
+        None,
+        "<default> leaves the stock exit search in place"
+    );
+
+    let vehicle = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nBarracksExitCell=2,0\n",
+    ))
+    .expect("vehicle with a same-named key");
+    assert_eq!(
+        vehicle.object("TANK").unwrap().phobos_barracks_exit_cell,
+        None
+    );
+    assert!(
+        !vehicle.phobos(),
+        "a non-building key is not read and does not enable Phobos"
+    );
 }

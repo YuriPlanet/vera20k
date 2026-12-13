@@ -25,7 +25,7 @@ pub(crate) fn mission_eaten(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 1;
     };
-    let building_target = match entity.attack_target.target() {
+    let building_target = match sim.substrate.entities.attack_target_of(id) {
         Some(TargetKind::Entity(target)) => sim
             .substrate
             .entities

@@ -34,7 +34,7 @@ fn grizzly(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
     let id = sim
         .spawn_object_at_height("MTNK", "Russians", cell.0, cell.1, 0, 0, rules)
         .unwrap();
-    assert!(sim.entities().get(id).unwrap().in_playfield());
+    assert!(sim.entities().in_playfield(id));
     id
 }
 
@@ -44,9 +44,8 @@ fn grizzly(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
 /// blows it up before the Foot exit runs.
 fn retreat(sim: &mut Simulation, id: u64) {
     sim.entities_mut_for_test()
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Retreat), 0);
 }
 
@@ -82,9 +81,9 @@ fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
         let id = grizzly(&mut sim, &rules, cell);
         sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
         sim.entities_mut_for_test()
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .set_in_playfield(promoted);
+            .set_in_playfield_for_test(promoted);
         if guard_team {
             team(
                 &mut sim,
@@ -99,8 +98,7 @@ fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
         let rng = rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng());
         sim.per_cell_process(id, reason, &rules, None, &mut FrameEffects::default())
             .unwrap();
-        let actor = sim.entities().get(id).unwrap();
-        assert!(actor.lifecycle.object_alive(), "{name}");
+        assert!(sim.entities().is_object_alive(id), "{name}");
         assert!(sim.pending_delete().object_ids().is_empty(), "{name}");
         assert_eq!(
             rng_state(sim.scenario_rng(), sim.main_rng(), sim.mapgen_rng()),
@@ -151,10 +149,10 @@ fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
         if !sim.entities().contains(id) {
             break;
         }
-        let actor = sim.entities().get(id).unwrap();
+        let (actor, actor_hot) = sim.entities().get_with_hot(id).unwrap();
         let cell = (actor.position.rx(), actor.position.ry());
         moved |= cell != (12, 12);
-        last = Some((cell, actor.mission.current(), actor.navigation.nav_com()));
+        last = Some((cell, actor_hot.mission().current(), actor.navigation.nav_com()));
         let commands = sim.take_due_commands();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
     }

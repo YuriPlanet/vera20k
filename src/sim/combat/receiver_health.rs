@@ -71,12 +71,22 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
     fn npatch_fixes(&self) -> bool {
         self.rules.npatch_fixes()
     }
-    fn object(&self) -> Option<&GameEntity> {
-        self.world.substrate.entities.get(self.event.target_id)
+    fn health(&self) -> Option<super::Health> {
+        self.world.substrate.entities.health(self.event.target_id)
     }
 
-    fn object_mut(&mut self) -> Option<&mut GameEntity> {
-        self.world.substrate.entities.get_mut(self.event.target_id)
+    fn health_mut(&mut self) -> Option<&mut super::Health> {
+        self.world
+            .substrate
+            .entities
+            .health_mut(self.event.target_id)
+    }
+
+    fn is_object_alive(&self) -> bool {
+        self.world
+            .substrate
+            .entities
+            .is_object_alive(self.event.target_id)
     }
 
     fn current_strength(&self) -> Option<i32> {
@@ -113,14 +123,14 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
         let Some(warhead) = self.world.interner.warhead_type(event.warhead_ref, rules) else {
             return false;
         };
-        let (Some(attacker), Some(victim), Some(strength)) = (
+        let (Some(attacker), Some(victim_health), Some(strength)) = (
             self.world.substrate.entities.get(event.attacker_id),
-            self.world.substrate.entities.get(event.target_id),
+            self.world.substrate.entities.health(event.target_id),
             self.current_strength(),
         ) else {
             return false;
         };
-        let (veterancy, health) = (attacker.veterancy.raw(), victim.health);
+        let (veterancy, health) = (attacker.veterancy.raw(), victim_health);
         super::object_health::ares_can_cull(
             warhead,
             veterancy,
@@ -174,8 +184,8 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
                 .world
                 .substrate
                 .entities
-                .get(self.event.target_id)
-                .is_some_and(|target| target.health.current() == 0)
+                .health(self.event.target_id)
+                .is_some_and(|health| health.current() == 0)
         {
             let event = crate::sim::ext_modules::ModuleEvent {
                 kind: EVENT_FATAL_DAMAGE,
@@ -342,11 +352,13 @@ pub(super) fn commit_receiver_health(
         });
     }
     let (strength, building_no_c4) = {
-        let target = world.substrate.entities.get(target_id)?;
+        let (target, hot) = world.substrate.entities.get_with_hot(target_id)?;
         let ty = world.interner.object_type(target.type_ref(), rules)?;
         if target.category() == EntityCategory::Structure {
             building_entry_frame = Some(crate::sim::building_art::receiver_body_frame(
                 target,
+                hot.health(),
+                hot.mission(),
                 ty,
                 rules,
                 world.object_tech_level(ty),
@@ -439,7 +451,7 @@ pub(super) fn commit_receiver_health(
     let mut healing_only = false;
     let mut latch_hostile_hit = false;
     let mut uncloak_after_damage = false;
-    if let Some(target) = world.substrate.entities.get_mut(target_id) {
+    if let Some((target, target_health)) = world.substrate.entities.get_mut_with_health(target_id) {
         let ty = world.interner.object_type(target.type_ref(), rules)?;
         let already_dead = state == damage::DamageState::AlreadyDead;
         //701FCB..70202E resets disguise reveal before the live exact-zero
@@ -463,7 +475,7 @@ pub(super) fn commit_receiver_health(
         }
         //Object5's early return skips Techno70202E's independent HP override.
         entered_techno_death |=
-            reached_survivor_postlude && !already_dead && target.health.current() == 0;
+            reached_survivor_postlude && !already_dead && target_health.current() == 0;
         if entered_techno_death {
             fatal_category = target.category();
         }

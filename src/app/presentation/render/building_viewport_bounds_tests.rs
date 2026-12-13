@@ -27,21 +27,25 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
     let theater = crate::map::theater::load_theater(&mut assets, "NEWURBAN").unwrap();
     let sim = &scene.runtime.simulation;
     let rules = &scene.runtime.resources.rules;
-    let building = sim
+    let (_, building, building_core) = sim
         .entities()
-        .values()
-        .find(|entity| {
+        .iter_with_core()
+        .find(|&(_, entity, _)| {
             sim.interner().resolve(entity.type_ref()) == "CANEWY06"
                 && (entity.position.rx(), entity.position.ry()) == (117, 75)
         })
         .expect("the stock map's healthy Wall Street office");
     assert_eq!(
-        building.health.current(),
+        building_core.health().current(),
         rules.object("CANEWY06").unwrap().strength
     );
     assert!(building.passenger_role().occupants().is_empty());
     let pose = crate::app::presentation::render_pose::RenderPose::read(
         building,
+        sim.entities()
+            .body_facing(building.stable_id())
+            .unwrap_or_default(),
+        sim.entities().on_bridge(building.stable_id()),
         sim.entities().ion_blast_lift_pixels(building.stable_id()),
         sim.session().binary_frame(),
         crate::render::locomotor_visual::HighTerrainLift::Native,

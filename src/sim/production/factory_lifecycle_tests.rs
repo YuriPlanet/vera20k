@@ -150,7 +150,7 @@ fn captured_derelict_primary_barracks_delivers_infantry() {
         .unwrap();
     for _ in 0..1500 {
         let sim = &mut runtime.simulation;
-        if !sim.entities().get(product).unwrap().lifecycle.in_limbo() {
+        if !sim.entities().in_limbo(product) {
             break;
         }
         let visits = sim.production.factories().strip_visits_for_test(owner);
@@ -164,8 +164,8 @@ fn captured_derelict_primary_barracks_delivers_infantry() {
             .unwrap();
     }
     let sim = &runtime.simulation;
-    let conscript = sim.entities().get(product).unwrap();
-    assert!(!conscript.lifecycle.in_limbo());
+    let (conscript, conscript_status) = sim.entities().get_with_status(product).unwrap();
+    assert!(!conscript_status.in_limbo());
     assert!(sim.houses[&owner].economy().spent_credits() > 0);
     let exit = (conscript.position.rx(), conscript.position.ry());
     assert!(
@@ -482,9 +482,8 @@ pub(super) fn retail_barracks_sale_runtime(
         spawn_structure(&mut sim, &rules, id, "Russians", name, x, y);
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(rules.object(name).unwrap().strength);
         sim.remove_entity_occupancy(id);
         super::tests::stamp_type_foundation(&mut sim, &rules, id);
@@ -1026,9 +1025,8 @@ fn retail_prerequisite_loss_refunds_after_the_factory_charge_sweep() {
             );
             sim.substrate
                 .entities
-                .get_mut(id)
+                .health_mut_for_test(id)
                 .unwrap()
-                .health
                 .set_for_test(rules.object(name).unwrap().strength);
             sim.remove_entity_occupancy(id);
             super::tests::stamp_type_foundation(&mut sim, rules, id);

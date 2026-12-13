@@ -4,7 +4,7 @@ use crate::app::PlatformState;
 use crate::app::frontend::frontend_owners::{MainMenuOwner, SkirmishAuxOwner};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
-use crate::app::frontend::shell_layout::{choose_map_layout, skirmish_layout};
+use crate::app::frontend::shell_layout::{choose_map_layout, shell_box_parts_at, skirmish_layout};
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::input::state::MatchInputState;
 use crate::app::maps::Maps;
@@ -1493,16 +1493,13 @@ fn sync_choose_map_prompt(
 ) -> Option<(
     crate::ui::skirmish_shell::ChooseMapPrompt,
     crate::ui::shell::modal::ShellBox,
+    crate::ui::shell::modal::BoxParts,
 )> {
     use crate::ui::shell::modal::control::CANCEL;
     use vera20k_gui::{Prop, Value};
     let prompt = chooser(skirmish_shell)?.message_box?;
     let shell_box = prompt.shell_box(String::new(), String::new(), String::new());
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let parts = shell_box_parts_at(renderer.window_chrome_size(chrome.screen()), &shell_box);
     raise_choose_map_prompt(dialogs, shell_box.dialog);
     crate::ui::shell::menu_page::sync_nodes(
         dialogs,
@@ -1517,7 +1514,7 @@ fn sync_choose_map_prompt(
         let cancel = Value::Bool(b.id == CANCEL);
         dialogs.set_prop(shell_box.dialog, b.id, Prop::Cancel, cancel);
     }
-    Some((prompt, shell_box))
+    Some((prompt, shell_box, parts))
 }
 
 /// Push Use Map's box `dialog` to the top of the controller stack.
@@ -1557,12 +1554,8 @@ pub fn choose_map_prompt_pointer_hit(
     crate::ui::shell::descriptor::DialogResourceId,
     Option<u16>,
 )> {
-    let (prompt, shell_box) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let (prompt, shell_box, parts) =
+        sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
     let pressed = super::shell_main_menu::shell_box_pointer(
         main_menu, dialogs, input, sounds, &shell_box, &parts, down,
     );
@@ -1686,7 +1679,7 @@ pub fn choose_map_prompt_key_hit(
     Option<u16>,
 )> {
     use vera20k_gui::{InputEvent, Key};
-    let (prompt, shell_box) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
+    let (prompt, shell_box, _) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
     let key = if enter { Key::Enter } else { Key::Escape };
     dialogs.on_input(InputEvent::Key(key));
     let raw = dialogs.drain_events();
@@ -1872,11 +1865,7 @@ pub fn route_validation_modal_key(
     let Some(key) = crate::ui::shell::controller::gui_key(code, false) else {
         return false;
     };
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let parts = shell_box_parts_at(renderer.window_chrome_size(chrome.screen()), &shell_box);
     dialogs.ensure_active(VALIDATION_BOX);
     let event = vera20k_gui::InputEvent::Key(key);
     if super::shell_main_menu::shell_box_input(main_menu, dialogs, sounds, &shell_box, &parts, event)
@@ -1904,11 +1893,7 @@ pub fn route_validation_modal_mouse(
     let Some(shell_box) = skirmish_shell.validation_modal().clone() else {
         return false;
     };
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let parts = shell_box_parts_at(renderer.window_chrome_size(chrome.screen()), &shell_box);
     dialogs.ensure_active(shell_box.dialog);
     if super::shell_main_menu::shell_box_pointer(
         main_menu,

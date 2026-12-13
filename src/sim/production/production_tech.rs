@@ -2,7 +2,7 @@
 //! CanBuild owner ([`super::can_build`]), and factory matching.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::{FactoryType, ObjectType};
+use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
@@ -33,7 +33,7 @@ pub fn construction_options_for_owner(
     sim: &Simulation,
     rules: &RuleSet,
     owner: InternedId,
-) -> Vec<InternedId> {
+) -> Vec<BuildTypeId> {
     let mut additions = Vec::new();
     let Some(house) = sim.houses.get(&owner) else {
         return additions;
@@ -41,13 +41,13 @@ pub fn construction_options_for_owner(
     let selling =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
     for &id in house.base_projection().buildings() {
-        let Some(building) = sim.entities().get(id) else {
+        let Some((building, hot)) = sim.entities().get_with_hot(id) else {
             continue;
         };
-        if building.is_object_alive()
-            && building.health.current() > 0
-            && building.mission.effective() != selling
-            && building.mission.queued() != selling
+        if hot.status().is_object_alive()
+            && hot.is_alive()
+            && hot.mission().effective() != selling
+            && hot.mission().queued() != selling
             && building.owner() == owner
         {
             append_construction_options(
@@ -72,7 +72,7 @@ pub fn construction_options_for_owner(
 /// Scenario684C40..684C58 visits the global Building array after map setup.
 /// Unlike the House caller, this route supplies no health/Selling filter.
 /// Stable IDs retain constructor order; each Building port filters locality.
-pub fn initial_construction_options(sim: &Simulation, rules: &RuleSet) -> Vec<InternedId> {
+pub fn initial_construction_options(sim: &Simulation, rules: &RuleSet) -> Vec<BuildTypeId> {
     let mut additions = Vec::new();
     for (id, building) in sim.entities().iter_sorted() {
         if building.category() == EntityCategory::Structure {
@@ -112,9 +112,9 @@ fn append_construction_options(
     ext_modules: &ExtModules,
     rules: &RuleSet,
     building_id: u64,
-    additions: &mut Vec<InternedId>,
+    additions: &mut Vec<BuildTypeId>,
 ) {
-    let Some(building) = entities.get(building_id) else {
+    let Some((building, status)) = entities.get_with_status(building_id) else {
         return;
     };
     // Ares 3.0 BuildingClass_UpdateConstructionOptions_ExcludeDisabled
@@ -122,7 +122,7 @@ fn append_construction_options(
     // Techno 0x0070EFD0: +0x504 > 0) to the limbo test.
     let disabled = rules.ares_form() && building.emp_remaining() > 0;
     if session.current_house() != Some(building.owner())
-        || building.lifecycle.in_limbo()
+        || status.in_limbo()
         || disabled
         || !building.seldom.discovery.discovered_by_current_house()
         || !building.building_online()
@@ -132,15 +132,15 @@ fn append_construction_options(
     let Some(factory) = entity_object_type(interner, building, rules) else {
         return;
     };
-    let ids = match factory.factory_type() {
-        Some(FactoryType::BuildingType) => &rules.building_ids,
-        Some(FactoryType::InfantryType) => &rules.infantry_ids,
-        Some(FactoryType::UnitType) => &rules.vehicle_ids,
-        Some(FactoryType::AircraftType) => &rules.aircraft_ids,
+    let category = match factory.factory_type() {
+        Some(FactoryType::BuildingType) => ObjectCategory::Building,
+        Some(FactoryType::InfantryType) => ObjectCategory::Infantry,
+        Some(FactoryType::UnitType) => ObjectCategory::Vehicle,
+        Some(FactoryType::AircraftType) => ObjectCategory::Aircraft,
         None => return,
     };
-    for id in ids {
-        if let Some(object) = rules.object(id)
+    for id in rules.type_array_ids(category) {
+        if let Some(object) = rules.object_in_category(category, id)
             && can_build(
                 entities,
                 interner,
@@ -159,7 +159,7 @@ fn append_construction_options(
             ) != CanBuild::No
             && let Some(id) = interner.get(id)
         {
-            additions.push(id);
+            additions.push(BuildTypeId::new(id, category));
         }
     }
 }
@@ -183,9 +183,8 @@ fn build_option_among(
     rules: &RuleSet,
     owner: Option<InternedId>,
     factories: Option<&FactoryRoster<'_>>,
-    type_id: &str,
+    obj: &ObjectType,
 ) -> Option<BuildOption> {
-    let obj = rules.object(type_id)?;
     let reason = match owner {
         Some(owner_id) => sidebar_state(
             entities,
@@ -204,7 +203,7 @@ fn build_option_among(
         ),
         None => Some(BuildDisabledReason::NoFactory),
     };
-    let type_interned = interner.get(type_id).unwrap_or_default();
+    let type_interned = interner.get(&obj.id).unwrap_or_default();
     let cost = match owner {
         Some(owner_id) => cost_of(interner, houses, owner_id, obj, rules),
         None => rules.cost_of(obj, None),
@@ -266,7 +265,7 @@ pub(super) fn build_option_for_owner(
         rules,
         owner,
         factories.as_ref(),
-        type_id,
+        rules.object(type_id)?,
     )
 }
 
@@ -645,14 +644,19 @@ pub fn all_build_options_for_owner(
         )
     });
     let mut out: Vec<BuildOption> = [
-        &rules.building_ids,
-        &rules.infantry_ids,
-        &rules.vehicle_ids,
-        &rules.aircraft_ids,
+        ObjectCategory::Building,
+        ObjectCategory::Infantry,
+        ObjectCategory::Vehicle,
+        ObjectCategory::Aircraft,
     ]
     .into_iter()
-    .flatten()
-    .filter_map(|id| {
+    .flat_map(|category| {
+        rules
+            .type_array_ids(category)
+            .iter()
+            .filter_map(move |id| rules.object_in_category(category, id))
+    })
+    .filter_map(|obj| {
         build_option_among(
             &sim.substrate.entities,
             &sim.interner,
@@ -666,7 +670,7 @@ pub fn all_build_options_for_owner(
             rules,
             owner,
             factories.as_ref(),
-            id,
+            obj,
         )
     })
     .collect();
@@ -682,7 +686,7 @@ pub fn build_options_for_types(
     sim: &Simulation,
     rules: &RuleSet,
     owner: &str,
-    types: impl IntoIterator<Item = InternedId>,
+    types: impl IntoIterator<Item = BuildTypeId>,
 ) -> Vec<BuildOption> {
     let owner = sim.interner.get(owner);
     let factories = owner.and_then(|owner| {
@@ -697,7 +701,9 @@ pub fn build_options_for_types(
     let mut out: Vec<BuildOption> = types
         .into_iter()
         .filter_map(|id| {
-            let name = sim.interner.try_resolve(id)?;
+            let obj = sim
+                .interner
+                .object_type_in_category(id.id, id.category, rules)?;
             build_option_among(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -711,7 +717,7 @@ pub fn build_options_for_types(
                 rules,
                 owner,
                 factories.as_ref(),
-                name,
+                obj,
             )
         })
         .collect();
@@ -734,12 +740,13 @@ pub fn producer_candidates_for_owner_category(
     interner: &crate::sim::intern::StringInterner,
 ) -> Vec<(u64, u16, u16, String)> {
     let mut preferred_factories: Vec<(u64, u16, u16, String)> = Vec::new();
-    for e in entities.values() {
+    for (_, e, hot) in entities.iter_with_hot() {
+        let status = hot.status();
         // A Dying factory corpse must not be selected as a unit's producer/exit.
-        if e.death.is_dying() {
+        if status.is_dying() {
             continue;
         }
-        if e.lifecycle.in_limbo() {
+        if status.in_limbo() {
             continue;
         }
         if !interner.resolve(e.owner()).eq_ignore_ascii_case(owner) {
@@ -748,7 +755,7 @@ pub fn producer_candidates_for_owner_category(
         if e.category() != EntityCategory::Structure {
             continue;
         }
-        if e.building_up() {
+        if e.building_up(hot.mission()) {
             continue;
         }
         let type_ref_str = interner.resolve(e.type_ref());

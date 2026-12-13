@@ -130,8 +130,10 @@ fn reinforcement_target_coords(
             z: 0,
         }),
         TargetKind::Entity(id) => entities
-            .get(id)
-            .map(|entity| object_get_coords(entity, map.resolved_terrain.as_ref()))
+            .get_with_status(id)
+            .map(|(entity, status)| {
+                object_get_coords(entity, status.on_bridge(), map.resolved_terrain.as_ref())
+            })
             .or_else(|| {
                 terrain_objects.get(id).map(|terrain| {
                     let coord = terrain.world_coord();

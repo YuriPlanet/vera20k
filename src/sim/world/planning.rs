@@ -1536,13 +1536,13 @@ fn build_planning_draw_graph(
     }
     let mut actors = Vec::new();
     use crate::sim::mission::MissionType;
-    for (actor_id, entity) in entities.iter_sorted() {
+    for (actor_id, entity, hot) in entities.iter_with_hot() {
         let path = (!planning.paths.is_empty())
             .then(|| planning.paths.get(&actor_id))
             .flatten();
         let has_nodes = path.is_some_and(|path| !path.nodes.is_empty());
-        let is_deliberate = entity.mission.current().known() == Some(MissionType::Deliberate)
-            || entity.mission.queued().known() == Some(MissionType::Deliberate);
+        let is_deliberate = hot.mission().current().known() == Some(MissionType::Deliberate)
+            || hot.mission().queued().known() == Some(MissionType::Deliberate);
         let selected = entity.seldom.selection.is_selected();
         if !has_nodes && !selected && !is_deliberate {
             continue;
@@ -1551,7 +1551,11 @@ fn build_planning_draw_graph(
             continue;
         }
         let owner = planning_owner_house(session, houses, entity.owner());
-        let actor_coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+        let actor_coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            hot.status().on_bridge(),
+            terrain,
+        );
         // While a unit with a planning token waits for a popped planned order
         // to begin, show that pending leg alone (even if it was the last node
         // or the unit is unselected).
@@ -1576,7 +1580,7 @@ fn build_planning_draw_graph(
             });
             continue;
         }
-        let mission = entity.mission.effective().known();
+        let mission = hot.mission().effective().known();
         // Suppress idle Guard and idle AreaGuard. Active missions draw their
         // current leg for both planned units and selected units with no
         // queued waypoints so Planning Mode shows where selected units are
@@ -1584,7 +1588,7 @@ fn build_planning_draw_graph(
         let area_guard_idle = mission == Some(MissionType::AreaGuard)
             && (entity.category() == EntityCategory::Structure
                 || (entity.navigation.nav_com().is_none()
-                    && entity.attack_target.target().is_none()));
+                    && hot.attack_target().target().is_none()));
         let draw_action =
             mission != Some(MissionType::Guard) && !area_guard_idle && (has_nodes || selected);
         if !draw_action && !has_nodes {
@@ -1608,7 +1612,7 @@ fn build_planning_draw_graph(
                 bright: false,
             });
         let (has_mega_target, mega_target) = entity.seldom.mega_mission.planning_draw_target();
-        let in_limbo = entity.lifecycle.in_limbo();
+        let in_limbo = hot.status().in_limbo();
         let marker_only = if in_limbo {
             current_leg.as_ref().map(|leg| leg.target)
         } else {
@@ -3472,18 +3476,16 @@ fn planning_promote_patrol(
 /// PlanMgr638C70 tests effective mission and the TarCom token type.
 fn planning_commit_starts(entities: &EntityStore, actor: u64) -> bool {
     use crate::sim::{combat::TargetKind, mission::MissionType};
-    let Some(entity) = entities.get(actor) else {
+    let Some(mission) = entities.mission(actor) else {
         return false;
     };
-    match entity.mission.effective().known() {
+    match mission.effective().known() {
         Some(MissionType::Guard) => true,
-        Some(MissionType::Attack) => entity
-            .attack_target
-            .target()
+        Some(MissionType::Attack) => entities
+            .attack_target_of(actor)
             .is_some_and(|target| matches!(target, TargetKind::Cell(..))),
-        Some(MissionType::AreaGuard) => entity
-            .attack_target
-            .target()
+        Some(MissionType::AreaGuard) => entities
+            .attack_target_of(actor)
             .is_none_or(|target| matches!(target, TargetKind::Cell(..))),
         _ => false,
     }

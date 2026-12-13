@@ -289,29 +289,31 @@ fn fixture(rules: &RuleSet, ini: &IniFile) -> Fixture {
     }
 }
 
-fn actor_input(actor: &mut GameEntity, native: &Value) {
+fn actor_input(entities: &mut crate::sim::entity_store::EntityStore, id: u64, native: &Value) {
+    let (actor, mut hot) = entities.hot_slot_mut_for_test(id).unwrap();
     actor.position.put_location(coord(&native["position"]));
     actor
         .position
         .set_z_for_test((int(&native["position"][2]) / 104) as u8);
-    actor
-        .lifecycle
-        .set_object_alive_for_test(native["alive"] == 1);
-    actor.lifecycle.set_in_limbo_for_test(native["limbo"] == 1);
-    actor
-        .lifecycle
-        .set_cell_marked_for_test(native["marked"] == 1);
+    {
+        let status = hot.status_mut();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(native["alive"] == 1);
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(native["limbo"] == 1);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(native["marked"] == 1);
+        status.set_in_playfield_for_test(native["in_playfield"] == 1);
+        status.set_on_bridge_for_test(native["on_bridge"] == 1);
+    }
     actor
         .seldom
         .in_logic_vector
         .set_for_test(native["logic_registered"] == 1);
-    actor.set_in_playfield(native["in_playfield"] == 1);
-    actor.set_on_bridge(native["on_bridge"] == 1);
-    actor.health.set_for_test(int(&native["health"]));
-    actor.body_facing.snap(
-        native["primary_facing"][0].as_u64().unwrap() as u16,
-        int(&native["frame"]) as u32,
-    );
+    hot.health_mut().set_for_test(int(&native["health"]));
     if let Some(barrel) = actor.barrel_facing.as_mut() {
         barrel.snap(
             native["turret_facing"][0].as_u64().unwrap() as u16,
@@ -319,8 +321,7 @@ fn actor_input(actor: &mut GameEntity, native: &Value) {
         );
     }
     assert_eq!(native["target"], "0x0");
-    actor.attack_target.set_for_test(None);
-    actor.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(int(&native["mission"])),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(int(&native["queued"])),
@@ -333,6 +334,17 @@ fn actor_input(actor: &mut GameEntity, native: &Value) {
             int(&native["dispatch"][1]),
         ),
     });
+    entities
+        .body_facing_mut_for_test(id)
+        .unwrap()
+        .snap(
+            native["primary_facing"][0].as_u64().unwrap() as u16,
+            int(&native["frame"]) as u32,
+        );
+    entities
+        .attack_target_mut_for_test(id)
+        .unwrap()
+        .set_for_test(None);
 }
 
 fn native_nav(native: &Value) -> Option<NavTargetRef> {
@@ -354,14 +366,8 @@ fn fixture_input(fixture: &mut Fixture, rules: &RuleSet, native: &Value) {
     } = fixture;
     sim.session
         .set_binary_frame_for_test(native["product"]["frame"].as_u64().unwrap() as u32);
-    actor_input(
-        sim.substrate.entities.get_mut(*product).unwrap(),
-        &native["product"],
-    );
-    actor_input(
-        sim.substrate.entities.get_mut(*producer).unwrap(),
-        &native["producer"],
-    );
+    actor_input(&mut sim.substrate.entities, *product, &native["product"]);
+    actor_input(&mut sim.substrate.entities, *producer, &native["producer"]);
     let drive = &native["drive"];
     let runtime = DriveLocomotionRuntime::default()
         .with_destination_for_test(
@@ -451,35 +457,43 @@ fn fixture_input(fixture: &mut Fixture, rules: &RuleSet, native: &Value) {
     let _ = radio::take_transmit_log();
 }
 
-fn assert_actor(actor: &GameEntity, native: &Value, name: &str) {
+fn assert_actor(
+    actor: &GameEntity,
+    hot: crate::sim::entity_store::HotRow,
+    native: &Value,
+    name: &str,
+) {
+    let status = hot.status();
+    let body_facing = hot.body_facing();
+    let mission = hot.mission();
     assert_eq!(
         xyz(ground_pose::position_world_coord(&actor.position)),
         native["position"],
         "{name}: Location"
     );
     for (key, actual) in [
-        ("alive", actor.lifecycle.object_alive()),
-        ("limbo", actor.lifecycle.in_limbo()),
-        ("marked", actor.lifecycle.cell_marked()),
+        ("alive", status.is_object_alive()),
+        ("limbo", status.in_limbo()),
+        ("marked", status.cell_marked()),
         ("logic_registered", actor.seldom.in_logic_vector.is_member()),
-        ("in_playfield", actor.in_playfield()),
-        ("on_bridge", actor.on_bridge()),
+        ("in_playfield", status.in_playfield()),
+        ("on_bridge", status.on_bridge()),
     ] {
         assert_eq!(json!(u8::from(actual)), native[key], "{name}: {key}");
     }
     for (key, actual) in [
-        ("mission", actor.mission.current().raw()),
-        ("queued", actor.mission.queued().raw()),
-        ("health", actor.health.current()),
+        ("mission", mission.current().raw()),
+        ("queued", mission.queued().raw()),
+        ("health", hot.health().current()),
     ] {
         assert_eq!(json!(actual), native[key], "{name}: {key}");
     }
     assert_eq!(
-        json!(actor.mission.handler_state()),
+        json!(mission.handler_state()),
         native["status"],
         "{name}: handler state"
     );
-    let dispatch = actor.mission.dispatch_timer();
+    let dispatch = mission.dispatch_timer();
     assert_eq!(
         json!([dispatch.start_frame(), dispatch.delay()]),
         native["dispatch"],
@@ -491,10 +505,7 @@ fn assert_actor(actor: &GameEntity, native: &Value, name: &str) {
         "{name}: retained original constructor phase"
     );
     assert_eq!(
-        json!([
-            actor.body_facing.destination(),
-            actor.body_facing.start_word()
-        ]),
+        json!([body_facing.destination(), body_facing.start_word()]),
         native["primary_facing"],
         "{name}: body facing"
     );
@@ -509,10 +520,18 @@ fn assert_actor(actor: &GameEntity, native: &Value, name: &str) {
 
 fn assert_snapshot(fixture: &Fixture, native: &Value, name: &str) {
     let sim = &fixture.sim;
-    let product = sim.substrate.entities.get(fixture.product).unwrap();
-    let producer = sim.substrate.entities.get(fixture.producer).unwrap();
-    assert_actor(product, &native["product"], name);
-    assert_actor(producer, &native["producer"], name);
+    let (product, product_hot) = sim
+        .substrate
+        .entities
+        .get_with_hot(fixture.product)
+        .unwrap();
+    let (producer, producer_hot) = sim
+        .substrate
+        .entities
+        .get_with_hot(fixture.producer)
+        .unwrap();
+    assert_actor(product, product_hot, &native["product"], name);
+    assert_actor(producer, producer_hot, &native["producer"], name);
     assert_door(
         producer.door_phase(),
         producer.door_timer_fields(),
@@ -709,14 +728,15 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
     );
 
     let assert_boundary = |sim: &Simulation, yard: u64, expected: &Value| {
-        let entity = sim.substrate.entities.get(yard).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(yard).unwrap();
+        let mission = hot.mission();
         let producer = &expected["producer"];
         assert_eq!(
             json!([
-                entity.mission.current().raw(),
-                entity.mission.queued().raw(),
-                entity.mission.handler_state(),
-                entity.mission.mission_start_frame(),
+                mission.current().raw(),
+                mission.queued().raw(),
+                mission.handler_state(),
+                mission.mission_start_frame(),
                 sim.substrate.entities.mission_ai_counter(yard).unwrap(),
             ]),
             json!([
@@ -728,7 +748,7 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             ]),
             "original current/queued mission and retained dispatch state"
         );
-        let dispatch = entity.mission.dispatch_timer();
+        let dispatch = mission.dispatch_timer();
         assert_eq!(
             json!([dispatch.start_frame(), dispatch.delay()]),
             producer["dispatch_timer"],
@@ -854,21 +874,26 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             )
             .unwrap();
         for (id, actor) in [(yard, &before["producer"]), (product, &before["product"])] {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             entity.position.put_location(coord(&actor["location"]));
-            entity.health.set_for_test(int(&actor["health"]));
-            entity
-                .lifecycle
-                .set_object_alive_for_test(actor["alive"] == 1);
-            entity.lifecycle.set_in_limbo_for_test(actor["limbo"] == 1);
-            entity
-                .lifecycle
-                .set_cell_marked_for_test(actor["marked"] == 1);
+            hot.health_mut().set_for_test(int(&actor["health"]));
+            {
+                let status = hot.status_mut();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(actor["alive"] == 1);
+                status
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(actor["limbo"] == 1);
+                status
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(actor["marked"] == 1);
+                status.set_in_playfield_for_test(actor["in_playfield"] == 1);
+            }
             entity
                 .seldom
                 .in_logic_vector
                 .set_for_test(actor["logic"] == 1);
-            entity.set_in_playfield(actor["in_playfield"] == 1);
             assert_eq!(actor["contacts"], json!([0]));
             assert!(entity.seldom.radio_contacts.is_empty());
             assert_eq!(
@@ -877,7 +902,7 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             );
             assert_eq!(actor["tether"], 0);
             assert_eq!(entity.seldom.tether.partner(), None);
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(int(&actor["current"])),
                 suspended: MissionId::NONE,
                 queued: MissionId::from_raw(int(&actor["queued"])),
@@ -1069,8 +1094,8 @@ fn original_unit_move_deployment_guards_match_mission_dispatch() {
                 )
             })
         };
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.mission.apply_test_fixture(MissionTestFixture {
+        let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
+        mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(int(&actor["mission"])),
             suspended: MissionId::NONE,
             queued: MissionId::from_raw(int(&actor["queued"])),
@@ -1107,24 +1132,25 @@ fn original_unit_move_deployment_guards_match_mission_dispatch() {
         super::super::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
             .unwrap();
 
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+        let mission = hot.mission();
         let expected = &after["actor"];
         assert_eq!(
-            entity.mission.current().raw(),
+            mission.current().raw(),
             int(&expected["mission"]),
             "{name}"
         );
         assert_eq!(
-            entity.mission.queued().raw(),
+            mission.queued().raw(),
             int(&expected["queued"]),
             "{name}"
         );
         assert_eq!(
-            entity.mission.handler_state(),
+            mission.handler_state(),
             int(&expected["status"]) as u32,
             "{name}"
         );
-        let timer = entity.mission.dispatch_timer();
+        let timer = mission.dispatch_timer();
         assert_eq!(
             json!([timer.start_frame(), timer.delay()]),
             expected["dispatch"],
@@ -1184,9 +1210,8 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
                 .unwrap();
             sim.substrate
                 .entities
-                .get_mut(id)
+                .mission_mut_for_test(id)
                 .unwrap()
-                .mission
                 .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
             id
         };
@@ -1228,7 +1253,7 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
         );
         for id in [east, north] {
             assert_eq!(
-                sim.substrate.entities.get(id).unwrap().mission.queued(),
+                sim.substrate.entities.mission(id).unwrap().queued(),
                 MissionId::from_known(MissionType::Move)
             );
         }
@@ -1254,8 +1279,8 @@ fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
         .spawn_object("GAWEAP", "Russians", 12, 12, 0, &rules)
         .unwrap();
     let now = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(factory).unwrap();
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let (entity, mission) = sim.substrate.entities.get_mut_with_mission(factory).unwrap();
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Guard),
         suspended: MissionId::NONE,
         queued: MissionId::NONE,
@@ -1276,9 +1301,8 @@ fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(tank)
+            .mission_mut_for_test(tank)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     }
     let (_, draws) = crate::sim::rng::trace_draws(|| {
@@ -1491,13 +1515,13 @@ fn a_factory_captured_while_its_door_opens_lets_the_product_out_only_under_the_f
         for _ in 0..capture_after {
             tick(&mut sim);
         }
-        let producer = sim.substrate.entities.get(factory).unwrap();
+        let producer_mission = sim.substrate.entities.mission(factory).unwrap();
         assert_eq!(
-            producer.mission.current().known(),
+            producer_mission.current().known(),
             Some(MissionType::Unload)
         );
         assert!(
-            producer.mission.handler_state() <= 2,
+            producer_mission.handler_state() <= 2,
             "the capture lands before the product starts driving"
         );
         let americans = sim.interner.get("Americans").unwrap();
@@ -1528,9 +1552,8 @@ fn a_factory_captured_while_its_door_opens_lets_the_product_out_only_under_the_f
             tick(&mut sim);
             sim.substrate
                 .entities
-                .get(factory)
+                .mission(factory)
                 .unwrap()
-                .mission
                 .current()
                 .known()
                 != Some(MissionType::Unload)

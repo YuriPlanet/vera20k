@@ -55,7 +55,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        let building = self.substrate.entities.get(building_id)?;
+        let (building, building_status) = self.substrate.entities.get_with_status(building_id)?;
         let owner = building.owner();
         let (rx, ry, z) = (
             building.position.rx(),
@@ -65,10 +65,14 @@ impl Simulation {
         let location = crate::sim::movement::ground_pose::position_world_coord(&building.position);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             building,
+            building_status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         // `Facing.current().value256()` (`((raw >> 7) + 1) >> 1`).
-        let facing = building.body_facing_dir(self.session.binary_frame());
+        let facing = self
+            .substrate
+            .entities
+            .body_facing_dir(building_id, self.session.binary_frame())?;
         let context = UninitContext::new(rules).with_effects(effects);
         let _ = self.techno_limbo_with_context(building_id, context);
         clear_all_building_anim_slots(
@@ -120,14 +124,12 @@ impl Simulation {
             if let (Some(new_id), Some(object)) = (new, object) {
                 let full = object.strength;
                 let strength = switch.strength;
-                if let Some(entity) = self.substrate.entities.get_mut(new_id) {
+                if let Some(health) = self.substrate.entities.health_mut(new_id) {
                     if (-100..=-1).contains(&strength) {
                         // A percentage of the new type's Strength, at least 1.
-                        entity
-                            .health
-                            .set((strength.wrapping_neg().wrapping_mul(full) / 100).max(1));
+                        health.set((strength.wrapping_neg().wrapping_mul(full) / 100).max(1));
                     } else if strength > 0 {
-                        entity.health.set(strength.min(full));
+                        health.set(strength.min(full));
                     }
                 }
                 let bracket = self.object_placement_scope.open();

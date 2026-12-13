@@ -57,7 +57,7 @@ fn fixture(input: &Value, shape: u8) -> Simulation {
     let type_ref = sim
         .interner
         .intern(&input["profile"].as_str().unwrap().to_uppercase());
-    let mut actor = GameEntity::new_at_frame_zero_for_test(
+    let (mut actor, actor_hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         20,
@@ -71,12 +71,6 @@ fn fixture(input: &Value, shape: u8) -> Simulation {
         5,
         false,
     );
-    actor
-        .lifecycle
-        .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
-    actor
-        .lifecycle
-        .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
     actor
         .seldom
         .tether
@@ -97,7 +91,16 @@ fn fixture(input: &Value, shape: u8) -> Simulation {
         .navigation
         .set_pending_destination_setter_for_test(true);
     actor.navigation.path_runtime_mut().start_movement(40, 30);
-    sim.substrate.entities.insert(actor);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(actor, actor_hot);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
     sim.substrate
         .mission_assign_exact(
             1,
@@ -125,7 +128,7 @@ fn building_destination_matches_64_native_mode_one_rows_for_all_target_shapes() 
             let mut sim = fixture(input, shape);
             let actor = sim.substrate.entities.get(1).unwrap();
             let navigation = actor.navigation.clone();
-            let mission = actor.mission.clone();
+            let mission = sim.substrate.entities.mission(1).unwrap();
             let rng = sim.scenario_rng.state();
             sim.assign_destination_represented(
                 1,
@@ -141,7 +144,7 @@ fn building_destination_matches_64_native_mode_one_rows_for_all_target_shapes() 
                 "{input}, target shape {shape}"
             );
             assert_eq!(actor.navigation, navigation, "{input}");
-            assert_eq!(actor.mission, mission, "{input}");
+            assert_eq!(sim.substrate.entities.mission(1).unwrap(), mission, "{input}");
             assert_eq!(sim.scenario_rng.state(), rng, "{input}");
         }
     }
@@ -163,7 +166,7 @@ fn factory_stop_matches_24_native_event_destination_rows() {
         let mut sim = fixture(input, 0);
         let actor = sim.substrate.entities.get(1).unwrap();
         let navigation = actor.navigation.clone();
-        let mission = actor.mission.clone();
+        let mission = sim.substrate.entities.mission(1).unwrap();
         let rng = sim.scenario_rng.state();
         sim.apply_command("Americans", &Command::Stop { entity_id: 1 }, Some(&rules));
         let actor = sim.substrate.entities.get(1).unwrap();
@@ -173,7 +176,7 @@ fn factory_stop_matches_24_native_event_destination_rows() {
             "{input}"
         );
         assert_eq!(actor.navigation, navigation, "{input}");
-        assert_eq!(actor.mission, mission, "{input}");
+        assert_eq!(sim.substrate.entities.mission(1).unwrap(), mission, "{input}");
         assert_eq!(sim.scenario_rng.state(), rng, "{input}");
     }
 }

@@ -520,7 +520,7 @@ fn retail_computer_dominator_sends_its_captives_hunting() {
     }
     for id in [tank, gi] {
         assert_eq!(owner_name(&sim, id), "Russians");
-        let mission = sim.substrate.entities.get(id).unwrap().mission.clone();
+        let mission = sim.substrate.entities.mission(id).unwrap();
         assert!(
             [mission.current().known(), mission.queued().known()]
                 .contains(&Some(MissionType::Hunt)),

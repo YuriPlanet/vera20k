@@ -93,12 +93,15 @@ fn script60_uses_only_own_grinders_and_releases_members_only_on_success() {
         0
     );
     assert_eq!(sim.team_script_vm().team_for_member(civ), None);
-    let foot = sim.entities().get(civ).unwrap();
+    let (foot, foot_hot) = sim.entities().get_with_hot(civ).unwrap();
     assert_eq!(
         foot.navigation.nav_com(),
         Some(NavTargetRef::object(grinder))
     );
-    assert_eq!(foot.mission.queued().known(), Some(MissionType::Eaten));
+    assert_eq!(
+        foot_hot.mission().queued().known(),
+        Some(MissionType::Eaten)
+    );
     assert!(!foot.seeking_building_entry());
 }
 
@@ -148,11 +151,5 @@ fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
     }
     assert_eq!(sim.houses()[&owner].economy().credits(), credits + 75);
-    assert!(
-        sim.entities()
-            .get(grinder)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.entities().is_object_alive(grinder));
 }

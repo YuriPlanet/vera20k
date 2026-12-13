@@ -260,10 +260,14 @@ fn debug_local_owner(session: &ScenarioSession, houses: &Houses) -> Option<Inter
     })
 }
 
-fn promotion_target(entity: &crate::sim::game_entity::GameEntity, owner: InternedId) -> bool {
+fn promotion_target(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    owner: InternedId,
+) -> bool {
     entity.owner() == owner
-        && entity.lifecycle.object_alive()
-        && !entity.death.is_dying()
+        && status.is_object_alive()
+        && !status.is_dying()
         && entity.category() != crate::map::entities::EntityCategory::Structure
         && entity.seldom.selection.is_selected()
         && entity.veterancy.rank_kind() != crate::sim::combat::veterancy::VeterancyRank::Elite
@@ -407,8 +411,8 @@ impl Simulation {
         trainer_write_owner(&self.session, &self.debug_tools, &self.houses).is_ok_and(|owner| {
             self.substrate
                 .entities
-                .values()
-                .any(|entity| promotion_target(entity, owner))
+                .iter_with_core()
+                .any(|(_, entity, core)| promotion_target(entity, core.status(), owner))
         })
     }
 
@@ -890,22 +894,29 @@ impl Simulation {
             let mut healed_structure = false;
             let (entities, interner) =
                 entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
-            for entity in entities.values_mut() {
-                if entity.owner() != owner
-                    || !entity.lifecycle.object_alive()
-                    || entity.death.is_dying()
-                    || entity.health.current() <= 0
-                {
-                    continue;
-                }
-                if let Some(object) = interner.object_type(entity.type_ref(), rules)
-                    && object.strength > entity.health.current()
-                {
-                    entity.health.set(object.strength);
-                    healed_structure |=
-                        entity.category() == crate::map::entities::EntityCategory::Structure;
-                }
-            }
+            entities.for_each_entry_mut(
+                |_| true,
+                |entry| {
+                    let status = entry.status();
+                    let health = entry.health();
+                    let entity = entry.get();
+                    if entity.owner() != owner
+                        || !status.is_object_alive()
+                        || status.is_dying()
+                        || !health.is_alive()
+                    {
+                        return;
+                    }
+                    if let Some(object) = interner.object_type(entity.type_ref(), rules)
+                        && object.strength > health.current()
+                    {
+                        let (entity, mut hot) = entry.into_hot_mut();
+                        hot.health_mut().set(object.strength);
+                        healed_structure |=
+                            entity.category() == crate::map::entities::EntityCategory::Structure;
+                    }
+                },
+            );
             // The paused action bypasses Building AI's ordinary health sample.
             // Ask the existing House owner to refresh retained generation even
             // if the building's next live AI visit is gated.
@@ -914,15 +925,19 @@ impl Simulation {
             }
         }
         if pending & 2 != 0 {
-            for entity in self.substrate.entities.values_mut() {
-                if entity.owner() == owner
-                    && entity.lifecycle.object_alive()
-                    && !entity.death.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
-                {
-                    entity.veterancy.set_elite();
-                }
-            }
+            self.substrate.entities.for_each_entry_mut(
+                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |entry| {
+                    let status = entry.status();
+                    let entity = entry.get();
+                    if entity.owner() == owner
+                        && status.is_object_alive()
+                        && !status.is_dying()
+                    {
+                        entry.into_mut().veterancy.set_elite();
+                    }
+                },
+            );
         }
         if pending & 4 != 0 {
             let frame = self.session.binary_frame();
@@ -933,11 +948,16 @@ impl Simulation {
             }
         }
         if pending & 8 != 0 {
-            for entity in self.substrate.entities.values_mut() {
-                if promotion_target(entity, owner) {
-                    entity.veterancy.set_elite();
-                }
-            }
+            self.substrate.entities.for_each_entry_mut(
+                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |entry| {
+                    let status = entry.status();
+                    let entity = entry.get();
+                    if promotion_target(entity, status, owner) {
+                        entry.into_mut().veterancy.set_elite();
+                    }
+                },
+            );
         }
         if pending & 16 != 0 {
             self.reveal_map_for_owner(owner, rules);
@@ -1125,7 +1145,7 @@ mod tests {
     fn disabled_controls_and_inspection_leave_saved_state_and_hash_unchanged() {
         let (mut sim, owner) = offline();
         let ty = sim.interner.intern("E1");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             1,
             1,
@@ -1140,7 +1160,7 @@ mod tests {
             false,
         );
         entity.seldom.selection.set_selected_for_test(true);
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
         let hash = sim.state_hash();
         let before = crate::util::save_codec::serialize(&sim).unwrap();
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
@@ -1203,7 +1223,7 @@ mod tests {
         for (id, house) in [(1, owner), (2, other)] {
             sim.substrate
                 .entities
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     id,
                     1,
                     1,
@@ -1244,7 +1264,7 @@ mod tests {
             hit(1, 2, other, 10),
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert_eq!(sim.entities().get(1).unwrap().health.current(), 100);
+        assert_eq!(sim.entities().health(1).unwrap().current(), 100);
         assert!(sim.entities().get(1).unwrap().invulnerability.is_none());
         sim.commit_direct_damage_receiver(
             &rules,
@@ -1252,7 +1272,7 @@ mod tests {
             hit(2, 1, owner, 10),
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert_eq!(sim.entities().get(2).unwrap().health.current(), 70);
+        assert_eq!(sim.entities().health(2).unwrap().current(), 70);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         apply_invulnerability(entity, 0, 300, InvulnKind::IronCurtain);
         let original = crate::util::save_codec::serialize(&entity.invulnerability).unwrap();
@@ -1304,7 +1324,7 @@ mod tests {
         for (id, house) in [(1, owner), (2, enemy)] {
             sim.substrate
                 .entities
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     id,
                     1,
                     1,
@@ -1323,14 +1343,14 @@ mod tests {
         sim.request_trainer_action(TrainerAction::VeteranAll)
             .unwrap();
         sim.apply_debug_tools(&rules);
-        assert_eq!(sim.entities().get(1).unwrap().health.current(), 100);
+        assert_eq!(sim.entities().health(1).unwrap().current(), 100);
         assert_eq!(sim.entities().get(1).unwrap().veterancy.rank(), 200);
-        assert_eq!(sim.entities().get(2).unwrap().health.current(), 10);
+        assert_eq!(sim.entities().health(2).unwrap().current(), 10);
         assert_eq!(sim.entities().get(2).unwrap().veterancy.rank(), 0);
-        sim.substrate.entities.get_mut(1).unwrap().health.set(50);
+        sim.substrate.entities.health_mut_for_test(1).unwrap().set(50);
         sim.apply_debug_tools(&rules);
         assert_eq!(
-            sim.entities().get(1).unwrap().health.current(),
+            sim.entities().health(1).unwrap().current(),
             50,
             "action was consumed once"
         );
@@ -1389,14 +1409,14 @@ mod tests {
             1,
             false,
         );
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair(entity);
         sim.power_states.map_mut_for_test().insert(
             owner,
             crate::sim::power_system::PowerState::settled_for_test(),
         );
         sim.request_trainer_action(TrainerAction::HealAll).unwrap();
         sim.apply_debug_tools(&rules);
-        assert_eq!(sim.entities().get(1).unwrap().health.current(), 100);
+        assert_eq!(sim.entities().health(1).unwrap().current(), 100);
         assert!(sim.power_states[&owner].power_recheck_for_test());
         assert!(sim.power_states[&owner].radar_recheck_for_test());
         sim.power_states.map_mut_for_test().insert(
@@ -1444,7 +1464,7 @@ mod tests {
             (3, enemy, inf, crate::map::entities::EntityCategory::Infantry, true),
             (4, owner, bld, crate::map::entities::EntityCategory::Structure, true),
         ] {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 1,
                 1,
@@ -1461,7 +1481,7 @@ mod tests {
             if selected {
                 entity.seldom.selection.set_selected_for_test(true);
             }
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_pair((entity, hot));
         }
         assert!(sim.trainer_can_promote_selected());
         sim.request_trainer_action(TrainerAction::PromoteSelected)
@@ -1663,13 +1683,13 @@ mod tests {
         assert_eq!(sim.debug_tools.owner, Some(owner));
         let enemy_units = sim
             .entities()
-            .values()
-            .filter(|e| e.owner() == enemy && e.is_live_on_map())
+            .iter_with_core()
+            .filter(|(_, e, core)| e.owner() == enemy && core.status().is_live_on_map(core.is_alive()))
             .count();
         let local_units = sim
             .entities()
-            .values()
-            .filter(|e| e.owner() == owner && e.is_live_on_map())
+            .iter_with_core()
+            .filter(|(_, e, core)| e.owner() == owner && core.status().is_live_on_map(core.is_alive()))
             .count();
         assert_eq!(enemy_units, 1_100);
         assert_eq!(local_units, 0);
@@ -1813,7 +1833,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
 
         // A superweapon backed by a real owned building stays active when cleared.
         let gairon_type = sim.interner.intern("GAIRON");
-        let mut bld = GameEntity::new_at_frame_zero_for_test(
+        let bld = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -1827,8 +1847,13 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             1,
             false,
         );
-        bld.lifecycle.set_in_limbo_for_test(false);
-        sim.substrate.entities.insert(bld);
+        let bld_id = sim.substrate.entities.insert_pair(bld);
+        sim.substrate
+            .entities
+            .status_mut_for_test(bld_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         crate::sim::world::append_house_base_building_for_test(&sim.substrate, &mut sim.houses, 1);
         assert_eq!(sim.trainer_clear_granted_superweapons(&rules), Ok(4));
         assert!(!sim.has_any_trainer_granted_superweapon());

@@ -46,9 +46,9 @@ fn scene_with_repair_step(
         .spawn_object("ENGINEER", "Americans", 10, 12, 0, &rules)
         .unwrap();
     if hospital {
-        sim.entity_mut_for_test(actor)
+        sim.entities_mut_for_test()
+            .health_mut_for_test(actor)
             .unwrap()
-            .health
             .set_for_test(30);
     }
     let target = sim
@@ -119,13 +119,14 @@ fn ordinary_and_planned_hospital_clicks_enter_heal_and_exit_after_save_load() {
         let mut left = false;
         for _ in 0..1000 {
             step(&mut sim, &rules);
-            let patient = sim
+            let (patient, patient_core) = sim
                 .entities()
-                .get(actor)
+                .get_with_core(actor)
                 .expect("treatment must not consume an engineer");
+            let patient_status = patient_core.status();
             if !entered && patient.passenger_role().inside_transport_id() == Some(hover.stable_id) {
                 entered = true;
-                assert!(patient.in_limbo());
+                assert!(patient_status.in_limbo());
                 assert!(patient.has_live_contact_with(hover.stable_id));
                 let terrain = sim.resolved_terrain().unwrap().clone();
                 let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "hospital", 0);
@@ -140,10 +141,10 @@ fn ordinary_and_planned_hospital_clicks_enter_heal_and_exit_after_save_load() {
                 crate::sim::arena_fixture::supply_native_map(&mut sim);
                 assert!(sim.rebuild_dynamic_navigation(&rules));
             } else if entered
-                && !patient.in_limbo()
+                && !patient_status.in_limbo()
                 && patient.passenger_role().inside_transport_id().is_none()
             {
-                assert_eq!(patient.health.current(), 75);
+                assert_eq!(patient_core.health().current(), 75);
                 left = true;
                 break;
             }
@@ -172,9 +173,9 @@ fn ordinary_and_planned_hospital_clicks_enter_heal_and_exit_after_save_load() {
 #[test]
 fn damaged_grinders_keep_the_repair_action_and_healthy_patients_do_not_enter() {
     let (mut sim, rules, actor, hover) = scene(false);
-    sim.entity_mut_for_test(hover.stable_id)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(hover.stable_id)
         .unwrap()
-        .health
         .set_for_test(500);
     let orders = engineer_capture_orders(&sim, &rules, &mut vec![actor], &hover).unwrap();
     assert_eq!(
@@ -185,9 +186,9 @@ fn damaged_grinders_keep_the_repair_action_and_healthy_patients_do_not_enter() {
         }]
     );
     let (mut sim, rules, actor, hover) = scene(true);
-    sim.entity_mut_for_test(actor)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(actor)
         .unwrap()
-        .health
         .set_for_test(75);
     assert_ne!(
         sim.engineer_building_action(actor, hover.stable_id, &rules),
@@ -230,7 +231,7 @@ fn destroying_a_hospital_cleans_up_its_hidden_patient() {
     click(&mut sim, &rules, actor, &hover, false);
     for _ in 0..600 {
         step(&mut sim, &rules);
-        if sim.entities().get(actor).unwrap().in_limbo() {
+        if sim.entities().status(actor).unwrap().in_limbo() {
             sim.uninit_with_context(
                 hover.stable_id,
                 crate::sim::world::UninitContext::new(&rules),
@@ -239,7 +240,7 @@ fn destroying_a_hospital_cleans_up_its_hidden_patient() {
             //retirement phase removes their retained storage.
             assert!(
                 !sim.entities()
-                    .get(hover.stable_id)
+                    .status(hover.stable_id)
                     .unwrap()
                     .is_object_alive()
             );
@@ -276,7 +277,7 @@ fn infantry_repair_tick_clamps_nonpositive_steps_to_one() {
             ),
             RadioResponse::Roger
         );
-        assert_eq!(sim.entities().get(actor).unwrap().health.current(), 31);
+        assert_eq!(sim.entities().health(actor).unwrap().current(), 31);
         assert_eq!(sim.houses()[&owner].economy().credits(), before);
     }
 }

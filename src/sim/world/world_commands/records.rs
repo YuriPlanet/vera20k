@@ -681,19 +681,18 @@ pub(crate) fn house_record_command(
             type_index: event.type_index,
             naval: event.naval != 0,
         };
-        return Some(match event.event {
-            ProductionEvent::Produce => Command::QueueProduction {
-                type_id: type_of(selection)?,
-            },
-            ProductionEvent::Suspend => Command::SuspendProduction {
-                category: selection.category(rules)?,
-            },
-            ProductionEvent::Abandon | ProductionEvent::AbandonAll => {
-                Command::CancelProductionByType {
-                    type_id: type_of(selection)?,
-                    all: event.event == ProductionEvent::AbandonAll,
-                }
-            }
+        let category = selection.category(rules)?;
+        // Project the record's exact class for module decisions. Suspend
+        // addresses a queue and does not require an object selection.
+        if event.event == ProductionEvent::Suspend {
+            return Some(Command::SuspendProduction { category });
+        }
+        return Some(Command::CameoAtFactory {
+            type_id: type_of(selection)?,
+            category,
+            event: event.event,
+            scope_buildings: Vec::new(),
+            repeat: false,
         });
     }
     let event = PlaceRecord::decode(record)?;
@@ -831,6 +830,21 @@ pub(in crate::sim::world) fn encode_archive_record(
 impl Simulation {
     /// Select6AAD00's production events use the clicked type's native array
     /// index, RTTI and Naval flag, captured now rather than when dispatched.
+    /// Keep a clicked cameo's class when encoding the production event.
+    pub fn encode_cameo_record(
+        &self,
+        owner: InternedId,
+        event: ProductionEvent,
+        key: production::BuildTypeId,
+        rules: &RuleSet,
+    ) -> Option<CommandRecord> {
+        let object = self
+            .interner
+            .object_type_in_category(key.id, key.category, rules)?;
+        let selection = production::ProductionSelection::for_type(rules, object)?;
+        encode_selected_production_record(&self.session, &self.houses, owner, event, selection)
+    }
+
     pub fn encode_production_record(
         &self,
         command_owner: InternedId,
@@ -921,10 +935,11 @@ pub fn encode_place_building_record(
     cell: (u16, u16),
     rules: &RuleSet,
 ) -> Option<CommandRecord> {
-    let object = interner.object_type(type_id, rules)?;
-    if object.category != crate::rules::object_type::ObjectCategory::Building {
-        return None;
-    }
+    let object = interner.object_type_in_category(
+        type_id,
+        crate::rules::object_type::ObjectCategory::Building,
+        rules,
+    )?;
     let selection = production::ProductionSelection::for_type(rules, object)?;
     encode_place_record(
         session,

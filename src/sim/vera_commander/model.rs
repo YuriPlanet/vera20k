@@ -433,9 +433,7 @@ impl Profile {
             cost: object.cost.max(0),
             hp: object.strength.max(1),
             armor: armor_index(&object.armor).index().min(ARMORS - 1),
-            sight: object
-                .sight
-                .clamp(0, i32::from(crate::sim::vision::MAX_SIGHT_RANGE)),
+            sight: i32::from(crate::sim::vision::sight_radius(object.sight, rules.ares())),
             speed: object.speed.max(0),
             range: 0,
             ground_range: 0,

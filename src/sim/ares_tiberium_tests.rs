@@ -43,8 +43,13 @@ fn scene_from(
             let mut entity = GameEntity::test_default_of_category(id, name, "A", 5, 5, category);
             entity.set_type_ref_for_test(sim.interner.intern(name));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.lifecycle.set_object_alive_for_test(true);
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(true);
             id
         })
         .collect();
@@ -52,7 +57,7 @@ fn scene_from(
 }
 
 fn health(sim: &Simulation, id: u64) -> i32 {
-    sim.substrate.entities.get(id).unwrap().health.current()
+    sim.substrate.entities.health(id).unwrap().current()
 }
 
 /// A hurt `TiberiumHeal=yes` unit on a Tiberium cell heals `Heal.UStep` on
@@ -72,15 +77,13 @@ fn tiberium_heal_steps_on_the_delay_cadence_up_to_strength() {
     let (unit, infantry) = (ids[0], ids[1]);
     sim.substrate
         .entities
-        .get_mut(unit)
+        .health_mut_for_test(unit)
         .unwrap()
-        .health
         .set_for_test(100);
     sim.substrate
         .entities
-        .get_mut(infantry)
+        .health_mut_for_test(infantry)
         .unwrap()
-        .health
         .set_for_test(50);
     sim.session.set_binary_frame_for_test(30);
     ares_foot_tiberium_heal(
@@ -116,9 +119,8 @@ fn tiberium_heal_steps_on_the_delay_cadence_up_to_strength() {
     assert_eq!(health(&sim, infantry), 50, "no TiberiumHeal=");
     sim.substrate
         .entities
-        .get_mut(unit)
+        .health_mut_for_test(unit)
         .unwrap()
-        .health
         .set_for_test(295);
     ares_foot_tiberium_heal(
         &mut sim.substrate.entities,

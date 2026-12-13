@@ -21,6 +21,11 @@
 //! on the existing shared Main RNG; it does not introduce another RNG owner.
 //! User-requested YR parity exception: preserve this expanded gameplay playlist
 //! during future parity work unless the user explicitly asks to change it.
+//! A player who picks Original YR Style (`[VERA] YROriginalStyle=yes`, off by
+//! default) hears only the edition's own songs: the appended entries stay in
+//! the catalog, so `From_Name` and trigger operands resolve the same for every
+//! player, but `Is_Allowed` refuses them and shuffle draws over the native
+//! range ([`ThemeRuntime::set_edition_songs_only`]).
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -354,6 +359,9 @@ pub struct ThemeRuntime {
     /// Whether Start_Scenario owns the pending slot (scenario reset cancel).
     scenario_owns_pending: bool,
     allow_context: ThemeAllowContext,
+    /// VERA: leave the appended RA2 songs out of the playlist. Local
+    /// presentation only; set from Original YR Style on every audio pump.
+    edition_songs_only: bool,
 }
 
 impl Default for ThemeRuntime {
@@ -370,6 +378,7 @@ impl Default for ThemeRuntime {
             shuffle: false,
             scenario_owns_pending: false,
             allow_context: ThemeAllowContext::default(),
+            edition_songs_only: false,
         }
     }
 }
@@ -504,6 +513,22 @@ impl ThemeRuntime {
         }
     }
 
+    /// Whether only the edition's own songs play (Original YR Style). The
+    /// catalog keeps every entry; this only narrows what may play.
+    pub fn set_edition_songs_only(&mut self, on: bool) {
+        self.edition_songs_only = on;
+    }
+
+    /// An appended RA2 song the player left out with Original YR Style.
+    fn left_out(&self, index: i32) -> bool {
+        self.edition_songs_only
+            && self.catalog.as_ref().is_some_and(|catalog| {
+                usize::try_from(index).is_ok_and(|index| {
+                    index >= catalog.edition_len() && index < catalog.entries().len()
+                })
+            })
+    }
+
     /// `OptionsClass__ReadFromINI @ 0x005FA620` writes `IsScoreRepeat` to
     /// `0x00A83D20` (@ `0x005FAB1C`) and `IsScoreShuffle` to `0x00A83D22`
     /// (@ `0x005FAB5B`).
@@ -585,7 +610,7 @@ impl ThemeRuntime {
         let Some(entry) = self.entry(index) else {
             return false;
         };
-        if !entry.available || !entry.normal {
+        if !entry.available || !entry.normal || self.left_out(index) {
             return false;
         }
         // entry() admitted a nonnegative index; custom indices fall outside
@@ -672,6 +697,12 @@ impl ThemeRuntime {
             .as_ref()
             .filter(|_| self.custom_music_in_match)
         else {
+            // With only the edition's songs, draw over native's own range.
+            if self.edition_songs_only
+                && let Some(catalog) = self.catalog.as_ref()
+            {
+                return (0, catalog.edition_len() as i32);
+            }
             return (0, retail_len);
         };
         if custom.exclusive() {
@@ -1264,6 +1295,68 @@ mod tests {
             entry.available = !entry.sound.is_empty();
         }
         ThemeRuntime::with_entries(entries)
+    }
+
+    /// Two YR songs, then two appended RA2 songs, all available and normal.
+    fn edition_and_ra2_runtime() -> ThemeRuntime {
+        let song = |key: &str| ThemeEntry {
+            key: key.into(),
+            sound: key.into(),
+            name_key: String::new(),
+            duration_seconds: 0,
+            scenario: 0,
+            normal: true,
+            repeat: false,
+            side_name: None,
+            available: true,
+        };
+        let catalog = ThemeCatalog::from_edition_and_appended_for_test(
+            vec![song("BrainFreeze"), song("Drok")],
+            vec![song("Grinder"), song("Tension")],
+        );
+        let mut theme = ThemeRuntime {
+            resolved_sides: vec![-1; catalog.entries().len()],
+            catalog: Some(catalog),
+            ..Default::default()
+        };
+        theme.set_score_options(false, true);
+        theme
+    }
+
+    fn shuffle_range(theme: &ThemeRuntime) -> (i32, i32) {
+        let mut range = None;
+        theme.next_song(THEME_NONE, &mut |low, high| {
+            range = Some((low, high));
+            low
+        });
+        range.unwrap()
+    }
+
+    #[test]
+    fn appended_ra2_songs_play_without_original_yr_style() {
+        let theme = edition_and_ra2_runtime();
+        assert_eq!(shuffle_range(&theme), (0, 3));
+        let keys: Vec<_> = theme
+            .selectable_tracks()
+            .map(|(_, e)| e.key.as_str())
+            .collect();
+        assert_eq!(keys, ["BrainFreeze", "Drok", "Grinder", "Tension"]);
+    }
+
+    #[test]
+    fn original_yr_style_plays_only_the_editions_songs() {
+        let mut theme = edition_and_ra2_runtime();
+        theme.set_edition_songs_only(true);
+        // Native's own draw range, and the RA2 songs refused.
+        assert_eq!(shuffle_range(&theme), (0, 1));
+        let keys: Vec<_> = theme
+            .selectable_tracks()
+            .map(|(_, e)| e.key.as_str())
+            .collect();
+        assert_eq!(keys, ["BrainFreeze", "Drok"]);
+        assert!(!theme.is_allowed(2));
+        // Membership is unchanged, so trigger operands resolve alike.
+        assert_eq!(theme.from_name("Tension"), 3);
     }
 
     fn prepared(stem: &str) -> Option<PreparedTrack> {

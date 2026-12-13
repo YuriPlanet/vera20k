@@ -98,7 +98,7 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
     for _ in 0..30 {
         sim.advance_tick(&[], Some(&rules), None, Some(&registry), 67);
         frames += 1;
-        let mission = sim.substrate.entities.get(id).unwrap().mission.clone();
+        let mission = sim.substrate.entities.mission(id).unwrap();
         if mission.queued() == guard || mission.current() == guard {
             break;
         }
@@ -107,12 +107,12 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
     // current at the return (oracle far row); the per-object AI host then
     // promotes the queued Guard at its Ready->Commence, which the frame loop
     // above may already have run.
-    let e = sim.substrate.entities.get(id).unwrap();
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     assert!(
-        e.mission.current() == guard || e.mission.queued() == guard,
+        e_hot.mission().current() == guard || e_hot.mission().queued() == guard,
         "no Guard after {frames} frames: {:?}/{:?}",
-        e.mission.current(),
-        e.mission.queued()
+        e_hot.mission().current(),
+        e_hot.mission().queued()
     );
     // 0x51DBB2 Walk Stop, then 0x4D413A SetDestination(NULL,1) and the outer
     // Process cancellation: destination and NavCom are gone.
@@ -121,7 +121,7 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
     assert!(e.navigation.nav_com().is_none());
     assert!(crate::sim::movement::motion_query::is_moving(&e) != Some(true));
     // 0x4D4149 Assign_Target(NULL).
-    assert!(e.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(e.stable_id()).is_none());
     // A Clear current cell answers 0 at 0x51DBAC.
     assert!(!e.infantry.as_ref().unwrap().cell_entry_blocked());
     // The failure tail never touches +64C; the oracle far row keeps 10.
@@ -226,10 +226,10 @@ fn near_failure_returns_before_the_null_setter_and_guard_queue() {
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
-    let e = sim.substrate.entities.get(id).unwrap();
-    assert_eq!(e.mission.queued(), MissionId::NONE);
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    assert_eq!(e_hot.mission().queued(), MissionId::NONE);
     assert_eq!(
-        e.mission.current(),
+        e_hot.mission().current(),
         MissionId::from_known(MissionType::Move)
     );
     // The receiver's Stop already cleared the Walk destination; NavCom is
@@ -308,8 +308,8 @@ fn jumpjet_infantry_damage_scatter_takes_the_infantry_setter() {
         Some(&registry),
         &mut Vec::new(),
     );
-    let e = sim.substrate.entities.get(victim).unwrap();
-    assert!(e.health.current() < 125);
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(victim).unwrap();
+    assert!(e_hot.health().current() < 125);
     assert!(
         matches!(e.navigation.nav_com(), Some(NavTargetRef::Cell { .. })),
         "Scatter published the cell NavCom"
@@ -321,7 +321,10 @@ fn jumpjet_infantry_damage_scatter_takes_the_infantry_setter() {
         1,
         "Scatter's immediate Process lifted him off"
     );
-    assert_eq!(e.mission.queued(), MissionId::from_known(MissionType::Move));
+    assert_eq!(
+        e_hot.mission().queued(),
+        MissionId::from_known(MissionType::Move)
+    );
 }
 
 #[test]
@@ -351,17 +354,20 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
             sim.session.binary_frame(),
         )
         .unwrap();
-    let e = sim.substrate.entities.get_mut(victim).unwrap();
+    let (e, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(victim)
+        .unwrap();
     e.mission_leaf.set_infantry_doing_verified(-1).unwrap();
     // A Target for the hit, so TechnoClass::ReceiveDamage's own scatter tail
     // refuses (`0x00702C58`) and the source Scatter is the only one. That
     // Scatter reads it only in a non-Fraidycat gate (`0x0051D19A`) and in
     // Can_Enter_Cell against candidate occupants (`0x0051C3C2`); the
     // attacker is two cells away.
-    e.attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(attacker)));
+    attack_target.set_for_test(Some(crate::sim::combat::TargetKind::Entity(attacker)));
     let before = position_world_coord(&e.position);
-    let facing = e.body_facing;
+    let facing = sim.substrate.entities.body_facing(victim).unwrap();
     let attacker_house = sim.substrate.entities.get(attacker).unwrap().owner();
     let warhead = sim.interner.intern("SA");
     let event = EntityDamageEvent::area(victim, 10, 0, attacker, Some(attacker_house), warhead);
@@ -374,9 +380,13 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
         Some(&registry),
         &mut Vec::new(),
     );
-    let e = sim.substrate.entities.get(victim).unwrap();
-    assert_eq!(e.health.current(), 65);
-    assert_eq!(e.body_facing, facing, "Scatter setter does not snap facing");
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(victim).unwrap();
+    assert_eq!(e_hot.health().current(), 65);
+    assert_eq!(
+        e_hot.body_facing(),
+        facing,
+        "Scatter setter does not snap facing"
+    );
     assert_eq!(
         position_world_coord(&e.position),
         before,
@@ -394,14 +404,21 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
         "first path belongs to Process"
     );
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), None);
-    assert_eq!(e.mission.queued(), MissionId::from_known(MissionType::Move));
+    assert_eq!(
+        e_hot.mission().queued(),
+        MissionId::from_known(MissionType::Move)
+    );
     assert_eq!(e.infantry.as_ref().unwrap().fear_level(), 300);
     // Isolate the damage-created destination's ordinary Walk continuation.
     // The independently native-compared5200B0 panic tail can issue another
     // NULL Scatter immediately on arrival while this Fraidycat's fear>50.
-    let e = sim.substrate.entities.get_mut(victim).unwrap();
+    let (e, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(victim)
+        .unwrap();
     e.infantry.as_mut().unwrap().set_fear_level_for_test(0);
-    e.attack_target.set_for_test(None);
+    attack_target.set_for_test(None);
     // The same production tick host that handles normal orders must consume
     // the damage-created request. The native corpus proves the first FindPath
     // boundary; this regression continues through our real search/head/step.

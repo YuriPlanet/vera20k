@@ -73,8 +73,14 @@ fn target_cell(
 }
 
 fn height(entities: &EntityStore, cells: &NativeCellQuery<'_>, id: u64) -> Result<i32, String> {
-    let actor = entities.get(id).ok_or("retired burrowing Unit")?;
-    Ok(air_movement::queried_flight_height(actor, Some(cells)))
+    let (actor, status) = entities
+        .get_with_status(id)
+        .ok_or("retired burrowing Unit")?;
+    Ok(air_movement::queried_flight_height(
+        actor,
+        status.on_bridge(),
+        Some(cells),
+    ))
 }
 
 fn zone_id(

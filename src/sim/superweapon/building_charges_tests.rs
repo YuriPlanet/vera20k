@@ -599,7 +599,7 @@ fn firing_selected_silo_out_of_order_launches_and_recharges_only_that_silo() {
         &mut Default::default(),
     ));
     assert_eq!(
-        sim.entities().get(s1).unwrap().mission.current().known(),
+        sim.entities().mission(s1).unwrap().current().known(),
         Some(crate::sim::mission::MissionType::Missile),
         "silo #1 should physically enter MissionType::Missile"
     );
@@ -636,12 +636,12 @@ fn firing_selected_silo_out_of_order_launches_and_recharges_only_that_silo() {
         "synchronized wire launch of silo #5 must succeed"
     );
     assert_eq!(
-        sim.entities().get(s5).unwrap().mission.current().known(),
+        sim.entities().mission(s5).unwrap().current().known(),
         Some(crate::sim::mission::MissionType::Missile),
         "silo #5 (not #2!) must launch the missile"
     );
     assert_ne!(
-        sim.entities().get(s2).unwrap().mission.current().known(),
+        sim.entities().mission(s2).unwrap().current().known(),
         Some(crate::sim::mission::MissionType::Missile),
         "silo #2 must NOT have launched when player clicked #5"
     );
@@ -676,7 +676,7 @@ fn firing_selected_silo_out_of_order_launches_and_recharges_only_that_silo() {
     let launched: Vec<u64> = [s2, s3, s4]
         .into_iter()
         .filter(|&id| {
-            sim.entities().get(id).unwrap().mission.current().known()
+            sim.entities().mission(id).unwrap().current().known()
                 == Some(crate::sim::mission::MissionType::Missile)
         })
         .collect();
@@ -755,7 +755,7 @@ fn a_lost_armed_silo_launches_the_next_charged_shot() {
         "the lost silo's launch falls back to #1"
     );
     assert_eq!(
-        sim.entities().get(s1).unwrap().mission.current().known(),
+        sim.entities().mission(s1).unwrap().current().known(),
         Some(crate::sim::mission::MissionType::Missile),
         "silo #1 launches in #2's place"
     );
@@ -787,7 +787,7 @@ fn a_lost_armed_silo_with_no_charged_shot_left_is_refused() {
         &mut Default::default(),
     ));
     assert_ne!(
-        sim.entities().get(s1).unwrap().mission.current().known(),
+        sim.entities().mission(s1).unwrap().current().known(),
         Some(crate::sim::mission::MissionType::Missile),
         "nothing launches"
     );
@@ -825,7 +825,7 @@ fn losing_ready_charge_owner_clears_readiness_when_survivor_is_charging() {
         &mut Default::default(),
     ));
     assert_ne!(
-        sim.entities().get(s2).unwrap().mission.current().known(),
+        sim.entities().mission(s2).unwrap().current().known(),
         Some(crate::sim::mission::MissionType::Missile),
         "uncharged survivor must not launch"
     );
@@ -873,7 +873,7 @@ fn a_per_building_launch_keeps_two_peers_in_step() {
             1
         );
         assert_eq!(
-            sim.entities().get(s1).unwrap().mission.current().known(),
+            sim.entities().mission(s1).unwrap().current().known(),
             Some(crate::sim::mission::MissionType::Missile),
             "silo #1 launches in #2's place"
         );

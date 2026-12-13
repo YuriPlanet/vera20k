@@ -94,8 +94,8 @@ pub(crate) fn raise_factory_building_limbo(
     entities: &mut EntityStore,
     stable_id: u64,
 ) -> Option<bool> {
-    let entity = entities.get_mut(stable_id)?;
-    Some(std::mem::replace(&mut entity.lifecycle.in_limbo, true))
+    let status = entities.status_mut(stable_id)?;
+    Some(std::mem::replace(&mut status.lifecycle_mut().in_limbo, true))
 }
 
 /// The end of [`raise_factory_building_limbo`]: the building, if
@@ -106,9 +106,9 @@ pub(crate) fn restore_factory_building_limbo(
     prior: Option<bool>,
 ) {
     if let Some(prior) = prior
-        && let Some(entity) = entities.get_mut(stable_id)
+        && let Some(status) = entities.status_mut(stable_id)
     {
-        entity.lifecycle.in_limbo = prior;
+        status.lifecycle_mut().in_limbo = prior;
     }
 }
 
@@ -121,8 +121,8 @@ impl Simulation {
         let Some((in_limbo, object_alive)) = self
             .substrate
             .entities
-            .get(stable_id)
-            .map(|entity| (entity.lifecycle.in_limbo, entity.lifecycle.object_alive))
+            .status(stable_id)
+            .map(|status| (status.in_limbo(), status.is_object_alive()))
             .or_else(|| {
                 self.substrate.voxel_anims.get(stable_id).map(|piece| {
                     let state = piece.lifecycle();
@@ -176,8 +176,8 @@ impl Simulation {
             let (object_alive, cell_marked) = self
                 .substrate
                 .entities
-                .get(stable_id)
-                .map(|entity| (entity.lifecycle.object_alive, entity.lifecycle.cell_marked))
+                .status(stable_id)
+                .map(|status| (status.is_object_alive(), status.cell_marked()))
                 .or_else(|| {
                     self.substrate.voxel_anims.get(stable_id).map(|piece| {
                         let state = piece.lifecycle();
@@ -406,8 +406,8 @@ impl Simulation {
             &self.houses,
             stable_id,
         );
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.lifecycle.in_limbo = true;
+        if let Some(status) = self.substrate.entities.status_mut(stable_id) {
+            status.lifecycle_mut().in_limbo = true;
         } else if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
             piece.lifecycle_mut().in_limbo = true;
         } else {
@@ -491,8 +491,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| !entity.lifecycle.in_limbo)
+            .status(stable_id)
+            .is_some_and(|status| !status.in_limbo())
         {
             // BuildingClass::Limbo @ 0x00445880, 0x004458E4..0x00445903: the
             // first step behind the same gates (not in limbo 0x004458C6, has
@@ -561,11 +561,11 @@ impl Simulation {
         if let Some(owner) = self
             .substrate
             .entities
-            .get(stable_id)
-            .filter(|entity| {
-                entity.category() == EntityCategory::Structure && !entity.lifecycle.in_limbo
+            .get_with_status(stable_id)
+            .filter(|(entity, status)| {
+                entity.category() == EntityCategory::Structure && !status.in_limbo()
             })
-            .map(|entity| entity.owner())
+            .map(|(entity, _)| entity.owner())
         {
             recalculate_house_base_geometry(
                 self.playfield_bounds(),
@@ -637,9 +637,9 @@ impl Simulation {
         let first_foot_limbo = self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
+            .get_with_status(stable_id)
+            .is_some_and(|(entity, status)| {
+                entity.category() != EntityCategory::Structure && !status.in_limbo()
             });
         Self::foot_neighbors_before_limbo(
             &self.substrate,
@@ -657,9 +657,9 @@ impl Simulation {
             && self
                 .substrate
                 .entities
-                .get(stable_id)
-                .is_some_and(|entity| {
-                    entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
+                .get_with_status(stable_id)
+                .is_some_and(|(entity, status)| {
+                    entity.category() != EntityCategory::Structure && !status.in_limbo()
                 })
         {
             let answer = foot_stop_driver(
@@ -710,8 +710,10 @@ impl Simulation {
         // FootClass::Limbo (0x004DB260) then Locks the locomotor (+0xB0) on
         // the first Limbo, so a boarded or stored man keeps no Walk
         // destination or head to resume.
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id)
-            && !entity.lifecycle.in_limbo
+        if let Some((entity, _)) = self
+            .substrate
+            .entities
+            .get_mut_if_with_status(stable_id, |_, status| !status.in_limbo())
             && let Some(locomotor) = entity.locomotor.as_mut()
         {
             locomotor.walk_lock();
@@ -723,9 +725,9 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
+            .get_with_status(stable_id)
+            .is_some_and(|(entity, status)| {
+                entity.category() != EntityCategory::Structure && !status.in_limbo()
             })
         {
             self.sound_events
@@ -828,8 +830,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| !entity.lifecycle.in_limbo)
+            .status(stable_id)
+            .is_some_and(|status| !status.in_limbo())
         {
             //6F6B16 ordinary sight release precedes TypeCD1 gap removal at
             //6F6B6A; both precede Object Limbo. Repeated Limbo emits neither.
@@ -1028,8 +1030,8 @@ impl Simulation {
             && self
                 .substrate
                 .entities
-                .get(stable_id)
-                .is_some_and(|e| !e.lifecycle.in_limbo)
+                .status(stable_id)
+                .is_some_and(|status| !status.in_limbo())
         {
             self.refresh_building_walls(stable_id, context.rules(), true);
         }
@@ -1039,11 +1041,7 @@ impl Simulation {
         // An object already in limbo skips both releases: TechnoClass::Limbo
         // jumps from its InLimbo test (`0x006F6AC9..0x006F6ACF`) past them to
         // `0x006F6C93`. The class destructors' own Limbo is such a repeat.
-        let already_in_limbo = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.lifecycle.in_limbo);
+        let already_in_limbo = self.substrate.entities.in_limbo(stable_id);
         if !already_in_limbo {
             let rules = context.rules();
             turret_rotate_sound_limbo(
@@ -1082,8 +1080,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| !entity.lifecycle.in_limbo)
+            .status(stable_id)
+            .is_some_and(|status| !status.in_limbo())
         {
             crate::sim::radio::broadcast_object_message(
                 &mut self.substrate,

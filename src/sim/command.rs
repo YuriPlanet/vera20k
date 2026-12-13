@@ -1336,7 +1336,7 @@ impl ArchiveRecord {
 }
 
 /// The four events sharing EventClass constructor4C6970 and three DWORDs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionEvent {
     Produce,
     Suspend,
@@ -2074,6 +2074,15 @@ pub enum Command {
         scope_buildings: Vec<u64>,
         type_id: Option<InternedId>,
     },
+    /// A class-sensitive sidebar order for a specific group of factories.
+    /// Appended so earlier replays and saved pending commands retain their tags.
+    CameoAtFactory {
+        type_id: InternedId,
+        category: ProductionCategory,
+        event: ProductionEvent,
+        scope_buildings: Vec<u64>,
+        repeat: bool,
+    },
 }
 
 impl Command {
@@ -2091,6 +2100,7 @@ impl Command {
     pub fn interned_ids(&self) -> impl Iterator<Item = InternedId> {
         let ids = match self {
             Self::QueueProduction { type_id }
+            | Self::CameoAtFactory { type_id, .. }
             | Self::QueueProductionAtFactory { type_id, .. }
             | Self::PlaceReadyBuilding { type_id, .. }
             | Self::CancelProductionByType { type_id, .. }
@@ -2169,6 +2179,7 @@ impl Command {
             | Self::UndeployBuilding { .. }
             | Self::SetRally { .. }
             | Self::QueueProduction { .. }
+            | Self::CameoAtFactory { .. }
             | Self::QueueProductionAtFactory { .. }
             | Self::SuspendProduction { .. }
             | Self::SuspendProductionAtFactory { .. }

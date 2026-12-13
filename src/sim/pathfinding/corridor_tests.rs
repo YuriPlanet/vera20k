@@ -819,7 +819,7 @@ mod bridge {
     }
 
     #[test]
-    fn renewed_path_fans_out_on_open_ground_and_respects_the_next_crossing() {
+    fn open_bank_leaves_room_to_choose_a_turn_and_respects_the_next_crossing() {
         for vertical in [false, true] {
             let p = |x, y| if vertical { (y, x) } else { (x, y) };
             let (mut grid, terrain) = crossing_on(vertical, 48, false);
@@ -849,15 +849,23 @@ mod bridge {
             assert!(!file.on_landing(&grid, goal, deck + 11));
             for x in [9, 12, 16, 20] {
                 let renewed = Passage::leaving(&grid, p(x, lane), goal, file).unwrap();
-                // Stay straight at the ramp, then take the diagonal to
-                // the assigned column before the final parking area.
                 for path in [approach, renewed] {
                     assert_eq!(path.approach(p(14, lane)).0, 0);
-                    assert_eq!(path.approach(p(22, 6)).0, 0);
-                    assert!(path.approach(p(22, lane)).0 > 0);
+                    assert!(path.approach(p(14, 7)).0 > 0);
+                    // Staying straight and taking one open diagonal are
+                    // equally useful. A full swing out is premature.
+                    assert_eq!(path.approach(p(21, lane)).0, 0);
+                    assert_eq!(path.approach(p(21, 7)).0, 0);
+                    assert!(path.approach(p(21, 6)).0 > 0);
+                    assert!(path.approach(p(21, 9)).0 > 0);
+                    assert_eq!(path.approach(p(42, 6)).0, 0);
+                    assert!(path.approach(p(42, lane)).0 > 0);
                 }
             }
             let start = p(12, lane);
+            // A closer destination permits an earlier move to the outer column.
+            let closer = Passage::leaving(&grid, start, p(33, 6), file).unwrap();
+            assert_eq!(closer.approach(p(21, 6)).0, 0);
             // The same vehicle and slot in a group shifted two files
             // sideways must hold the original lane instead of cutting in.
             let shifted = Passage::for_bridge(&grid, &terrain, p(2, 8), goal, 24, &offset, None)
@@ -875,6 +883,91 @@ mod bridge {
             grid.set_blocked(x, y, true);
             assert!(Passage::leaving(&grid, start, goal, file).is_none());
             assert!(!file.on_landing(&grid, goal, deck + 7));
+        }
+    }
+
+    #[test]
+    fn only_a_driver_with_another_window_ahead_renews_the_deck_passage() {
+        use crate::rules::locomotor_type::MovementZone;
+        use crate::sim::pathfinding::zone_map::ZoneGrid;
+        use crate::sim::pathfinding::zone_search::find_layered_path_after_entry;
+        use crate::sim::pathfinding::zone_search::native_path_entry::NativePathEntry;
+        use crate::util::native_x87::NativeF64Bits;
+
+        struct Driver {
+            coordinated: bool,
+            consulted: Cell<bool>,
+        }
+        impl SearchFootEntry for Driver {
+            fn corridor_driver(&self) -> bool {
+                self.coordinated
+            }
+            fn corridor_window(&self) -> Option<u16> {
+                Some(24)
+            }
+            fn classify(&self, _: SearchEntryQuery) -> Result<u8, String> {
+                Ok(0)
+            }
+            fn finishing_threat_coefficient(&self) -> Result<NativeF64Bits, String> {
+                Ok(NativeF64Bits::POSITIVE_ZERO)
+            }
+            fn hierarchy_house_threat(&self, _: i32) -> Result<i32, String> {
+                Ok(0)
+            }
+            fn passage(&self, _: &PathGrid, _: Point, _: Point) -> Option<Passage> {
+                self.consulted.set(true);
+                None
+            }
+        }
+
+        let (grid, terrain) = crossing_on(false, 48, false);
+        let zones = ZoneGrid::build_with_native_bridge_geometry(
+            &grid,
+            &terrain,
+            &[],
+            48,
+            48,
+            Some((48, 48)),
+        );
+        // This synthetic deck has no map bridge records. Start at the
+        // route decision after admission, with the exit as the first zone.
+        for (coordinated, distance, renew) in
+            [(true, 25, true), (true, 24, false), (false, 25, false)]
+        {
+            let goal = (10 + distance, 9);
+            let entry = NativePathEntry {
+                raw_equal: Some(true),
+                goal_bridge: false,
+                hierarchy_start: (13, 9),
+                hierarchy_goal: goal,
+                endpoints_in_playfield: true,
+            };
+            let driver = Driver {
+                coordinated,
+                consulted: Cell::new(false),
+            };
+            let route = find_layered_path_after_entry(
+                &grid,
+                (10, 9),
+                MovementLayer::Bridge,
+                goal,
+                &entry,
+                Some(&zones),
+                MovementZone::Normal,
+                Some(MovementZone::Normal),
+                Some(&terrain),
+                None,
+                MoverSearchFacts {
+                    urgency: 1,
+                    foot_entry: &driver,
+                },
+                Some(&BlockerNeighborCounts::new(48, 48)),
+                None,
+            )
+            .unwrap();
+            assert_eq!(driver.consulted.get(), renew);
+            assert_eq!(route[0].layer, MovementLayer::Bridge);
+            assert!(route.iter().any(|step| step.layer == MovementLayer::Ground));
         }
     }
 

@@ -82,7 +82,7 @@ pub(crate) fn eat_passengers(
     id: u64,
     effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -96,8 +96,8 @@ pub(crate) fn eat_passengers(
     // `Body.Update.cpp:271-277`: limbo always pauses, and so do deactivation
     // and EMP unless UnderEMP says otherwise. A running clock's start moves
     // forward one frame per visit.
-    let paused = entity.lifecycle.in_limbo()
-        || (!settings.under_emp && (entity.deactivated.is_offline() || entity.emp_remaining() > 0));
+    let paused = status.in_limbo()
+        || (!settings.under_emp && (status.is_offline() || entity.emp_remaining() > 0));
     if paused {
         if let Some(entity) = entities.get_mut(id) {
             let timer = entity.passenger_deletion_timer();
@@ -288,11 +288,15 @@ fn delete_passenger(
     }
     // Native uses `GetCoords` for the sound and `Location` for the anim; a
     // building's GetCoords is its foundation centre while Location is not.
-    let coords = entities
-        .get(transport)
-        .map(|entity| crate::sim::movement::ground_pose::object_get_coords(entity, terrain));
-    let location = entities.get(transport).map(|entity| {
-        let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let coords = entities.get_with_status(transport).map(|(entity, status)| {
+        crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain)
+    });
+    let location = entities.get_with_status(transport).map(|(entity, status)| {
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         crate::sim::anim_class::AnimWorldCoord {
             x: location.x,
             y: location.y,
@@ -551,10 +555,14 @@ fn emit_soylent_text(
     settings: &PassengerDeletionSettings,
     effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = entities.get(transport) else {
+    let Some((entity, status)) = entities.get_with_status(transport) else {
         return;
     };
-    let coord = crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain);
+    let coord = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        status.on_bridge(),
+        resolved_terrain,
+    );
     // The client applies `DisplaySoylentToHouses` and the transport's
     // visibility; the event carries both the filter and the pixel offset.
     effects.emit_bounty_text(

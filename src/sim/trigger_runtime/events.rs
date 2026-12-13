@@ -609,8 +609,8 @@ pub(super) fn house_event_holds(
                 return true;
             }
             !house.base_projection().buildings().iter().any(|&id| {
-                entities.get(id).is_some_and(|building| {
-                    !building.lifecycle.in_limbo()
+                entities.get_with_status(id).is_some_and(|(building, status)| {
+                    !status.in_limbo()
                         && interner
                             .object_type(building.type_ref(), rules)
                             .is_some_and(|ty| ty.has_factory())
@@ -691,10 +691,11 @@ pub(super) fn near_waypoint(
     let Some(location) = trigger_waypoint_location(session, terrain, waypoint) else {
         return false;
     };
-    let Some(actor) = entities.get(actor) else {
+    let Some((actor, status)) = entities.get_with_status(actor) else {
         return false;
     };
-    let point = crate::sim::movement::ground_pose::object_get_coords(actor, terrain);
+    let point =
+        crate::sim::movement::ground_pose::object_get_coords(actor, status.on_bridge(), terrain);
     crate::util::native_x87::distance_3d_leptons([point.x, point.y, point.z], location) <= 0x500
 }
 

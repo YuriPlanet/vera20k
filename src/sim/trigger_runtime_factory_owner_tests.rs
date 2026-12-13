@@ -84,7 +84,7 @@ fn paid_place(
         Some(Command::PlaceReadyBuilding { type_id, rx, ry }),
     );
     assert!(
-        !sim.substrate.entities.get(id).unwrap().lifecycle.in_limbo(),
+        !sim.substrate.entities.in_limbo(id),
         "{name} placed actual product"
     );
     for _ in 0..120 {
@@ -223,14 +223,7 @@ fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
         sim.substrate.entities.get(infantry).unwrap().owner(),
         target
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(infantry)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(sim.substrate.entities.in_limbo(infantry));
     assert_eq!(held(&sim, owner, ProductionCategory::Infantry), infantry);
     for _ in 0..60 {
         frame(&mut sim, &rules, owner, None);
@@ -250,14 +243,7 @@ fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
     let cached_before = cached.step_rate_frames();
     let live_before = view.build_step_rate(&sim, &rules);
     assert_eq!(sim.substrate.entities.get(pile2).unwrap().owner(), owner);
-    assert!(
-        !sim.substrate
-            .entities
-            .get(pile2)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(!sim.substrate.entities.in_limbo(pile2));
     assert!(view.suspended);
     let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "held-owner", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;

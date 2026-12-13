@@ -3,8 +3,6 @@
 //! Simulation Display vectors own object order. This planner reassembles their
 //! positions after class-specific builders and preserves building piece order.
 
-use std::cmp::Ordering;
-
 /// Opaque identifier retained by render planning and its eventual GPU lowering.
 pub type DrawId = u64;
 
@@ -114,6 +112,13 @@ pub struct ObjectDraw {
     pub policy: BlitPolicy,
 }
 
+impl ObjectDraw {
+    /// Display owns order within a layer. Equal keys keep insertion order.
+    pub fn display_key(self) -> (TacticalLayer, u64) {
+        (self.layer, self.display_order)
+    }
+}
+
 /// Building-owned pieces stay grouped inside their parent's object draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildingPieceKind {
@@ -207,7 +212,7 @@ impl TacticalDrawPlan {
         }
 
         // Atlas emission order cannot replace the retained Display order.
-        entries.sort_by(native_layer_order);
+        entries.sort_by_key(|entry| entry.object().display_key());
         for entry in entries {
             let object = entry.object();
             if let Some(last) = plan
@@ -228,7 +233,8 @@ impl TacticalDrawPlan {
     }
 }
 
-fn building_piece_order(kind: BuildingPieceKind) -> u8 {
+/// Stable order within the slot of one building.
+pub fn building_piece_order(kind: BuildingPieceKind) -> u8 {
     match kind {
         BuildingPieceKind::BuildupOrSpecial => 0,
         BuildingPieceKind::SplitBack => 1,
@@ -240,14 +246,6 @@ fn building_piece_order(kind: BuildingPieceKind) -> u8 {
         BuildingPieceKind::PoweredOrActiveOverlay => 7,
         BuildingPieceKind::SplitFront => 8,
     }
-}
-
-fn native_layer_order(left: &LayerEntry, right: &LayerEntry) -> Ordering {
-    let left = left.object();
-    let right = right.object();
-    left.layer
-        .cmp(&right.layer)
-        .then_with(|| left.display_order.cmp(&right.display_order))
 }
 
 #[cfg(all(test, tests_render_s_z))]

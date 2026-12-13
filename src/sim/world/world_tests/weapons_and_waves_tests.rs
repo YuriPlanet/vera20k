@@ -61,15 +61,18 @@ fn sonic_fire_event(
     attacker_id: u64,
     target_id: u64,
 ) -> SimFireEvent {
-    let entity = sim.substrate.entities.get_mut(attacker_id).unwrap();
+    let attack_target = sim
+        .substrate
+        .entities
+        .attack_target_mut_for_test(attacker_id)
+        .unwrap();
     // These fixtures supply a successful FireAt caller, whose TarCom is
     // already admitted. Preserve the explicit Cell-target fixture.
-    if entity.attack_target.target().is_none() {
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(target_id)));
+    if attack_target.target().is_none() {
+        attack_target.set_for_test(Some(TargetKind::Entity(target_id)));
     }
-    let entity = sim.substrate.entities.get(attacker_id).unwrap();
+    let (slot, entity) = sim.substrate.entities.get_in_hot_slot(attacker_id).unwrap();
+    let hot = sim.substrate.entities.hot_at(slot);
     let object = sim.interner.object_type(entity.type_ref(), rules).unwrap();
     let fire_coord = crate::sim::combat::fire_coord::fire_coordinate(
         &sim.substrate.entities,
@@ -78,7 +81,11 @@ fn sonic_fire_event(
         sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
-        &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
+        &crate::sim::combat::fire_coord::FireSource::of_entity(
+            entity,
+            hot.body_facing(),
+            hot.attack_target().target(),
+        ),
         object,
         0,
         0,
@@ -159,6 +166,7 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         .unwrap();
     let centre = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(yard).unwrap(),
+        sim.substrate.entities.on_bridge(yard),
         None,
     );
     let event = sonic_fire_event(&mut sim, &rules, dolphin, yard);
@@ -258,9 +266,8 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
         let health = |sim: &Simulation| {
             sim.substrate
                 .entities
-                .get(on_line)
+                .health(on_line)
                 .unwrap()
-                .health
                 .current()
         };
         let mut wave_id = None;
@@ -377,10 +384,12 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     firer.set_type_ref_for_test(firer_type);
     firer.position.set_sub_x_for_test(SimFixed::from_num(0));
     firer.position.set_sub_y_for_test(SimFixed::from_num(0));
-    firer
-        .attack_target
-        .set_for_test(Some(TargetKind::Cell(u16::MAX, 7)));
     sim.substrate.entities.insert(firer);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(firer_id)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Cell(u16::MAX, 7)));
 
     let mut event = sonic_fire_event(&mut sim, &rules, firer_id, u64::MAX);
     event.target = crate::sim::combat::TargetKind::Cell(u16::MAX, 7);
@@ -518,8 +527,11 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     // Hold their unrelated Guard/scan timers so the RNG equality below
     // isolates the two FireAt transactions and the Wave receiver boundary.
     for id in [sonic_endpoint_id, wave_receiver_id, later_target_id] {
-        let target = sim.substrate.entities.get_mut(id).unwrap();
-        target.mission.write_dispatch_epilogue(0, 1000);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .write_dispatch_epilogue(0, 1000);
         sim.substrate
             .entities
             .passive_scan_mut_for_test(id)
@@ -557,9 +569,8 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     assert_eq!(
         sim.substrate
             .entities
-            .get(later_target_id)
+            .health(later_target_id)
             .expect("later target survives")
-            .health
             .current(),
         93,
         "the later pre-existing Techno completed its FireAt effects",
@@ -567,9 +578,8 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     assert_eq!(
         sim.substrate
             .entities
-            .get(wave_receiver_id)
+            .health(wave_receiver_id)
             .expect("Wave receiver survives")
-            .health
             .current(),
         90,
         "the appended Wave still damages its first recorded cell this frame",
@@ -688,8 +698,12 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         .expect("bridge receiver");
     for id in [dolphin_id, receiver_id] {
         sim.remove_entity_occupancy(id);
-        let entity = sim.substrate.entities.get_mut(id).expect("live entity");
-        entity.set_on_bridge(true);
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .expect("live entity");
+        status.set_on_bridge_for_test(true);
         // This fixture relocates spawned ground objects onto the deck. The
         // native Cell-target range query reads the retained Object coordinate,
         // so update it through the same height owner as ground movement.
@@ -718,6 +732,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
     let source = sim.substrate.entities.get(dolphin_id).unwrap();
     let source_z = i64::from(crate::sim::movement::ground_pose::object_world_z_leptons(
         source,
+        sim.substrate.entities.on_bridge(dolphin_id),
         Some(terrain),
     ));
     assert_eq!(source_z, 624);
@@ -780,9 +795,8 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(receiver_id)
+            .health(receiver_id)
             .expect("bridge receiver survives")
-            .health
             .current(),
         90,
         "B4 Z 624, the Dolphin's deck GetFLH, meets the level-2 threshold 624 and walks AltObject",

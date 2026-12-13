@@ -113,12 +113,12 @@ fn stock_passenger_pips_follow_real_boarding_departure_and_selection() {
                 break;
             }
         }
-        let rider = sim.entities().get(passenger).unwrap();
+        let (rider, rider_status) = sim.entities().get_with_status(passenger).unwrap();
         assert_eq!(
             rider.passenger_role().inside_transport(),
             Some((transport, false))
         );
-        assert!(rider.lifecycle.in_limbo());
+        assert!(rider_status.in_limbo());
         let hold = sim
             .entities()
             .get(transport)
@@ -149,9 +149,9 @@ fn stock_passenger_pips_follow_real_boarding_departure_and_selection() {
                 break;
             }
         }
-        let rider = sim.entities().get(passenger).unwrap();
+        let (rider, rider_status) = sim.entities().get_with_status(passenger).unwrap();
         assert!(!rider.passenger_role().is_inside_transport());
-        assert!(!rider.lifecycle.in_limbo());
+        assert!(!rider_status.in_limbo());
         assert_eq!(
             sim.entities()
                 .get(transport)

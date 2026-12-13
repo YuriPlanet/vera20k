@@ -41,7 +41,7 @@ fn infantry_body_light_respects_side_threshold_signed_height_and_weather() {
         let mut sim = Simulation::new();
         let owner = sim.intern("OWNER");
         let kind = sim.intern("E1");
-        let mut infantry = GameEntity::new_at_frame_zero_for_test(
+        let (mut infantry, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             20,
@@ -60,7 +60,7 @@ fn infantry_body_light_respects_side_threshold_signed_height_and_weather() {
             y: 5248,
             z,
         });
-        infantry.set_on_bridge(on_bridge);
+        hot.status_mut_for_test().set_on_bridge_for_test(on_bridge);
         let mut normal = ScenarioLightProfileUnits::normal_default();
         normal.level_units = 32;
         let mut ion = ScenarioLightProfileUnits::ion_default();
@@ -88,11 +88,15 @@ fn infantry_body_light_respects_side_threshold_signed_height_and_weather() {
         });
         let cells = NativeCellQuery::isolated(&terrain);
         assert_eq!(
-            crate::sim::movement::air_movement::queried_flight_height(&infantry, Some(&cells)),
+            crate::sim::movement::air_movement::queried_flight_height(
+                &infantry,
+                on_bridge,
+                Some(&cells)
+            ),
             height,
             "z={z}, OnBridge={on_bridge}: deck-relative height",
         );
-        let record = ObjectRecord::of_test_in(&infantry, Some(&terrain), &rules);
+        let record = ObjectRecord::of_test_in_with_row(&infantry, hot, Some(&terrain), &rules);
         let extra = body_extra_light(&record, &rules, &sim, Some(&cells));
         // An empty light grid explicitly supplies the native top1000 prior.
         assert_eq!(
@@ -426,14 +430,18 @@ fn retail_gi_body_light_on_the_physical_hills_bridge_side() {
         .unwrap();
     let sim = scene.sim();
     let terrain = sim.resolved_terrain().unwrap();
-    let actor = sim.entities().get(id).unwrap();
+    let (actor, actor_status) = sim.entities().get_with_status(id).unwrap();
     let cell = terrain.cell(78, 76).unwrap();
     assert_eq!(cell.bridge_facts.raw_flags & 0x10B00, 0x10B00);
     assert_eq!(cell.level, 2);
-    assert!(!actor.on_bridge());
+    assert!(!actor_status.on_bridge());
     let cells = NativeCellQuery::isolated(terrain);
     assert_eq!(
-        crate::sim::movement::air_movement::queried_flight_height(actor, Some(&cells)),
+        crate::sim::movement::air_movement::queried_flight_height(
+            actor,
+            actor_status.on_bridge(),
+            Some(&cells)
+        ),
         0
     );
     assert_eq!(

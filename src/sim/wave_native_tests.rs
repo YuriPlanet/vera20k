@@ -381,8 +381,10 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
             .spawn_object("MTNK", "Russians", 50, 48, 0, rules)
             .unwrap();
         for (id, key) in [(source, "source"), (target, "target")] {
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             let location = crate::sim::movement::ground_pose::object_location(
-                sim.substrate.entities.get(id).unwrap(),
+                entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
@@ -391,17 +393,24 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
             );
         }
         let heading = integer(&input["heading"]) as u16;
-        let firer = sim.substrate.entities.get_mut(source).unwrap();
+        let (firer, body_facing) = sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(source)
+            .unwrap();
         // The harness sets both of the firer's facings (+0x388, +0x3A0).
-        firer.body_facing =
-            crate::sim::movement::FacingClass::with_rate_of(heading, &firer.body_facing);
+        *body_facing = crate::sim::movement::FacingClass::with_rate_of(heading, body_facing);
         if let Some(barrel) = firer.barrel_facing.as_mut() {
             *barrel = crate::sim::movement::FacingClass::with_rate_of(heading, barrel);
         }
-        firer
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(source)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(target)));
         let firer = sim.substrate.entities.get(source).unwrap();
+        let firer_body_facing = sim.substrate.entities.body_facing(source).unwrap();
+        let firer_attack_target = sim.substrate.entities.attack_target_of(source);
         let object = sim.interner.object_type(firer.type_ref(), rules).unwrap();
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
             &sim.substrate.entities,
@@ -410,7 +419,11 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
             sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             rules,
-            &crate::sim::combat::fire_coord::FireSource::of_entity(firer),
+            &crate::sim::combat::fire_coord::FireSource::of_entity(
+                firer,
+                firer_body_facing,
+                firer_attack_target,
+            ),
             object,
             0,
             0,
@@ -513,15 +526,20 @@ fn npatch_a_secondary_sonic_wave_reads_the_emitting_weapon_with(npatch: bool, fi
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(source)
+        .attack_target_mut_for_test(source)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
     let secondary: i32 = 1;
     let (fire, primary_anchor) = {
         let owner = sim.substrate.entities.get(source).unwrap();
+        let owner_body_facing = sim.substrate.entities.body_facing(source).unwrap();
+        let owner_attack_target = sim.substrate.entities.attack_target_of(source);
         let object = sim.interner.object_type(owner.type_ref(), &rules).unwrap();
-        let source_ref = crate::sim::combat::fire_coord::FireSource::of_entity(owner);
+        let source_ref = crate::sim::combat::fire_coord::FireSource::of_entity(
+            owner,
+            owner_body_facing,
+            owner_attack_target,
+        );
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
             &sim.substrate.entities,
             &sim.interner,
@@ -592,17 +610,22 @@ fn npatch_a_secondary_sonic_wave_reads_the_emitting_weapon_with(npatch: bool, fi
     fixed
         .substrate
         .entities
-        .get_mut(source2)
+        .attack_target_mut_for_test(source2)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target2)));
     let (fire2, secondary_anchor) = {
         let owner2 = fixed.substrate.entities.get(source2).unwrap();
+        let owner2_body_facing = fixed.substrate.entities.body_facing(source2).unwrap();
+        let owner2_attack_target = fixed.substrate.entities.attack_target_of(source2);
         let object2 = fixed
             .interner
             .object_type(owner2.type_ref(), &rules)
             .unwrap();
-        let source_ref = crate::sim::combat::fire_coord::FireSource::of_entity(owner2);
+        let source_ref = crate::sim::combat::fire_coord::FireSource::of_entity(
+            owner2,
+            owner2_body_facing,
+            owner2_attack_target,
+        );
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
             &fixed.substrate.entities,
             &fixed.interner,

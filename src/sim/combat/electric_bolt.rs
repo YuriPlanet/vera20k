@@ -67,6 +67,7 @@ fn bolt_source(
     object: &crate::rules::object_type::ObjectType,
     index: i32,
 ) -> ProjectileCoord {
+    let source_hot = entities.hot_of(source.stable_id());
     super::fire_coord::fire_coordinate(
         entities,
         interner,
@@ -74,7 +75,11 @@ fn bolt_source(
         terrain,
         binary_frame,
         rules,
-        &super::fire_coord::FireSource::of_entity(source),
+        &super::fire_coord::FireSource::of_entity(
+            source,
+            source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+            source_hot.and_then(|hot| hot.attack_target().target()),
+        ),
         object,
         index,
         source.seldom.weapon_burst.index(),
@@ -141,7 +146,7 @@ pub(crate) fn fired(
     {
         return;
     }
-    let Some(source) = substrate.entities.get(source_id) else {
+    let Some((slot, source)) = substrate.entities.get_in_hot_slot(source_id) else {
         return;
     };
     let Some(object) = interner.object_type(source.type_ref(), rules) else {
@@ -151,7 +156,7 @@ pub(crate) fn fired(
         rules,
         source,
         object,
-        &super::combat_weapon::attacker_facts(source, object),
+        &super::combat_weapon::attacker_facts(source, substrate.entities.mission_at(slot), object),
         Some(&target),
         &substrate.entities,
         &*terrain_objects,
@@ -180,9 +185,10 @@ pub(crate) fn fired(
     // (`0x006FD600`), so a Limbo Unit's slot stays taken by an unowned bolt
     // and its later bolts never follow; here the slot stays free. Trigger: a
     // Limbo Unit firing an IsElectricBolt weapon; no retail case is known.
+    let source_status = substrate.entities.status(source_id).unwrap_or_default();
     let owner = (source.category() == crate::map::entities::EntityCategory::Unit
-        && source.is_object_alive()
-        && !source.in_limbo())
+        && source_status.is_object_alive()
+        && !source_status.in_limbo())
     .then_some(ElectricBoltOwner {
         unit: source_id,
         weapon_index: index,
@@ -238,12 +244,13 @@ pub(crate) fn create(
     from: ProjectileCoord,
     owner: Option<ElectricBoltOwner>,
 ) {
-    let Some(source) = substrate.entities.get(source_id) else {
+    let Some((source, source_status)) = substrate.entities.get_with_status(source_id) else {
         return;
     };
     let z_adjust = super::fire_coord::effect_z_adjust(
         terrain,
         source,
+        source_status.on_bridge(),
         from,
         super::fire_coord::EffectDepthProjection::ClampedBuilding,
     );

@@ -296,8 +296,13 @@ fn entity_launch_uses_the_object_coordinate() {
     let mut world = Simulation::new();
     let mut on_deck = GameEntity::test_default(1, "MTNK", "Americans", 7, 9);
     on_deck.position.set_z_for_test(6);
-    on_deck.set_on_bridge(true);
     world.substrate.entities.insert(on_deck);
+    world
+        .substrate
+        .entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .set_on_bridge_for_test(true);
     let terrain = terrain_at_level(RAISED_LEVEL);
 
     assert_eq!(
@@ -342,16 +347,20 @@ fn force_fire_on_raised_ground_places_the_explosion_at_the_terrain_height() {
     let mut store = EntityStore::new();
     // `test_interner` snapshots the thread-local, so the entity's type and
     // owner strings must be interned before the snapshot is taken.
-    let mut firer = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
+    let firer = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
     // This hand-placed combat fixture represents a revealed actor. The
     // live Unit firing host correctly skips constructor-only limbo state.
-    firer.lifecycle.set_in_limbo_for_test(false);
     // The fixture `MTNK` authors no `Turret=`, so its HULL is what the
     // native body gate compares (`UnitClass::GetFireError @ 0x00740FD0`
     // step 17). Face it south at the force-fire cell so this test measures
     // impact height, not turn-to-fire.
-    firer.body_facing.snap(0x8000, 0);
     store.insert(firer);
+    store
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    store.body_facing_mut_for_test(1).unwrap().snap(0x8000, 0);
     let mut interner = test_interner();
     assert!(
         install_cell_attack_target_for_test(&mut store, 1, 5, 6, Some(&rules), &interner),

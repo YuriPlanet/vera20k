@@ -455,8 +455,8 @@ fn two_instance_multiplayer_checksums_match_every_frame_and_catch_a_desync() {
     assert!(
         live.substrate
             .entities
-            .get(enemy)
-            .is_none_or(|enemy| enemy.health.current() < 125),
+            .health(enemy)
+            .is_none_or(|health| health.current() < 125),
         "the scene exchanged fire"
     );
 

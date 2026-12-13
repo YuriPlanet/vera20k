@@ -86,7 +86,7 @@ fn retail_skirmish_plays_the_same_frames_with_idle_sleep_off() {
 
 /// Whether `entity` aims at an object of another house.
 fn aims_at_another_house(sim: &Simulation, entity: &crate::sim::game_entity::GameEntity) -> bool {
-    match entity.attack_target.target() {
+    match sim.entities().attack_target_of(entity.stable_id()) {
         Some(crate::sim::combat::TargetKind::Entity(id)) => sim
             .entities()
             .get(id)
@@ -257,7 +257,7 @@ fn retail_yuri_teams_attack() {
         };
         aims_at_another_house(sim, entity)
             && matches!(
-                entity.attack_target.target(),
+                sim.entities().attack_target_of(id),
                 Some(crate::sim::combat::TargetKind::Entity(target))
                     if sim.entities().get(target).is_some_and(|target| {
                         target.category() == EntityCategory::Structure
@@ -298,14 +298,14 @@ fn retail_yuri_teams_attack() {
                 };
                 let members: Vec<String> = team
                     .members()
-                    .filter_map(|id| sim.entities().get(id))
-                    .map(|entity| {
+                    .filter_map(|id| sim.entities().get_with_hot(id))
+                    .map(|(entity, hot)| {
                         format!(
                             "{}@({},{}) m{} aims away {}",
                             sim.interner().resolve(entity.type_ref()),
                             entity.position.rx(),
                             entity.position.ry(),
-                            entity.mission.effective().raw(),
+                            hot.mission().effective().raw(),
                             aims_at_another_house(sim, entity),
                         )
                     })
@@ -529,7 +529,7 @@ fn retail_transport_teams_load_and_unload() {
                 let members: Vec<String> = spawned
                     .iter()
                     .map(|&id| {
-                        let Some(entity) = sim.entities().get(id) else {
+                        let Some((entity, hot)) = sim.entities().get_with_hot(id) else {
                             return format!("{id}:gone");
                         };
                         format!(
@@ -537,8 +537,8 @@ fn retail_transport_teams_load_and_unload() {
                             sim.interner().resolve(entity.type_ref()),
                             entity.position.rx(),
                             entity.position.ry(),
-                            entity.health.current(),
-                            entity.mission.effective().raw(),
+                            hot.health().current(),
+                            hot.mission().effective().raw(),
                             match sim.team_script_vm().team_for_member(id) {
                                 Some((member_team, _)) if member_team == team_id => "in",
                                 Some(_) => "in another team",
@@ -632,13 +632,13 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
     }
     let yards = |sim: &Simulation, owner| -> Vec<u64> {
         sim.entities()
-            .values()
-            .filter(|entity| {
-                !entity.death.is_dying()
+            .values_with_status()
+            .filter(|(entity, status)| {
+                !status.is_dying()
                     && entity.owner() == owner
                     && sim.interner().resolve(entity.type_ref()) == "NACNST"
             })
-            .map(crate::sim::game_entity::GameEntity::stable_id)
+            .map(|(entity, _)| entity.stable_id())
             .collect()
     };
     let runtime = &mut scenario.runtime;
@@ -677,14 +677,14 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
         if on_9.is_none() && line.is_some_and(|line| line.cursor() == 1) {
             on_9 = Some((frame, line.map(|line| line.member_count())));
         }
-        if let Some(entity) = sim
+        if let Some((_, hot)) = sim
             .entities()
-            .get(mcv)
-            .filter(|entity| !entity.death.is_dying())
+            .get_with_hot(mcv)
+            .filter(|(_, hot)| !hot.status().is_dying())
         {
             let order = (
-                entity.mission.current().known(),
-                entity.mission.queued().known(),
+                hot.mission().current().known(),
+                hot.mission().queued().known(),
             );
             if orders.last().is_none_or(|last| (last.1, last.2) != order) {
                 orders.push((frame, order.0, order.1));
@@ -737,9 +737,9 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
     }
     let yards = |sim: &Simulation, owner| -> usize {
         sim.entities()
-            .values()
-            .filter(|entity| {
-                !entity.death.is_dying()
+            .values_with_status()
+            .filter(|(entity, status)| {
+                !status.is_dying()
                     && entity.owner() == owner
                     && sim.interner().resolve(entity.type_ref()) == "NACNST"
             })
@@ -830,8 +830,8 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
         let line = sim.team_script_vm().vm_for_test().team(team);
         if ordered.is_none()
             && line.is_some_and(|line| line.cursor() == 1)
-            && sim.entities().get(mcv).is_some_and(|entity| {
-                entity.mission.effective() == MissionId::from_known(MissionType::Unload)
+            && sim.entities().mission(mcv).is_some_and(|mission| {
+                mission.effective() == MissionId::from_known(MissionType::Unload)
             })
         {
             ordered = Some(frame);

@@ -115,8 +115,7 @@ impl<'a> CellBuildings<'a> {
         }
     }
 
-    /// `CellClass::GetBuilding @ 0x0047C520` of `cell`; the shared Dummy
-    /// holds no object.
+    /// Look up the cell's first ground building.
     fn building(&self, cell: &CellRef<'_>) -> Option<&'a crate::sim::game_entity::GameEntity> {
         let CellRef::Real(cell) = cell else {
             return None;
@@ -127,6 +126,24 @@ impl<'a> CellBuildings<'a> {
             crate::sim::movement::locomotor::MovementLayer::Ground,
         )?;
         self.entities.get(id)
+    }
+
+    /// Look up the cell's first ground building and its mission state in a
+    /// single storage slot lookup.
+    fn building_with_mission(
+        &self,
+        cell: &CellRef<'_>,
+    ) -> Option<(&'a crate::sim::game_entity::GameEntity, crate::sim::mission::MissionCom)> {
+        let CellRef::Real(cell) = cell else {
+            return None;
+        };
+        let id = self.occupancy.first_building_on_layer(
+            cell.rx,
+            cell.ry,
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+        )?;
+        let (slot, entity) = self.entities.get_in_hot_slot(id)?;
+        Some((entity, self.entities.mission_at(slot)))
     }
 }
 
@@ -408,9 +425,9 @@ fn ares_obstacle<'a>(
         if !shot.subject_to_solid {
             return false;
         }
-        let Some(building) = los
+        let Some((building, mission)) = los
             .buildings
-            .and_then(|buildings| buildings.building(&cell))
+            .and_then(|buildings| buildings.building_with_mission(&cell))
         else {
             return false;
         };
@@ -432,7 +449,7 @@ fn ares_obstacle<'a>(
         let Some(kind) = interner.object_type(building.type_ref(), rules) else {
             return false;
         };
-        if kind.gate && building.is_open_gate() {
+        if kind.gate && building.is_open_gate(mission) {
             return false;
         }
         let mut height = kind.building_type_ext().solid_height;

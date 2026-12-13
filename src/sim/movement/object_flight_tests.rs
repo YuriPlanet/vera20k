@@ -43,9 +43,12 @@ fn unmarked_object_flight_predicates_do_not_query_the_map() {
     dummy.stamp_coord(111, -222);
     let mut entity = GameEntity::test_default(1, "FV", "Americans", 10, 20);
     entity.position.set_exact_z_leptons_for_test(Some(624));
-    entity.lifecycle.set_cell_marked_for_test(false);
-    assert!(!is_low_flying(&entity, Some(&terrain), None));
-    assert!(!is_high_flying(&entity, Some(&terrain), None));
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
+    assert!(!is_low_flying(&entity, status, Some(&terrain), None));
+    assert!(!is_high_flying(&entity, status, Some(&terrain), None));
     assert_eq!(dummy.snapshot().coord, (111, -222));
 }
 
@@ -76,24 +79,25 @@ fn native_object_flight_queries_use_live_ground_bridge_and_mark() {
             .position
             .set_sub_y_for_test(SimFixed::from_num(y % 256));
         entity.position.set_exact_z_leptons_for_test(Some(z));
-        entity.set_on_bridge(row.input.on_bridge != 0);
-        entity
-            .lifecycle
+        let mut status = crate::sim::entity_store::HotStatus::default();
+        status.set_on_bridge_for_test(row.input.on_bridge != 0);
+        status
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(row.input.marked != 0);
         assert_eq!(
-            current_fly_height(&entity, Some(&terrain)),
+            current_fly_height(&entity, status.on_bridge(), Some(&terrain)),
             row.height,
             "{} height",
             row.input.name
         );
         assert_eq!(
-            is_low_flying(&entity, Some(&terrain), None),
+            is_low_flying(&entity, status, Some(&terrain), None),
             row.low_flying != 0,
             "{} low",
             row.input.name
         );
         assert_eq!(
-            is_high_flying(&entity, Some(&terrain), None),
+            is_high_flying(&entity, status, Some(&terrain), None),
             row.high_flying != 0,
             "{} high",
             row.input.name
@@ -128,18 +132,23 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
                 .collect(),
         ));
         let mut paratrooper = GameEntity::test_default(1, "E1", "Americans", 10, 10);
-        paratrooper.lifecycle.set_in_limbo_for_test(false);
-        paratrooper.lifecycle.set_cell_marked_for_test(true);
-        paratrooper.set_on_bridge(on_bridge);
         paratrooper.set_attached_anim_flag(true);
         sim.substrate.entities.insert(paratrooper);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
+        status.set_on_bridge_for_test(on_bridge);
         assert!(begin_parachute_descent(
             &mut sim.substrate.entities,
             1,
             floor + 212
         ));
-        fn entity(sim: &crate::sim::world::Simulation) -> &GameEntity {
-            sim.substrate.entities.get(1).unwrap()
+        fn entity(
+            sim: &crate::sim::world::Simulation,
+        ) -> (&GameEntity, crate::sim::entity_store::HotStatus) {
+            sim.substrate.entities.get_with_status(1).unwrap()
         }
 
         // FallRate 0, -1, -2: the object hangs a frame, then sinks to 209.
@@ -152,16 +161,18 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
             ));
         }
         let t = sim.map.resolved_terrain.clone();
-        assert_eq!(current_fly_height(entity(&sim), t.as_ref()), 209);
-        assert!(is_high_flying(entity(&sim), t.as_ref(), None));
+        let (e, st) = entity(&sim);
+        assert_eq!(current_fly_height(e, st.on_bridge(), t.as_ref()), 209);
+        assert!(is_high_flying(e, st, t.as_ref(), None));
         assert!(!sim.advance_fall(
             1,
             -3,
             crate::rules::ruleset::RuleSet::empty_for_test(),
             &mut crate::sim::world::FrameEffects::default(),
         ));
-        assert_eq!(current_fly_height(entity(&sim), t.as_ref()), 206);
-        assert!(is_low_flying(entity(&sim), t.as_ref(), None));
+        let (e, st) = entity(&sim);
+        assert_eq!(current_fly_height(e, st.on_bridge(), t.as_ref()), 206);
+        assert!(is_low_flying(e, st, t.as_ref(), None));
 
         let mut frames = 4;
         while !sim.advance_fall(
@@ -173,14 +184,17 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
             frames += 1;
             assert!(frames < 100, "the fall must ground");
         }
-        let landed = entity(&sim);
+        let (landed, landed_status) = entity(&sim);
         assert!(!landed.is_falling_down());
         assert_eq!(
             landed.position.exact_z_leptons(),
             Some(floor),
             "SetHeight(0)"
         );
-        assert_eq!(current_fly_height(landed, t.as_ref()), 0);
+        assert_eq!(
+            current_fly_height(landed, landed_status.on_bridge(), t.as_ref()),
+            0
+        );
     }
 }
 
@@ -208,11 +222,14 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
     for id in [1, 2] {
         let mut infantry = GameEntity::test_default(id, "E1", "Americans", 10, 10);
         infantry.set_category_for_test(EntityCategory::Infantry);
-        infantry.lifecycle.set_in_limbo_for_test(false);
-        infantry.lifecycle.set_cell_marked_for_test(false);
         infantry.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
         infantry.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(infantry);
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
         assert!(foot_mark_put(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
@@ -259,7 +276,7 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         &mut crate::sim::world::FrameEffects::default(),
     ));
     assert_eq!(next(&sim, 1), Some(Entity(2)));
-    let paratrooper = sim.substrate.entities.get(1).unwrap();
-    assert!(paratrooper.lifecycle.cell_marked());
+    let (paratrooper, status) = sim.substrate.entities.get_with_status(1).unwrap();
+    assert!(status.cell_marked());
     assert!(paratrooper.is_falling_down());
 }

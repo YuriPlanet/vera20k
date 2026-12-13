@@ -161,9 +161,11 @@ impl Simulation {
                 .and_then(|house| house.base_center())
                 .or_else(|| {
                     self.entities()
-                        .values()
-                        .find(|e| e.owner() == owner && e.is_live_on_map())
-                        .map(|e| (e.position.rx(), e.position.ry()))
+                        .iter_with_core()
+                        .find(|(_, e, core)| {
+                            e.owner() == owner && core.status().is_live_on_map(core.is_alive())
+                        })
+                        .map(|(_, e, _)| (e.position.rx(), e.position.ry()))
                 })
                 .ok_or("VERA:CheatNoBase")?,
         };
@@ -267,8 +269,7 @@ impl Simulation {
                     rules,
                     Some(rules.overlay_registry()),
                 )
-                .and_then(|id| self.entities().get(id))
-                .is_some_and(|e| e.is_live_on_map())
+                .is_some_and(|id| self.entities().is_live_on_map(id))
             {
                 placed += 1;
                 if placed == count {

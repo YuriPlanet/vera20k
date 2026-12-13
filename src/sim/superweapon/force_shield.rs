@@ -190,11 +190,15 @@ pub(crate) fn launch(
     let centre = [ground.x, ground.y, ground.z];
     let (ids, buildings): (Vec<u64>, Vec<(bool, [i32; 3])>) = substrate
         .entities
-        .values()
-        .filter(|building| building.category() == EntityCategory::Structure)
-        .map(|building| {
+        .values_with_status()
+        .filter(|(building, _)| building.category() == EntityCategory::Structure)
+        .map(|(building, status)| {
             let allied = alliances.is_allied(&*interner, building.owner(), owner);
-            let coords = crate::sim::movement::ground_pose::object_get_coords(building, terrain);
+            let coords = crate::sim::movement::ground_pose::object_get_coords(
+                building,
+                status.on_bridge(),
+                terrain,
+            );
             (
                 building.stable_id(),
                 (allied, [coords.x, coords.y, coords.z]),

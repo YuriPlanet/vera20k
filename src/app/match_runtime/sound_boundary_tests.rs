@@ -276,8 +276,8 @@ fn stock_pillbox_report_reaches_sound_boundary_inline_before_death() {
                 if name == "PillboxAttack" {
                     assert_eq!(
                         sim.entities()
-                            .get(self.target)
-                            .map(|conscript| conscript.health.current()),
+                            .health(self.target)
+                            .map(|health| health.current()),
                         Some(5),
                         "the Report plays before the shot lands"
                     );
@@ -315,9 +315,9 @@ fn stock_pillbox_report_reaches_sound_boundary_inline_before_death() {
         .spawn_object("E2", "Russians", 14, 12, 0, &rules)
         .unwrap();
     // A wounded Conscript lets the first ordinary stock shot be lethal.
-    sim.entity_mut_for_test(target)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(target)
         .unwrap()
-        .health
         .set_for_test(5);
     sim.assign_target_represented(
         gun,

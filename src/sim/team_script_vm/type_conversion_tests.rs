@@ -49,8 +49,10 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
                 .unwrap()
         })
         .collect();
-    let actor = sim.entities_mut_for_test().get_mut(members[0]).unwrap();
-    actor.health.set_for_test(50);
+    sim.entities_mut_for_test()
+        .health_mut_for_test(members[0])
+        .unwrap()
+        .set_for_test(50);
     sim.entities_mut_for_test()
         .estimated_health_mut_for_test(members[0])
         .unwrap()
@@ -129,12 +131,12 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     assert_eq!(state.members().collect::<Vec<_>>(), members);
     assert!(state.advance_pending());
     assert_eq!(state.cursor(), 0);
-    let actor = sim.entities().get(members[0]).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(members[0]).unwrap();
     assert_eq!(sim.interner().resolve(actor.type_ref()), "NEW");
     assert_eq!(
         (
-            actor.health.current(),
-            sim.entities().estimated_health(members[0]).unwrap().get()
+            actor_hot.health().current(),
+            actor_hot.estimated_health().get()
         ),
         (100, 100)
     );
@@ -147,7 +149,10 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         actor.locomotor.as_ref().unwrap().active_kind(),
         LocomotorKind::Hover
     );
-    assert_eq!(actor.body_facing.rot_per_frame(), 8 << 8);
+    assert_eq!(
+        sim.entities().body_facing(members[0]).unwrap().rot_per_frame(),
+        8 << 8
+    );
     assert!(!actor.is_harvester(sim.miner_of(actor)));
     let storage = sim.miner_of(actor).unwrap();
     assert_eq!(storage.capacity_bales(), 2);
@@ -167,7 +172,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         "equal CLSIDs retain the instance"
     );
     assert_eq!(
-        foot.body_facing.rot_per_frame(),
+        sim.entities().body_facing(members[1]).unwrap().rot_per_frame(),
         6 << 8,
         "not Infantry constructor ROT127"
     );
@@ -240,9 +245,8 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .install_cloak(old_cloak);
     assert!(sim.building_spotlight(light_id, None, &rules).is_some());
     sim.entities_mut_for_test()
-        .get_mut(foot_id)
+        .body_facing_mut_for_test(foot_id)
         .unwrap()
-        .body_facing
         .snap(0x4000, frame);
     visit(&mut sim, light_id);
     let after_turn = sim.building_spotlight(light_id, None, &rules).unwrap();
@@ -362,7 +366,7 @@ fn a_stock_game_keeps_script68_inert_without_type_or_count_writes() {
             .resolve(sim.entities().get(members[0]).unwrap().type_ref()),
         "OLD"
     );
-    assert_eq!(sim.entities().get(members[0]).unwrap().health.current(), 50);
+    assert_eq!(sim.entities().health(members[0]).unwrap().current(), 50);
     let state = sim.team_script_vm().vm().team(team).unwrap();
     assert_eq!(state.cursor(), 0);
     assert!(!state.advance_pending());

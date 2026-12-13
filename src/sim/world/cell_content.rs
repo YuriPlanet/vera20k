@@ -208,13 +208,13 @@ pub fn cell_object_list_location(
 ) -> Option<((u16, u16), MovementLayer)> {
     match object {
         CellObjectMember::Entity(id) => {
-            let entity = entities.get(id)?;
+            let (entity, status) = entities.get_with_status(id)?;
             let cell = (entity.position.rx(), entity.position.ry());
             // Object+30 links the list the object's Mark put it in, which
             // follows the object's own layer query, not its path layer:
             // a landed Jumpjet is listed on the ground.
             let layer = occupancy.listed_layer(cell.0, cell.1, id)?;
-            entity.lifecycle.cell_marked().then_some((cell, layer))
+            status.cell_marked().then_some((cell, layer))
         }
         CellObjectMember::Terrain(id) => {
             let terrain = terrain_objects.objects().get(&id)?;

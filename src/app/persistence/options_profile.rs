@@ -175,7 +175,9 @@ pub struct RetailOptionsProfile {
     /// `[VERA] YROriginalStyle=`: whether the startup splash, the menu movie,
     /// the offline Skirmish background and the LAN/WOL lobby backgrounds use
     /// Yuri's Revenge's art. Off by default, so new profiles show Red Alert
-    /// 2's. Only those surfaces read it; see
+    /// 2's. It also leaves VERA's appended RA2 songs out of the Yuri's Revenge
+    /// playlist (`ThemeRuntime::set_edition_songs_only`). Only those surfaces
+    /// read it; see
     /// [`LauncherCheckboxId::YrOriginalStyle`](crate::ui::main_menu_dialogs::options::LauncherCheckboxId::YrOriginalStyle).
     yr_original_style: bool,
     /// `[VERA] SkipIntro=`: start straight at the main menu, without the logo

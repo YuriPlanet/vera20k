@@ -57,8 +57,8 @@ fn grind(sim: &mut Simulation, rules: &RuleSet, foot: u64, grinder: u64) {
         None,
         crate::sim::occupancy::CellListInsertion::AppendBuilding,
     );
-    let entity = sim.substrate.entities.get_mut(foot).unwrap();
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(foot).unwrap();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Eaten),
         queued: MissionId::NONE,
         suspended: MissionId::NONE,
@@ -68,8 +68,7 @@ fn grind(sim: &mut Simulation, rules: &RuleSet, foot: u64, grinder: u64) {
         ai_counter: 0,
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
-    entity
-        .attack_target
+    hot.attack_target_mut()
         .set_for_test(Some(TargetKind::Entity(grinder)));
     assert!(sim.foot_per_cell_eaten(foot, rules, None, &mut FrameEffects::default()));
 }

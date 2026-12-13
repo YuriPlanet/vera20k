@@ -189,7 +189,7 @@ fn attached_effect_sharing_canopy_art_keeps_its_lighting() {
 
     let (mut sim, mut rules, id, atlas) = fixture("SHARED", "", 0x600, 0);
     rules.general.parachute_shp = Some("SHARED".into());
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
         9001,
         64,
         64,
@@ -203,8 +203,10 @@ fn attached_effect_sharing_canopy_art_keeps_its_lighting() {
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    sim.entities_mut_for_test().insert(entity);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.entities_mut_for_test().insert_pair((entity, hot));
     sim.anims_mut_for_test()
         .set_owner_entity_for_test(id, Some(9001));
     *sim.anims_mut_for_test()

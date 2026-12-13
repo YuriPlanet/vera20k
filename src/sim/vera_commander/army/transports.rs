@@ -299,10 +299,10 @@ pub(super) fn ferry(
     let mut landing_force = Force::default();
     for &index in &ready {
         for &id in &state.trips[index].passengers {
-            if let Some(entity) = sim.entities().get(id)
+            if let Some((entity, core)) = sim.entities().get_with_core(id)
                 && let Some(profile) = profiles.get(entity.type_ref())
             {
-                landing_force.add(entity.type_ref(), profile, entity.health.current());
+                landing_force.add(entity.type_ref(), profile, core.health().current());
             }
         }
     }
@@ -1886,12 +1886,12 @@ pub(super) fn air_drops(
                         lift_profile_opt = profiles.get(lift.type_id);
                     }
                     for &pid in &state.drops[i].passengers {
-                        if let Some(entity) = sim.entities().get(pid)
+                        if let Some((entity, core)) = sim.entities().get_with_core(pid)
                             && let Some(profile) = profiles.get(entity.type_ref())
                         {
                             team_riders.push((
                                 profile,
-                                entity.health.current().max(1),
+                                core.health().current().max(1),
                                 entity.type_ref(),
                             ));
                         }

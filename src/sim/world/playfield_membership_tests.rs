@@ -61,10 +61,14 @@ fn foot_ai_promotes_a_stationary_balloon_using_the_retained_physical_cell() {
                 .spawn_object("JUMPJET", "Americans", 14, 12, 0, &retail.rules)
                 .unwrap();
             resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &retail.rules);
-            let entity = sim.substrate.entities.get_mut(actor).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(actor)
+                .unwrap();
             // Supplied entry to the FootAI leaf, separate from the natural
             // reinforcement producer in the integration test below.
-            entity.set_in_playfield(false);
+            status.set_in_playfield_for_test(false);
             if alias {
                 // Raw world cell (526,11) aliases the allocated (14,12)
                 // through Map565730's fixed512 index. Map578540 reads the
@@ -75,14 +79,14 @@ fn foot_ai_promotes_a_stationary_balloon_using_the_retained_physical_cell() {
             let before = position_world_coord(&entity.position);
             sim.advance_live_object_turn(actor, &retail.rules, &mut ObjectAiCtx::default())
                 .unwrap();
-            let entity = sim.entities().get(actor).unwrap();
+            let (entity, status) = sim.entities().get_with_status(actor).unwrap();
             assert_eq!(position_world_coord(&entity.position), before);
             assert_eq!(
-                entity.in_playfield(),
+                status.in_playfield(),
                 balloon,
                 "FootAI admits only BalloonHover, including a stationary real-cell alias"
             );
-            assert!(entity.lifecycle.object_alive());
+            assert!(status.is_object_alive());
         }
     }
 }

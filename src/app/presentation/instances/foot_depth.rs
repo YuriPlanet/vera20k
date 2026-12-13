@@ -386,10 +386,11 @@ pub(super) fn unit_z_adjust_in(
     } else {
         None
     };
+    let body_facing_now = entity.body_facing_current(view.session().binary_frame());
     let context = FootDepthContext {
         cell: coord,
         on_bridge: entity.on_bridge(),
-        facing_u16: entity.body_facing_current(view.session().binary_frame()),
+        facing_u16: body_facing_now,
         world_z_leptons: world_z,
         // Drive 0x4B4870, Ship 0x6A3EA0, and the shared 0x55ABA0 inherited
         // by Walk/Hover/Fly/Jumpjet/Teleport all return zero at loco slot +0x38.
@@ -404,7 +405,7 @@ pub(super) fn unit_z_adjust_in(
                     adjust_for_z_standard(floor).wrapping_sub(adjust_for_z_standard(world_z))
                 });
                 let frame = view.session().binary_frame();
-                tunnel.draw_z_adjust(frame, entity.body_facing_current(frame), floor_rows)
+                tunnel.draw_z_adjust(frame, body_facing_now, floor_rows)
             }),
         bridge_set_base: terrain.concrete_bridge_set_base(),
         unit_special_adjustment: special,

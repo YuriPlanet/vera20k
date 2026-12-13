@@ -106,12 +106,16 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
             .unwrap()
             .set_passenger_role_for_test(PassengerRole::transport(cargo));
     }
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(1)
+        .unwrap();
     entity
         .position
         .set_exact_z_leptons_for_test(Some(integer("z", 0)));
-    entity.set_on_bridge(flag("on_bridge"));
-    entity.health.set_for_test(integer("health", 100));
+    hot.status_mut().set_on_bridge_for_test(flag("on_bridge"));
+    hot.health_mut().set_for_test(integer("health", 100));
     let loco = entity.locomotor.as_mut().unwrap();
     if flag("landing") {
         loco.begin_fly_landing();
@@ -296,9 +300,9 @@ fn landing_base_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     for id in holes {
         slots.remove(id);
     }
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
     *entity.seldom.radio_contacts = slots;
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(input["current"].as_i64().unwrap_or(7) as i32),
         queued: MissionId::from_raw(input["queued"].as_i64().unwrap_or(-1) as i32),
         suspended: MissionId::NONE,
@@ -481,18 +485,22 @@ fn destination_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         .unwrap();
     target_cell.level = input["level"].as_u64().unwrap_or(0) as u8;
     target_cell.slope_type = input["slope"].as_u64().unwrap_or(0) as u8;
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(
+            input["target"]
+                .as_bool()
+                .unwrap_or(false)
+                .then(|| TargetKind::Entity(2)),
+        );
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.position.set_rx_for_test(40);
     entity.position.set_ry_for_test(64);
     entity.install_ammo_for_test(Some(TechnoAmmo::new(
         input["ammo"].as_i64().unwrap_or(2) as i32
     )));
-    entity.attack_target.set_for_test(
-        input["target"]
-            .as_bool()
-            .unwrap_or(false)
-            .then(|| TargetKind::Entity(2)),
-    );
     entity
         .mission_leaf
         .set_aircraft_action_latch(input["ready"].as_bool().unwrap_or(false));
@@ -656,7 +664,6 @@ fn takeoff_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         .cloned()
         .unwrap_or(serde_json::json!(1500));
     let (mut sim, rules) = fixture(&height_row);
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
     let rot = input["rot"].as_i64().unwrap_or(5) as i32;
     let facing = |initial, destination| {
         let mut facing = crate::sim::movement::FacingClass::new(initial, rot);
@@ -664,7 +671,8 @@ fn takeoff_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         facing.set(destination, 90);
         facing
     };
-    entity.body_facing = facing(0x4000, 0xC000);
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing(0x4000, 0xC000);
+    let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.barrel_facing = Some(facing(0x6000, 0x2000));
     let loco = entity.locomotor.as_mut().unwrap();
     *loco.fly_runtime_mut().unwrap() = serde_json::from_value(serde_json::json!({
@@ -683,7 +691,7 @@ fn takeoff_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
 }
 
 fn assert_native_takeoff_result(sim: &Simulation, row: &serde_json::Value) {
-    let entity = sim.substrate.entities.get(1).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
     let loco = entity.locomotor.as_ref().unwrap();
     let (_, taking_off, landing) = loco.fly_runtime().unwrap().height_hash_fields();
     assert_eq!(
@@ -703,11 +711,12 @@ fn assert_native_takeoff_result(sim: &Simulation, row: &serde_json::Value) {
         "{row}"
     );
     assert_eq!(
-        entity.on_bridge(),
+        status.on_bridge(),
         row["on_bridge"].as_bool().unwrap(),
         "{row}"
     );
-    for (facing, expected) in [entity.body_facing, entity.barrel_facing.unwrap()]
+    let body_facing = sim.substrate.entities.body_facing(1).unwrap();
+    for (facing, expected) in [body_facing, entity.barrel_facing.unwrap()]
         .into_iter()
         .zip(row["facings"].as_array().unwrap())
     {
@@ -767,12 +776,16 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
         }
         let peer = sim.substrate.allocate_stable_id();
         insert_entity(&mut sim, peer, EntityCategory::Aircraft);
-        let owner = sim.substrate.entities.get(1).unwrap();
+        let (owner, owner_status) = sim.substrate.entities.get_with_status(1).unwrap();
         let (position, on_bridge, loco) =
-            (owner.position, owner.on_bridge(), owner.locomotor.clone());
-        let other = sim.substrate.entities.get_mut(peer).unwrap();
+            (owner.position, owner_status.on_bridge(), owner.locomotor.clone());
+        let (other, other_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(peer)
+            .unwrap();
         other.position = position;
-        other.set_on_bridge(on_bridge);
+        other_status.set_on_bridge_for_test(on_bridge);
         other.locomotor = loco;
         Simulation::submit_entity_display(
             &sim.interner,
@@ -804,12 +817,7 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
         );
         assert_native_takeoff_result(&sim, &row);
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .lifecycle
-                .cell_marked(),
+            sim.substrate.entities.status(1).unwrap().cell_marked(),
             row["marked"].as_bool().unwrap(),
             "{row}"
         );
@@ -851,12 +859,16 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
         let (mut sim, rules) = takeoff_fixture(&row);
         let peer = sim.substrate.allocate_stable_id();
         insert_entity(&mut sim, peer, EntityCategory::Aircraft);
-        let owner = sim.substrate.entities.get(1).unwrap();
+        let (owner, owner_status) = sim.substrate.entities.get_with_status(1).unwrap();
         let (position, on_bridge, loco) =
-            (owner.position, owner.on_bridge(), owner.locomotor.clone());
-        let other = sim.substrate.entities.get_mut(peer).unwrap();
+            (owner.position, owner_status.on_bridge(), owner.locomotor.clone());
+        let (other, other_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(peer)
+            .unwrap();
         other.position = position;
-        other.set_on_bridge(on_bridge);
+        other_status.set_on_bridge_for_test(on_bridge);
         other.locomotor = loco;
         Simulation::submit_entity_display(
             &sim.interner,
@@ -882,7 +894,7 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
             &mut crate::sim::world::FrameEffects::default()
         ));
         assert_native_takeoff_result(&sim, &row);
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
         let state = entity.locomotor.as_ref().unwrap().fly_runtime().unwrap();
         assert_eq!(state.cruise_mode(), row["mode"].as_bool().unwrap(), "{row}");
         assert_eq!(
@@ -891,7 +903,7 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
             "{row}"
         );
         assert_eq!(
-            entity.lifecycle.cell_marked(),
+            status.cell_marked(),
             row["marked"].as_bool().unwrap(),
             "{row}"
         );
@@ -1106,11 +1118,11 @@ fn fly_production_process_resets_enter_mode_using_native_mission_precedence() {
     assert_eq!(rows.len(), 30);
     for row in rows {
         let (mut sim, rules) = fixture(&serde_json::json!({"input":{"z":900,"target":900}}));
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        let mut mission = serde_json::to_value(entity.mission.clone()).unwrap();
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        let mut mission = serde_json::to_value(hot.mission()).unwrap();
         mission["current"] = row["current"].clone();
         mission["queued"] = row["queued"].clone();
-        entity.mission = serde_json::from_value(mission).unwrap();
+        *hot.mission_mut() = serde_json::from_value(mission).unwrap();
         // Not ready (`+0x6D4`): Process's Commence (`0x004CCB84`) would
         // promote the queued mission before the Enter test.
         entity.mission_leaf.set_aircraft_transition_ready(0);
@@ -1160,7 +1172,7 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
         .as_mut()
         .unwrap()
         .set_fly_target_height(900);
-    let primary = sim.substrate.entities.get(1).unwrap().body_facing;
+    let primary = sim.substrate.entities.body_facing(1).unwrap();
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Fly takeoff continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -1188,7 +1200,8 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
                 .unwrap();
             let entity = instance.substrate.entities.get(1).unwrap();
             assert_eq!(
-                entity.body_facing, primary,
+                instance.substrate.entities.body_facing(1).unwrap(),
+                primary,
                 "callback copies Primary destination to Secondary"
             );
             assert_eq!(
@@ -1282,8 +1295,8 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
         entity
             .position
             .set_sub_y_for_test(SimFixed::from_num(current[1] % 256));
-        entity.body_facing = primary;
         entity.veterancy.set_rank_for_test(2); // Fly's getter bypasses Foot's FASTER path
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = primary;
         sim.add_entity_occupancy(1);
         assert!(issue_coordinate(
             &mut sim,

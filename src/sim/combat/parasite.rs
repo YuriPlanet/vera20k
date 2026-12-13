@@ -165,9 +165,9 @@ pub(crate) fn parasite_can_infect(
     victim: Option<u64>,
     rules: &RuleSet,
 ) -> bool {
-    let Some((victim_entity, victim_object)) = victim
-        .and_then(|id| entities.get(id))
-        .and_then(|entity| Some((entity, interner.object_type(entity.type_ref(), rules)?)))
+    let Some(((victim_entity, victim_core), victim_object)) = victim
+        .and_then(|id| entities.get_with_core(id))
+        .and_then(|pair| Some((pair, interner.object_type(pair.0.type_ref(), rules)?)))
     else {
         return false;
     };
@@ -175,8 +175,14 @@ pub(crate) fn parasite_can_infect(
         .get(owner)
         .and_then(|o| interner.object_type(o.type_ref(), rules))
         .is_some_and(|object| object.naval);
-    super::combat_weapon::ParasiteVictimFacts::of(victim_entity, victim_object, terrain)
-        .admits(naval_owner)
+    super::combat_weapon::ParasiteVictimFacts::of(
+        victim_entity,
+        victim_core.status(),
+        victim_core.health(),
+        victim_object,
+        terrain,
+    )
+    .admits(naval_owner)
 }
 
 impl Simulation {
@@ -390,14 +396,20 @@ impl Simulation {
         if !mega_mission(&self.substrate.entities, owner).is_attack_move() {
             let before =
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, owner);
-            if let Some((entity, passive_scan)) =
-                self.substrate.entities.get_mut_with_passive_scan(owner)
-            {
+            let mission = self.substrate.entities.mission(owner);
+            if let (Some(mission), Some((entity, attack_target, passive_scan))) = (
+                mission,
+                self.substrate
+                    .entities
+                    .get_mut_with_target_and_passive_scan(owner),
+            ) {
                 if clear_archive {
                     entity.set_archive_target(None);
                 }
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    mission,
+                    attack_target,
                     passive_scan,
                     None,
                     rules.ares_form(),
@@ -561,17 +573,17 @@ impl Simulation {
             .class_mut()
             .unwrap()
             .arm_damage_timer(frame, rof);
-        let Some(victim_entity) = self.substrate.entities.get_mut(victim) else {
+        let Some((victim_entity, victim_hot)) = self.substrate.entities.hot_slot_mut(victim) else {
             return;
         };
         victim_entity.parasite.arm_paralysis(frame, paralyzes);
         let infantry = victim_entity.category() == EntityCategory::Infantry;
         let location = ground_pose::position_world_coord(&victim_entity.position);
-        let raw = victim_entity.body_facing_current(frame);
+        let raw = victim_hot.body_facing().current(frame);
         let (amount, ignore_defenses) = if infantry {
             // 0x0062A0AF: an Infantry victim takes its own current Health,
             // ignoring defenses: one bite kills unless ReceiveDamage refuses.
-            (victim_entity.health.current(), true)
+            (victim_hot.health().current(), true)
         } else {
             if let Some(system) = rules
                 .combat_damage
@@ -738,10 +750,14 @@ impl Simulation {
         let (speed_type, movement_zone) = (owner_object.speed_type, owner_object.movement_zone);
         let rof =
             weapon_zero(rules, owner_object, owner_entity.veterancy.rank()).map_or(0, |w| w.rof);
-        let Some(victim_entity) = self.substrate.entities.get(victim) else {
+        let Some((victim_slot, victim_entity)) = self.substrate.entities.get_in_hot_slot(victim)
+        else {
             return;
         };
-        let raw = victim_entity.body_facing_current(frame);
+        let raw = self
+            .substrate
+            .entities
+            .body_facing_current_at(victim_slot, frame);
         let released = if dir_from_facing16(raw) <= 2 {
             raw.wrapping_add(0x3FFF)
         } else {
@@ -753,12 +769,7 @@ impl Simulation {
         );
         if !naval && suppressed {
             // 0x0062A89B: the owner dies with its host.
-            self.substrate
-                .entities
-                .get_mut(owner)
-                .unwrap()
-                .health
-                .set(0);
+            self.substrate.entities.health_mut(owner).unwrap().set(0);
             self.substrate.detach_parasite_victim(owner, victim, frame);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
             return;
@@ -913,12 +924,7 @@ impl Simulation {
                 rules,
             );
         } else {
-            self.substrate
-                .entities
-                .get_mut(owner)
-                .unwrap()
-                .health
-                .set(0);
+            self.substrate.entities.health_mut(owner).unwrap().set(0);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
         }
         self.substrate.detach_parasite_victim(owner, victim, frame);
@@ -940,9 +946,10 @@ fn npatch_air_eject(
     rules: &RuleSet,
 ) -> bool {
     rules.keeps_air_parasite_eject_aloft()
-        && entities.get(victim).is_some_and(|victim| {
+        && entities.get_with_status(victim).is_some_and(|(victim, status)| {
             crate::sim::movement::air_movement::is_high_flying(
                 victim,
+                status,
                 map.resolved_terrain.as_ref(),
                 Some((rules, interner)),
             )
@@ -998,8 +1005,8 @@ impl Simulation {
         let victim_raw = self
             .substrate
             .entities
-            .get(victim)
-            .map_or(0, |v| v.body_facing_current(frame));
+            .body_facing_current(victim, frame)
+            .unwrap_or(0);
         let coords = parasite_release_coords(
             &mut self.substrate,
             &self.interner,
@@ -1033,13 +1040,18 @@ impl Simulation {
             let drop = self
                 .substrate
                 .entities
-                .get(victim)
-                .filter(|victim| {
+                .get_with_status(victim)
+                .filter(|&(victim, status)| {
                     falls
-                        && crate::sim::movement::air_movement::current_fly_height(victim, terrain)
-                            >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
+                        && crate::sim::movement::air_movement::current_fly_height(
+                            victim,
+                            status.on_bridge(),
+                            terrain,
+                        ) >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
                 })
-                .map(|victim| ground_pose::object_location(victim, terrain));
+                .map(|(victim, status)| {
+                    ground_pose::object_location(victim, status.on_bridge(), terrain)
+                });
             if drop.is_some()
                 && let Some(eater) = self.substrate.entities.get_mut(owner)
             {
@@ -1120,12 +1132,7 @@ impl Simulation {
                 self.parasite_released_owner_orders(owner, true, rules, effects);
             }
         } else {
-            self.substrate
-                .entities
-                .get_mut(owner)
-                .unwrap()
-                .health
-                .set(0);
+            self.substrate.entities.health_mut(owner).unwrap().set(0);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
         }
         self.substrate.clear_parasite_victim(owner);
@@ -1146,19 +1153,23 @@ fn parasite_release_coords(
     rules: &RuleSet,
     air_eject: bool,
 ) -> Option<DriveCoord> {
-    let victim_entity = substrate.entities.get(victim)?;
+    let (victim_slot, victim_entity) = substrate.entities.get_in_hot_slot(victim)?;
     let owner_is_unit = substrate
         .entities
         .get(owner)
         .is_some_and(|o| o.category() == EntityCategory::Unit);
-    let victim_on_bridge = victim_entity.on_bridge();
+    let victim_on_bridge = substrate.entities.status_at(victim_slot).on_bridge();
     let terrain = resolved_terrain.as_ref();
     let cells = terrain.map(NativeCellQuery::canonical);
     if air_eject {
         // NPatch NPExt item 26 (#2957): keep the victim's world coordinate,
         // Z included, instead of the ground cell under it.
         let coords = ground_pose::position_world_coord(&victim_entity.position);
-        substrate.entities.get_mut(owner)?.on_bridge.store(false);
+        substrate
+            .entities
+            .status_mut(owner)?
+            .on_bridge_mut()
+            .store(false);
         return Some(coords);
     }
     let fixed_deck_at = |(x, y)| {
@@ -1192,13 +1203,13 @@ fn parasite_release_coords(
         }
         substrate
             .entities
-            .get_mut(owner)?
-            .on_bridge
+            .status_mut(owner)?
+            .on_bridge_mut()
             .store(victim_on_bridge);
         return Some(coords);
     }
     let frame = binary_frame;
-    let raw = victim_entity.body_facing_current(frame);
+    let raw = substrate.entities.body_facing_current_at(victim_slot, frame);
     let victim_cell = (
         victim_entity.position.rx() as i16,
         victim_entity.position.ry() as i16,
@@ -1258,8 +1269,8 @@ fn parasite_release_coords(
     }
     substrate
         .entities
-        .get_mut(owner)?
-        .on_bridge
+        .status_mut(owner)?
+        .on_bridge_mut()
         .store(on_bridge);
     (coords != empty).then_some(coords)
 }
@@ -1276,12 +1287,13 @@ fn parasite_can_place_at_victim(
     victim: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(victim_entity) = entities.get(victim) else {
+    let Some((victim_entity, victim_status)) = entities.get_with_status(victim) else {
         return false;
     };
     // Victim vtable +0x54 (IsInAir, `0x0062AB52`).
     if crate::sim::movement::air_movement::is_high_flying(
         victim_entity,
+        victim_status,
         terrain,
         Some((rules, interner)),
     ) {
@@ -1667,8 +1679,8 @@ impl Simulation {
         let eater_health = |sim: &Simulation, eater: u64| {
             sim.substrate
                 .entities
-                .get(eater)
-                .map_or(0, |e| e.health.current())
+                .health(eater)
+                .map_or(0, super::Health::current)
         };
         // 0x004D998C..0x004D99A4: an expiring eater that is dead drops the
         // link (the scenario-ended arm has no represented state).
@@ -1732,11 +1744,19 @@ impl Simulation {
             let before = source.and_then(|id| {
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, id)
             });
-            if let Some((source, passive_scan)) =
-                source.and_then(|id| self.substrate.entities.get_mut_with_passive_scan(id))
-            {
+            let source_mission = source.and_then(|id| self.substrate.entities.mission(id));
+            if let (Some(mission), Some((source, attack_target, passive_scan))) = (
+                source_mission,
+                source.and_then(|id| {
+                    self.substrate
+                        .entities
+                        .get_mut_with_target_and_passive_scan(id)
+                }),
+            ) {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     source,
+                    mission,
+                    attack_target,
                     passive_scan,
                     None,
                     rules.ares_form(),

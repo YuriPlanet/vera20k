@@ -87,7 +87,7 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         let owner = sim.intern(owner);
         sim.test_parts_mut().houses
             .get_or_register_for_test(owner, || HouseState::new(owner, 0, None, true, 0, 10));
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             x,
             20,
@@ -101,12 +101,16 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
             6,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.lifecycle.set_cell_marked_for_test(true);
-        entity.set_in_playfield(true);
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.position.set_exact_z_leptons_for_test(Some(624));
-        sim.test_parts_mut().substrate.entities.insert(entity);
+        let status = hot.status_mut_for_test();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status.set_in_playfield_for_test(true);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .insert_pair((entity, hot));
         let scan = sim
             .test_parts_mut().substrate
             .entities
@@ -133,8 +137,13 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
         let cell = crate::map::cell_index::NativeCellIdentity::Real(20 * 25 + x);
         terrain.write_native_cell_flags(cell, flags);
-        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-        entity.set_on_bridge(deck);
+        let (entity, status) = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.set_on_bridge_for_test(deck);
         entity.position.set_rx_for_test(x as u16);
         entity.position.set_ry_for_test(20);
         entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -205,18 +214,22 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         )
         .unwrap();
     }
-    let source = sim.test_parts_mut().substrate.entities.get_mut(1).unwrap();
     if let Some(timer) = input["rearm"].as_array() {
-        source.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
-            timer[0].as_i64().unwrap() as i32,
-            timer[1].as_i64().unwrap() as i32,
-        ));
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .rearm_timer_mut_for_test(1)
+            .unwrap()
+            .set_for_test(CdTimer::from_raw(
+                timer[0].as_i64().unwrap() as i32,
+                timer[1].as_i64().unwrap() as i32,
+            ));
     }
     if let Some(timer) = input["timer"].as_array() {
-        let source_id = source.stable_id();
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .passive_scan_mut_for_test(source_id)
+            .passive_scan_mut_for_test(1)
             .unwrap()
             .set_passive_scan_timer_for_test(MissionTimer::armed(
                 timer[0].as_i64().unwrap() as u32,
@@ -224,11 +237,11 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
             ));
     }
     if let Some(health) = input["health"].as_i64() {
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
-            .get_mut(2)
+            .health_mut_for_test(2)
             .unwrap()
-            .health
             .set_for_test(health as i32);
     }
 }
@@ -236,7 +249,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
 fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     use crate::sim::combat::TargetKind;
     let source = sim.test_parts().substrate.entities.get(1).unwrap();
-    let name = match source.attack_target.target() {
+    let name = match sim.test_parts().substrate.entities.attack_target_of(1) {
         None => "null",
         Some(TargetKind::Entity(1)) => "source",
         Some(TargetKind::Entity(2)) => "target",
@@ -424,12 +437,18 @@ fn move_retail_fv(
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let entity = runtime.simulation.test_parts().substrate.entities.get(id).unwrap();
+        let (entity, status) = runtime
+            .simulation
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_status(id)
+            .unwrap();
         if (entity.position.rx(), entity.position.ry()) == stop_at
             && crate::sim::movement::motion_query::is_moving(&entity) != Some(true)
         {
             assert_eq!(
-                entity.on_bridge(),
+                status.on_bridge(),
                 deck,
                 "ordinary Move selected wrong layer at {stop_at:?}"
             );
@@ -481,28 +500,31 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
             let before_hot = live.test_parts().substrate.entities.hot_of(id).unwrap();
             let after_hot = restored.test_parts().substrate.entities.hot_of(id).unwrap();
             assert_eq!(json!(before.position), json!(after.position));
-            assert_eq!(before.on_bridge(), after.on_bridge());
+            assert_eq!(before_hot.status().on_bridge(), after_hot.status().on_bridge());
             assert_eq!(
                 before_hot.passive_scan().timer(),
                 after_hot.passive_scan().timer()
             );
             assert_eq!(
-                before.seldom.rearm_timer.timer(),
-                after.seldom.rearm_timer.timer()
+                before_hot.rearm_timer().timer(),
+                after_hot.rearm_timer().timer()
             );
-            assert_eq!(json!(before.attack_target), json!(after.attack_target));
+            assert_eq!(
+                json!(before_hot.attack_target()),
+                json!(after_hot.attack_target())
+            );
             assert_eq!(
                 before_hot.passive_scan().acquired(),
                 after_hot.passive_scan().acquired()
             );
             assert_eq!(before_hot.estimated_health(), after_hot.estimated_health());
-            assert_eq!(before.health.current(), after.health.current());
+            assert_eq!(before_hot.health().current(), after_hot.health().current());
             assert_eq!(
-                before.lifecycle.object_alive(),
-                after.lifecycle.object_alive()
+                before_hot.status().is_object_alive(),
+                after_hot.status().is_object_alive()
             );
-            assert_eq!(before.lifecycle.in_limbo(), after.lifecycle.in_limbo());
-            assert_eq!(before.death.is_dying(), after.death.is_dying());
+            assert_eq!(before_hot.status().in_limbo(), after_hot.status().in_limbo());
+            assert_eq!(before_hot.status().is_dying(), after_hot.status().is_dying());
         }
     }
     for xy in [(64, 69), (66, 69)] {
@@ -623,19 +645,17 @@ pub(super) fn retail_hills_collapsed_scene(
             .unwrap()
             .timer_mut_for_test()
             .clear();
-        let entity = runtime
-            .simulation
-            .test_parts_mut().substrate
-            .entities
-            .get_mut(source)
-            .unwrap();
         // Native composed deck-to-ground rearm boundary: ready weapons
         // reject earlier in T58; the busy deck source reaches Evaluate's G27.
         // The reverse direction rejects in InRange before G27.
-        entity.seldom.rearm_timer.set_for_test(CdTimer::started(
-            frame as i32,
-            10,
-        ));
+        runtime
+            .simulation
+            .test_parts_mut()
+            .substrate
+            .entities
+            .rearm_timer_mut_for_test(source)
+            .unwrap()
+            .set_for_test(CdTimer::started(frame as i32, 10));
         passive_acquire_step(
             &mut runtime.simulation,
             source,
@@ -648,12 +668,10 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(
             runtime
                 .simulation
-                .test_parts().substrate
+                .test_parts()
+                .substrate
                 .entities
-                .get(source)
-                .unwrap()
-                .attack_target
-                .target()
+                .attack_target_of(source)
                 .is_none()
         );
         assert!(
@@ -679,8 +697,8 @@ pub(super) fn retail_hills_collapsed_scene(
     assert_eq!(first.state_hash(), second.state_hash());
     for sim in [&first, &second] {
         for (id, deck, xy) in [(source, true, (64, 69)), (target, false, (66, 69))] {
-            let e = sim.test_parts().substrate.entities.get(id).unwrap();
-            assert_eq!(e.on_bridge(), deck);
+            let (e, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
+            assert_eq!(status.on_bridge(), deck);
             assert_eq!(
                 e.position.exact_z_leptons(),
                 Some(if deck { 1040 } else { 624 })
@@ -727,12 +745,10 @@ pub(super) fn retail_hills_collapsed_scene(
         assert!(
             runtime
                 .simulation
-                .test_parts().substrate
+                .test_parts()
+                .substrate
                 .entities
-                .get(source)
-                .unwrap()
-                .attack_target
-                .target()
+                .attack_target_of(source)
                 .is_none()
         );
         std::mem::swap(&mut runtime.simulation, &mut first);

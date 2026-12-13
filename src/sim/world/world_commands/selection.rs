@@ -281,16 +281,16 @@ pub fn can_select_object(
     stable_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(stable_id) else {
+    let Some((entity, status)) = entities.get_with_status(stable_id) else {
         return false;
     };
-    !entity.lifecycle.in_limbo()
+    !status.in_limbo()
         && object_is_selectable(
             entities, interner, session, fog, alliances, stable_id, rules,
         )
         && !(entity.is_mission_only()
             && local_techno_controllable(entities, interner, session, houses, stable_id, rules))
-        && !entity.is_warped_out()
+        && !status.is_warped_out()
 }
 
 /// Commit an input-admitted Techno selection through Object5F4520, then

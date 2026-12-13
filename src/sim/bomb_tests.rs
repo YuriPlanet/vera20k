@@ -154,7 +154,7 @@ fn entity(sim: &Simulation, id: u64) -> &GameEntity {
 
 /// Kill `id` with one sourceless hit.
 fn kill(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let strength = entity(sim, id).health.current();
+    let strength = sim.substrate.entities.health(id).unwrap().current();
     let super_wh = sim.interner.intern("Super");
     let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
         id,
@@ -174,7 +174,7 @@ fn kill(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         hit,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(entity(sim, id).health.current(), 0);
+    assert_eq!(sim.substrate.entities.health(id).unwrap().current(), 0);
 }
 
 fn bomb(sim: &Simulation, id: u64) -> Option<&Bomb> {
@@ -429,7 +429,7 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
             };
             let owner = format!("house{}", techno["house"].as_u64().unwrap_or(0));
             let id = spawn(&mut sim, rules, kind, &owner, 10 + 4 * n as u16, 10);
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
             if let Some(location) = techno["location"].as_array() {
                 let axis = |i: usize| location[i].as_i64().unwrap() as i32;
                 entity.position.set_rx_for_test((axis(0) / 256) as u16);
@@ -451,7 +451,7 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
                     .into_iter()
                     .flatten()
                     .any(|listed| listed.as_u64() == Some(n as u64));
-            entity.lifecycle.set_in_limbo_for_test(
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(
                 techno["in_limbo"].as_bool() == Some(true) || unlisted_detector,
             );
             id
@@ -801,7 +801,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
         .expect("the stock shot attaches a bomb");
     assert_eq!(bomb(&sim, tank).unwrap().planter, Some(ivan));
     assert!(
-        entity(&sim, ivan).attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(ivan).is_none(),
         "FireAt must clear the FireOnce target in the attach frame"
     );
 
@@ -819,7 +819,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
     // gameplay after aligning that unrelated owner.
     restored.scenario_rng = sim.scenario_rng.clone();
     assert_eq!(restored.state_hash(), sim.state_hash());
-    assert!(entity(&restored, ivan).attack_target.target().is_none());
+    assert!(restored.substrate.entities.attack_target_of(ivan).is_none());
     assert_eq!(bomb(&restored, tank), bomb(&sim, tank));
     assert_eq!(bomb_carriers(&restored.bombs), bomb_carriers(&sim.bombs));
 
@@ -828,7 +828,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
     run_until(&mut sim, rules, &grid, 200, |sim| bomb(sim, next).is_some())
         .expect("Ivan accepts a subsequent explicit attack");
     assert_eq!(bomb(&sim, next).unwrap().planter, Some(ivan));
-    assert!(entity(&sim, ivan).attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(ivan).is_none());
 }
 
 /// The other stock one-shot bomb route uses the same FireAt tail; defusing
@@ -858,7 +858,7 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
         Some(tank),
         rules,
     );
-    let health = entity(&sim, tank).health.current();
+    let health = sim.substrate.entities.health(tank).unwrap().current();
     // The ordinary DisarmBomb click emits Attack for an allied object
     // (`app/input/context_order.rs::bomb_order`), retaining native Attack
     // admission without Command::Attack's enemy-only convenience gate.
@@ -872,9 +872,9 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
     ));
     run_until(&mut sim, rules, &grid, 100, |sim| bomb(sim, tank).is_none())
         .expect("the stock kit defuses the friendly tank");
-    assert_eq!(entity(&sim, tank).health.current(), health);
+    assert_eq!(sim.substrate.entities.health(tank).unwrap().current(), health);
     assert!(!bomb_carriers(&sim.bombs).contains(&tank));
-    assert!(entity(&sim, engineer).attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(engineer).is_none());
 }
 
 /// A normal retail weapon must keep attacking its surviving target.
@@ -896,7 +896,7 @@ fn retail_non_fire_once_shot_retains_target() {
     })
     .expect("the stock GI fires");
     assert_eq!(
-        entity(&sim, gi).attack_target.target().unwrap(),
+        sim.substrate.entities.attack_target_of(gi).unwrap(),
         crate::sim::combat::TargetKind::Entity(tank)
     );
 }
@@ -1102,7 +1102,7 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
         !bomb_carriers(&sim.bombs).contains(&enemy),
         "gone off with it"
     );
-    assert_eq!(entity(&sim, engineer).health.current(), 0, "the blast");
+    assert_eq!(sim.substrate.entities.health(engineer).unwrap().current(), 0, "the blast");
 }
 
 /// A sold building's bomb goes off (IvanBomb.DetonateOnSell, on by default;
@@ -1132,7 +1132,7 @@ fn ares_a_sold_buildings_bomb_goes_off() {
         &mut sim, &rules, sold
     ));
     assert!(bomb_carriers(&sim.bombs).is_empty());
-    assert!(entity(&sim, tank).health.current() < 1000, "the blast");
+    assert!(sim.substrate.entities.health(tank).unwrap().current() < 1000, "the blast");
 }
 
 /// Ares BombClass_GetCurrentFrame (100568C0) over a 13-frame image: six
@@ -1177,17 +1177,17 @@ fn a_limbo_carrier_does_not_expire_its_bomb() {
 
     sim.substrate
         .entities
-        .get_mut(carrier)
+        .status_mut_for_test(carrier)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert!(!expired(&sim), "a limbo carrier waits");
 
     sim.substrate
         .entities
-        .get_mut(carrier)
+        .status_mut_for_test(carrier)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
     assert!(expired(&sim), "the fuse does not restart on unlimbo");
 }

@@ -26,7 +26,7 @@ fn grizzly(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
     let id = sim
         .spawn_object_at_height("MTNK", "Russians", cell.0, cell.1, 0, 0, rules)
         .unwrap();
-    assert!(sim.substrate.entities.get(id).unwrap().in_playfield());
+    assert!(sim.substrate.entities.in_playfield(id));
     id
 }
 
@@ -37,9 +37,8 @@ fn grizzly(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u64 {
 fn retreat(sim: &mut Simulation, id: u64) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Retreat), 0);
 }
 
@@ -64,12 +63,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     )
     .unwrap();
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(observer)
-            .unwrap()
-            .attack_target
-            .target(),
+        sim.substrate.entities.attack_target_of(observer),
         Some(TargetKind::Entity(id)),
     );
     sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
@@ -78,7 +72,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
         sim.playfield_bounds(),
         sim.map.resolved_terrain.as_ref(),
     ));
-    let health = sim.substrate.entities.get(id).unwrap().health.current();
+    let health = sim.substrate.entities.health(id).unwrap().current();
     // Native PointerExpired7079D1..707A0D shortens a targeter's still-long
     // passive scan timer with the same Scenario(4,8) semantics as70F770.
     // Rust shares that timer owner. An elapsed timer here avoids that draw.
@@ -100,21 +94,14 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     )
     .unwrap();
 
-    let actor = sim.substrate.entities.get(id).unwrap();
-    assert!(!actor.lifecycle.object_alive(), "native calls UnInit");
-    assert!(actor.lifecycle.in_limbo());
-    assert!(!actor.lifecycle.cell_marked());
-    assert_eq!(actor.health.current(), health, "this is not a killing hit");
+    let core = sim.substrate.entities.core_of(id).unwrap();
+    let status = core.status();
+    assert!(!status.is_object_alive(), "native calls UnInit");
+    assert!(status.in_limbo());
+    assert!(!status.cell_marked());
+    assert_eq!(core.health().current(), health, "this is not a killing hit");
     assert_eq!(sim.substrate.pending_delete.object_ids(), [id]);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(observer)
-            .unwrap()
-            .attack_target
-            .target(),
-        None,
-    );
+    assert_eq!(sim.substrate.entities.attack_target_of(observer), None);
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng
@@ -131,8 +118,8 @@ fn infantry_uses_the_foot_exit_but_an_ordinary_aircraft_keeps_its_own_gate() {
         let id = sim
             .spawn_object_at_height(kind, "Russians", 20, 20, 0, 0, &rules)
             .unwrap();
-        let actor = sim.substrate.entities.get(id).unwrap();
-        assert!(actor.in_playfield());
+        let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        assert!(status.in_playfield());
         assert!(!actor.is_mission_only());
         sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
         sim.per_cell_process(
@@ -144,12 +131,7 @@ fn infantry_uses_the_foot_exit_but_an_ordinary_aircraft_keeps_its_own_gate() {
         )
         .unwrap();
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            sim.substrate.entities.is_object_alive(id),
             !leaves,
             "{kind}",
         );
@@ -175,14 +157,7 @@ fn a_partial_world_without_a_playfield_does_not_admit_exit() {
         &mut FrameEffects::default(),
     )
     .unwrap();
-    assert!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(id));
 }
 
 /// IsTrain is dormant in the selected retail MTNK section. An authored
@@ -219,12 +194,7 @@ fn a_train_heading_back_to_the_playfield_stays_but_an_exiting_train_leaves() {
         )
         .unwrap();
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            sim.substrate.entities.is_object_alive(id),
             !leaves,
             "{destination:?}",
         );

@@ -188,15 +188,28 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
             control,
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
-        let entity = sim.substrate.entities.get_mut(actor).unwrap();
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(actor)
+            .unwrap();
         match variant {
-            "dead" => entity.lifecycle.set_object_alive_for_test(false),
-            "unmarked" => entity.lifecycle.set_cell_marked_for_test(false),
-            "limbo" => entity.lifecycle.set_in_limbo_for_test(true),
-            "zero_health" => entity.health.set_for_test(0),
+            "dead" => hot
+                .status_mut()
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(false),
+            "unmarked" => hot
+                .status_mut()
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(false),
+            "limbo" => hot
+                .status_mut()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(true),
+            "zero_health" => hot.health_mut().set_for_test(0),
             _ => {}
         }
-        let mission = entity.mission.current();
+        let mission = hot.mission().current();
         let before = rng(&sim);
         let hash = sim.state_hash();
         let admitted = matches!(variant, "matching" | "zero_health");
@@ -212,7 +225,7 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
         );
         assert_eq!(psycho(&sim, actor), admitted, "{variant}");
         assert_eq!(
-            sim.substrate.entities.get(actor).unwrap().mission.current(),
+            sim.substrate.entities.mission(actor).unwrap().current(),
             mission
         );
         assert!(
