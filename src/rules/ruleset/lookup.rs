@@ -1484,6 +1484,18 @@ impl RuleSet {
         self.ares || self.fixes_original_bugs()
     }
 
+    /// Whether the Teleport's Update_Position tail leaves out its raw put
+    /// (`0x0071872C..0x00718789`) for an owner that is dead, in Limbo or
+    /// sinking, as Phobos's `TeleportLocomotionClass_MakeRoom_OccupationFix`
+    /// (hook `0x71872C`): under [`Self::fixes_original_bugs`] alone, as
+    /// neither Ares nor NPatch fixes it. Natively the tail puts it after the
+    /// walk killed the owner on an Iron-Curtained object (`0x0071840F`), and
+    /// nothing takes it off: the cell stays marked.
+    #[inline]
+    pub fn chrono_walk_skips_dead_owner_mark(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether an Amphibious, AmphibiousCrusher, AmphibiousDestroyer or
     /// WaterBeach MovementZone floats after a chrono warp onto water, as
     /// Ares's `TeleportLocomotionClass_UnfreezeObject_SinkOrSwim` (`1005D420`,
