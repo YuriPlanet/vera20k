@@ -2314,6 +2314,17 @@ pub(crate) fn dump_gate_frames(rate_minutes: f64) -> u16 {
     (rate_minutes * 900.0).clamp(0.0, u16::MAX as f64).ceil() as u16
 }
 
+/// Phobos `Valueable<EdgeType>`: `detail::read<EdgeType>` accepts only
+/// `owner`, `closest` and `random`; every other token, including `none`,
+/// `<none>` and `<default>`, is a rejected read that keeps the earlier
+/// layer's value. Unlike the type-level `Nullable<EdgeType>` keys, a global
+/// token never clears the field.
+fn read_phobos_edge_value(general: &IniSection, key: &str) -> AircraftEdgeMode {
+    general.read_string_with(key, 2048, AircraftEdgeMode::Owner, |current, raw| {
+        AircraftEdgeMode::parse(raw).unwrap_or(current)
+    })
+}
+
 impl Default for GeneralRules {
     fn default() -> Self {
         let (ambient_change_rate_nonzero, ambient_change_interval_frames, ambient_change_step) =
@@ -3750,22 +3761,10 @@ impl GeneralRules {
                 general.read_int("ExtendedAircraftMissions.UnlandDamage", -1)
             }),
             aircraft_spawn_from_edge: phobos_read(|| {
-                general
-                    .read_phobos_nullable_with(
-                        "AircraftSpawnFromEdge",
-                        Some(AircraftEdgeMode::Owner),
-                        AircraftEdgeMode::parse,
-                    )
-                    .unwrap_or(AircraftEdgeMode::Owner)
+                read_phobos_edge_value(general, "AircraftSpawnFromEdge")
             }),
             aircraft_retreat_to_edge: phobos_read(|| {
-                general
-                    .read_phobos_nullable_with(
-                        "AircraftRetreatToEdge",
-                        Some(AircraftEdgeMode::Owner),
-                        AircraftEdgeMode::parse,
-                    )
-                    .unwrap_or(AircraftEdgeMode::Owner)
+                read_phobos_edge_value(general, "AircraftRetreatToEdge")
             }),
             attacking_aircraft_sight_range: general.read_int(
                 "AttackingAircraftSightRange",

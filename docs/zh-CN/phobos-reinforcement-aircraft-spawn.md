@@ -20,7 +20,7 @@ SpawnDistanceFromTarget=      ; 双精度，单位为格，负数反转方向
 SpawnHeight=                  ; 整数 leptons，覆盖 FlightLevel
 ```
 
-`owner` 使用所属方的 `Edge=`（没有则用路径点边缘），`closest` 取离目标最近的一侧，`random` 在四条边中随机。`closest` 会先把目标格按 `[-5, 5]` 的 X、Y 偏移散开，避免同一目标的几架飞机重叠；`random` 先抽边，再执行原版边缘扫描。两个全局键缺省都是 `owner`，机型键可空，`none` 或 `<default>` 清除覆盖并回落到全局值。
+`owner` 使用所属方的 `Edge=`（没有则用路径点边缘），`closest` 取离目标最近的一侧，`random` 在四条边中随机。`closest` 会先把目标格按 `[-5, 5]` 的 X、Y 偏移散开，避免同一目标的几架飞机重叠；`random` 先抽边，再执行原版边缘扫描。两个全局键缺省都是 `owner`，按 `Valueable<EdgeType>` 读取：只接受 `owner|closest|random`，其他文本（包括 `none`、`<none>`、`<default>`）都保留上一层规则的值，不会清空。机型键可空，`none` 或 `<default>` 清除覆盖并回落到全局值。
 
 `SpawnDistanceFromTarget` 从 `PickEdgeCell` 的结果穿过目标量取：正值落在目标与所选边缘之间，负值落到目标另一侧。没有该键时飞机仍在所选边缘格生成。`SpawnHeight` 在 Unlimbo 之后替换类型的 `FlightLevel`；没有该键时保留生效的飞行高度。两个键都是可空值，且只属于飞行器类型；单独一个键就会打开 Phobos。
 

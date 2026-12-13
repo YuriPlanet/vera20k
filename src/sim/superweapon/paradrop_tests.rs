@@ -9,6 +9,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::drop_payload::{OBSERVED, Observed, drop_payload};
 use crate::sim::combat::TargetKind;
@@ -19,7 +20,7 @@ use crate::sim::superweapon::chronosphere_tests::charge_super;
 use crate::sim::superweapon::spy_plane_tests::{
     edge, events, expected_pick, flag, install_campaign_edge, int, oracle, rows, world,
 };
-use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::edge_cell::{Edge, find_aircraft_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
@@ -141,6 +142,30 @@ fn planes(sim: &Simulation) -> Vec<u64> {
         .collect();
     planes.sort_unstable();
     planes
+}
+
+/// The cell `send_planes` picks after its one constructor draw, for the
+/// requested mode. `PDPLANE`'s constructor spends one Scenario word before
+/// the edge pick (`send_paradrop_planes_matches_native`).
+fn expected_reinforcement_edge_cell(
+    sim: &Simulation,
+    owner: InternedId,
+    mode: AircraftEdgeMode,
+    target: (u16, u16),
+) -> (u16, u16) {
+    let mut rng = sim.scenario_rng.clone();
+    rng.next_u32();
+    let house = sim.houses.get(&owner).expect("owner house");
+    let edge = Edge::authored_or_waypoint(house.authored_edge(), house.waypoint_edge());
+    find_aircraft_edge_cell(
+        sim.playfield_bounds(),
+        sim.map.resolved_terrain.as_ref(),
+        edge,
+        mode,
+        Some((target.0 as i16, target.1 as i16)),
+        &mut rng,
+    )
+    .expect("edge cell")
 }
 
 /// The plane's passengers, head first.
@@ -476,11 +501,13 @@ fn send_planes_applies_the_closest_spawn_edge() {
         .iter_mut()
         .find(|object| object.id.eq_ignore_ascii_case("PDPLANE"))
         .expect("PDPLANE");
-    plane_type.spawn_from_edge = Some(crate::rules::object_type::AircraftEdgeMode::Closest);
+    plane_type.spawn_from_edge = Some(AircraftEdgeMode::Closest);
     // Stock would leave from the house edge; closest must ignore it and pick
     // the side nearest the target at (5, 5).
     install_campaign_edge(&mut sim, americans, 1);
     install_campaign_edge(&mut stock_sim, stock_americans, 1);
+    let expected =
+        expected_reinforcement_edge_cell(&sim, americans, AircraftEdgeMode::Closest, (5, 5));
     assert!(send_planes(
         &mut sim,
         &rules,
@@ -511,6 +538,11 @@ fn send_planes_applies_the_closest_spawn_edge() {
         .entities
         .get(planes(&stock_sim)[0])
         .map(|entity| (entity.position.rx(), entity.position.ry()));
+    assert_eq!(
+        featured,
+        Some(expected),
+        "closest must place the plane on its exact scattered closest-side cell"
+    );
     assert_ne!(
         featured, stock,
         "closest must choose a different edge from the house's east edge"
@@ -528,9 +560,11 @@ fn send_planes_applies_a_random_spawn_edge() {
         .iter_mut()
         .find(|object| object.id.eq_ignore_ascii_case("PDPLANE"))
         .expect("PDPLANE");
-    plane_type.spawn_from_edge = Some(crate::rules::object_type::AircraftEdgeMode::Random);
+    plane_type.spawn_from_edge = Some(AircraftEdgeMode::Random);
     install_campaign_edge(&mut sim, americans, 1);
     install_campaign_edge(&mut stock_sim, stock_americans, 1);
+    let expected =
+        expected_reinforcement_edge_cell(&sim, americans, AircraftEdgeMode::Random, (40, 40));
     assert!(send_planes(
         &mut sim,
         &rules,
@@ -561,6 +595,11 @@ fn send_planes_applies_a_random_spawn_edge() {
         .entities
         .get(planes(&stock_sim)[0])
         .map(|entity| (entity.position.rx(), entity.position.ry()));
+    assert_eq!(
+        featured,
+        Some(expected),
+        "random must place the plane on the exact picked random-side cell"
+    );
     assert_ne!(
         featured, stock,
         "random must consume the side-index draw before the stock scan"

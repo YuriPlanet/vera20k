@@ -2,6 +2,7 @@
 //! the production rules reader: both are Aircraft-only, nullable, and the key
 //! itself is what switches Phobos on.
 use crate::rules::ini_parser::IniFile;
+use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::ruleset::RuleSet;
 
@@ -113,6 +114,52 @@ fn edge_modes_are_aircraft_only_nullable_enums() {
     assert_eq!(ty.spawn_from_edge, None);
     assert_eq!(ty.retreat_to_edge, None);
     assert!(!vehicle.phobos(), "a Vehicle section is not an edge reader");
+}
+
+#[test]
+fn global_edge_values_keep_the_valueable_read_semantics_across_layers() {
+    for token in ["none", "<none>", "<default>", "bogus"] {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nAircraftSpawnFromEdge=closest\nAircraftRetreatToEdge=random\n",
+        ));
+        layers.push(
+            RulesLayerKind::LangRule,
+            IniFile::from_str(&format!(
+                "[General]\nAircraftSpawnFromEdge={token}\nAircraftRetreatToEdge={token}\n"
+            )),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered rules");
+        assert_eq!(
+            rules.general.aircraft_spawn_from_edge,
+            AircraftEdgeMode::Closest,
+            "{token} must keep the earlier global spawn edge"
+        );
+        assert_eq!(
+            rules.general.aircraft_retreat_to_edge,
+            AircraftEdgeMode::Random,
+            "{token} must keep the earlier global retreat edge"
+        );
+    }
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nAircraftSpawnFromEdge=closest\nAircraftRetreatToEdge=random\n",
+    ));
+    layers.push(
+        RulesLayerKind::LangRule,
+        IniFile::from_str(
+            "[General]\nAircraftSpawnFromEdge=owner\nAircraftRetreatToEdge=closest\n",
+        ),
+    );
+    let rules = RuleSet::from_rules_layers(&layers).expect("layered rules");
+    assert_eq!(
+        rules.general.aircraft_spawn_from_edge,
+        AircraftEdgeMode::Owner,
+        "a valid later global value replaces the earlier one"
+    );
+    assert_eq!(
+        rules.general.aircraft_retreat_to_edge,
+        AircraftEdgeMode::Closest
+    );
 }
 
 #[test]

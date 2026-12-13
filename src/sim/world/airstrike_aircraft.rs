@@ -214,7 +214,8 @@ impl Simulation {
 mod tests {
     use super::*;
     use crate::map::playfield::PlayfieldBounds;
-    use crate::sim::world::edge_cell::Edge;
+    use crate::rules::object_type::AircraftEdgeMode;
+    use crate::sim::world::edge_cell::{Edge, find_aircraft_edge_cell};
 
     fn world() -> Option<(RuleSet, Simulation, u64, u64)> {
         let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules()?;
@@ -359,6 +360,58 @@ mod tests {
         assert_eq!(sortie.count, 0);
         assert!(sortie.aircraft.is_empty());
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
+    }
+
+    #[test]
+    fn zero_count_applies_the_phobos_spawn_edge_before_the_count_gate() {
+        for mode in [AircraftEdgeMode::Closest, AircraftEdgeMode::Random] {
+            let Some((mut rules, mut sim, boris, target)) = world() else {
+                return;
+            };
+            rules.set_phobos_for_test(true);
+            rules
+                .object_mut_for_test("BPLN")
+                .expect("BPLN type")
+                .spawn_from_edge = Some(mode);
+            let owner = sim.substrate.entities.get(boris).unwrap().owner();
+            let house = sim.houses.get(&owner).unwrap();
+            let edge = Edge::authored_or_waypoint(house.authored_edge(), house.waypoint_edge());
+            let at = ground_pose::object_get_coords(
+                sim.substrate.entities.get(target).unwrap(),
+                sim.map.resolved_terrain.as_ref(),
+            );
+            let target_cell = (
+                crate::util::lepton::lepton_to_cell_packed(at.x) as i16,
+                crate::util::lepton::lepton_to_cell_packed(at.y) as i16,
+            );
+            let mut expected = sim.scenario_rng.clone();
+            assert!(
+                find_aircraft_edge_cell(
+                    sim.playfield_bounds(),
+                    sim.map.resolved_terrain.as_ref(),
+                    edge,
+                    mode,
+                    Some(target_cell),
+                    &mut expected,
+                )
+                .is_some(),
+                "{mode:?} must find an edge cell"
+            );
+            let sortie = sim.create_airstrike_aircraft(
+                boris,
+                target,
+                "BPLN",
+                0,
+                &rules,
+                &mut FrameEffects::default(),
+            );
+            assert_eq!(sortie.count, 0, "{mode:?}");
+            assert_eq!(
+                sim.scenario_rng.logical_state(),
+                expected.logical_state(),
+                "{mode:?}: the airstrike call site must spend the Phobos edge pick"
+            );
+        }
     }
 
     #[test]

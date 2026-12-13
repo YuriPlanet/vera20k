@@ -23,8 +23,11 @@ SpawnHeight=                  ; integer leptons, overrides FlightLevel
 side nearest the target, and `random` picks one of the four sides. `closest`
 scatters the target cell by a `[-5, 5]` X/Y offset before choosing, so several
 planes sent to one target do not overlap; `random` draws the side, then runs the
-stock edge scan. Both globals default to `owner`; the type keys are nullable,
-and `none` or `<default>` clears them back to the global.
+stock edge scan. Both globals default to `owner` and are read as
+`Valueable<EdgeType>`: only `owner|closest|random` are accepted, and every
+other text, including `none`, `<none>` and `<default>`, keeps the earlier
+rules layer's value instead of resetting it. The type keys are nullable, and
+`none` or `<default>` clears them back to the global.
 
 `SpawnDistanceFromTarget` is measured from the `PickEdgeCell` result through the
 target, so a positive value sits between the target and the picked edge and a
