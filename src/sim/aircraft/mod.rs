@@ -95,9 +95,9 @@ impl MissionOnly {
         self.0 = true;
     }
 
-    /// Set the flag to an authored value at UnLimbo. `IsALoaner=no` must clear
-    /// the stock determination as well as `yes` setting it.
-    pub(crate) fn set(&mut self, value: bool) {
+    /// Apply an authored `IsALoaner` at UnLimbo. `no` must clear the stock
+    /// determination as well as `yes` setting it.
+    pub(crate) fn apply_is_a_loaner(&mut self, value: bool) {
         self.0 = value;
     }
 }

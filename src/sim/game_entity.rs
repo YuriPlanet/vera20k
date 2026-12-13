@@ -2014,7 +2014,7 @@ impl GameEntity {
         if rules.phobos()
             && let Some(is_a_loaner) = object.phobos_is_a_loaner()
         {
-            self.seldom.mission_only.set(is_a_loaner);
+            self.seldom.mission_only.apply_is_a_loaner(is_a_loaner);
             return;
         }
         let camera =
