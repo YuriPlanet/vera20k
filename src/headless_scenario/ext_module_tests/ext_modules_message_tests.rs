@@ -35,9 +35,9 @@ fn house_and_unit(scene: &HeadlessScenario) -> (InternedId, u64) {
         .sim()
         .entities()
         .iter_sorted()
-        .find(|(_, e)| {
+        .find(|&(id, e)| {
             e.category() == EntityCategory::Unit
-                && e.lifecycle.object_alive()
+                && scene.sim().entities().is_object_alive(id)
                 // Only a house the DoList serves executes its records.
                 && scene
                     .sim()
@@ -297,9 +297,9 @@ fn ui_reinforcements_round_trip() {
         let sim = scene.sim();
         sim.entities()
             .iter_sorted()
-            .filter(|(_, e)| {
+            .filter(|&(id, e)| {
                 e.owner() == house
-                    && e.lifecycle.object_alive()
+                    && sim.entities().is_object_alive(id)
                     && sim.interner().resolve(e.type_ref()) == "HTNK"
             })
             .count()

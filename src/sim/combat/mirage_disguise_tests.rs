@@ -165,11 +165,6 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
 
         let mut target = GameEntity::test_default(1, "MGTK", owner_type, 0, 0);
         let mut interner = test_interner();
-        target.health.set_for_test(int(&before["health"]));
-        target
-            .lifecycle
-            .set_object_alive_for_test(before["alive"] == 1);
-        target.lifecycle.set_in_limbo_for_test(before["limbo"] == 1);
         target
             .veterancy
             .set_raw_for_test(NativeF32Bits::from_bits(word(&input["veterancy_bits"])));
@@ -204,6 +199,15 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
             .houses
             .register(HouseState::new(owner, 0, Some(owner), false, 0, 0));
         world.substrate.entities.insert(target);
+        let (_, mut hot) = world.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        hot.health_mut().set_for_test(int(&before["health"]));
+        let status = hot.status_mut();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(before["alive"] == 1);
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(before["limbo"] == 1);
         world.session.set_binary_frame_for_test(frame);
         let warhead = interner.intern(input["warhead"].as_str().unwrap());
         // The original receiver controls have no attacker or sourceHouse.
@@ -249,14 +253,14 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
             false,
         )
         .expect("ordinary Object/Techno health commit");
-        let target = world.substrate.entities.get(1).unwrap();
+        let (target, target_core) = world.substrate.entities.get_with_core(1).unwrap();
         assert_eq!(
             receipt.state as i32,
             int(&row["returned_eax"]),
             "{context}: native result"
         );
         assert_eq!(
-            target.health.current(),
+            target_core.health().current(),
             int(&after["health"]),
             "{context}: committed HP"
         );

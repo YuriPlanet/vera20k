@@ -21,16 +21,22 @@ fn retail_guard_slower_center_keeps_yuri_within_stray() {
     let state = &sim.team_script_vm().vm().teams[&team];
     assert_eq!(state.zone, Some(TeamTarget::Cell { x: 14, y: 10 }));
     assert_eq!(state.closest_member, Some(actors[0]));
-    let yuri = sim.entities().get(actors[2]).unwrap();
-    assert_eq!(yuri.mission.current().known(), Some(MissionType::Guard));
-    assert_eq!(yuri.mission.queued(), MissionId::NONE);
+    let (yuri, yuri_hot) = sim.entities().get_with_hot(actors[2]).unwrap();
+    assert_eq!(yuri_hot.mission().current().known(), Some(MissionType::Guard));
+    assert_eq!(yuri_hot.mission().queued(), MissionId::NONE);
     assert_eq!(yuri.navigation.nav_com(), None);
     // Regroup6EB870 queues Move with commence_now=0. The existing Guard
     // stays current until the later ordinary object visit promotes the queue.
     for index in [0, 1, 3] {
-        let member = sim.entities().get(actors[index]).unwrap();
-        assert_eq!(member.mission.current().known(), Some(MissionType::Guard));
-        assert_eq!(member.mission.queued().known(), Some(MissionType::Move));
+        let (member, member_hot) = sim.entities().get_with_hot(actors[index]).unwrap();
+        assert_eq!(
+            member_hot.mission().current().known(),
+            Some(MissionType::Guard)
+        );
+        assert_eq!(
+            member_hot.mission().queued().known(),
+            Some(MissionType::Move)
+        );
         assert_eq!(
             member.navigation.nav_com(),
             Some(NavTargetRef::cell(14, 10))
@@ -50,9 +56,9 @@ fn retail_guard_slower_no_orders_yuri_to_the_unweighted_center() {
         sim.team_script_vm().vm().teams[&team].zone,
         Some(TeamTarget::Cell { x: 13, y: 10 })
     );
-    let yuri = sim.entities().get(actors[2]).unwrap();
-    assert_eq!(yuri.mission.current().known(), Some(MissionType::Guard));
-    assert_eq!(yuri.mission.queued().known(), Some(MissionType::Move));
+    let (yuri, yuri_hot) = sim.entities().get_with_hot(actors[2]).unwrap();
+    assert_eq!(yuri_hot.mission().current().known(), Some(MissionType::Guard));
+    assert_eq!(yuri_hot.mission().queued().known(), Some(MissionType::Move));
     assert_eq!(yuri.navigation.nav_com(), Some(NavTargetRef::cell(13, 10)));
 }
 

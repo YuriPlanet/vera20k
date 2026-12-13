@@ -34,7 +34,7 @@ fn receive_hit(
     actor: u64,
     source: Option<u64>,
 ) {
-    let before = sim.substrate.entities.get(actor).unwrap().health.current();
+    let before = sim.substrate.entities.health(actor).unwrap().current();
     let source_house = source.map(|id| sim.substrate.entities.get(id).unwrap().owner());
     let warhead = sim.interner.intern("SA");
     sim.commit_direct_damage_receiver(
@@ -54,7 +54,7 @@ fn receive_hit(
         ),
         &mut FrameEffects::default(),
     );
-    let after = sim.substrate.entities.get(actor).unwrap().health.current();
+    let after = sim.substrate.entities.health(actor).unwrap().current();
     assert!(
         after > 0 && after < before,
         "the receiver must take a surviving hit"

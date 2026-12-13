@@ -149,6 +149,9 @@ mod phobos_custom_wake_tests;
 #[path = "phobos_explodes_tests.rs"]
 mod phobos_explodes_tests;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_sell_buildup_tests.rs"]
+mod phobos_sell_buildup_tests;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_parasite_water_exit_tests.rs"]
 mod phobos_parasite_water_exit_tests;
 #[cfg(all(test, tests_rules_o_z))]

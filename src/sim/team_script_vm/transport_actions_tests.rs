@@ -199,10 +199,10 @@ impl Fixture {
 }
 
 /// The mission an object was last ordered: its queued one, else its current.
-fn ordered(entity: &GameEntity) -> Option<MissionType> {
-    let queued = entity.mission.queued();
+fn ordered(mission: crate::sim::mission::MissionCom) -> Option<MissionType> {
+    let queued = mission.queued();
     if queued == MissionId::NONE {
-        entity.mission.current().known()
+        mission.current().known()
     } else {
         queued.known()
     }
@@ -234,7 +234,10 @@ fn the_passengers_are_sent_aboard_one_per_update_and_leave_the_team() {
     }
     assert_eq!(f.contact(first), Some(apc));
     let entity = f.entity(first);
-    assert_eq!(ordered(entity), Some(MissionType::Enter));
+    assert_eq!(
+        ordered(f.sim.entities().mission(first).unwrap()),
+        Some(MissionType::Enter)
+    );
     assert_eq!(entity.navigation.nav_com(), Some(NavTargetRef::object(apc)));
     // Further updates while he walks in order no one else.
     for _ in 0..5 {
@@ -243,7 +246,7 @@ fn the_passengers_are_sent_aboard_one_per_update_and_leave_the_team() {
     assert!(f.cargo(apc).is_empty(), "the first is still walking in");
     assert_eq!(f.contact(second), None);
     assert_ne!(
-        ordered(f.entity(second)),
+        ordered(f.sim.entities().mission(second).unwrap()),
         Some(MissionType::Enter),
         "no one else is ordered while the transport holds a contact"
     );
@@ -281,7 +284,7 @@ fn unloaded_passengers_rejoin_the_team() {
     assert!(f.cargo(apc).is_empty());
     assert_eq!(f.members(team), [passengers[0], passengers[1], apc]);
     for &passenger in &passengers {
-        assert!(!f.entity(passenger).lifecycle.in_limbo());
+        assert!(!f.sim.entities().in_limbo(passenger));
     }
 }
 
@@ -659,13 +662,15 @@ impl OracleTeam {
                     crate::sim::occupancy::CellListInsertion::AppendBuilding,
                 );
             }
-            let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
-            entity
-                .lifecycle
+            let (entity, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(flag(&member["active"]));
-            entity.health.set_for_test(int(&member["health"]));
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(flag(&member["limbo"]));
             let count = usize::try_from(int(&member["count"])).unwrap();
             if count > 0 {
@@ -680,15 +685,21 @@ impl OracleTeam {
             entity
                 .navigation
                 .set_nav_com_for_test(flag(&member["nav"]).then(|| NavTargetRef::cell(1, 1)));
-            entity
-                .mission
-                .set_current_for_test(MissionId::from_raw(int(&member["mission"])), 0);
             if flag(&member["radio"]) {
                 entity.seldom.radio_contacts.insert(zone);
             }
             entity.set_archive_target(flag(&member["archive"]).then_some(ORACLE_ARCHIVE));
-            entity
-                .attack_target
+            sim.entities_mut_for_test()
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(int(&member["health"]));
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(id)
+                .unwrap()
+                .set_current_for_test(MissionId::from_raw(int(&member["mission"])), 0);
+            sim.entities_mut_for_test()
+                .attack_target_mut_for_test(id)
+                .unwrap()
                 .set_for_test(Some(crate::sim::combat::TargetKind::Cell(2, 2)));
             members.push(id);
         }
@@ -854,15 +865,16 @@ impl OracleTeam {
                     "{at}: NavCom"
                 );
                 assert_eq!(
-                    entity.attack_target.target(),
+                    self.sim.entities().attack_target_of(id),
                     (!untargeted[index]).then_some(crate::sim::combat::TargetKind::Cell(2, 2)),
                     "{at}: target"
                 );
                 // Ready_To_Commence answers from the row in the oracle and from
                 // the member's state here, so only a commence is compared.
+                let entity_mission = self.sim.entities().mission(id).unwrap();
                 if commenced[index] {
                     assert_eq!(
-                        (entity.mission.current(), entity.mission.queued()),
+                        (entity_mission.current(), entity_mission.queued()),
                         (
                             MissionId::from_raw(mission[index].unwrap()),
                             MissionId::NONE
@@ -872,12 +884,12 @@ impl OracleTeam {
                 }
                 match mission[index] {
                     Some(mission) => assert_eq!(
-                        ordered(entity),
+                        ordered(entity_mission),
                         MissionId::from_raw(mission).known(),
                         "{at}: mission"
                     ),
                     None if !removed[index] => {
-                        assert_eq!(entity.mission.queued(), MissionId::NONE, "{at}: no order")
+                        assert_eq!(entity_mission.queued(), MissionId::NONE, "{at}: no order")
                     }
                     None => {}
                 }
@@ -965,7 +977,7 @@ fn deploy_matches_the_original() {
             }
             let index = usize::try_from(event[1].as_u64().unwrap()).unwrap();
             let id = team.members[index];
-            let entity = team.sim.entities().get(id).unwrap();
+            let (entity, status) = team.sim.entities().get_with_status(id).unwrap();
             let at = format!("case {case} member {index}");
             let cell = [
                 i64::from(entity.position.rx()),
@@ -973,7 +985,7 @@ fn deploy_matches_the_original() {
             ];
             match kind {
                 "mark" => assert!(
-                    entity.lifecycle.cell_marked()
+                    status.cell_marked()
                         && team.sim.occupancy().contains_entity(
                             entity.position.rx(),
                             entity.position.ry(),

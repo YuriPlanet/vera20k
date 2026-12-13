@@ -295,7 +295,7 @@ fn typed_group_entity(
         5,
         false,
     );
-    sim.entities_mut_for_test().insert(entity);
+    sim.entities_mut_for_test().insert_pair(entity);
 }
 
 #[test]
@@ -386,7 +386,7 @@ fn registered_group_assignment_projects_a_selected_building_status_badge() {
     sim.session_mut_for_test()
         .set_current_house_for_test(Some(owner));
     let building_type = sim.intern("YAPOWR");
-    let mut building = GameEntity::new_at_frame_zero_for_test(
+    let (mut building, hot) = GameEntity::new_at_frame_zero_for_test(
         27,
         12,
         10,
@@ -401,7 +401,7 @@ fn registered_group_assignment_projects_a_selected_building_status_badge() {
         false,
     );
     building.seldom.selection.set_selected_for_test(true);
-    sim.entities_mut_for_test().insert(building);
+    sim.entities_mut_for_test().insert_pair((building, hot));
     assert!(matches!(
         sim.reveal(27),
         crate::sim::world::RevealOutcome::Revealed { .. }
@@ -447,7 +447,7 @@ fn registered_aircraft_group_badge_uses_shared_screen_height_and_visibility() {
 
     let mut sim = Simulation::new();
     let owner = sim.intern("Americans");
-    let mut aircraft = GameEntity::new_at_frame_zero_for_test(
+    let (mut aircraft, hot) = GameEntity::new_at_frame_zero_for_test(
         27,
         12,
         10,
@@ -463,7 +463,7 @@ fn registered_aircraft_group_badge_uses_shared_screen_height_and_visibility() {
     );
     aircraft.position.set_exact_z_leptons_for_test(Some(0));
     aircraft.seldom.selection.set_selected_for_test(true);
-    sim.entities_mut_for_test().insert(aircraft);
+    sim.entities_mut_for_test().insert_pair((aircraft, hot));
     assert!(matches!(
         sim.reveal(27),
         crate::sim::world::RevealOutcome::Revealed { .. }
@@ -604,7 +604,7 @@ fn building_group_badges_follow_registered_slots_visibility_and_removal() {
     // Body/status admission is the fixture subject. Supply no sustained
     // sight source: mark_visible below intentionally tests transient
     // visibility that a hostile Gap can conceal while Display is retained.
-    let mut building = GameEntity::new_at_frame_zero_for_test(
+    let (mut building, hot) = GameEntity::new_at_frame_zero_for_test(
         27,
         12,
         10,
@@ -623,7 +623,7 @@ fn building_group_badges_follow_registered_slots_visibility_and_removal() {
         .type_facts
         .set_foundation_for_test("2x2".to_owned().into());
     building.seldom.selection.set_selected_for_test(true);
-    sim.entities_mut_for_test().insert(building);
+    sim.entities_mut_for_test().insert_pair((building, hot));
     assert!(matches!(
         sim.reveal(27),
         crate::sim::world::RevealOutcome::Revealed { .. }
@@ -841,7 +841,7 @@ fn native_tail_corpus_matches_control_group_production_text_builder() {
             EntityCategory::Structure => "YAPOWR",
             _ => "MTNK",
         });
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -862,7 +862,7 @@ fn native_tail_corpus_matches_control_group_production_text_builder() {
                 .set_foundation_for_test(foundation.to_owned().into());
         }
         entity.seldom.selection.set_selected_for_test(true);
-        sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
         assert!(matches!(
             sim.reveal(1),
             crate::sim::world::RevealOutcome::Revealed { .. }
@@ -885,6 +885,7 @@ fn native_tail_corpus_matches_control_group_production_text_builder() {
 
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             sim.entities().get(1).expect("retained live entity"),
+            sim.entities().on_bridge(1),
             sim.resolved_terrain(),
         );
         let anchor = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);

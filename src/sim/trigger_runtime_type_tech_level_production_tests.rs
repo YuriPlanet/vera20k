@@ -356,15 +356,7 @@ fn retail_all05_type_tech_level_recheck_cancels_paid_harrier_and_unlocks_black_e
         .unwrap()
         .entity_id
         .unwrap();
-    assert!(
-        runtime
-            .simulation
-            .entities()
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(runtime.simulation.entities().in_limbo(held));
     let paid = production_stage(history, "paid_orca");
     let paid_frame = u32::try_from(number(&paid["frame"])).unwrap();
     assert!(paid_frame >= runtime.simulation.session.binary_frame());

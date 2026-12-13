@@ -95,7 +95,7 @@ fn paid_goldst(root: &std::path::Path) -> crate::headless_scenario::HeadlessScen
         sim.interner().get("GAPOWR").unwrap(),
     )
     .expect("ordinary paid completion");
-    assert!(sim.entities().get(held).unwrap().lifecycle.in_limbo());
+    assert!(sim.entities().in_limbo(held));
     assert_eq!(production::credits_for_owner(sim, owner_name), 49_200);
     assert!(sim.entities().values().any(|entity| {
         entity.owner() == owner
@@ -477,15 +477,7 @@ fn paid_refinery_centering_and_free_unit(
         }),
     );
     assert_eq!(ready(scene), Some(held));
-    assert!(
-        scene
-            .sim()
-            .entities()
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(scene.sim().entities().in_limbo(held));
     assert!(miners(scene).is_empty());
 
     let clear = preview(scene, (113, 35));
@@ -506,8 +498,8 @@ fn paid_refinery_centering_and_free_unit(
             ry: clear.ry,
         }),
     );
-    let placed = scene.sim().entities().get(held).unwrap();
-    assert!(!placed.lifecycle.in_limbo());
+    let (placed, placed_status) = scene.sim().entities().get_with_status(held).unwrap();
+    assert!(!placed_status.in_limbo());
     assert_eq!((placed.position.rx(), placed.position.ry()), (112, 34));
     for cell in &clear.cells {
         assert_eq!(

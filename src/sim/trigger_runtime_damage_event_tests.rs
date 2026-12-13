@@ -80,7 +80,7 @@ fn a_wave_hit_can_ally_the_next_receiver_before_it_writes_the_shared_damage() {
     );
     let health: Vec<_> = occupants
         .iter()
-        .map(|&id| sim.entities().get(id).unwrap().health.current())
+        .map(|&id| sim.entities().health(id).unwrap().current())
         .collect();
     assert_eq!(health, [80, 100, 99]);
 }
@@ -197,9 +197,8 @@ fn explosion_damage_tag_chain_respects_depth_and_recovers_on_a_small_stack() {
             );
             assert_eq!(
                 sim.entities()
-                    .get(targets[count - 1])
+                    .health(targets[count - 1])
                     .unwrap()
-                    .health
                     .current(),
                 99,
                 "real damage reaches the refused Tag"
@@ -278,7 +277,7 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
         &mut FrameEffects::default(),
     );
     assert_eq!(
-        sim.entities().get(aircraft).unwrap().health.current(),
+        sim.entities().health(aircraft).unwrap().current(),
         object.strength
     );
     install_event_ingress_map(
@@ -324,9 +323,9 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
     assert_eq!(sim.lifecycle_test_events_for_test().iter().filter(|event| {
         matches!(event, LifecycleTestEvent::RecordKillBookkeeping { stable_id } if *stable_id == aircraft)
     }).count(), 1);
-    let plane = sim.entities().get(aircraft).unwrap();
-    assert_eq!(plane.health.current(), 0);
-    assert!(plane.lifecycle.object_alive() && plane.crash.is_crashing());
+    let (plane, plane_core) = sim.entities().get_with_core(aircraft).unwrap();
+    assert_eq!(plane_core.health().current(), 0);
+    assert!(plane_core.status().is_object_alive() && plane.crash.is_crashing());
     assert_eq!(
         draws.len(),
         3,
@@ -457,9 +456,9 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
             accepted,
             "event{kind}: a callback removal still accepts Crash"
         );
-        let entity = sim.entities().get(victim).unwrap();
-        assert!(!entity.is_object_alive(), "event{kind}: real C4/UnInit");
-        assert_eq!(entity.health.current(), 0);
+        let (entity, core) = sim.entities().get_with_core(victim).unwrap();
+        assert!(!core.status().is_object_alive(), "event{kind}: real C4/UnInit");
+        assert_eq!(core.health().current(), 0);
         assert!(
             !entity.crash.is_crashing(),
             "event{kind}: no outer crash tail"

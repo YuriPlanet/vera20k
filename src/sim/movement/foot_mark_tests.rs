@@ -8,8 +8,6 @@ use crate::sim::world::rng_state;
 fn actor(id: u64, category: EntityCategory, kind: LocomotorKind) -> GameEntity {
     let mut entity = GameEntity::test_default(id, "ACTOR", "Americans", 4, 4);
     entity.set_category_for_test(category);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
     entity.position.set_exact_z_leptons_for_test(Some(0));
     entity
@@ -18,6 +16,11 @@ fn actor(id: u64, category: EntityCategory, kind: LocomotorKind) -> GameEntity {
 fn fixture(category: EntityCategory, kind: LocomotorKind) -> Simulation {
     let mut sim = Simulation::new();
     sim.substrate.entities.insert(actor(1, category, kind));
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
     sim.interner = crate::sim::intern::test_interner();
     sim
 }
@@ -34,9 +37,12 @@ fn tethered_infantry() -> Simulation {
         EntityCategory::Structure,
     );
     building.set_type_ref_for_test(sim.intern("GAPILE"));
-    building.lifecycle.set_in_limbo_for_test(false);
-    building.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(building);
+    let status = sim.substrate.entities.status_mut_for_test(2).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate.occupancy.add(
         4,
         4,
@@ -156,9 +162,9 @@ fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
     ));
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert!(!foot_mark_put(
         sim.playfield_bounds(),
@@ -182,8 +188,8 @@ fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
     ));
     assert!(radio::take_transmit_log().is_empty());
 
-    let actor = sim.substrate.entities.get_mut(1).unwrap();
-    actor.lifecycle.set_in_limbo_for_test(false);
+    let (actor, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     actor.seldom.radio_contacts.set_capacity(2);
     assert_eq!(actor.seldom.radio_contacts.remove(2), Some(0));
     actor.seldom.radio_contacts.set_slot(1, 2);
@@ -253,14 +259,7 @@ fn an_airborne_fly_object_is_marked_without_joining_its_cell() {
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
     ));
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .lifecycle
-            .cell_marked()
-    );
+    assert!(sim.substrate.entities.status(1).unwrap().cell_marked());
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
     assert!(sim.foot_mark_remove_for_test(
@@ -268,14 +267,7 @@ fn an_airborne_fly_object_is_marked_without_joining_its_cell() {
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
     ));
-    assert!(
-        !sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .lifecycle
-            .cell_marked()
-    );
+    assert!(!sim.substrate.entities.status(1).unwrap().cell_marked());
 }
 
 /// `ObjectClass::Mark` refuses a Limbo object (`0x005F5854..0x005F585C`).
@@ -284,9 +276,9 @@ fn a_limbo_object_is_refused() {
     let mut sim = fixture(EntityCategory::Unit, LocomotorKind::Drive);
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert!(!foot_mark_put(
         sim.playfield_bounds(),
@@ -308,14 +300,7 @@ fn a_limbo_object_is_refused() {
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
     ));
-    assert!(
-        !sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .lifecycle
-            .cell_marked()
-    );
+    assert!(!sim.substrate.entities.status(1).unwrap().cell_marked());
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
 }
 
@@ -351,14 +336,7 @@ fn a_location_outside_the_map_is_marked_without_a_cell() {
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
     ));
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .lifecycle
-            .cell_marked()
-    );
+    assert!(sim.substrate.entities.status(1).unwrap().cell_marked());
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
 }
@@ -400,9 +378,9 @@ fn the_query_pair_of_an_unmarkable_object_changes_nothing() {
     let rules = crate::rules::ruleset::RuleSet::empty_for_test();
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     let marked = foot_mark_query_lift(
         sim.playfield_bounds(),

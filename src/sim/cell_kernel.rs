@@ -96,9 +96,9 @@ impl WallBuildings<'_> {
         occupants
             .iter_layer(MovementLayer::Ground)
             .filter(|occupant| occupant.is_building)
-            .filter_map(|occupant| self.entities.get(occupant.entity_id))
-            .filter(|building| building.is_alive())
-            .filter_map(|building| self.interner.try_resolve(building.type_ref()))
+            .filter_map(|occupant| self.entities.get_with_core(occupant.entity_id))
+            .filter(|(_, core)| core.is_alive())
+            .filter_map(|(building, _)| self.interner.try_resolve(building.type_ref()))
             .any(|type_id| {
                 let roles = WallBuildingRoles::for_type(self.rules, type_id);
                 match (family, east_west) {

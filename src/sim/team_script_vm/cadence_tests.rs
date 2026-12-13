@@ -327,9 +327,9 @@ fn a_droppod_member_in_limbo_keeps_the_attack_busy_outside_ra2() {
         team.team_type_id = Some(team_type);
         let member = team.members[0].id;
         sim.entities_mut_for_test()
-            .get_mut(member)
+            .status_mut_for_test(member)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
         first_frame(&mut sim, &rules, 100..116, |sim| {
             sim.team_script_vm().vm().teams[&teams[0]].cursor() > 0

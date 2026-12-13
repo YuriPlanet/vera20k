@@ -342,12 +342,14 @@ pub fn cell_move_action_with(
     query: CellActionQuery,
     rules: &RuleSet,
 ) -> Result<MoveAction, String> {
-    let entity = entities.get(id).ok_or("What_Action receiver disappeared")?;
+    let (entity, status) = entities
+        .get_with_status(id)
+        .ok_or("What_Action receiver disappeared")?;
     // Ares hooks at the head of each class What_Action over a Cell (Unit
     // `0x007404B9`, Infantry `0x0051F808`, Aircraft `0x00417F83`, Building
     // `0x00447548`; Ares.dll `1004CF30`, `1004CC10`, `1004CAE0`,
     // `1004CB50`): a Deactivated (`+0x1C8`) object answers 0.
-    if rules.ares() && entity.deactivated.is_offline() {
+    if rules.ares() && status.is_offline() {
         return Ok(MoveAction::None);
     }
     if entity.category() == EntityCategory::Structure {
@@ -394,7 +396,7 @@ pub fn cell_move_action_with(
     let controllable =
         local_techno_controllable_with(entities, interner, session, houses, control, id, rules);
     let mut action = if entity.berserk.is_active()
-        || entity.is_warped_out()
+        || status.is_warped_out()
         || entity.is_warping_in()
         || !controllable
     {
@@ -759,8 +761,8 @@ fn building_in_same_zone_as_coords(
     coord: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let entity = entities
-        .get(id)
+    let (entity, status) = entities
+        .get_with_status(id)
         .ok_or("IsInSameZoneAsCoords receiver disappeared")?;
     let object = interner
         .object_type(entity.type_ref(), rules)
@@ -784,8 +786,8 @@ fn building_in_same_zone_as_coords(
     let source_bridge = ground_pose::navigation_should_be_on_bridge(
         cells,
         navigation,
-        ground_pose::object_location(entity, terrain),
-        entity.on_bridge(),
+        ground_pose::object_location(entity, status.on_bridge(), terrain),
+        status.on_bridge(),
         false,
     )?;
     let (Some(zones), Some(bounds), Some(height)) =
@@ -991,11 +993,11 @@ pub fn cell_attack_rung_admits_with(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     if entity.berserk.is_active()
-        || entity.is_warped_out()
+        || status.is_warped_out()
         || entity.is_warping_in()
         || !control.can_order(entity.owner())
     {
@@ -1113,7 +1115,7 @@ pub fn fires_at_terrain(
 ) -> bool {
     use crate::sim::combat::combat_weapon;
 
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -1126,7 +1128,7 @@ pub fn fires_at_terrain(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts(entity, object),
+        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
         Some(target),
         entities,
         terrain_objects,
@@ -2555,12 +2557,14 @@ fn click_mover(
     id: u64,
     object: &crate::rules::object_type::ObjectType,
 ) -> Result<ClickMover, String> {
-    let entity = entities.get(id).ok_or("Move click receiver disappeared")?;
+    let (entity, status) = entities
+        .get_with_status(id)
+        .ok_or("Move click receiver disappeared")?;
     Ok(ClickMover {
         current: foot_current_coordinate(entities, id)?,
         coordinate: foot_navigation_coordinate(entities, terrain, id)?,
-        marked: entity.lifecycle.cell_marked(),
-        on_bridge: entity.on_bridge(),
+        marked: status.cell_marked(),
+        on_bridge: status.on_bridge(),
         in_tube: entity.active_tube().is_some(),
         special_type: object.movement_zone == MovementZone::Subterranean
             || entity.category() == EntityCategory::Aircraft

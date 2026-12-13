@@ -87,7 +87,7 @@ fn counted_action94_uses_ground_then_real_frame_damage_and_cleanup() {
     let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let cell = terrain.native_cell_identity((20, 20));
     terrain.write_native_cell_flags(cell, 0x100);
-    let before = sim.entities().get(victim).unwrap().health.current();
+    let before = sim.entities().health(victim).unwrap().current();
     let map = MapFile::from_bytes(
         b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n\
@@ -120,7 +120,7 @@ fn counted_action94_uses_ground_then_real_frame_damage_and_cleanup() {
         ion_blasts(&sim.ion_blasts).collect::<Vec<_>>(),
         [([5248, 5248, 208], 0)]
     );
-    assert_eq!(sim.entities().get(victim).unwrap().health.current(), before);
+    assert_eq!(sim.entities().health(victim).unwrap().current(), before);
     let (_, areas) = crate::sim::combat::receiver_fixture::trace_area_visits(|| {
         sim.advance_tick(&[], Some(&rules), None, None, 33);
     });
@@ -136,7 +136,7 @@ fn counted_action94_uses_ground_then_real_frame_damage_and_cleanup() {
             .iter()
             .all(|v| v["damage"] == 10 && v["no_source"] == true && v["no_source_house"] == true)
     );
-    assert!(sim.entities().get(victim).unwrap().health.current() < before);
+    assert!(sim.entities().health(victim).unwrap().current() < before);
     let anims: Vec<_> = sim
         .anims()
         .map(|(_, a)| {
@@ -234,9 +234,8 @@ fn retail_loaded_tank_uses_the_shared_numeric_kernel_and_frame_table() {
     let id = place(&mut sim, &rules, "MTNK", (21, 20), 0, false, false);
     assert_eq!(
         sim.entities()
-            .get(id)
-            .unwrap()
-            .body_facing_current(sim.session.binary_frame()),
+            .body_facing_current(id, sim.session.binary_frame())
+            .unwrap(),
         0
     );
     apply_ion_blast_forces(

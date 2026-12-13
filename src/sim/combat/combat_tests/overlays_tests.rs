@@ -74,8 +74,8 @@ fn test_rules_with_spread() -> RuleSet {
 fn test_weapon_fire_destroys_ore_in_spread() {
     let rules = test_rules_with_spread();
     let mut store = EntityStore::new();
-    store.insert(make_entity(1, "MTNK", 5, 5, 300));
-    store.insert(make_entity(2, "MTNK", 8, 5, 300));
+    insert_live(&mut store, make_entity(1, "MTNK", 5, 5, 300));
+    insert_live(&mut store, make_entity(2, "MTNK", 8, 5, 300));
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
 
@@ -175,12 +175,11 @@ fn vehicle_on_overlay(rules: &RuleSet, veh_type: &str, overlay_id: u8) -> Simula
     let mut veh = GameEntity::test_default(2, veh_type, "Test", 5, 5);
     // PerCell belongs to an on-map live owner. The old global sweep also
     // inspected ctor-limbo fixtures; the canonical callback must not do so.
-    veh.lifecycle.set_in_limbo_for_test(false);
     veh.set_owner_for_test(owner_id);
     veh.set_type_ref_for_test(veh_type_id);
     veh.locomotor = Some(crate::sim::movement::locomotor::LocomotorState::from_object_type(obj, 0));
     let veh_id = veh.stable_id();
-    sim.substrate.entities.insert(veh);
+    insert_live(&mut sim.substrate.entities, veh);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(veh_id)
@@ -304,8 +303,7 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     let build = |veh_type: &str| -> Simulation {
         let mut sim = vehicle_on_overlay(&rules, veh_type, 2);
         let obj = rules.object(veh_type).expect("veh object");
-        let veh = sim.substrate.entities.get_mut(2).unwrap();
-        veh.health = Health::new(300);
+        *sim.substrate.entities.health_mut_for_test(2).unwrap() = Health::new(300);
         sim.substrate
             .entities
             .mover_facts_mut_for_test(2)
@@ -350,8 +348,8 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     assert!(
         sim.substrate
             .entities
-            .get(2)
-            .is_some_and(|e| e.health.current() == 300),
+            .health(2)
+            .is_some_and(|h| h.current() == 300),
         "crusher takes no damage from crushing the wall"
     );
     let walls_left = sim

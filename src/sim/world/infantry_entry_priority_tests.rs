@@ -84,9 +84,13 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
         mover.set_owner_for_test(ours);
         mover.set_type_ref_for_test(sim.intern("MOVER"));
         mover.set_category_for_test(EntityCategory::Infantry);
-        mover.set_in_playfield(true);
         mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
         sim.substrate.entities.insert(mover);
+        sim.substrate
+            .entities
+            .status_mut_for_test(90)
+            .unwrap()
+            .set_in_playfield_for_test(true);
         sim.substrate
             .mission_assign_exact(90, crate::sim::mission::MissionId::from_raw(5), 0)
             .unwrap();
@@ -247,10 +251,14 @@ fn target_shortcut_scene(
     mover.set_owner_for_test(ours);
     mover.set_type_ref_for_test(sim.intern("MOVER"));
     mover.set_category_for_test(EntityCategory::Infantry);
-    mover.set_in_playfield(true);
     mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
     mover.navigation.set_nav_com_for_test(Some(nav_com));
     sim.substrate.entities.insert(mover);
+    sim.substrate
+        .entities
+        .status_mut_for_test(90)
+        .unwrap()
+        .set_in_playfield_for_test(true);
     sim.substrate
         .mission_assign_exact(90, crate::sim::mission::MissionId::from_raw(mission), 0)
         .unwrap();
@@ -278,8 +286,18 @@ fn a_tethered_enter_mover_may_take_its_warped_out_navcom() {
     depot.set_owner_for_test(ours);
     depot.set_type_ref_for_test(sim.intern("DEPOT"));
     depot.set_category_for_test(EntityCategory::Structure);
-    depot.set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(92));
     sim.substrate.entities.insert(depot);
+    {
+        let (depot, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(91)
+            .unwrap();
+        depot.set_temporal_for_test(
+            status,
+            crate::sim::temporal::TemporalState::warped_by_for_test(92),
+        );
+    }
     sim.substrate.occupancy.add(
         11,
         10,

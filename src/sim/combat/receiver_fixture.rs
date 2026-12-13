@@ -60,8 +60,8 @@ pub(crate) fn observe_area_visit(
                     "scenario": world.scenario_rng.native_state_hex(),
                     "mapgen": world.mapgen_rng.native_state_hex(),
                 },
-                "health_before": world.substrate.entities.values()
-                    .map(|entity| (entity.stable_id(), entity.health.current()))
+                "health_before": world.substrate.entities.iter_with_core()
+                    .map(|(id, _, core)| (id, core.health().current()))
                     .collect::<Vec<_>>(),
             }));
         }
@@ -119,10 +119,8 @@ pub(crate) fn substitute_building_fire(
         if let Some(rof) = stub.rearm {
             substrate
                 .entities
-                .get_mut(id)
+                .rearm_timer_mut(id)
                 .unwrap()
-                .seldom
-                .rearm_timer
                 .start(session.binary_frame() as i32, rof);
         }
         stub.calls.push((id, shot, multiplier));
@@ -160,19 +158,25 @@ pub(crate) fn is_observing_fire_visit() -> bool {
 pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
     FIRE_VISIT_TRACE.with_borrow_mut(|trace| {
         if let Some(observations) = trace {
-            let actor = world.substrate.entities.get(id).cloned().map(|mut entity| {
+            let actor = world.substrate.entities.get(id).cloned();
+            let mission = world.substrate.entities.mission(id).map(|mut mission| {
                 let owed = world.substrate.entities.owed_visits(id);
                 if owed != 0 {
-                    entity.settle_sleep(owed);
+                    mission.add_owed_ai_visits(owed);
                 }
-                entity
+                mission
             });
             observations.push(serde_json::json!({
                 "phase": phase,
                 "id": id,
                 "actor": actor,
+                "health": world.substrate.entities.health(id),
+                "mission": mission,
                 "passive_scan": world.substrate.entities.passive_scan(id),
                 "stage": world.substrate.entities.stage(id),
+                "rearm_timer": world.substrate.entities.rearm_timer(id),
+                "body_facing": world.substrate.entities.body_facing(id),
+                "attack_target": world.substrate.entities.attack_target(id),
                 "rng_streams": {
                     "main": world.main_rng.native_state_hex(),
                     "scenario": world.scenario_rng.native_state_hex(),
@@ -285,13 +289,13 @@ fn with_world<R>(
     let unmarked: Vec<u64> = world
         .substrate
         .entities
-        .values()
-        .filter(|entity| !entity.lifecycle.in_limbo() && !entity.lifecycle.cell_marked())
-        .map(|entity| entity.stable_id())
+        .values_with_status()
+        .filter(|(_, status)| !status.in_limbo() && !status.cell_marked())
+        .map(|(entity, _)| entity.stable_id())
         .collect();
     for &id in &unmarked {
-        if let Some(entity) = world.substrate.entities.get_mut(id) {
-            entity.lifecycle.set_cell_marked_for_test(true);
+        if let Some(status) = world.substrate.entities.status_mut_for_test(id) {
+            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
         }
     }
     world.substrate.occupancy = std::mem::take(occupancy);
@@ -370,8 +374,10 @@ fn with_world<R>(
         *handled = run.handled_deaths;
     }
     for id in unmarked {
-        if let Some(entity) = world.substrate.entities.get_mut(id) {
-            entity.lifecycle.set_cell_marked_for_test(false);
+        if let Some(status) = world.substrate.entities.status_mut_for_test(id) {
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(false);
         }
     }
     *entities = world.substrate.entities;
@@ -919,11 +925,15 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                 .keys_sorted()
                 .into_iter()
                 .filter(|&id| {
-                    world.substrate.entities.get(id).is_some_and(|entity| {
-                        entity.category() == EntityCategory::Structure
-                            && entity.health.current() > 0
-                            && !entity.lifecycle.in_limbo()
-                    })
+                    world
+                        .substrate
+                        .entities
+                        .get_with_core(id)
+                        .is_some_and(|(entity, core)| {
+                            entity.category() == EntityCategory::Structure
+                                && core.is_alive()
+                                && !core.status().in_limbo()
+                        })
                 })
                 .collect();
             let first_tail_id = world.next_stable_object_id();

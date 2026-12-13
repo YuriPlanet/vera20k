@@ -504,9 +504,9 @@ fn the_genetic_mutator_target_matches_native() {
             let id = sim
                 .spawn_object_at_height(kind, owner, x, y, 0, if high { 4 } else { 0 }, &rules)
                 .unwrap_or_else(|| panic!("{object} stands"));
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             assert_eq!(
-                air_movement_high(entity, &sim, &rules),
+                air_movement_high(entity, status, &sim, &rules),
                 high,
                 "{object} high-flying"
             );
@@ -514,9 +514,9 @@ fn the_genetic_mutator_target_matches_native() {
                 assert!(sim.foot_mark_remove_for_test(id, &rules, None));
                 sim.substrate
                     .entities
-                    .get_mut(id)
+                    .status_mut_for_test(id)
                     .unwrap()
-                    .set_on_bridge(true);
+                    .set_on_bridge_for_test(true);
                 assert!(foot_mark_put(
                     sim.playfield_bounds(),
                     sim.object_placement_scope_depth(),
@@ -643,11 +643,13 @@ fn the_genetic_mutator_target_matches_native() {
 
 fn air_movement_high(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     sim: &Simulation,
     rules: &RuleSet,
 ) -> bool {
     crate::sim::movement::air_movement::is_high_flying(
         entity,
+        status,
         sim.map.resolved_terrain.as_ref(),
         Some((rules, &sim.interner)),
     )

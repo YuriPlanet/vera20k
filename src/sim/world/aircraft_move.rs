@@ -489,7 +489,12 @@ impl move_mission::MoveHost for WorldMove<'_> {
     /// next planning node; when none is queued, enter idle unless an
     /// AreaGuard mission waits. Returns true when the hook handled the visit.
     fn smooth_move(&mut self) -> bool {
-        let Some(entity) = self.sim.substrate.entities.get(self.id) else {
+        let Some((entity, core, mission)) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_core_and_mission(self.id)
+        else {
             return false;
         };
         let Some(object) = self.sim.interner.object_type(entity.type_ref(), self.rules) else {
@@ -528,7 +533,7 @@ impl move_mission::MoveHost for WorldMove<'_> {
         // Phobos `GetTurningRadius`: Speed / abs(ROT in radians), ROT read
         // from PrimaryFacing's raw word (2π/65536 per unit).
         let rot =
-            f64::from(entity.body_facing.rot_per_frame() as i16) * std::f64::consts::TAU / 65536.0;
+            f64::from(core.body_facing().rot_per_frame() as i16) * std::f64::consts::TAU / 65536.0;
         let speed = f64::from(object.speed);
         let turning_radius = if rot.abs() > 1e-10 {
             (speed / rot.abs()) as i32
@@ -539,7 +544,7 @@ impl move_mission::MoveHost for WorldMove<'_> {
         if distance > threshold {
             return false;
         }
-        let area_guard_queued = entity.mission.queued().known() == Some(MissionType::AreaGuard);
+        let area_guard_queued = mission.queued().known() == Some(MissionType::AreaGuard);
         if !self.sim.planning_start_actor(self.id, self.rules) && !area_guard_queued {
             enter_idle_mode_for(self.sim, self.id, self.rules, &mut self.effects);
         }
@@ -741,7 +746,7 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
             .substrate
             .entities
             .get(self.id)
-            .is_some_and(|entity| entity.pending_entry.get().is_some())
+            .is_some_and(|entity| entity.pending_entry().is_some())
     }
 
     fn mark(&mut self, down: bool) {

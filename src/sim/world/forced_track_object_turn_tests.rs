@@ -54,7 +54,6 @@ fn fixture(selector: i32) -> Simulation {
         .position
         .set_sub_y_for_test(SimFixed::from_num(y % 256));
     entity.position.set_exact_z_leptons_for_test(Some(0));
-    entity.body_facing.snap(u16::from(facing) << 8, 0);
     entity.set_is_voxel_for_test(false);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     assert!(
@@ -66,6 +65,11 @@ fn fixture(selector: i32) -> Simulation {
     );
     let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(id)
+        .unwrap()
+        .snap(u16::from(facing) << 8, 0);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(id)
@@ -321,8 +325,10 @@ fn foot_body_counter_advances_once_per_due_frame() {
     for frame in 0..12 {
         let walking = {
             let entity = sim.substrate.entities.get(1).unwrap();
+            let body_facing = sim.substrate.entities.body_facing(1).unwrap();
             crate::sim::movement::motion_query::is_moving_now(
                 entity,
+                body_facing,
                 crate::sim::movement::SpeedRules::new(&rules, &sim.interner, &sim.houses),
                 frame,
             )

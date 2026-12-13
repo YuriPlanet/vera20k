@@ -153,9 +153,9 @@ fn scene(row: &Value) -> (Simulation, RuleSet, InternedId) {
         })
     });
     let now = sim.session.binary_frame();
-    let building = sim.substrate.entities.get_mut(BUILDING).unwrap();
-    building.health = Health::new(signed(&native_type["strength"]));
-    building.mission.apply_test_fixture(MissionTestFixture {
+    let (building, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(BUILDING).unwrap();
+    *hot.health_mut() = Health::new(signed(&native_type["strength"]));
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(signed(&before["mission"])),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(signed(&before["queued"])),
@@ -191,14 +191,15 @@ fn scene(row: &Value) -> (Simulation, RuleSet, InternedId) {
 }
 
 fn state(sim: &Simulation, rules: &RuleSet, new_owner: InternedId) -> Value {
-    let building = sim.entities().get(BUILDING).unwrap();
+    let (building, hot) = sim.entities().get_with_hot(BUILDING).unwrap();
+    let mission = hot.mission();
     let power = &sim.power_states[&new_owner];
     json!({
         "owner": sim.interner.resolve(building.owner()),
         "initial_owner": sim.interner.resolve(building.initial_owner()),
-        "mission": building.mission.current().raw(),
-        "queued": building.mission.queued().raw(),
-        "status": building.mission.handler_state(),
+        "mission": mission.current().raw(),
+        "queued": mission.queued().raw(),
+        "status": mission.handler_state(),
         "buildup": rules.has_buildup(sim.interner.resolve(building.type_ref())),
         "c4": building.building.pending_c4_detonation.pending().is_some(),
         "upgrade_count": building.building_upgrades().count(),
@@ -309,9 +310,9 @@ fn ai_capture_sale_uses_admitted_rules_on_the_owner_transition() {
             None,
             &mut FrameEffects::default(),
         );
-        let building = sim.entities().get(BUILDING).unwrap();
+        let mission = sim.entities().mission(BUILDING).unwrap();
         assert_eq!(
-            building.mission.current().known() == Some(MissionType::Selling),
+            mission.current().known() == Some(MissionType::Selling),
             expect_sale,
         );
     }

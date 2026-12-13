@@ -163,7 +163,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
             sim.is_evacuation_civilian_for_test(passenger, rules),
             !survivor
         );
-        assert!(sim.entities().get(passenger).unwrap().lifecycle.in_limbo());
+        assert!(sim.entities().in_limbo(passenger));
         assert!(!global_variables(sim.trigger_runtime())[7]);
         let loaded = reload(&sim, rules, &overlays);
         for mut world in [sim, loaded] {

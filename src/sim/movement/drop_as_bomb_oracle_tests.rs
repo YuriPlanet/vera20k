@@ -71,11 +71,18 @@ mod tests {
             if int(input, "falling", 1) == 0 {
                 entity.finish_fall();
             }
-            entity
-                .lifecycle
-                .set_in_limbo_for_test(int(input, "limbo", 0) != 0);
-            entity.health.set_for_test(int(input, "health", 100));
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(1)
+                .unwrap()
+                .set_for_test(int(input, "health", 100));
+            sim.substrate
+                .entities
+                .status_mut_for_test(1)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(int(input, "limbo", 0) != 0);
             sim.object_ai_fall(1, &rules, None, &mut FrameEffects::default())
                 .expect("production object falling AI");
             let entity = sim
@@ -113,16 +120,17 @@ mod tests {
             .unwrap();
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "E1", "Americans", 10, 10);
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.position.set_exact_z_leptons_for_test(Some(416));
-        entity.set_on_bridge(true);
         entity.set_fall_rate_for_test(int(&row["input"], "rate", 0));
         sim.substrate.entities.insert(entity);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_on_bridge_for_test(true);
         sim.drop_as_bomb(1, crate::sim::world::UninitContext::default());
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(entity.is_falling_down(), row["falling"].as_bool().unwrap());
         assert_eq!(entity.was_dropped_as_bomb(), row["bomb"].as_bool().unwrap());
-        assert_eq!(entity.on_bridge(), row["bridge"].as_bool().unwrap());
+        assert_eq!(status.on_bridge(), row["bridge"].as_bool().unwrap());
         assert_eq!(entity.position.exact_z_leptons(), Some(int(row, "z", 0)));
         assert_eq!(entity.fall_rate(), int(row, "rate", 0));
         assert!(!entity.is_parachuted());

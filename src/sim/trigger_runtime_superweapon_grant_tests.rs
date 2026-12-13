@@ -469,7 +469,7 @@ fn super_grant_retail_one_time_nuke_reaches_wait_damage_radiation_and_cleanup() 
     let victim = sim
         .spawn_object_at_height("MTNK", "Americans", target.0, target.1, 0, 0, &rules)
         .unwrap();
-    let health = sim.entities().get(victim).unwrap().health.current();
+    let health = sim.entities().health(victim).unwrap().current();
     let id = sim.interner.get("NukeSpecial").unwrap();
     assert!(execute(&mut sim, &rules, owner, 33, index));
     assert!(sim.fire_super_weapon(
@@ -503,8 +503,8 @@ fn super_grant_retail_one_time_nuke_reaches_wait_damage_radiation_and_cleanup() 
     assert!(sim.substrate.anims.get(warning_id).is_none());
     assert!(
         sim.entities()
-            .get(victim)
-            .is_none_or(|e| e.health.current() < health)
+            .health(victim)
+            .is_none_or(|current| current.current() < health)
     );
     assert!(sim.radiation.site_at(target).is_some());
     assert!(

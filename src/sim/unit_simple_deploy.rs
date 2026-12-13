@@ -140,8 +140,14 @@ impl Simulation {
                 .entities
                 .get(id)
                 .ok_or("simple deploy receiver retired")?;
+            let body_facing = self
+                .substrate
+                .entities
+                .body_facing(id)
+                .ok_or("simple deploy receiver retired")?;
             if crate::sim::movement::motion_query::is_moving_now(
                 entity,
+                body_facing,
                 crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses),
                 self.session.binary_frame(),
             ) {
@@ -213,6 +219,7 @@ pub(crate) fn update_unit_simple_deploy(
     // GetHeight (vt+0x1C8) at `0x00739ADE` and `0x00739B22`.
     let height = crate::sim::movement::air_movement::current_fly_height(
         entity,
+        substrate.entities.on_bridge(id),
         map.resolved_terrain.as_ref(),
     );
     // Ares 3.0 UnitClass_SimpleDeploy_Height (1004C380, hook 0x739ADA)
@@ -327,9 +334,10 @@ pub(crate) fn update_unit_simple_deploy(
         let anim_name = if object.deploying_anims.is_empty() {
             configured_anim
         } else {
-            let facing = substrate.entities.get(id).map_or(0, |entity| {
-                entity.body_facing_current(session.binary_frame())
-            });
+            let facing = substrate
+                .entities
+                .body_facing_current(id, session.binary_frame())
+                .unwrap_or_default();
             deploying_anim_for_facing(object, facing)
         };
         // A type with `DeployDir=` but no deploying animation still turns
@@ -541,17 +549,21 @@ fn simple_deploy_turning(
     let Some(dir) = dir else {
         return false;
     };
-    let current = entity.body_facing_current(frame);
+    let Some(body_facing) = entities.body_facing(id) else {
+        return false;
+    };
+    let current = body_facing.current(frame);
     if (((current >> 12) + 1) >> 1) & 7 == dir {
         return false;
     }
     let moving = crate::sim::movement::motion_query::is_moving_now(
         entity,
+        body_facing,
         crate::sim::movement::SpeedRules::new(rules, interner, houses),
         frame,
     );
-    if !moving && let Some(entity) = entities.get_mut(id) {
-        crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
+    if !moving && let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) {
+        crate::sim::movement::locomotor_do_turn(entity, body_facing, dir << 13, frame);
     }
     true
 }
@@ -609,13 +621,16 @@ fn start_unit_deploy_anim(
     reverse: bool,
     rules: &RuleSet,
 ) -> Result<u64, String> {
-    let entity = substrate
+    let (entity, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("deployment animation owner retired")?;
     let position = &entity.position;
-    let coord =
-        crate::sim::movement::ground_pose::object_location(entity, resolved_terrain.as_ref());
+    let coord = crate::sim::movement::ground_pose::object_location(
+        entity,
+        status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     // GetRemapColour705D70 freezes the owner's current/disguised palette
     // at this producer, rather than following later owner/disguise changes.
     let remap_house = entity

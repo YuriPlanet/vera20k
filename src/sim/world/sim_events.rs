@@ -741,6 +741,7 @@ impl SimSoundEvent {
     pub(crate) fn voc_at_location(
         sound_id: SoundName,
         entity: &crate::sim::game_entity::GameEntity,
+        on_bridge: bool,
         terrain: Option<&ResolvedTerrainGrid>,
     ) -> Self {
         Self::VocAt {
@@ -750,7 +751,10 @@ impl SimSoundEvent {
             ry: entity.position.ry(),
             sub_x: entity.position.sub_x(),
             sub_y: entity.position.sub_y(),
-            world_z_leptons: crate::sim::movement::ground_pose::object_location(entity, terrain).z,
+            world_z_leptons: crate::sim::movement::ground_pose::object_location(
+                entity, on_bridge, terrain,
+            )
+            .z,
         }
     }
 

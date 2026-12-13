@@ -161,7 +161,7 @@ pub(super) fn foot_scatter_neighbor(
     start: i32,
     rules: &RuleSet,
 ) -> Result<Option<(u16, u16)>, String> {
-    let Some(foot) = entities.get(id) else {
+    let Some((foot, status)) = entities.get_with_status(id) else {
         return Ok(None);
     };
     let current = super::foot_coordinate::current_coordinate(foot);
@@ -173,7 +173,7 @@ pub(super) fn foot_scatter_neighbor(
     };
     let navigation = super::foot_coordinate::navigation_coordinate(foot, Some(terrain))?;
     let seed = ((navigation.x / 256) as i16, (navigation.y / 256) as i16);
-    let on_bridge = foot.on_bridge();
+    let on_bridge = status.on_bridge();
     let destination = select_neighbor(seed, start, |candidate, direction| {
         let cells = NativeCellQuery::canonical(terrain);
         // Preserve the retained Cell identity across the height-aware

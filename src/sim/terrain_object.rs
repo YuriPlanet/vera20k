@@ -551,6 +551,10 @@ pub struct TerrainObjectStore {
     /// cells the Phobos damage hook does not route.
     #[serde(default)]
     veinhole_centers: BTreeMap<(u16, u16), u64>,
+    /// Set by test helpers that mutate `objects` directly without going through
+    /// the veinhole index methods, allowing fallback scans only in that case.
+    #[serde(skip)]
+    veinhole_centers_dirty: bool,
     /// Native `CellClass::IsAnimAttached`: one stored bit per cell, not a
     /// per-monster or per-animation answer. `CellClass::Trigger_Veins` tests
     /// it before it walks the occupier chain and sets it only after a
@@ -579,6 +583,7 @@ impl Default for TerrainObjectStore {
             tiberium_spawning_cells: BTreeSet::new(),
             veinhole_cells: BTreeMap::new(),
             veinhole_centers: BTreeMap::new(),
+            veinhole_centers_dirty: false,
             vein_anim_attached: BTreeSet::new(),
             touched: crate::sim::touch_log::TouchLogs::default(),
             membership_epoch: 0,
@@ -594,6 +599,12 @@ impl TerrainObjectStore {
             self.cell_fast.insert(cell, id);
         }
         self.cell_fast_ready = true;
+        for (&id, object) in self.objects.iter() {
+            if let Some(runtime) = object.veinhole() {
+                self.veinhole_centers.entry(runtime.center()).or_insert(id);
+            }
+        }
+        self.veinhole_centers_dirty = false;
     }
     /// Every represented object by stable id.
     pub fn objects(&self) -> &BTreeMap<u64, TerrainObjectState> {
@@ -628,10 +639,18 @@ impl TerrainObjectStore {
         self.vein_anim_attached.remove(&cell);
     }
 
-    /// The monster whose hole overlay sits on `cell`. Phobos' damage hook
-    /// (`0x00489671`) fires only when the hit cell's overlay type has
-    /// `IsVeinholeMonster=yes`, not for every vein cell the monster owns.
+    /// The monster whose hole overlay sits on `cell`. Area damage routes to the
+    /// monster only when the hit cell carries a veinhole-monster overlay, not
+    /// for every mature vein cell the monster owns.
+    #[inline]
     pub(crate) fn veinhole_monster_at(&self, cell: (u16, u16)) -> Option<u64> {
+        if !self.veinhole_centers_dirty {
+            return if self.veinhole_centers.is_empty() {
+                None
+            } else {
+                self.veinhole_centers.get(&cell).copied()
+            };
+        }
         self.veinhole_centers.get(&cell).copied().or_else(|| {
             self.objects.values().find_map(|object| {
                 object
@@ -643,9 +662,9 @@ impl TerrainObjectStore {
     }
 
     /// Admit one monster Terrain instance and index every cell its runtime
-    /// already owns. The instance is intentionally not added to `cells`: TS
-    /// `VeinholeMonsterClass` is not a Cell occupier; its cells are found
-    /// through the overlay index.
+    /// already owns. The instance is intentionally not added to `cells`: a
+    /// veinhole monster is not a cell occupier; its cells are found through
+    /// the overlay index.
     pub(crate) fn register_veinhole(
         &mut self,
         stable_id: u64,
@@ -659,6 +678,24 @@ impl TerrainObjectStore {
     }
 
     pub fn veinhole_ids(&self) -> Vec<u64> {
+        if !self.veinhole_centers_dirty {
+            if self.veinhole_centers.is_empty() {
+                return Vec::new();
+            }
+            let mut ids: Vec<u64> = self
+                .veinhole_centers
+                .values()
+                .copied()
+                .filter(|id| {
+                    self.objects
+                        .get(id)
+                        .is_some_and(|object| object.veinhole.is_some())
+                })
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            return ids;
+        }
         self.objects
             .iter()
             .filter_map(|(&id, object)| object.veinhole.is_some().then_some(id))
@@ -678,6 +715,7 @@ impl TerrainObjectStore {
         runtime: crate::sim::veinhole::VeinholeRuntime,
     ) {
         if let Some(object) = self.objects.get_mut(&stable_id) {
+            self.veinhole_centers.insert(runtime.center(), stable_id);
             object.veinhole = Some(runtime);
         }
     }
@@ -950,6 +988,10 @@ impl TerrainObjectStore {
             // including live instances whose empty footprint adds no head.
             self.membership_epoch = self.membership_epoch.wrapping_add(1);
         }
+        if let Some(runtime) = terrain.veinhole() {
+            self.veinhole_centers
+                .insert(runtime.center(), terrain.stable_id);
+        }
         self.touched.note(terrain.stable_id, self.objects.len());
         self.objects.insert(terrain.stable_id, terrain);
     }
@@ -1079,6 +1121,11 @@ impl TerrainObjectStore {
         // dangling pointers outside the current footprint are unsupported.
         self.animations.remove(&stable_id);
         let terrain = self.objects.remove(&stable_id)?;
+        if let Some(runtime) = terrain.veinhole()
+            && self.veinhole_centers.get(&runtime.center()) == Some(&stable_id)
+        {
+            self.veinhole_centers.remove(&runtime.center());
+        }
         self.refresh_spawning_cell(terrain.cell());
         self.membership_epoch = self.membership_epoch.wrapping_add(1);
         self.touched.note(stable_id, self.objects.len());
@@ -1407,6 +1454,7 @@ impl TerrainObjectStore {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn objects_mut_for_test(&mut self) -> &mut BTreeMap<u64, TerrainObjectState> {
+        self.veinhole_centers_dirty = true;
         self.touched.note_all();
         self.membership_epoch = self.membership_epoch.wrapping_add(1);
         &mut *self.objects
@@ -1647,6 +1695,7 @@ impl TerrainObjectStore {
             tiberium_spawning_cells,
             veinhole_cells,
             veinhole_centers,
+            veinhole_centers_dirty,
             vein_anim_attached,
             touched,
             membership_epoch,
@@ -1662,6 +1711,7 @@ impl TerrainObjectStore {
             .clone_from(tiberium_spawning_cells);
         mirror.veinhole_cells.clone_from(veinhole_cells);
         mirror.veinhole_centers.clone_from(veinhole_centers);
+        mirror.veinhole_centers_dirty = *veinhole_centers_dirty;
         mirror.vein_anim_attached.clone_from(vein_anim_attached);
         mirror.touched = touched.clone();
         mirror.membership_epoch = *membership_epoch;

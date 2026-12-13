@@ -226,7 +226,7 @@ pub fn team_items(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> Vec<Skir
 /// [`SKIRMISH_TEAMS`] on a map past gamemd's eight starts.
 ///
 /// [`SKIRMISH_TEAMS`]: crate::skirmish_launch::SKIRMISH_TEAMS
-fn skirmish_team_count(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> u8 {
+pub(super) fn skirmish_team_count(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> u8 {
     if super::player_name::selected_map_start_rows(state, maps) > SKIRMISH_PLAYER_SLOT_COUNT {
         crate::skirmish_launch::SKIRMISH_TEAMS
     } else {

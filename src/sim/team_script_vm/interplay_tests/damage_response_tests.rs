@@ -97,10 +97,9 @@ fn retail_infantry_postlude_hunts_and_idles() {
             ],
             sourced,
             |sim, ids| {
-                let victim = sim.entities_mut_for_test().get_mut(ids[0]).unwrap();
-                set_mission(victim, mission, MissionId::NONE);
+                set_mission(sim, ids[0], mission, MissionId::NONE);
                 if team {
-                    let owner = victim.owner();
+                    let owner = sim.entities().get(ids[0]).unwrap().owner();
                     let script = sim.interner_mut_for_test().intern("Script");
                     crate::sim::team_script_vm::attach(sim);
                     sim.team_script_vm_mut()
@@ -109,7 +108,7 @@ fn retail_infantry_postlude_hunts_and_idles() {
                 }
             },
         );
-        sim.entities().get(ids[0]).unwrap().mission.queued().known()
+        sim.entities().mission(ids[0]).unwrap().queued().known()
     };
     use MissionType::{Guard, Harmless, Hunt, Move, Sleep};
     assert_eq!(queued("ENGINEER", false, Guard, false, false), Some(Hunt));
@@ -122,12 +121,14 @@ fn retail_infantry_postlude_hunts_and_idles() {
 }
 
 fn set_mission(
-    entity: &mut crate::sim::game_entity::GameEntity,
+    sim: &mut Simulation,
+    id: u64,
     current: crate::sim::mission::MissionType,
     suspended: MissionId,
 ) {
-    entity
-        .mission
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(id)
+        .unwrap()
         .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
             current: MissionId::from_known(current),
             suspended,

@@ -481,22 +481,35 @@ impl SimTeamAttack for Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) else {
+        let Some(team) = self
+            .team_script_vm_mut()
+            .vm_mut()
+            .teams
+            .focused_team(team_id, false)
+        else {
             return;
         };
-        if team.focus.is_none() {
-            team.focus = team.mission_target;
-        }
         let mut focus = team.focus;
         let has_members = !team.members.is_empty();
-        let leader = team_leader(
-            self.object_placement_scope_depth(),
-            self.entities(),
-            self.interner(),
-            self.team_script_vm().vm(),
-            team_id,
-            rules,
-        );
+        let check_attack = !rules.ra2()
+            && team_attack_check_due(
+                self.target_scans_batched(),
+                self.session().binary_frame(),
+                team_id,
+            );
+        let leader =
+            if check_attack || (has_members && matches!(focus, Some(TeamTarget::Cell { .. }))) {
+                team_leader(
+                    self.object_placement_scope_depth(),
+                    self.entities(),
+                    self.interner(),
+                    self.team_script_vm().vm(),
+                    team_id,
+                    rules,
+                )
+            } else {
+                None
+            };
         // CoordinateAttack6EB51A..6EB593 retains any Cell47C5A0 Object,
         // including Terrain. Shared Object identity lets the existing
         // PointerExpired6EAE97..6EAEA4 clear it. Source: gamemd instructions.
@@ -521,12 +534,7 @@ impl SimTeamAttack for Simulation {
         // `0x006EB59A..0x006EB5D2`. Without a target the action finishes
         // below, and a restart after the step's advance changes nothing.
         // game.exe's Coordinate_Attack (`0x006B9BB0`) has no such check.
-        if !rules.ra2()
-            && team_attack_check_due(
-                self.target_scans_batched(),
-                self.session().binary_frame(),
-                team_id,
-            )
+        if check_attack
             && let (Some(leader), Some(target)) = (leader, focus)
             && selected_weapon_fire_error(
                 self.occupancy(),
@@ -579,17 +587,28 @@ impl SimTeamAttack for Simulation {
                 let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
                     break 'walk;
                 };
-                let Some(mut entity) = self.entities().get(member) else {
+                let Some((mut entity, mut core, mut mission)) =
+                    self.entities().get_with_core_and_mission(member)
+                else {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
-                if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
+                if member_awaits_join_up(
+                    core.status(),
+                    core.health(),
+                    initiated,
+                    self.object_placement_scope_active(),
+                ) {
                     self.team_member_join_up(team_id, position, member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    let Some(joining) = self.entities().get(member) else {
+                    let Some((joining, joining_core, joining_mission)) =
+                        self.entities().get_with_core_and_mission(member)
+                    else {
                         continue;
                     };
                     entity = joining;
+                    core = joining_core;
+                    mission = joining_mission;
                     initiated = team_member_initiated(
                         self.team_script_vm().vm(),
                         team_id,
@@ -597,8 +616,15 @@ impl SimTeamAttack for Simulation {
                         member,
                     );
                 }
-                if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
-                    busy |= droppod && entity.lifecycle.in_limbo();
+                let status = core.status();
+                if !member_is_live_joined(
+                    entity,
+                    status,
+                    core.health(),
+                    initiated,
+                    self.object_placement_scope_active(),
+                ) {
+                    busy |= droppod && status.in_limbo();
                     continue;
                 }
                 let infiltrates = action == 15
@@ -606,7 +632,7 @@ impl SimTeamAttack for Simulation {
                     && self
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| object.infiltrate);
-                let mission = entity.mission.effective().raw();
+                let mission = mission.effective().raw();
                 if infiltrates {
                     self.team_member_queue_mission(member, MissionType::Capture, rules);
                     self.team_member_assign_target(member, target, rules);
@@ -639,7 +665,7 @@ impl SimTeamAttack for Simulation {
                     };
                     entity = attacking;
                 }
-                if entity.attack_target.target().is_none() {
+                if self.entities().attack_target_of(member).is_none() {
                     self.team_member_assign_target(member, target, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     let Some(aimed) = self.entities().get(member) else {

@@ -113,7 +113,7 @@ impl Surface<'_> {
                     product: if item.is_superweapon {
                         CameoId::SuperWeapon(id)
                     } else {
-                        CameoId::Object(id)
+                        CameoId::Object(item.queue_category.build_type(id))
                     },
                     ready_building: !item.is_superweapon
                         && item.is_ready

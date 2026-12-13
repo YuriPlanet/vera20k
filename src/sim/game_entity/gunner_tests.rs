@@ -54,13 +54,11 @@ fn assert_selection(entity: &GameEntity, expected: &Value, context: &str) {
 }
 
 fn replay_selector_events(entity: &mut GameEntity, object: &ObjectType, events: &Value) {
-    let before_timer = entity.seldom.rearm_timer.timer();
     let before_delay = entity.seldom.turret_selection.charge_turret_delay;
     for event in events.as_array().unwrap() {
         assert_eq!(event["event"], "set_gunner", "unexpected native event");
         entity.set_gunner_weapon(int(event, "mode"), object, false);
     }
-    assert_eq!(entity.seldom.rearm_timer.timer(), before_timer);
     assert_eq!(
         entity.seldom.turret_selection.charge_turret_delay,
         before_delay
@@ -142,22 +140,17 @@ fn charge_turret_ai_and_restored_owner_match_original_arithmetic() {
         entity.seldom.turret_selection.current_weapon_number = int(input, "initial_weapon");
         entity.seldom.turret_selection.current_turret_index = int(input, "initial_turret");
         entity.seldom.turret_selection.charge_turret_delay = int(input, "charge_delay");
-        entity.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
+        let mut rearm_timer = crate::sim::combat::rof::RearmTimer::default();
+        rearm_timer.set_for_test(CdTimer::from_raw(
             int(input, "start"),
             int(input, "duration"),
         ));
-        let before_timer = entity.seldom.rearm_timer.timer();
         let before_delay = entity.seldom.turret_selection.charge_turret_delay;
         let encoded = save_codec::serialize(&entity).unwrap();
         let mut restored: GameEntity = save_codec::deserialize(&encoded).unwrap();
         for entity in [&mut entity, &mut restored] {
-            entity.update_charge_turret(int(input, "frame"), &object);
+            entity.update_charge_turret(int(input, "frame"), &object, rearm_timer);
             assert_selection(entity, &row["after"], context);
-            assert_eq!(
-                entity.seldom.rearm_timer.timer(),
-                before_timer,
-                "timer: {context}"
-            );
             assert_eq!(
                 entity.seldom.turret_selection.charge_turret_delay, before_delay,
                 "delay: {context}"
@@ -187,19 +180,20 @@ fn fireat_rearm_copy_matches_original_normal_and_disk_writers() {
         } else {
             fireat_rearm_frames(supplied_get_rof, entity.berserk.is_active())
         };
-        entity.rearm_after_fire(int(row, "frame"), duration);
+        let mut rearm_timer = crate::sim::combat::rof::RearmTimer::default();
+        entity.rearm_after_fire(&mut rearm_timer, int(row, "frame"), duration);
         assert_eq!(
             entity.seldom.turret_selection.charge_turret_delay,
             int(row, "charge_delay"),
             "{row}"
         );
         assert_eq!(
-            entity.seldom.rearm_timer.start_frame(),
+            rearm_timer.start_frame(),
             int(row, "timer_start"),
             "{row}"
         );
         assert_eq!(
-            entity.seldom.rearm_timer.duration(),
+            rearm_timer.duration(),
             int(row, "timer_duration"),
             "{row}"
         );
@@ -268,23 +262,25 @@ fn a_resting_charge_turret_index_holds_at_every_later_frame() {
         let mut entity = GameEntity::test_default(1, "FV", "Americans", 5, 5);
         entity.seldom.turret_selection.charge_turret_delay = delay;
         entity.seldom.turret_selection.current_turret_index = index;
-        entity
-            .seldom
-            .rearm_timer
-            .set_for_test(CdTimer::from_raw(start, length));
-        assert_eq!(entity.charge_turret_rests(100, &object), rests, "{case}");
+        let mut rearm_timer = crate::sim::combat::rof::RearmTimer::default();
+        rearm_timer.set_for_test(CdTimer::from_raw(start, length));
+        assert_eq!(
+            entity.charge_turret_rests(100, &object, rearm_timer),
+            rests,
+            "{case}"
+        );
         if !rests {
             continue;
         }
         for frame in (100..=400).step_by(7) {
-            entity.update_charge_turret(frame, &object);
+            entity.update_charge_turret(frame, &object, rearm_timer);
             assert_eq!(
                 entity.current_turret_index(),
                 index,
                 "{case}: the index moved at frame {frame}"
             );
             assert!(
-                entity.charge_turret_rests(frame, &object),
+                entity.charge_turret_rests(frame, &object, rearm_timer),
                 "{case} at {frame}"
             );
         }

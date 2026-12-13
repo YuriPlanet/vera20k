@@ -681,9 +681,9 @@ impl SpawnManagerState {
                 SpawnSlotState::KamikazeWait => true,
                 SpawnSlotState::InFlight => slot
                     .spawn
-                    .and_then(|id| entities.get(id))
-                    .filter(|child| !child.lifecycle.in_limbo())
-                    .and_then(|child| interner.object_type(child.type_ref(), rules))
+                    .and_then(|id| entities.get_with_status(id))
+                    .filter(|(_, status)| !status.in_limbo())
+                    .and_then(|(child, _)| interner.object_type(child.type_ref(), rules))
                     .is_some_and(|kind| kind.missile_spawn),
                 _ => false,
             })
@@ -1563,8 +1563,8 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
             .sim
             .substrate
             .entities
-            .get(child)
-            .map(|entity| entity.health.current())
+            .health(child)
+            .map(|health| health.current())
         else {
             return;
         };
@@ -1688,9 +1688,11 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         sim.substrate
             .entities
             .get(self.owner_id)
-            .is_some_and(|owner| {
+            .zip(sim.substrate.entities.body_facing(self.owner_id))
+            .is_some_and(|(owner, body_facing)| {
                 crate::sim::movement::motion_query::is_moving_now(
                     owner,
+                    body_facing,
                     crate::sim::movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
                     sim.session.binary_frame(),
                 )
@@ -1730,8 +1732,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         self.sim
             .substrate
             .entities
-            .get(self.owner_id)
-            .is_some_and(|owner| owner.lifecycle.object_alive() && !owner.death.is_dying())
+            .status(self.owner_id)
+            .is_some_and(|status| status.is_object_alive() && !status.is_dying())
     }
 
     fn owner_cell(&self) -> (i32, i32) {
@@ -1811,9 +1813,17 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     fn child_height_over_owner(&self, child: u64) -> i32 {
         let terrain = self.sim.map.resolved_terrain.as_ref();
         let location_z = |id| {
-            self.sim.substrate.entities.get(id).map(|object| {
-                crate::sim::movement::ground_pose::object_world_z_leptons(object, terrain)
-            })
+            self.sim
+                .substrate
+                .entities
+                .get_with_status(id)
+                .map(|(object, status)| {
+                    crate::sim::movement::ground_pose::object_world_z_leptons(
+                        object,
+                        status.on_bridge(),
+                        terrain,
+                    )
+                })
         };
         // `0x006B77C7..0x006B77F7`: a wrapping DWORD subtraction, compared
         // signed with 0x14.
@@ -1831,7 +1841,14 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         let owner_position = owner.position;
         // The Unlimbo direction: the owner's PrimaryFacing `Current()` rounded
         // to a DirType (`0x006B74E9..0x006B74FC`).
-        let launch_dir = owner.body_facing_dir(frame);
+        let Some(launch_dir) = self
+            .sim
+            .substrate
+            .entities
+            .body_facing_dir(self.owner_id, frame)
+        else {
+            return;
+        };
         let Some(launch) = launch_coordinate(
             &self.sim.substrate.entities,
             &self.sim.interner,
@@ -2042,8 +2059,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         let Some(strength) = self.child_type(child).map(|kind| kind.strength) else {
             return;
         };
-        if let Some(entity) = self.sim.substrate.entities.get_mut(child) {
-            entity.health.set(strength);
+        if let Some((entity, health)) = self.sim.substrate.entities.get_mut_with_health(child) {
+            health.set(strength);
             if let Some(ammo) = entity.ammo_mut() {
                 ammo.refill();
             }
@@ -2285,7 +2302,9 @@ impl<'r> ChildOrder<'r> {
         let owner = substrate.entities.get(owner_id)?;
         let house = owner.owner();
         let (rx, ry, z) = (owner.position.rx(), owner.position.ry(), owner.position.z());
-        let facing = owner.body_facing_byte(session.binary_frame());
+        let facing = substrate
+            .entities
+            .body_facing_byte(owner_id, session.binary_frame())?;
         let object = rules.object_in_category(
             crate::rules::object_type::ObjectCategory::Aircraft,
             interner.resolve(spawn_type),
@@ -2303,7 +2322,7 @@ impl<'r> ChildOrder<'r> {
 
 /// An object's Health (`+0x6C`), 0 once it is gone.
 fn object_health(entities: &crate::sim::entity_store::EntityStore, id: u64) -> i32 {
-    entities.get(id).map_or(0, |object| object.health.current())
+    entities.health(id).map_or(0, |health| health.current())
 }
 
 /// The pool's nodes are missiles ([`SpawnFill::pool_is_spawn_missile`]): the
@@ -2323,8 +2342,8 @@ fn spawn_missile_pool(
 /// either.
 fn limbo_is_noop(entities: &crate::sim::entity_store::EntityStore, child: u64) -> bool {
     entities
-        .get(child)
-        .is_none_or(|child| child.lifecycle.in_limbo())
+        .status(child)
+        .is_none_or(crate::sim::entity_store::HotStatus::in_limbo)
 }
 
 /// [`SpawnFill::adopt`]: the child's SpawnOwner (`+0x2D4`) set to `owner`
@@ -2387,6 +2406,8 @@ fn launch_coordinate(
         .and_then(|owner| owner.spawn_manager())?
         .spawn_type;
     let owner = entities.get(owner_id)?;
+    let owner_body_facing = entities.body_facing(owner_id)?;
+    let owner_attack_target = entities.attack_target_of(owner_id);
     let obj = interner.object_type(owner.type_ref(), rules)?;
     let weapon = crate::sim::combat::combat_weapon::primary_for_tier(obj, owner.veterancy.rank())
         .and_then(|id| rules.weapon(id));
@@ -2404,7 +2425,7 @@ fn launch_coordinate(
         terrain,
         binary_frame,
         rules,
-        &fire_coord::FireSource::of_entity(owner),
+        &fire_coord::FireSource::of_entity(owner, owner_body_facing, owner_attack_target),
         obj,
         if weapon.is_some_and(|weapon| weapon.spawner) {
             0

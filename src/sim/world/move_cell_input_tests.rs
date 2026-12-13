@@ -860,7 +860,7 @@ impl Simulation {
         sim.spawn_object("E1", "Enemy", 12, 11, 0, &rules).unwrap();
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         sim.fog.reveal_all_for_owner(owner);
-        assert!(sim.entities().get(actor).unwrap().lifecycle.cell_marked());
+        assert!(sim.entities().status(actor).unwrap().cell_marked());
         (sim, rules, actor)
     }
 

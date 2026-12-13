@@ -417,12 +417,11 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 self.rules,
             )
         });
-        let entity = sim
+        let changes = sim
             .substrate
             .entities
-            .get(prepared.receiver)
-            .expect("preflight guaranteed receiver");
-        let changes = entity.attack_target.target() != requested;
+            .attack_target_of(prepared.receiver)
+            != requested;
         // Infantry51B20E..51B24F clears its firing latch and requests an
         // unforced idle action BEFORE Techno6FCDB0 reads/writes TarCom. The
         // current Doing must survive until Do_Action tests interruptibility.
@@ -496,10 +495,15 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             requested,
             Some((self.rules, &sim.interner)),
         );
-        let (entity, passive_scan) = sim
+        let mission = sim
             .substrate
             .entities
-            .get_mut_with_passive_scan(prepared.receiver)
+            .mission(prepared.receiver)
+            .expect("preflight guaranteed receiver");
+        let (entity, attack_target, passive_scan) = sim
+            .substrate
+            .entities
+            .get_mut_with_target_and_passive_scan(prepared.receiver)
             .expect("preflight guaranteed receiver");
         if infantry {
             //51B2A2: a same-target assignment still invalidates Foot+5E0.
@@ -507,6 +511,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         }
         if represented_assign_target_admitted(
             entity,
+            mission,
+            attack_target,
             passive_scan,
             requested,
             stored,
@@ -519,8 +525,8 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             if sim
                 .substrate
                 .entities
-                .get(prepared.receiver)
-                .is_some_and(|entity| entity.attack_target.target().is_none())
+                .attack_target_of(prepared.receiver)
+                .is_none()
             {
                 sim.substrate.clear_spawn_manager_target(prepared.receiver);
             }
@@ -797,7 +803,7 @@ impl Simulation {
             actor.category(),
             crate::map::entities::EntityCategory::Structure
         );
-        if actor.mission.current().known() == Some(super::MissionType::Selling) {
+        if substrate.entities.current_mission(receiver) == Some(super::MissionType::Selling) {
             return;
         }
         // Production callers carry rules. A bare-storage fixture without the
@@ -833,9 +839,9 @@ pub fn assign_target_commits(
 ) -> bool {
     match requested {
         Some(TargetKind::Entity(id)) => {
-            if let Some(target) = entities.get(id) {
-                target.lifecycle.object_alive()
-                    && target.health.current() != 0
+            if let Some((target, core)) = entities.get_with_core(id) {
+                core.status().is_object_alive()
+                    && core.health().current() != 0
                     && !target.sinking.is_active()
                     && !(target.category() == crate::map::entities::EntityCategory::Infantry
                         && target.mission_leaf.as_infantry().is_some_and(|leaf| {
@@ -913,6 +919,8 @@ pub(crate) fn assign_target_stored(
 /// use [`represented_assign_target_admitted`] for those.
 pub(crate) fn represented_assign_target(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    attack_target: &mut crate::sim::combat::TarCom,
     passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
     ares: bool,
@@ -922,7 +930,16 @@ pub(crate) fn represented_assign_target(
         !matches!(requested, Some(TargetKind::Entity(_))),
         "an object target needs assign_target_stored"
     );
-    represented_assign_target_admitted(entity, passive_scan, requested, requested, ares, npatch);
+    represented_assign_target_admitted(
+        entity,
+        mission,
+        attack_target,
+        passive_scan,
+        requested,
+        requested,
+        ares,
+        npatch,
+    );
 }
 
 /// The represented `Assign_Target` write set, entity-local; `stored` is
@@ -950,6 +967,8 @@ pub(crate) fn represented_assign_target(
 /// (NPatch issue #2945) and still resets a completed one; Ares's wins.
 pub(crate) fn represented_assign_target_admitted(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    attack_target: &mut crate::sim::combat::TarCom,
     passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
     stored: Option<TargetKind>,
@@ -964,7 +983,7 @@ pub(crate) fn represented_assign_target_admitted(
     passive_scan.clear_acquired();
     // The same-target early-out (`0x006FCDCC`, Infantry `0x0051B201`) compares
     // the requested pointer, before the liveness refusal.
-    if entity.attack_target.target() == requested {
+    if attack_target.target() == requested {
         return false;
     }
     // `0x006FCDEB..0x006FCE46`, the aircraft arm: a spawned aircraft with
@@ -975,7 +994,10 @@ pub(crate) fn represented_assign_target_admitted(
     // store) and keeps the ammo.
     let requested = if requested.is_some()
         && entity.seldom.type_facts.spawned_non_missile_aircraft()
-        && matches!(crate::sim::aircraft::attack_state(entity), Some(5..=9))
+        && matches!(
+            crate::sim::aircraft::attack_state(entity, mission),
+            Some(5..=9)
+        )
         && let Some(ammo) = entity.ammo_mut()
         && ammo.current() != 0
     {
@@ -1000,7 +1022,7 @@ pub(crate) fn represented_assign_target_admitted(
         }
     }
     // The store (`0x006FCF3E`).
-    entity.attack_target.set(requested, note);
+    attack_target.set(requested, note);
     // `0x006FCF61..0x006FCF86`: InRange refuses a NULL target (`0x006F7237`).
     if requested.is_none() {
         entity.release_fire_particle_system();
@@ -1133,21 +1155,24 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
             } => requested_target == requested,
             ConcreteSetterRequest::Destination { .. } => false,
         });
-        let entity = sim
+        let (entity, mut hot) = sim
             .substrate
             .entities
-            .get_mut(prepared.receiver)
+            .hot_slot_mut(prepared.receiver)
             .expect("preflight guaranteed receiver");
+        let mission = hot.mission();
         self.events.push(ConcreteEffectEvent::Target {
             receiver: prepared.receiver,
             requested,
-            mission_current: entity.mission.current(),
-            suspended_mission: entity.mission.suspended(),
+            mission_current: mission.current(),
+            suspended_mission: mission.suspended(),
             archived_target: entity.seldom.suspended_attack_target.target(),
             archived_destination: entity.navigation.suspended_nav_com(),
         });
-        if entity.attack_target.target() != requested {
-            entity.attack_target.set_for_test(requested);
+        let attack_target = hot.attack_target_mut();
+        if attack_target.target() != requested {
+            let note = entity.note_names();
+            attack_target.set(requested, note);
         }
     }
 
@@ -1167,16 +1192,20 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
             } => destination == requested,
             ConcreteSetterRequest::Target { .. } => false,
         });
-        let entity = sim
+        let installed_target = sim
             .substrate
             .entities
-            .get_mut(prepared.receiver)
+            .attack_target_of(prepared.receiver);
+        let (entity, mission) = sim
+            .substrate
+            .entities
+            .get_mut_with_mission(prepared.receiver)
             .expect("preflight guaranteed receiver");
         self.events.push(ConcreteEffectEvent::Destination {
             receiver: prepared.receiver,
             requested,
-            mission_current: entity.mission.current(),
-            installed_target: entity.attack_target.target(),
+            mission_current: mission.current(),
+            installed_target,
         });
         entity.navigation.set_nav_com_aux_for_test(None);
         entity.navigation.set_nav_com_for_test(requested);

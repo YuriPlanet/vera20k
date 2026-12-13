@@ -27,7 +27,7 @@ fn fixture() -> (Simulation, RuleSet) {
     let mut sim = Simulation::new();
     let owner = sim.interner.intern("Americans");
     let type_id = sim.interner.intern("CMIN");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         8,
         8,
@@ -45,8 +45,14 @@ fn fixture() -> (Simulation, RuleSet) {
         rules.object("CMIN").expect("CMIN type"),
         0,
     ));
-    entity.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(entity);
+    let id = entity.stable_id();
+    sim.substrate.entities.insert_pair((entity, hot));
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     (sim, rules)
 }
 
@@ -99,7 +105,7 @@ fn destination(sim: &mut Simulation, rules: &RuleSet, dock_contact: bool) -> boo
         let type_id = sim.interner.intern("GAREFN");
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 2,
                 3,
                 3,
@@ -204,7 +210,7 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
             1,
             crate::rules::ruleset::RuleSet::empty_for_test()
         ));
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(1).unwrap();
         let locomotor = entity.locomotor.as_ref().unwrap();
         assert_eq!(locomotor.active_kind(), LocomotorKind::Drive);
         assert!(locomotor.piggyback().is_some());
@@ -224,11 +230,11 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
         );
         assert!(entity.seldom.setter_force_reassign.is_raised());
         assert_eq!(
-            entity.mission.current(),
+            hot.mission().current(),
             crate::sim::mission::MissionId::NONE
         );
         assert_eq!(
-            entity.mission.queued(),
+            hot.mission().queued(),
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter)
         );
         assert!(entity.teleport_state().is_none());

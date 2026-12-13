@@ -120,6 +120,27 @@ const PUBLISHED_FLAGS: u8 = FLAG_REVEALED
 /// the raw effective radius; the independent border traversal clamps to11.
 pub const MAX_SIGHT_RANGE: u16 = 10;
 
+/// Limit the map walk only. The source keeps its uncapped effective sight.
+pub fn sight_radius(radius: i32, ares: bool) -> u16 {
+    let limit = if ares {
+        crate::sim::cell_rect::MAX_CELL_SPREAD
+    } else {
+        MAX_SIGHT_RANGE
+    };
+    radius.clamp(0, i32::from(limit)) as u16
+}
+
+/// Moving sources refresh three rings on either side of the cached
+/// sight radius. Bound the extended walk before computing either edge.
+pub(crate) fn moving_sight_border(radius: i32, ares: bool) -> (i32, i32) {
+    if ares {
+        let radius = i32::from(sight_radius(radius, true));
+        (radius + 3, radius - 3)
+    } else {
+        (radius.wrapping_add(3), radius.wrapping_sub(3))
+    }
+}
+
 /// World height of one terrain level, in leptons. Same retail value the
 /// coordinate-Z evaluator uses (`util::lepton::LEPTONS_PER_LEVEL`); kept local
 /// because the reveal kernel's input is a height, not a bridge or range query.
@@ -2429,6 +2450,8 @@ impl FogState {
 /// `Simulation::sight_reveal_config`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct VisionConfig {
+    ares: bool,
+    only_outline: bool,
     /// When true, Techno reveal/update readers require the canonical stored
     /// TechnoClass+0x3D5 membership byte. Headless fixtures without live
     /// MapClass authority leave this false.
@@ -2491,6 +2514,8 @@ impl FromIterator<InternedId> for PassiveOwners {
 impl Default for VisionConfig {
     fn default() -> Self {
         Self {
+            ares: false,
+            only_outline: false,
             require_playfield_membership: false,
             veteran_sight: 0.0,
             leptons_per_sight_increase: 0,
@@ -2512,6 +2537,8 @@ impl VisionConfig {
         passive_owners: impl IntoIterator<Item = InternedId>,
     ) -> Self {
         Self {
+            ares: rules.ares(),
+            only_outline: false,
             require_playfield_membership,
             veteran_sight: rules.general.veteran_sight,
             leptons_per_sight_increase: rules.general.leptons_per_sight_increase,
@@ -2553,6 +2580,25 @@ impl VisionConfig {
         self.require_playfield_membership
     }
 
+    pub(crate) fn walk_radius(&self, radius: i32) -> u16 {
+        sight_radius(radius, self.ares)
+    }
+
+    pub(crate) fn with_outline(mut self, incremental: bool) -> Self {
+        self.only_outline = self.ares && incremental && !self.reveal_by_height;
+        self
+    }
+
+    /// The direct reveal updates shroud at the original radius in Ares.
+    /// The separate moving-object refresh still adds three cells.
+    pub(crate) fn area_border_radius(&self, radius: i32) -> i32 {
+        if self.ares {
+            radius
+        } else {
+            radius.wrapping_add(3)
+        }
+    }
+
     /// The admitted local XYZ of the MapClass area route; `None` for a
     /// rejected zero/Size call, which differs from an admitted empty LOS walk.
     pub(crate) fn area_origin(
@@ -2561,6 +2607,10 @@ impl VisionConfig {
         radius: u16,
         z: i32,
     ) -> Option<(u16, u16, i32)> {
+        // The Ares shroud walk translates the original location only once.
+        if self.ares {
+            return Some((cell.0, cell.1, z));
+        }
         reveal_area_origin((cell.0, cell.1, z), radius, self.map_size)
             .map(|(x, y)| (x as u16, y as u16, z))
     }
@@ -2583,10 +2633,12 @@ impl VisionConfig {
             cell.1,
             radius,
             z,
-            line_of_sight.is_some(),
+            self.reveal_by_height,
             line_of_sight,
             dimensions,
             self.map_size,
+            self.ares,
+            self.only_outline,
         );
     }
 }
@@ -2704,11 +2756,12 @@ impl FogState {
 /// that native's UnInit would.
 pub(crate) fn holds_sight(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     config: &VisionConfig,
 ) -> bool {
-    !entity.death.is_dying()
-        && !entity.lifecycle.in_limbo()
-        && (!config.require_playfield_membership || entity.in_playfield())
+    !status.is_dying()
+        && !status.in_limbo()
+        && (!config.require_playfield_membership || status.in_playfield())
         && !entity.passenger_role().is_inside_transport()
         && !config.passive_owner(entity.owner())
 }
@@ -2718,6 +2771,7 @@ pub(crate) fn holds_sight(
 pub(crate) fn entity_sight_admission(
     fog: &FogState,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     revealer: InternedId,
     config: &VisionConfig,
     height_grid: Option<CellLevels<'_>>,
@@ -2730,6 +2784,7 @@ pub(crate) fn entity_sight_admission(
     }
     let geometry = entity_sight_geometry(
         entity,
+        on_bridge,
         revealer,
         config,
         terrain,
@@ -2758,16 +2813,13 @@ pub(crate) fn sight_admission(
     }
     let (rx, ry, height_leptons) = geometry.origin;
     cells.clear();
-    extend_reveal_cells(
+    config.extend_area_cells(
         &mut cells,
-        rx,
-        ry,
-        geometry.radius.clamp(0, i32::from(MAX_SIGHT_RANGE)) as u16,
+        (rx, ry),
+        config.walk_radius(geometry.radius),
         height_leptons,
-        config.reveal_by_height,
         height_grid,
         (width, height),
-        config.map_size,
     );
     // This vector indexes derived real-cell sight counts, not native receiver
     // calls. Map5678E0 still visits every geometry target (including the shared
@@ -2821,6 +2873,7 @@ impl From<SightGeometry> for SightSource {
 /// [`entity_sight_admission`] without its footprint.
 pub(crate) fn entity_sight_geometry(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     revealer: InternedId,
     config: &VisionConfig,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -2830,7 +2883,7 @@ pub(crate) fn entity_sight_geometry(
     // `0x0070AF9D..0x0070AFB8` copies the object's Location (`+0x9C..+0xA4`):
     // its world Z, a Hover's lift, a slope, a deck and a flight altitude
     // included ([`ground_pose::object_world_z_leptons`]).
-    let height_leptons: i32 = ground_pose::object_world_z_leptons(entity, terrain);
+    let height_leptons: i32 = ground_pose::object_world_z_leptons(entity, on_bridge, terrain);
 
     // Elevation raises sight MULTIPLICATIVELY, off the object's world Z in
     // leptons, not additively off its terrain level:
@@ -2882,8 +2935,8 @@ fn resolve_bounds(entities: &EntityStore, path_grid: Option<&PathGrid>) -> (u16,
     let mut max_x = 0u16;
     let mut max_y = 0u16;
     let mut found = false;
-    for entity in entities.values() {
-        if entity.lifecycle.in_limbo() {
+    for (entity, status) in entities.values_with_status() {
+        if status.in_limbo() {
             continue;
         }
         found = true;
@@ -3018,6 +3071,8 @@ pub(crate) fn collect_reveal_cells(
         height_grid,
         (width, height),
         map_size,
+        false,
+        false,
     );
     cells
 }
@@ -3034,6 +3089,8 @@ pub(crate) fn extend_reveal_cells(
     height_grid: Option<CellLevels<'_>>,
     (width, height): (u16, u16),
     map_size: Option<(i32, i32)>,
+    ares: bool,
+    only_outline: bool,
 ) {
     let Some((cx, cy)) = reveal_area_origin(
         (center_rx, center_ry, viewer_height_leptons),
@@ -3043,10 +3100,6 @@ pub(crate) fn extend_reveal_cells(
         return;
     };
 
-    // Clamp range to MAX_SIGHT_RANGE (the original also clamps to 10).
-    let clamped = (range as usize).min(MAX_SIGHT_RANGE as usize);
-    let spiral_end = REVEAL_RING_SIZES[clamped];
-    cells.reserve(spiral_end);
     let viewer_level = viewer_height_leptons / LEPTONS_PER_HEIGHT_LEVEL;
     let z_shift = iso_height_shift_cells(viewer_height_leptons);
     let w = i32::from(width);
@@ -3057,10 +3110,13 @@ pub(crate) fn extend_reveal_cells(
         })
     };
 
-    for i in 0..spiral_end {
-        let (dx, dy) = REVEAL_SPIRAL[i];
-        let rx = cx + dx as i32;
-        let ry = cy + dy as i32;
+    let stock_count = REVEAL_RING_SIZES[usize::from(range.min(MAX_SIGHT_RANGE))];
+    if !ares {
+        cells.reserve(stock_count);
+    }
+    let mut visit = |dx: i32, dy: i32, mdx: i32, mdy: i32| {
+        let rx = cx + dx;
+        let ry = cy + dy;
         if on_map(rx, ry) && rx >= 0 && rx < w && ry >= 0 && ry < h {
             // Height-based LOS: check whether terrain at the obstruction cell
             // blocks sight. The original engine samples the cell at
@@ -3071,19 +3127,39 @@ pub(crate) fn extend_reveal_cells(
             // (in the original this cancellation is implicit). If that cell's Level
             // exceeds viewer_level + 3, the target is not revealed (LOS blocked).
             if reveal_by_height && let Some(levels) = height_grid {
-                let (mdx, mdy) = REVEAL_MIRROR[i];
-                let obs_x = rx + mdx as i32 + 2 + z_shift;
-                let obs_y = ry + mdy as i32 + 2 + z_shift;
+                let obs_x = rx + mdx + 2 + z_shift;
+                let obs_y = ry + mdy + 2 + z_shift;
                 if obs_x >= 0 && obs_x < w && obs_y >= 0 && obs_y < h {
                     // Original567CB5 MOVSX reads Cell+11B as a signed byte.
                     let obs_level =
                         i32::from(levels.level(obs_x as u16, obs_y as u16, width) as i8);
                     if viewer_level + 3 < obs_level {
-                        continue; // terrain blocks LOS
+                        return; // terrain blocks LOS
                     }
                 }
             }
             cells.push((rx as u16, ry as u16));
+        }
+    };
+    if ares {
+        let spread = range.min(crate::sim::cell_rect::MAX_CELL_SPREAD);
+        let limit = (i32::from(spread) + 1).pow(2);
+        let start = if only_outline {
+            spread.saturating_sub(3)
+        } else {
+            0
+        };
+        for (x, y) in crate::sim::cell_rect::cell_spread_from_ring(spread.into(), start.into()) {
+            let (dx, dy) = (i32::from(x), i32::from(y));
+            if dx.abs() <= i32::from(spread) && dx * dx + dy * dy < limit {
+                visit(dx, dy, -dx.signum(), -dy.signum());
+            }
+        }
+    } else {
+        for i in 0..stock_count {
+            let (dx, dy) = REVEAL_SPIRAL[i];
+            let (mdx, mdy) = REVEAL_MIRROR[i];
+            visit(dx.into(), dy.into(), mdx.into(), mdy.into());
         }
     }
 }
@@ -3158,10 +3234,28 @@ fn sight_border_into(
     }
 }
 
-/// One Map567DA0 disc, in its original spiral order (duplicates included).
+/// Ares refreshes the entire spread, including the outermost ring,
+/// independently of the height and distance gates for revealing cells.
+fn ares_border_into(
+    origin: (u16, u16, i32),
+    radius: i32,
+    inner: i32,
+    cells: &mut Vec<(u16, u16)>,
+) -> Option<CellBounds> {
+    let (x, y) = height_shifted_cell_origin(origin);
+    let start = inner.clamp(0, i32::from(crate::sim::cell_rect::MAX_CELL_SPREAD) - 3);
+    cells.clear();
+    cells.extend(
+        crate::sim::cell_rect::cell_spread_from_ring(radius.max(0) as usize, start as usize)
+            .map(|(dx, dy)| ((x + i32::from(dx)) as u16, (y + i32::from(dy)) as u16)),
+    );
+    CellBounds::of(cells)
+}
+
+/// One cached border walk, in the selected game's offset order.
 #[derive(Debug, Clone, Default)]
 struct BorderGeometry {
-    inputs: Option<((u16, u16, i32), i32, i32)>,
+    inputs: Option<((u16, u16, i32), i32, i32, bool)>,
     cells: Vec<(u16, u16)>,
     /// The bounds of `cells`; `None` when there are none.
     bounds: Option<CellBounds>,

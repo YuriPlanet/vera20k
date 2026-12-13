@@ -275,11 +275,13 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
         let rifle = actor("E2", (30, 85));
         let buildings = [actor("NAHAND", (31, 85)), actor("NAPOWR", (31, 89))];
         for (id, health) in [(rifle, 125), (buildings[0], 500), (buildings[1], 750)] {
-            assert_eq!(sim.entities().get(id).unwrap().health.current(), health);
+            assert_eq!(sim.entities().health(id).unwrap().current(), health);
         }
         assert!(buildings.iter().all(|&id| {
-            let entity = sim.entities().get(id).unwrap();
-            !entity.in_limbo() && entity.building_art.actually_placed() && !entity.building_down()
+            let (entity, hot) = sim.entities().get_with_hot(id).unwrap();
+            !hot.status().in_limbo()
+                && entity.building_art.actually_placed()
+                && !entity.building_down(hot.mission())
         }));
         let mut dispatch = None;
         let mut response = None;
@@ -329,13 +331,10 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
                     assert_eq!(*house.strategy_timer(), before_timer);
                     assert_eq!(house.ai_production().mode(), before_economy_mode);
                     assert!(!house.strategy_emergency().all_to_hunt_bias());
-                    assert!(
-                        buildings.iter().all(|&id| !sim
-                            .entities()
-                            .get(id)
-                            .unwrap()
-                            .building_down())
-                    );
+                    assert!(buildings.iter().all(|&id| {
+                        let (entity, hot) = sim.entities().get_with_hot(id).unwrap();
+                        !entity.building_down(hot.mission())
+                    }));
                     let mut expected = before;
                     if action == 30 {
                         assert_eq!(
@@ -368,13 +367,12 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
                 assert_eq!(house.strategy_timer().start_frame(), native_frame);
                 assert!(house.strategy_timer().duration() > 0);
                 assert_eq!(house.strategy_emergency().mode(), 4);
-                assert!(
-                    buildings
-                        .iter()
-                        .all(|&id| sim.entities().get(id).unwrap().building_down())
-                );
+                assert!(buildings.iter().all(|&id| {
+                    let (entity, hot) = sim.entities().get_with_hot(id).unwrap();
+                    entity.building_down(hot.mission())
+                }));
                 assert_eq!(
-                    sim.entities().get(rifle).unwrap().mission.queued().known(),
+                    sim.entities().mission(rifle).unwrap().queued().known(),
                     Some(MissionType::Hunt)
                 );
                 assert_eq!(sim.team_script_vm().team_for_member(rifle), None);
@@ -402,7 +400,7 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
             "AllToHunt releases the last member before normal Team destruction"
         );
         let sim = scene.sim();
-        assert!(sim.entities().get(rifle).unwrap().lifecycle.object_alive());
+        assert!(sim.entities().is_object_alive(rifle));
         assert_eq!(sim.houses()[&local].economy().credits(), 5000);
         for id in buildings {
             assert_eq!(

@@ -587,6 +587,7 @@ fn resolve_command_subject<'a>(
             CommandSubject::House(owner, FullControl)
         }),
         Command::QueueProduction { .. }
+        | Command::CameoAtFactory { .. }
         | Command::QueueProductionAtFactory { .. }
         | Command::SuspendProduction { .. }
         | Command::SuspendProductionAtFactory { .. }

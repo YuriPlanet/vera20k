@@ -196,7 +196,7 @@ fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
 }
 
 fn queued_mission(sim: &Simulation, id: u64) -> Option<MissionType> {
-    sim.entities().get(id)?.mission.queued().known()
+    sim.entities().mission(id)?.queued().known()
 }
 
 /// A computer's unarmed vehicle in its House's team, captured by a
@@ -304,7 +304,7 @@ fn ra2_capture_and_release_match_game_exe() {
             if held { vec![victim] } else { vec![] },
             "{case}"
         );
-        let entity = sim.entities().get(victim).unwrap();
+        let (entity, entity_hot) = sim.entities().get_with_hot(victim).unwrap();
         assert_eq!(
             entity.seldom.mind_control.controller() == Some(yuri),
             row["controlled"].as_bool().unwrap(),
@@ -319,12 +319,12 @@ fn ra2_capture_and_release_match_game_exe() {
             // Mission 5 is Guard.
             assert_eq!(row["queued_mission"], 5);
             assert_eq!(
-                entity.mission.current().known(),
+                entity_hot.mission().current().known(),
                 Some(MissionType::Guard),
                 "{case}"
             );
         }
-        let mission = entity.mission.current().known();
+        let mission = entity_hot.mission().current().known();
 
         let release = &row["release"];
         let before = sim.rng_state();
@@ -336,12 +336,12 @@ fn ra2_capture_and_release_match_game_exe() {
             house(&release["victim_owner"]),
             "{case}"
         );
-        let entity = sim.entities().get(victim).unwrap();
+        let (entity, entity_hot) = sim.entities().get_with_hot(victim).unwrap();
         assert_eq!(
             entity.seldom.mind_control.controller().is_some(),
             release["controlled"].as_bool().unwrap(),
             "{case}"
         );
-        assert_eq!(entity.mission.current().known(), mission, "{case}");
+        assert_eq!(entity_hot.mission().current().known(), mission, "{case}");
     }
 }

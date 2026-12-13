@@ -408,7 +408,13 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     );
 
     assert_eq!(
-        engineer.mission.queued().known(),
+        sim.test_parts()
+            .substrate
+            .entities
+            .mission(engineer_id)
+            .unwrap()
+            .queued()
+            .known(),
         Some(crate::sim::mission::MissionType::Capture)
     );
 
@@ -417,11 +423,11 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     // mission when admitting the Building NavCom, not its queued Capture.
     sim.mission_host_promote(engineer_id, sim.test_parts().session.binary_frame(), &rules);
     assert_eq!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(engineer_id)
+            .mission(engineer_id)
             .unwrap()
-            .mission
             .current()
             .known(),
         Some(crate::sim::mission::MissionType::Capture)

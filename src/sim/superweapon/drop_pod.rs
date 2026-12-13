@@ -314,12 +314,7 @@ pub(super) fn launch(
             }
         }
         // 10071098: a Foot still in limbo failed to land (UnInit, vt+0xF8).
-        if sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.lifecycle.in_limbo())
-        {
+        if sim.substrate.entities.in_limbo(id) {
             sim.discard_constructed_limbo(id, rules, effects);
         }
     }
@@ -492,11 +487,11 @@ fn finish_create_with_drop_pod(
     id: u64,
 ) -> bool {
     // Facing.set(DirStruct()) (`0x100440D9..0x100440F3`).
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((_, mut hot)) = substrate.entities.hot_slot_mut(id) else {
         return false;
     };
-    entity.body_facing.snap(0, binary_frame);
-    if entity.lifecycle.in_limbo() {
+    hot.body_facing_mut().snap(0, binary_frame);
+    if hot.status().in_limbo() {
         return false;
     }
     crate::sim::world::queue_and_commence(
@@ -657,8 +652,8 @@ impl Simulation {
             registry,
         );
         let frame = self.session.binary_frame();
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.body_facing.snap(0x8000, frame);
+        if let Some(body_facing) = self.substrate.entities.body_facing_mut(id) {
+            body_facing.snap(0x8000, frame);
         }
         if let Some(anim) = locomotor.atmosphere_entry.as_deref() {
             super::spawn_super_anim(
@@ -718,15 +713,23 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
         let Some(pod) = entity.ares_drop_pod() else {
             return;
         };
         let terrain = self.map.resolved_terrain.as_ref();
-        let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
-        let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
+        let height = crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         let blast = if height <= 0 {
             self.land_drop_pod(id, pod, rules, registry, effects)
         } else {
@@ -1158,11 +1161,12 @@ impl Simulation {
             rules,
             effects,
         );
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return None;
         };
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         let _ = self.techno_limbo_with_context(id, UninitContext::new(rules).with_effects(effects));

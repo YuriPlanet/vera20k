@@ -361,11 +361,11 @@ pub fn service(
     let selected_units = current_owner.map_or(0, |owner| {
         rt.simulation
             .entities()
-            .values()
-            .filter(|e| {
+            .values_with_status()
+            .filter(|(e, status)| {
                 e.owner() == owner
-                    && e.lifecycle.object_alive()
-                    && !e.death.is_dying()
+                    && status.is_object_alive()
+                    && !status.is_dying()
                     && e.category() != EntityCategory::Structure
                     && e.seldom.selection.is_selected()
             })
@@ -2378,7 +2378,7 @@ SuperWeapon=ChronoSphereSpecial
         {
             let rt = host.write_sim(SimWrite::Debug).unwrap();
             let csph_type = rt.simulation.intern("GACSPH");
-            let mut bld = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            let (bld, mut bld_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                 1,
                 10,
                 10,
@@ -2392,8 +2392,13 @@ SuperWeapon=ChronoSphereSpecial
                 1,
                 false,
             );
-            bld.lifecycle.set_in_limbo_for_test(false);
-            rt.simulation.entities_mut_for_test().insert(bld);
+            bld_hot
+                .status_mut_for_test()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+            rt.simulation
+                .entities_mut_for_test()
+                .insert_pair((bld, bld_hot));
             rt.simulation.append_house_base_building_for_test(1);
             let sphere_id = rt.simulation.intern("ChronoSphereSpecial");
             let _ = rt

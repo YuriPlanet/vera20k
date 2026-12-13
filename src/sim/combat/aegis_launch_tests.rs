@@ -125,7 +125,21 @@ impl AegisScene {
         assert_eq!(selected.weapon.id, expected_weapon);
         let target = self.world.substrate.entities.get(self.target).unwrap();
         let shot = world_fire::AdmittedFire {
-            snap: build_attacker_snapshot(actor, TargetKind::Entity(self.target), None),
+            snap: build_attacker_snapshot(
+                actor,
+                self.world
+                    .substrate
+                    .entities
+                    .body_facing(actor.stable_id())
+                    .unwrap(),
+                self.world
+                    .substrate
+                    .entities
+                    .mission(actor.stable_id())
+                    .unwrap(),
+                TargetKind::Entity(self.target),
+                None,
+            ),
             obj: object,
             selected,
             target_coords: (
@@ -534,7 +548,13 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
             .expect("primary weapon");
             let target_entity = world.substrate.entities.get(target).unwrap();
             let shot = world_fire::AdmittedFire {
-                snap: build_attacker_snapshot(actor, TargetKind::Entity(target), None),
+                snap: build_attacker_snapshot(
+                    actor,
+                    world.substrate.entities.body_facing(shooter).unwrap(),
+                    world.substrate.entities.mission(shooter).unwrap(),
+                    TargetKind::Entity(target),
+                    None,
+                ),
                 obj,
                 selected,
                 target_coords: (

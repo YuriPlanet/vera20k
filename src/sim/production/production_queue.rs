@@ -111,7 +111,7 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
             reason_counts
         );
         // Log owned structures and their factory status.
-        for e in sim.substrate.entities.values() {
+        for (_, e, hot) in sim.substrate.entities.iter_with_hot() {
             if sim.interner.resolve(e.owner()).eq_ignore_ascii_case(owner)
                 && e.category() == crate::map::entities::EntityCategory::Structure
             {
@@ -119,7 +119,7 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
                 log::warn!(
                     "[BUILD-DIAG]   structure '{}' building_up={} factory_type={:?}",
                     ts,
-                    e.building_up(),
+                    e.building_up(hot.mission()),
                     entity_object_type(&sim.interner, e, rules)
                         .and_then(|object| object.factory_type())
                 );
@@ -206,7 +206,7 @@ pub fn publish_production_changes(
             record,
             sim.session.tick(),
         ));
-        effects.clear_production_request(item.visit.type_id);
+        effects.clear_production_request(item.visit.category.build_type(item.visit.type_id));
     }
 }
 
@@ -293,11 +293,11 @@ pub fn exit_produced_object(
     if npatch_holds_unfinished_factory(&sim.substrate.entities, &sim.interner, rules, producer_id) {
         return BuildingExit::TryLater;
     }
-    let Some(entity) = sim.substrate.entities.get_mut(stable_id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_mut_with_status(stable_id) else {
         return BuildingExit::Failed;
     };
     // Exit443C81 sets Techno+3D5 before RTTI, admission or Unlimbo.
-    entity.in_playfield.enter();
+    status.in_playfield_mut().enter();
     let product_type_id = entity.type_ref();
     let product_category = entity.category();
     let Some(product_type) =
@@ -656,9 +656,8 @@ fn exit_land(
     let busy = sim
         .substrate
         .entities
-        .get(producer_id)
+        .mission(producer_id)
         .expect("the producer remains live")
-        .mission
         .effective()
         .known()
         == Some(crate::sim::mission::MissionType::Unload);
@@ -704,13 +703,16 @@ fn exit_land(
             .iter()
             .copied()
             .find(|&id| {
-                sim.substrate.entities.get(id).is_some_and(|candidate| {
-                    admits_type(candidate)
-                        && id != producer_id
-                        && candidate.mission.effective().known()
-                            == Some(crate::sim::mission::MissionType::Guard)
-                        && sim.production.factories().building_factory(id).is_none()
-                })
+                sim.substrate
+                    .entities
+                    .get_with_hot(id)
+                    .is_some_and(|(candidate, hot)| {
+                        admits_type(candidate)
+                            && id != producer_id
+                            && hot.mission().effective().known()
+                                == Some(crate::sim::mission::MissionType::Guard)
+                            && sim.production.factories().building_factory(id).is_none()
+                    })
             })
         else {
             return BuildingExit::TryLater;
@@ -751,10 +753,10 @@ fn exit_land(
         }
         return result;
     }
-    let producer = sim
+    let (producer, producer_status) = sim
         .substrate
         .entities
-        .get(producer_id)
+        .get_with_status(producer_id)
         .expect("the producer remains live");
     let coord = crate::sim::movement::building_exit_coordinate(
         crate::sim::movement::ground_pose::position_world_coord(&producer.position),
@@ -764,6 +766,7 @@ fn exit_land(
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
+                producer_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         },
@@ -1089,10 +1092,8 @@ fn kick_out_ares_clones(
         })
         .collect();
     for source in sources {
-        let admitted = sim.substrate.entities.get(source).is_some_and(|building| {
-            !building.lifecycle.in_limbo()
-                && building.lifecycle.object_alive()
-                && !building.is_warped_out()
+        let admitted = sim.substrate.entities.status(source).is_some_and(|status| {
+            !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
         }) && building_operational_state(
             &sim.substrate.entities,
             &sim.interner,
@@ -1678,7 +1679,7 @@ fn exit_aircraft(
         ) else {
             break 'placement None;
         };
-        if let Some(plane) = sim.substrate.entities.get_mut(spawned) {
+        if let Some((plane, facing)) = sim.substrate.entities.get_mut_with_body_facing(spawned) {
             let production_facing = u16::from(production_dir) << 8;
             let extended_aircraft_missions = sim
                 .interner
@@ -1687,9 +1688,7 @@ fn exit_aircraft(
                     object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
                 });
             if extended_aircraft_missions {
-                plane
-                    .body_facing
-                    .snap(production_facing, sim.session.binary_frame());
+                facing.snap(production_facing, sim.session.binary_frame());
             }
             if let Some(barrel) = plane.barrel_facing.as_mut() {
                 barrel.snap(production_facing, sim.session.binary_frame());

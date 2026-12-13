@@ -524,8 +524,12 @@ fn scalable_unit_target_and_direct_share_enrollment_but_failed_launch_does_not()
     let Some((mut sim, rules, tank, target)) = scalable_unit_scene(0) else {
         return;
     };
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(tank)
+        .unwrap()
+        .snap(0x4000, 0);
     let source = sim.substrate.entities.get_mut(tank).unwrap();
-    source.body_facing.snap(0x4000, 0);
     source.barrel_facing.as_mut().unwrap().snap(0x4000, 0);
     sim.commit_fire_visit(
         crate::sim::combat::world_fire::FireVisit::UnitTarget(tank),

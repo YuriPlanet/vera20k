@@ -4,9 +4,10 @@
 use super::*;
 use crate::app::sidebar_projection::SidebarModel;
 use crate::sim::intern::InternedId;
+use crate::sim::production::ProductionCategory;
 use crate::sim::snapshot::{SavedCameoId, SavedSidebarOrder};
 use crate::ui::sidebar::SidebarTab;
-use crate::ui::sidebar::cameo_order::{Cameo, CameoKey, CameoRequestState};
+use crate::ui::sidebar::cameo_order::{Cameo, CameoId, CameoKey, CameoRequestState};
 use std::fmt::Write;
 
 fn fixture() -> (Simulation, RuleSet, InternedId, [InternedId; 2]) {
@@ -87,7 +88,10 @@ fn scrolling_fixture() -> (Simulation, RuleSet, InternedId, Vec<Cameo>) {
                 .map(|name| {
                     let kind = rules.object(name).unwrap();
                     Cameo {
-                        id: SavedCameoId::Object(sim.interner().get(name).unwrap()),
+                        id: CameoId::Object(
+                            crate::sim::production::category_for_object(kind)
+                                .build_type(sim.interner().get(name).unwrap()),
+                        ),
                         tab,
                         available: true,
                         key: CameoKey::Techno {
@@ -124,7 +128,7 @@ fn candidates(types: [InternedId; 2], first_cost: i32) -> Vec<Cameo> {
         .into_iter()
         .zip([first_cost, 200])
         .map(|(id, cost)| Cameo {
-            id: SavedCameoId::Object(id),
+            id: CameoId::Object(ProductionCategory::Building.build_type(id)),
             tab: SidebarTab::Building,
             available: true,
             key: CameoKey::Techno {
@@ -155,7 +159,7 @@ fn retained_history(owner: InternedId, types: [InternedId; 2]) -> SidebarModel {
     );
     assert_eq!(
         projection.saved_order().unwrap().strips()[0],
-        types.map(SavedCameoId::Object)
+        types.map(|id| SavedCameoId::ClassifiedObject(ProductionCategory::Building.build_type(id)))
     );
     projection
 }
@@ -308,7 +312,10 @@ fn sidebar_order_prepares_and_commits_unsorted_history_without_reinserting_survi
     outgoing.restore_order(committed.sidebar_order);
     let entries = outgoing.cameo_strips().items(SidebarTab::Building);
     assert_eq!(
-        entries.iter().map(|item| item.id).collect::<Vec<_>>(),
+        entries
+            .iter()
+            .map(|item| SavedCameoId::from(item.id))
+            .collect::<Vec<_>>(),
         saved.strips()[0]
     );
     assert!(matches!(entries[0].key, CameoKey::Techno { cost: 400, .. }));
@@ -383,7 +390,13 @@ fn load_keeps_every_strip_order_and_shows_its_top_row_body() {
     // 6A7D70 zeroes TopRow on every strip.
     let strips = outgoing.cameo_strips();
     assert_eq!(strips.scroll_rows(), [0; 4]);
-    assert_eq!(strips.saved_identities(), *saved.strips());
+    assert_eq!(
+        strips.saved_identities().map(|strip| strip
+            .into_iter()
+            .map(SavedCameoId::from)
+            .collect::<Vec<_>>()),
+        *saved.strips()
+    );
     assert_eq!(
         runtime.simulation.houses()[&owner].economy().credits(),
         50_000
@@ -460,7 +473,7 @@ fn pending_requests_survive_the_save_transaction_with_reset_prediction() {
         &sim,
         &rules,
         owner,
-        types[0],
+        ProductionCategory::Building.build_type(types[0]),
         crate::app::input::sidebar_eva::CameoClick {
             order: Some(crate::app::input::sidebar_eva::CameoOrder::Produce),
             ..Default::default()
@@ -479,18 +492,18 @@ fn pending_requests_survive_the_save_transaction_with_reset_prediction() {
     let mut restored = SidebarModel::default();
     restored.restore_order(committed.sidebar_order);
     assert_eq!(
-        restored.cameo_request(types[0]),
+        restored.cameo_request(ProductionCategory::Building.build_type(types[0])),
         Some(CameoRequestState::Started)
     );
     assert_eq!(
-        restored.cameo_request(types[1]),
+        restored.cameo_request(ProductionCategory::Building.build_type(types[1])),
         Some(CameoRequestState::Held)
     );
     for type_id in types {
         assert_eq!(
-            restored
-                .cameo_strips()
-                .request_stage(SavedCameoId::Object(type_id)),
+            restored.cameo_strips().request_stage(CameoId::Object(
+                ProductionCategory::Building.build_type(type_id)
+            )),
             Some(0)
         );
     }

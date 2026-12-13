@@ -10,10 +10,10 @@ use crate::sim::world::retain_process_state_for_load;
 
 fn pair() -> EntityStore {
     let mut store = EntityStore::new();
-    let mut firer = make_infantry_entity(1, "E1", 5, 5, 125);
-    firer.body_facing = FacingClass::new(0x8123, 5);
-    store.insert(firer);
-    store.insert(make_infantry_entity(2, "E2", 8, 5, 125));
+    let firer = make_infantry_entity(1, "E1", 5, 5, 125);
+    insert_live(&mut store, firer);
+    *store.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0x8123, 5);
+    insert_live(&mut store, make_infantry_entity(2, "E2", 8, 5, 125));
     store
 }
 
@@ -60,7 +60,6 @@ fn infantry_fire_start_heading_matches_original_code_vectors() {
             pos.set_sub_x_for_test(SimFixed::from_num(x % 256));
             pos.set_sub_y_for_test(SimFixed::from_num(y % 256));
         }
-        let firer = store.get_mut(1).unwrap();
         let mut body = FacingClass::new(
             row["initial_previous"].as_u64().unwrap() as u16,
             row["rot"].as_u64().unwrap() as u8,
@@ -71,7 +70,12 @@ fn infantry_fire_start_heading_matches_original_code_vectors() {
                 row["initial_start"].as_u64().unwrap() as u32,
             );
         }
-        firer.body_facing = body;
+        *store.body_facing_mut_for_test(1).unwrap() = body;
+        store
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
+        let firer = store.get_mut(1).unwrap();
         firer
             .infantry
             .as_mut()
@@ -80,13 +84,15 @@ fn infantry_fire_start_heading_matches_original_code_vectors() {
         if row["deployed"] == true {
             firer.mission_leaf.set_infantry_doing_verified(28).unwrap();
         }
-        firer
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(2)));
         let result = visit(&mut store, &rules, 100);
         let firer = store.get(1).unwrap();
         let expected = row["facing"].as_u64().unwrap() as u16;
-        assert_eq!(firer.body_facing.current(100), expected, "{}", row["name"]);
+        assert_eq!(
+            store.body_facing_current(1, 100).unwrap(),
+            expected,
+            "{}",
+            row["name"]
+        );
         assert!(firer.mission_leaf.foot_firing_sequence_latch() != 0);
         assert!(result.consequences.fire_events().is_empty());
         compared += 1;
@@ -108,15 +114,13 @@ fn airstrike_primary_fire_keeps_the_existing_secondary_action() {
             && matches!(row["current_doing"].as_i64(), Some(40 | 41))
     }) {
         let mut store = pair();
-        let firer = store.get_mut(1).unwrap();
+        let (firer, attack_target) = store.get_mut_with_attack_target(1).unwrap();
         firer.seldom.airstrike.set_test_link(Some(1));
         firer
             .mission_leaf
             .set_infantry_doing_verified(row["current_doing"].as_i64().unwrap() as i32)
             .unwrap();
-        firer
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(2)));
+        attack_target.set_for_test(Some(TargetKind::Entity(2)));
         set_infantry_stage(&mut store, 1, row["initial_stage"].as_i64().unwrap() as i32);
         let result = visit(&mut store, &rules, 100);
         let firer = store.get(1).unwrap();
@@ -155,13 +159,11 @@ fn infantry_fire_speed_refusal_matches_original_threshold() {
     let mut compared = 0;
     for row in rows.iter().filter(|row| !row["fixed_bits"].is_null()) {
         let mut store = pair();
-        let firer = store.get_mut(1).unwrap();
+        let (firer, attack_target) = store.get_mut_with_attack_target(1).unwrap();
         firer.foot_speed.set_speed_fraction(SimFixed::from_bits(
             row["fixed_bits"].as_i64().unwrap() as i32,
         ));
-        firer
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(2)));
+        attack_target.set_for_test(Some(TargetKind::Entity(2)));
         let result = visit(&mut store, &rules, 100);
         let firer = store.get(1).unwrap();
         let refused = row["refused"].as_bool().unwrap();
@@ -172,7 +174,7 @@ fn infantry_fire_speed_refusal_matches_original_threshold() {
             row["name"]
         );
         assert_eq!(
-            firer.body_facing.current(100),
+            store.body_facing_current(1, 100).unwrap(),
             if refused { 0x8123 } else { 0x3FFF },
             "{}",
             row["name"]
@@ -281,7 +283,11 @@ fn production_zero_delay_shot_and_restore_use_new_heading() {
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     let entity = sim.substrate.entities.get(firer).unwrap();
     assert!(sim.fog.is_cell_visible(entity.owner(), 8, 5));
-    let facing = entity.body_facing.current(sim.session.binary_frame());
+    let facing = sim
+        .substrate
+        .entities
+        .body_facing_current(firer, sim.session.binary_frame())
+        .unwrap();
     assert_eq!(facing, 0x3FFF, "native eastward direction");
     let event = sim
         .fire_events
@@ -307,7 +313,7 @@ fn production_zero_delay_shot_and_restore_use_new_heading() {
     assert_eq!(event.fire_coord.x, source_x + delta.0);
     assert_eq!(event.fire_coord.y, source_y + delta.1);
     assert_eq!(
-        sim.substrate.entities.get(target).unwrap().health.current(),
+        sim.substrate.entities.health(target).unwrap().current(),
         100
     );
 
@@ -340,25 +346,27 @@ fn cell_and_building_fire_headings_match_original_coordinate_getters() {
         firer.position.set_sub_y_for_test(SimFixed::from_num(
             row["source"][1].as_i64().unwrap() as i32 % 256,
         ));
-        firer
-            .attack_target
-            .set_for_test(Some(if row["target_kind"] == "cell" {
-                TargetKind::Cell(8, 5)
-            } else {
-                let mut target = make_structure_entity(2, "TARGET", 8, 5, 125, 125);
-                // Construction stamps the type's `Foundation=2x3`.
-                target
-                    .seldom
-                    .type_facts
-                    .set_foundation_for_test("2x3".to_string().into());
-                store.insert(target);
-                TargetKind::Entity(2)
-            }));
-        store.insert(firer);
+        let target_kind = if row["target_kind"] == "cell" {
+            TargetKind::Cell(8, 5)
+        } else {
+            let mut target = make_structure_entity(2, "TARGET", 8, 5, 125, 125);
+            // Construction stamps the type's `Foundation=2x3`.
+            target
+                .seldom
+                .type_facts
+                .set_foundation_for_test("2x3".to_string().into());
+            insert_live(&mut store, target);
+            TargetKind::Entity(2)
+        };
+        insert_live(&mut store, firer);
+        store
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(target_kind));
         let result = visit(&mut store, &rules, 100);
         assert!(result.consequences.fire_events().is_empty());
         assert_eq!(
-            u64::from(store.get(1).unwrap().body_facing.current(100)),
+            u64::from(store.body_facing_current(1, 100).unwrap()),
             row["facing"].as_u64().unwrap(),
             "{}",
             row["name"]
@@ -375,7 +383,7 @@ fn production_firing_latch_restores_heading_and_reaches_emission() {
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     let entity = sim.substrate.entities.get(firer).unwrap();
     assert!(entity.mission_leaf.foot_firing_sequence_latch() != 0);
-    let body = entity.body_facing;
+    let body = sim.substrate.entities.body_facing(firer).unwrap();
     assert!(sim.fire_events.is_empty());
     let mut restored = restore_production_pair(&sim, &rules);
     sim.scenario_rng = SimRng::new(0); // Native Scenario load reseed.
@@ -385,7 +393,7 @@ fn production_firing_latch_restores_heading_and_reaches_emission() {
         restored.advance_tick(&[], Some(&rules), None, None, 67);
         assert_eq!(sim.state_hash(), restored.state_hash());
         assert_eq!(
-            restored.substrate.entities.get(firer).unwrap().body_facing,
+            restored.substrate.entities.body_facing(firer).unwrap(),
             body
         );
         if restored
@@ -397,9 +405,8 @@ fn production_firing_latch_restores_heading_and_reaches_emission() {
                 restored
                     .substrate
                     .entities
-                    .get(target)
+                    .health(target)
                     .unwrap()
-                    .health
                     .current(),
                 100
             );
@@ -471,7 +478,7 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
         .unwrap()
         .step_head()
         .expect("accepted Walk step");
-    let body = entity.body_facing;
+    let body = sim.substrate.entities.body_facing(firer).unwrap();
     assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::ONE);
     if boosted {
         assert!(
@@ -495,7 +502,8 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
     let entity = sim.substrate.entities.get(firer).unwrap();
     assert_eq!(entity.locomotor.as_ref().unwrap().step_head(), Some(head));
     assert_eq!(
-        entity.body_facing, body,
+        sim.substrate.entities.body_facing(firer).unwrap(),
+        body,
         "order keeps the paid-step heading"
     );
     assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::ONE);
@@ -550,7 +558,10 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
             }
             assert!(!fired, "a retained paid step cannot fire");
             assert_eq!(
-                entity.body_facing.current(sim.session.binary_frame()),
+                sim.substrate
+                    .entities
+                    .body_facing_current(firer, sim.session.binary_frame())
+                    .unwrap(),
                 step_heading,
                 "movement may correct toward its head; fire must not turn toward the enemy"
             );
@@ -563,11 +574,12 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
             );
             assert!(entity.locomotor.as_ref().unwrap().step_head().is_none());
             assert_ne!(
-                entity.body_facing, body,
+                sim.substrate.entities.body_facing(firer).unwrap(),
+                body,
                 "face target at accepted fire start"
             );
             assert_eq!(
-                sim.substrate.entities.get(target).unwrap().health.current(),
+                sim.substrate.entities.health(target).unwrap().current(),
                 100
             );
             return;

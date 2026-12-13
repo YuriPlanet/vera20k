@@ -416,12 +416,12 @@ fn stock_all01_spy_satellite_sale_reshrouds_then_reveals_waypoint() {
             .advance_frame_for_tooling(&due, 22)
             .expect("ordinary campaign frame");
         let sim = scene.sim();
-        let Some(entity) = sim.entities().get(id) else {
+        let Some((entity, hot)) = sim.entities().get_with_hot(id) else {
             sale_credit_delta = Some(sim.houses()[&player].economy().credits() - before);
             break;
         };
-        saw_selling |= entity.mission.current().known() == Some(MissionType::Selling);
-        saw_build_down |= entity.building_down();
+        saw_selling |= hot.mission().current().known() == Some(MissionType::Selling);
+        saw_build_down |= entity.building_down(hot.mission());
     }
     let sim = scene.sim();
     assert!(
@@ -500,36 +500,35 @@ fn stock_all02_hidden_player_flak_waits_for_discovery() {
     };
     let flak = find(&scene, "NAFLAK", (159, 165));
     let barricade = find(&scene, "CABARR02", (137, 103));
-    let entity = scene.sim().entities().get(flak).unwrap();
-    assert!(!entity.in_playfield());
+    let (entity, hot) = scene.sim().entities().get_with_hot(flak).unwrap();
+    assert!(!hot.status().in_playfield());
     assert!(!entity.seldom.discovery.discovered_by_current_house());
     assert!(
         !entity.building_art.actually_placed(),
         "unseen player turret must not GrandOpen"
     );
     assert_eq!(entity.building_ready_latch(), 0);
-    assert_eq!(entity.mission.current().raw(), -1);
-    assert_eq!(entity.mission.queued().known(), Some(MissionType::Guard));
+    assert_eq!(hot.mission().current().raw(), -1);
+    assert_eq!(hot.mission().queued().known(), Some(MissionType::Guard));
     for _ in 0..2 {
         scene
             .runtime
             .advance_frame_for_tooling(&[], 22)
             .expect("ordinary campaign frame");
     }
-    let entity = scene.sim().entities().get(flak).unwrap();
+    let (entity, hot) = scene.sim().entities().get_with_hot(flak).unwrap();
     assert!(!entity.building_art.actually_placed());
     assert_eq!(entity.building_ready_latch(), 0);
-    assert_eq!(entity.mission.current().raw(), -1);
-    assert_eq!(entity.mission.queued().known(), Some(MissionType::Guard));
+    assert_eq!(hot.mission().current().raw(), -1);
+    assert_eq!(hot.mission().queued().known(), Some(MissionType::Guard));
     // A non-turret reaches the separate UpdateAnimation ready write, even
     // before discovery. Do not hold all hidden human buildings in None.
     assert_eq!(
         scene
             .sim()
             .entities()
-            .get(barricade)
+            .mission(barricade)
             .unwrap()
-            .mission
             .current()
             .known(),
         Some(MissionType::Guard)
@@ -557,9 +556,8 @@ fn stock_all02_hidden_player_flak_waits_for_discovery() {
         runtime
             .simulation
             .entities()
-            .get(flak)
+            .mission(flak)
             .unwrap()
-            .mission
             .current()
             .known(),
         Some(MissionType::Guard)

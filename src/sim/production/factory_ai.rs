@@ -139,14 +139,14 @@ pub(crate) fn factory_ai(
     }
 
     // `0x00450248..0x0045028C`.
-    let Some(entity) = sim.substrate.entities.get(building) else {
+    let Some(mission) = sim.substrate.entities.mission(building) else {
         return;
     };
     let production = sim
         .houses
         .get(&owner)
         .is_some_and(|house| house.ai_activation().production);
-    if !production || entity.constructing_or_selling() {
+    if !production || mission.is_constructing_or_selling() {
         return;
     }
     // The second raw gate (450286) precedes the existing-factory abandon

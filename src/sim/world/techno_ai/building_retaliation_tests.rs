@@ -170,10 +170,14 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, u64, Option<u64>) {
             .insert(owner, power_state);
     }
     sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
-    let entity = sim.substrate.entities.get_mut(building).unwrap();
+    let (entity, mission_slot) = sim
+        .substrate
+        .entities
+        .get_mut_with_mission(building)
+        .unwrap();
     // The original block fixture supplies this retained +53C prior.
     entity.initialize_building_loss_index(0x7777);
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    mission_slot.apply_test_fixture(MissionTestFixture {
         current: mission(input["mission"].as_str().unwrap_or("guard")),
         suspended: MissionId::NONE,
         queued: mission(input["queued"].as_str().unwrap_or("none")),
@@ -184,11 +188,17 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, u64, Option<u64>) {
         dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
     });
     if input["target"].as_bool().unwrap_or(false) {
-        entity
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(building)
+            .unwrap()
             .set_for_test(source.map(TargetKind::Entity));
     }
-    let facing = &mut entity.body_facing;
+    let facing = sim
+        .substrate
+        .entities
+        .body_facing_mut_for_test(building)
+        .unwrap();
     if let Some(desired) = input["initial_desired"].as_u64() {
         // The oracle writes the desired word alone; a snap leaves the same
         // settled facing (the start word only matters while rotating).
@@ -237,8 +247,9 @@ fn the_block_matches_the_original() {
             sim.session.binary_frame(),
             row["frame"].as_u64().unwrap() as u32
         );
-        let before = sim.substrate.entities.get(building).unwrap().clone();
-        let facing_before = before.body_facing;
+        let (before_ref, before_hot) = sim.substrate.entities.get_with_hot(building).unwrap();
+        let before = before_ref.clone();
+        let facing_before = before_hot.body_facing();
         let mut expected_rng = sim.scenario_rng.clone();
         assert_eq!(indices(&sim.scenario_rng), row["rng"][0], "{name} indices");
 
@@ -265,7 +276,7 @@ fn the_block_matches_the_original() {
         // The House Tag walk and the retaliation it left.
         sim.apply_call_follow_ups(&rules, &mut effects);
 
-        let after = sim.substrate.entities.get(building).unwrap();
+        let (after, after_hot) = sim.substrate.entities.get_with_hot(building).unwrap();
         assert_eq!(
             i64::from(after.building_loss_index()),
             row["who_last"].as_i64().unwrap(),
@@ -286,7 +297,7 @@ fn the_block_matches_the_original() {
             "{name} ping"
         );
         assert_eq!(
-            after.attack_target.target(),
+            sim.substrate.entities.attack_target_of(building),
             row["target"]
                 .as_str()
                 .map(|_| TargetKind::Entity(source.unwrap())),
@@ -294,8 +305,8 @@ fn the_block_matches_the_original() {
         );
         if name != "ai_artillary_out_of_range" {
             assert_eq!(
-                (after.mission.current(), after.mission.queued()),
-                (before.mission.current(), before.mission.queued()),
+                (after_hot.mission().current(), after_hot.mission().queued()),
+                (before_hot.mission().current(), before_hot.mission().queued()),
                 "{name} mission"
             );
         }
@@ -319,7 +330,7 @@ fn the_block_matches_the_original() {
         );
         assert_eq!(indices(&sim.scenario_rng), row["rng"][1], "{name} indices");
 
-        let facing = after.body_facing;
+        let facing = sim.substrate.entities.body_facing(building).unwrap();
         let native = &row["facing_after"];
         if *native == row["facing_before"] {
             assert_eq!(facing, facing_before, "{name} +0x388 untouched");
@@ -522,20 +533,19 @@ fn a_computer_defence_drops_its_out_of_range_target_when_hit_by_it() {
     let (mut sim, building, source) = production_fixture(&rules, "DEF", false, OUT_OF_RANGE);
     sim.substrate
         .entities
-        .get_mut(building)
+        .attack_target_mut_for_test(building)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(source)));
     assert_eq!(hit(&mut sim, &rules, building, source), 1);
-    let entity = sim.substrate.entities.get(building).unwrap();
-    assert!(entity.attack_target.target().is_none());
+    let (entity, entity_hot) = sim.substrate.entities.get_with_hot(building).unwrap();
+    assert!(sim.substrate.entities.attack_target_of(building).is_none());
     assert_eq!(
         entity.seldom.suspended_attack_target.target(),
         Some(TargetKind::Entity(source)),
         "the Override archived it"
     );
     assert_eq!(
-        entity.mission.current(),
+        entity_hot.mission().current(),
         MissionId::from_known(MissionType::Attack)
     );
 }

@@ -218,8 +218,8 @@ pub(super) fn clear_track_head(entity: &mut GameEntity) {
 }
 
 /// `((Current >> 12) + 1) >> 1 & 7` over the body FacingClass (0x4B2A88..94).
-fn facing_octant(entity: &GameEntity, frame: u32) -> u8 {
-    crate::util::direction_tables::dir_from_facing16(entity.body_facing_current(frame))
+fn facing_octant(body_facing: super::FacingClass, frame: u32) -> u8 {
+    crate::util::direction_tables::dir_from_facing16(body_facing.current(frame))
 }
 
 pub use vera20k_sim_world::sim::movement::state::SetterForceReassign;
@@ -385,12 +385,12 @@ impl Simulation {
         let Some(destination) = destination else {
             return Ok(FootPathOutcome::Returned);
         };
-        let actor = self
+        let (actor, hot) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_hot(id)
             .ok_or("retired Drive/Ship path owner")?;
-        let mission = actor.mission.effective().known();
+        let mission = hot.mission().effective().known();
         let location = ground_pose::position_world_coord(&actor.position);
         //4B291D..4B29A9: not Enter, within CloseEnough of the destination
         //(Distance3D, 4B2974), and a Move or AreaGuard mission.
@@ -432,7 +432,10 @@ impl Simulation {
         }
         //4B2A47..4B2B17 / 6A2097..: the cell ahead of the body facing.
         let frame = self.session.binary_frame();
-        let octant = facing_octant(actor, frame);
+        let octant = facing_octant(
+            self.substrate.entities.body_facing(id).unwrap_or_default(),
+            frame,
+        );
         let current = super::foot_path::coord_cell(location);
         let (dx, dy) = DIRECTION_DELTAS[usize::from(octant)];
         let ahead = (i32::from(current.0) + dx, i32::from(current.1) + dy);
@@ -523,7 +526,7 @@ pub(super) fn foot_can_fire_at_target(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<bool> {
-    let target = entities.get(id)?.attack_target.target()?;
+    let target = entities.attack_target_of(id)?;
     Some(techno_can_fire_at_target(
         occupancy,
         entities,
@@ -704,14 +707,14 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship cell answer requires map cells")?;
-        let actor = self
+        let (actor, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("retired Drive/Ship path owner")?;
         let location = ground_pose::position_world_coord(&actor.position);
         let cells = NativeCellQuery::canonical(terrain);
-        let height = ground_pose::query_object_cell_height(&cells, location, actor.on_bridge());
+        let height = ground_pose::query_object_cell_height(&cells, location, status.on_bridge());
         let native_cell = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
         let code = foot_can_enter(
             self.playfield_bounds(),
@@ -995,7 +998,7 @@ pub(super) fn track_zone_drop(call_follow_ups: &mut CallFollowUps, id: u64) {
 
 /// Foot+90 as Drive re-reads it after a synchronous setter.
 pub(super) fn track_owner_alive(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(|e| e.lifecycle.object_alive())
+    entities.is_object_alive(id)
 }
 
 /// The one completion of a class-setter call Rust deferred (the
@@ -1357,7 +1360,7 @@ impl Simulation {
         clear_queue: bool,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
+        let Some((actor, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
         let teleporter = teleporter_unit(&self.interner, actor, rules);
@@ -1370,7 +1373,7 @@ impl Simulation {
             || walk_unit(actor)
             || teleport_unit(actor)
             || tunnel_unit(actor))
-            || !super::can_accept_destination(actor)
+            || !super::can_accept_destination(status)
         {
             return false;
         }
@@ -1446,9 +1449,9 @@ impl Simulation {
         // 741B28..741BC5: a Unit asleep (Get_Mission) and tethered to the
         // Carryall coming to lift it (`aircraft::carryall`) calls the
         // Carryall off: its destination is dropped, then UNTETHER and BREAK.
-        if let Some(unit) = self.substrate.entities.get(id)
+        if let Some((unit, hot)) = self.substrate.entities.get_with_hot(id)
             && unit.seldom.tether.partner().is_some()
-            && unit.mission.effective()
+            && hot.mission().effective()
                 == crate::sim::mission::MissionId::from_known(MissionType::Sleep)
             && let Some(carryall) = unit.seldom.radio_contacts.slot(0)
             && is_carryall(&self.substrate.entities, &self.interner, carryall, rules)
@@ -1463,13 +1466,14 @@ impl Simulation {
         }
         // 741C4F..741C78 decides on the state after that break.
         let enter_radio_arm = {
-            let actor = self
+            let (actor, hot) = self
                 .substrate
                 .entities
-                .get_mut(id)
+                .hot_slot_mut(id)
                 .expect("same setter actor");
-            let enter_radio_arm = super::movement_commands::enter_without_contact(actor);
-            super::movement_commands::clear_destination_path_head(actor);
+            let mission = hot.mission();
+            let enter_radio_arm = super::movement_commands::enter_without_contact(actor, mission);
+            super::movement_commands::clear_destination_path_head(actor, mission);
             enter_radio_arm
         };
         crate::sim::miner::clear_unload_anim_for_destination(
@@ -1557,7 +1561,7 @@ impl Simulation {
         {
             if let Some(unit) = self.substrate.entities.get_mut(id) {
                 let note = unit.note_names();
-                unit.pending_entry.install(target, note);
+                unit.install_pending_entry(target, note);
                 unit.set_archive_target(None);
             }
             destination = None;
@@ -1601,10 +1605,10 @@ impl Simulation {
                         let damaged = self
                             .substrate
                             .entities
-                            .get(id)
-                            .and_then(|unit| {
+                            .get_with_core(id)
+                            .and_then(|(unit, core)| {
                                 entity_object_type(&self.interner, unit, rules).map(|object| {
-                                    !unit.health.is_full(object.strength)
+                                    !core.health().is_full(object.strength)
                                         || unit.foot_speed.limpeted()
                                 })
                             })
@@ -1613,7 +1617,7 @@ impl Simulation {
                             // `0x00741D9F`.
                             if let Some(unit) = self.substrate.entities.get_mut(id) {
                                 let note = unit.note_names();
-                                unit.pending_entry.install(building, note);
+                                unit.install_pending_entry(building, note);
                             }
                         } else {
                             crate::sim::radio::transmit_to_contact(
@@ -1712,7 +1716,7 @@ impl Simulation {
         // at the NavQueue's front and takes the Cell under its Location.
         if requested_clear
             && let Some(requested) = destination
-            && let Some(unit) = self.substrate.entities.get_mut(id)
+            && let Some((unit, status)) = self.substrate.entities.get_mut_with_status(id)
             && unit
                 .locomotor
                 .as_ref()
@@ -1721,8 +1725,11 @@ impl Simulation {
         {
             let note = unit.note_names();
             unit.navigation.push_nav_queue_front(requested, note);
-            let location =
-                super::ground_pose::object_location(unit, self.map.resolved_terrain.as_ref());
+            let location = super::ground_pose::object_location(
+                unit,
+                status.on_bridge(),
+                self.map.resolved_terrain.as_ref(),
+            );
             destination = Some(NavTargetRef::Cell {
                 rx: (location.x / 256) as u16,
                 ry: (location.y / 256) as u16,
@@ -2099,8 +2106,12 @@ impl Simulation {
         let jumpjet_accepted = if skip_move_to {
             None
         } else if jumpjet {
-            let actor = self.substrate.entities.get_mut(id).expect("same Jumpjet");
-            if super::air_movement::fly_coordinate_admitted(actor)
+            let (actor, status) = self
+                .substrate
+                .entities
+                .get_mut_with_status(id)
+                .expect("same Jumpjet");
+            if super::air_movement::fly_coordinate_admitted(actor, *status)
                 && self.map.resolved_terrain.is_some()
             {
                 super::navcom::publish_nav_com(actor, requested);
@@ -2289,16 +2300,19 @@ fn unit_dock_arm(
             interner.resolve(actor.type_ref()),
             interner.resolve(building.type_ref()),
         )
-        || actor.mission.effective().known() == Some(MissionType::Unload)
+        || substrate
+            .entities
+            .mission(id)
+            .is_some_and(|m| m.effective().known() == Some(MissionType::Unload))
     {
         return UnitDockArm::Keep;
     }
     let movement_zone = object.movement_zone;
     let dock_cell = (building.position.rx(), building.position.ry());
     let mission_is_enter_or_harvest = |entities: &EntityStore| {
-        entities.get(id).is_some_and(|actor| {
+        entities.mission(id).is_some_and(|mission| {
             matches!(
-                actor.mission.effective().known(),
+                mission.effective().known(),
                 Some(MissionType::Enter | MissionType::Harvest)
             )
         })
@@ -2793,10 +2807,11 @@ pub(crate) fn set_unit_null_destination(
             rules,
         );
     }
-    let Some(actor) = substrate.entities.get_mut(id) else {
+    let Some((actor, hot)) = substrate.entities.hot_slot_mut(id) else {
         return false;
     };
-    super::movement_commands::clear_destination_path_head(actor);
+    let mission = hot.mission();
+    super::movement_commands::clear_destination_path_head(actor, mission);
     if let FactoryExitArm::Returns(_) = unit_factory_exit_arm(
         &mut *substrate,
         &*interner,
@@ -2898,7 +2913,7 @@ fn unit_factory_exit_arm(
     destination: Option<NavTargetRef>,
     rules: &RuleSet,
 ) -> FactoryExitArm {
-    let Some(actor) = substrate.entities.get(id) else {
+    let Some((actor, hot)) = substrate.entities.get_with_hot(id) else {
         return FactoryExitArm::Passes;
     };
     let Some(factory) = actor
@@ -2910,7 +2925,7 @@ fn unit_factory_exit_arm(
     else {
         return FactoryExitArm::Passes;
     };
-    if actor.mission.current().raw() == 7 {
+    if hot.mission().current().raw() == 7 {
         return FactoryExitArm::Passes;
     }
     // game.exe's arm (`0x00706601..0x007066E4`) has no Magnetron test.
@@ -2982,8 +2997,10 @@ pub(crate) fn balloon_hover_keeps_nav_com(
     let Some(actor) = substrate.entities.get(id) else {
         return false;
     };
-    let (Some(nav_com), Some(target)) = (actor.navigation.nav_com(), actor.attack_target.target())
-    else {
+    let (Some(nav_com), Some(target)) = (
+        actor.navigation.nav_com(),
+        substrate.entities.attack_target_of(id),
+    ) else {
         return false;
     };
     if !entity_object_type(interner, actor, rules).is_some_and(|object| object.balloon_hover) {
@@ -3012,14 +3029,20 @@ pub(crate) fn balloon_hover_keeps_nav_com(
             terrain,
         )
         .is_some_and(|direction| {
-            let turn = direction.wrapping_sub(actor.body_facing_current(frame)) as i16;
+            let turn = direction
+                .wrapping_sub(substrate.entities.body_facing_current(id, frame).unwrap_or(0))
+                as i16;
             i32::from(turn).abs() <= 0x4000
         });
     if !keeps {
         return false;
     }
     let attack = crate::sim::mission::MissionId::from_known(MissionType::Attack);
-    if actor.mission.effective() != attack {
+    if substrate
+        .entities
+        .mission(id)
+        .is_none_or(|mission| mission.effective() != attack)
+    {
         let _ = substrate.mission_assign_exact(id, attack, frame);
     }
     true

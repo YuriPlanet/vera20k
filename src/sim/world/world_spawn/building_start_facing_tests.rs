@@ -40,8 +40,12 @@ fn limbo_facing(sim: &mut Simulation, rules: &RuleSet, type_id: &str, facing: u8
             &mut FrameEffects::default(),
         )
         .expect("the type constructs in limbo");
-    let entity = sim.substrate.entities.get(stable_id).expect("constructed");
-    entity.body_facing_dir(sim.session.binary_frame())
+    crate::util::direction_tables::round_facing16_to_8(
+        sim.substrate
+            .entities
+            .body_facing_current(stable_id, sim.session.binary_frame())
+            .expect("constructed"),
+    )
 }
 
 const FACING_RULES: &str = "\
@@ -181,8 +185,12 @@ fn a_placed_building_keeps_its_ruled_direction() {
             .is_some(),
             "the flat ground admits the building"
         );
-        let entity = sim.substrate.entities.get(id).expect("revealed");
-        entity.body_facing_dir(sim.session.binary_frame())
+        crate::util::direction_tables::round_facing16_to_8(
+            sim.substrate
+                .entities
+                .body_facing_current(id, sim.session.binary_frame())
+                .expect("revealed"),
+        )
     };
 
     assert_eq!(placed("[General]\nBuildingStartFacing=64\n"), 64);

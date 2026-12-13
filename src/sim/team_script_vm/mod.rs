@@ -41,7 +41,7 @@ use crate::rules::ruleset::GeneralRules;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::intern::InternedId;
 use crate::sim::timer::CdTimer;
-use crate::util::lookup_hash::LookupMap;
+use crate::sim::paged_index::PagedIndex;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 pub mod actions;
@@ -586,95 +586,10 @@ impl TeamScriptState {
     }
 }
 
-/// Each member's team, by member id (`FootClass+0x5D4`), as a map, with a
-/// bit per id beside it that says whether the map can hold that id.
-///
-/// VERA-only: every infantryman asks for its team on every step
-/// (`InfantryClass::AI 0x0051BE3E`), and most objects are in no team, so the
-/// bit answers "none" without asking the map. The map is the source of
-/// truth and all that is saved; [`Self::insert`] sets a bit, a removal
-/// leaves it set (a set bit only means "ask the map"), and a load rebuilds
-/// the bits. Debug builds under the live-read check compare each "none"
-/// with the map.
-#[derive(Debug, Clone, Default)]
-struct MemberTeams {
-    /// Hashed: a battle's members ask for their teams many times a frame.
-    /// Only looked up, never walked, and saved in id order.
-    teams: LookupMap<u64, u64>,
-    /// Bit `id` of word `id / 64`, for ids below [`Self::LISTED_IDS`].
-    listed: Vec<u64>,
-}
-
-impl MemberTeams {
-    /// Ids from here up are always asked of the map, so a stray huge id
-    /// cannot grow the bits without bound.
-    const LISTED_IDS: u64 = 1 << 24;
-
-    fn get(&self, id: &u64) -> Option<&u64> {
-        if *id < Self::LISTED_IDS
-            && self
-                .listed
-                .get((*id / 64) as usize)
-                .is_none_or(|word| word & (1 << (*id % 64)) == 0)
-        {
-            debug_assert!(
-                !crate::sim::live_read_check_enabled() || !self.teams.contains_key(id),
-                "member {id} is in a team its bit does not list"
-            );
-            return None;
-        }
-        self.teams.get(id)
-    }
-
-    #[cfg(test)]
-    fn contains_key(&self, id: &u64) -> bool {
-        self.get(id).is_some()
-    }
-
-    fn insert(&mut self, id: u64, team: u64) -> Option<u64> {
-        self.list(id);
-        self.teams.insert(id, team)
-    }
-
-    fn remove(&mut self, id: &u64) -> Option<u64> {
-        self.teams.remove(id)
-    }
-
-    fn list(&mut self, id: u64) {
-        if id < Self::LISTED_IDS {
-            let word = (id / 64) as usize;
-            if self.listed.len() <= word {
-                self.listed.resize(word + 1, 0);
-            }
-            self.listed[word] |= 1 << (id % 64);
-        }
-    }
-}
-
-impl Serialize for MemberTeams {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // In id order, whatever order the hashed map holds them in.
-        self.teams
-            .iter()
-            .collect::<BTreeMap<_, _>>()
-            .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for MemberTeams {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let teams = LookupMap::<u64, u64>::deserialize(deserializer)?;
-        let mut members = Self {
-            teams,
-            listed: Vec::new(),
-        };
-        let ids: Vec<u64> = members.teams.keys().copied().collect();
-        for id in ids {
-            members.list(id);
-        }
-        Ok(members)
-    }
-}
+/// One source of truth for live membership. A missing page answers
+/// immediately, including for members of a disbanded team. Saves retain
+/// the ordered member-to-team map independently of the page layout.
+type MemberTeams = PagedIndex<u64>;
 
 /// Derived cache of live formed teams currently positioned on script action 3
 /// (`MoveToWaypoint`), stamped by `(teams.writes(), scripts.writes())` so hot

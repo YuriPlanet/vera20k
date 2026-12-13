@@ -183,11 +183,11 @@ fn launch_spy_planes(
 fn spy_planes(sim: &Simulation) -> Vec<u64> {
     sim.substrate
         .entities
-        .values()
-        .filter(|entity| {
-            sim.interner.resolve(entity.type_ref()) == "SPYP" && !entity.death.is_dying()
+        .values_with_status()
+        .filter(|(entity, status)| {
+            sim.interner.resolve(entity.type_ref()) == "SPYP" && !status.is_dying()
         })
-        .map(|entity| entity.stable_id())
+        .map(|(entity, _)| entity.stable_id())
         .collect()
 }
 
@@ -377,15 +377,15 @@ fn send_spy_planes_matches_native() {
         let [id] = spy_planes(&sim)[..] else {
             panic!("one plane");
         };
-        let plane = sim.substrate.entities.get(id).unwrap();
+        let (plane, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         assert!(plane.is_mission_only());
         assert_eq!(
-            plane.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::SpyplaneApproach)
         );
-        assert_eq!(plane.mission.queued(), MissionId::NONE);
+        assert_eq!(hot.mission().queued(), MissionId::NONE);
         assert_eq!(
-            plane.attack_target.target(),
+            sim.substrate.entities.attack_target_of(id),
             Some(TargetKind::Cell(TARGET.0, TARGET.1))
         );
         assert_eq!(plane.navigation.nav_com(), None);
@@ -398,7 +398,13 @@ fn send_spy_planes_matches_native() {
             (plane.position.sub_x(), plane.position.sub_y()),
             (SimFixed::from_num(128), SimFixed::from_num(128))
         );
-        assert_eq!(plane.body_facing_current(sim.session.binary_frame()), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(id, sim.session.binary_frame())
+                .unwrap(),
+            0
+        );
     }
     assert_eq!(authored_replayed, 1);
 }
@@ -553,15 +559,15 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
     let [plane] = spy_planes(&sim)[..] else {
         panic!("one plane");
     };
-    let entity = sim.substrate.entities.get(plane).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(plane).unwrap();
     assert_eq!(entity.owner(), americans);
     assert!(entity.is_mission_only());
     assert_eq!(
-        entity.mission.current(),
+        hot.mission().current(),
         MissionId::from_known(MissionType::SpyplaneApproach)
     );
     assert_eq!(
-        entity.attack_target.target(),
+        sim.substrate.entities.attack_target_of(plane),
         Some(TargetKind::Cell(TARGET.0, TARGET.1))
     );
     assert_eq!(entity.position.rx() + entity.position.ry(), 36);
@@ -581,13 +587,9 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
         step(&mut sim, &rules);
         frames += 1;
         snapshots += camera_sounds(&rules, &sim);
-        let current = sim.substrate.entities.get(plane).map(|entity| {
-            saw_body_counter_advance |= sim
-                .substrate
-                .entities
-                .body_frame_counter(plane)
-                .is_some_and(|c| c.get() != 0);
-            entity.mission.current()
+        let current = sim.substrate.entities.hot_of(plane).map(|hot| {
+            saw_body_counter_advance |= hot.body_frame_counter().get() != 0;
+            hot.mission().current()
         });
         if overfly.is_none() && current == Some(MissionId::from_known(MissionType::SpyplaneOverfly))
         {
@@ -699,7 +701,7 @@ fn retail_computer_sends_its_spy_plane_past_the_enemy_base() {
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(entity.owner(), russians);
     assert_eq!(
-        entity.attack_target.target(),
+        sim.substrate.entities.attack_target_of(plane),
         Some(TargetKind::Cell(TARGET.0 + 2, TARGET.1 + 2))
     );
 }
@@ -722,9 +724,10 @@ fn phobos_spawn_distance_height_and_target_facing() {
     let [plane] = spy_planes(&sim)[..] else {
         panic!("one plane");
     };
-    let entity = sim.substrate.entities.get(plane).unwrap();
+    let (entity, core) = sim.substrate.entities.get_with_core(plane).unwrap();
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         entity,
+        core.status().on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     let target = [
@@ -741,12 +744,13 @@ fn phobos_spawn_distance_height_and_target_facing() {
     assert_eq!(
         crate::sim::movement::air_movement::current_fly_height(
             entity,
+            core.status().on_bridge(),
             sim.map.resolved_terrain.as_ref()
         ),
         1200
     );
     assert_eq!(
-        entity.body_facing.destination(),
+        core.body_facing().destination(),
         crate::util::direction_tables::facing16_between([coord.x, coord.y], target)
     );
 }

@@ -421,7 +421,7 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
             )
         })
         .expect("ordinary receiver on the natural dry landing cell");
-    let health = sim.entities().get(receiver).unwrap().health.current();
+    let health = sim.entities().health(receiver).unwrap().current();
     let prior: BTreeSet<_> = sim.anims().map(|(&id, _)| id).collect();
     ordinary_frame(&mut runtime);
     let sim = &runtime.simulation;
@@ -450,7 +450,7 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
     assert_eq!(explosion.owner_entity(), None);
     assert_eq!(explosion.owner_house(), None);
     assert!(
-        sim.entities().get(receiver).unwrap().health.current() < health,
+        sim.entities().health(receiver).unwrap().current() < health,
         "stock TankOGas expiry must reach the ordinary Building receiver"
     );
     assert!(sim.voxel_anims().get(piece_id).is_none());

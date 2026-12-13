@@ -342,16 +342,20 @@ pub fn passive_acquire_step(
     let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    if attack_move_paused(
-        &sim.interner,
-        sim.map.resolved_terrain.as_ref(),
-        entity,
-        rules,
-    ) {
+    if entity.category() == EntityCategory::Aircraft
+        && attack_move_paused(
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            entity,
+            sim.substrate.entities.status_at(slot).on_bridge(),
+            rules,
+        )
+    {
         return;
     }
     let passive_scan = sim.substrate.entities.passive_scan_at(slot);
-    match targeting_slot(entity, passive_scan, sim.session.binary_frame()) {
+    let mission = sim.substrate.entities.mission_at(slot);
+    match targeting_slot(entity, mission, passive_scan, sim.session.binary_frame()) {
         TargetingSlot::Skip => {}
         TargetingSlot::ArrivalHandler => sim.foot_arrival_target_handler(id, rules, ctx),
         TargetingSlot::PassiveAcquire => {
@@ -369,6 +373,7 @@ fn attack_move_paused(
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     rules: &RuleSet,
 ) -> bool {
     if entity.category() != EntityCategory::Aircraft || !entity.seldom.mega_mission.is_attack_move()
@@ -385,7 +390,7 @@ fn attack_move_paused(
     }
     let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
     // A height lookup off the map updates the shared fallback cell, even when empty.
-    let in_air = crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0;
+    let in_air = crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0;
     ammo == 0 || !in_air
 }
 
@@ -403,21 +408,25 @@ pub(super) enum TargetingSlot {
 /// `now` ([`passive_acquire_step`]).
 pub(super) fn targeting_slot(
     entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
     passive_scan: PassiveScan,
     now: u32,
 ) -> TargetingSlot {
     if !passive_scan.timer().due(now) {
         return TargetingSlot::Skip;
     }
-    targeting_slot_when_due(entity)
+    targeting_slot_when_due(entity, mission)
 }
 
 /// [`targeting_slot`] once the targeting timer has run out.
-fn targeting_slot_when_due(entity: &crate::sim::game_entity::GameEntity) -> TargetingSlot {
+fn targeting_slot_when_due(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> TargetingSlot {
     if entity.seldom.mega_mission.is_attack_move() {
         return TargetingSlot::ArrivalHandler;
     }
-    let mission = entity.passive_acquire_mission();
+    let mission = crate::sim::game_entity::GameEntity::passive_acquire_mission(mission);
     if !matches!(
         mission,
         MissionType::Move | MissionType::Guard | MissionType::Harvest
@@ -452,10 +461,11 @@ pub(in crate::sim::world) fn passive_block_acts(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
-    match targeting_slot_when_due(entity) {
+    let mission = entities.mission_at(slot);
+    match targeting_slot_when_due(entity, mission) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => true,
         TargetingSlot::PassiveAcquire => passive_acquire_gate(
@@ -477,7 +487,7 @@ pub(in crate::sim::world) fn passive_block_acts(
             planning,
             id,
             rules,
-            entity.passive_acquire_mission(),
+            crate::sim::game_entity::GameEntity::passive_acquire_mission(mission),
         ),
     }
 }
@@ -498,8 +508,8 @@ pub(crate) fn passive_target_acquire(
     let Some(mission) = sim
         .substrate
         .entities
-        .get(id)
-        .map(|entity| entity.passive_acquire_mission())
+        .mission(id)
+        .map(crate::sim::game_entity::GameEntity::passive_acquire_mission)
     else {
         return false;
     };
@@ -530,8 +540,8 @@ pub(crate) fn passive_target_acquire(
     let Some(before) = sim
         .substrate
         .entities
-        .get(id)
-        .map(|entity| entity.attack_target.target())
+        .attack_target(id)
+        .map(crate::sim::combat::TarCom::target)
     else {
         return false;
     };
@@ -544,8 +554,8 @@ pub(crate) fn passive_target_acquire(
         && sim
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target() != before)
+            .attack_target(id)
+            .is_some_and(|tar| tar.target() != before)
         && let Some(scan) = sim.substrate.entities.passive_scan_mut(id)
     {
         scan.mark_acquired();
@@ -570,12 +580,13 @@ const PASSIVE_SCAN: (ScanMission, Option<[i32; 3]>) = (ScanMission::Guard, None)
 /// ([`commit_empty_passive_scan`]); `world::parallel_ai` plans them.
 pub(in crate::sim::world) fn passive_scan_finds_nothing(
     entity: &crate::sim::game_entity::GameEntity,
-    scan_batch: Option<&ScanBatch>,
+    attack_target: crate::sim::combat::TarCom,
+    scan_batch: super::scan_batch::AdmissionScan<'_>,
     rules: &RuleSet,
 ) -> bool {
     !rules.kratos()
         && !entity.seldom.mega_mission.is_attack_move()
-        && entity.attack_target.target().is_none()
+        && attack_target.target().is_none()
         && super::scan_batch::turn_scan_finds_nothing(
             scan_batch,
             entity.stable_id(),
@@ -660,8 +671,8 @@ pub(in crate::sim::world) fn commit_empty_passive_scan(
     id: u64,
 ) {
     let area_guard = entities
-        .get(id)
-        .is_some_and(|entity| entity.mission.current().raw() == AREA_GUARD_MISSION);
+        .mission(id)
+        .is_some_and(|mission| mission.current().raw() == AREA_GUARD_MISSION);
     let draw = scenario_rng.next_range_i32_inclusive(0, 2);
     let general = &rules.general;
     let delay = if area_guard {
@@ -724,7 +735,7 @@ pub(super) fn passive_acquire_gate(
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     );
     if mission == MissionType::Move
-        && entity.attack_target.target().is_none()
+        && entities.attack_target_of(id).is_none()
         && is_foot
         && !owner_is_human(session, houses, entity.owner())
         && teams
@@ -751,7 +762,7 @@ pub(super) fn passive_acquire_gate(
         return false;
     }
     let (slot, _) = combat_weapon::deploy_weapon(obj, entity.veterancy.rank());
-    let target = entity.attack_target.target();
+    let target = entities.attack_target_of(id);
     let area_fire = fire_subject(
         occupancy,
         entities,
@@ -907,7 +918,7 @@ pub(super) fn can_acquire_target(
     combat_weapon::is_armed(entity, obj, entities, rules, interner)
 }
 
-fn fire_subject<'a>(
+pub(super) fn fire_subject<'a>(
     occupancy: &'a OccupancyGrid,
     entities: &'a EntityStore,
     bombs: &'a crate::sim::bomb::BombList,
@@ -981,7 +992,7 @@ pub(super) fn select_weapon(
     id: u64,
     target: Option<TargetKind>,
 ) -> i32 {
-    let Some(firer) = entities.get(id) else {
+    let Some((slot, firer)) = entities.get_in_hot_slot(id) else {
         return 0;
     };
     let Some(obj) = interner.object_type(firer.type_ref(), rules) else {
@@ -994,7 +1005,7 @@ pub(super) fn select_weapon(
         rules,
         firer,
         obj,
-        &combat_weapon::attacker_facts(firer, obj),
+        &combat_weapon::attacker_facts(firer, entities.mission_at(slot), obj),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -1494,7 +1505,14 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
 
     /// `Retaliate_And_Scan @ 0x00709820`'s test `+0xAC == 0xB` (`0x0070983A`).
     fn committed_area_guard(&self) -> bool {
-        self.entity().mission.current().raw() == AREA_GUARD_MISSION
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("scan subject exists")
+            .current()
+            .raw()
+            == AREA_GUARD_MISSION
     }
 
     fn random_ranged(&mut self, min: i32, max: i32) -> i32 {
@@ -1518,7 +1536,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
 
     /// TarCom `+0x2B4`, as `Retaliate_And_Scan @ 0x00709820` reads it.
     fn target(&self) -> Option<TargetKind> {
-        self.entity().attack_target.target()
+        self.sim.substrate.entities.attack_target_of(self.id)
     }
 
     fn passively_acquired(&self) -> bool {
@@ -1975,8 +1993,9 @@ fn batched_greatest_threat(
 pub(super) fn direct_scan_coord(
     terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
 ) -> [i32; 3] {
-    let coord = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let coord = crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
     [coord.x, coord.y, coord.z]
 }
 
@@ -2075,9 +2094,7 @@ impl Simulation {
     ) -> Option<TargetKind> {
         // The computer's disguise detection draws during the scan
         // (Evaluate_Candidate 0x006F851C).
-        if let Some(rng) = result.take_scenario_rng() {
-            *scenario_rng = rng;
-        }
+        result.commit_scenario_rng(scenario_rng);
         if let Some(collected) = result.take_collected()
             && let Some(entity) = entities.get_mut(id)
         {
@@ -2146,7 +2163,8 @@ pub(crate) fn direct_greatest_threat(
     // These callers explicitly copy Object+9C..A4, not virtual GetCoords.
     // Preserve the shared direct-call owner for all of them. Original Steam
     // gamemd:6ED132,6ECDEF,6F0222 and414B3D.
-    let coord = direct_scan_coord(terrain, substrate.entities.get(scanner)?);
+    let (entity, status) = substrate.entities.get_with_status(scanner)?;
+    let coord = direct_scan_coord(terrain, entity, status.on_bridge());
     batched_greatest_threat(
         playfield_bounds,
         playfield_size_height,
@@ -2232,9 +2250,8 @@ mod tests {
                 ..ObjectAiCtx::default()
             };
             passive_acquire_step(&mut sim, scanner, rules, &mut ctx);
-            let actor = sim.substrate.entities.get(scanner).unwrap();
             assert_eq!(
-                actor.attack_target.target(),
+                sim.substrate.entities.attack_target_of(scanner),
                 Some(TargetKind::Entity(victim))
             );
             assert!(
@@ -2312,7 +2329,7 @@ mod tests {
             assert_eq!(sim.main_rng.state(), main);
             assert_eq!(sim.mapgen_rng.state(), mapgen);
             assert_eq!(
-                actor.attack_target.target(),
+                sim.substrate.entities.attack_target_of(scanner),
                 (!blocked).then_some(TargetKind::Entity(victim)),
                 "a passive target behind an unbreakable wall must be dropped, blocked={blocked}",
             );
@@ -2388,7 +2405,11 @@ mod tests {
             );
             let entity = sim.substrate.entities.get(scanner).unwrap();
             assert!(!held, "{scanner}: no class bit, no pick");
-            assert_eq!(entity.attack_target.target(), None, "{scanner}");
+            assert_eq!(
+                sim.substrate.entities.attack_target_of(scanner),
+                None,
+                "{scanner}"
+            );
             assert!(
                 !entity.foot_retarget_after_stop(),
                 "{scanner}: the Foot scan ran and cleared +0x688"
@@ -2907,7 +2928,7 @@ mod tests {
         let grid = crate::map::resolved_terrain::test_flat_ground_grid(4);
         grid.stamp_dummy_cell_requested_coord(1, 1);
         assert!(
-            attack_move_paused(&sim.interner, Some(&grid), entity, &rules),
+            attack_move_paused(&sim.interner, Some(&grid), entity, false, &rules),
             "empty"
         );
         assert_eq!(grid.dummy_cell_requested_coord(), (10, 10));
@@ -2922,7 +2943,7 @@ mod tests {
             .set_current_for_test(1);
         let entity = sim.substrate.entities.get(1).unwrap();
         assert!(
-            !attack_move_paused(&sim.interner, terrain, entity, &rules),
+            !attack_move_paused(&sim.interner, terrain, entity, false, &rules),
             "airborne with rounds"
         );
 
@@ -2934,7 +2955,7 @@ mod tests {
             .set_exact_z_leptons_for_test(Some(0));
         let entity = sim.substrate.entities.get(1).unwrap();
         assert!(
-            attack_move_paused(&sim.interner, terrain, entity, &rules),
+            attack_move_paused(&sim.interner, terrain, entity, false, &rules),
             "grounded"
         );
     }

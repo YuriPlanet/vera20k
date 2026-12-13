@@ -90,7 +90,7 @@ fn spawn_infantry(sim: &mut Simulation, type_str: &str, owner: &str, rx: u16, ry
     let type_id = sim.interner.intern(type_str);
     let id = sim.next_stable_object_id();
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id() + 1);
-    let mut e = GameEntity::new_at_frame_zero_for_test(
+    let e = GameEntity::new_at_frame_zero_for_test(
         id,
         rx,
         ry,
@@ -106,8 +106,13 @@ fn spawn_infantry(sim: &mut Simulation, type_str: &str, owner: &str, rx: u16, ry
     );
     // A directly-inserted GameEntity keeps the constructed `in_limbo` byte;
     // production spawns clear it through Reveal, and order admission reads it.
-    e.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(e);
+    sim.substrate.entities.insert_pair(e);
+    sim.substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     id
 }
 
@@ -211,12 +216,11 @@ fn gather_when_mcv_deploy_no_leaves_the_ground_force_alone() {
             &mut crate::sim::world::FrameEffects::default()
         ));
         let ordered = |id| {
-            let mission = &sim
+            let mission = sim
                 .substrate
                 .entities
-                .get(id)
-                .expect("ground force")
-                .mission;
+                .mission(id)
+                .expect("ground force");
             mission.current() == MissionId::from_known(MissionType::Move)
                 || mission.queued() == MissionId::from_known(MissionType::Move)
         };
@@ -527,10 +531,8 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
             input["mission_start"].as_i64().unwrap_or(0) as u32,
         )
         .unwrap();
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
-    actor
-        .health
-        .set_for_test(input["health"].as_i64().unwrap_or(100) as i32);
+    let (actor, health) = sim.substrate.entities.get_mut_with_health(id).unwrap();
+    health.set_for_test(input["health"].as_i64().unwrap_or(100) as i32);
     actor.position.set_sub_x_for_test(SimFixed::from_num(128));
     actor.position.set_sub_y_for_test(SimFixed::from_num(128));
     actor.position.set_exact_z_leptons_for_test(Some(0));
@@ -590,8 +592,10 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(11, 10)));
     }
     if before["target"].as_i64().unwrap_or(0) != 0 {
-        actor
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .unwrap()
             .set_for_test(Some(TargetKind::Cell(10, 10)));
     }
     sim.substrate.entities.install_native_stage_fixture(
@@ -736,28 +740,29 @@ pub(crate) fn assert_native_deploy_state(sim: &Simulation, id: u64, row: &serde_
         );
     }
     if expected["mission"].is_number() {
+        let actor_mission = sim.substrate.entities.mission(actor.stable_id()).unwrap();
         assert_eq!(
-            actor.mission.current().raw(),
+            actor_mission.current().raw(),
             expected["mission"].as_i64().unwrap() as i32,
             "{name}: Assign Guard"
         );
         assert_eq!(
-            actor.mission.queued().raw(),
+            actor_mission.queued().raw(),
             expected["queued"].as_i64().unwrap() as i32,
             "{name}: queued mission"
         );
         assert_eq!(
-            actor.mission.suspended().raw(),
+            actor_mission.suspended().raw(),
             expected["suspended"].as_i64().unwrap() as i32,
             "{name}: suspended mission"
         );
         assert_eq!(
-            actor.mission.handler_state(),
+            actor_mission.handler_state(),
             expected["handler_state"].as_u64().unwrap() as u32,
             "{name}: handler state"
         );
         assert_eq!(
-            actor.mission.mission_start_frame() as i32,
+            actor_mission.mission_start_frame() as i32,
             expected["mission_start"].as_i64().unwrap() as i32,
             "{name}: assignment frame"
         );
@@ -771,7 +776,7 @@ pub(crate) fn assert_native_deploy_state(sim: &Simulation, id: u64, row: &serde_
             expected["archive"] != 0,
             "{name}: archive identity retained"
         );
-        let target = actor.attack_target.target();
+        let target = sim.substrate.entities.attack_target_of(id);
         assert_eq!(
             target,
             (expected["target"] != 0).then_some(TargetKind::Cell(10, 10)),
@@ -984,8 +989,7 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
     ))
     .unwrap();
     let (mut sim, rules, id) = native_deploy_fixture(&row[0]);
-    let actor = sim.substrate.entities.get(id).unwrap();
-    let before_mission = actor.mission.clone();
+    let before_mission = sim.substrate.entities.mission(id).unwrap();
     let before_stage = serde_json::to_value(sim.substrate.entities.stage(id).unwrap()).unwrap();
     assert_eq!(before_mission.current().known(), Some(MissionType::Enter));
     assert!(sim.apply_command(
@@ -993,22 +997,23 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
         &Command::ToggleInfantryDeploy { entity_id: id },
         Some(&rules),
     ));
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let actor_mission = actor_hot.mission();
     // Event4C73B4 pushes commenceNow0 before Queue4C73B9. This fixture
     // starts on Enter; publication queues Unload without promoting it.
-    assert_eq!(actor.mission.current(), before_mission.current());
-    assert_eq!(actor.mission.queued().known(), Some(MissionType::Unload));
-    assert_eq!(actor.mission.effective().known(), Some(MissionType::Enter));
+    assert_eq!(actor_mission.current(), before_mission.current());
+    assert_eq!(actor_mission.queued().known(), Some(MissionType::Unload));
+    assert_eq!(actor_mission.effective().known(), Some(MissionType::Enter));
     assert_eq!(
-        actor.mission.handler_state(),
+        actor_mission.handler_state(),
         before_mission.handler_state()
     );
     assert_eq!(
-        actor.mission.mission_start_frame(),
+        actor_mission.mission_start_frame(),
         before_mission.mission_start_frame()
     );
     assert_eq!(
-        actor.mission.dispatch_timer(),
+        actor_mission.dispatch_timer(),
         before_mission.dispatch_timer()
     );
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), 0);
@@ -1037,9 +1042,9 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
         now,
         &rules,
     );
-    let actor = sim.substrate.entities.get(id).unwrap();
-    assert_eq!(actor.mission.current().known(), Some(MissionType::Unload));
-    assert_eq!(actor.mission.queued(), MissionId::NONE);
+    let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    assert_eq!(actor_hot.mission().current().known(), Some(MissionType::Unload));
+    assert_eq!(actor_hot.mission().queued(), MissionId::NONE);
     assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), 0);
     assert!(sim.sound_events.is_empty());
     // The supplied native-body fixture is directly inserted. Register it

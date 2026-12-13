@@ -745,6 +745,17 @@ impl ObjectType {
             } else {
                 None
             },
+            // Phobos `BuildingTypeExt::SellBuildupLength`: a non-nullable
+            // Valueable<int> with constructor default 23, read from rulesmd.ini.
+            phobos_sell_buildup_length: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .is_present("SellBuildupLength")
+                        .then(|| section.read_int("SellBuildupLength", 23))
+                })
+            } else {
+                None
+            },
             phobos_considered_vehicle: if category == ObjectCategory::Building {
                 phobos_read(|| section.read_phobos_nullable_bool("ConsideredVehicle", None))
             } else {
@@ -816,6 +827,10 @@ impl ObjectType {
             create_sound: None,
             secret_lab: Default::default(),
             damage_sound: None,
+            // Phobos `BuildingTypeExt::DisableDamageSound`
+            // (`Ext/BuildingType/Body.cpp:245`), a BuildingType-only key.
+            disable_damage_sound: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("DisableDamageSound", false)),
             promotion_sounds: [None, None],
             vehicle_thief_sounds: [None, None],
             move_sound: Vec::new(),
@@ -1686,6 +1701,20 @@ impl ObjectType {
             produce_cash_amount: section.read_int("ProduceCashAmount", 0),
             produce_cash_delay: section.read_int("ProduceCashDelay", 0),
             overpowerable: section.read_bool("Overpowerable", false),
+            overpower_keep_online: if category == ObjectCategory::Building {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_int("Overpower.KeepOnline", 2)
+                })
+            } else {
+                2
+            },
+            overpower_charge_weapon: if category == ObjectCategory::Building {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_int("Overpower.ChargeWeapon", 1)
+                })
+            } else {
+                1
+            },
             attack_friendlies: section.read_bool("AttackFriendlies", false),
             attack_cursor_on_friendlies: section.read_bool("AttackCursorOnFriendlies", false),
             sabotage_cursor: section.read_bool("SabotageCursor", false),
@@ -1911,9 +1940,13 @@ impl ObjectType {
             power_plant_enhancer_max_count: phobos_read(|| {
                 section.read_phobos_int("PowerPlantEnhancer.MaxCount", -1)
             }),
-            power_plant_damage_factor: phobos_read(|| {
-                section.read_phobos_double("PowerPlant.DamageFactor", 1.0)
-            }),
+            power_plant_damage_factor: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_double("PowerPlant.DamageFactor", 1.0))
+            } else {
+                // `BuildingTypeExt` owns this key; a same-named key on another
+                // TechnoType is ignored and does not turn Phobos on.
+                1.0
+            },
         }
     }
 }
