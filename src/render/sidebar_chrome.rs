@@ -28,6 +28,8 @@ type Pieces =
 
 #[path = "sidebar_chrome_command_bar.rs"]
 mod command_bar;
+#[path = "sidebar_chrome_command_glyphs.rs"]
+mod command_glyphs;
 pub use command_bar::CommandBarArt;
 
 #[path = "sidebar_chrome_in_game_shell.rs"]
