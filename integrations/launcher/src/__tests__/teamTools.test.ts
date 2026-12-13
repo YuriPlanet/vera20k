@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { I18N, type UiLang } from '../i18n/translations';
 import {
   aiDifficultyToWireName,
+  wireNameToAiDifficulty,
+  aiDifficultyToOs,
+  fillDifficulty,
   balanceTeams,
   buildFallbackSpawns,
   computeColorsByTeam,
@@ -216,7 +219,7 @@ describe('VERA20k team & bulk seat tools parity', () => {
     // Skirmish (non-closable): open seats + AI present
     expect(
       getSeatActions({ open: 4, closed: 0, ai: 2, closable: false, aiAllowed: true }).map((a) => a.id)
-    ).toEqual(['fill-easy', 'fill-normal', 'fill-hard', 'fill-random', 'remove-ai']);
+    ).toEqual(['fill-easy', 'fill-normal', 'fill-hard', 'fill-vera', 'fill-random', 'remove-ai']);
 
     // Room with open + closed + AI seats
     expect(
@@ -225,6 +228,7 @@ describe('VERA20k team & bulk seat tools parity', () => {
       'fill-easy',
       'fill-normal',
       'fill-hard',
+      'fill-vera',
       'fill-random',
       'close-all',
       'open-closed',
@@ -246,6 +250,12 @@ describe('VERA20k team & bulk seat tools parity', () => {
     expect(aiDifficultyToWireName(0)).toBe('Hard');
     expect(aiDifficultyToWireName(1)).toBe('Normal');
     expect(aiDifficultyToWireName(2)).toBe('Easy');
+    expect(aiDifficultyToWireName(3)).toBe('Vera');
+    expect(wireNameToAiDifficulty('Vera')).toBe(3);
+    expect(wireNameToAiDifficulty(3)).toBe(3);
+    expect(fillDifficulty('fill-vera')).toBe(3);
+    expect(aiDifficultyToOs(3)).toBe(aiDifficultyToOs(0));
+    expect(skirmishSeatStrength(true, 3)).toBe(skirmishSeatStrength(true, 0));
   });
 
   it('allocates over-capacity team seats across shared map bases with computeSharedTeamStarts and countStartsNeeded', () => {

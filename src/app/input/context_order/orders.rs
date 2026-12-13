@@ -604,6 +604,37 @@ fn emit_entity_order_voice(
     match_audio.sound_events_mut().push(event);
 }
 
+/// Keep the actor and destination selected by each ordinary receiver.
+/// A group number identifies the click. No vehicle has to stay in front.
+pub(super) fn coordinate_moves(
+    input: &mut MatchInputState,
+    orders: &mut [CommandEnvelope],
+    feedback: &[CommandEnvelope],
+    eligible: impl Fn(u64) -> bool,
+) -> bool {
+    use crate::sim::command::MoveTogetherRecord;
+    let mut members = feedback.iter().filter(
+        |order| matches!(order.payload, Command::Move { entity_id, .. } if eligible(entity_id)),
+    );
+    if members.nth(1).is_none() {
+        return false;
+    }
+    let group = input.next_move_group();
+    // Same-click moves must stay contiguous for destination spreading.
+    // The simulation admits only eligible members to pacing.
+    let mut changed = false;
+    for (order, known) in orders.iter_mut().zip(feedback) {
+        if matches!(known.payload, Command::Move { .. })
+            && let Command::SynchronizedRecord { record } = &mut order.payload
+            && let Some(next) = MoveTogetherRecord::from_move(record, group)
+        {
+            *record = next;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Commit a resolved context dispatch: one voice line, the queue, then its timer.
 ///
 /// Every exit from order resolution goes through here so the single-speaker rule
@@ -671,7 +702,7 @@ pub(super) fn finish_order(
     } else {
         // The local acknowledgement reads the resolved input order before
         // encoding. Only the native record enters the gameplay queue.
-        let (encoded, feedback): (Vec<_>, Vec<_>) =
+        let (mut encoded, feedback): (Vec<_>, Vec<_>) =
             if let Some(sim) = bus.sim_runtime.runtime().map(|rt| &rt.simulation) {
                 queued
                     .into_iter()
@@ -686,6 +717,17 @@ pub(super) fn finish_order(
             } else {
                 (queued.clone(), queued)
             };
+        let together = input.move_together_held()
+            && sim.is_some_and(|sim| {
+                use crate::rules::locomotor_type::LocomotorKind;
+                coordinate_moves(input, &mut encoded, &feedback, |id| {
+                    sim.entities().get(id).is_some_and(|actor| {
+                        actor.locomotor.as_ref().is_some_and(|l| {
+                            matches!(l.active_kind(), LocomotorKind::Drive | LocomotorKind::Walk)
+                        })
+                    })
+                })
+            });
         let mut accepted = true;
         if !encoded.is_empty() {
             if let Some(sim) = bus
@@ -699,6 +741,9 @@ pub(super) fn finish_order(
                 // VERA guard zone: any manual context order (including SetRally
                 // on a guarded factory) replaces its automated guard assignment.
                 crate::app::input::guard_zone::cancel_for_commands(input, &feedback);
+                if together {
+                    super::super::messages::post_move_together(&mut bus.message_ctx(), sounds);
+                }
                 if let Some(speaker_id) = speaker_id {
                     emit_resolved_order_voice(
                         input,

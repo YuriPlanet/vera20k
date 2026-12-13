@@ -30,7 +30,139 @@ afterEach(() => {
   app.stopTelemetryPoll();
 });
 
+describe('Live season leaderboard', () => {
+  const empty = { season: 1, running: 1, started_at: 100, ends_at: null, updated_at: 110, total: 0, players: [], seasons: [] };
+  const player = { name: 'Sasha', os: 19.57, rank: 1, wins: 1, losses: 0, badge: 1 };
+  const text = () => document.getElementById('main-stage')!.textContent;
+
+  beforeEach(() => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.ladderSeason = 1;
+    app.setTopSection('multiplayer', 'leaderboard');
+  });
+
+  it('only says no season is running after the lobby confirms it', async () => {
+    expect(text()).toContain('Loading leaderboard');
+    mocks.fetchLobbyLeaderboard.mockRejectedValueOnce(new Error('offline'));
+    document.getElementById('lb-refresh-btn')!.click();
+    await flushAsync();
+    expect(text()).toContain('Couldn’t load the leaderboard');
+    expect(text()).not.toContain('No ranked season');
+
+    mocks.fetchLobbyLeaderboard.mockResolvedValueOnce({ ...empty, season: null, started_at: null, running: null });
+    document.getElementById('lb-refresh-btn')!.click();
+    await flushAsync();
+    expect(text()).toContain('No ranked season is currently running');
+
+    mocks.fetchLobbyLeaderboard.mockResolvedValueOnce(empty);
+    app.applyLobbyEvents({ cursor: 1, events: [{ kind: 'ladder', payload: { season: 1, records: [] } }] });
+    await flushAsync();
+    expect(text()).toContain('Season 1 is live');
+    expect(text()).toContain('Finish a ranked match');
+    expect(text()).not.toContain('No ranked season');
+    app.state.lang = 'zh-CN';
+    app.renderAll();
+    expect(text()).toContain('第 1 赛季进行中');
+    expect(text()).not.toContain('暂无正在进行的排位赛季');
+  });
+
+  it('fetches the full board on the first result and keeps an empty search distinct', async () => {
+    app.state.online.leaderboard = empty;
+    app.renderAll();
+    const second = { ...player, name: 'Lin', os: 14.3, rank: 2, wins: 0, losses: 1, badge: 0 };
+    mocks.fetchLobbyLeaderboard.mockResolvedValueOnce({ ...empty, total: 2, players: [player, second] });
+    const result = { kind: 'ladder', payload: { season: 1, records: [player] } };
+    app.applyLobbyEvents({ cursor: 2, events: [result, result] });
+    await flushAsync();
+    expect(mocks.fetchLobbyLeaderboard).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('#main-stage [data-player-card]')).toHaveLength(2);
+    app.state.leaderboardSearch = 'missing';
+    app.renderAll();
+    expect(text()).toContain('No matching commanders');
+    expect(text()).not.toContain('No ranked season');
+    expect(text()).not.toContain('No one is ranked yet');
+    document.getElementById('lb-clear-search')!.click();
+    expect(app.state.leaderboardSearch).toBe('');
+    expect(document.querySelectorAll('#main-stage [data-player-card]')).toHaveLength(2);
+  });
+
+  it('keeps Quick Match in the live season when the first standings refresh fails', async () => {
+    app.state.online.leaderboard = empty;
+    mocks.fetchLobbyLeaderboard.mockRejectedValueOnce(new Error('offline'));
+    app.applyLobbyEvents({ cursor: 1, events: [{ kind: 'ladder', payload: { season: 1, records: [player] } }] });
+    app.setTopSection('multiplayer', 'quickmatch');
+    expect(text()).toContain('SEASON 1 · RANKED 1v1');
+    await flushAsync();
+    expect(app.state.online.leaderboard).toBeNull();
+    expect(text()).toContain('SEASON 1 · RANKED 1v1');
+    app.setSubTab('leaderboard');
+    expect(text()).toContain('Couldn’t load the leaderboard');
+  });
+
+  it('does not replace a pending archive request with an automatic live refresh', async () => {
+    const live = { ...empty, season: 2, running: 2, seasons: [{ number: 1, started_at: 100, ended_at: 200 }] };
+    app.state.online.leaderboard = live;
+    app.state.online.ladderSeason = 2;
+    app.renderAll();
+    let reply!: (board: typeof live) => void;
+    mocks.fetchLobbyLeaderboard.mockReturnValueOnce(new Promise<typeof live>(resolve => { reply = resolve; }));
+    const select = document.querySelector<HTMLSelectElement>('#lb-season-select')!;
+    select.value = '1';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(mocks.fetchLobbyLeaderboard).toHaveBeenCalledWith(app.state.online.lobbyUrl, 1);
+    app.applyLobbyEvents({ cursor: 1, events: [{ kind: 'ladder', payload: { season: 2, records: [player] } }] });
+    reply({ ...live, season: 1 });
+    await flushAsync();
+    expect(mocks.fetchLobbyLeaderboard).toHaveBeenCalledTimes(1);
+    expect(app.state.online.selectedSeason).toBe(1);
+    expect(text()).toContain('No players were ranked in this season');
+    app.setSubTab('quickmatch');
+    expect(text()).toContain('SEASON 2 · RANKED 1v1');
+  });
+
+  it('keeps an empty archived season on screen when the live ladder changes', () => {
+    app.state.online.selectedSeason = 1;
+    app.state.online.leaderboard = { ...empty, running: null, seasons: [{ number: 1, started_at: 100, ended_at: 200 }] };
+    app.renderAll();
+    app.applyLobbyEvents({ cursor: 1, events: [{ kind: 'ladder', payload: { season: 2, records: [player] } }] });
+    expect(mocks.fetchLobbyLeaderboard).not.toHaveBeenCalled();
+    expect(text()).toContain('No players were ranked in this season');
+    expect(text()).not.toContain('Season 1 is live');
+    app.setSubTab('quickmatch');
+    expect(text()).toContain('SEASON 2 · RANKED 1v1');
+  });
+});
+
 describe('Commander Profile, Avatars, Rank & Achievement Badges', () => {
+  it('lets a guest log out from Profile and shows Sign In after disconnecting', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Guest';
+    app.state.user.isGuest = true;
+    app.setTopSection('multiplayer', 'profile');
+    const button = document.querySelector<HTMLButtonElement>('#prof-signout-btn')!;
+    expect(button.textContent?.trim()).toBe('Log Out');
+    button.click();
+    await flushAsync();
+    expect(mocks.signOutLobby).toHaveBeenCalledTimes(1);
+    expect(app.state.online.connected).toBe(false);
+    expect(document.getElementById('prof-signout-btn')).toBeNull();
+    expect(document.getElementById('prof-signin-btn')).not.toBeNull();
+  });
+
+  it('ends the simulated lobby locally without touching a real account', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.isSimulatedLobby.mockReturnValue(true);
+    app.setTopSection('multiplayer', 'profile');
+    expect(document.querySelector('#sub-nav [data-sub="room"]')).not.toBeNull();
+    document.getElementById('prof-signout-btn')!.click();
+    await flushAsync();
+    expect(mocks.signOutLobby).not.toHaveBeenCalled();
+    expect(document.getElementById('prof-signin-btn')).not.toBeNull();
+    expect(document.getElementById('prof-signout-btn')).toBeNull();
+    expect(document.querySelector('#sub-nav [data-sub="room"]')).toBeNull();
+  });
+
   it('bundles all 21 commander avatars and updates header, leaderboard, and persisted config via the Profile portrait picker', async () => {
     const readJpegDimensions = (filePath: string): { width: number; height: number } => {
       const buf = fs.readFileSync(filePath);
@@ -222,9 +354,11 @@ describe('Commander Profile, Avatars, Rank & Achievement Badges', () => {
     const stageEl = document.getElementById('main-stage')!;
     expect(stageEl.querySelector('[data-rank-badge="5"]')).not.toBeNull();
     expect(stageEl.querySelector('[data-rank-badge="9"]')).not.toBeNull();
-    const aiRows = Array.from(stageEl.querySelectorAll('.roster-row')).filter((r) => r.textContent?.includes('VERA AI #1'));
-    expect(aiRows.length).toBe(1);
-    expect(aiRows[0].querySelector('[data-rank-badge]')).toBeNull();
+    const aiRows = stageEl.querySelectorAll('[data-room-ai-diff="ai-1"]');
+    expect(aiRows).toHaveLength(1);
+    const aiRow = aiRows[0].closest('.roster-row')!;
+    expect(aiRow.querySelector('.room-player-name')?.textContent?.trim().startsWith('AI #1')).toBe(true);
+    expect(aiRow.querySelector('[data-rank-badge]')).toBeNull();
 
     // 5. Live protocol: ladder event parses high_scores (WOL points) + season reset + live Player Card happy path & modal-safety
     mocks.isTauriRuntime.mockReturnValue(true);

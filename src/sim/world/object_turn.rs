@@ -1236,6 +1236,7 @@ impl Simulation {
             &sim.interner,
             rules,
             &sim.houses,
+            sim.path_batch.as_ref(),
         );
         // Process_Movement's no-queue request and the Process_Track after it.
         // When the active-track Process_Track(0) ends its track, the same
@@ -1273,6 +1274,7 @@ impl Simulation {
                         sim.session.binary_frame(),
                         movement::movement_tick::MoverReentry::FootPath(request),
                         rules,
+                        sim.path_batch.as_ref(),
                     );
                 }
             }
@@ -1371,16 +1373,32 @@ impl Simulation {
             )
             .map_err(|cause| frame_error(sim, cause))?
             {
-                Some(fresh_budget) => sim
-                    .try_run_track_points_observed(
+                Some(fresh_budget) => {
+                    let budget = if let Some(batch) = sim.path_batch.as_ref() {
+                        batch.deck_budget(
+                            invocation.entity_id,
+                            fresh_budget,
+                            &sim.substrate.entities,
+                            &sim.substrate.occupancy,
+                            movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
+                        )
+                    } else {
+                        fresh_budget
+                    };
+                    sim.try_run_track_points_observed(
                         invocation,
-                        fresh_budget,
+                        movement::path_batch::group_pace::limit(
+                            sim.path_batch.as_ref(),
+                            invocation.entity_id,
+                            budget,
+                        ),
                         rules,
                         overlay_registry,
                         &mut |_, _, _| {},
                         effects,
                     )
-                    .map_err(|cause| frame_error(sim, cause))?,
+                    .map_err(|cause| frame_error(sim, cause))?
+                }
                 None => Default::default(),
             };
             outcome.bridge_state_changed |= pass.bridge_state_changed;
@@ -1425,6 +1443,7 @@ impl Simulation {
                 sim.session.binary_frame(),
                 movement::movement_tick::MoverReentry::AfterTrackEnd(invocation.entity_id),
                 rules,
+                sim.path_batch.as_ref(),
             );
             retry = true;
         }

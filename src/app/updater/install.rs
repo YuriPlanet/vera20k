@@ -3,7 +3,7 @@
 //!
 //! - Windows: the Inno Setup installer (`.github/release/windows/vera20k.iss`)
 //!   runs silently with `/UPDATE=<this process id>` into this install folder.
-//!   It waits for this process to exit, keeps config.toml as it is, installs
+//!   It waits for this process to exit, keeps VERA.INI as it is, installs
 //!   over the old files and starts the game.
 //! - macOS: the new VERA20K.app from the disk image takes the running
 //!   bundle's place; the old bundle is deleted once this process has exited.

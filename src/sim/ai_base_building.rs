@@ -531,6 +531,26 @@ pub(crate) fn update_production_choices(
         UnitChoiceKind::Infantry,
         UnitChoiceKind::Aircraft,
     ];
+    if house.commander_last_stand() {
+        if let Some(house) = houses.get_mut(&owner) {
+            house.ai_production_mut().clear_building_choice();
+        }
+        choose_units(
+            &substrate.entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            rng,
+            teams,
+            houses,
+            triggers,
+            ext_modules,
+            &ALL,
+        );
+        return;
+    }
     // A campaign runs mode 0's choices (`0x004F9099..0x004F90A1`).
     let mode = if session.rule_policy().uses_managed_ai_base() {
         house.ai_production().mode
@@ -2309,6 +2329,45 @@ pub(crate) fn owner_has_con_yard(
     con_yard_count(entities, interner, rules, owner) > 0
 }
 
+/// Keep enough for a mobile response before expanding the perimeter.
+/// A recent major raid justifies more coverage. Surplus cash removes
+/// the limit, and existing emplacements can always be replaced.
+fn defer_new_defenses(
+    substrate: &ObjectSubstrate,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    owner: InternedId,
+    frame: u32,
+) -> bool {
+    if !house.plays_commander()
+        || house.economy().available_money() >= 3000
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen && !t.turtle)
+    {
+        return false;
+    }
+    let under_pressure = house.vera_commander().is_some_and(|commander| {
+        let army = &commander.army;
+        army.raid >= 3000 && frame.saturating_sub(army.raid_frame) < 1800
+    });
+    let limit = if under_pressure { 7 } else { 4 };
+    house
+        .base_plan()
+        .nodes()
+        .iter()
+        .filter(|node| {
+            node.filled
+                && rules
+                    .building_type_at(node.type_or_control)
+                    .is_some_and(|ty| ty.is_base_defense)
+                && node_building(substrate, owner, node).is_some()
+        })
+        .nth(limit - 1)
+        .is_some()
+}
+
 /// `BaseClass::Find_Node @ 0x0042EB50` for BuildingType index `wanted`, or
 /// the first open node when `wanted` is -1. A node is open when
 /// [`node_satisfied`] rejects it. The nonzero mode arm for -1 (`0x0042EB76`)
@@ -2326,10 +2385,22 @@ pub(crate) fn find_node(
 ) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
     let mut index = 0;
+    let mut defer = None;
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
         if wanted == -1 {
+            // Only generic, unassigned defense slots wait. Leave the slot
+            // in the plan and keep looking for economy or tech work.
+            if node.type_or_control == -1 && !node.filled {
+                let house = houses.get(&owner)?;
+                if *defer.get_or_insert_with(|| {
+                    defer_new_defenses(substrate, house, rules, owner, session.binary_frame())
+                }) {
+                    index += 1;
+                    continue;
+                }
+            }
             // Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @
             // 0x42EB8E` hooks this arm's `0x50CAD0` call: a placed node whose
             // own type is a Construction Yard is invalid, so the plan moves

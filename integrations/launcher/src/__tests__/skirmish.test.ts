@@ -253,6 +253,56 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(app.state.engine.liveProbeJson?.mod).toBe('mo336');
   });
 
+  it('keeps the featured eight-player preview separate from a 120-player variant until explicitly chosen', () => {
+    const variant: LocalMapEntry = {
+      name: '[120] Heck Freezes Over 4x5', filename: '120_Heck_Freezes_Over_4x5.map',
+      path: '/maps/variant.map', theater: 'Snow', maxPlayers: 120, source: 'custom',
+      sizeBytes: 120, modifiedEpochMs: 1,
+    };
+    app.state.localMaps = [variant];
+    app.state.hdPreviews[variant.path] = {
+      sha256: 'c'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true,
+      markers: Array.from({ length: 120 }, (_, i) => ({ n: i + 1, x: (i % 12) * 8 + 4, y: Math.floor(i / 12) * 10 + 5 })),
+    };
+    app.state.activeRoom.mapId = 'heck';
+    app.openActiveRoom();
+    expect(document.querySelectorAll('[data-pick-start]')).toHaveLength(8);
+    expect(document.querySelector('#room-show-starts')).toBeNull();
+    app.state.online.room.localMapPath = variant.path;
+    app.renderAll();
+    expect(document.querySelector('[data-scroll-key=room-options-scroll]')!.textContent).toContain(variant.name);
+    document.getElementById('room-show-starts')!.click();
+    expect(document.querySelectorAll('[data-pick-start]')).toHaveLength(120);
+    document.getElementById('room-show-starts')!.click();
+  });
+
+  it('resizes map artwork in layout pixels and releases the observer when the panel closes', () => {
+    const stage = document.getElementById('main-stage')!;
+    const disconnect = vi.fn();
+    const observe = vi.fn();
+    let resize!: (entries: { contentRect: { width: number; height: number } }[]) => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: typeof resize) { resize = callback; }
+      observe = observe;
+      disconnect = disconnect;
+    });
+    try {
+      app.setHtmlPreservingImages(stage, '<div class="map-art-frame"><img alt=""></div>');
+      const frame = stage.querySelector<HTMLElement>('.map-art-frame')!;
+      expect(observe).toHaveBeenCalledWith(frame);
+      for (const [width, height] of [[250, 156], [410, 256.25]]) {
+        resize([{ contentRect: { width, height } }]);
+        expect(frame.style.getPropertyValue('--map-width')).toBe(width + 'px');
+        expect(frame.style.getPropertyValue('--map-height')).toBe(height + 'px');
+      }
+      frame.remove();
+      resize([{ contentRect: { width: 0, height: 0 } }]);
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps start-spot marker pins inside shrink-to-fit image wrappers across all 5 map preview surfaces', () => {
     // 1. Open Lobbies inspector
     app.setTopSection('custom', 'lobbies');
@@ -467,6 +517,12 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     seatMenu.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.length).toBe(12);
     expect(app.state.skirmish.seats.slice(2).every((s) => s.isAi && s.aiDifficulty === 0)).toBe(true);
+    const first = document.querySelector<HTMLSelectElement>(`[data-sk-diff="${app.state.skirmish.seats[1].id}"]`)!;
+    expect(first.querySelector('option[value="3"]')?.textContent).toBe('VERA AI');
+    first.value = '3';
+    first.dispatchEvent(new Event('change'));
+    expect(app.state.skirmish.seats[1].aiDifficulty).toBe(3);
+    expect(app.state.skirmish.seats[2].aiDifficulty).toBe(0);
     // All 12 seats get distinct colors from the extended palette
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(12);
 
@@ -518,7 +574,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(12);
 
     // Start Skirmish and Change Map live cleanly in the bottom action bar outside the glass panels;
-    // More Options sits quietly inside the recessed options panel instead of crowding the CTA bar.
+    // Keep More Options in the map panel and outside its scrolling content.
     const skFooter = document.getElementById('skirmish-footer-actions')!;
     const skStartBtn = document.getElementById('skirmish-spawn-btn')!;
     const skChangeMapBtn = document.getElementById('sk-change-map')!;
@@ -528,7 +584,8 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(skFooter.contains(skStartBtn)).toBe(true);
     expect(skFooter.contains(skChangeMapBtn)).toBe(true);
     expect(skFooter.contains(skMoreOptsBtn)).toBe(false);
-    expect(skMoreOptsBtn.closest('.recessed-panel')).not.toBeNull();
+    expect(skMoreOptsBtn.closest('.rule-strip')?.closest('.floating-glass')).not.toBeNull();
+    expect(skMoreOptsBtn.closest('[data-scroll-key="sk-options-scroll"]')).toBeNull();
 
     // Open Skirmish Change Map picker modal, star favorite, filter favorites, and switch to 4P map
     document.querySelector<HTMLButtonElement>('#sk-change-map')!.click();
@@ -577,7 +634,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     runTeamTool('colors');
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(4);
 
-    // Core YR match options stay inline while mode header, tech level, and niche toggles live in More Options modal
+    // Core match options stay inline while mode and additional rules live in More Options.
     for (const hiddenInlineId of [
       'sk-mode-sel',
       'sk-tech',
@@ -600,28 +657,29 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(document.querySelector<HTMLElement>('[data-scroll-key="sk-roster-scroll"]')!.scrollTop).toBe(185);
     expect(document.querySelector<HTMLElement>('[data-scroll-key="sk-options-scroll"]')!.scrollTop).toBe(92);
 
-    // Open More Options covering the entire right panel (including the map) to adjust Tech Level and Additional Rules
+    // An older preset can still supply a tech level without exposing an editor.
+    app.state.skirmish.techLevel = 8;
     document.getElementById('sk-more-options-btn')!.click();
     assertNoDuplicateIds('skirmish-more-options-inline');
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('.map-art-frame')).toBeNull();
-    const techSel = document.querySelector<HTMLSelectElement>('.recessed-panel #sk-tech')!;
-    expect(techSel).not.toBeNull();
-    techSel.value = '8';
-    techSel.dispatchEvent(new Event('change'));
-    expect(app.state.skirmish.techLevel).toBe(8);
+    expect(document.getElementById('sk-tech')).toBeNull();
+    expect(document.getElementById('sk-mode-sel')).not.toBeNull();
     const fogCb = document.querySelector<HTMLInputElement>('.recessed-panel #sk-opt-fog')!;
     fogCb.checked = true;
     fogCb.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.fogOfWar).toBe(true);
     document.getElementById('sk-more-options-back')!.click();
-    expect(document.getElementById('sk-tech')).toBeNull();
+    expect(document.getElementById('sk-mode-sel')).toBeNull();
     expect(document.querySelector('.map-art-frame')).not.toBeNull();
-    // Active non-default rules render as compact summary pills in the options box
+    // The first active rule remains visible alongside the count of other changes.
     const pillTexts = Array.from(document.querySelectorAll<HTMLElement>('[data-sk-open-more]')).map((el) =>
       el.textContent?.trim()
     );
     expect(pillTexts).toContain('TL 8');
+    const summary = document.getElementById('sk-more-options-btn')!;
+    expect(summary.querySelector('.rule-count')?.textContent).toBe('+1');
+    expect(summary.title).toContain('Fog of War');
 
     mocks.isTauriRuntime.mockReturnValue(true);
     mocks.launchSkirmish.mockResolvedValueOnce({
@@ -647,6 +705,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
         buildOffAlly: true,
         crates: true,
         superweapons: true,
+        techLevel: 8,
       })
     );
   });
@@ -866,8 +925,14 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     const sliders = document.querySelectorAll<HTMLInputElement>('[data-rm-adv]');
     expect(sliders.length).toBe(12);
     const techSlider = document.querySelector<HTMLInputElement>('[data-rm-adv="techBuildings"]')!;
+    const generatorBody = techSlider.closest('.overflow-y-auto')!;
+    expect(generatorBody).not.toBeNull();
+    expect(generatorBody.contains(document.getElementById('rm-run'))).toBe(false);
+    expect(generatorBody.contains(document.getElementById('rm-cancel'))).toBe(false);
+    expect(techSlider.style.getPropertyValue('--pos')).toBe('0%');
     techSlider.value = '65';
     techSlider.dispatchEvent(new Event('input'));
+    expect(techSlider.style.getPropertyValue('--pos')).toBe('65%');
     expect(document.querySelector('[data-rm-adv-val="techBuildings"]')?.textContent).toBe('65%');
 
     // Click Generate for room target -> sends all 12 advanced fields + time/resources, records History, applies to room
@@ -898,13 +963,14 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect((document.getElementById('rm-players') as HTMLSelectElement).value).toBe('30');
     app.closeModal();
 
-    // 2. Online Map Gallery Categories: 8 curated folders + All Maps + player filter
+    // Online collections and independent battlefield size and capacity filters
     app.state.online.catalog = {
       revision: 12,
       total: 3,
       maps: [
         {
-          sha256: 'aaaa1111bbbb2222',
+          sha256: '8a6c888c5035377291c0adc873a8677a59d222a3b6bff150fc7b5266bd769903',
+          dimensions: [64, 64],
           name: 'Red Alert Duel',
           fileName: 'duel_map.map',
           byteLength: 12000,
@@ -915,6 +981,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
         {
           sha256: 'cccc3333dddd4444',
           name: 'Pacific Armada',
+          dimensions: [200, 200],
           fileName: 'pacific.map',
           byteLength: 48000,
           players: 8,
@@ -936,14 +1003,30 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     app.setTopSection('library', 'maps');
     assertNoDuplicateIds('map-library-online-categories');
     const catBtns = document.querySelectorAll<HTMLButtonElement>('[data-ml-online-cat]');
-    expect(catBtns.length).toBe(8); // All + 7 meaningful Online Library categories
+    expect(catBtns.length).toBe(8);
+    expect(catBtns[0].textContent).toContain('Commander’s Choice');
+    catBtns[0].click();
+    expect(document.querySelectorAll('[data-online-card-sha]').length).toBe(1);
+    const size = document.querySelector<HTMLSelectElement>('#ml-online-size')!;
+    size.value = 'huge';
+    size.dispatchEvent(new Event('change'));
+    expect(app.state.onlineMapCategory).toBe('all');
+    expect(document.getElementById('main-stage')!.textContent).toContain('Pacific Armada');
+    expect(document.getElementById('main-stage')!.textContent).not.toContain('Red Alert Duel');
+    const resetSize = document.querySelector<HTMLSelectElement>('#ml-online-size')!;
+    resetSize.value = 'all';
+    resetSize.dispatchEvent(new Event('change'));
     expect(document.querySelector('[data-ml-online-cat="navalwar"]')?.textContent).toContain('1');
     document.querySelector<HTMLButtonElement>('[data-ml-online-cat="navalwar"]')!.click();
+    const { createInitialLauncherState } = await import('../state/store');
+    expect(createInitialLauncherState().onlineMapCategory).toBe('navalwar');
     expect(document.getElementById('main-stage')!.textContent).toContain('Pacific Armada');
     expect(document.getElementById('main-stage')!.textContent).not.toContain('Red Alert Duel');
     // Reset category and test player filter
     document.querySelector<HTMLButtonElement>('[data-ml-online-cat="all"]')!.click();
-    document.querySelector<HTMLButtonElement>('[data-ml-online-players="2"]')!.click();
+    const capacity = document.querySelector<HTMLSelectElement>('#ml-online-players')!;
+    capacity.value = '2';
+    capacity.dispatchEvent(new Event('change'));
     expect(document.getElementById('main-stage')!.textContent).toContain('Red Alert Duel');
     expect(document.getElementById('main-stage')!.textContent).not.toContain('Pacific Armada');
 
@@ -1301,6 +1384,20 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
         modifiedEpochMs: 1700000000000,
       },
     ];
+    const { findLocalMapForOnlineEntry } = await import('../views/mapLibrary');
+    const copy = { ...app.state.localMaps[0], path: '/Maps/Pack A/duel.map' };
+    const variant = { ...copy, path: '/Maps/Pack B/duel.map' };
+    const entry = {
+      sha256: shaMismatch, fileName: 'duel.map', name: 'Duel', byteLength: 50000,
+      players: 2, categories: [], installed: false,
+    };
+    app.state.localMaps.push(copy, variant);
+    expect(findLocalMapForOnlineEntry(entry)).toBeNull();
+    app.state.mapCardPreviews[variant.path] = {
+      path: variant.path, sha256: shaMismatch, kind: 'none', dataUrl: null, markers: [],
+    };
+    expect(findLocalMapForOnlineEntry(entry)?.path).toBe(variant.path);
+    app.state.localMaps.splice(-2);
     app.state.mapCardPreviews['/Maps/duel-aabbccdd.map'] = {
       path: '/Maps/duel-aabbccdd.map',
       sha256: shaCollide,
@@ -1426,7 +1523,8 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(mocks.launchReplay).toHaveBeenCalledWith(
       '/usr/local/bin/vera20k',
       '/Games/RA2',
-      '/Downloads/tournament_final.json.gz'
+      '/Downloads/tournament_final.json.gz',
+      undefined
     );
 
     // 5. Native drop of mixed .map + .json.gz imports maps AND launches replay
@@ -1452,7 +1550,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     capturedDragCb!({ type: 'drop', paths: ['/Downloads/Heck_Frozen.map', '/Downloads/match2.json'] });
     await flushAsync();
     expect(mocks.importMapFiles).toHaveBeenCalledWith('/usr/local/bin/vera20k', ['/Downloads/Heck_Frozen.map']);
-    expect(mocks.launchReplay).toHaveBeenCalledWith('/usr/local/bin/vera20k', '/Games/RA2', '/Downloads/match2.json');
+    expect(mocks.launchReplay).toHaveBeenCalledWith('/usr/local/bin/vera20k', '/Games/RA2', '/Downloads/match2.json', undefined);
 
     // 6. HTML5 non-file drag (e.g. text/seat) is ignored; HTML5 external file drag shows overlay; Escape dismisses
     const textDrag = new Event('dragenter', { cancelable: true }) as Event & { dataTransfer?: unknown };
@@ -1684,12 +1782,13 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
 
     const getOnlineShas = () =>
       Array.from(document.querySelectorAll<HTMLElement>('[data-online-card-sha]')).map((el) => el.dataset.onlineCardSha);
-    expect(getOnlineShas()).toEqual(['2'.repeat(64), '3'.repeat(64), '1'.repeat(64)]);
+    expect(getOnlineShas()).toEqual(['3'.repeat(64), '2'.repeat(64), '1'.repeat(64)]);
 
     const onlineSortSel = document.getElementById('ml-online-sort') as HTMLSelectElement;
-    onlineSortSel.value = 'players';
+    expect(onlineSortSel.value).toBe('players');
+    onlineSortSel.value = 'name';
     onlineSortSel.dispatchEvent(new Event('change'));
-    expect(getOnlineShas()).toEqual(['3'.repeat(64), '2'.repeat(64), '1'.repeat(64)]);
+    expect(getOnlineShas()).toEqual(['2'.repeat(64), '3'.repeat(64), '1'.repeat(64)]);
 
     const onlineSortSel2 = document.getElementById('ml-online-sort') as HTMLSelectElement;
     onlineSortSel2.value = 'recent';

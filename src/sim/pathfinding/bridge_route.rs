@@ -160,7 +160,11 @@ impl Span {
                 }
                 // A column at the opposite ramp can receive its order
                 // after this approach has already started.
-                if !deck && going == p && a.abs_diff(ramp) <= 5 && side.abs_diff(self.center) <= 1 {
+                if !deck
+                    && going == p
+                    && a.abs_diff(ramp) <= LOOK_PAST_RAMP
+                    && side.abs_diff(self.center) <= 1
+                {
                     waiting += 1;
                     if waiting >= 2 {
                         return true;
@@ -173,7 +177,7 @@ impl Span {
 
     pub(super) fn entrance(&self, direction: (i32, i32)) -> Option<(Point, i32, usize)> {
         let (dx, dy) = direction;
-        if !self.opposing || self.vertical != (dx == 0) || dx + dy != self.advance {
+        if self.advance == 0 || self.vertical != (dx == 0) || dx + dy != self.advance {
             return None;
         }
         let first = if self.advance > 0 {
@@ -184,7 +188,7 @@ impl Span {
         Some((
             self.project((first, self.center)),
             i32::from(self.high - self.low),
-            self.width(),
+            if self.opposing { self.width() } else { 3 },
         ))
     }
 

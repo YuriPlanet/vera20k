@@ -357,6 +357,56 @@ fn ares_country_catalog_sorts_hides_and_exposes_flag_and_status() {
     );
 }
 
+#[test]
+fn vera_seat_can_share_a_team_with_brutal_and_load_back_into_skirmish() {
+    use crate::skirmish_launch::AiDifficulty;
+    let maps = [test_map_entry_with_starts("four.map", 4)];
+    let modes = stock_skirmish_modes();
+    let mut shell = controlled_country_shell();
+    repair_teams_for_selected_mode(&mut shell, &modes);
+    initialize_rows_for_selected_map(&mut shell, &maps);
+    let kinds = [
+        SkirmishAiRowType::None,
+        SkirmishAiRowType::Easy,
+        SkirmishAiRowType::Normal,
+        SkirmishAiRowType::Hard,
+        SkirmishAiRowType::Vera,
+    ];
+    let choices = combo_items(&shell, &maps, SkirmishComboId::AiType(0));
+    assert!(choices.starts_with(&kinds.map(SkirmishComboItem::AiType)));
+    assert_eq!(SkirmishAiRowType::Vera.label().1, "VERA AI");
+    for (row, kind) in [SkirmishAiRowType::Hard, SkirmishAiRowType::Vera]
+        .into_iter()
+        .enumerate()
+    {
+        apply_combo_selection_for_test(
+            &mut shell,
+            SkirmishComboId::AiType(row),
+            SkirmishComboItem::AiType(kind),
+        );
+        apply_combo_selection_for_test(
+            &mut shell,
+            SkirmishComboId::Team(row + 1),
+            SkirmishComboItem::Team(1),
+        );
+    }
+    let saved = SkirmishSavedSetup::capture(&shell, &maps);
+    apply_combo_selection_for_test(
+        &mut shell,
+        SkirmishComboId::AiType(1),
+        SkirmishComboItem::AiType(SkirmishAiRowType::Easy),
+    );
+    saved.apply(&mut shell, &maps);
+    let session = launch_session(&shell, &maps, &modes, false).unwrap();
+    assert_eq!(session.opponents[0].difficulty, AiDifficulty::Hard);
+    assert_eq!(session.opponents[1].difficulty, AiDifficulty::Vera);
+    assert_eq!(
+        session.opponents[1].team,
+        crate::skirmish_launch::LaunchTeam::Team(1)
+    );
+    assert_eq!(session.opponents[0].team, session.opponents[1].team);
+}
+
 /// VERA's last setup goes back on the page as it was kept, clearing the
 /// page's own claims first; a saved choice the page does not offer leaves
 /// Random.

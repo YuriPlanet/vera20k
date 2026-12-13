@@ -9,10 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::config_toml::{
-    build_config_toml, build_config_toml_with_settings, patch_config_toml_with_settings,
-    BUNDLE_CONFIG_BAK,
-};
+use super::settings::{game_directory, launch_settings};
 use super::ipc_types::{GeneratedMapResult, ProbeReport, VeraVersionReport};
 use super::spawn_ini::{build_random_map_sed, GenerateMapRequest};
 
@@ -473,18 +470,13 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, 
 
     let work_dir = app_data_dir().join("runs").join("gen-map");
     fs::create_dir_all(&work_dir).map_err(|e| format!("Failed to create gen-map dir: {e}"))?;
-    fs::write(
-        work_dir.join("config.toml"),
-        build_config_toml(&req.ra2_dir, None),
-    )
-    .map_err(|e| format!("Failed to write gen-map config.toml: {e}"))?;
-
     let out_dir = app_data_dir().join("generated-maps");
     fs::create_dir_all(&out_dir)
         .map_err(|e| format!("Failed to create generated-maps dir: {e}"))?;
 
     let ts = now_unix_ms();
     let mut cmd = new_headless_command(&req.vera_bin);
+    game_directory(&mut cmd, &req.vera_bin, &req.ra2_dir);
     cmd.current_dir(&work_dir);
 
     let out_filename: String;
@@ -625,11 +617,6 @@ fn read_latest_log_tail(work_dir: &Path, max_lines: usize) -> Option<String> {
     Some(lines[start..].join("\n"))
 }
 
-struct BundleConfigBackup {
-    config_path: PathBuf,
-    backup_path: PathBuf,
-}
-
 /// Manages staging, spawning, waiting, cleanup, and `engine-started` / `engine-exited` events
 /// for `-SPAWN` and direct launches.
 #[allow(clippy::too_many_arguments)]
@@ -691,57 +678,12 @@ pub fn spawn_engine_managed_with_room(
 
     let launcher_cfg = crate::config::load_config();
     let use_bundle_dir = is_macos_app_bundle_exe(exe_path);
-    let mut config_backup: Option<BundleConfigBackup> = None;
 
     let work_dir_res: Result<PathBuf, String> = if use_bundle_dir {
         (|| {
             let dir = vera_data_dir(Some(vera_bin));
             fs::create_dir_all(&dir)
                 .map_err(|e| format!("Failed to create VERA20k data dir: {e}"))?;
-
-            let cfg_path = dir.join("config.toml");
-            let bak_path = dir.join(BUNDLE_CONFIG_BAK);
-            if !cfg_path.is_file() {
-                fs::write(
-                    &cfg_path,
-                    build_config_toml_with_settings(
-                        ra2_dir,
-                        None,
-                        Some(&launcher_cfg.player_name),
-                        &launcher_cfg.engine_settings,
-                    ),
-                )
-                .map_err(|e| format!("Failed to write initial config.toml: {e}"))?;
-            } else {
-                let orig_bytes = fs::read(&cfg_path)
-                    .map_err(|e| format!("Failed to read config.toml for backup: {e}"))?;
-                let orig_text = String::from_utf8_lossy(&orig_bytes);
-                let patched = patch_config_toml_with_settings(
-                    &orig_text,
-                    ra2_dir,
-                    Some(&launcher_cfg.player_name),
-                    &launcher_cfg.engine_settings,
-                );
-                if patched != orig_text.as_ref() {
-                    // Persist backup to disk first so a launcher crash can never lose config.toml.
-                    if !bak_path.is_file() {
-                        fs::write(&bak_path, &orig_bytes)
-                            .map_err(|e| format!("Failed to write config.toml backup: {e}"))?;
-                    }
-                    let backup = BundleConfigBackup {
-                        config_path: cfg_path.clone(),
-                        backup_path: bak_path.clone(),
-                    };
-                    if let Err(e) = fs::write(&cfg_path, patched) {
-                        if let Ok(bytes) = fs::read(&bak_path) {
-                            let _ = fs::write(&cfg_path, bytes);
-                        }
-                        let _ = fs::remove_file(&bak_path);
-                        return Err(format!("Failed to write temporary config.toml: {e}"));
-                    }
-                    config_backup = Some(backup);
-                }
-            }
 
             let _ = fs::remove_file(dir.join("spawn_result.json"));
             Ok(dir)
@@ -752,15 +694,6 @@ pub fn spawn_engine_managed_with_room(
             let dir = runs_root.join(format!("spawn-{}", now_unix_ms()));
             fs::create_dir_all(&dir).map_err(|e| format!("Failed to create run dir: {e}"))?;
             prune_old_runs(&runs_root, "spawn-", KEPT_RUNS);
-            let mut config = build_config_toml_with_settings(
-                ra2_dir,
-                mod_folder,
-                Some(&launcher_cfg.player_name),
-                &launcher_cfg.engine_settings,
-            );
-            super::options::inherit_profile(vera_bin, &mut config)?;
-            fs::write(dir.join("config.toml"), config)
-                .map_err(|e| format!("Failed to write run config.toml: {e}"))?;
             Ok(dir)
         })()
     };
@@ -768,7 +701,7 @@ pub fn spawn_engine_managed_with_room(
     let work_dir = match work_dir_res {
         Ok(d) => d,
         Err(e) => {
-            cleanup_staged_files(&vera_data_dir(Some(vera_bin)), false, false, use_bundle_dir, config_backup);
+            cleanup_staged_files(&vera_data_dir(Some(vera_bin)), false, false, use_bundle_dir);
             running.cancel_reservation();
             return Err(e);
         }
@@ -798,12 +731,14 @@ pub fn spawn_engine_managed_with_room(
     })();
 
     if let Err(err) = stage_result {
-        cleanup_staged_files(&work_dir, staged_spawn, staged_map, use_bundle_dir, config_backup);
+        cleanup_staged_files(&work_dir, staged_spawn, staged_map, use_bundle_dir);
         running.cancel_reservation();
         return Err(err);
     }
 
     let mut cmd = Command::new(vera_bin);
+    game_directory(&mut cmd, vera_bin, ra2_dir);
+    launch_settings(&mut cmd, &launcher_cfg.player_name, &launcher_cfg.engine_settings);
     cmd.current_dir(&work_dir);
     let mut preview_parts = vec![format!("\"{vera_bin}\"")];
     if let Some(m) = mod_folder.filter(|s| !s.trim().is_empty()) {
@@ -827,7 +762,7 @@ pub fn spawn_engine_managed_with_room(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            cleanup_staged_files(&work_dir, staged_spawn, staged_map, use_bundle_dir, config_backup);
+            cleanup_staged_files(&work_dir, staged_spawn, staged_map, use_bundle_dir);
             running.cancel_reservation();
             return Err(format!("Failed to launch VERA20k: {e}"));
         }
@@ -955,7 +890,6 @@ pub fn spawn_engine_managed_with_room(
             staged_spawn,
             staged_map,
             use_bundle_dir,
-            config_backup,
         );
         if let Ok(mut exited) = exited_gate.lock() {
             *exited = true;
@@ -998,7 +932,6 @@ fn cleanup_staged_files(
     staged_spawn: bool,
     staged_map: bool,
     use_bundle_dir: bool,
-    config_backup: Option<BundleConfigBackup>,
 ) {
     if staged_spawn {
         let _ = fs::remove_file(work_dir.join("spawn.ini"));
@@ -1007,13 +940,7 @@ fn cleanup_staged_files(
     if staged_map && use_bundle_dir {
         let _ = fs::remove_file(work_dir.join("spawnmap.ini"));
     }
-    if let Some(backup) = config_backup {
-        if let Ok(bytes) = fs::read(&backup.backup_path) {
-            if fs::write(&backup.config_path, bytes).is_ok() {
-                let _ = fs::remove_file(&backup.backup_path);
-            }
-        }
-    }
+
 }
 
 /// Terminates the currently running VERA20k child process, if any.

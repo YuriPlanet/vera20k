@@ -29,8 +29,6 @@ thread_local! {
     static SPAWN_ACTIONS: RefCell<std::collections::VecDeque<crate::app::SpawnAction>> =
         const { RefCell::new(std::collections::VecDeque::new()) };
     static MUSIC: RefCell<Option<crate::audio::music::MusicPlayer>> = const { RefCell::new(None) };
-    /// The mod folder the next launch plays (`set_mod`); `None` is the original game.
-    static MOD: RefCell<Option<String>> = const { RefCell::new(None) };
     /// A file arriving in parts (`import_begin`, `import_part`).
     static PENDING: RefCell<Option<PendingImport>> = const { RefCell::new(None) };
     static SFX: RefCell<Option<crate::audio::sfx::SfxPlayer>> = const { RefCell::new(None) };
@@ -240,7 +238,7 @@ fn relative_path(name: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Where the retail files are, config.toml's `ra2_dir` (`config_text`).
+/// Where the retail files are, the browser's fixed asset root.
 const RETAIL_DIRECTORY: &str = "/retail";
 
 /// Open the retail files the next games read, on demand, from the page's
@@ -299,9 +297,7 @@ pub fn import_spawn_file(name: &str, bytes: Vec<u8>) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// A mod's folder name in the in-memory Mods folder, as config.toml's
-/// `[paths] mod` names it: one plain folder, nothing a TOML string or a path
-/// would read differently.
+/// One plain folder in the browser's in-memory Mods directory.
 fn mod_folder(folder: &str) -> Result<(), JsValue> {
     if folder.is_empty()
         || folder.len() > 64
@@ -346,8 +342,8 @@ pub fn import_mod_file(folder: &str, name: &str, bytes: Vec<u8>) -> Result<(), J
 pub fn remove_mod(folder: &str) -> Result<u32, JsValue> {
     mod_folder(folder)?;
     idle("Remove mod files")?;
-    if MOD.with(|slot| slot.borrow().as_deref() == Some(folder)) {
-        MOD.with(|slot| *slot.borrow_mut() = None);
+    if crate::util::config::web_mod().as_deref() == Some(folder) {
+        crate::util::config::set_web_mod(None);
     }
     let path = format!("{}/{folder}", crate::util::config::WEB_MODS_DIR);
     Ok(crate::util::file_system::forget_tree(path) as u32)
@@ -355,14 +351,14 @@ pub fn remove_mod(folder: &str) -> Result<u32, JsValue> {
 
 /// The mod the next `start_spawn`, `start_game` or `probe` plays: a folder
 /// imported with `import_mod_file`, or none for the original game. It reads
-/// as config.toml's `[paths] mod` does on the desktop (app::mods).
+/// as VERA.INI's `[Paths] Mod` does on the desktop (app::mods).
 #[wasm_bindgen]
 pub fn set_mod(folder: Option<String>) -> Result<(), JsValue> {
     if let Some(folder) = &folder {
         mod_folder(folder)?;
     }
     idle("Choose the mod")?;
-    MOD.with(|slot| *slot.borrow_mut() = folder);
+    crate::util::config::set_web_mod(folder);
     Ok(())
 }
 
@@ -675,7 +671,6 @@ pub fn version() -> String {
 #[wasm_bindgen]
 pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
     let error = |error: anyhow::Error| JsValue::from_str(&format!("{error:#}"));
-    install_config();
     let map = match map_name {
         Some(name) => {
             relative_path(&name)?;
@@ -695,7 +690,7 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         profile.personal_rules(),
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         map.as_deref(),
-        // The mod `set_mod` chose, as config.toml names it on the desktop.
+        // The mod `set_mod` chose, as VERA.INI names it on the desktop.
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
         // The Ares setting the browser's VERA.INI holds, as its start reads it.
@@ -716,7 +711,6 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
 /// thread reads the retail files (`retail_reader`).
 #[wasm_bindgen(unchecked_return_type = "Promise<{ report: string; bytes: Uint8Array }>")]
 pub fn generate_map(input: String) -> js_sys::Promise {
-    install_config();
     let map = crate::util::config::GameConfig::load()
         .and_then(|config| crate::app::random_map_file::generate_from_game(&config, None, &input))
         .map_err(|error| format!("{error:#}"));
@@ -741,20 +735,6 @@ fn generated_map(
         &js_sys::Uint8Array::from(map.bytes.as_slice()),
     )?;
     Ok(value.into())
-}
-
-fn install_config() {
-    crate::util::file_system::import_file("/config.toml", config_text().into_bytes());
-}
-
-/// The config.toml the next launch reads: the imported game folder, and the
-/// mod `set_mod` chose (its name holds nothing to escape: `mod_folder`).
-fn config_text() -> String {
-    let mut text = format!("[paths]\nra2_dir = \"{RETAIL_DIRECTORY}\"\n");
-    if let Some(folder) = MOD.with(|slot| slot.borrow().clone()) {
-        text.push_str(&format!("mod = \"{folder}\"\n"));
-    }
-    text
 }
 
 fn run(
@@ -784,7 +764,6 @@ fn run(
     LIFECYCLE
         .with(|slot| slot.borrow_mut().start(external))
         .map_err(|error| JsValue::from_str(&error))?;
-    install_config();
     host::set_wake_proxy(event_loop.create_proxy());
     crate::render::web_host::set_canvas(Some(canvas));
     host::set_status_callback(on_status);

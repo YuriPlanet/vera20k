@@ -24,12 +24,58 @@ that game's profile. Quick settings and the individual pages share one draft.
 Apply saves the draft. Discard restores the last saved values. Launcher music,
 UI scale and the five launch overrides remain independent.
 
+The logo returns to Home. On the first visit, Home helps players find the
+game and their original files. Game setup lists missing archives. Quick
+actions (Ctrl+K or ⌘K) opens a searchable list of destinations and commands.
+The launcher remembers the last page opened.
+Hosts return to the lobby list after restarting, never to a stale room.
+
+Launcher settings group appearance, menu music, alerts, updates and Discord
+separately. Game setup expands paths when files are missing. Search in Game
+Options includes the categories under More settings.
+
+Both map pickers filter by player count. Hover over a row or focus it with
+the keyboard to preview a map, then select it. A room password is optional.
+Turning off Require password clears the entry before creating the room.
+
+* **Campaign** remembers the mission selection, speed, difficulty and cheats.
+* **Skirmish** keeps its own speed, rules, map, roster and cheats. More Options
+  includes Original AI when supported by the game. Presets apply match rules
+  across maps, keeping the players, AI type and cheats. Saving with an existing
+  name offers Replace. Restore defaults also clears cheats and Original AI.
+* **Multiplayer** remembers locally edited custom room rules. Joining a room
+  respects the host and reopening keeps room settings. Quick Match remembers
+  preferred country and color independently of the host's fixed rules.
+  The Ready count includes players and spectators. The roster shows who
+  needs a map, is downloading one or is still syncing. Clients that do
+  not report transfers may show Needs map or Syncing until verification.
+  The lobby supplies the base Rules, Art, AI and game mode INIs. If the
+  lobby still finds a gameplay difference, hover over **Game data differs**
+  in the roster. Version conflicts appear in room chat with details.
+  Use Retry sync if your local game check failed.
+
+The launcher imports unset offline preferences from the game once. Changes to
+the game's own menu defaults do not replace saved setups. Engines supporting
+`OfflineCheats` also allow distinct cheat settings for the two offline modes.
+The settings search covers game controls and links to the play modes. Shared
+offline rules, graphics, audio and key bindings stay in the game profile.
+Rematches reuse the launched speed, difficulty and offline cheat setting.
+
 The desktop command `vera20k --probe --options` prints a read-only JSON snapshot.
 The launcher passes the same game path, mod and caption language as its normal
 probe. Adding `--stdin` reads one versioned JSON request, bounded at 256 KiB.
 Version 1 accepts monitor dimensions and scale factors, optional `keyboard`
 discovery and optional edits. The normal probe carries no preference data.
 Older games reject the new switch without starting a game window.
+
+For startup and game exit, `{"version":1,"defaultsOnly":true}` reads just
+`matchDefaults`. Its `gameSpeed` is the stored launch code and `difficulty`
+is the campaign level (0–2). The optional `offlineCheats` field indicates the
+engine accepts the offline launch override. The optional `originalAi` field
+reflects the game profile. Changing it refreshes the rules before play.
+Full snapshots include these values too.
+The launcher can also read the original version 1 sliders. Games without
+the options command retain the previous launcher setup.
 
 Edits need the revision returned by the snapshot. For example, a request to
 set music to 60% and battle zoom to 150% looks like this.

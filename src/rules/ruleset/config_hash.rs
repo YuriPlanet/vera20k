@@ -19,6 +19,23 @@ impl RuleSet {
     /// it across platforms, so it folds with the portable
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
+        self.config_hash_with_pathfinder(
+            self.general.astar_corridor.then_some(b"astar-corridor-v19"),
+        )
+    }
+
+    /// The preceding save writer used the original routes unless the saved
+    /// rules explicitly enabled the corridor. Validate the entire old digest
+    /// before upgrading a player save. Live matches and replays use the current one.
+    pub fn matches_previous_pathfinder_save(&self, ini: &super::IniFile, saved: u64) -> bool {
+        let enabled = ini
+            .section_or_empty("General")
+            .read_bool("AStarCorridor", false);
+        self.general.astar_corridor
+            && self.config_hash_with_pathfinder(enabled.then_some(b"astar-corridor-v18")) == saved
+    }
+
+    fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
@@ -2306,8 +2323,8 @@ impl RuleSet {
             b"per-factory-queues".hash(&mut hasher);
         }
         // Routes and the number of re-paths answered in a frame can change.
-        if self.general.astar_corridor {
-            b"astar-corridor-v17".hash(&mut hasher);
+        if let Some(tag) = pathfinder {
+            tag.hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.

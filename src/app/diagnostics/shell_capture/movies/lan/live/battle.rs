@@ -4189,6 +4189,7 @@ fn cameo(capture: &mut dyn ShellCaptureHost, type_id: &str, right: bool) -> Resu
             type_id: type_id.into(),
             right,
             shift: false,
+            endless: false,
             at_build_limit: false,
         },
     );

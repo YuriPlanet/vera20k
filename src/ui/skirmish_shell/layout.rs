@@ -454,6 +454,7 @@ pub struct ChooseMapModalLayout {
     pub screen: RectPx,
     pub dialog: RectPx,
     pub mode_list: RectPx,
+    pub map_filters: [RectPx; 2],
     pub map_list: RectPx,
     /// VERA: the search box between the Game Map heading and the map list,
     /// framed like the list. `0x6B` has none; its list starts where the box
@@ -815,6 +816,7 @@ pub fn compute_wide_choose_map_layout(
         list.h += longer;
     }
     page.map_search = page.map_search.translate(dx, 0);
+    page.map_filters = page.map_filters.map(|rect| rect.translate(dx, 0));
 
     page.preview = wide_side_preview(left);
     let menu = crate::ui::main_menu_shell::compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
@@ -848,7 +850,7 @@ fn wide_side_preview(left: i32) -> RectPx {
     let page = compute_choose_map_modal_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
     let lists_w = page.map_list.x + page.map_list.w - page.mode_list.x;
     let x = left + lists_w + WIDE_CHOOSER_GAP;
-    let y = page.mode_list.y;
+    let y = page.map_search.y;
     RectPx::new(x, y, left + WIDE_W - x, WIDE_CHOOSER_PREVIEW_H)
 }
 
@@ -1008,6 +1010,12 @@ pub fn compute_choose_map_modal_layout(screen_w: u32, screen_h: u32) -> ChooseMa
     let (screen_w, screen_h) = (screen_w as i32, screen_h as i32);
     // `0x6B`'s map list window; VERA's search box takes its top.
     let map_list = child_window(225, 78, 130, 211);
+    let mut mode_list = widen_left(child_window(77, 78, 130, 211));
+    let width = (mode_list.w - 6) / 2;
+    let map_filters =
+        [0, width + 6].map(|dx| RectPx::new(mode_list.x + dx, mode_list.y, width, COMBO_FACE_H));
+    mode_list.y += COMBO_FACE_H + 3;
+    mode_list.h -= COMBO_FACE_H + 3;
     let map_list = RectPx::new(map_list.x, map_list.y, map_list.w + LIST_WIDEN, map_list.h);
 
     let mut rects = layout_data::place(
@@ -1025,7 +1033,8 @@ pub fn compute_choose_map_modal_layout(screen_w: u32, screen_h: u32) -> ChooseMa
         scale: crate::ui::shell::geom::RETAIL_SCALE,
         screen: RectPx::new(0, 0, screen_w, screen_h),
         dialog: RectPx::new(0, 0, screen_w, screen_h),
-        mode_list: widen_left(child_window(77, 78, 130, 211)),
+        mode_list,
+        map_filters,
         map_list: RectPx::new(
             map_list.x,
             map_list.y + MAP_SEARCH_LIST_SHIFT,
@@ -1177,6 +1186,8 @@ pub struct SavedSeedLayout {
     /// VERA's Setups page only: Load and Delete under the action, Save.
     pub load: Option<RectPx>,
     pub delete: Option<RectPx>,
+    /// Only on Single Player's Load Saved Game page.
+    pub replays: Option<RectPx>,
     pub back: RectPx,
     pub blank: RectPx,
 }
@@ -1215,6 +1226,7 @@ pub fn compute_saved_seed_layout(
         convert: None,
         load: None,
         delete: None,
+        replays: None,
         back: at(0x686),
         blank: at(0x695),
     }
@@ -1241,7 +1253,7 @@ scaled_rects!(SkirmishShellLayout {
 });
 scaled_rects!(ChooseMapModalLayout {
     [scale, screen]
-    dialog, mode_list, map_list, map_search, title, status_help, preview, rects
+    dialog, mode_list, map_filters, map_list, map_search, title, status_help, preview, rects
 });
 scaled_rects!(RandomMapSetupLayout {
     [scale, screen]
@@ -1250,7 +1262,7 @@ scaled_rects!(RandomMapSetupLayout {
 });
 scaled_rects!(SavedSeedLayout {
     [scale, screen]
-    dialog, title, prompt, list, name_edit, action, convert, load, delete, back, blank
+    dialog, title, prompt, list, name_edit, action, convert, load, delete, replays, back, blank
 });
 
 /// The `0x102` common shell on the mapping a page already holds: the retail
@@ -1382,7 +1394,9 @@ mod tests {
         assert_eq!(layout.screen, RectPx::new(0, 0, 800, 600));
         assert_eq!(layout.dialog, RectPx::new(0, 0, 800, 600));
         // VERA: 20 px wider than `0x6B`'s 196, to the left.
-        assert_eq!(layout.mode_list, RectPx::new(96, 127, 216, 344));
+        assert_eq!(layout.mode_list, RectPx::new(96, 154, 216, 317));
+        assert_eq!(layout.map_filters[0], RectPx::new(96, 127, 105, 24));
+        assert_eq!(layout.map_filters[1], RectPx::new(207, 127, 105, 24));
         // VERA: the search box takes the top 20 px of `0x6B`'s 344 px list.
         assert_eq!(layout.map_list, RectPx::new(338, 147, 216, 324));
         assert_eq!(layout.rect(0x6C5), RectPx::new(644, 199, 156, 42));
@@ -1392,7 +1406,7 @@ mod tests {
         assert_eq!(layout.rect(0x7130), RectPx::new(120, 33, 386, 20));
         assert_eq!(layout.rect(0x7131), RectPx::new(96, 98, 215, 16));
         assert_eq!(layout.rect(0x7132), RectPx::new(338, 98, 215, 16));
-        // The box's top is the game-type list's; its frame meets the map list's.
+        // The box's top aligns with the filters; its frame meets the map list's.
         assert_eq!(layout.map_search, RectPx::new(338, 127, 216, 17));
         assert_eq!(layout.rect(0x7120), RectPx::new(644, 283, 156, 42));
         assert_eq!(layout.status_help, RectPx::new(10, 578, 456, 21));
@@ -1406,7 +1420,9 @@ mod tests {
         assert_eq!(layout.screen, RectPx::new(0, 0, 1024, 768));
         assert_eq!(layout.dialog, RectPx::new(0, 0, 1024, 768));
         // VERA: 20 px wider than `0x6B`'s 196, to the left.
-        assert_eq!(layout.mode_list, RectPx::new(96, 127, 216, 344));
+        assert_eq!(layout.mode_list, RectPx::new(96, 154, 216, 317));
+        assert_eq!(layout.map_filters[0], RectPx::new(96, 127, 105, 24));
+        assert_eq!(layout.map_filters[1], RectPx::new(207, 127, 105, 24));
         assert_eq!(layout.map_list, RectPx::new(338, 147, 216, 324));
         assert_eq!(layout.rect(0x6C5), RectPx::new(756, 283, 156, 42));
         assert_eq!(layout.rect(0x583), RectPx::new(756, 325, 156, 42));

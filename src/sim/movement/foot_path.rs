@@ -51,7 +51,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
-use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
+use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneMap, ZoneQueryCell};
 use crate::sim::pathfinding::{CODE2_CHAIN_MAX_HOPS, TrainSearchPose};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -137,6 +137,8 @@ struct FootSearchEntry<'a> {
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
+    coordinated_departure: bool,
+    approach_zones: Option<&'a ZoneMap>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
     /// The path batch's test whether a re-path goes on
@@ -196,6 +198,10 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         self.corridor_vehicle.is_some() && self.corridor_window.is_some()
     }
 
+    fn coordinated_departure(&self) -> bool {
+        self.coordinated_departure
+    }
+
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         use crate::sim::components::NavTargetRef;
         let (id, owner) = self.corridor_vehicle?;
@@ -234,6 +240,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                 goal,
                 self.corridor_window?,
                 self,
+                self.approach_zones,
             )
         {
             self.observations.update(|seen| SearchObservations {
@@ -1240,6 +1247,7 @@ impl Simulation {
                         grid,
                         counts,
                         MoverLift::Marked,
+                        super::path_batch::group_pace::departing(self.path_batch.as_ref(), id),
                         entry_facts(&self.path_batch),
                         threat_memo,
                         None,
@@ -1558,6 +1566,7 @@ pub(super) fn foot_core_search(
     grid: &crate::sim::pathfinding::PathGrid,
     counts: &crate::sim::pathfinding::BlockerNeighborCounts,
     lift: MoverLift,
+    coordinated_departure: bool,
     facts: Option<&crate::sim::world::EntryFacts>,
     threat_memo: Option<&ThreatPrecheckMemo>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
@@ -1642,6 +1651,12 @@ pub(super) fn foot_core_search(
                 threat_coefficient,
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
+        coordinated_departure,
+        approach_zones: if rules.general.astar_corridor && grid.has_structural_bridges() {
+            zone_grid.and_then(|zones| zones.map_for(request.snapshot().movement_zone))
+        } else {
+            None
+        },
         corridor_vehicle: (rules.general.astar_corridor
             && actor.category() == EntityCategory::Unit
             && object

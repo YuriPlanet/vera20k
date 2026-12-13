@@ -133,6 +133,18 @@ pub fn repeats(category: ProductionCategory) -> bool {
     )
 }
 
+/// A held build has a dedicated resume action. A stop remains available
+/// even after reaching the limit or losing a prerequisite.
+pub fn accepts_hud_quantity(
+    category: ProductionCategory,
+    enabled: bool,
+    at_limit: bool,
+    held: bool,
+    stopping: bool,
+) -> bool {
+    repeats(category) && (stopping || (enabled && !at_limit && !held))
+}
+
 /// Top up every repeated type once per game frame, before the frame's logic.
 pub fn top_up(
     input: &mut MatchInputState,
@@ -195,6 +207,19 @@ pub fn top_up(
         repeat.due(tick, &queue, interned, kept)
     };
     for (type_id, scope) in due {
+        // A capped unit can reach its limit after repeat was armed.
+        // Leave it selected but wait for capacity before issuing a refill.
+        #[cfg(target_os = "android")]
+        if let Some(runtime) = bus.sim_runtime.runtime()
+            && let Some(owner) = bus.command_owner()
+            && let Some(owner) = runtime.simulation.interner().get(&owner)
+            && let Some(rules) = bus.rules()
+            && let Some(object) = rules.object(&type_id)
+            && crate::sim::production::cameo_draw_state(&runtime.simulation, rules, owner, object)
+                .at_build_limit
+        {
+            continue;
+        }
         match scope {
             Some(scope) => {
                 super::commands::queue_build_in_scope(bus, sounds, &type_id, scope, true)
@@ -208,6 +233,21 @@ pub fn top_up(
 mod tests {
     use super::*;
     use crate::sim::intern::InternedId;
+
+    #[test]
+    fn hud_quantity_obeys_limits_and_can_always_stop_an_existing_repeat() {
+        use ProductionCategory::*;
+        for category in [Infantry, Vehicle, Aircraft] {
+            assert!(accepts_hud_quantity(category, true, false, false, false));
+            assert!(!accepts_hud_quantity(category, true, true, false, false));
+            assert!(!accepts_hud_quantity(category, true, false, true, false));
+            assert!(!accepts_hud_quantity(category, false, false, false, false));
+            assert!(accepts_hud_quantity(category, false, true, true, true));
+        }
+        for category in [Building, Defense, Ship] {
+            assert!(!accepts_hud_quantity(category, true, false, false, false));
+        }
+    }
 
     #[test]
     fn a_previous_worlds_repeat_cannot_produce_units_in_a_fresh_world() {

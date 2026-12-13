@@ -1,6 +1,7 @@
+import { syncRangeFill } from '../ui/range';
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { AudioCueEvents, DiscordRpcStatus, EngineRunningState, EngineSettings, RetailArchiveStatus } from '../backend/tauriBridge';
-import { UI_LANG_OPTIONS, pickLang, type UiLang } from '../i18n/translations';
+import { I18N, UI_LANG_OPTIONS, pickLang, type UiLang } from '../i18n/translations';
 import { renderFlagSvg, uiLangFlagCode } from './flags';
 import {
   AUDIO_CUE_ORDER,
@@ -18,6 +19,9 @@ import {
 } from './menuMusic';
 
 import { mountGameOptions } from './gameOptions';
+import { playText } from './playText';
+import { gameFilesReady } from './preflight';
+import { acceptMatchDefaults } from '../state/matchDefaults';
 import { gameText } from './gameOptionsText';
 
 export type SettingsTab = 'install' | 'game' | 'engine' | 'launcher';
@@ -65,6 +69,7 @@ export interface SettingsModalContext {
   isTauri: boolean;
   openModal: (html: string) => HTMLElement;
   closeModal: () => void;
+  openMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer', advanced?: boolean) => void;
   persistConfig: () => Promise<void>;
   clearHdPreviewFailed: () => void;
   renderAll: () => void;
@@ -81,6 +86,7 @@ export interface SettingsModalContext {
   onPickRa2: () => Promise<void>;
   onPickCustomMaps: () => Promise<void>;
   onAutoDetect: () => Promise<void>;
+  onValidateInstall: () => Promise<void>;
   onOpenFolder: (path: string, createDir?: boolean) => Promise<void>;
   onOpenUpdates: () => void;
   onToggleAutoCheckUpdates: (enabled: boolean) => void;
@@ -136,7 +142,7 @@ export function renderMenuMusicTrackPillsHtml(
       const active = idx === activeIndex;
       return `<button type="button" data-music-track-idx="${idx}" data-music-track-id="${esc(tr.id)}" aria-pressed="${
         active ? 'true' : 'false'
-      }" class="px-2 py-0.5 rounded-[2px] border text-[11px] font-medium cursor-pointer transition-colors ${
+      }" class="px-2 py-0.5 rounded-[2px] border settings-note font-medium cursor-pointer transition-colors ${
         active
           ? 'bg-[#12325e] border-[#58adff] text-white'
           : 'bg-[#09182e]/80 border-[#52a0f2]/25 text-[#9bc3ea] hover:border-[#58adff]/60 hover:text-white'
@@ -215,12 +221,14 @@ export function syncMenuMusicTrackCreditEl(root: ParentNode, track: MenuMusicTra
 }
 
 export function openSettingsModal(ctx: SettingsModalContext, initialTab: SettingsTab = 'install'): void {
+  let launcherPage = 'appearance';
   let activeTab: SettingsTab = initialTab;
   let closed = false;
 
   const render = () => {
     const L = <T>(en: T, zh: T, de: T, th?: T, vi?: T): T => pickLang(ctx.lang, en, zh, de, th, vi);
-    const ready = Boolean(ctx.engine.veraBin && ctx.engine.ra2Dir && ctx.engine.ra2Valid);
+    const ready = Boolean(ctx.engine.veraBin && gameFilesReady(ctx.engine));
+    const text = (key: Parameters<typeof playText>[0]) => playText(key, ctx.lang);
     const es = ctx.engine.engineSettings;
     const dataDir = ctx.engine.veraDataDir;
     const fallbackPlaylist = getMenuMusicPlaylist(ctx.engine.menuMusicExtraTracks);
@@ -232,7 +240,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     };
 
     const tabBtn = (id: SettingsTab, label: string) => `
-      <button data-settings-tab="${id}" class="px-3.5 py-2 text-xs font-semibold uppercase tracking-wider cursor-pointer border-b-2 transition ${
+      <button data-settings-tab="${id}" aria-current="${activeTab === id ? 'page' : 'false'}" class="px-3.5 py-2 text-xs font-semibold uppercase tracking-wider cursor-pointer border-b-2 transition ${
         activeTab === id
           ? 'border-[#60b8ff] text-white bg-[#0d2240]/70'
           : 'border-transparent text-[#88b2dc] hover:text-white'
@@ -250,7 +258,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
                     ? 'bg-[#311317] border-[#f87171]/45 text-[#fca5a5]'
                     : 'bg-[#1a2234] border-[#52a0f2]/25 text-[#8eaad0]';
                 const tag = a.present ? '✓' : a.required ? '✗' : '○';
-                return `<span class="px-1.5 py-0.5 rounded-[2px] border font-mono text-[11px] ${cls}" title="${esc(
+                return `<span class="px-1.5 py-0.5 rounded-[2px] border font-mono settings-note ${cls}" title="${esc(
                   a.required
                     ? L('Required retail archive', '核心必需文件', 'Erforderliches Spielarchiv', 'ไฟล์หลักที่จำเป็นของเกม', 'Tệp lưu trữ bắt buộc')
                     : L('Optional music archive', '可选音乐文件', 'Optionales Musikarchiv', 'ไฟล์เพลงประกอบเสริม', 'Tệp nhạc nền tùy chọn')
@@ -260,46 +268,54 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           </div>`
         : '';
 
-    const installTabHtml = `
-      <div class="space-y-1.5">
-        <span class="text-[#94bce6]">${esc(L('Online Lobby Server URL (Protocol v4)', '在线大厅服务器地址 (Protocol v4)', 'Online-Lobby-Server-URL (Protokoll v4)', 'URL เซิร์ฟเวอร์ล็อบบี้ออนไลน์ (โปรโตคอล v4)', 'Địa chỉ máy chủ sảnh trực tuyến (Giao thức v4)'))}</span>
-        <input id="acc-lobby-url" value="${esc(ctx.online.lobbyUrl)}" placeholder="https://lobby.vera20k.org" class="sc-input w-full h-8 px-2.5 rounded-[2px] font-mono text-xs" />
-      </div>
-
+    const locations = `
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[#94bce6]">${esc(L('VERA20k Executable (vera20k / vera20k.exe)', 'VERA20k 可执行文件 (vera20k / vera20k.exe)', 'VERA20k-Programmdatei (vera20k / vera20k.exe)', 'ไฟล์โปรแกรม VERA20k (vera20k / vera20k.exe)', 'Tệp thực thi VERA20k (vera20k / vera20k.exe)'))}</span>
+          <span class="text-[#94bce6]">${esc(text('gameApp'))}</span>
           <div class="flex items-center gap-1.5">
-            ${ctx.engine.versionStr ? `<span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] bg-[#0e3622] text-[#5ef0a2]">${esc(ctx.shortVersionLabel())}</span>` : ''}
-            ${ctx.engine.isAppBundle ? `<span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] bg-[#0e2340] text-[#84b8ee]">${esc(L('macOS .app', 'macOS 应用包', 'macOS .app', 'แอป macOS', 'macOS .app'))}</span>` : ''}
+            ${ctx.engine.isAppBundle ? `<span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note bg-[#0e2340] text-[#84b8ee]">${esc(L('macOS .app', 'macOS 应用包', 'macOS .app', 'แอป macOS', 'macOS .app'))}</span>` : ''}
           </div>
         </div>
         <div class="flex gap-2">
-          <input id="acc-vera-bin" value="${esc(ctx.engine.veraBin || '')}" placeholder="/Applications/VERA20k.app/Contents/MacOS/VERA20K" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] font-mono text-xs" />
+          <input id="acc-vera-bin" aria-label="${esc(text('gameApp'))}" value="${esc(ctx.engine.veraBin || '')}" placeholder="VERA20k" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] font-mono text-xs" />
           <button id="acc-pick-bin" class="btn-steel h-8 px-3 rounded-[2px] cursor-pointer shrink-0">${esc(L('Browse…', '浏览…', 'Durchsuchen…', 'เลือกไฟล์…', 'Chọn…'))}</button>
         </div>
       </div>
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[#94bce6]">${esc(L("Retail Yuri's Revenge Folder (ra2_dir)", '原版《尤里的复仇》游戏目录 (ra2_dir)', 'Original-Ordner „Yuris Rache“ (ra2_dir)', "โฟลเดอร์เกมต้นฉบับ Yuri's Revenge (ra2_dir)", "Thư mục Yuri's Revenge gốc (ra2_dir)"))}</span>
-          ${
-            ctx.engine.ra2Dir
-              ? `<span class="font-mono text-[11px] ${ctx.engine.ra2Valid ? 'text-[#5ef0a2]' : 'text-[#fbbf24]'}">${esc(
-                  ctx.engine.ra2Valid
-                    ? L('ra2md.mix verified ✓', '已验证 ra2md.mix ✓', 'ra2md.mix geprüft ✓', 'ตรวจสอบ ra2md.mix แล้ว ✓', 'Đã xác minh ra2md.mix ✓')
-                    : L('ra2md.mix not found', '未检测到 ra2md.mix', 'ra2md.mix nicht gefunden', 'ไม่พบ ra2md.mix', 'Không tìm thấy ra2md.mix')
-                )}</span>`
-              : ''
-          }
+          <span class="text-[#94bce6]">${esc(text('gameFiles'))}</span>
         </div>
         <div class="flex gap-2">
-          <input id="acc-ra2-dir" value="${esc(ctx.engine.ra2Dir || '')}" placeholder="C:\\Games\\Command and Conquer Red Alert II" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] font-mono text-xs" />
+          <input id="acc-ra2-dir" aria-label="${esc(text('gameFiles'))}" value="${esc(ctx.engine.ra2Dir || '')}" placeholder="Yuri’s Revenge" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] font-mono text-xs" />
           <button id="acc-pick-ra2" class="btn-steel h-8 px-3 rounded-[2px] cursor-pointer shrink-0">${esc(L('Browse…', '浏览…', 'Durchsuchen…', 'เลือกโฟลเดอร์…', 'Chọn…'))}</button>
         </div>
-        ${archivesHtml}
+        ${ctx.engine.ra2Dir && !gameFilesReady(ctx.engine) ? archivesHtml : ''}
       </div>
-
+    `;
+    const status = ready ? '✓ ' + text('ready') + (ctx.engine.versionStr ? ' · ' + ctx.shortVersionLabel() : '')
+      : !ctx.engine.veraBin ? text('gameApp') + ' · ' + text('missing') : text('chooseFolder');
+    const installTabHtml = `
+      <div class="recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2">
+        <span class="${ready ? 'text-[#5ef0a2]' : 'text-[#96bce6]'}">${esc(status)}</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="acc-reprobe" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(text('checkFiles'))}</button>
+          <button id="acc-autodetect" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Auto-Detect', '自动检测', 'Auto-Erkennung', 'ตรวจหาอัตโนมัติ', 'Tự động dò'))}</button>
+        </div>
+      </div>
+      ${ready
+        ? `<details class="settings-extra">
+            <summary>${esc(text('locations'))}</summary>
+            <div class="space-y-3 pb-2">${locations}</div>
+          </details>`
+        : locations}
+      <label class="flex items-center gap-2 text-[#d4ebff] cursor-pointer pt-0.5">
+        <input id="acc-hide-on-launch" type="checkbox" ${ctx.engine.hideOnLaunch ? 'checked' : ''} class="accent-[#3698ff]" />
+        <span>${esc(L('Hide launcher window while game runs', '游戏运行时自动隐藏启动器窗口', 'Launcher-Fenster ausblenden, während das Spiel läuft', 'ซ่อนหน้าต่างลอนเชอร์ขณะกำลังเล่นเกม', 'Ẩn cửa sổ trình khởi chạy khi trò chơi đang chạy'))}</span>
+      </label>
+      <details class="settings-extra">
+        <summary>${esc(text('folders'))}</summary>
+        <div class="space-y-3 pb-2">
       <div class="space-y-1.5">
         <span class="text-[#94bce6]">${esc(L('Custom Maps Folder (Optional)', '自定义地图目录（可选）', 'Eigener Kartenordner (Optional)', 'โฟลเดอร์แผนที่กำหนดเอง (ไม่บังคับ)', 'Thư mục bản đồ riêng (Tùy chọn)'))}</span>
         <div class="flex gap-2">
@@ -307,54 +323,37 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <button id="acc-pick-maps" class="btn-steel h-8 px-3 rounded-[2px] cursor-pointer shrink-0">${esc(L('Browse…', '浏览…', 'Durchsuchen…', 'เลือกโฟลเดอร์…', 'Chọn…'))}</button>
         </div>
       </div>
-
-      <label class="flex items-center gap-2 text-[#d4ebff] cursor-pointer pt-0.5">
-        <input id="acc-hide-on-launch" type="checkbox" ${ctx.engine.hideOnLaunch ? 'checked' : ''} class="accent-[#3698ff]" />
-        <span>${esc(L('Hide launcher window while game runs', '游戏运行时自动隐藏启动器窗口', 'Launcher-Fenster ausblenden, während das Spiel läuft', 'ซ่อนหน้าต่างลอนเชอร์ขณะกำลังเล่นเกม', 'Ẩn cửa sổ trình khởi chạy khi trò chơi đang chạy'))}</span>
-      </label>
-
       ${
         ctx.isTauri && (dataDir || ctx.engine.ra2Dir)
           ? `<div class="space-y-1.5">
               <span class="text-[#94bce6]">${esc(L('Reveal Folders', '在文件管理器中打开目录', 'Ordner anzeigen', 'เปิดโฟลเดอร์ในระบบ', 'Mở thư mục'))}</span>
               <div class="flex flex-wrap gap-1.5">
-                ${dataDir ? `<button data-open-dir="${esc(dataDir)}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('VERA20k Data', 'VERA 数据目录', 'VERA20k-Daten', 'ข้อมูล VERA20k', 'Dữ liệu VERA20k'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Maps'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Maps', '地图 Maps', 'Karten', 'แผนที่ Maps', 'Bản đồ Maps'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Mods'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Mods', '模组 Mods', 'Mods', 'ม็อด Mods', 'Bản Mod'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'replays'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Replays', '录像 Replays', 'Replays', 'รีเพลย์', 'Phát lại'))}</button>` : ''}
-                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'logs'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('Logs', '日志 Logs', 'Protokolle', 'บันทึก Logs', 'Nhật ký Logs'))}</button>` : ''}
-                ${ctx.engine.ra2Dir ? `<button data-open-dir="${esc(ctx.engine.ra2Dir)}" data-create-dir="0" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] cursor-pointer">${esc(L('RA2 Folder', '原版 RA2 目录', 'RA2-Ordner', 'โฟลเดอร์ RA2', 'Thư mục RA2'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(dataDir)}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('VERA20k Data', 'VERA 数据目录', 'VERA20k-Daten', 'ข้อมูล VERA20k', 'Dữ liệu VERA20k'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Maps'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Maps', '地图 Maps', 'Karten', 'แผนที่ Maps', 'Bản đồ Maps'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'Mods'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Mods', '模组 Mods', 'Mods', 'ม็อด Mods', 'Bản Mod'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'replays'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Replays', '录像 Replays', 'Replays', 'รีเพลย์', 'Phát lại'))}</button>` : ''}
+                ${dataDir ? `<button data-open-dir="${esc(joinSubdir(dataDir, 'logs'))}" data-create-dir="1" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('Logs', '日志 Logs', 'Protokolle', 'บันทึก Logs', 'Nhật ký Logs'))}</button>` : ''}
+                ${ctx.engine.ra2Dir ? `<button data-open-dir="${esc(ctx.engine.ra2Dir)}" data-create-dir="0" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note cursor-pointer">${esc(L('RA2 Folder', '原版 RA2 目录', 'RA2-Ordner', 'โฟลเดอร์ RA2', 'Thư mục RA2'))}</button>` : ''}
               </div>
             </div>`
           : ''
       }
-
-      <div class="recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2">
-        <span class="${ready ? 'text-[#5ef0a2]' : 'text-[#96bce6]'}">${esc(
-          ready
-            ? L('Engine ready for -SPAWN and live --probe ✓', '引擎路径就绪，可直接运行 -SPAWN 与 --probe ✓', 'Engine bereit für -SPAWN und Live --probe ✓', 'เอนจินพร้อมสำหรับ -SPAWN และ --probe ✓', 'Engine sẵn sàng cho -SPAWN và --probe ✓')
-            : L('Configure vera20k binary and ra2_dir to launch real matches', '配置 vera20k 程序路径与 ra2_dir 即可启动真实对局', 'vera20k-Programm und ra2_dir konfigurieren, um echte Partien zu starten', 'ตั้งค่าไฟล์ vera20k และ ra2_dir เพื่อเริ่มแมตช์จริง', 'Hãy chọn tệp vera20k và thư mục ra2_dir để vào trận thật')
-        )}</span>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button id="acc-reprobe" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Re-probe', '重新探测', 'Neu prüfen', 'ตรวจใหม่', 'Quét lại'))}</button>
-          <button id="acc-autodetect" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Auto-Detect', '自动检测', 'Auto-Erkennung', 'ตรวจหาอัตโนมัติ', 'Tự động dò'))}</button>
         </div>
+      </details>
+      <details class="settings-extra">
+        <summary>${esc(text('filesAndServer'))}</summary>
+      ${gameFilesReady(ctx.engine) ? archivesHtml : ''}
+      <div class="space-y-1.5">
+        <span class="text-[#94bce6]">${esc(L('Online Lobby Server URL (Protocol v4)', '在线大厅服务器地址 (Protocol v4)', 'Online-Lobby-Server-URL (Protokoll v4)', 'URL เซิร์ฟเวอร์ล็อบบี้ออนไลน์ (โปรโตคอล v4)', 'Địa chỉ máy chủ sảnh trực tuyến (Giao thức v4)'))}</span>
+        <input id="acc-lobby-url" value="${esc(ctx.online.lobbyUrl)}" placeholder="https://lobby.vera20k.org" class="sc-input w-full h-8 px-2.5 rounded-[2px] font-mono text-xs" />
       </div>
+      </details>
     `;
 
     const engineTabHtml = `
       <div class="recessed-panel rounded-[2px] p-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div class="font-semibold text-white">${esc(L('Engine Presentation Presets (config.toml)', '引擎画质与规则预设 (config.toml)', 'Engine-Darstellungsvorlagen (config.toml)', 'ชุดตั้งค่ากราฟิกเอนจิน (config.toml)', 'Cấu Hình Đồ Họa Engine (config.toml)'))}</div>
-          <div class="text-[11px] text-[#8ab2dc] mt-0.5">${esc(
-            L(
-              'Applied on every launch under [graphics] / [gameplay] / [profile] without overwriting custom [ini] sections.',
-              '每次启动游戏自动写入 [graphics] / [gameplay] / [profile]，不会破坏原有 [ini] 配置。',
-              'Wird bei jedem Start unter [graphics] / [gameplay] / [profile] angewendet, ohne eigene [ini]-Abschnitte zu überschreiben.',
-              'ใช้ทุกครั้งที่เริ่มเกมภายใต้ [graphics] / [gameplay] / [profile] โดยไม่เขียนทับส่วน [ini] ที่กำหนดเอง',
-              'Áp dụng mỗi lần mở game dưới [graphics] / [gameplay] / [profile] mà không ghi đè mục [ini] tùy chỉnh.'
-            )
-          )}</div>
+          <div class="font-semibold text-white">${esc(text('presets'))}</div>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
           <button id="es-preset-authentic" class="btn-steel h-7 px-3 rounded-[2px] font-semibold cursor-pointer">${esc(
@@ -367,12 +366,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]">[graphics]</div>
+        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]">${esc(gameText(ctx.lang, 'Display'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-extra-anim" type="checkbox" ${es.extraAnimations ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">extra_animations — ${esc(L('Extra Animations', '额外动画特效', 'Zusätzliche Animationen', 'เอฟเฟกต์แอนิเมชันเสริม', 'Hiệu ứng hoạt ảnh phụ'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="font-semibold text-white" title="extra_animations">${esc(L('Extra Animations', '额外动画特效', 'Zusätzliche Animationen', 'เอฟเฟกต์แอนิเมชันเสริม', 'Hiệu ứng hoạt ảnh phụ'))}</div>
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Cosmetic water/ore sparkles and visual flourishes (matches retail default).',
                 '启用水面反光、矿石闪烁等装饰动画（与原版默认一致）。',
@@ -386,8 +385,8 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-translucent-fog" type="checkbox" ${es.translucentFog ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">translucent_fog — ${esc(L('Translucent Fog of War', '半透明战争迷雾', 'Halbtransparenter Kriegsnebel', 'หมอกสงครามแบบโปร่งแสง', 'Sương mù chiến tranh bán trong suốt'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="font-semibold text-white" title="translucent_fog">${esc(L('Translucent Fog of War', '半透明战争迷雾', 'Halbtransparenter Kriegsnebel', 'หมอกสงครามแบบโปร่งแสง', 'Sương mù chiến tranh bán trong suốt'))}</div>
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Show explored terrain through translucent fog while keeping unseen enemies concealed (visual only).',
                 '透过迷雾显示已探索地形，未发现的敌军单位仍保持隐藏（仅客户端表现，不影响联机同步）。',
@@ -401,8 +400,8 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-high-lift" type="checkbox" ${es.highTerrainBuildingLift ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">high_terrain_building_lift — ${esc(L('High-Terrain Building Lift', '高地建筑对齐修正', 'Hochland-Gebäudeausrichtung', 'จัดแนวอาคารบนพื้นที่สูง', 'Căn chỉnh công trình trên đồi cao'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="font-semibold text-white" title="high_terrain_building_lift">${esc(L('High-Terrain Building Lift', '高地建筑对齐修正', 'Hochland-Gebäudeausrichtung', 'จัดแนวอาคารบนพื้นที่สูง', 'Căn chỉnh công trình trên đồi cao'))}</div>
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Align buildings on terrain level 15+ to their tile row (original draws 1–2 px lower).',
                 '将海拔 15 级以上高地建筑严格对齐到格行绘制（原版会低 1–2 像素）。',
@@ -416,12 +415,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-[#84c0f8]">[gameplay]</div>
+        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]">${esc(gameText(ctx.lang, 'Gameplay'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-pause-focus" type="checkbox" ${es.pauseOnFocusLoss ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
-            <div class="font-semibold text-white">pause_on_focus_loss — ${esc(L('Pause on Focus Loss', '切换窗口时暂停游戏', 'Bei Fokusverlust pausieren', 'หยุดเกมชั่วคราวเมื่อสลับหน้าต่าง', 'Tạm dừng khi chuyển cửa sổ'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
+            <div class="font-semibold text-white" title="pause_on_focus_loss">${esc(L('Pause on Focus Loss', '切换窗口时暂停游戏', 'Bei Fokusverlust pausieren', 'หยุดเกมชั่วคราวเมื่อสลับหน้าต่าง', 'Tạm dừng khi chuyển cửa sổ'))}</div>
+            <div class="settings-note text-[#8ab2dc]">${esc(
               L(
                 'Freeze local match simulation while the game window is in the background.',
                 '切出游戏窗口时冻结本地仿真时钟（关闭时后台继续运行，仅静音）。',
@@ -434,11 +433,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </label>
         <div class="recessed-panel rounded-[2px] p-2.5 space-y-1.5">
           <div class="flex items-center justify-between">
-            <span class="font-semibold text-white">input_delay_ticks — ${esc(L('Input Delay Ticks', '指令输入缓冲帧', 'Eingabeverzögerung (Ticks)', 'เฟรมหน่วงคำสั่งควบคุม', 'Độ trễ khung lệnh (Ticks)'))}</span>
+            <span class="font-semibold text-white" title="input_delay_ticks">${esc(L('Input Delay Ticks', '指令输入缓冲帧', 'Eingabeverzögerung (Ticks)', 'เฟรมหน่วงคำสั่งควบคุม', 'Độ trễ khung lệnh (Ticks)'))}</span>
             <span id="es-delay-val" class="font-mono text-[#78c6ff]">${es.inputDelayTicks} ${esc(L('ticks', '帧', 'Ticks', 'ติก', 'tick'))}</span>
           </div>
           <input id="es-input-delay" type="range" min="0" max="30" step="1" value="${es.inputDelayTicks}" class="w-full accent-[#3698ff] cursor-pointer" />
-          <div class="flex items-center justify-between text-[11px] text-[#8ab2dc]">
+          <div class="flex items-center justify-between settings-note text-[#8ab2dc]">
             <span>0 (${esc(L('Instant / Solo', '零延迟/单机', 'Sofort / Solo', 'ทันที / เล่นคนเดียว', 'Tức thì / Đơn'))})</span>
             <span>15 (${esc(L('Retail Default', '原版默认', 'Originalstandard', 'ค่าเดิมต้นฉบับ', 'Mặc định bản gốc'))})</span>
             <span>30</span>
@@ -450,9 +449,50 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
 
     const currentLangOpt = UI_LANG_OPTIONS.find((o) => o.code === ctx.lang) ?? UI_LANG_OPTIONS[0];
 
+    const launcherPages = [
+      ['appearance', text('appearance')], ['music', text('music')], ['alerts', text('alerts')],
+      ['updates', text('updates')], ['discord', 'Discord'],
+    ];
     const launcherTabHtml = `
+      <div class="launcher-layout">
+        <nav class="launcher-index" aria-label="${esc(text('launcher'))}">
+          ${launcherPages.map(([id, label]) => `<button type="button" data-launcher-page="${id}" aria-current="${id === launcherPage ? 'page' : 'false'}">${esc(label)}</button>`).join('')}
+        </nav>
+        <div class="launcher-pages">
+          <section data-launcher-panel="appearance">
+            <details class="launcher-locales">
+              <summary>
+          <div class="font-semibold text-white">${esc(L('Display Language', '界面语言 / Display Language', 'Anzeigesprache', 'ภาษาที่แสดง', 'Ngôn ngữ hiển thị'))}</div>
+                <span>${renderFlagSvg(uiLangFlagCode(ctx.lang), { width: 18, height: 12 })}${esc(currentLangOpt.nativeLabel)}</span>
+              </summary>
+        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="${esc(L('Display Language', '界面语言', 'Anzeigesprache', 'ภาษาที่แสดง', 'Ngôn ngữ hiển thị'))}">
+          ${UI_LANG_OPTIONS.map((opt) => {
+            const active = ctx.lang === opt.code;
+            return `<button type="button" data-ui-lang="${opt.code}" aria-pressed="${active ? 'true' : 'false'}" class="${
+              active ? 'btn-cobalt' : 'btn-steel'
+            } h-7 px-3 rounded-[2px] font-semibold cursor-pointer inline-flex items-center gap-1.5">${renderFlagSvg(
+              uiLangFlagCode(opt.code),
+              { width: 18, height: 12 }
+            )}<span>${esc(opt.nativeLabel)}</span></button>`;
+          }).join('')}
+        </div>
+            </details>
       <div class="space-y-2">
-        <div class="text-[#94bce6] font-semibold">${esc(L('8K Orbital Earth Backdrop Mode', '8K 轨道地球背景渲染模式', '8K-Erdhintergrund-Modus', 'โหมดพื้นหลังโลกวงโคจร 8K', 'Chế Độ Nền Địa Cầu 8K'))}</div>
+        <div class="text-[#94bce6] font-semibold">${esc(text('scale'))}</div>
+        <div class="grid grid-cols-4 gap-2">
+          ${[90, 100, 110, 120]
+            .map(
+              (scale) => `
+            <button data-ui-scale="${scale}" class="h-8 rounded-[2px] font-mono text-xs font-semibold cursor-pointer ${
+              ctx.engine.uiScale === scale ? 'btn-cobalt' : 'btn-steel'
+            }">${scale}%</button>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="space-y-2">
+        <div class="text-[#94bce6] font-semibold">${esc(text('background'))}</div>
         <div class="grid grid-cols-3 gap-2">
           ${(
             [
@@ -475,58 +515,191 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           )
             .map(
               ([mode, title, sub]) => `
-            <button data-backdrop-mode="${mode}" class="p-2.5 rounded-[3px] text-left cursor-pointer border transition ${
+            <button title="${esc(title + ' · ' + sub)}" aria-pressed="${ctx.engine.backdropMode === mode}" data-backdrop-mode="${mode}" class="p-2.5 rounded-[3px] text-left cursor-pointer border transition ${
               ctx.engine.backdropMode === mode
                 ? 'bg-[#123361]/85 border-[#64bcff] text-white'
                 : 'recessed-panel border-[#52a0f2]/25 text-[#9bc0e6] hover:border-[#64bcff]/60'
             }">
-              <div class="font-bold text-xs">${esc(title)}</div>
-              <div class="text-[11px] text-[#8ab2dc] mt-0.5">${esc(sub)}</div>
+              <span>${esc(text(mode === 'full' ? 'animated' : mode === 'low-power' ? 'economy' : 'still'))}</span>
             </button>
           `
             )
             .join('')}
         </div>
       </div>
-
-      <div class="space-y-2">
-        <div class="text-[#94bce6] font-semibold">${esc(L('Interface Zoom (UI Scale)', '界面缩放比例 (UI Scale)', 'Oberflächen-Zoom (UI-Skalierung)', 'ขนาดการแสดงผลหน้าจอ (UI Scale)', 'Thu Phóng Giao Diện (UI Scale)'))}</div>
-        <div class="grid grid-cols-4 gap-2">
-          ${[90, 100, 110, 120]
-            .map(
-              (scale) => `
-            <button data-ui-scale="${scale}" class="h-8 rounded-[2px] font-mono text-xs font-semibold cursor-pointer ${
-              ctx.engine.uiScale === scale ? 'btn-cobalt' : 'btn-steel'
-            }">${scale}%</button>
-          `
-            )
-            .join('')}
-        </div>
-      </div>
-
-      <div class="space-y-2 pt-1">
-        <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
-          <input id="ln-pause-in-game" type="checkbox" ${ctx.engine.pauseBackdropInGame ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
+        <label class="mode-check">
+          <input id="ln-pause-in-game" type="checkbox" ${ctx.engine.pauseBackdropInGame ? 'checked' : ''} />
+          ${esc(text('pauseEarth'))}
+        </label>
+          </section>
+          <section data-launcher-panel="music">
+      <div class="recessed-panel rounded-[2px] p-2.5 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
           <div>
-            <div class="font-semibold text-white">${esc(L('Auto-pause 8K Earth while VERA20k runs (0 FPS)', '游戏运行时自动暂停 8K 地球动画 (0 FPS)', '8K-Erde automatisch pausieren, solange VERA20k läuft (0 FPS)', 'หยุดหมุนโลก 8K อัตโนมัติขณะเล่น VERA20k (0 FPS)', 'Tự dừng địa cầu 8K khi VERA20k đang chạy (0 FPS)'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
-              L(
-                'Recommended: frees ~100% of launcher GPU usage during matches. Also pauses automatically when minimized or unfocused.',
-                '强烈建议开启：避免启动器在游戏对局期间占用显卡资源。窗口失焦或最小化时也会自动暂停。',
-                'Empfohlen: gibt während Partien fast 100 % der Launcher-GPU-Last frei. Pausiert auch automatisch bei Minimierung oder im Hintergrund.',
-                'แนะนำ: คืนทรัพยากร GPU ของลอนเชอร์เกือบ 100% ระหว่างแข่ง และหยุดพักอัตโนมัติเมื่อย่อหน้าต่าง',
-                'Khuyên dùng: giải phóng gần 100% GPU của trình khởi chạy khi đang đấu hoặc thu nhỏ cửa sổ.'
-              )
-            )}</div>
+            <div class="font-semibold text-white flex items-center flex-wrap gap-2">
+              <span>${esc(L('Main Menu Music', '主菜单背景音乐', 'Hauptmenü-Musik', 'เพลงประกอบเมนูหลัก', 'Nhạc Nền Menu Chính'))}</span>
+              <span id="ln-music-track-badge" class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note bg-[#0a1d38] border border-[#52a0f2]/35 text-[#8cc8ff]">${esc(`${musicTrackState.index + 1}/${musicTrackState.total} · ${musicTrackState.track.title}`)}</span>
+            </div>
           </div>
+          <label class="flex items-center gap-1.5 text-xs font-semibold text-[#d4ebff] cursor-pointer shrink-0">
+            <input id="ln-music-enabled" type="checkbox" aria-label="${esc(L('Main Menu Music', '主菜单背景音乐', 'Hauptmenü-Musik', 'เพลงประกอบเมนูหลัก', 'Nhạc Nền Menu Chính'))}" ${ctx.engine.menuMusicEnabled && clampMenuMusicVolume(ctx.engine.menuMusicVolume) > 0 ? 'checked' : ''} class="accent-[#3698ff]" />
+            <span id="ln-music-enabled-label">${esc(
+              ctx.engine.menuMusicEnabled && clampMenuMusicVolume(ctx.engine.menuMusicVolume) > 0
+                ? L('On', '已开启', 'Ein', 'เปิด', 'Bật')
+                : L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt')
+            )}</span>
+          </label>
+        </div>
+
+        <div class="space-y-1.5 pt-1 border-t border-[#52a0f2]/15">
+          <div class="flex items-center justify-between">
+            <span class="text-[#c8e4ff]">${esc(L('Music Volume', '背景音乐音量', 'Musiklautstärke', 'ระดับเสียงเพลง', 'Âm lượng nhạc'))}</span>
+            <span id="ln-music-vol-val" class="font-mono text-[#78c6ff]">${clampMenuMusicVolume(ctx.engine.menuMusicVolume)}%</span>
+          </div>
+          <input id="ln-music-vol" type="range" min="0" max="100" step="5" value="${clampMenuMusicVolume(ctx.engine.menuMusicVolume)}" aria-label="${esc(L('Music Volume', '背景音乐音量', 'Musiklautstärke', 'ระดับเสียงเพลง', 'Âm lượng nhạc'))}" class="w-full accent-[#3698ff] cursor-pointer" />
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#52a0f2]/15">
+          <div id="ln-music-track-pills" class="flex items-center flex-wrap gap-1.5 min-w-0">
+            ${renderMenuMusicTrackPillsHtml(musicTrackState.tracks, musicTrackState.index)}
+          </div>
+          <button id="ln-music-next" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-semibold cursor-pointer shrink-0">${esc(
+            L('Next', '下一首', 'Weiter', 'ถัดไป', 'Tiếp')
+          )}</button>
+        </div>
+
+        <div id="ln-music-track-credit-row" class="settings-note text-[#7ca5cf] flex items-center flex-wrap gap-x-1.5 gap-y-0.5" ${
+          formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang) ? '' : 'style="display:none"'
+        }>
+          <span id="ln-music-track-credit">${esc(formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang))}</span>
+          <button id="ln-music-track-license" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
+            musicTrackState.track.license && musicTrackState.track.licenseUrl
+              ? `data-url="${esc(musicTrackState.track.licenseUrl)}" title="${esc(musicTrackState.track.licenseUrl)}"`
+              : 'style="display:none"'
+          }>${esc(musicTrackState.track.license || '')}</button>
+          <button id="ln-music-track-source" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
+            musicTrackState.track.sourceUrl && musicTrackState.track.sourceLabel
+              ? `data-url="${esc(musicTrackState.track.sourceUrl)}" title="${esc(musicTrackState.track.sourceUrl)}"`
+              : 'style="display:none"'
+          }>${esc(musicTrackState.track.sourceLabel || '')}</button>
+        </div>
+
+        <label class="flex items-center gap-2 pt-1.5 border-t border-[#52a0f2]/15 text-[#c8e4ff] cursor-pointer">
+          <input id="ln-music-extra-tracks" type="checkbox" ${ctx.engine.menuMusicExtraTracks ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
+          <span class="settings-note">${esc(
+            L(
+              'Include bonus rock/metal themes (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
+              '启用额外工业 / 金属配乐（Circuits & Anemo — Alexander Nakarada，CC BY 4.0）',
+              'Zusätzliche Rock-/Metal-Themen aktivieren (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
+              'เปิดเพลงโบนัสแนวร็อก/เมทัล (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
+              'Bật thêm nhạc nền rock/metal (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)'
+            )
+          )}</span>
         </label>
       </div>
+          </section>
+          <section data-launcher-panel="alerts">
+      <div class="recessed-panel rounded-[2px] p-2.5 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <div class="font-semibold text-white">${esc(L('Lobby Audio Cues & Desktop Alerts', '大厅提示音与后台桌面提醒', 'Lobby-Signaltöne & Desktop-Hinweise', 'เสียงแจ้งเตือนล็อบบี้ & การแจ้งเตือนเดสก์ท็อป', 'Âm Báo Sảnh & Cảnh Báo Màn Hình'))}</div>
+          </div>
+          <label class="flex items-center gap-1.5 text-xs font-semibold text-[#d4ebff] cursor-pointer shrink-0">
+            <input id="ln-audio-enabled" data-ui-click-silent="1" type="checkbox" ${ctx.engine.audioCuesEnabled ? 'checked' : ''} class="accent-[#3698ff]" />
+            <span id="ln-audio-enabled-label">${esc(ctx.engine.audioCuesEnabled ? L('On', '已开启', 'Ein', 'เปิด', 'Bật') : L('Muted', '已静音', 'Stumm', 'ปิดเสียง', 'Tắt tiếng'))}</span>
+          </label>
+        </div>
 
+        <div class="space-y-1.5 pt-1 border-t border-[#52a0f2]/15">
+          <div class="flex items-center justify-between">
+            <span class="text-[#c8e4ff]">${esc(L('Cue Volume', '提示音音量', 'Signallautstärke', 'ระดับเสียงแจ้งเตือน', 'Âm lượng âm báo'))}</span>
+            <span id="ln-audio-vol-val" class="font-mono text-[#78c6ff]">${clampAudioVolume(ctx.engine.audioCuesVolume)}%</span>
+          </div>
+          <input id="ln-audio-vol" type="range" min="0" max="100" step="5" value="${clampAudioVolume(ctx.engine.audioCuesVolume)}" class="w-full accent-[#3698ff] cursor-pointer" />
+        </div>
+
+        <div class="space-y-1.5 pt-1 border-t border-[#52a0f2]/15">
+          <div class="flex items-center justify-between gap-2">
+            <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer min-w-0 flex-1">
+              <input id="ln-ui-click-sounds" data-ui-click-silent="1" type="checkbox" ${ctx.engine.uiClickSoundsEnabled ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
+              <span title="${esc(
+                L(
+                  'Subtle button click sounds (soft feather tick when pressing UI controls)',
+                  '按钮轻柔点击音效（点击界面控件时播放细微轻触音）',
+                  'Dezente Klickgeräusche für Schaltflächen (sanfter Tick beim Klicken)',
+                  'เสียงคลิกปุ่มแบบนุ่มนวลเมื่อกดปุ่มและตัวควบคุมต่าง ๆ',
+                  'Âm nhấn nút nhẹ nhàng khi thao tác trên giao diện'
+                )
+              )}">${esc(text('clickSounds'))}</span>
+            </label>
+            <button id="ln-ui-click-test" data-ui-click-silent="1" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-mono font-semibold cursor-pointer shrink-0" title="${esc(
+              L('Preview button click sound', '试听按钮点击音效', 'Klickgeräusch testen', 'ทดสอบเสียงคลิกปุ่ม', 'Nghe thử âm nhấn nút')
+            )}">▶ ${esc(L('Test', '试听', 'Test', 'ทดสอบ', 'Thử'))}</button>
+          </div>
+          <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer">
+            <input id="ln-audio-unfocused" type="checkbox" ${ctx.engine.audioCuesOnlyWhenUnfocused ? 'checked' : ''} class="accent-[#3698ff]" />
+              <span title="${esc(
+              L(
+                'Only play audio cues when the launcher is unfocused or minimized',
+                '仅在启动器处于后台 / 最小化时播放提示音',
+                'Signaltöne nur abspielen, wenn der Launcher im Hintergrund oder minimiert ist',
+                'เล่นเสียงแจ้งเตือนเฉพาะเมื่อลอนเชอร์อยู่เบื้องหลังหรือถูกย่อหน้าต่าง',
+                'Chỉ phát âm báo khi cửa sổ trình khởi chạy ở nền hoặc thu nhỏ'
+              )
+            )}">${esc(text('backgroundAlerts'))}</span>
+          </label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer min-w-0 flex-1">
+              <input id="ln-desktop-alerts" type="checkbox" ${ctx.engine.desktopAlertsEnabled ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
+              <span title="${esc(
+                L(
+                  'Flash taskbar / bounce dock icon when unfocused (+ OS notification banners if allowed)',
+                  '后台时闪烁任务栏 / 跳动程序坞图标（授权后同时显示系统横幅通知）',
+                  'Taskleiste blinken / Dock-Symbol hüpfen lassen im Hintergrund (+ System-Banner falls erlaubt)',
+                  'กะพริบแถบงาน / เด้งไอคอน Dock เมื่ออยู่เบื้องหลัง (พร้อมแบนเนอร์ระบบหากอนุญาต)',
+                  'Nháy thanh tác vụ / nảy biểu tượng Dock khi ở nền (kèm thông báo hệ thống nếu cho phép)'
+                )
+              )}">${esc(text('desktopAlerts'))}</span>
+            </label>
+            ${
+              typeof window !== 'undefined' &&
+              typeof window.Notification === 'function' &&
+              window.Notification.permission === 'default'
+                ? `<button id="ln-enable-banners" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-semibold cursor-pointer shrink-0">${esc(
+                    L('Allow Banners', '启用横幅', 'Banner erlauben', 'อนุญาตแบนเนอร์', 'Cho phép thông báo')
+                  )}</button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        <details class="settings-extra">
+          <summary>${esc(text('events'))}</summary>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1.5 border-t border-[#52a0f2]/15">
+          ${AUDIO_CUE_ORDER.map((kind) => {
+            const { label, desc } = getAudioCueLabel(kind, ctx.lang);
+            const checked = ctx.engine.audioCueEvents[kind];
+            return `
+              <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[2px] bg-[#061224]/70 border border-[#52a0f2]/15" title="${esc(desc)}">
+                <label class="flex items-center gap-2 settings-note text-[#d4ebff] cursor-pointer min-w-0 flex-1">
+                  <input data-audio-event="${kind}" type="checkbox" ${checked ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
+                  <span class="truncate">${esc(label)}</span>
+                </label>
+                <button data-audio-test="${kind}" type="button" class="btn-steel h-6 px-2 rounded-[2px] settings-note font-mono font-semibold cursor-pointer shrink-0" title="${esc(
+                  L('Preview audio cue', '试听提示音', 'Signalton testen', 'ทดสอบเสียงแจ้งเตือน', 'Nghe thử âm báo')
+                )}">▶ ${esc(L('Test', '试听', 'Test', 'ทดสอบ', 'Thử'))}</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        </details>
+      </div>
+          </section>
+          <section data-launcher-panel="updates">
       <div class="recessed-panel rounded-[2px] p-2.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <div>
             <div class="font-semibold text-white">${esc(L('Engine & Launcher Updates', '引擎与启动器更新', 'Engine- & Launcher-Updates', 'อัปเดตเอนจิน & ลอนเชอร์', 'Cập Nhật Engine & Launcher'))}</div>
-            <div class="text-[11px] ${ctx.hasPendingUpdate ? 'text-[#fcd34d]' : 'text-[#8ab2dc]'}">${esc(ctx.updateSummary)}</div>
+            <div class="settings-note ${ctx.hasPendingUpdate ? 'text-[#fcd34d]' : 'text-[#8ab2dc]'}">${esc(ctx.updateSummary)}</div>
           </div>
           <button id="ln-check-updates" class="${ctx.hasPendingUpdate ? 'btn-amber' : 'btn-steel'} h-7 px-3 rounded-[2px] font-semibold cursor-pointer shrink-0">${esc(
             L('Check for Updates', '检查更新', 'Nach Updates suchen', 'ตรวจหาอัปเดต', 'Kiểm tra cập nhật')
@@ -534,18 +707,42 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
         <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer pt-1 border-t border-[#52a0f2]/15">
           <input id="ln-auto-updates" type="checkbox" ${ctx.engine.autoCheckUpdates ? 'checked' : ''} class="accent-[#3698ff]" />
-          <span class="text-[11px]">${esc(L('Check for updates automatically on startup', '启动时自动静默检查新版本', 'Beim Start automatisch nach Updates suchen', 'ตรวจหาอัปเดตอัตโนมัติเมื่อเปิดลอนเชอร์', 'Tự động kiểm tra bản mới khi khởi động'))}</span>
+          <span class="settings-note">${esc(L('Check for updates automatically on startup', '启动时自动静默检查新版本', 'Beim Start automatisch nach Updates suchen', 'ตรวจหาอัปเดตอัตโนมัติเมื่อเปิดลอนเชอร์', 'Tự động kiểm tra bản mới khi khởi động'))}</span>
         </label>
       </div>
-
+      ${
+        ctx.onOpenCredits
+          ? `<div class="recessed-panel rounded-[2px] p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="font-semibold text-white">${esc(
+                  L(
+                    'VERA20K Credits & Contributors',
+                    'VERA20K 制作人员与贡献者名单',
+                    'VERA20K-Abspann & Mitwirkende',
+                    'เครดิตและผู้ร่วมพัฒนา VERA20K',
+                    'Danh Sách Đóng Góp & Tác Giả VERA20K'
+                  )
+                )}</div>
+              </div>
+              <button id="ln-open-credits-btn" type="button" class="btn-amber h-8 px-3.5 rounded-[2px] text-xs font-bold uppercase cursor-pointer shrink-0 inline-flex items-center gap-1.5">
+                <span aria-hidden="true">▶</span>
+                <span>${esc(
+                  L('Watch Credits Roll', '观看制作人员名单', 'Abspann ansehen', 'ชมเครดิต', 'Xem Danh Sách')
+                )}</span>
+              </button>
+            </div>`
+          : ''
+      }
+          </section>
+          <section data-launcher-panel="discord">
       <div class="recessed-panel rounded-[2px] p-2.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <div>
             <div class="font-semibold text-white">${esc(L('Discord Rich Presence & Community', 'Discord 状态同步与社区', 'Discord Rich Presence & Community', 'สถานะ Discord & ชุมชนผู้เล่น', 'Trạng Thái Discord & Cộng Đồng'))}</div>
-            <div class="text-[11px] text-[#8ab2dc] font-mono">${esc(ctx.discordPreview)}</div>
+            <div class="settings-note text-[#8ab2dc] font-mono">${esc(ctx.discordPreview)}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] ${
+            <span class="px-1.5 py-0.5 rounded-[2px] font-mono settings-note ${
               !ctx.engine.discordRpcEnabled
                 ? 'bg-[#1a2234] text-[#8eaad0]'
                 : ctx.discordStatus?.connected
@@ -569,7 +766,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         </div>
         <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer pt-1 border-t border-[#52a0f2]/15">
           <input id="ln-discord-rpc" type="checkbox" ${ctx.engine.discordRpcEnabled ? 'checked' : ''} class="accent-[#3698ff]" />
-          <span class="text-[11px]">${esc(
+          <span class="settings-note">${esc(
             L(
               'Enable local Discord Rich Presence (shows lobby, Quick Match queue, match, and watch status)',
               '启用本地 Discord Rich Presence（显示房间、排位队列、对局与观战状态）',
@@ -579,6 +776,8 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
             )
           )}</span>
         </label>
+        <details class="settings-extra" ${ctx.engine.discordRpcEnabled && (!ctx.discordStatus?.hasAppId || ctx.discordStatus.lastError) ? 'open' : ''}>
+          <summary>${esc(text('advanced'))}</summary>
         <div class="flex items-center gap-2">
           <input id="ln-discord-app-id" value="${esc(ctx.engine.discordAppId || '')}" placeholder="${esc(
             L(
@@ -588,300 +787,83 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
               'Discord Application ID (ตัวเลข 17–22 หลัก หรือใช้ VERA20K_DISCORD_APP_ID)',
               'Discord Application ID (17–22 chữ số hoặc đặt biến VERA20K_DISCORD_APP_ID)'
             )
-          )}" class="sc-input flex-1 h-7 px-2 rounded-[2px] font-mono text-[11px]" />
-          <button id="ln-discord-apply" class="btn-steel h-7 px-2.5 rounded-[2px] text-[11px] font-semibold cursor-pointer shrink-0">${esc(
+          )}" class="sc-input flex-1 h-7 px-2 rounded-[2px] font-mono settings-note" />
+          <button id="ln-discord-apply" class="btn-steel h-7 px-2.5 rounded-[2px] settings-note font-semibold cursor-pointer shrink-0">${esc(
             L('Apply', '应用', 'Anwenden', 'ใช้งาน', 'Áp dụng')
           )}</button>
         </div>
+        </details>
         ${
           ctx.engine.discordRpcEnabled && ctx.discordStatus?.lastError
-            ? `<div class="text-[11px] text-[#fbbf24]">${esc(ctx.discordStatus.lastError)}</div>`
+            ? `<div class="settings-note text-[#fbbf24]">${esc(ctx.discordStatus.lastError)}</div>`
             : ''
         }
       </div>
-
-      <div class="recessed-panel rounded-[2px] p-2.5 space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <div class="font-semibold text-white flex items-center flex-wrap gap-2">
-              <span>${esc(L('Main Menu Music', '主菜单背景音乐', 'Hauptmenü-Musik', 'เพลงประกอบเมนูหลัก', 'Nhạc Nền Menu Chính'))}</span>
-              <span id="ln-music-track-badge" class="px-1.5 py-0.5 rounded-[2px] font-mono text-[10px] bg-[#0a1d38] border border-[#52a0f2]/35 text-[#8cc8ff]">${esc(`${musicTrackState.index + 1}/${musicTrackState.total} · ${musicTrackState.track.title}`)}</span>
-            </div>
-            <div class="text-[11px] text-[#8ab2dc] mt-0.5">${esc(
-              L(
-                'Loops the launcher themes continuously while browsing menus; automatically pauses when VERA20k runs or the window is hidden.',
-                '在启动器界面循环播放主题配乐；游戏启动或窗口隐藏时自动暂停。',
-                'Spielt die Launcher-Themen in den Menüs in Endlosschleife ab und pausiert automatisch, sobald VERA20k läuft oder das Fenster ausgeblendet ist.',
-                'เล่นเพลงธีมของลอนเชอร์วนซ้ำขณะอยู่ในเมนู และหยุดพักอัตโนมัติเมื่อเริ่มเกม VERA20k หรือซ่อนหน้าต่าง',
-                'Phát lặp liên tục danh sách nhạc chủ đề khi duyệt menu; tự động tạm dừng khi VERA20k đang chạy hoặc ẩn cửa sổ.'
-              )
-            )}</div>
-          </div>
-          <label class="flex items-center gap-1.5 text-xs font-semibold text-[#d4ebff] cursor-pointer shrink-0">
-            <input id="ln-music-enabled" type="checkbox" aria-label="${esc(L('Main Menu Music', '主菜单背景音乐', 'Hauptmenü-Musik', 'เพลงประกอบเมนูหลัก', 'Nhạc Nền Menu Chính'))}" ${ctx.engine.menuMusicEnabled && clampMenuMusicVolume(ctx.engine.menuMusicVolume) > 0 ? 'checked' : ''} class="accent-[#3698ff]" />
-            <span id="ln-music-enabled-label">${esc(
-              ctx.engine.menuMusicEnabled && clampMenuMusicVolume(ctx.engine.menuMusicVolume) > 0
-                ? L('On', '已开启', 'Ein', 'เปิด', 'Bật')
-                : L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt')
-            )}</span>
-          </label>
-        </div>
-
-        <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#52a0f2]/15">
-          <div id="ln-music-track-pills" class="flex items-center flex-wrap gap-1.5 min-w-0">
-            ${renderMenuMusicTrackPillsHtml(musicTrackState.tracks, musicTrackState.index)}
-          </div>
-          <button id="ln-music-next" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[11px] font-semibold cursor-pointer shrink-0">${esc(
-            L('Next', '下一首', 'Weiter', 'ถัดไป', 'Tiếp')
-          )}</button>
-        </div>
-
-        <div id="ln-music-track-credit-row" class="text-[10px] text-[#7ca5cf] flex items-center flex-wrap gap-x-1.5 gap-y-0.5" ${
-          formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang) ? '' : 'style="display:none"'
-        }>
-          <span id="ln-music-track-credit">${esc(formatMenuMusicTrackCredit(musicTrackState.track, ctx.lang))}</span>
-          <button id="ln-music-track-license" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
-            musicTrackState.track.license && musicTrackState.track.licenseUrl
-              ? `data-url="${esc(musicTrackState.track.licenseUrl)}" title="${esc(musicTrackState.track.licenseUrl)}"`
-              : 'style="display:none"'
-          }>${esc(musicTrackState.track.license || '')}</button>
-          <button id="ln-music-track-source" type="button" class="underline text-[#8cc8ff] hover:text-white cursor-pointer" ${
-            musicTrackState.track.sourceUrl && musicTrackState.track.sourceLabel
-              ? `data-url="${esc(musicTrackState.track.sourceUrl)}" title="${esc(musicTrackState.track.sourceUrl)}"`
-              : 'style="display:none"'
-          }>${esc(musicTrackState.track.sourceLabel || '')}</button>
-        </div>
-
-        <label class="flex items-center gap-2 pt-1.5 border-t border-[#52a0f2]/15 text-[#c8e4ff] cursor-pointer">
-          <input id="ln-music-extra-tracks" type="checkbox" ${ctx.engine.menuMusicExtraTracks ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
-          <span class="text-[11px]">${esc(
-            L(
-              'Include bonus rock/metal themes (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
-              '启用额外工业 / 金属配乐（Circuits & Anemo — Alexander Nakarada，CC BY 4.0）',
-              'Zusätzliche Rock-/Metal-Themen aktivieren (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
-              'เปิดเพลงโบนัสแนวร็อก/เมทัล (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)',
-              'Bật thêm nhạc nền rock/metal (Circuits & Anemo — Alexander Nakarada, CC BY 4.0)'
-            )
-          )}</span>
-        </label>
-
-        <div class="space-y-1.5 pt-1 border-t border-[#52a0f2]/15">
-          <div class="flex items-center justify-between">
-            <span class="text-[#c8e4ff]">${esc(L('Music Volume', '背景音乐音量', 'Musiklautstärke', 'ระดับเสียงเพลง', 'Âm lượng nhạc'))}</span>
-            <span id="ln-music-vol-val" class="font-mono text-[#78c6ff]">${clampMenuMusicVolume(ctx.engine.menuMusicVolume)}%</span>
-          </div>
-          <input id="ln-music-vol" type="range" min="0" max="100" step="5" value="${clampMenuMusicVolume(ctx.engine.menuMusicVolume)}" aria-label="${esc(L('Music Volume', '背景音乐音量', 'Musiklautstärke', 'ระดับเสียงเพลง', 'Âm lượng nhạc'))}" class="w-full accent-[#3698ff] cursor-pointer" />
+          </section>
         </div>
       </div>
-
-      <div class="recessed-panel rounded-[2px] p-2.5 space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <div class="font-semibold text-white">${esc(L('Lobby Audio Cues & Desktop Alerts', '大厅提示音与后台桌面提醒', 'Lobby-Signaltöne & Desktop-Hinweise', 'เสียงแจ้งเตือนล็อบบี้ & การแจ้งเตือนเดสก์ท็อป', 'Âm Báo Sảnh & Cảnh Báo Màn Hình'))}</div>
-            <div class="text-[11px] text-[#8ab2dc]">${esc(
-              L(
-                'Play crisp synthesized cues and flash the taskbar / dock while waiting in queues, rooms, or chat.',
-                '切屏等待快速匹配、房间开局、玩家加入或私聊时自动播放合成提示音并闪烁任务栏 / 图标。',
-                'Spielt präzise Signaltöne ab und lässt Taskleiste / Dock beim Warten in Warteschlangen, Räumen oder im Chat aufblinken.',
-                'เล่นเสียงสัญญาณแจ้งเตือนและกะพริบไอคอนแถบงาน / Dock ขณะรอคิว ห้อง หรือแชต',
-                'Phát âm hiệu rõ nét và nháy thanh tác vụ / Dock khi đang chờ hàng đợi, phòng hoặc tin nhắn.'
-              )
-            )}</div>
-          </div>
-          <label class="flex items-center gap-1.5 text-xs font-semibold text-[#d4ebff] cursor-pointer shrink-0">
-            <input id="ln-audio-enabled" data-ui-click-silent="1" type="checkbox" ${ctx.engine.audioCuesEnabled ? 'checked' : ''} class="accent-[#3698ff]" />
-            <span id="ln-audio-enabled-label">${esc(ctx.engine.audioCuesEnabled ? L('On', '已开启', 'Ein', 'เปิด', 'Bật') : L('Muted', '已静音', 'Stumm', 'ปิดเสียง', 'Tắt tiếng'))}</span>
-          </label>
-        </div>
-
-        <div class="space-y-1.5 pt-1 border-t border-[#52a0f2]/15">
-          <div class="flex items-center justify-between">
-            <span class="text-[#c8e4ff]">${esc(L('Cue Volume', '提示音音量', 'Signallautstärke', 'ระดับเสียงแจ้งเตือน', 'Âm lượng âm báo'))}</span>
-            <span id="ln-audio-vol-val" class="font-mono text-[#78c6ff]">${clampAudioVolume(ctx.engine.audioCuesVolume)}%</span>
-          </div>
-          <input id="ln-audio-vol" type="range" min="0" max="100" step="5" value="${clampAudioVolume(ctx.engine.audioCuesVolume)}" class="w-full accent-[#3698ff] cursor-pointer" />
-        </div>
-
-        <div class="space-y-1.5 pt-1 border-t border-[#52a0f2]/15">
-          <div class="flex items-center justify-between gap-2">
-            <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer min-w-0 flex-1">
-              <input id="ln-ui-click-sounds" data-ui-click-silent="1" type="checkbox" ${ctx.engine.uiClickSoundsEnabled ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
-              <span class="text-[11px]">${esc(
-                L(
-                  'Subtle button click sounds (soft feather tick when pressing UI controls)',
-                  '按钮轻柔点击音效（点击界面控件时播放细微轻触音）',
-                  'Dezente Klickgeräusche für Schaltflächen (sanfter Tick beim Klicken)',
-                  'เสียงคลิกปุ่มแบบนุ่มนวลเมื่อกดปุ่มและตัวควบคุมต่าง ๆ',
-                  'Âm nhấn nút nhẹ nhàng khi thao tác trên giao diện'
-                )
-              )}</span>
-            </label>
-            <button id="ln-ui-click-test" data-ui-click-silent="1" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer shrink-0" title="${esc(
-              L('Preview button click sound', '试听按钮点击音效', 'Klickgeräusch testen', 'ทดสอบเสียงคลิกปุ่ม', 'Nghe thử âm nhấn nút')
-            )}">▶ ${esc(L('Test', '试听', 'Test', 'ทดสอบ', 'Thử'))}</button>
-          </div>
-          <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer">
-            <input id="ln-audio-unfocused" type="checkbox" ${ctx.engine.audioCuesOnlyWhenUnfocused ? 'checked' : ''} class="accent-[#3698ff]" />
-            <span class="text-[11px]">${esc(
-              L(
-                'Only play audio cues when the launcher is unfocused or minimized',
-                '仅在启动器处于后台 / 最小化时播放提示音',
-                'Signaltöne nur abspielen, wenn der Launcher im Hintergrund oder minimiert ist',
-                'เล่นเสียงแจ้งเตือนเฉพาะเมื่อลอนเชอร์อยู่เบื้องหลังหรือถูกย่อหน้าต่าง',
-                'Chỉ phát âm báo khi cửa sổ trình khởi chạy ở nền hoặc thu nhỏ'
-              )
-            )}</span>
-          </label>
-          <div class="flex items-center justify-between gap-2">
-            <label class="flex items-center gap-2 text-[#c8e4ff] cursor-pointer min-w-0 flex-1">
-              <input id="ln-desktop-alerts" type="checkbox" ${ctx.engine.desktopAlertsEnabled ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
-              <span class="text-[11px]">${esc(
-                L(
-                  'Flash taskbar / bounce dock icon when unfocused (+ OS notification banners if allowed)',
-                  '后台时闪烁任务栏 / 跳动程序坞图标（授权后同时显示系统横幅通知）',
-                  'Taskleiste blinken / Dock-Symbol hüpfen lassen im Hintergrund (+ System-Banner falls erlaubt)',
-                  'กะพริบแถบงาน / เด้งไอคอน Dock เมื่ออยู่เบื้องหลัง (พร้อมแบนเนอร์ระบบหากอนุญาต)',
-                  'Nháy thanh tác vụ / nảy biểu tượng Dock khi ở nền (kèm thông báo hệ thống nếu cho phép)'
-                )
-              )}</span>
-            </label>
-            ${
-              typeof window !== 'undefined' &&
-              typeof window.Notification === 'function' &&
-              window.Notification.permission === 'default'
-                ? `<button id="ln-enable-banners" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer shrink-0">${esc(
-                    L('Allow Banners', '启用横幅', 'Banner erlauben', 'อนุญาตแบนเนอร์', 'Cho phép thông báo')
-                  )}</button>`
-                : ''
-            }
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1.5 border-t border-[#52a0f2]/15">
-          ${AUDIO_CUE_ORDER.map((kind) => {
-            const { label, desc } = getAudioCueLabel(kind, ctx.lang);
-            const checked = ctx.engine.audioCueEvents[kind];
-            return `
-              <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[2px] bg-[#061224]/70 border border-[#52a0f2]/15" title="${esc(desc)}">
-                <label class="flex items-center gap-2 text-[11px] text-[#d4ebff] cursor-pointer min-w-0 flex-1">
-                  <input data-audio-event="${kind}" type="checkbox" ${checked ? 'checked' : ''} class="accent-[#3698ff] shrink-0" />
-                  <span class="truncate">${esc(label)}</span>
-                </label>
-                <button data-audio-test="${kind}" type="button" class="btn-steel h-6 px-2 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer shrink-0" title="${esc(
-                  L('Preview audio cue', '试听提示音', 'Signalton testen', 'ทดสอบเสียงแจ้งเตือน', 'Nghe thử âm báo')
-                )}">▶ ${esc(L('Test', '试听', 'Test', 'ทดสอบ', 'Thử'))}</button>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>
-
-      <div class="recessed-panel rounded-[2px] p-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div class="font-semibold text-white">${esc(L('Display Language', '界面语言 / Display Language', 'Anzeigesprache', 'ภาษาที่แสดง', 'Ngôn ngữ hiển thị'))}</div>
-          <div class="text-[11px] text-[#8ab2dc]">${esc(
-            L(
-              `Current: ${currentLangOpt.nativeLabel}`,
-              `当前：${currentLangOpt.nativeLabel}`,
-              `Aktuell: ${currentLangOpt.nativeLabel}`,
-              `ปัจจุบัน: ${currentLangOpt.nativeLabel}`,
-              `Hiện tại: ${currentLangOpt.nativeLabel}`
-            )
-          )}</div>
-        </div>
-        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="${esc(L('Display Language', '界面语言', 'Anzeigesprache', 'ภาษาที่แสดง', 'Ngôn ngữ hiển thị'))}">
-          ${UI_LANG_OPTIONS.map((opt) => {
-            const active = ctx.lang === opt.code;
-            return `<button type="button" data-ui-lang="${opt.code}" aria-pressed="${active ? 'true' : 'false'}" class="${
-              active ? 'btn-cobalt' : 'btn-steel'
-            } h-7 px-3 rounded-[2px] font-semibold cursor-pointer inline-flex items-center gap-1.5">${renderFlagSvg(
-              uiLangFlagCode(opt.code),
-              { width: 18, height: 12 }
-            )}<span>${esc(opt.nativeLabel)}</span></button>`;
-          }).join('')}
-        </div>
-      </div>
-
-      ${
-        ctx.onOpenCredits
-          ? `<div class="recessed-panel rounded-[2px] p-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div class="font-semibold text-white">${esc(
-                  L(
-                    'VERA20K Credits & Contributors',
-                    'VERA20K 制作人员与贡献者名单',
-                    'VERA20K-Abspann & Mitwirkende',
-                    'เครดิตและผู้ร่วมพัฒนา VERA20K',
-                    'Danh Sách Đóng Góp & Tác Giả VERA20K'
-                  )
-                )}</div>
-                <div class="text-[11px] text-[#8ab2dc]">${esc(
-                  L(
-                    'Watch the live orbital credits roll — every VERA20K contributor, plus Ares, Phobos, Kratos PP, NPatch, and soundtrack credits.',
-                    '观看轨道地球滚动制作人员名单 — 收录全部 VERA20K 贡献者，以及 Ares、Phobos、Kratos PP、NPatch 与配乐署名。',
-                    'Sieh dir den orbitalen Abspann an — alle VERA20K-Mitwirkenden sowie Ares-, Phobos-, Kratos-PP-, NPatch- und Musik-Credits.',
-                    'รับชมเครดิตเหนือวงโคจร — รวมผู้ร่วมพัฒนา VERA20K ทุกคน พร้อมเครดิต Ares, Phobos, Kratos PP, NPatch และเพลงประกอบ',
-                    'Xem danh sách đóng góp quỹ đạo — mọi thành viên VERA20K cùng ghi công Ares, Phobos, Kratos PP, NPatch và nhạc nền.'
-                  )
-                )}</div>
-              </div>
-              <button id="ln-open-credits-btn" type="button" class="btn-amber h-8 px-3.5 rounded-[2px] text-xs font-bold uppercase cursor-pointer shrink-0 inline-flex items-center gap-1.5">
-                <span aria-hidden="true">▶</span>
-                <span>${esc(
-                  L('Watch Credits Roll', '观看制作人员名单', 'Abspann ansehen', 'ชมเครดิต', 'Xem Danh Sách')
-                )}</span>
-              </button>
-            </div>`
-          : ''
-      }
     `;
 
     const root = ctx.openModal(`
-      <div class="glass-modal rounded-[4px] w-[min(94vw,780px)] max-h-[88vh] flex flex-col overflow-hidden">
-        <div class="px-5 pt-3.5 pb-0 border-b border-[#52a0f2]/30 bg-[#08162c]/85 shrink-0">
-          <div class="flex items-center justify-between pb-2.5">
-            <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(
-              L('VERA20k Control Center & Settings', 'VERA20k 控制中心与设置', 'VERA20k-Kontrollzentrum & Einstellungen', 'ศูนย์ควบคุม & การตั้งค่า VERA20k', 'Trung Tâm Điều Khiển & Cài Đặt VERA20k')
-            )}</h2>
-            <button id="acc-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
-          </div>
-          <div class="control-center-tabs flex items-center gap-1 -mx-1 flex-wrap">
+      <div role="dialog" aria-modal="true" aria-label="${esc(text('settings'))}" class="glass-modal settings-dialog rounded-[4px] flex flex-col overflow-hidden">
+        <div class="settings-head">
+          <div class="control-center-tabs flex items-center gap-1">
             ${tabBtn('game', gameText(ctx.lang, 'Game Options'))}
-            ${tabBtn('install', L('Install & Paths', '安装与路径', 'Installation & Pfade', 'การติดตั้ง & โฟลเดอร์', 'Cài Đặt & Đường Dẫn'))}
-            ${tabBtn('engine', L('Engine & Graphics', '引擎与画质', 'Engine & Grafik', 'เอนจิน & กราฟิก', 'Engine & Đồ Họa'))}
-            ${tabBtn('launcher', L('Launcher & Performance', '启动器与性能', 'Launcher & Leistung', 'ลอนเชอร์ & ประสิทธิภาพ', 'Trình Khởi Chạy & Hiệu Năng'))}
+            ${tabBtn('launcher', text('launcher'))}
+            ${tabBtn('install', text('setup'))}
+            ${tabBtn('engine', text('advanced'))}
           </div>
+          <button id="acc-close" type="button" aria-label="${esc(I18N[ctx.lang].modals.close)}">✕</button>
         </div>
 
         ${activeTab === 'game' ? '<div data-game-options></div>' : `
-        <div class="p-5 space-y-3.5 text-xs overflow-y-auto flex-1 min-h-0">
+        <div class="settings-body" data-settings-body="${activeTab}">
           ${activeTab === 'install' ? installTabHtml : activeTab === 'engine' ? engineTabHtml : launcherTabHtml}
         </div>
 
-        <div class="px-5 py-3 border-t border-[#52a0f2]/25 bg-[#061122]/85 flex items-center justify-between shrink-0">
-          <button id="acc-launch-direct" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
-            L('Launch VERA20k', '直接启动游戏', 'VERA20k starten', 'เปิด VERA20k', 'Mở VERA20k')
-          )}</button>
-          <button id="acc-save-close" class="btn-cobalt h-8 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
+        <div class="settings-foot">
+          ${activeTab === 'install' ? `<button id="acc-launch-direct" class="mode-link">${esc(text('openMenu'))} ↗</button>` : ''}
+          <button id="acc-save-close" class="btn-amber h-8 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
             L('Save & Close', '保存并关闭', 'Speichern & Schließen', 'บันทึก & ปิด', 'Lưu & Đóng')
           )}</button>
         </div>`}
       </div>
     `);
+    if (activeTab === 'launcher') {
+      const tabs = root.querySelectorAll<HTMLButtonElement>('[data-launcher-page]');
+      const panels = root.querySelectorAll<HTMLElement>('[data-launcher-panel]');
+      const select = (page: string) => {
+        launcherPage = page;
+        for (const tab of tabs) tab.setAttribute('aria-current', tab.dataset.launcherPage === page ? 'page' : 'false');
+        for (const panel of panels) panel.hidden = panel.dataset.launcherPanel !== page;
+        root.querySelector('.launcher-pages')!.scrollTop = 0;
+      };
+      for (const tab of tabs) tab.onclick = () => select(tab.dataset.launcherPage!);
+      select(launcherPage);
+    }
 
+    root.querySelectorAll<HTMLInputElement>('input[type=range]').forEach((slider) => {
+      syncRangeFill(slider);
+      slider.addEventListener('input', () => syncRangeFill(slider));
+    });
     const gameHost = root.querySelector<HTMLElement>('[data-game-options]');
     const openInstall = () => { activeTab = 'install'; render(); };
     const game = gameHost && ctx.isTauri && ctx.engine.veraBin && ctx.engine.ra2Dir
       ? mountGameOptions(gameHost, {
           target: { veraBin: ctx.engine.veraBin, ra2Dir: ctx.engine.ra2Dir, modFolder: ctx.activeMod, lang: ctx.lang },
           running: Boolean(ctx.engine.running),
+          onMode: ctx.openMode,
+          onProfile: (target, snapshot) => {
+            acceptMatchDefaults(target, snapshot);
+            ctx.renderAll();
+          },
           refreshRules: ctx.refreshGameRules,
           onSetup: openInstall,
         })
       : null;
     if (gameHost && !game) {
       const setup = document.createElement('button');
-      setup.className = 'btn-cobalt p-3 m-5 cursor-pointer';
+      setup.className = 'btn-cobalt go-setup';
       setup.textContent = L('Choose a game installation', '选择游戏安装路径', 'Spielinstallation wählen');
       setup.onclick = openInstall;
       gameHost.append(setup);
@@ -899,8 +881,16 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       const mapsEl = root.querySelector('#acc-custom-maps') as HTMLInputElement | null;
       const hideEl = root.querySelector('#acc-hide-on-launch') as HTMLInputElement | null;
       const urlEl = root.querySelector('#acc-lobby-url') as HTMLInputElement | null;
-      if (binEl) ctx.engine.veraBin = binEl.value.trim() || null;
-      if (ra2El) ctx.engine.ra2Dir = ra2El.value.trim() || null;
+      if (binEl && binEl.value.trim() !== (ctx.engine.veraBin ?? '')) {
+        ctx.engine.veraBin = binEl.value.trim() || null;
+        ctx.engine.versionStr = null;
+        ctx.engine.isAppBundle = false;
+      }
+      if (ra2El && ra2El.value.trim() !== (ctx.engine.ra2Dir ?? '')) {
+        ctx.engine.ra2Dir = ra2El.value.trim() || null;
+        ctx.engine.ra2Valid = false;
+        ctx.engine.retailArchives = [];
+      }
       if (mapsEl) ctx.engine.customMapsDir = mapsEl.value.trim() || null;
       if (hideEl) ctx.engine.hideOnLaunch = hideEl.checked;
       if (urlEl) {
@@ -922,9 +912,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
 
     root.querySelectorAll<HTMLButtonElement>('[data-settings-tab]').forEach((btn) => {
       btn.onclick = () => {
+        if (activeTab === btn.dataset.settingsTab) return;
         if (game && !game.canLeave()) return;
-        if (activeTab === 'install') syncInstallInputs();
-        else if (activeTab === 'launcher') void syncLauncherDiscordInputs();
+        if (activeTab === 'install') {
+          syncInstallInputs();
+          if (!ctx.engine.ra2Valid) void ctx.onValidateInstall();
+        } else if (activeTab === 'launcher') void syncLauncherDiscordInputs();
         activeTab = btn.dataset.settingsTab as SettingsTab;
         render();
       };
@@ -956,15 +949,19 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       await ctx.onPickCustomMaps();
       render();
     });
-    root.querySelector('#acc-reprobe')?.addEventListener('click', async () => {
+    root.querySelector('#acc-reprobe')?.addEventListener('click', async e => {
+      const button = e.currentTarget as HTMLButtonElement;
       syncInstallInputs();
+      button.disabled = true;
       await ctx.persistConfig();
-      void ctx.refreshEngineProbe(false);
+      await Promise.all([ctx.onValidateInstall(), ctx.refreshEngineProbe(false)]);
       void ctx.refreshLocalCatalogs();
+      if (!closed && button.isConnected) render();
     });
     root.querySelector('#acc-autodetect')?.addEventListener('click', async () => {
+      syncInstallInputs();
       await ctx.onAutoDetect();
-      render();
+      if (!closed && activeTab === 'install') render();
     });
     root.querySelectorAll<HTMLButtonElement>('[data-open-dir]').forEach((btn) => {
       btn.onclick = () => {
@@ -1101,7 +1098,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       const volLbl = root.querySelector('#ln-music-vol-val');
       if (cb) cb.checked = active;
       if (enLbl) enLbl.textContent = active ? L('On', '已开启', 'Ein', 'เปิด', 'Bật') : L('Off', '已关闭', 'Aus', 'ปิด', 'Tắt');
-      if (slider) slider.value = String(vol);
+      if (slider) {
+        slider.value = String(vol);
+        syncRangeFill(slider);
+      }
       if (volLbl) volLbl.textContent = `${vol}%`;
     };
     root.querySelector('#ln-music-next')?.addEventListener('click', () => {
@@ -1137,7 +1137,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       if (checked && clampMenuMusicVolume(ctx.engine.menuMusicVolume) <= 0) {
         ctx.engine.menuMusicVolume = DEFAULT_MENU_MUSIC_VOLUME;
         const slider = root.querySelector('#ln-music-vol') as HTMLInputElement | null;
-        if (slider) slider.value = String(DEFAULT_MENU_MUSIC_VOLUME);
+        if (slider) {
+          slider.value = String(DEFAULT_MENU_MUSIC_VOLUME);
+          syncRangeFill(slider);
+        }
         const volLbl = root.querySelector('#ln-music-vol-val');
         if (volLbl) volLbl.textContent = `${DEFAULT_MENU_MUSIC_VOLUME}%`;
       }

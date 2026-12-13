@@ -233,6 +233,10 @@ pub(super) fn controls(
                 Check::OriginalAi,
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
+                #[cfg(target_os = "android")]
+                Check::TouchCameraStick,
+                #[cfg(target_os = "android")]
+                Check::PinchZoom,
             ];
             for (i, id) in vera_checks.into_iter().enumerate() {
                 check_with_width(

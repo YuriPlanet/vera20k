@@ -1,16 +1,209 @@
 //! Scouting and ore-field tracking for Brutal VERA AI's commander.
 
+use super::groups::GROUP_KEEP;
 use super::{
     ArmyState, ORE_APART, ORE_CELLS, ORE_FRAMES, Orders, ROUTE_NEAR, SCOUT_BASE_MARGIN,
     SCOUT_BASE_MARGIN_SAFE, SCOUT_FRESH, SCOUT_LOSS, SCOUT_STALE_MOST, SCOUT_TRIES, WATCH_ARMY,
     WATCH_CHEAP_COST, WATCH_COST, reach_of, unit_reaches,
 };
 use crate::rules::vera_ai::BrainTuning;
+use crate::sim::commander_state::ScoutProgress;
 use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::model::{Profiles, distance_sq, isqrt, toward};
 use crate::sim::vera_commander::route::{self, Dangers, Way};
 use crate::sim::vera_commander::view::{Memory, Own, View};
 use crate::sim::world::Simulation;
+
+/// After contact is lost, check the surroundings of the last known
+/// base, including its shore. Touching a corner of an exploration block
+/// does not mean every building in the block has actually been seen.
+pub(super) fn check_perimeter(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    fliers: &[&Own],
+    known_buildings: bool,
+) {
+    use crate::rules::object_type::FactoryType;
+    use crate::sim::commander_state::PerimeterSearch;
+
+    if known_buildings {
+        let site = view
+            .seen
+            .iter()
+            .filter_map(|s| {
+                let p = profiles.get(s.type_id)?;
+                let factory = p.factory?;
+                (s.kind.building() && !p.naval_factory).then_some((
+                    factory == FactoryType::BuildingType,
+                    std::cmp::Reverse(s.id),
+                    s.cell,
+                ))
+            })
+            .max();
+        if let Some((yard, _, center)) = site
+            && (yard || state.strategy.perimeter.is_none_or(|s| s.since.is_some()))
+        {
+            state.strategy.perimeter = Some(PerimeterSearch {
+                center,
+                ..Default::default()
+            });
+        }
+        return;
+    }
+    let Some(mut sweep) = state.strategy.perimeter else {
+        return;
+    };
+    if fliers.is_empty()
+        || state.mode == super::Mode::Retreat
+        || state.strategy.approach == super::Approach::Defend
+    {
+        return;
+    }
+    let start = *sweep.since.get_or_insert(view.frame);
+    if view.frame.saturating_sub(start) >= 4500 {
+        state.strategy.perimeter = None;
+        return;
+    }
+    let bounds = sim.playfield_bounds();
+    let mut pending = Vec::new();
+    for index in 0..49_i32 {
+        let mask = 1u64 << index;
+        if sweep.checked & mask != 0 {
+            continue;
+        }
+        let x = i32::from(sweep.center.0) + (index % 7 - 3) * 7;
+        let y = i32::from(sweep.center.1) + (index / 7 - 3) * 7;
+        if x < 0
+            || y < 0
+            || x > i32::from(u16::MAX)
+            || y > i32::from(u16::MAX)
+            || bounds.is_some_and(|b| !b.contains_geometry_packed(x, y))
+        {
+            continue;
+        }
+        let cell = (x as u16, y as u16);
+        if view.sight.sees(cell) {
+            sweep.checked |= mask;
+        } else {
+            pending.push(cell);
+        }
+    }
+    if pending.is_empty() {
+        state.strategy.perimeter = None;
+        return;
+    }
+    state.strategy.perimeter = Some(sweep);
+
+    // Keep existing assignments before selecting the nearest free points.
+    // Other fliers continue the wider search. These are movement orders
+    // only, and move through the normal visibility and engagement rules.
+    let mut free = Vec::new();
+    for &unit in fliers
+        .iter()
+        .filter(|u| !orders.held(u.id) && !u.deployed && !u.deploy_transitioning)
+        .take(4)
+    {
+        let prior = state
+            .orders
+            .get(&unit.id)
+            .filter(|last| last.kind == super::ATTACK_MOVE && last.frame >= start);
+        if let Some(slot) = pending
+            .iter()
+            .position(|&cell| prior.is_some_and(|last| last.target == super::cell_key(cell)))
+        {
+            free.push((unit, Some(pending.swap_remove(slot))));
+        } else {
+            free.push((unit, None));
+        }
+    }
+    for (unit, prior) in free {
+        let destination = prior.or_else(|| {
+            let (slot, _) = pending
+                .iter()
+                .enumerate()
+                .min_by_key(|&(_, &cell)| (distance_sq(unit.cell, cell), cell))?;
+            Some(pending.swap_remove(slot))
+        });
+        if let Some(cell) = destination {
+            orders.attack_move(state, &[unit], cell);
+            orders.hold(unit.id);
+        }
+    }
+}
+
+/// A recent interception near a public start can justify checking it
+/// before searching every other corner. This is a movement destination,
+/// never a sighting. Ignore isolated scouts, raids near our own base and
+/// ambiguous evidence between two possible starts.
+pub(super) fn likely_start(
+    base: (u16, u16),
+    frame: u32,
+    groups: &[super::EnemyGroup],
+    starts: &[(u16, u16)],
+) -> Option<(u16, u16)> {
+    let mut best = None;
+    let mut runner_up = 0;
+    for &cell in starts {
+        let score = groups
+            .iter()
+            .filter(|group| group.members.len() >= 2)
+            .map(|group| {
+                let age = frame.saturating_sub(group.seen);
+                let d = distance_sq(group.cell, cell);
+                if age >= GROUP_KEEP || d > 24 * 24 || d >= distance_sq(group.cell, base) {
+                    return 0;
+                }
+                // Halve the weight at twelve cells and decay to zero
+                // with the commander's existing group memory.
+                group.value.clamp(0, 8000) * i64::from(GROUP_KEEP - age) * 144
+                    / (i64::from(GROUP_KEEP) * i64::from(144 + d))
+            })
+            .sum::<i64>();
+        if best.is_none_or(|(top, _)| score > top) {
+            runner_up = best.map_or(0, |(top, _)| top);
+            best = Some((score, cell));
+        } else {
+            runner_up = runner_up.max(score);
+        }
+    }
+    best.filter(|&(score, _)| score >= 900 && score * 2 > runner_up * 3)
+        .map(|(_, site)| site)
+}
+
+/// Nearby help is worth a detour. A distant ally's attack should not
+/// pull a scout across the map away from a promising local lead.
+fn search_cost(distance: i32, ally: bool, clue: bool, continuing: bool, claimed: bool) -> i64 {
+    let weight = 100 + 60 * i64::from(ally) + 100 * i64::from(clue) + 35 * i64::from(continuing);
+    (i64::from(distance) + 8) * if claimed { 2000 } else { 1000 } / weight
+}
+
+/// Detect a scout circling a local obstacle despite receiving fresh
+/// waypoints. Reaching the destination or advancing resets the watch.
+fn stalled(
+    progress: &mut ScoutProgress,
+    unit: u64,
+    at: (u16, u16),
+    destination: (u16, u16),
+    frame: u32,
+) -> bool {
+    if progress.unit != Some(unit)
+        || distance_sq(progress.anchor, at) >= 10 * 10
+        || distance_sq(at, destination) <= 5 * 5
+    {
+        progress.unit = Some(unit);
+        progress.anchor = at;
+        progress.since = frame;
+    }
+    if frame.saturating_sub(progress.since) < 900 {
+        return false;
+    }
+    progress.unit = None;
+    progress.stalled = Some((unit, destination, frame.saturating_add(1800)));
+    true
+}
 
 /// The scout's way to `cell` around the fire it knows, if it lives through
 /// it; without `Routes=`, the straight way.
@@ -199,6 +392,25 @@ pub(super) fn scout(
 ) {
     let frame = view.frame;
     let finding = buildings.is_empty() && !unexplored.is_empty();
+    let reroute = tuning.next_gen && tuning.cheap_scout && finding;
+    let progress = &mut state.strategy.scouting;
+    if !reroute {
+        *progress = ScoutProgress::default();
+    } else {
+        if progress.stalled.is_some_and(|(_, _, until)| frame >= until) {
+            progress.stalled = None;
+        }
+        if let Some(unit) = land.iter().find(|u| Some(u.id) == state.scout)
+            && stalled(progress, unit.id, unit.cell, state.scout_cell, frame)
+        {
+            log.push(format!(
+                "scout {} stalled near {:?}, trying a different route",
+                unit.id, unit.cell
+            ));
+            state.scout = None;
+        }
+    }
+    let blocked = progress.stalled;
     let alive = state.scout.is_some_and(|id| {
         land.iter().any(|unit| {
             unit.id == id
@@ -235,6 +447,14 @@ pub(super) fn scout(
     if !alive {
         if tuning.cheap_scout {
             state.scout = None;
+            // A replacement search should never take another defender
+            // away in the middle of a raid. Resume when the alarm clears.
+            if tuning.next_gen
+                && (state.strategy.approach == super::Approach::Defend
+                    || (state.raid >= 1000 && frame.saturating_sub(state.raid_frame) < 450))
+            {
+                return;
+            }
             let cooldown = if finding {
                 tuning.scout_frames as u32
             } else {
@@ -245,6 +465,7 @@ pub(super) fn scout(
             }
             let eligible = |unit: &&Own| {
                 !unit.deployed
+                    && !blocked.is_some_and(|(id, _, _)| unit.id == id)
                     && !state.wave.contains(&unit.id)
                     && !state.relief.contains(&unit.id)
                     && unit.cargo.is_empty()
@@ -267,9 +488,8 @@ pub(super) fn scout(
                         .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
                 };
                 // Prefer a cheap fast scout (e.g. attack dog) first; during
-                // early opening search (< 4500 frames) before the enemy base is
-                // found, fall back to a fast reachable unit so large 6-player
-                // maps aren't searched at infantry walking speed.
+                // the opening search a fast vehicle can cover a large map
+                // when no inexpensive alternative is available.
                 let cheap_fast = land
                     .iter()
                     .filter(|unit| eligible(unit) && reaches_unexplored(unit))
@@ -279,8 +499,32 @@ pub(super) fn scout(
                         })
                     })
                     .max_by_key(|unit| cheap_key(unit));
-                cheap_fast.or_else(|| {
-                    if state.scout_frame == 0 || frame < 4500 {
+                // When the land patrols repeatedly fail to locate a base,
+                // use a free, fast flier that can cross the gap. It still
+                // needs a survivable route and returns on first contact.
+                let aerial = || {
+                    if !tuning.next_gen || frame < 5400 {
+                        return None;
+                    }
+                    land.iter()
+                        .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                        .filter(|unit| {
+                            profiles.get(unit.type_id).is_some_and(|p| {
+                                p.flies && !p.airport_bound && p.speed >= 6 && p.cost <= 1400
+                            })
+                        })
+                        .max_by_key(|unit| cheap_key(unit))
+                };
+                let first = if blocked.is_some() {
+                    aerial().or(cheap_fast)
+                } else {
+                    cheap_fast.or_else(aerial)
+                };
+                first.or_else(|| {
+                    // An opening vehicle can establish contact quickly.
+                    // Losing it is a reason to try a cheap scout instead
+                    // of sending the rest of the starting tanks in turn.
+                    if state.scout_frame == 0 || (!tuning.next_gen && frame < 4500) {
                         land.iter()
                             .filter(|unit| eligible(unit) && reaches_unexplored(unit))
                             .filter(|unit| {
@@ -384,6 +628,7 @@ pub(super) fn scout(
         (Some(dangers), Some(own)) => dangers.fire_at(profiles, own),
         _ => Vec::new(),
     };
+    let mut assignment = None;
     let (cell, way) = if finding {
         if tuning.cheap_scout {
             let mut starts: Vec<(u16, u16)> = unexplored
@@ -391,7 +636,45 @@ pub(super) fn scout(
                 .copied()
                 .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
                 .collect();
-            starts.sort_by_key(|&cell| (distance_sq(cell, scout.cell), cell));
+            // Investigate a teammate's announced front. The scout must
+            // still reach it safely and confirm the enemy for itself.
+            let front = tuning
+                .next_gen
+                .then(|| super::cooperation::offensive(sim, view))
+                .flatten();
+            let assigned = if tuning.next_gen && starts.len() > 1 {
+                super::cooperation::scout_routes(sim, view)
+            } else {
+                Default::default()
+            };
+            let nearest = starts
+                .iter()
+                .copied()
+                .min_by_key(|&cell| (distance_sq(cell, scout.cell), cell));
+            let clue = if tuning.next_gen && starts.len() > 1 {
+                likely_start(view.base_center, frame, &state.groups, &starts)
+            } else {
+                None
+            };
+            starts.sort_by_key(|&cell| {
+                let distance = distance_sq(cell, scout.cell);
+                if !tuning.next_gen {
+                    return (0, distance, cell);
+                }
+                let join = front.is_some_and(|(_, site)| distance_sq(cell, site) <= 16 * 16);
+                let continuing = alive && state.scout_cell == cell;
+                let claimed = !continuing
+                    && (assigned.contains(&cell)
+                        || blocked.is_some_and(|(_, site, _)| site == cell));
+                let cost = search_cost(
+                    isqrt(distance),
+                    join,
+                    clue == Some(cell),
+                    continuing,
+                    claimed,
+                );
+                (cost, distance, cell)
+            });
             let chosen = starts.into_iter().find_map(|cell| {
                 Some((cell, scout_way(sim, profiles, dangers, &fire, scout, cell)?))
             });
@@ -400,6 +683,26 @@ pub(super) fn scout(
                 orders.move_to(state, &[scout], state.rally);
                 return;
             };
+            if let Some((ally, site)) = front
+                && cell != state.scout_cell
+                && distance_sq(cell, site) <= 16 * 16
+            {
+                assignment = Some(format!(
+                    "team scout: checking {:?} near {}'s advance",
+                    cell,
+                    sim.interner().resolve(ally)
+                ));
+            } else if let Some(other) = nearest
+                && other != cell
+                && cell != state.scout_cell
+                && assigned.contains(&other)
+                && !assigned.contains(&cell)
+            {
+                assignment = Some(format!(
+                    "team scout: checks {:?} while an ally covers {:?}",
+                    cell, other
+                ));
+            }
             (cell, way)
         } else {
             let cell = unexplored
@@ -454,10 +757,121 @@ pub(super) fn scout(
         }
         (cell, way)
     };
-    let _ = tuning;
-    state.scout_cell = cell;
     let to = way
         .and_then(|way| way.next_from(scout.cell, ROUTE_NEAR))
         .unwrap_or(cell);
+    // The route grid can move an intermediate waypoint by a tile on
+    // every think. Let the pathfinder finish a safe leg instead of
+    // continually resetting it on the same side of an obstacle.
+    if reroute
+        && alive
+        && cell == state.scout_cell
+        && let Some(last) = state.orders.get(&scout.id)
+        && last.kind == super::MOVE
+        && frame.saturating_sub(last.frame) < 300
+        && scout.mission == Some(super::MissionType::Move)
+    {
+        let prior = ((last.target >> 16) as u16, last.target as u16);
+        if distance_sq(prior, to) <= 6 * 6
+            && distance_sq(prior, scout.cell) > ROUTE_NEAR * ROUTE_NEAR
+            && !dangers.is_some_and(|grid| grid.defended(prior))
+        {
+            return;
+        }
+    }
+    if tuning.next_gen
+        && !view.sight.sees(state.scout_cell)
+        && super::keep_heading(state, scout, to, frame)
+        && !dangers.is_some_and(|grid| grid.defended(state.scout_cell))
+    {
+        return;
+    }
+    state.scout_cell = cell;
+    let before = orders.groups.len();
     orders.move_to(state, &[scout], to);
+    if orders.groups.len() != before
+        && let Some(message) = assignment
+    {
+        log.push(message);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod tests {
+    use super::super::EnemyGroup;
+    use super::*;
+
+    #[test]
+    fn next_gen_a_new_waypoint_does_not_hide_a_stalled_scout() {
+        let mut p = ScoutProgress::default();
+        let goal = (285, 196);
+        assert!(!stalled(&mut p, 8820, (116, 171), goal, 2));
+        assert!(!stalled(&mut p, 8820, (137, 173), goal, 1082));
+        assert!(!stalled(&mut p, 8820, (134, 173), (356, 205), 1592));
+        assert!(stalled(&mut p, 8820, (136, 173), goal, 2162));
+        assert_eq!(p.stalled, Some((8820, goal, 3962)));
+        assert!(!stalled(&mut p, 9, (136, 173), goal, 2192));
+        assert!(!stalled(&mut p, 9, (151, 173), goal, 3092));
+        assert!(!stalled(&mut p, 9, (285, 196), goal, 3992));
+    }
+
+    #[test]
+    fn next_gen_prefers_nearby_intelligence_and_limits_allied_detours() {
+        let nearest = search_cost(40, false, false, false, false);
+        assert!(search_cost(54, true, false, false, false) < nearest);
+        assert!(search_cost(155, true, false, false, false) > nearest);
+        assert!(search_cost(50, false, true, false, false) < nearest);
+        assert!(search_cost(40, false, false, false, true) > nearest);
+        assert!(search_cost(45, false, false, true, false) < nearest);
+    }
+
+    #[test]
+    fn next_gen_weighs_only_recent_unambiguous_groups_away_from_home() {
+        let patrol = EnemyGroup {
+            members: (1..=9).collect(),
+            cell: (169, 62),
+            value: 3274,
+            seen: 8102,
+            ..Default::default()
+        };
+        assert_eq!(
+            likely_start(
+                (126, 21),
+                8102,
+                &[patrol],
+                &[(23, 126), (77, 179), (180, 77)]
+            ),
+            Some((180, 77))
+        );
+        let base = (77, 179);
+        let mut frame = 903;
+        let starts = [
+            (23, 126),
+            (126, 21),
+            (79, 76),
+            (130, 73),
+            (129, 128),
+            (71, 132),
+        ];
+        let mut group = EnemyGroup {
+            members: (1..=8).collect(),
+            cell: (66, 142),
+            value: 2997,
+            seen: 903,
+            ..Default::default()
+        };
+        assert_eq!(
+            likely_start(base, frame, &[group.clone()], &starts),
+            Some((71, 132))
+        );
+        assert_eq!(
+            likely_start(base, frame, &[group.clone()], &[(61, 132), (71, 132)]),
+            None
+        );
+        frame += 901;
+        assert_eq!(likely_start(base, frame, &[group.clone()], &starts), None);
+        group.seen = frame;
+        group.members.truncate(1);
+        assert_eq!(likely_start(base, frame, &[group], &starts), None);
+    }
 }

@@ -1,4 +1,8 @@
 import { isTauriRuntime } from '../backend/tauriBridge';
+import { offlineCheats } from '../state/matchDefaults';
+import { persistConfig } from '../state/persistence';
+import { playText } from '../features/playText';
+import { difficultyChoices, offlineSpeedChoices } from '../ui/matchChoices';
 import {
   CAMPAIGN_THEATER_SCRIM_CSS,
   buildCampaignUiGroups,
@@ -23,7 +27,7 @@ export interface CampaignViewContext {
   renderAll: () => void;
   getPreflightSnapshot: () => PreflightEngineSnapshot;
   getPreflightBannerHandlers: () => PreflightBannerHandlers;
-  triggerRealCampaignLaunch: (scenario: string, difficulty: number, missionTitle: string) => Promise<void>;
+  triggerRealCampaignLaunch: (scenario: string, difficulty: number | null, missionTitle: string) => Promise<void>;
 }
 
 export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewContext): void {
@@ -45,19 +49,19 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       )
     ) ||
     groups[0];
-  if (activeGroup && state.campaign.selectedCampaignId !== activeGroup.id) {
-    state.campaign.selectedCampaignId = activeGroup.id;
-  }
   const missions = activeGroup?.missions || [];
-  const activeIdx = Math.max(
-    0,
-    missions.findIndex((m) => m.scenario === state.campaign.selectedScenario)
-  );
-  const activeMission = missions[activeIdx] || missions[0];
-  if (activeMission && state.campaign.selectedScenario !== activeMission.scenario) {
+  // The stock list shown before the probe may not include the saved mission.
+  // Only a real catalog or an explicit player choice can replace that selection.
+  const hasCatalog = Boolean(state.engine.liveProbeJson?.campaigns?.length);
+  const selectedIdx = missions.findIndex((m) => m.scenario === state.campaign.selectedScenario);
+  const activeIdx = hasCatalog ? Math.max(0, selectedIdx) : selectedIdx;
+  const activeMission = missions[activeIdx];
+  if (hasCatalog && activeGroup && activeMission) {
+    state.campaign.selectedCampaignId = activeGroup.id;
     state.campaign.selectedScenario = activeMission.scenario;
   }
-  const busy = Boolean(state.engine.running);
+  const busy = Boolean(state.engine.running) || state.engine.probing || !activeMission;
+  const cheats = offlineCheats('campaign');
   const faction = activeGroup?.faction || 'allied';
   const fStyle = getCampaignFactionStyle(faction, activeGroup?.label);
   const showSearch = missions.length > 8;
@@ -76,10 +80,10 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
         })
     : missions.map((m, idx) => ({ m, idx }));
 
-  const activeFlavor = getMissionFlavor(activeMission?.scenario || 'ALL01UMD.MAP', fStyle.fallbackArt);
+  const activeFlavor = getMissionFlavor(state.campaign.selectedScenario, fStyle.fallbackArt);
   const activeMissionTitle = activeMission
     ? resolveLocalizedMissionName(activeMission, activeFlavor, state.lang)
-    : '';
+    : state.campaign.selectedScenario;
   const activeMedal = activeMission
     ? state.campaign.medals[normalizeCampaignScenarioKey(activeMission.scenario)]
     : undefined;
@@ -88,15 +92,9 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   ).length;
   const briefingText = activeMission
     ? resolveLocalizedMissionBriefing(activeMission, activeFlavor, state.lang, eu.noProbeCampaignHint)
-    : L(
-        activeFlavor.briefingEn,
-        activeFlavor.briefingZh,
-        activeFlavor.briefingDe,
-        activeFlavor.briefingTh,
-        activeFlavor.briefingVi
-      ) || eu.noProbeCampaignHint;
+    : state.engine.probing ? playText('check') : eu.noProbeCampaignHint;
 
-  const heroEyebrow = activeFlavor.locationEn
+  const heroEyebrow = !activeMission ? '' : activeFlavor.locationEn
     ? L(
         `Mission ${String(activeIdx + 1).padStart(2, '0')} · ${activeFlavor.locationEn}`,
         `第 ${activeIdx + 1} 关 · ${activeFlavor.locationZh}`,
@@ -117,18 +115,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   stage.innerHTML = `
     ${renderPreflightBannerHtml(state.lang, ctx.getPreflightSnapshot(), isTauriRuntime(), state.engine.preflightBannerDismissed)}
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-2.5">
-      <div class="flex items-center gap-3 shrink-0">
-        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-        <span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#08172e]/85 border border-[#52a0f2]/35 text-[#9ad4ff]">${esc(
-          L(
-            `${clearedCount} / ${missions.length} Cleared`,
-            `已完成 ${clearedCount} / ${missions.length}`,
-            `${clearedCount} / ${missions.length} abgeschlossen`,
-            `ผ่านแล้ว ${clearedCount} / ${missions.length}`,
-            `Hoàn thành ${clearedCount} / ${missions.length}`
-          )
-        )}</span>
-      </div>
+      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
       <div class="flex flex-wrap items-center gap-1.5 min-w-0">
         ${groups
           .map((g) => {
@@ -151,15 +138,20 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       <div class="lg:col-span-5 floating-glass rounded-[4px] flex flex-col min-h-[260px] lg:min-h-0 lg:h-full overflow-hidden">
         <!-- Campaign Faction Banner -->
         <div data-campaign-faction-banner="${esc(faction)}" class="relative shrink-0 h-28 sm:h-32 overflow-hidden border-b" style="border-color:${fStyle.borderRgba};">
-          <img src="${esc(fStyle.bannerArt)}" alt="" class="w-full h-full object-cover object-[50%_38%] opacity-95 scale-[1.01]" />
+          <img src="${esc(fStyle.bannerArt)}" alt="" class="w-full h-full object-cover object-[50%_38%] opacity-95" />
           <div class="absolute inset-0" style="background:${fStyle.gradientCss};"></div>
-          <div class="absolute inset-0 px-4 py-3 flex flex-col justify-between">
+          <div class="campaign-art-content">
             <div class="flex items-center justify-between gap-2">
-              <div class="inline-flex items-center gap-2 px-2 py-0.5 rounded-[3px] bg-[#040c1a]/70 backdrop-blur-sm border" style="border-color:${fStyle.borderRgba};">
-                ${fStyle.crestSvg}
-                <span class="text-[11px] font-bold uppercase tracking-widest" style="color:${fStyle.accentHex};">${esc(L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</span>
-              </div>
-              <span class="px-2 py-0.5 rounded-[2px] text-[10px] font-mono font-semibold bg-[#040c1a]/75 border border-white/15 text-[#dceeff]">${clearedCount} / ${missions.length}</span>
+              ${fStyle.crestSvg}
+              <span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#08172e]/85 border border-[#52a0f2]/35 text-[#9ad4ff]">${esc(
+                L(
+                  `${clearedCount} / ${missions.length} Cleared`,
+                  `已完成 ${clearedCount} / ${missions.length}`,
+                  `${clearedCount} / ${missions.length} abgeschlossen`,
+                  `ผ่านแล้ว ${clearedCount} / ${missions.length}`,
+                  `Hoàn thành ${clearedCount} / ${missions.length}`
+                )
+              )}</span>
             </div>
             <div class="space-y-1.5">
               <div class="text-sm font-bold text-white title-glow truncate">${esc(activeGroup?.label || L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</div>
@@ -172,7 +164,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
         ${
           showSearch
             ? `<div class="shrink-0 p-2.5 border-b border-[#52a0f2]/25 bg-[#050d1c]/55 flex items-center gap-2">
-                <input id="camp-mission-search" value="${esc(state.campaign.search)}" placeholder="${esc(L(`Filter ${missions.length} missions…`, `搜索 ${missions.length} 个任务…`, `${missions.length} Missionen filtern…`, `กรอง ${missions.length} ภารกิจ…`, `Lọc ${missions.length} nhiệm vụ…`))}" class="sc-input flex-1 min-w-0 h-8 px-3 rounded-[2px] text-xs" />
+                <input type="search" id="camp-mission-search" value="${esc(state.campaign.search)}" placeholder="${esc(L(`Filter ${missions.length} missions…`, `搜索 ${missions.length} 个任务…`, `${missions.length} Missionen filtern…`, `กรอง ${missions.length} ภารกิจ…`, `Lọc ${missions.length} nhiệm vụ…`))}" class="sc-input flex-1 min-w-0 h-8 px-3 rounded-[2px] text-xs" />
                 ${state.campaign.search ? `<button id="camp-clear-search-btn" type="button" class="btn-steel h-8 px-2.5 rounded-[2px] text-xs cursor-pointer shrink-0">✕</button>` : ''}
               </div>`
             : ''
@@ -225,14 +217,10 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
         <div class="flex-1 min-h-0 overflow-y-auto">
           <!-- Theater & Mission Hero Backdrop -->
           <div data-campaign-theater-hero="${esc(activeFlavor.theater || faction)}" class="relative h-48 sm:h-56 overflow-hidden border-b" style="border-color:${fStyle.borderRgba};">
-            <img src="${esc(activeFlavor.art)}" alt="" class="w-full h-full object-cover object-[50%_28%] opacity-95 scale-[1.01]" />
+            <img src="${esc(activeFlavor.art)}" alt="" class="w-full h-full object-cover object-[50%_28%] opacity-95" />
             <div class="absolute inset-0" style="background:${activeFlavor.theater ? CAMPAIGN_THEATER_SCRIM_CSS : fStyle.gradientCss};"></div>
-            <div class="absolute inset-0 p-5 flex flex-col justify-between">
-              <div class="flex items-center justify-between gap-2">
-                <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-[3px] bg-[#040c1a]/75 backdrop-blur-sm border" style="border-color:${fStyle.borderRgba};">
-                  ${fStyle.crestSvg}
-                  <span class="text-[11px] font-bold uppercase tracking-widest" style="color:${fStyle.accentHex};">${esc(L(fStyle.badgeEn, fStyle.badgeZh, fStyle.badgeDe, fStyle.badgeTh, fStyle.badgeVi))}</span>
-                </div>
+            <div class="campaign-art-content">
+              <div class="flex items-center justify-end gap-2">
                 <div class="flex items-center gap-2">
                   ${renderCampaignMedalBadgeHtml(activeMedal, state.lang)}
                   ${
@@ -244,7 +232,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
                   }
                 </div>
               </div>
-              <div class="max-w-[85%]">
+              <div class="min-w-0">
                 ${heroEyebrow ? `<div class="text-xs font-mono uppercase tracking-wider text-[#cfe7ff] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">${esc(heroEyebrow)}</div>` : ''}
                 <h2 class="text-xl sm:text-2xl font-bold text-white title-glow mt-0.5 leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">${esc(activeMissionTitle)}</h2>
               </div>
@@ -252,27 +240,30 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
           </div>
 
           <!-- Briefing Body -->
-          <div class="p-5 space-y-3">
-            <div class="recessed-panel rounded-[3px] p-4 space-y-2">
+          <div class="mission-briefing">
+            <div class="space-y-2">
               <div class="text-[11px] font-mono uppercase tracking-wider text-[#7ebef8]">${esc(eu.missionBriefing)}</div>
               <p class="text-[13px] text-[#d0e6fc] leading-relaxed whitespace-pre-line">${esc(briefingText)}</p>
             </div>
           </div>
         </div>
 
-        <div class="shrink-0 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-[#52a0f2]/25 bg-[#050e1f]/65">
-          <div class="flex items-center gap-2 text-xs">
-            <span class="text-[#94bce6] uppercase font-semibold">${esc(eu.difficulty)}:</span>
-            ${[
-              { v: 0, label: eu.diffEasy },
-              { v: 1, label: eu.diffNormal },
-              { v: 2, label: eu.diffBrutal },
-            ]
-              .map(
-                (d) =>
-                  `<button data-camp-diff="${d.v}" class="${state.campaign.difficulty === d.v ? 'btn-cobalt' : 'btn-steel'} h-8 px-3 rounded-[2px] font-semibold cursor-pointer">${esc(d.label)}</button>`
-              )
-              .join('')}
+        <div class="campaign-setup">
+          <div class="campaign-controls">
+            <label class="flex flex-col gap-1">
+              <span class="text-[11px] text-[#94bce6] uppercase font-semibold tracking-wider">${esc(eu.difficulty)}</span>
+              <select id="camp-difficulty" class="inline-select h-7 pl-0 text-[14px] font-semibold cursor-pointer">
+                ${difficultyChoices()}
+              </select>
+            </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-[11px] text-[#94bce6] uppercase font-semibold tracking-wider">${esc(tr().room.gameSpeed)}</span>
+                <select id="camp-speed" class="inline-select h-7 pl-0 text-[14px] font-semibold cursor-pointer">
+                  ${offlineSpeedChoices(state.campaign.gameSpeed)}
+                </select>
+              </label>
+            ${cheats !== undefined ? `<label class="mode-check"><input id="camp-cheats" type="checkbox" ${cheats ? 'checked' : ''} />${esc(playText('cheats'))}</label>` : ''}
+            <button type="button" class="mode-link" id="camp-reset" title="${esc(playText('restore'))}">↺ ${esc(playText('reset'))}</button>
           </div>
           <button id="launch-camp-mission-btn" ${busy ? 'disabled' : ''} class="btn-amber h-10 px-6 rounded-[3px] text-xs font-bold uppercase cursor-pointer ${busy ? 'opacity-50 cursor-not-allowed' : ''}">${esc(eu.launchMissionBtn)}</button>
         </div>
@@ -283,6 +274,13 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
   wirePreflightBanner(stage, ctx.getPreflightBannerHandlers());
 
   setStageDelegation(stage, {
+    onChange: (_e, target) => {
+      if (target instanceof HTMLInputElement && target.id === 'camp-cheats') state.campaign.cheats = target.checked;
+      else if (target instanceof HTMLSelectElement && target.id === 'camp-difficulty') state.campaign.difficulty = Number(target.value);
+      else if (target instanceof HTMLSelectElement && target.id === 'camp-speed') state.campaign.gameSpeed = Number(target.value);
+      else return;
+      void persistConfig();
+    },
     onInput: (_e, target) => {
       if (target.id === 'camp-mission-search') {
         state.campaign.search = (target as HTMLInputElement).value;
@@ -290,12 +288,19 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       }
     },
     onClick: (_e, target) => {
+      if (target.closest('#camp-reset')) {
+        Object.assign(state.campaign, { difficulty: 1, gameSpeed: 3, cheats: false });
+        void persistConfig();
+        ctx.renderAll();
+        return;
+      }
       const campBtn = target.closest<HTMLButtonElement>('[data-camp-id]');
       if (campBtn?.dataset.campId) {
         state.campaign.selectedCampaignId = campBtn.dataset.campId;
         state.campaign.search = '';
         const g = groups.find((x) => x.id === state.campaign.selectedCampaignId);
         state.campaign.selectedScenario = g?.missions[0]?.scenario || 'ALL01UMD.MAP';
+        void persistConfig();
         ctx.renderAll();
         return;
       }
@@ -307,12 +312,7 @@ export function renderCampaignPreview(stage: HTMLElement, ctx: CampaignViewConte
       const scenBtn = target.closest<HTMLButtonElement>('[data-camp-scenario]');
       if (scenBtn?.dataset.campScenario) {
         state.campaign.selectedScenario = scenBtn.dataset.campScenario;
-        ctx.renderAll();
-        return;
-      }
-      const diffBtn = target.closest<HTMLButtonElement>('[data-camp-diff]');
-      if (diffBtn?.dataset.campDiff !== undefined) {
-        state.campaign.difficulty = Number(diffBtn.dataset.campDiff);
+        void persistConfig();
         ctx.renderAll();
         return;
       }

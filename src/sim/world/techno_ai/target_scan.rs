@@ -139,8 +139,10 @@ impl PassiveScan {
         self.last_scan_frame = frame;
     }
 
-    /// The passive block changed the target (`0x006FA6EE`).
-    fn mark_acquired(&mut self) {
+    /// The passive block changed the target (`0x006FA6EE`), or VERA's
+    /// target-only Slave Miner return fire acquired an in-range target that
+    /// should drop on `FireError::Range` and off-mission clears.
+    pub(crate) fn mark_acquired(&mut self) {
         self.acquired = true;
     }
 

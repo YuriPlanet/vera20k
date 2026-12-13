@@ -51,7 +51,9 @@ use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::Simulation;
 
-use super::ore_scan::{HarvesterKey, cell_is_tiberium_land, harvester_value, scan_cells};
+use super::ore_scan::{
+    HarvesterKey, cell_is_structural_bridge, cell_is_tiberium_land, harvester_value, scan_cells,
+};
 
 /// Frames between two rescans of one house: ore that comes in reach is
 /// found within 450 frames, a short wait next to a match, while a house whose
@@ -66,7 +68,7 @@ pub(crate) const RESCAN_FRAMES: u32 = 450;
 /// improvements apply to. Original AI, human, campaign and map houses keep
 /// the original game's latch.
 pub(crate) fn vera_ai_computer(house: &HouseState) -> bool {
-    !house.is_human() && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+    !house.is_human() && house.ai_profile() != crate::rules::vera_ai::AiProfile::Original
 }
 
 /// Whether the house at position `index` of the house array rescans in
@@ -208,7 +210,13 @@ impl OreReach<'_> {
         for y in (cy - reach).max(0)..=(cy + reach).min(height - 1) {
             for x in (cx - reach).max(0)..=(cx + reach).min(width - 1) {
                 let cell = (x as u16, y as u16);
-                if !cell_is_tiberium_land(Some(terrain), self.overlays, self.overlay_registry, cell)
+                if cell_is_structural_bridge(Some(terrain), cell)
+                    || !cell_is_tiberium_land(
+                        Some(terrain),
+                        self.overlays,
+                        self.overlay_registry,
+                        cell,
+                    )
                     || self.blocked(cell)
                     || !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
                         (x, y),

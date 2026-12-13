@@ -33,6 +33,12 @@ impl Arrival {
         }
     }
 
+    pub(super) fn extend_for_pacing(&mut self, now: u32) {
+        if now.wrapping_sub(self.issued) <= self.lifetime {
+            self.lifetime = self.lifetime.saturating_add(1);
+        }
+    }
+
     fn eligible(&self, actor: &GameEntity, now: u32) -> bool {
         now.wrapping_sub(self.issued) <= self.lifetime
             && self.attempts < MAX_ATTEMPTS

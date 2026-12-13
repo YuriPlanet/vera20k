@@ -203,7 +203,7 @@ class EntrySequenceRunnerTests(unittest.TestCase):
             executable.write_bytes(b"exe")
             working = root / "working"
             working.mkdir()
-            (working / "config.toml").write_text("[paths]\n", encoding="utf-8")
+            (working / "VERA.INI").write_text("[paths]\n", encoding="utf-8")
             run_dir = root / "run"
             child = FakeChild()
             with mock.patch(

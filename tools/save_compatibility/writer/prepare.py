@@ -82,6 +82,8 @@ def main():
     commits["433b2604b0bdf5c4e769587788ffce8db3bafd82"] = "phobos-prone-speed-and-keep-target"
     commits["6a94808c228ed8e9f5e6a5c9d36f4ec6d9ead7e9"] = "phobos-deploy-direction"
     commits["07d5f2ed83210f5a6a592d3b29e231a3cafb4f1b"] = "astar-corridor"
+    commits["15140f9f7f9ac6f12eab53d4154651412b1dfdb9"] = "move-together"
+    commits["529628ff6f3fb287a840f37f1be318982098d177"] = "adaptive-commander"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")

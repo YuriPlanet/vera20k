@@ -1,5 +1,4 @@
 use super::*;
-use super::config_toml::BUNDLE_CONFIG_BAK;
 use super::process::{is_unsupported_probe_lang_error, validate_probe_lang};
 use crate::config::EngineSettings;
 use std::fs;
@@ -16,6 +15,7 @@ fn sample_skirmish_req() -> SkirmishLaunchRequest {
         player_name: "Halvor".into(),
         game_mode: 1,
         game_speed: 0,
+        offline_cheats: None,
         credits: 10000,
         unit_count: 10,
         tech_level: 10,
@@ -59,11 +59,13 @@ fn sample_skirmish_req() -> SkirmishLaunchRequest {
 }
 
 #[test]
-fn toml_emits_paths_header_and_escapes_windows_backslashes() {
-    let toml = build_config_toml(r"C:\Games\Command & Conquer Red Alert II", Some("mo336"));
-    assert!(toml.starts_with("[paths]\n"));
-    assert!(toml.contains(r#"ra2_dir = "C:\\Games\\Command & Conquer Red Alert II""#));
-    assert!(toml.contains(r#"mod = "mo336""#));
+fn vera_seat_writes_the_launcher_extension_without_clamping_to_easy() {
+    let mut req = sample_skirmish_req();
+    req.seats[1].ai_difficulty = 3;
+    let ini = build_skirmish_spawn_ini_with_seed(&req, 42).unwrap();
+    assert!(ini.contains("[HouseHandicaps]\nMulti2=3"));
+    req.seats[1].ai_difficulty = 4;
+    assert!(build_skirmish_spawn_ini_with_seed(&req, 42).is_err());
 }
 
 #[test]
@@ -128,6 +130,7 @@ fn campaign_spawn_ini_marks_single_player() {
         scenario: "ALL01UMD.MAP".into(),
         difficulty: 1,
         game_speed: Some(4),
+        offline_cheats: Some(true),
         mod_folder: None,
     });
     assert!(ini.contains("Scenario=ALL01UMD.MAP"));
@@ -135,6 +138,7 @@ fn campaign_spawn_ini_marks_single_player() {
     assert!(ini.contains("DifficultyModeHuman=1"));
     assert!(ini.contains("DifficultyModeComputer=1"));
     assert!(ini.contains("GameSpeed=4"));
+    assert!(ini.contains("OfflineCheats=Yes"));
 }
 
 #[test]
@@ -205,55 +209,6 @@ fn detects_window_ready_lines_in_engine_log() {
 }
 
 #[test]
-fn patch_config_toml_preserves_other_sections_and_comments() {
-    let orig = "# User settings\n[graphics]\nfullscreen = true\n\n[paths]\n# old path\nra2_dir = \"/old/ra2\"\nmod = \"mo336\"\n\n[gameplay]\nscroll_rate = 5\n";
-    let patched = patch_config_toml_ra2_dir(orig, r"C:\Games\RA2");
-    assert!(patched.contains("# User settings"));
-    assert!(patched.contains("[graphics]\nfullscreen = true"));
-    assert!(patched.contains(r#"ra2_dir = "C:\\Games\\RA2""#));
-    assert!(patched.contains("mod = \"mo336\""));
-    assert!(patched.contains("[gameplay]\nscroll_rate = 5"));
-    assert!(!patched.contains("/old/ra2"));
-
-    let no_paths = "[graphics]\nvsync = false\n";
-    let appended = patch_config_toml_ra2_dir(no_paths, "/new/ra2");
-    assert!(appended.contains("[graphics]\nvsync = false"));
-    assert!(appended.contains("[paths]\nra2_dir = \"/new/ra2\""));
-}
-
-#[test]
-fn build_and_patch_config_toml_with_settings_preserve_ini_and_avoid_duplicates() {
-    let settings = EngineSettings {
-        extra_animations: false,
-        translucent_fog: true,
-        high_terrain_building_lift: true,
-        pause_on_focus_loss: true,
-        input_delay_ticks: 9,
-    };
-    let built = build_config_toml_with_settings("/games/ra2", Some("mo336"), Some("Halvor"), &settings);
-    assert!(built.contains("[paths]\nra2_dir = \"/games/ra2\"\nmod = \"mo336\""));
-    assert!(built.contains("extra_animations = false"));
-    assert!(built.contains("translucent_fog = true"));
-    assert!(built.contains("high_terrain_building_lift = true"));
-    assert!(built.contains("input_delay_ticks = 9"));
-    assert!(built.contains("pause_on_focus_loss = true"));
-    assert!(built.contains("[profile]\nname = \"Halvor\""));
-
-    let existing = "# Keep comment\n[ini]\nprofile = \"custom\"\nrules = \"my.ini\"\n\n[graphics]\nextra_animations = true\n\n[paths]\nra2_dir = \"/old\"\n";
-    let patched = patch_config_toml_with_settings(existing, "/new/ra2", Some("Commander"), &settings);
-    assert!(patched.contains("# Keep comment"));
-    assert!(patched.contains("[ini]\nprofile = \"custom\"\nrules = \"my.ini\""));
-    assert!(patched.contains("ra2_dir = \"/new/ra2\""));
-    assert!(!patched.contains("ra2_dir = \"/old\""));
-    assert_eq!(patched.matches("extra_animations =").count(), 1);
-    assert!(patched.contains("extra_animations = false"));
-    assert!(patched.contains("translucent_fog = true"));
-    assert!(patched.contains("high_terrain_building_lift = true"));
-    assert!(patched.contains("[gameplay]\ninput_delay_ticks = 9\npause_on_focus_loss = true"));
-    assert!(patched.contains("[profile]\nname = \"Commander\""));
-}
-
-#[test]
 fn running_engine_atomic_reservation_and_stop_cancellation() {
     let engine = RunningEngine::default();
     assert!(engine.current().is_none());
@@ -319,32 +274,6 @@ fn make_temp_dir(name: &str) -> TempDirGuard {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     TempDirGuard(dir)
-}
-
-#[test]
-fn recover_orphaned_bundle_config_restores_backup_and_cleans_staged_files() {
-    let dir = make_temp_dir("recover_bundle_cfg");
-    let orig = "# Original\n[graphics]\nfullscreen = true\n\n[paths]\nra2_dir = \"/orig/ra2\"\n";
-    let modified = "[paths]\nra2_dir = \"/temp/ra2\"\n";
-    fs::write(dir.join("config.toml"), modified).unwrap();
-    fs::write(dir.join(BUNDLE_CONFIG_BAK), orig).unwrap();
-    fs::write(dir.join("spawn.ini"), "[Settings]\nScenario=spawnmap.ini\n").unwrap();
-    fs::write(dir.join("spawnmap.ini"), "[Basic]\nName=Test\n").unwrap();
-
-    recover_orphaned_bundle_config_in_dir(&dir);
-
-    assert_eq!(fs::read_to_string(dir.join("config.toml")).unwrap(), orig);
-    assert!(!dir.join(BUNDLE_CONFIG_BAK).exists());
-    assert!(!dir.join("spawn.ini").exists());
-    assert!(!dir.join("spawnmap.ini").exists());
-
-    // Calling again with no backup leaves config.toml untouched.
-    let updated = "# Newer\n[paths]\nra2_dir = \"/newer/ra2\"\n";
-    fs::write(dir.join("config.toml"), updated).unwrap();
-    recover_orphaned_bundle_config_in_dir(&dir);
-    assert_eq!(fs::read_to_string(dir.join("config.toml")).unwrap(), updated);
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -672,34 +601,6 @@ fn validate_probe_lang_and_unsupported_error_detection() {
 }
 
 #[test]
-fn patch_config_toml_handles_inline_section_comments_and_control_chars() {
-    let existing = "\
-[paths] # user paths
-ra2_dir = \"/old/ra2\"
-
-[graphics] # user graphics comment
-translucent_fog = false
-
-[ini] # custom overrides
-foo = \"bar\"
-";
-    let settings = EngineSettings {
-        extra_animations: true,
-        translucent_fog: true,
-        high_terrain_building_lift: false,
-        pause_on_focus_loss: true,
-        input_delay_ticks: 10,
-    };
-    let patched =
-        patch_config_toml_with_settings(existing, "/new/ra2", Some("Cmdr\nTest"), &settings);
-    assert_eq!(patched.matches("[graphics]").count(), 1);
-    assert!(patched.contains("translucent_fog = true"));
-    assert!(patched.contains("[ini] # custom overrides"));
-    assert!(patched.contains("foo = \"bar\""));
-    assert!(patched.contains("name = \"Cmdr\\nTest\""));
-}
-
-#[test]
 fn skirmish_spawn_ini_allows_up_to_120_houses_and_deduplicates_ai_spawns() {
     let mut seats = vec![SkirmishSeat {
         name: "Halvor".to_string(),
@@ -730,6 +631,7 @@ fn skirmish_spawn_ini_allows_up_to_120_houses_and_deduplicates_ai_spawns() {
         player_name: "Halvor".to_string(),
         game_mode: 1,
         game_speed: 8,
+        offline_cheats: None,
         credits: 100000,
         unit_count: 10,
         tech_level: 10,
@@ -772,124 +674,6 @@ fn skirmish_spawn_ini_allows_up_to_120_houses_and_deduplicates_ai_spawns() {
         too_many.seats.push(too_many.seats[1].clone());
     }
     assert!(build_skirmish_spawn_ini_with_seed(&too_many, 42).is_err());
-}
-
-#[test]
-fn patch_config_toml_preserves_inline_value_comments_and_headers() {
-    let existing = "\
-# Top comment
-[paths] # paths header
-ra2_dir = \"/old/ra2\" # user path note
-mod = \"mo336\" # active mod
-
-[graphics] # graphics header
-extra_animations = true # keep flag comment
-";
-    let settings = EngineSettings {
-        extra_animations: false,
-        translucent_fog: true,
-        high_terrain_building_lift: false,
-        pause_on_focus_loss: true,
-        input_delay_ticks: 6,
-    };
-    let patched = patch_config_toml_with_settings(existing, "/new/ra2", Some("Halvor"), &settings);
-    assert!(patched.parse::<toml_edit::DocumentMut>().is_ok());
-    assert!(patched.contains("[paths] # paths header"));
-    assert!(patched.contains("ra2_dir = \"/new/ra2\" # user path note"));
-    assert!(patched.contains("mod = \"mo336\" # active mod"));
-    assert!(patched.contains("[graphics] # graphics header"));
-    assert!(patched.contains("extra_animations = false # keep flag comment"));
-}
-
-#[test]
-fn patch_config_toml_replaces_multiline_string_cleanly() {
-    let existing = "\
-[paths]
-ra2_dir = \"\"\"
-/old/multiline/path
-\"\"\"
-mod = \"yr\"
-";
-    let patched = patch_config_toml_ra2_dir(existing, "/clean/ra2");
-    let doc = patched
-        .parse::<toml_edit::DocumentMut>()
-        .expect("patched TOML must remain valid");
-    assert_eq!(doc["paths"]["ra2_dir"].as_str(), Some("/clean/ra2"));
-    assert_eq!(doc["paths"]["mod"].as_str(), Some("yr"));
-    assert!(!patched.contains("/old/multiline/path"));
-}
-
-#[test]
-fn patch_config_toml_preserves_inline_tables_and_comments() {
-    let existing = "\
-[paths]
-ra2_dir = \"/old\"
-
-[ini]
-# inline table preserved intact
-overrides = { a = 1, b = \"x\" }
-";
-    let settings = EngineSettings::default();
-    let patched = patch_config_toml_with_settings(existing, "/new", None, &settings);
-    assert!(patched.parse::<toml_edit::DocumentMut>().is_ok());
-    assert!(patched.contains("# inline table preserved intact"));
-    assert!(patched.contains("overrides = { a = 1, b = \"x\" }"));
-}
-
-#[test]
-fn patch_config_toml_recovers_gracefully_from_corrupt_toml() {
-    let corrupt = "[paths\nra2_dir = \"unterminated\n= ???";
-    let patched_dir = patch_config_toml_ra2_dir(corrupt, "/fallback/ra2");
-    let doc_dir = patched_dir
-        .parse::<toml_edit::DocumentMut>()
-        .expect("fallback ra2_dir patch must produce valid TOML");
-    assert_eq!(doc_dir["paths"]["ra2_dir"].as_str(), Some("/fallback/ra2"));
-
-    let settings = EngineSettings {
-        extra_animations: false,
-        translucent_fog: true,
-        high_terrain_building_lift: true,
-        pause_on_focus_loss: false,
-        input_delay_ticks: 8,
-    };
-    let patched_full =
-        patch_config_toml_with_settings(corrupt, "/fallback/ra2", Some("Commander"), &settings);
-    let doc_full = patched_full
-        .parse::<toml_edit::DocumentMut>()
-        .expect("fallback full patch must produce valid TOML");
-    assert_eq!(doc_full["paths"]["ra2_dir"].as_str(), Some("/fallback/ra2"));
-    assert_eq!(doc_full["gameplay"]["input_delay_ticks"].as_integer(), Some(8));
-    assert_eq!(doc_full["profile"]["name"].as_str(), Some("Commander"));
-}
-
-#[test]
-fn patch_config_toml_is_idempotent_when_settings_match() {
-    let settings = EngineSettings {
-        extra_animations: true,
-        translucent_fog: false,
-        high_terrain_building_lift: true,
-        pause_on_focus_loss: true,
-        input_delay_ticks: 7,
-    };
-    let existing = "\
-# Custom comment
-[paths]
-ra2_dir = '/games/ra2' # literal string kept untouched
-
-[graphics]
-extra_animations = true
-translucent_fog = false
-high_terrain_building_lift = true
-
-[gameplay]
-input_delay_ticks = 7
-pause_on_focus_loss = true
-
-[profile]
-name = \"Halvor\"
-";
-    let patched = patch_config_toml_with_settings(existing, "/games/ra2", Some("Halvor"), &settings);
-    assert_eq!(patched, existing);
 }
 
 #[test]
@@ -940,6 +724,7 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
         ],
         "countries": [{ "index": 0, "name": "Americans", "label": "America", "side": null, "selectable": true }],
         "quick_match_maps": [{ "file": "XMP29U2.MAP", "name": "Heck Freezes Over" }],
+        "replay_version": 7,
         "generate_map": true,
         "max_offline_houses": 120,
         "shared_starts": true,
@@ -956,6 +741,7 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
     assert_eq!(probe.quick_match_maps.as_ref().unwrap()[0].file, "XMP29U2.MAP");
     assert_eq!(probe.room.as_ref().unwrap().official_rules_version, "2026.12.1");
     let probe_back = serde_json::to_value(&probe).unwrap();
+    assert_eq!(probe_back["replay_version"], 7);
     assert_eq!(probe_back["game_modes"][0]["offline_rules_digest"], "e".repeat(64));
     assert!(probe_back["game_modes"][1].get("offline_rules_digest").is_none());
     assert!(probe_back["rules_parts"].as_object().unwrap().contains_key("mod_check"));
@@ -975,4 +761,29 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
     assert_eq!(gen_out["byte_length"], 4096);
     assert_eq!(gen_out["outputPath"], "/tmp/random_42.map");
     assert_eq!(gen_out["filename"], "random_42.map");
+}
+
+
+#[test]
+fn launcher_choices_are_scoped_to_the_child() {
+    let dir = make_temp_dir("child-settings");
+    let profile = dir.join("VERA.INI");
+    fs::write(&profile, b"[Options]\nDetailLevel=1\n").unwrap();
+    let mut cmd = std::process::Command::new("vera20k");
+    let settings = EngineSettings {
+        input_delay_ticks: 2,
+        translucent_fog: true,
+        pause_on_focus_loss: true,
+        ..Default::default()
+    };
+    game_directory(&mut cmd, "vera20k", r"C:\Games\Red Alert II");
+    launch_settings(&mut cmd, "  指挥官 ", &settings);
+    let env = cmd.get_envs().filter_map(|(key,value)| Some((key.to_str()?,value?.to_str()?))).collect::<std::collections::HashMap<_,_>>();
+    assert_eq!(env["VERA20K_GAME_DIR"], r"C:\Games\Red Alert II");
+    assert_eq!(env["VERA20K_PLAYER_NAME"], "指挥官");
+    assert_eq!(env["VERA20K_TRANSLUCENT_FOG"], "true");
+    assert_eq!(env["VERA20K_PAUSE_ON_FOCUS_LOSS"], "true");
+    assert_eq!(env["VERA20K_INPUT_DELAY_TICKS"], "2");
+    assert_eq!(fs::read(&profile).unwrap(),b"[Options]\nDetailLevel=1\n");
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -1,3 +1,4 @@
+import { playText } from '../features/playText';
 import { isTauriRuntime } from "../backend/tauriBridge";
 import {
   ALLIED_RETAIL_SCENARIOS,
@@ -212,9 +213,16 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
       })
       .join('');
 
+  const signOutButton = `
+    <button id="prof-signout-btn" type="button" class="btn-steel inline-flex items-center gap-1.5 h-8 px-3 rounded-[2px] text-xs font-semibold uppercase whitespace-nowrap cursor-pointer">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5"/>
+      </svg>
+      ${esc(ou.signOutBtn)}
+    </button>`;
   const headerActionsHtml = live
     ? connected
-      ? `<div class="flex items-center gap-2">
+      ? `<div class="flex flex-wrap items-center gap-2">
           ${
             !isGuestLive
               ? (() => {
@@ -228,17 +236,17 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
               : ''
           }
           <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
-            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+            playText('account')
           )}</button>
-          <button id="prof-signout-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.signOutBtn)}</button>
+          ${signOutButton}
         </div>`
       : `<div class="flex items-center gap-2">
           <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
-            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+            playText('account')
           )}</button>
           <button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
         </div>`
-    : '';
+    : isTauriRuntime() ? signOutButton : '';
 
   const onlineConnLabel =
     live && connected
@@ -254,11 +262,11 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
       : '';
 
   const nameSyncTooltip = L(
-    'Click to rename — synced to config.toml [profile] name and offline skirmish seat',
-    '点击修改昵称 — 同步到 config.toml [profile] name 与单机遭遇战席位',
-    'Zum Umbenennen klicken — wird mit config.toml [profile] name und dem Offline-Gefechtssitz synchronisiert',
-    'คลิกเพื่อเปลี่ยนชื่อ — ซิงก์กับ config.toml [profile] name และที่นั่งศึกประลองออฟไลน์',
-    'Nhấp để đổi tên — đồng bộ với config.toml [profile] name và vị trí Giao tranh ngoại tuyến'
+    'Click to change your offline skirmish name',
+    '点击修改离线遭遇战昵称',
+    'Klicken, um den Namen für Offline-Gefechte zu ändern',
+    'คลิกเพื่อเปลี่ยนชื่อในการต่อสู้ออฟไลน์',
+    'Nhấp để đổi tên trong trận đấu ngoại tuyến'
   );
 
   const nameDisplayWidthCh = (val: string) =>
@@ -275,12 +283,12 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
     !state.online.myProfileLoading && recentGames.length === 0 && topMasteredMaps.length > 0;
 
   stage.innerHTML = `
-    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3 w-full max-w-[1040px] mx-auto">
+    <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3 profile-content w-full mx-auto">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(L('COMMANDER PROFILE', '指挥官档案', 'KOMMANDANTENPROFIL', 'โปรไฟล์ผู้บัญชาการ', 'HỒ SƠ CHỈ HUY'))}</h1>
       ${headerActionsHtml}
     </div>
 
-    <div class="min-h-0 overflow-y-auto flex flex-col gap-3 w-full max-w-[1040px] mx-auto pr-0.5">
+    <div class="min-h-0 overflow-y-auto flex flex-col gap-3 profile-content w-full mx-auto pr-0.5">
       <!-- Commander Hero -->
       <section class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
         <div class="flex flex-wrap items-center justify-between gap-4">
@@ -392,7 +400,7 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
                         : ''
                   }
                   ${renderAchievementBadgeSvg(item.def, item.unlocked, 32, { lang: state.lang })}
-                  <span class="text-xs font-medium leading-tight truncate w-full ${
+                  <span class="badge-name text-xs font-medium leading-tight w-full ${
                     item.unlocked ? 'text-[#eef6ff]' : 'text-[#b4ceea]'
                   }">${esc(name)}</span>
                   <span class="text-[10px] font-mono leading-tight truncate w-full ${
@@ -592,7 +600,7 @@ export function renderProfile(stage: HTMLElement, ctx: ProfileViewContext): void
     if (profSignOutBtn.disabled) return;
     profSignOutBtn.disabled = true;
     try {
-      if (isTauriRuntime()) {
+      if (live) {
         await persistConfig();
       }
       await performSignOut();

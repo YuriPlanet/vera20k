@@ -520,7 +520,7 @@ impl App {
         use crate::ui::pause_menu::InGameMenuState;
 
         let current = match_state.menus.in_game_menu();
-        if current == InGameMenuState::Menu {
+        if current == InGameMenuState::GameControls {
             if let Some(output) =
                 crate::app::input::pause_menu::close_options_list(&mut match_state.menus)
             {
@@ -606,7 +606,7 @@ impl App {
         if !previous.is_open() && next.is_open() && !Self::state_machine_admits_modal(match_state) {
             return;
         }
-        if previous == InGameMenuState::Menu {
+        if previous == InGameMenuState::GameControls {
             crate::app::menus_driver::close_pause_menu(
                 platform,
                 config,
@@ -626,9 +626,8 @@ impl App {
                 true,
             );
         }
-        if !next.is_open() {
-            // Back in play by any route (Resume, or a cancelled Abort or
-            // Surrender): the next Escape opens on Game Controls again.
+        if !next.is_open() || next == InGameMenuState::Menu {
+            // Only Keyboard and Themes return to the last settings page.
             match_state.menus.set_options_page_category(None);
         }
         let was_open = previous.is_open();
@@ -698,8 +697,19 @@ impl App {
             match_state.cheat_panel_mut().cancel_gesture();
         }
         if next == InGameMenuState::Menu {
-            match_state.menus.set_pause_menu_has_saves(persistence.repository.has_browser_entry());
-            crate::app::input::pause_menu::on_open(
+            match_state
+                .menus
+                .set_pause_menu_has_saves(persistence.repository.has_browser_entry());
+            if previous != InGameMenuState::GameControls {
+                crate::app::input::pause_menu::on_open(
+                    &match_state.session,
+                    &match_state.sim_runtime,
+                    &mut match_state.menus,
+                );
+            }
+        }
+        if next == InGameMenuState::GameControls {
+            crate::app::input::pause_menu::open_controls(
                 platform,
                 &renderer.performance_overlay,
                 frontend.chrome.shell_route(),

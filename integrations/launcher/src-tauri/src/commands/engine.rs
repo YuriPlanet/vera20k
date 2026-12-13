@@ -138,8 +138,16 @@ pub fn launch_replay(
     vera_bin: String,
     ra2_dir: String,
     replay_path: String,
+    replay_version: Option<u32>,
 ) -> Result<LaunchResponse, String> {
-    launch_replay_managed(&app, &running, &vera_bin, &ra2_dir, &replay_path)
+    launch_replay_managed(
+        &app,
+        &running,
+        &vera_bin,
+        &ra2_dir,
+        &replay_path,
+        replay_version,
+    )
 }
 
 #[tauri::command]

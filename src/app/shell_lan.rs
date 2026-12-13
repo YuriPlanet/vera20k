@@ -66,25 +66,25 @@ pub const ROOM_PLAYERS_CAPTION: u16 = 0x7F22;
 // Native CDTimerClass uses timeGetTime()/16, including the 600-bucket join
 // timer AC0230/AC0238 armed by005DF410. It is independent of simulation ticks.
 const JOIN_TIMEOUT: Duration = Duration::from_millis(600 * 16);
-const RESERVED_LABELS: [&str; 7] = [
+const RESERVED_LABELS: [&str; 8] = [
     "GUI:Open",
     "GUI:Closed",
     "GUI:AIEasy",
     "GUI:AINormal",
     "GUI:AIHard",
+    "VERA:DifficultyVera",
     "GUI:Waiting",
     "GUI:OpenObserver",
 ];
-// 5EE100's table at 0x831704, in its order: the roster sentinels. 5DF410
-// calls it at 0x5DF6B4, after the seven labels above, and refuses a join name
-// equal to one of them (strcmp, exact case).
-const RESERVED_LITERALS: [&str; 7] = [
+// A player name must not impersonate a roster sentinel.
+const RESERVED_LITERALS: [&str; 8] = [
     setup::OPEN,
     setup::CLOSED,
     setup::WAITING,
     setup::EASY_AI,
     setup::MEDIUM_AI,
     setup::HARD_AI,
+    setup::VERA_AI,
     setup::OPEN_OBSERVER,
 ];
 

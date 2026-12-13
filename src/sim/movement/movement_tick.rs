@@ -372,6 +372,7 @@ fn advance_ordinary_mover(
     rules: &crate::rules::ruleset::RuleSet,
     houses: &crate::sim::houses::Houses,
     effects: &mut MovementPassEffects,
+    pace: Option<&super::path_batch::PathBatch>,
     entry: VisitEntry,
 ) {
     let PassGrids {
@@ -581,6 +582,7 @@ fn advance_ordinary_mover(
     super::walk_step::advance(
         entity,
         adjusted_speed,
+        super::path_batch::group_pace::walk_limit(pace, entity_id),
         prone_crawls,
         prone_multiplier,
         native_frame,
@@ -980,6 +982,7 @@ impl PendingMovementPass {
         binary_frame: u32,
         reentry: MoverReentry,
         rules: &crate::rules::ruleset::RuleSet,
+        pace: Option<&super::path_batch::PathBatch>,
     ) {
         let grids = PassGrids {
             path_grid,
@@ -1001,6 +1004,7 @@ impl PendingMovementPass {
             rules,
             houses,
             &mut self.effects,
+            pace,
             entry,
         );
     }
@@ -1036,6 +1040,7 @@ pub(crate) fn begin_movement(
     interner: &crate::sim::intern::StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
     houses: &crate::sim::houses::Houses,
+    pace: Option<&super::path_batch::PathBatch>,
 ) -> PendingMovementPass {
     let grids = PassGrids {
         path_grid,
@@ -1077,6 +1082,7 @@ pub(crate) fn begin_movement(
             rules,
             houses,
             &mut effects,
+            pace,
             VisitEntry::Process,
         );
     }

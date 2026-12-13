@@ -76,7 +76,7 @@ impl TacticalCaptureSession {
         );
         config
             .game_config()
-            .context("map observation requires config.toml")?;
+            .context("map observation requires VERA.INI")?;
         ensure!(
             renderer.upscale_pass.is_none(),
             "map observation requires native-resolution rendering (no zoom)"
@@ -86,7 +86,7 @@ impl TacticalCaptureSession {
         }
         let cwd = std::env::current_dir()?;
         let inputs = json!({
-            "config": artifact(&cwd.join("config.toml"), "config.toml")?,
+            "config": artifact(&cwd.join("VERA.INI"), "VERA.INI")?,
             "executable": artifact(&std::env::current_exe()?, "capture executable")?,
         });
         self.map_state_mut()?.inputs = Some(inputs);

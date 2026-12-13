@@ -411,7 +411,7 @@ impl App {
     /// The screen page's pointer route: a move (`edge` `None`) or a button
     /// edge. A page reading only the left button takes its moves as `None`
     /// and its left edges as `Some(pressed)`.
-    fn screen_pointer(
+    pub(super) fn screen_pointer(
         state: &mut AppState,
         screen: ScreenPage,
         edge: Option<(MouseButton, winit::event::ElementState)>,
@@ -2674,14 +2674,6 @@ impl App {
     }
 }
 
-/// Camera displacement in screen pixels. The normal camera clamp runs per frame.
-#[cfg(target_os = "android")]
-fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
-    let zoom = input.zoom_level().max(0.01);
-    let position = (input.camera_x() + dx / zoom, input.camera_y() + dy / zoom);
-    crate::app::input::camera::set_camera_position(input, position);
-}
-
 /// Android: turns the activity's queued pointing-device events into window events.
 #[cfg(target_os = "android")]
 fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
@@ -2969,7 +2961,12 @@ impl ApplicationHandler for App {
                 && !state.match_state.paused()
                 && state.persistence.pending_load.is_none()
             {
-                pan_touch_camera(&mut state.match_state.input, -delta.x, -delta.y);
+                crate::app::input::camera::pan_window_pixels(
+                    &mut state.match_state.input,
+                    state.renderer.frame_scale(state.frontend.chrome.screen()),
+                    -delta.x,
+                    -delta.y,
+                );
                 state.platform.window.request_redraw();
             }
             return;

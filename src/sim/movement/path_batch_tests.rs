@@ -413,6 +413,7 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
                 &grid,
                 counts,
                 None,
+                false,
                 &sim.approach_threat_memos,
                 None,
                 &mut redirected_at,
@@ -447,8 +448,8 @@ fn whole_frames_do_not_depend_on_the_thread_count() {
 }
 
 #[test]
-fn corridor_crossing_frames_do_not_depend_on_the_thread_count() {
-    check_crossing_frames(rules_with_general("[General]\nAStarCorridor=yes\n"));
+fn original_crossing_frames_do_not_depend_on_the_thread_count() {
+    check_crossing_frames(rules_with_general("[General]\nAStarCorridor=no\n"));
 }
 
 fn check_crossing_frames(rules: RuleSet) {
@@ -677,9 +678,9 @@ fn an_idle_vehicle_can_use_the_first_search_pass_after_a_move() {
     use crate::sim::command::Command;
     for corridor in [false, true] {
         let rules = if corridor {
-            rules_with_general("[General]\nAStarCorridor=yes\n")
-        } else {
             rules()
+        } else {
+            rules_with_general("[General]\nAStarCorridor=no\n")
         };
         let (mut sim, _) = arena(&rules);
         let id = spawn(&mut sim, &rules, "TANK", (4, 8));
@@ -996,6 +997,26 @@ fn the_first_unpaid_direction_stops_at_the_live_terminator() {
 }
 
 #[test]
+fn a_faster_follower_on_deck_closes_the_gap_without_borrowing_speed() {
+    use vehicle_files::following_budget;
+    assert_eq!(following_budget(17, 18, 240), 17);
+    assert_eq!(following_budget(17, 17, 240), 17);
+    assert_eq!(following_budget(22, 14, 640), 22);
+    assert_eq!(following_budget(22, 14, 360), 14);
+    assert!(following_budget(22, 14, 260) < 14);
+    // An extreme effect multiplier can saturate the reported lead speed.
+    assert_eq!(following_budget(22, i32::MIN, 256), 7);
+    assert_eq!(following_budget(i32::MAX, i32::MAX - 1, 640), i32::MAX);
+    for driver in 0..=32 {
+        for gap in (0..=768).step_by(16) {
+            let cap = following_budget(driver, 10, gap);
+            assert!((0..=driver).contains(&cap));
+            assert!(cap <= following_budget(driver, 10, gap + 16));
+        }
+    }
+}
+
+#[test]
 fn outer_files_do_not_all_start_on_the_same_tick() {
     let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
     let (mut sim, _) = arena(&rules);
@@ -1036,14 +1057,15 @@ fn outer_files_do_not_all_start_on_the_same_tick() {
 
 #[test]
 fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
-    let mut enabled = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let mut enabled = rules();
+    assert!(crate::rules::ruleset::GeneralRules::default().astar_corridor);
     assert!(enabled.general.astar_corridor);
-    assert!(!rules().general.astar_corridor);
-    assert!(
-        !rules_with_general("[General]\nAStarCorridor=invalid\n")
-            .general
-            .astar_corridor
-    );
+    for value in ["yes", "invalid", ""] {
+        let ini = format!("[General]\nAStarCorridor={value}\n");
+        assert!(rules_with_general(&ini).general.astar_corridor);
+    }
+    let original = rules_with_general("[General]\nAStarCorridor=no\n");
+    assert!(!original.general.astar_corridor);
     let hash = enabled.simulation_config_hash();
     let answer_length = |rules: &RuleSet, follower: bool| {
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 77, 80);
@@ -1075,10 +1097,19 @@ fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
         crate::sim::components::FIND_PATH_WINDOW_WORDS
     );
     assert_eq!(answer_length(&enabled, true), 64);
+    assert_eq!(answer_length(&original, false), 64);
     // Keep source text identical to exercise the processed compatibility key.
     enabled.general.astar_corridor = false;
-    assert_ne!(enabled.simulation_config_hash(), hash);
+    let previous = enabled.simulation_config_hash();
+    assert_ne!(previous, hash);
     assert_eq!(answer_length(&enabled, false), 64);
+
+    let current = rules();
+    let ini = IniFile::empty();
+    assert!(current.matches_previous_pathfinder_save(&ini, previous));
+    assert!(!current.matches_previous_pathfinder_save(&ini, previous ^ 1));
+    let explicit = IniFile::from_str("[General]\nAStarCorridor=yes\n");
+    assert!(!current.matches_previous_pathfinder_save(&explicit, previous));
 }
 
 /// A saved game keeps the batching and the Foots waiting for the next
@@ -1618,6 +1649,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             &grid,
                             counts,
                             None,
+                            false,
                             &sim.approach_threat_memos,
                             None,
                             &mut None,
@@ -2057,5 +2089,211 @@ fn a_new_gunner_slot_refuses_only_a_turreted_units_answer() {
             !turrets,
             "{type_name}"
         );
+    }
+}
+
+fn group_order(
+    sim: &Simulation,
+    id: u64,
+    target: (u16, u16),
+    group: u32,
+) -> crate::sim::command::CommandEnvelope {
+    use crate::sim::command::{Command, CommandEnvelope, MoveTogetherRecord};
+    let owner = sim.substrate.entities.get(id).unwrap().owner();
+    let command = Command::Move {
+        entity_id: id,
+        target_rx: target.0,
+        target_ry: target.1,
+    };
+    let record = sim.encode_megamission_record(owner, &command).unwrap();
+    let together = MoveTogetherRecord::from_move(&record, group).unwrap();
+    CommandEnvelope::synchronized(together, sim.session.tick())
+}
+
+#[test]
+fn move_together_only_paces_the_requested_group_and_survives_a_save() {
+    use crate::sim::command::Command;
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n[IFV]\nSpeed=12\n");
+    let (mut sim, grid) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let fast = spawn(&mut sim, &rules, "IFV", (4, 7));
+    let slow = spawn(&mut sim, &rules, "TANK", (4, 10));
+    let independent = spawn(&mut sim, &rules, "IFV", (4, 13));
+    for id in [fast, slow, independent] {
+        rolling(&mut sim, id, EAST);
+    }
+    let orders = [
+        group_order(&sim, fast, (28, 7), 1),
+        group_order(&sim, slow, (28, 10), 1),
+        group_order(&sim, independent, (28, 13), 2),
+    ];
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    for _ in 0..65 {
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    }
+    let position = |id| sim.substrate.entities.get(id).unwrap().position.rx();
+    assert!(position(slow) > 5);
+    assert!(position(fast).abs_diff(position(slow)) <= 1);
+    assert!(position(independent) > position(fast) + 1);
+    let limit = |world: &Simulation, id| group_pace::limit(world.path_batch.as_ref(), id, 100);
+    assert!(limit(&sim, fast) < 100);
+    assert_eq!(limit(&sim, independent), 100);
+    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "moving", 0);
+    let resumed = crate::sim::snapshot::GameSnapshot::load(&bytes)
+        .unwrap()
+        .sim;
+    assert_eq!(limit(&resumed, fast), limit(&sim, fast));
+    let order = Command::Move {
+        entity_id: fast,
+        target_rx: 26,
+        target_ry: 8,
+    };
+    assert!(sim.apply_command("Americans", &order, Some(&rules)));
+    assert_eq!(limit(&sim, fast), 100);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: slow },
+        Some(&rules)
+    ));
+    assert_eq!(limit(&sim, slow), 100);
+}
+
+#[test]
+fn move_together_mixed_orders_are_deterministic_and_keep_distinct_destinations() {
+    let rules = rules();
+    let run = || {
+        let (mut sim, grid) = arena(&rules);
+        batch_path_searches(&mut sim.path_batch);
+        let ids = (0..4)
+            .map(|k| {
+                spawn(
+                    &mut sim,
+                    &rules,
+                    if k == 3 { "E1" } else { "TANK" },
+                    (5, 5 + 2 * k),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut hashes = Vec::new();
+        for t in 0..100 {
+            let orders = if t == 0 || t == 45 {
+                let goal = if t == 0 { (25, 12) } else { (9, 24) };
+                ids.iter()
+                    .map(|&id| group_order(&sim, id, goal, t + 1))
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+            if t == 1 {
+                let batch = sim.path_batch.as_ref().unwrap();
+                assert_eq!(batch.paced.len(), ids.len());
+                let slots: std::collections::BTreeSet<_> = ids
+                    .iter()
+                    .map(|&id| {
+                        let actor = sim.substrate.entities.get(id).unwrap();
+                        let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
+                            panic!("missing destination")
+                        };
+                        (rx, ry)
+                    })
+                    .collect();
+                assert!(slots.len() >= 3);
+            }
+            hashes.push(sim.state_hash());
+        }
+        hashes
+    };
+    let pool = |n| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .unwrap()
+            .install(&run)
+    };
+    assert_eq!(pool(1), pool(4));
+}
+
+#[test]
+fn move_together_spreads_a_mixed_click_without_pacing_the_hover_unit() {
+    let rules = rules_with_general(
+        "[General]\nAStarCorridor=yes\n[IFV]\nSpeed=12\nLocomotor={4A582742-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let (mut sim, grid) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let a = spawn(&mut sim, &rules, "TANK", (5, 6));
+    let hover = spawn(&mut sim, &rules, "IFV", (5, 8));
+    let b = spawn(&mut sim, &rules, "TANK", (5, 10));
+    let ids = [a, hover, b];
+    let orders = ids.map(|id| group_order(&sim, id, (25, 8), 3));
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(batch.paced.contains_key(&a) && batch.paced.contains_key(&b));
+    assert!(!batch.paced.contains_key(&hover));
+    let [first, middle, last] = ids.map(|id| {
+        let actor = sim.substrate.entities.get(id).unwrap();
+        actor.navigation.nav_com().expect("assigned destination")
+    });
+    assert!(first != middle && middle != last && first != last);
+}
+
+#[test]
+fn move_together_cannot_recruit_a_vehicle_outside_the_senders_command() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let id = spawn(&mut sim, &rules, "TANK", (5, 6));
+    let order = group_order(&sim, id, (26, 6), 7);
+    sim.session.set_game_mode(ScenarioGameMode::Lan);
+    assert!(!sim.apply_command("Russians", &order.payload, Some(&rules)));
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none()
+    );
+    assert!(sim.path_batch.as_ref().unwrap().paced.is_empty());
+}
+
+#[test]
+fn move_together_keeps_equal_speeds_free_and_drops_a_stalled_pacesetter() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n[IFV]\nSpeed=12\n");
+    let (mut sim, grid) = arena(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let a = spawn(&mut sim, &rules, "IFV", (4, 6));
+    let b = spawn(&mut sim, &rules, "IFV", (4, 9));
+    let c = spawn(&mut sim, &rules, "TANK", (4, 12));
+    let orders = [
+        group_order(&sim, a, (28, 6), 7),
+        group_order(&sim, b, (28, 9), 7),
+    ];
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    for id in [a, b] {
+        assert_eq!(group_pace::limit(sim.path_batch.as_ref(), id, 100), 100);
+    }
+    let orders = [
+        group_order(&sim, a, (28, 6), 8),
+        group_order(&sim, b, (28, 9), 8),
+        group_order(&sim, c, (28, 12), 8),
+    ];
+    sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 67);
+    let batch = sim.path_batch.as_mut().unwrap();
+    // Read one fixed pose for a full blockage interval. No driver moves.
+    for frame in [4, 64] {
+        batch.pace_orders(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            Some(&grid),
+            frame,
+            &rules,
+        );
+        let capped = group_pace::limit(Some(batch), a, 100) < 100;
+        assert_eq!(capped, frame == 4);
+        assert_eq!(group_pace::limit(Some(batch), c, 100), 100);
     }
 }

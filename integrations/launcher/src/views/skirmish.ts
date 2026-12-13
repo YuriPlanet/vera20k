@@ -4,6 +4,11 @@ import {
   type LocalMapEntry,
 } from "../backend/tauriBridge";
 import { openColorPickerMenu } from "../features/colorPicker";
+import { currentDefaults, offlineCheats } from "../state/matchDefaults";
+import { renderRuleSummary } from '../features/ruleSummary';
+import { playText } from "../features/playText";
+import { openRulePresets, alignSkirmishTeams } from "../features/rulePresets";
+import { offlineSpeedChoices } from "../ui/matchChoices";
 import { renderFlagSvg } from "../features/flags";
 import {
   renderPreflightBannerHtml,
@@ -47,6 +52,7 @@ import {
 } from "../ui/rosterAndLobbyFormat";
 
 export interface SkirmishViewContext {
+  setOriginalAi: (enabled: boolean) => Promise<void>;
   renderAll: () => void;
   getPreflightSnapshot: () => PreflightEngineSnapshot;
   getPreflightBannerHandlers: () => PreflightBannerHandlers;
@@ -125,7 +131,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     }
   });
   const humanSeat = sk.seats.find((s) => !s.isAi);
-  const busy = Boolean(state.engine.running) || state.engine.probing;
+  const busy = Boolean(state.engine.running) || state.engine.probing || state.engine.savingSkirmishRules;
 
   // Build clean Room-Studio-style team groups
   type SkGroup = { idx: number; title: string; seats: typeof sk.seats; cap: number };
@@ -164,6 +170,11 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   if (sk.harvesterTruce) activeExtraTags.push(eu.optHarvesterTruce);
   if (!sk.alliesAllowed) activeExtraTags.push(L('No Allies', '禁结盟', 'Keine Bündnisse', 'ห้ามพันธมิตร', 'Cấm liên minh'));
   const showMoreOptions = Boolean(sk.moreOptionsOpen);
+  const manyStarts = (hdForMap?.markers.length ?? 0) > 16;
+  const cheats = offlineCheats('skirmish');
+  const originalAi = currentDefaults()?.originalAi;
+  if (originalAi) activeExtraTags.push(playText('originalAI'));
+  if (cheats) activeExtraTags.push(playText('cheats'));
 
   const renderSkSwitch = (id: string, label: string, checked: boolean) => `
     <label class="flex items-center justify-between gap-2 cursor-pointer py-0.5 select-none">
@@ -179,6 +190,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     ${renderPreflightBannerHtml(state.lang, getPreflightSnapshot(), isTauriRuntime(), state.engine.preflightBannerDismissed)}
     <div class="shrink-0 mb-3 flex flex-wrap items-end justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
+      <button id="sk-presets" type="button" class="btn-steel mode-presets">${esc(playText('presets'))} <span aria-hidden="true">▾</span></button>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
@@ -245,7 +257,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                         <div class="flex items-center gap-2 min-w-0 flex-1">
                           ${canDrag ? `<span class="text-[#5e84ad]/60 group-hover:text-[#98c6f2] text-[11px] leading-none select-none shrink-0" aria-hidden="true">⋮⋮</span>` : ''}
                           <span class="w-1.5 h-1.5 rounded-full shrink-0 ${!seat.isAi ? 'bg-[#36e388]' : 'bg-[#60a5fa]'}"></span>
-                          <span class="font-semibold text-[13.5px] text-[#f2f8ff] truncate">${esc(seat.isAi ? seat.name : state.user.name)}</span>
+                          <span class="font-semibold text-[13.5px] text-[#f2f8ff] truncate" title="${esc(seat.isAi ? seat.name : state.user.name)}">${esc(seat.isAi ? seat.name.replace(/^VERA AI #(?=\d+$)/, 'AI #') : state.user.name)}</span>
                           <span class="text-[10px] font-mono uppercase tracking-wider shrink-0 ${seat.isAi ? 'text-[#7a9ec4]' : 'text-[#5ef0a2]'}">${esc(seat.isAi ? eu.aiTag : eu.humanTag)}</span>
                         </div>
                         <div class="flex items-center gap-2 shrink-0">
@@ -255,6 +267,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                                   <option value="2" ${seat.aiDifficulty === 2 ? 'selected' : ''}>${esc(eu.diffEasy)}</option>
                                   <option value="1" ${seat.aiDifficulty === 1 ? 'selected' : ''}>${esc(eu.diffNormal)}</option>
                                   <option value="0" ${seat.aiDifficulty === 0 ? 'selected' : ''}>${esc(eu.diffBrutal)}</option>
+                                  <option value="3" ${seat.aiDifficulty === 3 ? 'selected' : ''}>VERA AI</option>
                                 </select>`
                               : ''
                           }
@@ -322,7 +335,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
           <div class="space-y-1.5 shrink-0">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0 flex items-baseline gap-2">
-                <div class="text-sm font-bold text-white truncate" title="${esc(mapTitle)}">${esc(mapTitle)}</div>
+                <div class="option-map-name text-sm font-bold text-white" title="${esc(mapTitle)}">${esc(mapTitle)}</div>
                 <span class="text-[11px] font-mono text-[#7ca4cc] shrink-0">${selectedMap ? `${selectedMap.maxPlayers}P · ${esc(tr().theaters[selectedMap.theater] || selectedMap.theater)}` : ''}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
@@ -348,6 +361,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                       ${
                         hd.markers.length > 0
                           ? hd.markers
+                              .filter(sp => !manyStarts || state.showLargeMapStarts || skSeatStarts[sp.n])
                               .map((sp) => {
                                 const occ = skSeatStarts[sp.n];
                                 return renderRa2SpawnPinHtml({
@@ -363,13 +377,14 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                           : ''
                       }
                       ${sk.mapPath ? `<button id="sk-expand-hd" type="button" class="absolute bottom-2 right-2 w-7 h-7 rounded-[3px] bg-[#061224]/82 border border-[#5cb0ff]/40 text-[#cce6ff] hover:text-white text-xs flex items-center justify-center opacity-0 group-hover/map:opacity-100 transition-opacity cursor-pointer" title="${esc(eu.expandHdBtn)}">⤢</button>` : ''}
+                      ${manyStarts ? `<button type="button" id="sk-show-starts" class="large-map-toggle" aria-pressed="${state.showLargeMapStarts}">${esc(state.showLargeMapStarts ? tr().openLobbies.spawnsOn : tr().openLobbies.spawnsOff)}</button>` : ''}
                     </div>`
                   : fallbackArt
                     ? `<div class="relative inline-flex items-center justify-center rounded-[4px] overflow-hidden border border-[#52a0f2]/25 shadow-[0_8px_22px_rgba(0,0,0,0.48)]">
                         <img src="${fallbackArt}" alt="${esc(mapTitle)}" class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${isLoading ? 'opacity-65' : 'opacity-90'}" />
                         ${sk.mapPath ? `<button id="sk-expand-hd" type="button" class="absolute bottom-2 right-2 w-7 h-7 rounded-[3px] bg-[#061224]/82 border border-[#5cb0ff]/40 text-[#cce6ff] hover:text-white text-xs flex items-center justify-center opacity-0 group-hover/map:opacity-100 transition-opacity cursor-pointer" title="${esc(eu.expandHdBtn)}">⤢</button>` : ''}
                       </div>`
-                    : `<div class="relative w-full h-full rounded-[4px] overflow-hidden bg-[#02050a] border border-[#52a0f2]/20 shadow-[0_8px_22px_rgba(0,0,0,0.48)]">
+                    : `<div class="absolute inset-0 rounded-[4px] overflow-hidden bg-[#02050a] border border-[#52a0f2]/20 shadow-[0_8px_22px_rgba(0,0,0,0.48)]">
                         ${sk.mapPath ? `<button id="sk-expand-hd" type="button" class="absolute bottom-2 right-2 w-7 h-7 rounded-[3px] bg-[#061224]/82 border border-[#5cb0ff]/40 text-[#cce6ff] hover:text-white text-xs flex items-center justify-center opacity-0 group-hover/map:opacity-100 transition-opacity cursor-pointer" title="${esc(eu.expandHdBtn)}">⤢</button>` : ''}
                       </div>`
               }
@@ -396,21 +411,10 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                 ${[0, 5, 10, 15, 25].map((v) => `<option value="${v}" ${sk.unitCount === v ? 'selected' : ''}>${v}</option>`).join('')}
               </select>
             </label>
-            <label class="sm:col-span-2 flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-              <span class="truncate">${esc(rTr.gameSpeed)}</span>
-              <select id="sk-speed" class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0">
-                ${[
-                  [8, '90 FPS (VERA)'],
-                  [0, L('60 FPS (Fast)', '60 FPS（快速）', '60 FPS (Schnell)', '60 FPS (เร็ว)', '60 FPS (Nhanh)')],
-                  [1, '45 FPS'],
-                  [2, '30 FPS'],
-                  [3, '20 FPS'],
-                  [4, '15 FPS'],
-                  [5, '12 FPS'],
-                  [6, '10 FPS'],
-                ]
-                  .map(([v, lbl]) => `<option value="${v}" ${sk.gameSpeed === v ? 'selected' : ''}>${esc(String(lbl))}</option>`)
-                  .join('')}
+            <label class="sm:col-span-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0 min-w-0 text-[#8cb4de]">
+              <span>${esc(rTr.gameSpeed)}</span>
+              <select id="sk-speed" class="inline-select h-6 pl-1.5 text-[14px] text-white cursor-pointer min-w-0 max-w-full">
+                ${offlineSpeedChoices(sk.gameSpeed)}
               </select>
             </label>
           </div>
@@ -421,28 +425,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
             ${renderSkSwitch('sk-opt-crates', eu.optCrates, sk.crates)}
             ${renderSkSwitch('sk-opt-build-ally', eu.optBuildOffAlly, sk.buildOffAlly)}
           </div>
-          <div class="pt-2 border-t border-[#52a0f2]/15 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1 min-w-0">
-              ${activeExtraTags
-                .slice(0, 4)
-                .map(
-                  (tag) =>
-                    `<button type="button" data-sk-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-medium bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white hover:border-[#82c8ff]/65 cursor-pointer transition-colors">${esc(tag)}</button>`
-                )
-                .join('')}
-              ${
-                activeExtraTags.length > 4
-                  ? `<button type="button" data-sk-open-more class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#143058]/80 border border-[#5cb0ff]/35 text-[#9ad2ff] hover:text-white cursor-pointer">+${activeExtraTags.length - 4}</button>`
-                  : ''
-              }
-            </div>
-            <button id="sk-more-options-btn" type="button" class="ghost-action h-6 px-2 text-[11px] font-medium text-[#8ab6e2] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0 ml-auto">
-              <span>${esc(L('More Options', '更多选项', 'Weitere Optionen', 'ตัวเลือกเพิ่มเติม', 'Tùy chọn thêm'))}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-          </div>
         </div>
         </div>
+          ${renderRuleSummary('sk', activeExtraTags)}
             `
             : `
         <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2">
@@ -460,7 +445,15 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
           </div>
         </div>
         <div data-scroll-key="sk-more-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-xs">
-          <div class="recessed-panel rounded-[3px] p-3.5 space-y-2.5">
+          ${cheats !== undefined || originalAi !== undefined ? `
+            <div class="recessed-panel rounded-[3px] px-3.5 py-2 space-y-2">
+              ${originalAi !== undefined ? `<div>
+                ${renderSkSwitch('sk-original-ai', playText('originalAI'), originalAi)}
+                <p class="text-[12px] text-[#98bbde]">${esc(state.engine.savingSkirmishRules ? playText('check') : playText('aiHelp'))}</p>
+              </div>` : ''}
+              ${cheats !== undefined ? renderSkSwitch('sk-cheats', playText('cheats'), cheats) : ''}
+            </div>` : ''}
+          <div class="recessed-panel rounded-[3px] p-3.5">
             <label class="flex items-center justify-between gap-3 min-w-0 text-[#98bce4]">
               <span class="truncate font-medium">${esc(eu.gameModeLabel)}</span>
               <select id="sk-mode-sel" class="game-select h-7 pl-2.5 rounded-[3px] text-xs font-semibold text-white cursor-pointer shrink-0">
@@ -469,14 +462,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                     (m) =>
                       `<option value="${m.id}" ${sk.gameMode === m.id ? 'selected' : ''}>${esc(tr().gameModes[m.id] || `Mode ${m.id}`)}</option>`
                   )
-                  .join('')}
-              </select>
-            </label>
-            <label class="flex items-center justify-between gap-3 min-w-0 text-[#98bce4]">
-              <span class="truncate font-medium">${esc(eu.techLabel)}</span>
-              <select id="sk-tech" class="game-select h-7 pl-2.5 rounded-[3px] text-xs font-mono text-white cursor-pointer shrink-0">
-                ${Array.from({ length: 10 }, (_, i) => i + 1)
-                  .map((v) => `<option value="${v}" ${sk.techLevel === v ? 'selected' : ''}>TL ${v}</option>`)
                   .join('')}
               </select>
             </label>
@@ -513,16 +498,25 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   document.getElementById('sk-expand-hd')?.addEventListener('click', () => {
     openLocalMapLightbox(selectedMap || null, sk.mapPath, state.hdPreviews[sk.mapPath] || null);
   });
+  const reason = !sk.mapPath ? playText('selectMap') : !skAiCount ? eu.needAiToLaunch : '';
+  if (reason) {
+    const tip = document.createElement('span');
+    tip.id = 'sk-start-reason';
+    tip.className = 'text-[13px] text-[#ffcf8f]';
+    tip.textContent = reason;
+    document.getElementById('skirmish-footer-actions')?.append(tip);
+    document.getElementById('skirmish-spawn-btn')?.setAttribute('aria-describedby', tip.id);
+  }
   document.getElementById('sk-change-map')?.addEventListener('click', () => openSkirmishMapPickerModal());
+  document.getElementById('sk-show-starts')?.addEventListener('click', () => {
+    state.showLargeMapStarts = !state.showLargeMapStarts;
+    renderAll();
+  });
+  document.getElementById('sk-presets')?.addEventListener('click', () =>
+    openRulePresets(modes.map(m => m.id), renderAll, ctx.setOriginalAi));
   document.getElementById('sk-more-options-btn')?.addEventListener('click', () => {
     sk.moreOptionsOpen = true;
     renderAll();
-  });
-  stage.querySelectorAll<HTMLButtonElement>('[data-sk-open-more]').forEach((b) => {
-    b.onclick = () => {
-      sk.moreOptionsOpen = true;
-      renderAll();
-    };
   });
   document.getElementById('sk-more-options-back')?.addEventListener('click', () => {
     sk.moreOptionsOpen = false;
@@ -530,7 +524,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   });
   document.getElementById('sk-more-options-reset')?.addEventListener('click', () => {
     const wasFfa = sk.gameMode === 2;
-    sk.gameMode = 1;
+    if (originalAi) void ctx.setOriginalAi(false);
+    sk.cheats = false;
+    sk.gameMode = modes.some(m => m.id === 1) ? 1 : modes[0].id;
     sk.techLevel = 10;
     sk.bases = true;
     sk.bridgeDestroy = true;
@@ -538,12 +534,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     sk.multiEngineer = false;
     sk.harvesterTruce = false;
     sk.alliesAllowed = true;
-    if (wasFfa && sk.teamsCount === 0 && sk.seats.every((s) => s.team < 0)) {
-      sk.teamsCount = 2;
-      sk.seats.forEach((s, idx) => {
-        s.team = idx % 2;
-      });
-    }
+    if (wasFfa || sk.gameMode === 2) alignSkirmishTeams();
     scheduleSkirmishPersist();
     renderAll();
   });
@@ -736,25 +727,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   if (modeSel) {
     modeSel.onchange = (e) => {
       sk.gameMode = Number((e.target as HTMLSelectElement).value);
-      if (sk.gameMode === 2) {
-        sk.teamsCount = 0;
-        sk.seats.forEach((s) => {
-          s.team = -1;
-        });
-      } else if (sk.teamsCount === 0 && sk.seats.every((s) => s.team < 0)) {
-        sk.teamsCount = 2;
-        sk.seats.forEach((s, idx) => {
-          s.team = idx % 2;
-        });
-      }
-      scheduleSkirmishPersist();
-      renderAll();
-    };
-  }
-  const techSel = document.getElementById('sk-tech') as HTMLSelectElement | null;
-  if (techSel) {
-    techSel.onchange = (e) => {
-      sk.techLevel = Number((e.target as HTMLSelectElement).value);
+      alignSkirmishTeams();
       scheduleSkirmishPersist();
       renderAll();
     };
@@ -769,6 +742,12 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
       if (rerender) renderAll();
     };
   };
+  const ai = stage.querySelector<HTMLInputElement>('#sk-original-ai');
+  if (ai) {
+    ai.disabled = busy;
+    ai.onchange = () => { void ctx.setOriginalAi(ai.checked); };
+  }
+  wireSkSwitch('sk-cheats', (v) => { sk.cheats = v; });
   wireSkSwitch('sk-opt-short', (v) => {
     sk.shortGame = v;
   });

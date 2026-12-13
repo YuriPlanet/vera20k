@@ -1113,8 +1113,7 @@ fn build_pixel_fx_sparkle_instances(
 
     // gamemd-derived: the `DAT_00A8EB78 != 0` PixelFX gate is the process
     // `[Options] DetailLevel` field (`OptionsClass + 0x18`). The in-game state
-    // is the live projection of that retained profile value, so config.toml is
-    // not a second interactive authority for the same retail option.
+    // reflects the retained detail level, including changes made during play.
     // `DrawPixelFXSparkles @ 0x006D7840` first asks `Game__GetMinFrameRate
     // @ 0x0055AF60` (`0x006D7847`, the latch Anim and LaserDraw share) and
     // draws nothing while the published rate is below it (`0x006D784C`).

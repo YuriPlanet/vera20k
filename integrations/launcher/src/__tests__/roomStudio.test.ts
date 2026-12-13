@@ -30,6 +30,491 @@ afterEach(() => {
   app.stopTelemetryPoll();
 });
 
+describe('Room readiness', () => {
+  const sha = 'a'.repeat(64);
+  const probe = { version: '0.5.0', sourceSha256: sha, effectiveDigest: 'b'.repeat(64), rulesDigest: 'd'.repeat(64) };
+  const options = {
+    launch: { selected_map_file: 'test.map', mode: { id: 1 }, humans: [], opponents: [], options: {} },
+    map_metadata: { source_sha256: sha, effective_digest: probe.effectiveDigest },
+  };
+  const event = (kind: string, payload: Record<string, unknown>) =>
+    app.applyLobbyEvents({ cursor: 0, events: [{ kind, payload }] });
+  const label = (name: string) => document.querySelector<HTMLElement>(`[data-room-status-for="${name}"]`)!.textContent;
+  const notice = (key: string, name: string) => ({
+    from: { name: 'VERA20k', player_id: '00000000-0000-0000-0000-000000000000' },
+    text: 'Localized by the lobby', phrases: [{ key, values: { name } }],
+  });
+
+  beforeEach(() => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Kironix';
+    const r = app.state.activeRoom;
+    r.seats = r.seats.slice(0, 3);
+    for (const seat of r.seats) seat.isMe = seat.name === 'Kironix';
+    const members = [...r.seats, ...r.spectators].map(({ name }) => ({ name, flags: 0, player_id: name }));
+    Object.assign(app.state.online.room, {
+      inRoom: true, isHost: false, hostName: 'Halvor', revision: 3, members, hostOptions: options,
+      localMapProbe: null, officialRuleset: null,
+    });
+    Object.assign(app.state.engine, { veraBin: '/bin/vera20k', ra2Dir: '/game', liveProbeJson: sampleProbe() });
+    app.openActiveRoom();
+  });
+
+  it('shows server-reported differences even for ready players, including spectators, and clears stale notices', () => {
+    const rm = app.state.online.room;
+    for (const { name } of rm.members) event('ready', { from: name, ready: true, revision: 3 });
+    expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('0/4 Ready');
+    for (const { name } of rm.members) event('map_status', { from: name, status: 1, revision: 3 });
+    expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('4/4 Ready');
+    const rules = notice('RulesDifferFromHost', 'Kironix');
+    event('chat', { ...rules, from: { name: 'VERA20k', player_id: 'player' } });
+    event('chat', { ...rules, visit: true });
+    event('chat', { ...rules, private: true });
+    expect(label('Kironix')).toBe('');
+    event('chat', rules);
+    expect(label('Kironix')).toBe('Game data differs');
+    expect(document.querySelector('[data-room-guest-status]')!.textContent).toBe('Game data differs');
+    event('chat', notice('HostRulesMismatch', 'Halvor'));
+    expect(label('Halvor')).toBe('Game data differs');
+    expect(label('Kironix')).toBe('');
+    event('chat', notice('BuildMismatch', 'Observer_Kai'));
+    expect(label('Observer_Kai')).toBe('Game version differs');
+    expect(document.querySelector('[data-room-verified-count]')!.textContent).toBe('2/4 Ready');
+    app.renderAll();
+    expect(label('Halvor')).toBe('Game data differs');
+    event('member_left', { name: 'Observer_Kai' });
+    expect(rm.compatibility.has('Observer_Kai')).toBe(false);
+    event('host_changed', { member: { name: 'NordicTank' } });
+    expect(rm.compatibility.size).toBe(0);
+    expect(label('Halvor')).toBe('Syncing');
+  });
+
+  it('announces an actual download, then checks the map and records local readiness without a server echo', async () => {
+    let finish!: () => void;
+    let transfer!: () => void;
+    mocks.downloadRoomMap.mockImplementationOnce(async (_bin, _sha, _file, onTransfer) => {
+      transfer = onTransfer;
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { path: '/maps/test.map' };
+    });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    const sync = app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Syncing');
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('map_status', expect.anything());
+    transfer();
+    expect(label('Kironix')).toBe('Downloading map');
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('map_status', expect.objectContaining({ status: 2, revision: 3 }));
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+    finish();
+    await sync;
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('map_status', expect.objectContaining({ status: 1, revision: 3 }));
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.objectContaining({ ready: true, revision: 3 }));
+    transfer();
+    expect(label('Kironix')).toBe('');
+    expect(document.querySelector('[data-room-guest-status]')?.textContent).toContain('WAITING FOR HOST');
+  });
+
+  it('does not report a local cache hit as a download or let old downloads overwrite a new revision', async () => {
+    let finish!: () => void;
+    mocks.downloadRoomMap.mockImplementationOnce(async (_bin, _sha, _file, onTransfer) => {
+      onTransfer();
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { path: '/maps/old.map' };
+    });
+    const old = app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Downloading map');
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/new.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    event('options', { revision: 4, options });
+    await flushAsync();
+    finish();
+    await old;
+    expect(app.state.online.room.localMapPath).toBe('/maps/new.map');
+    expect(label('Kironix')).toBe('');
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('map_status', expect.objectContaining({ status: 2, revision: 4 }));
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.objectContaining({ revision: 3 }));
+  });
+
+  it('distinguishes an unreadable local map from a missing file and retries the failed check', async () => {
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' }).mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockRejectedValueOnce(new Error('Probe failed')).mockResolvedValueOnce(probe);
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Game check failed');
+    expect(document.getElementById('room-dl-map-btn')).toBeNull();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+    document.getElementById('room-probe-retry-btn')!.click();
+    await vi.waitFor(() => expect(label('Kironix')).toBe(''));
+    expect(document.getElementById('room-probe-retry-btn')).toBeNull();
+  });
+
+  it('never shows the local player as ready when map contents differ or the acknowledgement fails', async () => {
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    await app.syncGuestMapAndReady(3, { ...options, map_metadata: { source_sha256: sha, effective_digest: 'c'.repeat(64) } });
+    expect(label('Kironix')).toBe('Map differs');
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+    mocks.sendLobbyCommand.mockRejectedValueOnce('Disconnected');
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('Sync failed');
+    expect(document.getElementById('room-probe-retry-btn')).not.toBeNull();
+  });
+
+  it('keeps a reported conflict across a speed change even if map checks and ready reports succeed', async () => {
+    const rm = app.state.online.room;
+    const revised = {
+      ...options,
+      launch: { ...options.launch, humans: rm.members.map(m => ({ name: m.name })), options: { game_speed: 3 } },
+    };
+    event('chat', notice('RulesMismatch', 'NordicTank'));
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    event('options', { revision: 4, options: revised });
+    await vi.waitFor(() => expect(rm.localSync).toBeNull());
+    for (const { name } of rm.members) {
+      event('map_status', { from: name, status: 1, revision: 4 });
+      event('ready', { from: name, ready: true, revision: 4 });
+    }
+    expect(label('NordicTank')).toBe('Game data differs');
+    expect(document.querySelector('[data-room-verified-count]')?.textContent).toBe('3/4 Ready');
+    event('member_left', { name: 'NordicTank' });
+    expect(rm.compatibility.size).toBe(0);
+  });
+
+  it('retries the official map probe when archive verification and the fallback lookup both fail', async () => {
+    const rm = app.state.online.room;
+    const official = {
+      launch: { ...options.launch, selected_map_file: 'HECK.MAP' },
+      map_metadata: { ...options.map_metadata, official: true },
+    };
+    rm.hostOptions = official;
+    rm.officialRuleset = { version: 'yr-1.001-v1', source_sha256: 'b'.repeat(64) };
+    mocks.probeRoomMap.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+      ...probe, officialRulesVersion: 'yr-1.001-v1', officialRulesDigest: 'b'.repeat(64),
+    });
+    mocks.downloadRoomMap.mockRejectedValueOnce(new Error('Retail map'));
+    await app.syncGuestMapAndReady(3, official);
+    expect(label('Kironix')).toBe('Game check failed');
+    document.getElementById('room-probe-retry-btn')!.click();
+    await vi.waitFor(() => expect(label('Kironix')).toBe(''));
+    expect(mocks.probeRoomMap).toHaveBeenCalledTimes(2);
+    expect(rm.officialMapFileName).toBe('HECK.MAP');
+  });
+
+  it('lets the host resend a failed acknowledgment without changing room settings', async () => {
+    const rm = app.state.online.room;
+    rm.isHost = true;
+    app.state.online.nickname = rm.hostName;
+    for (const seat of app.state.activeRoom.seats) seat.isMe = seat.isHost;
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    mocks.sendLobbyCommand.mockRejectedValueOnce(new Error('Disconnected'));
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Halvor')).toBe('Sync failed');
+    expect(document.getElementById('room-change-map')).not.toBeNull();
+    document.getElementById('room-probe-retry-btn')!.click();
+    await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+    expect(document.getElementById('room-start-btn')).not.toBeNull();
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('options', expect.anything());
+  });
+
+  it('starts Quick Match once when the local host confirms last, respecting known conflicts', async () => {
+    const rm = app.state.online.room;
+    const roster = app.state.activeRoom;
+    rm.isHost = rm.isQuickMatch = true;
+    rm.startPending = false;
+    app.state.online.nickname = rm.hostName;
+    roster.seats = roster.seats.slice(0, 2);
+    roster.spectators = [];
+    for (const seat of roster.seats) seat.isMe = seat.isHost;
+    rm.members = rm.members.slice(0, 2);
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    event('map_status', { from: 'Kironix', status: 1, revision: 3 });
+    event('ready', { from: 'Kironix', ready: true, revision: 3 });
+    event('chat', notice('BuildMismatch', 'Kironix'));
+    await app.syncGuestMapAndReady(3, options);
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('start', expect.anything());
+    rm.compatibility.clear();
+    rm.readyMap.Halvor = false;
+    await app.syncGuestMapAndReady(3, options);
+    await vi.waitFor(() => expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.objectContaining({ revision: 3 })));
+    event('ready', { from: 'Kironix', ready: true, revision: 3 });
+    expect((mocks.sendLobbyCommand.mock.calls as unknown[][]).filter(([op]) => op === 'start')).toHaveLength(1);
+    rm.startPending = false;
+  });
+
+  it('coalesces paired map events but retries a pending upload after availability', async () => {
+    const rm = app.state.online.room;
+    const publish = (revision: number) => app.applyLobbyEvents({ cursor: 0, events: [
+      { kind: 'options', payload: { revision, options } },
+      { kind: 'map_available', payload: { resource: 'map', digest: sha } },
+    ] });
+    mocks.downloadRoomMap.mockRejectedValueOnce(new Error('map_pending')).mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    publish(4);
+    await vi.waitFor(() => expect(rm.readyMap.Kironix).toBe(true));
+    expect(mocks.downloadRoomMap).toHaveBeenCalledTimes(2);
+    rm.localMapProbe = null;
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    publish(5);
+    await vi.waitFor(() => expect(rm.readyMap.Kironix).toBe(true));
+    expect(mocks.downloadRoomMap).toHaveBeenCalledTimes(3);
+  });
+
+  it('falls back to the final acknowledgement on a lobby that rejects transfer reports', async () => {
+    mocks.downloadRoomMap.mockImplementationOnce(async (_bin, _sha, _file, onTransfer) => {
+      onTransfer();
+      return { path: '/maps/test.map' };
+    });
+    mocks.sendLobbyCommand.mockRejectedValueOnce('Unsupported transfer status');
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    await app.syncGuestMapAndReady(3, options);
+    expect(label('Kironix')).toBe('');
+    expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('ready', expect.objectContaining({ ready: true }));
+  });
+});
+
+describe('Room chat notices', () => {
+  const service = { name: 'VERA20k', player_id: '00000000-0000-0000-0000-000000000000' };
+  const event = (kind: string, payload: Record<string, unknown>) =>
+    app.applyLobbyEvents({ cursor: 0, events: [{ kind, payload }] });
+  const enter = (name = 'Snow') => event('joined', {
+    channel: { name, kind: 41, max_users: 4, game_flags: 0 },
+    members: ['Host', 'Guest', 'Observer'].map((name, i) => ({ name, player_id: name, flags: i === 0 ? 1 : 0 })),
+  });
+  const messages = () => app.state.online.room.roomChatLines;
+  const map = (from: string, status: number) => event('map_status', { from, status, revision: 3 });
+  const ready = (from: string) => event('ready', { from, ready: true, revision: 3 });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mocks.isTauriRuntime.mockReturnValue(true);
+    Object.assign(app.state.online, { connected: true, nickname: 'Guest' });
+    enter();
+    Object.assign(app.state.online.room, {
+      revision: 3, hostOptions: { map_metadata: { display_name: 'Heck Freezes Over' } },
+    });
+    const r = app.state.activeRoom;
+    r.seats.pop();
+    r.spectators = [{ name: 'Observer', id: 'spec', isMe: false, os: 12 }];
+    app.openActiveRoom();
+    app.toggleChatDrawer(true);
+    for (const name of ['Host', 'Guest', 'Observer']) map(name, 1);
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('skips short transfers, groups long downloads and announces a stable ready roster once', () => {
+    map('Guest', 2);
+    vi.advanceTimersByTime(600);
+    map('Guest', 1);
+    vi.advanceTimersByTime(3000);
+    expect(messages()).toHaveLength(0);
+    map('Guest', 2);
+    map('Observer', 2);
+    map('Guest', 2);
+    vi.advanceTimersByTime(3000);
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].text).toContain('Guest, Observer');
+    expect(messages()[0].text).toContain('Heck Freezes Over');
+    event('chat', { from: { name: 'Host' }, text: 'GL HF!' });
+    const playerLine = document.querySelector('[data-chat-group-sender=host]');
+    expect(playerLine).not.toBeNull();
+    map('Guest', 1);
+    ready('Guest');
+    vi.advanceTimersByTime(3000);
+    expect(messages().map(line => line.text)).toEqual(['GL HF!', 'Observer is downloading Heck Freezes Over.']);
+    map('Observer', 1);
+    ready('Observer');
+    vi.advanceTimersByTime(1000);
+    ready('Guest');
+    vi.advanceTimersByTime(1000);
+    expect(messages().map(line => line.text)).toEqual(['GL HF!', 'Everyone is ready.']);
+    expect(document.querySelector('[data-chat-group-sender=host]')).toBe(playerLine);
+    expect(document.querySelector('[data-chat-notice=transfer]')).toBeNull();
+    expect(document.querySelector('[data-chat-notice=ready]')?.textContent).toContain('Everyone is ready.');
+    expect(mocks.sendLobbyChat).not.toHaveBeenCalled();
+  });
+
+  it('retires current notices when a download fails, a player leaves or readiness is lost', () => {
+    map('Guest', 2);
+    vi.advanceTimersByTime(2700);
+    expect(messages()[0]?.notice).toBe('transfer');
+    map('Guest', 0);
+    expect(messages()).toHaveLength(0);
+    map('Guest', 1);
+    ready('Guest');
+    ready('Observer');
+    vi.advanceTimersByTime(1000);
+    expect(messages()[0]?.notice).toBe('ready');
+    event('ready', { from: 'Observer', ready: false, revision: 3 });
+    expect(messages()).toHaveLength(0);
+    map('Observer', 2);
+    vi.advanceTimersByTime(2700);
+    expect(messages()[0]?.notice).toBe('transfer');
+    event('member_left', { name: 'Observer' });
+    expect(messages()).toHaveLength(0);
+  });
+
+  it('removes a host build warning only after the last incompatible guest leaves', () => {
+    for (const name of ['One', 'Two']) {
+      event('member_joined', { member: { name, player_id: name, flags: 0 } });
+      event('chat', { from: service, text: 'Host build', phrases: [{ key: 'HostReleaseMismatch', values: { name: 'Host' } }] });
+    }
+    expect(messages()).toHaveLength(1);
+    event('member_left', { name: 'One' });
+    expect(app.state.online.room.compatibility.has('Host')).toBe(true);
+    event('member_left', { name: 'Two' });
+    expect(app.state.online.room.compatibility.has('Host')).toBe(false);
+    expect(messages()).toHaveLength(0);
+  });
+
+  it('keeps verified gameplay differences in the roster without repeating file guesses in chat', () => {
+    const room = app.state.online.room;
+    room.officialRuleset = { version: 'yr-1.001-v1', source_sha256: 'b'.repeat(64) };
+    const rules = {
+      from: service, text: 'Guest has a different <rules.ini> file.',
+      phrases: [{ key: 'RulesDifferFromHost', values: { name: 'Guest' } }, { key: 'OnlyHas' }],
+    };
+    event('chat', { from: service, text: 'Odds', phrases: [{ key: 'Odds' }, { key: 'Ranked' }] });
+    event('chat', { from: { name: 'Host' }, text: 'Are we good?' });
+    const playerLine = document.querySelector('[data-chat-group-sender=host]');
+    expect(playerLine).not.toBeNull();
+    ready('Guest');
+    ready('Observer');
+    event('chat', rules);
+    event('chat', rules);
+    vi.advanceTimersByTime(2000);
+    expect(messages().map(line => line.text)).toEqual(['Are we good?']);
+    expect(document.querySelector('[data-chat-group-sender=host]')).toBe(playerLine);
+    const status = document.querySelector<HTMLElement>('[data-room-status-for=Guest]')!;
+    expect(status.textContent).toBe('Game data differs');
+    expect(status.title).toContain('start');
+    expect(status.title).not.toContain('rules.ini');
+    expect(document.querySelector('[data-room-verified-count]')?.textContent).toBe('2/3 Ready');
+    app.state.chatChannel = 'lobby';
+    app.state.chatUnread.room = false;
+    event('chat', { ...rules, phrases: [{ key: 'RulesMismatch', values: { name: 'Observer' } }] });
+    expect(app.state.chatUnread.room).toBe(false);
+    expect(messages()).toHaveLength(1);
+    event('chat', { ...rules, from: { name: 'VERA20k', player_id: 'player' } });
+    expect(messages().at(-1)?.system).toBeFalsy();
+    expect(messages().at(-1)?.text).toBe(rules.text);
+    event('chat', { ...rules, visit: true });
+    expect(app.state.online.chatLines.at(-1)?.text).toBe(rules.text);
+  });
+
+  it('moves a corrected mismatch to the host without an extra notification or a false ready message', () => {
+    const report = (key: string, name: string) => ({
+      from: service, text: name + ' has different rules.', phrases: [{ key, values: { name } }],
+    });
+    ready('Guest');
+    ready('Observer');
+    vi.advanceTimersByTime(1000);
+    expect(messages().at(-1)?.notice).toBe('ready');
+    const guest = report('RulesMismatch', 'Guest');
+    event('chat', guest);
+    event('chat', { from: { name: 'Observer' }, text: 'Which file?' });
+    event('chat', { ...guest, private: true });
+    event('chat', report('HostRulesMismatch', 'Host'));
+    vi.advanceTimersByTime(1000);
+    expect(messages().map(line => line.text)).toEqual(['Which file?', '[PM] Guest has different rules.']);
+    expect(document.querySelector('[data-room-status-for=Host]')?.textContent).toBe('Game data differs');
+    expect(document.querySelector<HTMLElement>('[data-room-status-for=Guest]')?.title).toBe('');
+    expect(document.querySelector('[data-chat-notice=ready]')).toBeNull();
+    expect(document.querySelector('[data-chat-notice=warning]')).toBeNull();
+  });
+
+  it('keeps one actionable version warning with expandable details, and retires it on departure', () => {
+    const version = {
+      from: service, text: 'Observer has <older version>.',
+      phrases: [{ key: 'VersionMismatch', values: { name: 'Observer' } }],
+    };
+    event('chat', version);
+    event('chat', version);
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].text).toContain('Observer has a different game version');
+    const detail = document.querySelector<HTMLDetailsElement>('[data-chat-notice=warning] details')!;
+    expect(detail.open).toBe(false);
+    expect(detail.querySelector('p')?.textContent).toBe(version.text);
+    expect(detail.querySelector('p')?.children.length).toBe(0);
+    event('member_left', { name: 'Observer' });
+    expect(messages()).toHaveLength(0);
+    expect(document.querySelector('[data-chat-notice=warning]')).toBeNull();
+  });
+
+  it('preserves the unranked reason once and leaves replies to team commands intact', () => {
+    const rankedLabel = () => document.querySelector('[data-room-odds-reason]')?.textContent;
+    event('chat', { from: service, text: 'Unranked by host.', phrases: [
+      { key: 'Unranked', values: { reason: { key: 'UnrankedByHost' } } },
+    ] });
+    expect(messages()).toHaveLength(0);
+    expect(rankedLabel()).toBe('Unranked');
+    const unranked = { key: 'Unranked', values: { reason: { key: 'UnrankedUnevenTeams' } } };
+    for (const odds of ['65%', '70%']) {
+      event('chat', { from: service, text: odds + ' Uneven teams.', phrases: [
+        { key: 'Odds', values: { odds } }, unranked, { key: 'BalanceHint' },
+      ] });
+    }
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].details).toContain('Uneven teams.');
+    event('chat', { from: service, text: 'Teams balanced.', phrases: [{ key: 'EvenTeamsAre' }, { key: 'Odds' }] });
+    expect(messages().at(-1)?.text).toBe('Teams balanced.');
+    event('chat', { from: service, text: 'Ranked', phrases: [{ key: 'Ranked' }] });
+    expect(messages().map(line => line.text)).toEqual(['Teams balanced.']);
+    expect(rankedLabel()).toBe('Ranked');
+  });
+
+  it('clears stale ladder verdicts for cooperative play and a single remaining side', async () => {
+    const publish = async (revision: number, mode: string, team: number) => {
+      const humans = ['Host', 'Guest'].map((name, i) => ({ name, slot: { team: { Team: i * team } } }));
+      event('options', { revision, options: { launch: {
+        humans, mode: { class: mode, allies_allowed: true }, options: { teams: 2 },
+      } } });
+      await vi.advanceTimersByTimeAsync(1);
+    };
+    await publish(4, 'Battle', 1);
+    event('chat', { from: service, text: 'Ranked', phrases: [{ key: 'Ranked' }] });
+    await publish(5, 'Battle', 1);
+    expect(app.state.online.room.rankedByLobby).toBe(true);
+    await publish(6, 'Cooperative', 1);
+    expect(app.state.online.room.rankedByLobby).toBeNull();
+    expect(document.querySelector('[data-room-odds-reason]')?.textContent).not.toContain('Ranked');
+    await publish(7, 'Battle', 1);
+    event('chat', { from: service, text: 'Unranked game', phrases: [{ key: 'Unranked' }] });
+    expect(messages()).toHaveLength(1);
+    await publish(8, 'Battle', 0);
+    expect(app.state.online.room.rankedByLobby).toBeNull();
+    expect(messages()).toHaveLength(0);
+  });
+
+  it('keeps a speed change only after confirmation and drops pending messages on a room switch', async () => {
+    const settings = (revision: number, speed: number) => event('options', {
+      revision, options: { launch: { options: { game_speed: speed } } },
+    });
+    settings(4, 3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(messages()).toHaveLength(0);
+    settings(5, 1);
+    settings(6, 0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(messages().map(line => line.text)).toEqual(['Host set game speed to 60 FPS.']);
+    settings(7, 0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(messages()).toHaveLength(1);
+    settings(8, 3);
+    event('map_status', { from: 'Observer', status: 2, revision: 8 });
+    enter('Another room');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(messages()).toHaveLength(0);
+  });
+});
+
 describe('Online Room Studio & protocol parity', () => {
   it('supports Online Room Bulk Seat Actions (Fill AI, Close/Open seats, Remove AI) and Quick Team Presets', () => {
     app.openActiveRoom();
@@ -78,6 +563,11 @@ describe('Online Room Studio & protocol parity', () => {
     roomSeatMenu3.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.seats.length).toBe(app.state.activeRoom.maxUsers);
     expect(app.state.activeRoom.seats.filter((s) => s.isAi).every((s) => s.aiDifficulty === 0)).toBe(true);
+    const first = document.querySelector<HTMLSelectElement>('[data-room-ai-diff]')!;
+    expect(first.querySelector('option[value="3"]')?.textContent).toBe('VERA AI');
+    first.value = '3';
+    first.dispatchEvent(new Event('change'));
+    expect(app.state.activeRoom.seats.find((s) => s.isAi)?.aiDifficulty).toBe(3);
 
     // Quick Team Preset: Players vs AI
     const roomTeamMenu = document.querySelector<HTMLSelectElement>('#room-team-menu')!;
@@ -442,9 +932,13 @@ describe('Online Room Studio & protocol parity', () => {
 
     const moreOptsBtn = document.getElementById('room-more-options-btn')!;
     expect(moreOptsBtn.closest('#room-footer-actions')).toBeNull();
-    expect(moreOptsBtn.closest('.recessed-panel')).not.toBeNull();
+    expect(moreOptsBtn.closest('.rule-strip')?.closest('.floating-glass')).not.toBeNull();
+    expect(moreOptsBtn.closest('[data-scroll-key="room-options-scroll"]')).toBeNull();
+    // Other clients may supply a custom tech level. Keep it through unrelated edits.
+    app.state.activeRoom.options.techLevel = 7;
     moreOptsBtn.click();
     assertNoDuplicateIds('room-more-options-inline');
+    expect(document.getElementById('room-tech-sel')).toBeNull();
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('.map-art-frame')).toBeNull();
     expect(app.state.activeRoom.seats.some((s) => s.country === 'France')).toBe(true);
@@ -464,7 +958,7 @@ describe('Online Room Studio & protocol parity', () => {
     restoreModeSel.value = '1';
     restoreModeSel.dispatchEvent(new Event('change'));
 
-    // Set Superweapon Limit = 4, No Spy, Watching = off, Tech Level = 7, Fog of War = true inside full-panel More Options
+    // Set Superweapon Limit = 4, No Spy, Watching = off, Fog of War = true inside full-panel More Options
     document.querySelector<HTMLElement>('.recessed-panel [data-ban-toggle="spy"]')!.click();
     const swSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-sw-limit-sel')!;
     swSel.value = '4';
@@ -472,15 +966,19 @@ describe('Online Room Studio & protocol parity', () => {
     const watchSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-watching-sel')!;
     watchSel.value = 'off';
     watchSel.dispatchEvent(new Event('change'));
-    const techSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-tech-sel')!;
-    techSel.value = '7';
-    techSel.dispatchEvent(new Event('change'));
     document.querySelector<HTMLElement>('.recessed-panel [data-opt-toggle="fogOfWar"]')!.click();
     document.getElementById('room-more-options-back')!.click();
-    expect(document.getElementById('room-tech-sel')).toBeNull();
+    expect(document.getElementById('room-mode-sel')).toBeNull();
     expect(document.querySelector('.map-art-frame')).not.toBeNull();
-    // Active rules/bans surface as compact summary pills in the options box
-    expect(document.querySelectorAll('[data-room-open-more]').length).toBeGreaterThan(0);
+    // The compact summary is a single keyboard stop, with every rule available by name.
+    const summary = document.getElementById('room-more-options-btn')!;
+    expect(document.querySelectorAll('.rule-strip button')).toHaveLength(1);
+    expect(summary.title).toContain('TL 7');
+    expect(summary.getAttribute('aria-label')).toContain(summary.title);
+    expect(summary.querySelector('.rule-count')).not.toBeNull();
+    summary.querySelector<HTMLElement>('[data-room-open-more]')!.click();
+    expect(document.getElementById('room-mode-sel')).not.toBeNull();
+    document.getElementById('room-more-options-back')!.click();
 
     // Picking an AI's color from a human seat that was Random (with stale matching colorIdx) reassigns the AI to a distinct free color
     if (!app.state.activeRoom.seats.some((s) => s.isAi)) {
@@ -1205,6 +1703,7 @@ describe('Online Room Studio & protocol parity', () => {
     app.state.activeRoom.queue = [];
     app.state.activeRoom.spectatorQueue = [];
     app.state.online.room.isHost = false;
+    app.state.online.room.readyMap.Halvor = true;
     mocks.sendLobbyCommand.mockClear();
     app.toggleRoomJoinQueue(); // Join queue -> observer: false with full validSlot
     expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', {
@@ -1220,6 +1719,8 @@ describe('Online Room Studio & protocol parity', () => {
       observer: false,
     });
     expect(app.state.activeRoom.spectatorQueue).toEqual(['Halvor']);
+    await flushAsync();
+    expect(app.state.online.room.readyMap.Halvor).toBe(false);
     app.toggleRoomJoinQueue(); // Leave queue -> observer: true
     expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('choices', expect.objectContaining({ observer: true }));
     expect(app.state.activeRoom.spectatorQueue).toEqual([]);
@@ -1917,7 +2418,7 @@ describe('Online Room Studio & protocol parity', () => {
       expect(app.state.online.room.officialMapFileName).toBeNull();
       await app.syncGuestMapAndReady(1, evilOpts);
       expect(mocks.probeRoomMap).not.toHaveBeenCalled();
-      expect(mocks.downloadRoomMap).toHaveBeenCalledWith('/bin/vera20k', sha, 'custom.map');
+      expect(mocks.downloadRoomMap).toHaveBeenCalledWith('/bin/vera20k', sha, 'custom.map', expect.any(Function));
       mocks.downloadRoomMap.mockClear();
 
       // 2. Synchronous hydration sets officialMapFileName before async syncGuestMapAndReady finishes (handover-safe)

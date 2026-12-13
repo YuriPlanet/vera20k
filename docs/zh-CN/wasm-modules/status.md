@@ -69,7 +69,7 @@ lang: zh-CN
 
 ## Playtest 设置
 
-- 快速客户端：`python3 -m tools.cargo_run -- build --profile fast -p vera20k --bin vera20k --bin asset`，把 `CARGO_TARGET_DIR` 设为你选择的构建目录；二进制落在 `owned-worktrees/<sha256(worktree path)[:16]>/fast/`。在它们旁边放一个 `config.toml`（`[paths] ra2_dir = "<retail install>"`），否则客户端找不到 `ra2md.mix`，mod 启动失败。`cargo_run` 的缓存保留会删除已移除 worktree 的命名空间，包括二进制。
+- 快速客户端：`python3 -m tools.cargo_run -- build --profile fast -p vera20k --bin vera20k --bin asset`，把 `CARGO_TARGET_DIR` 设为你选择的构建目录；二进制落在 `owned-worktrees/<sha256(worktree path)[:16]>/fast/`。在它们旁边放一个 `VERA.INI`（`[Paths] GameDir = "<retail install>"`），否则客户端找不到 `ra2md.mix`，mod 启动失败。`cargo_run` 的缓存保留会删除已移除 worktree 的命名空间，包括二进制。
 - mod 放在用户数据文件夹（macOS 上是 `~/Library/Application Support/VERA20k/Mods/<Name>/`），内容为 `mod.ini` 加 `rules.wasm`；用 `vera20k --mod <Name>` 启动。启动失败的 mod 会在下次启动时跳过一次（崩溃保护）。
 - 模块的 `log` 行出现在聊天列表（每帧 8 条）和 `logs/ra2.log` 的 `ext_module` 目标下。
 

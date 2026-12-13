@@ -80,6 +80,8 @@ pub struct SkirmishScenarioRecord {
     pub preview: PreviewSection,
     pub multiplayer_start_waypoints: Vec<Waypoint>,
     pub player_capacity: i32,
+    /// Full battlefield width and height in cells, independent of preview resolution.
+    pub dimensions: Option<[u16; 2]>,
     pub preview_source_bounds: Option<PreviewSourceBounds>,
     pub game_modes: Vec<String>,
     pub min_players: Option<u8>,
@@ -105,6 +107,12 @@ impl SkirmishScenarioRecord {
         // from the map's `[Basic]`: ReadInt over the caller's bounds, and
         // ReadBool with a false default.
         let basic = ini.section_or_empty("Basic");
+        let [_, _, width, height] = ini.section_or_empty("Map").read_rect("Size", [0; 4]);
+        let dimensions = u16::try_from(width)
+            .ok()
+            .zip(u16::try_from(height).ok())
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .map(|(w, h)| [w, h]);
         Self {
             source_ordinal,
             source,
@@ -115,6 +123,7 @@ impl SkirmishScenarioRecord {
             preview: entry.preview,
             multiplayer_start_waypoints: entry.multiplayer_start_waypoints,
             player_capacity: entry.player_capacity,
+            dimensions,
             preview_source_bounds: entry.preview_source_bounds,
             game_modes: read_game_modes(basic, MAP_GAME_MODE_CAPACITY),
             min_players: valid_player_count(basic.read_int("MinPlayers", -1)),
@@ -165,6 +174,7 @@ impl SkirmishScenarioRecord {
             preview: PreviewSection::default(),
             multiplayer_start_waypoints: Vec::new(),
             player_capacity,
+            dimensions: None,
             preview_source_bounds: None,
             game_modes: Vec::new(),
             min_players: Some(RANDOM_MAP_MIN_PLAYERS),
@@ -185,6 +195,7 @@ impl SkirmishScenarioRecord {
             preview: entry.preview.clone(),
             multiplayer_start_waypoints: entry.multiplayer_start_waypoints.clone(),
             player_capacity: entry.player_capacity,
+            dimensions: None,
             preview_source_bounds: entry.preview_source_bounds.clone(),
             game_modes: Vec::new(),
             min_players: None,
@@ -369,7 +380,7 @@ mod tests {
     fn pkt_record_uses_pkt_display_name_and_defaults() {
         // A stock map payload carries none of the record keys, so an entry that
         // supplies none of them falls back to the constructor's 2/4.
-        let ini = IniFile::from_str("[Basic]\nName=Basic Name\n");
+        let ini = IniFile::from_str("[Basic]\nName=Basic Name\n[Map]\nSize=0,0,180,240\n");
         let rec = SkirmishScenarioRecord::pkt_from_ini(
             7,
             SkirmishScenarioSource::MissionsMdPkt,
@@ -384,6 +395,7 @@ mod tests {
         assert_eq!(rec.source_ordinal, 7);
         assert_eq!(rec.display_name, "PKT Display");
         assert_eq!(rec.file_name, "Official.MAP");
+        assert_eq!(rec.dimensions, Some([180, 240]));
         assert_eq!(rec.min_players, Some(PKT_DEFAULT_MIN_PLAYERS));
         assert_eq!(rec.max_players, Some(PKT_DEFAULT_MAX_PLAYERS));
         assert!(rec.official);
