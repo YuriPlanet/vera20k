@@ -384,7 +384,9 @@ fn attack_move_paused(
         return false;
     }
     let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
-    ammo == 0 || crate::sim::movement::air_movement::current_fly_height(entity, terrain) <= 0
+    // A height lookup off the map updates the shared fallback cell, even when empty.
+    let in_air = crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0;
+    ammo == 0 || !in_air
 }
 
 /// Where the passive block goes ([`targeting_slot`]).
@@ -2902,11 +2904,14 @@ mod tests {
                     .extended_aircraft_missions(rules.general.extended_aircraft_missions)),
             "the simulator interner resolves the extended type"
         );
-        let terrain = sim.map.resolved_terrain.as_ref();
+        let grid = crate::map::resolved_terrain::test_flat_ground_grid(4);
+        grid.stamp_dummy_cell_requested_coord(1, 1);
         assert!(
-            attack_move_paused(&sim.interner, terrain, entity, &rules),
+            attack_move_paused(&sim.interner, Some(&grid), entity, &rules),
             "empty"
         );
+        assert_eq!(grid.dummy_cell_requested_coord(), (10, 10));
+        let terrain = sim.map.resolved_terrain.as_ref();
 
         sim.substrate
             .entities
