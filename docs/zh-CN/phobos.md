@@ -78,6 +78,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [空投投放间隔](phobos-paradrop-delays.md)（空投飞机两次投放之间的 `ParadropDelay`、`ParadropEndDelay`）
 - [矿石阶段动画隐藏](phobos-hide-if-no-ore-threshold.md)
 - [矿场多运行动画](phobos-refinery-active-anims.md)（`Refinery.UseNormalActiveAnim` 改用普通建筑的动画槽）
+- [建筑建造中的 ZShapePointMove](phobos-zshape-point-move-buildup.md)（`ZShapePointMove.OnBuildup` 让建筑在建造或出售时保留 Z 形偏移）
 - [泰伯利亚藤蔓与藤蔓洞](phobos-veins-weeds.md)（`Weeder=` 采集与储存、侧边栏藤蔓总量、`UseWeeds` 超武，以及 TS 藤蔓洞的生长、收缩、嘴部状态、喷气与攻击动画）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）
 - [吊运拾起语音](phobos-voice-pickup.md)（`VoicePickup` 替换吊运载具时的 VoiceMove）

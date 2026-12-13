@@ -108,6 +108,7 @@ Unterstützte Erweiterungen:
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` für kriechende und nicht kriechende Infanterie)
 - [Sekundärfeuer-Sequenzen nur an Land](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` hält `SecondaryFire`/`SecondaryProne` vom Wasser)
 - [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` für jeden Gebäudetyp)
+- [ZShapePointMove während des Gebäudeaufbaus](phobos-zshape-point-move-buildup.md) (`ZShapePointMove.OnBuildup` behält den Z-Shape-Versatz beim Bauen und Verkaufen)
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode`, global und im Client, sowie `WeaponGroupAsN` je Fahrzeug)
 - [Erweiterte Flugzeugmissionen](phobos-extended-aircraft-missions.md) (Wegpunkte, Wasserziele, Guard/AreaGuard/Attack Move, Schleifenpatrouille, FastScramble und alle `ExtendedAircraftMissions.*`-Schlüssel)
 - [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` benennt einen `[Colors]` Eintrag)
