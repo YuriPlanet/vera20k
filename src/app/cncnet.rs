@@ -508,6 +508,8 @@ impl App {
         }
         if let SpawnGame::Network(network) = &request.game {
             match &network.transport {
+                // Only `--probe --start` reads a preview, and never plays it.
+                SpawnTransport::Preview => anyhow::bail!("a preview launch file is never played"),
                 // Browsers cannot open the UDP sockets direct play needs.
                 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
                 SpawnTransport::Direct(_) => anyhow::bail!(
@@ -557,6 +559,7 @@ impl App {
                     }
                 }
                 SpawnTransport::Direct(_) => progress.mode = ExternalLaunchMode::Direct,
+                SpawnTransport::Preview => unreachable!("a preview was refused above"),
             }
         }
         state.external_launch.begin(progress);
@@ -635,6 +638,7 @@ impl App {
                     SpawnTransport::Direct(_) => {
                         unreachable!("browser direct launches were rejected above")
                     }
+                    SpawnTransport::Preview => unreachable!("a preview was refused above"),
                 };
                 log::info!(
                     "Relay spawn: match={}, source={}, humans={}, ai={}, speed={}, watch={}",

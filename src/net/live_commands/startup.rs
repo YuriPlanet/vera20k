@@ -114,8 +114,8 @@ impl StartupAgreement {
             fps,
             send_rate: frame_send_rate.get() as u8,
             world_hash,
-            build: digest64(version.as_bytes()),
-            rules: digest64(rules_digest.as_bytes()),
+            build: build_part(version),
+            rules: rules_part(rules_digest),
             files: file_inputs,
         })
     }
@@ -187,6 +187,25 @@ impl StartupAgreement {
         bytes.extend(self.files.to_le_bytes());
         bytes
     }
+}
+
+/// The start's `build` part for the multiplayer `version`
+/// (`app::network_build_version`). A launcher's start probe reports it too
+/// (`app::start_probe`), so a room compares what the start certifies.
+pub fn build_part(version: &str) -> u64 {
+    digest64(version.as_bytes())
+}
+
+/// The start's `rules` part for the rules a match plays
+/// (`shell_network_setup::agreement::start_rules`), as [`build_part`].
+pub fn rules_part(rules_digest: &str) -> u64 {
+    digest64(rules_digest.as_bytes())
+}
+
+/// A start part as the lobby reads it (`start_hash` in
+/// docs/en/lobby-protocol.md, a start probe's report): 16 hex digits.
+pub fn part_hex(part: u64) -> String {
+    format!("{part:016x}")
 }
 
 fn digest64(bytes: &[u8]) -> u64 {
