@@ -81,6 +81,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [矿场多运行动画](phobos-refinery-active-anims.md)（`Refinery.UseNormalActiveAnim` 改用普通建筑的动画槽）
 - [部队回收站扩展](phobos-grinder-extras.md)（准入、音效、累计退款武器与 Build #36 移除的退款显示）
 - [建筑建造中的 ZShapePointMove](phobos-zshape-point-move-buildup.md)（`ZShapePointMove.OnBuildup` 让建筑在建造或出售时保留 Z 形偏移）
+- [建筑部署开火](phobos-building-deploy-fire.md)（`DeployFire`、`DeployFireWeapon` 与 `DeployFireDelay` 让建筑在 `Unload` 对自身格开火）
+- [建造期间禁用 AlphaImage](phobos-building-no-alpha-image-on-buildup.md)（全局与建筑类型 `NoAlphaImageOnBuildup` 在建造动画期间隐藏 AlphaImage）
 - [自定义出售建造动画长度](phobos-sell-buildup-length.md)（`SellBuildupLength` 改变被出售的 `UndeploysInto=` 建筑播放多少帧建造动画）
 - [泰伯利亚藤蔓与藤蔓洞](phobos-veins-weeds.md)（`Weeder=` 采集与储存、侧边栏藤蔓总量、`UseWeeds` 超武，以及 TS 藤蔓洞的生长、收缩、嘴部状态、喷气与攻击动画）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）

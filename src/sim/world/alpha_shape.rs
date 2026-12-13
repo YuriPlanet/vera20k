@@ -69,6 +69,7 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::power_system::PowerStates;
@@ -706,6 +707,29 @@ pub fn alpha_shape_draws<'a>(
             image: &shape.image,
             frame: 0,
         };
+        // Phobos `NoAlphaImageOnBuildup`: UpdateAlphaShape (hook 0x5F3E78)
+        // drops the Ares alpha while the building's current mission is
+        // Construction; ObjectClass::Place (hook 0x5F5045) also skips creating
+        // it. The type answer overrides the [AudioVisual] global.
+        if ares
+            && rules.phobos()
+            && entities
+                .get(shape.object)
+                .is_some_and(|techno| techno.category() == EntityCategory::Structure)
+            && entities.mission(shape.object).is_some_and(|mission| {
+                mission.current()
+                    == crate::sim::mission::MissionId::from_known(MissionType::Construction)
+            })
+            && entity_object_type(interner, entities.get(shape.object)?, rules).is_some_and(
+                |object| {
+                    object
+                        .no_alpha_image_on_buildup()
+                        .unwrap_or(rules.general.no_alpha_image_on_buildup)
+                },
+            )
+        {
+            return None;
+        }
         if !ares {
             return Some(draw);
         }
@@ -754,3 +778,7 @@ pub fn alpha_shape_draws<'a>(
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "alpha_shape_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_world_a_b))]
+#[path = "no_alpha_buildup_tests.rs"]
+mod no_alpha_buildup;

@@ -1604,6 +1604,11 @@ impl ObjectType {
             undeploy_delay: section.read_int("UndeployDelay", -1),
             fire_angle: section.read_int("FireAngle", 8),
             deploy_fire_weapon: section.read_int("DeployFireWeapon", 1),
+            deploy_fire_delay: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("DeployFireDelay", None))
+            } else {
+                None
+            },
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
             infantry_auto_deploy: if category == ObjectCategory::Infantry {
@@ -1840,6 +1845,11 @@ impl ObjectType {
             reveal_to_all: section.read_bool("RevealToAll", false),
             reveal_to_all_radius: if category == ObjectCategory::Building {
                 phobos_read(|| section.read_phobos_nullable_int("RevealToAll.Radius", None))
+            } else {
+                None
+            },
+            no_alpha_image_on_buildup: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("NoAlphaImageOnBuildup", None))
             } else {
                 None
             },
