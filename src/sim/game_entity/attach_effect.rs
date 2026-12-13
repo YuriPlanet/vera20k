@@ -289,6 +289,31 @@ impl GameEntity {
         self.seldom.ares.attach_effects.rof_multiplier
     }
 
+    /// On the first temporal update, mark the target for restoration and
+    /// return the opted-in animations for retirement in attachment order.
+    pub(crate) fn take_temporal_effect_anims(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        interner: &crate::sim::intern::StringInterner,
+    ) -> Vec<u64> {
+        let state = &mut self.seldom.ares.attach_effects;
+        if state.animations_hidden {
+            return Vec::new();
+        }
+        state.animations_hidden = true;
+        state
+            .entries
+            .iter_mut()
+            .filter(|entry| {
+                entry
+                    .origin
+                    .settings(rules, interner)
+                    .is_some_and(|settings| settings.temporal_hides_anim())
+            })
+            .filter_map(|entry| entry.animation.take())
+            .collect()
+    }
+
     pub(crate) fn attached_effect_anims(&self) -> impl Iterator<Item = u64> + '_ {
         self.seldom
             .ares
@@ -956,37 +981,6 @@ mod receiver {
     };
 
     impl Simulation {
-        /// The first temporal update hides only opted-in animations. The
-        /// common update recreates them when the target resumes, using
-        /// the same saved flag as cloak and transport entry.
-        pub(crate) fn hide_temporal_attach_effect_anims(&mut self, target: u64, rules: &RuleSet) {
-            let Some(victim) = self.substrate.entities.get_mut(target) else {
-                return;
-            };
-            let state = &mut victim.seldom.ares.attach_effects;
-            if state.animations_hidden {
-                return;
-            }
-            state.animations_hidden = true;
-            for index in 0..state.entries.len() {
-                let Some(entry) =
-                    self.substrate.entities.get_mut(target).and_then(|victim| {
-                        victim.seldom.ares.attach_effects.entries.get_mut(index)
-                    })
-                else {
-                    break;
-                };
-                if entry
-                    .origin
-                    .settings(rules, &self.interner)
-                    .is_some_and(|settings| settings.temporal_hides_anim())
-                    && let Some(anim) = entry.animation.take()
-                {
-                    self.destroy_anim_with_context(anim, rules);
-                }
-            }
-        }
-
         /// Bullet46920B ->100536E0 calls AE10052700 after EMP. Source is the
         /// House captured from the live firer before either effect, not a Techno.
         /// Area damage calls it too (`world_receiver::apply_area_damage`): Ares

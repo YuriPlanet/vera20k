@@ -921,8 +921,11 @@ impl Simulation {
         }
         if rules.ares()
             && let Some(target) = link.target
+            && let Some(victim) = self.substrate.entities.get_mut(target)
         {
-            self.hide_temporal_attach_effect_anims(target, rules);
+            for anim in victim.take_temporal_effect_anims(rules, &self.interner) {
+                self.destroy_anim_with_context(anim, rules);
+            }
         }
         // 0x0071A84E..0x0071A88A: the chain first, then the head's own weapon.
         let chain = link.next.map_or(0, |next| {
