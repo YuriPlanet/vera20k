@@ -928,6 +928,22 @@ impl ObjectType {
             ai_paradrop_mission: phobos_read(|| {
                 section.read_phobos_nullable_mission("AIParadropMission", None)
             }),
+            // Phobos keeps these in AircraftTypeExt too, so only an aircraft
+            // type's own section carries them.
+            paradrop_delay: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_int("ParadropDelay", None)
+                } else {
+                    None
+                }
+            }),
+            paradrop_end_delay: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_int("ParadropEndDelay", None)
+                } else {
+                    None
+                }
+            }),
             nuke_silo: section.read_bool("NukeSilo", false),
             charged_anim_time: section.read_float("ChargedAnimTime", 999.0),
             spy_sat: section.read_bool("SpySat", false),

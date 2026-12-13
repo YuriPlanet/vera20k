@@ -642,6 +642,17 @@ pub struct GeneralRules {
     /// paradropped Infantry or Unit takes: Hunt by default. A TechnoType's own
     /// `AIParadropMission=` overrides it until cleared.
     pub ai_paradrop_mission: crate::rules::mission_data::MissionType,
+    /// Phobos `[General] ParadropDelay=`: the frames a paradrop plane waits
+    /// after a drop that left passengers aboard, 5 by default (the original
+    /// Overfly visit's fixed return). An AircraftType's own
+    /// `ParadropDelay=` overrides it until cleared.
+    pub paradrop_delay: i32,
+    /// Phobos `[General] ParadropEndDelay=`: the frames it waits after the
+    /// drop that emptied its cargo, 5 by default. Negative answers
+    /// `INT32_MAX`, which keeps the plane on Overfly - the original edge code
+    /// (`FlyLocomotionClass @ 0x004CD510`) then removes it once it leaves the
+    /// playfield, so it flies straight off the map.
+    pub paradrop_end_delay: i32,
     /// `[General] AmerParaDropInf=`/`AmerParaDropNum=` (`+0xC04`/`+0xC20`):
     /// the American Paradrop's planes.
     pub amer_paradrop: ParadropList,
@@ -2471,6 +2482,10 @@ impl Default for GeneralRules {
             vehicle_parachute: None,
             paradrop_mission: crate::rules::mission_data::MissionType::Guard,
             ai_paradrop_mission: crate::rules::mission_data::MissionType::Hunt,
+            // Phobos `RulesExt`'s constructor: `ParadropDelay`/`ParadropEndDelay`
+            // start at the original Overfly visit's five frames.
+            paradrop_delay: 5,
+            paradrop_end_delay: 5,
             amer_paradrop: ParadropList::default(),
             ally_paradrop: ParadropList::default(),
             sov_paradrop: ParadropList::default(),
@@ -3793,6 +3808,12 @@ impl GeneralRules {
             }),
             ai_paradrop_mission: phobos_read(|| {
                 general.read_phobos_mission("AIParadropMission", defaults.ai_paradrop_mission)
+            }),
+            paradrop_delay: phobos_read(|| {
+                general.read_phobos_int("ParadropDelay", defaults.paradrop_delay)
+            }),
+            paradrop_end_delay: phobos_read(|| {
+                general.read_phobos_int("ParadropEndDelay", defaults.paradrop_end_delay)
             }),
             parachute_shp: defaults.parachute_shp.clone(),
             // The ordered RulesTypeReferences owner publishes the retained
