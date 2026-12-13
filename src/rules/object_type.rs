@@ -819,11 +819,11 @@ pub struct ObjectType {
     /// Phobos `BuildingTypeExt::BunkerWallsUpSound`
     /// (`BunkerWallsUpSound=`); `None` inherits
     /// `[AudioVisual] BunkerWallsUpSound=`.
-    bunker_walls_up_sound: Option<String>,
+    bunker_walls_up_sound: Option<Option<String>>,
     /// Phobos `BuildingTypeExt::BunkerWallsDownSound`
     /// (`BunkerWallsDownSound=`); `None` inherits
     /// `[AudioVisual] BunkerWallsDownSound=`.
-    bunker_walls_down_sound: Option<String>,
+    bunker_walls_down_sound: Option<Option<String>>,
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`
     /// (`OpenTopped.DamageMultiplier=` on the transport); `None` inherits
     /// `[CombatDamage] OpenToppedDamageMultiplier=`.

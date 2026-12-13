@@ -207,7 +207,7 @@ BunkerWallsUpSound=                  ; fehlt: erbt [AudioVisual]
 BunkerWallsDownSound=                ; fehlt: erbt [AudioVisual]
 ```
 
-`BunkerROFMultMultiplier` behält das doppelte `Mult` aus Phobos und wird nur aus einem `[BuildingTypes]`-Abschnitt gelesen. Die Geräusche sind typseitige `Sound entry`-Namen und werden über die Regeltabelle aufgelöst; ein geleerter Wert (`<default>`, `none` oder `<none>`) stellt das globale Geräusch wieder her. Alle vier Schlüssel folgen `[General] Phobos=` und bleiben mit Retail-Daten inaktiv.
+`BunkerROFMultMultiplier` behält das doppelte `Mult` aus Phobos und gilt nur für Gebäude. Fehlt ein Geräusch, gilt die globale Einstellung. Ohne gleichnamigen Eintrag in der Soundliste schalten `none` und `<none>` das Geräusch ab. Andere unbekannte Namen wie `<default>` lassen die vorherige Auswahl bestehen. Alle vier Schlüssel folgen `[General] Phobos=`.
 
 ## Wo VERA20K es besitzt
 

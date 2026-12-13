@@ -199,7 +199,7 @@ BunkerWallsUpSound=                  ; 缺省继承 [AudioVisual]
 BunkerWallsDownSound=                ; 缺省继承 [AudioVisual]
 ```
 
-`BunkerROFMultMultiplier` 保留 Phobos 的双 `Mult` 拼写，并且只从 `[BuildingTypes]` 段读取。两个音效是类型侧的 `Sound entry`，通过规则音效表解析；清空值（`<default>`、`none` 或 `<none>`）会恢复全局音效。四个键都跟随 `[General] Phobos=`，原版数据下保持休眠。
+`BunkerROFMultMultiplier` 沿用 Phobos 中重复的 `Mult` 拼写，只对建筑生效。省略音效键时使用全局音效。如果音效表里没有同名条目，`none` 和 `<none>` 表示静音。其他无法识别的名称（包括 `<default>`）会保留之前的设置。四个键都受 `[General] Phobos=` 控制。
 
 ## VERA20K 的归属
 

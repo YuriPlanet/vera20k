@@ -392,18 +392,22 @@ impl ObjectType {
             },
             bunker_walls_up_sound: if category == ObjectCategory::Building {
                 phobos_read(|| {
-                    section.read_phobos_nullable_with("BunkerWallsUpSound", None, |raw| {
-                        Some(raw.to_owned())
-                    })
+                    crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        None,
+                        section,
+                        "BunkerWallsUpSound",
+                    )
                 })
             } else {
                 None
             },
             bunker_walls_down_sound: if category == ObjectCategory::Building {
                 phobos_read(|| {
-                    section.read_phobos_nullable_with("BunkerWallsDownSound", None, |raw| {
-                        Some(raw.to_owned())
-                    })
+                    crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        None,
+                        section,
+                        "BunkerWallsDownSound",
+                    )
                 })
             } else {
                 None

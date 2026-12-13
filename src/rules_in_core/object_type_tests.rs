@@ -860,8 +860,11 @@ fn building_occupancy_rof_multipliers_and_bunker_sounds_are_nullable() {
     assert_eq!(building.occupy_rof_multiplier(), Some(2.5));
     assert_eq!(building.bunker_damage_multiplier(), Some(0.75));
     assert_eq!(building.bunker_rof_multiplier(), Some(3.0));
-    assert_eq!(building.bunker_walls_up_sound(), Some("TypeBunkerUp"));
-    assert_eq!(building.bunker_walls_down_sound(), Some("TypeBunkerDown"));
+    assert_eq!(building.bunker_walls_up_sound(), Some(Some("TypeBunkerUp")));
+    assert_eq!(
+        building.bunker_walls_down_sound(),
+        Some(Some("TypeBunkerDown"))
+    );
 
     // These are BuildingTypeExt keys. The same names in a Vehicle section
     // must stay unread rather than leaking into a vehicle's fire stages.
@@ -891,6 +894,67 @@ fn building_occupancy_rof_multipliers_and_bunker_sounds_are_nullable() {
     assert_eq!(cleared.bunker_rof_multiplier(), None);
     assert_eq!(cleared.bunker_walls_up_sound(), None);
     assert_eq!(cleared.bunker_walls_down_sound(), None);
+}
+
+#[test]
+fn building_occupancy_wall_cues_retain_valid_layers_and_allow_silence() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    use crate::rules::sound_ini::SoundRegistry;
+
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=WallUp\n[WallUp]\nSounds=wallup\n",
+    ));
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=BUNK\n[BUNK]\nStrength=100\nBunkerWallsUpSound=WallUp\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[BUNK]\nBunkerWallsUpSound=Missing\nBunkerWallsDownSound=none\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[BUNK]\nBunkerWallsUpSound=<default>\nBunkerWallsDownSound=Missing\n"),
+    );
+    let processed = layers.process().unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    rules.bind_type_sound_references(&processed, &sounds);
+    let bunker = rules.object("BUNK").unwrap();
+    assert_eq!(bunker.bunker_walls_up_sound(), Some(Some("WallUp")));
+    assert_eq!(bunker.bunker_walls_down_sound(), Some(None));
+}
+
+#[test]
+fn building_occupancy_reload_hash_tracks_only_active_overrides() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    // Swap only the parsed object, keeping the input file digest fixed.
+    for enabled in ["yes", "no"] {
+        let read = |key: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos={enabled}\n[BuildingTypes]\n0=BUNK\n[BUNK]\nStrength=100\n{key}\n"
+            )))
+            .unwrap()
+        };
+        let mut rules = read("");
+        let original = rules.simulation_config_hash();
+        for key in ["BunkerROFMultMultiplier=2", "OccupyROFMultiplier=2"] {
+            let mut other = read(key);
+            std::mem::swap(
+                rules.object_mut_for_test("BUNK").unwrap(),
+                other.object_mut_for_test("BUNK").unwrap(),
+            );
+            assert_eq!(rules.simulation_config_hash() != original, enabled == "yes");
+        }
+        let mut cleared = read("BunkerROFMultMultiplier=<default>");
+        std::mem::swap(
+            rules.object_mut_for_test("BUNK").unwrap(),
+            cleared.object_mut_for_test("BUNK").unwrap(),
+        );
+        assert_eq!(rules.simulation_config_hash(), original);
+    }
 }
 
 #[test]

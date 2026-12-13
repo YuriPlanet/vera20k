@@ -318,8 +318,7 @@ pub(crate) fn break_bunker_link(
 /// Emit the positional wall sound event (`up` = walls rising on install,
 /// `false` = walls falling on a teardown). The building type's own
 /// `BunkerWallsUpSound=` / `BunkerWallsDownSound=` wins when set; otherwise
-/// the `[AudioVisual]` cue applies. Only when neither names a sound does the
-/// event carry none.
+/// the `[AudioVisual]` cue applies. An explicit silent override suppresses it.
 /// Played by `BuildingClass::UpdateBunker` (`0x00458E50`) state 5 (`0x0045936F`), and on
 /// teardown by `EmptyBunker` (`0x004595C0`) and `ClearBunker` (`0x00459470`).
 /// Every site plays at the bunker building's Location (`0x0045934A..0x0045936F`,
@@ -357,7 +356,7 @@ pub(crate) fn emit_bunker_wall_sound(
         rules.general.bunker_walls_down_sound.as_deref()
     };
     let sound = type_sound
-        .or(global_sound)
+        .unwrap_or(global_sound)
         .filter(|name| !name.is_empty())
         .map(|name| rules.sound_name(name));
     sound_events.emit(if up {
@@ -1688,6 +1687,42 @@ mod tests {
         });
         assert_eq!(up, Some(rules.sound_name("TypeBunkerUp")));
         assert_eq!(down, Some(rules.sound_name("TypeBunkerDown")));
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn building_type_bunker_wall_silence_suppresses_only_the_selected_global_cue() {
+        let mut rules = rules_with_general("Phobos=yes\n", "BunkerWallsUpSound=<none>\n");
+        rules.general.bunker_walls_up_sound = Some("GlobalUp".into());
+        rules.general.bunker_walls_down_sound = Some("GlobalDown".into());
+        let mut sim = Simulation::new();
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+        for up in [true, false] {
+            emit_bunker_wall_sound(
+                &sim.substrate,
+                None,
+                &mut sim.sound_events,
+                2,
+                up,
+                &rules,
+                &sim.interner,
+            );
+        }
+        let mut events = sim.sound_events.iter();
+        assert!(matches!(
+            events.next(),
+            Some(SimSoundEvent::BunkerWallsUp { sound: None, .. })
+        ));
+        assert!(matches!(
+            events.next(),
+            Some(SimSoundEvent::BunkerWallsDown { sound: Some(name), .. })
+                if name == &rules.sound_name("GlobalDown")
+        ));
     }
 
     #[cfg(tests_sim_c_g)]

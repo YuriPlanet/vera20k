@@ -1103,14 +1103,20 @@ impl ObjectType {
 
     /// Phobos `BuildingTypeExt::BunkerWallsUpSound`; `None` inherits
     /// `[AudioVisual] BunkerWallsUpSound=`.
-    pub fn bunker_walls_up_sound(&self) -> Option<&str> {
-        self.bunker_walls_up_sound.as_deref()
+    /// `Some(None)` explicitly silences the cue.
+    pub fn bunker_walls_up_sound(&self) -> Option<Option<&str>> {
+        self.bunker_walls_up_sound
+            .as_ref()
+            .map(|cue| cue.as_deref())
     }
 
     /// Phobos `BuildingTypeExt::BunkerWallsDownSound`; `None` inherits
     /// `[AudioVisual] BunkerWallsDownSound=`.
-    pub fn bunker_walls_down_sound(&self) -> Option<&str> {
-        self.bunker_walls_down_sound.as_deref()
+    /// `Some(None)` explicitly silences the cue.
+    pub fn bunker_walls_down_sound(&self) -> Option<Option<&str>> {
+        self.bunker_walls_down_sound
+            .as_ref()
+            .map(|cue| cue.as_deref())
     }
 
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`; `None` inherits
@@ -1832,6 +1838,17 @@ impl ObjectType {
         // ctor710FA5=-1. Unknown/empty later reads retain a valid override.
         self.mind_cleared_sound = section
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
+        if self.category == ObjectCategory::Building {
+            let wall_cue = |key| {
+                section.and_then(|section| {
+                    crate::rules::phobos_switch::phobos_read(|| {
+                        SoundRegistry::read_nullable_reference(Some(sounds), section, key)
+                    })
+                })
+            };
+            self.bunker_walls_up_sound = wall_cue("BunkerWallsUpSound");
+            self.bunker_walls_down_sound = wall_cue("BunkerWallsDownSound");
+        }
         // The Ares TypeExt sound keys bind only for Rules read the Ares way.
         if !crate::rules::ares_switch::ares_way() {
             return;
@@ -1924,8 +1941,6 @@ impl ObjectType {
             &self.leave_water_sound,
             &self.packup_sound,
             &self.enter_transport_sound,
-            &self.bunker_walls_up_sound,
-            &self.bunker_walls_down_sound,
             &self.leave_transport_sound,
             &self.chrono_in_sound,
             &self.chrono_out_sound,
@@ -1937,6 +1952,7 @@ impl ObjectType {
             .promotion_sounds
             .iter()
             .chain(&self.cloak_sounds)
+            .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
             .flatten();
         let airstrike_voices = [false, true]
             .into_iter()

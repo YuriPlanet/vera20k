@@ -212,11 +212,10 @@ BunkerWallsUpSound=                  ; absent inherits [AudioVisual]
 BunkerWallsDownSound=                ; absent inherits [AudioVisual]
 ```
 
-`BunkerROFMultMultiplier` keeps Phobos's doubled `Mult` and is read only from a
-`[BuildingTypes]` section. The sounds are type-side `Sound entry` names and are
-resolved through the rules' sound table; a cleared value (`<default>`, `none` or
-`<none>`) restores the global cue. All four keys follow `[General] Phobos=` and
-are dormant with retail data.
+`BunkerROFMultMultiplier` keeps Phobos's doubled `Mult` and applies only to
+buildings. Omit a wall sound to use the global cue. An unregistered `none`
+or `<none>` selects silence. Other unknown names, including `<default>`, leave
+the previous choice in place. All four keys follow `[General] Phobos=`.
 
 ## Where VERA20K owns it
 
