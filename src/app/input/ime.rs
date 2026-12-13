@@ -511,7 +511,6 @@ fn edit_under_pointer(
 /// A complete click on the same edit opens the keyboard, even if it was
 /// already focused. A programmatic focus change alone only enables IME.
 #[cfg(target_os = "horizon")]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn pointer_button_opens_keyboard<R>(
     platform: &mut crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
@@ -532,7 +531,7 @@ pub(crate) fn pointer_button_opens_keyboard<R>(
     pressed: bool,
 ) -> bool {
     let found = if frontend.main_menu_dialog_open()
-        || crate::app::input::coop_score::active(frontend)
+        || crate::app::input::coop_score::active(&frontend.chrome, &frontend.scores)
         || crate::app::frontend::preview_zoom::is_open(frontend.skirmish_aux.preview_zoom())
     {
         None
@@ -1273,7 +1272,12 @@ fn commit(state: &mut AppState, text: &str) {
                 if text == seed {
                     return;
                 }
-                for _ in 0..seed.chars().count() {
+                let clear_len = state
+                    .frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .map_or(0, |modal| modal.search.chars().count());
+                for _ in 0..clear_len {
                     crate::app::App::choose_map_search_backspace(state);
                 }
             }
@@ -1325,10 +1329,16 @@ fn commit(state: &mut AppState, text: &str) {
             if !secret && text == seed {
                 return;
             }
-            // Clear by the edit's current text length rather than `ime.seed`,
-            // because password fields keep `seed` empty while still holding a
-            // saved or previously typed value.
+            // Move the caret to the end before clearing by the edit's current
+            // text length so a USB-moved caret never leaves trailing text, and
+            // password fields (whose `seed` stays empty) clear completely.
             let clear_len = wol_edit_char_len(&state.dialogs, dialog, control);
+            crate::app::App::handle_wol_key(
+                state,
+                Some(winit::keyboard::KeyCode::End),
+                true,
+                None,
+            );
             for _ in 0..clear_len {
                 crate::app::App::handle_wol_key(
                     state,
@@ -1354,14 +1364,27 @@ fn commit(state: &mut AppState, text: &str) {
                 .set_ime_initial_text(frontend.skirmish_shell_state.player_name());
         }
         #[cfg(not(target_os = "android"))]
-        Some(ImeTarget::MainMenuConversionName | ImeTarget::InGameConversionName) => {
+        Some(target @ (ImeTarget::MainMenuConversionName | ImeTarget::InGameConversionName)) => {
             #[cfg(target_os = "horizon")]
             {
                 let seed = state.platform.ime.take_horizon_seed();
                 if text == seed {
                     return;
                 }
-                for _ in 0..seed.encode_utf16().count() {
+                let clear_len = match target {
+                    ImeTarget::MainMenuConversionName => state
+                        .saved_games
+                        .browser()
+                        .map_or(0, |browser| browser.edit().units.len()),
+                    ImeTarget::InGameConversionName => state
+                        .match_state
+                        .menus
+                        .saved_game_browser()
+                        .map_or(0, |browser| browser.edit().units.len()),
+                    _ => 0,
+                };
+                crate::app::App::saved_game_key(state, Some(winit::keyboard::KeyCode::End), None);
+                for _ in 0..clear_len {
                     crate::app::App::saved_game_key(
                         state,
                         Some(winit::keyboard::KeyCode::Backspace),
@@ -1369,6 +1392,8 @@ fn commit(state: &mut AppState, text: &str) {
                     );
                 }
             }
+            #[cfg(not(target_os = "horizon"))]
+            let _ = target;
             crate::app::App::saved_game_key(state, None, Some(text));
         }
         #[cfg(target_os = "android")]

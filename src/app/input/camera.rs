@@ -455,15 +455,10 @@ pub fn queue_touch_pan(
     if !window_delta.0.is_finite() || !window_delta.1.is_finite() {
         return;
     }
-    let view_zoom = input.zoom_level();
-    if render_scale <= 0.0
-        || !render_scale.is_finite()
-        || view_zoom <= 0.0
-        || !view_zoom.is_finite()
-    {
+    let scale = render_scale * input.zoom_level();
+    if !scale.is_finite() || scale <= 0.0 {
         return;
     }
-    let scale = render_scale * view_zoom;
     input
         .pending_camera_scroll_mut()
         .request((-window_delta.0 / scale, -window_delta.1 / scale));
