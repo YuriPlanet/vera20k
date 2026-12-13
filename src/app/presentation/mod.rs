@@ -65,6 +65,9 @@ pub mod talk_bubble;
 pub mod target_lines;
 pub mod ui_overlays;
 pub mod unit_motion;
+/// Upgrade symbols under units and the pop-up of a gain.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub mod upgrade_icons;
 pub mod window_ui;
 pub mod world;
 

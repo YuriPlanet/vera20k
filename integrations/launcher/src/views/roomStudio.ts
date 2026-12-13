@@ -1266,7 +1266,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       }
       const seatColorBtn = target.closest<HTMLButtonElement>('[data-seat-color]');
       if (seatColorBtn?.dataset.seatColor && !seatColorBtn.disabled) {
-        const s = state.activeRoom.seats.find((x) => x.id === seatColorBtn.dataset.seatColor);
+        const seatId = seatColorBtn.dataset.seatColor;
+        const s = state.activeRoom.seats.find((x) => x.id === seatId);
         if (s && (isHost || s.isMe)) {
           const palette = getRoomColorPalette();
           const usedByOthers = new Set(
@@ -1287,37 +1288,43 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             extendedHeading: L('More Colors', '更多颜色', 'Weitere Farben', 'สีเพิ่มเติม', 'Thêm màu'),
             inUseLabel: L('In use', '已使用', 'Belegt', 'ถูกใช้แล้ว', 'Đang dùng'),
             onSelectColor: (pickedIndex) => {
-              if (!s.colorRandom && s.colorIdx === pickedIndex) return;
-              const wasRandom = Boolean(s.colorRandom);
-              const prevColor = s.colorIdx;
-              if (isHost && state.activeRoom.seats.length <= palette.length) {
+              const liveSeat = state.activeRoom.seats.find((x) => x.id === seatId);
+              const liveHost = !(isLiveOnline() && state.online.connected && state.online.room.inRoom) || state.online.room.isHost;
+              if (!liveSeat || (!liveHost && !liveSeat.isMe)) return;
+              if (!liveSeat.colorRandom && liveSeat.colorIdx === pickedIndex) return;
+              const livePalette = getRoomColorPalette();
+              const wasRandom = Boolean(liveSeat.colorRandom);
+              const prevColor = liveSeat.colorIdx;
+              if (liveHost && state.activeRoom.seats.length <= livePalette.length) {
                 const otherAi = state.activeRoom.seats.find(
-                  (x) => x.id !== s.id && x.isAi && !x.colorRandom && x.colorIdx === pickedIndex
+                  (x) => x.id !== liveSeat.id && x.isAi && !x.colorRandom && x.colorIdx === pickedIndex
                 );
                 if (otherAi) {
                   const usedAfterPick = new Set<number>([pickedIndex]);
                   for (const seat of state.activeRoom.seats) {
-                    if (seat.id !== s.id && seat.id !== otherAi.id && !seat.colorRandom) {
+                    if (seat.id !== liveSeat.id && seat.id !== otherAi.id && !seat.colorRandom) {
                       usedAfterPick.add(seat.colorIdx);
                     }
                   }
                   if (!wasRandom && prevColor !== pickedIndex && !usedAfterPick.has(prevColor)) {
                     otherAi.colorIdx = prevColor;
                   } else {
-                    const free = palette.find((c) => !usedAfterPick.has(c.index));
+                    const free = livePalette.find((c) => !usedAfterPick.has(c.index));
                     if (free) otherAi.colorIdx = free.index;
                   }
                 }
               }
-              s.colorIdx = pickedIndex;
-              s.colorRandom = false;
+              liveSeat.colorIdx = pickedIndex;
+              liveSeat.colorRandom = false;
               state.activeRoom.revision++;
               ctx.renderAll();
               syncAfterRoomEdit(false);
             },
             onSelectRandom: () => {
-              if (s.colorRandom) return;
-              s.colorRandom = true;
+              const liveSeat = state.activeRoom.seats.find((x) => x.id === seatId);
+              const liveHost = !(isLiveOnline() && state.online.connected && state.online.room.inRoom) || state.online.room.isHost;
+              if (!liveSeat || (!liveHost && !liveSeat.isMe) || liveSeat.colorRandom) return;
+              liveSeat.colorRandom = true;
               state.activeRoom.revision++;
               ctx.renderAll();
               syncAfterRoomEdit(false);

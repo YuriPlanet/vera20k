@@ -46,8 +46,6 @@ wasm-threads = [
     "vera20k-sim-runtime/wasm-threads",
 ]
 dev-overlays = ["vera20k-sim-runtime/dev-overlays"]
-phobos = ["vera20k-sim-runtime/phobos"]
-verax = ["vera20k-sim-runtime/verax"]
 telemetry = [
     "vera20k-util/telemetry",
     "vera20k-sim-base/telemetry",
