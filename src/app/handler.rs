@@ -3,6 +3,9 @@
 //! Event priority and consumption order are player-visible contracts; this
 //! module keeps the original handler body intact.
 
+#[cfg(target_os = "android")]
+mod classic_touch;
+
 use super::audio_runtime::AppAudioRuntime;
 use super::diagnostics::state::DiagnosticsState;
 use super::frame::{FramePass, FrameRenderOutcome};
@@ -2953,6 +2956,21 @@ impl ApplicationHandler for App {
         let from_touch = self.dispatching_touch;
 
         #[cfg(target_os = "android")]
+        let route_classic = matches!(event, WindowEvent::Touch(_) | WindowEvent::RedrawRequested)
+            && self.state.as_mut().is_some_and(|state| {
+                classic_touch::route(state, !shell_capture_active && !hidden_run_active)
+            });
+        #[cfg(target_os = "android")]
+        if route_classic
+            && matches!(event, WindowEvent::RedrawRequested)
+            && let Some(cursor) = self.state.as_mut().and_then(classic_touch::poll_aim)
+        {
+            self.dispatching_touch = true;
+            self.window_event(event_loop, _id, cursor);
+            self.dispatching_touch = false;
+        }
+
+        #[cfg(target_os = "android")]
         if let WindowEvent::PanGesture { delta, .. } = &event {
             if !shell_capture_active
                 && !hidden_run_active
@@ -3003,6 +3021,11 @@ impl ApplicationHandler for App {
                 }
                 let in_game = *state.frontend.chrome.screen() == GameScreen::InGame;
                 let scale = state.platform.window.scale_factor();
+                #[cfg(target_os = "android")]
+                if route_classic {
+                    classic_touch::handle(self, event_loop, _id, touch);
+                    return;
+                }
                 #[cfg(any(
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")

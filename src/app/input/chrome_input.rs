@@ -183,7 +183,7 @@ pub struct ChromeNodes {
     /// Full-tactical catcher (A3): the play area left of the sidebar panel.
     pub(crate) tactical: NodeId,
     /// Minimap/radar catcher (A3); off while the radar is offline.
-    pub(crate) minimap: NodeId,
+    pub minimap: NodeId,
     cameo_group: NodeId,
     /// Cameo pool (A2): index == slot == `id - ID_CAMEO_BASE`. Grown to fit
     /// the visible cameos, never shrunk; the tail past them takes no pointer.

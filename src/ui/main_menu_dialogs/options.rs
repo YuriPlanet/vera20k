@@ -286,6 +286,8 @@ pub enum LauncherButton {
     CheckForUpdates,
     /// Edit Layout on the Interface page.
     EditLayout,
+    #[cfg(target_os = "android")]
+    ResetPlacementOffset,
     /// The Esc menu's Set Window Size: the window goes back to how a launch opens it.
     SetWindowSize,
     /// Open the in-game Keyboard dialog.
@@ -1041,6 +1043,12 @@ impl LauncherOptionsLabels {
     }
 }
 
+/// Android classic sidebar placement, in density-independent pixels from the finger.
+#[cfg(target_os = "android")]
+pub const DEFAULT_PLACEMENT_OFFSET: [i32; 2] = [-24, -32];
+#[cfg(target_os = "android")]
+pub const PLACEMENT_OFFSET_LIMIT: i32 = 64;
+
 /// The sliders, in [`LauncherOptionsValues::positions`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherTrackbarId {
@@ -1055,6 +1063,10 @@ pub enum LauncherTrackbarId {
     HouseColorStrength,
     /// Number of build cameos shown per sidebar row.
     SidebarColumns,
+    #[cfg(target_os = "android")]
+    PlacementOffsetX,
+    #[cfg(target_os = "android")]
+    PlacementOffsetY,
     /// The in-game menu's Game Speed, the slider of gamemd's Game Controls
     /// (`0xBBB` control `0x529`). The profile pack leaves it out: the menu
     /// sets it up with [`OptionsDialogState::set_in_game_controls`] and
@@ -1064,6 +1076,9 @@ pub enum LauncherTrackbarId {
 
 impl LauncherTrackbarId {
     pub const COUNT: usize = Self::GameSpeed as usize + 1;
+
+    #[cfg(target_os = "android")]
+    pub const OFFSET_AXES: [Self; 2] = [Self::PlacementOffsetX, Self::PlacementOffsetY];
 
     /// The names a plaque-less slider prints for its positions. The 0x497
     /// init sets each trackbar's range and position; every change sends
@@ -1093,6 +1108,8 @@ impl LauncherTrackbarId {
             Self::Score | Self::Sound | Self::Voice => 10,
             Self::GameSpeed => crate::ui::shell::game_speed::MAX_POSITION as u8,
             Self::SidebarColumns => (SidebarColumns::ALL.len() - 1) as u8,
+            #[cfg(target_os = "android")]
+            Self::PlacementOffsetX | Self::PlacementOffsetY => (PLACEMENT_OFFSET_LIMIT * 2) as u8,
             Self::HouseColorStrength => {
                 crate::rules::house_colors::STRENGTH_MAX - crate::rules::house_colors::STRENGTH_MIN
             }
@@ -1106,6 +1123,8 @@ impl LauncherTrackbarId {
         match self {
             Self::HouseColorStrength => crate::rules::house_colors::STRENGTH_MIN as i32,
             Self::SidebarColumns => 2,
+            #[cfg(target_os = "android")]
+            Self::PlacementOffsetX | Self::PlacementOffsetY => -PLACEMENT_OFFSET_LIMIT,
             _ => 0,
         }
     }
@@ -1115,6 +1134,8 @@ impl LauncherTrackbarId {
     pub const fn plaque_reserve(self) -> i32 {
         match self {
             Self::Score | Self::Sound | Self::Voice | Self::SidebarColumns => 50,
+            #[cfg(target_os = "android")]
+            Self::PlacementOffsetX | Self::PlacementOffsetY => 50,
             _ => 0,
         }
     }
@@ -1173,6 +1194,9 @@ pub enum LauncherCheckboxId {
     TouchCameraStick,
     #[cfg(target_os = "android")]
     PinchZoom,
+    /// Optional touch gestures with the classic sidebar only.
+    #[cfg(target_os = "android")]
+    ClassicTouch,
     /// Alternative controls: left selects, right commands.
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
@@ -1495,6 +1519,12 @@ pub const ROWS: &[Row] = {
         row!(Controls, Checkbox(TouchCameraStick), "TouchCameraStick"),
         #[cfg(target_os = "android")]
         row!(Controls, Checkbox(PinchZoom), "PinchZoom"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Checkbox(ClassicTouch), "ClassicTouch"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Slider(PlacementOffsetX), "PlacementOffsetX"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Slider(PlacementOffsetY), "PlacementOffsetY"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
         row!(General, List(Language), "Language"),
         row!(General, List(Font), "Font"),
@@ -1678,6 +1708,8 @@ pub enum LauncherOptionsEvent {
     SetWindowSizeRequested,
     /// VERA's team-colour strength, as the level the profile stores.
     HouseColorStrengthChanged(u8),
+    #[cfg(target_os = "android")]
+    PlacementOffsetChanged([i32; 2]),
     ScorePreview(f32),
     SoundPreview(f32),
     VoicePreview(f32),
@@ -1767,9 +1799,25 @@ impl Default for LauncherOptionsValues {
         ] {
             checks[on as usize] = true;
         }
+        use LauncherTrackbarId as S;
+        let mut positions = [0; S::COUNT];
+        for (id, value) in [
+            (S::Detail, 1),
+            (S::Difficulty, 1),
+            (S::Scroll, 3),
+            (S::Score, 4),
+            (S::Sound, 7),
+            (S::Voice, 7),
+        ] {
+            positions[id as usize] = value;
+        }
+        #[cfg(target_os = "android")]
+        for (id, value) in S::OFFSET_AXES.into_iter().zip(DEFAULT_PLACEMENT_OFFSET) {
+            positions[id as usize] = (value - id.value_base()) as u8;
+        }
         Self {
             checks,
-            positions: [1, 1, 3, 4, 7, 7, 0, 0, 0],
+            positions,
             sidebar: SidebarSize::default(),
             sidebar_columns: SidebarColumns::default(),
             health_bars: HealthBarMode::default(),
@@ -2058,6 +2106,14 @@ impl OptionsDialogState {
     /// output device (`Audio__HasOutputDevice @ 0x00407000`). VERA's in-game
     /// menu also greys the ones a match keeps as it began.
     pub const fn trackbar_enabled(&self, id: LauncherTrackbarId) -> bool {
+        #[cfg(target_os = "android")]
+        if matches!(
+            id,
+            LauncherTrackbarId::PlacementOffsetX | LauncherTrackbarId::PlacementOffsetY
+        ) {
+            return self.values.checks[LauncherCheckboxId::ClassicTouch as usize]
+                && !self.values.checks[LauncherCheckboxId::TouchControls as usize];
+        }
         (!id.is_audio() || self.launcher_audio_available) && !(self.in_match && id.fixed_in_match())
     }
 
@@ -2071,6 +2127,10 @@ impl OptionsDialogState {
             LauncherButton::InGameSound => self.launcher_audio_available,
             LauncherButton::CheckForUpdates => !self.in_match,
             LauncherButton::EditLayout => self.in_match,
+            #[cfg(target_os = "android")]
+            LauncherButton::ResetPlacementOffset => {
+                self.trackbar_enabled(LauncherTrackbarId::PlacementOffsetX)
+            }
             _ => true,
         }
     }
@@ -2159,6 +2219,13 @@ impl OptionsDialogState {
             LauncherTrackbarId::Score => LauncherOptionsEvent::ScorePreview(volume),
             LauncherTrackbarId::Sound => LauncherOptionsEvent::SoundPreview(volume),
             LauncherTrackbarId::Voice => LauncherOptionsEvent::VoicePreview(volume),
+            #[cfg(target_os = "android")]
+            LauncherTrackbarId::PlacementOffsetX | LauncherTrackbarId::PlacementOffsetY => {
+                LauncherOptionsEvent::PlacementOffsetChanged(
+                    LauncherTrackbarId::OFFSET_AXES
+                        .map(|axis| i32::from(self.values[axis]) + axis.value_base()),
+                )
+            }
             LauncherTrackbarId::SidebarColumns => {
                 self.pending_cues.push(PageCue::ListClick);
                 let columns = SidebarColumns::ALL[usize::from(position)];
@@ -2195,6 +2262,8 @@ impl OptionsDialogState {
                 && self.values[LauncherCheckboxId::SidebarSixTabs];
         }
         match id {
+            #[cfg(target_os = "android")]
+            LauncherCheckboxId::ClassicTouch => !self.values[LauncherCheckboxId::TouchControls],
             LauncherCheckboxId::LeftSupportPowerNumbers => {
                 self.values[LauncherCheckboxId::ExperimentalMaster]
                     && self.values[LauncherCheckboxId::LeftSupportPowerBar]

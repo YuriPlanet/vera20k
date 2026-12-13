@@ -836,7 +836,7 @@ panel uses the shell scale plus the same insets so one panel reads the same size
 in both places. Everywhere else the hooks stay uninstalled and the insets are
 zero.
 
-With Touch Controls off, a long press elsewhere on the battlefield is the touch mapper's right click
+With the default classic controls, a long press elsewhere on the battlefield is the touch mapper's right click
 (`app::input::touch`, 400 ms), so it cancels whatever a right click cancels —
 including a pending placement. Over the message lane the long press opens the
 chat instead, and in an offline skirmish it opens it as the `ChatTarget::Skirmish`
@@ -871,6 +871,41 @@ Residuals:
   for a password field, not the app's editor info, so it stays as it is; if
   another input method shows a full-width secure keyboard on the tablet, this
   residual can be dropped.
+
+## Classic touch gestures
+
+In **Options → Extensions**, turn off **Touch Controls**, then enable **Classic touch gestures**
+(`[VERA] ClassicTouch=yes` in `VERA.INI`, off by default). This applies only
+to Android matches with the classic sidebar. Tap to click and drag to box-select.
+To chat, clear your selection or exit building placement, then hold the message lane.
+In a match, open **Game Controls → Controls** to switch gestures or adjust and reset
+the offsets.
+
+- Tap with two fingers to right-click. To pause or cancel production, land
+  either finger on the icon. Keep it there and tap elsewhere to repeat.
+  Taps spanning two different icons are ignored.
+- Slide two fingers together and hold to keep scrolling. Move farther from
+  the start to speed up, return to the start or lift a finger to stop. Drag
+  three fingers to move the map directly.
+- With **Pinch Zoom** on, pinch or spread to zoom. Once recognized,
+  scrolling and zooming stay separate until release.
+- With a controllable unit selected, hold still on the battlefield for
+  400 ms, drag the reticle to aim and lift to force fire once. A second
+  finger cancels aiming. You can start or move the reticle anywhere on
+  the map under the message lane and place buildings there too.
+- Drag a ready building from its icon, or tap the icon and touch the map.
+  Move to preview and lift to place. Tap with a second finger to cancel
+  placement and keep the building ready.
+- **Aim & build offset X** and **Aim & build offset Y** move both the reticle
+  and the building preview. The defaults put them 24 dp left and 32 dp above
+  your finger (`PlacementOffsetX=-24`, `PlacementOffsetY=-32`). Each ranges
+  from −64 to 64 dp. Set both to zero to target directly under your finger.
+- While aiming or placing a building, hold your finger near a battlefield
+  edge for 200 ms to scroll slowly. The zone extends 48 dp into the map
+  from the top, left and right (next to the sidebar), and 20 dp up from
+  the bottom command bar. The closer your finger gets to the edge, the
+  faster the map scrolls. Offsets have no effect on scrolling. Move away,
+  lift your finger or touch with a second finger to stop.
 
 ## Touch Controls
 
@@ -1017,6 +1052,8 @@ first).
 Turn it off for more space. **Pinch Zoom** (`PinchZoom=yes`) works with
 either sidebar, independently of Mouse Wheel Zoom. Turning it off keeps
 two-finger panning. Both settings are under Controls and Extensions.
+With [Classic touch gestures](#classic-touch-gestures), two fingers control
+continuous scrolling and three fingers pan directly.
 
 A finger drag on either minimap pans without giving an order on release.
 A tap keeps the normal radar action. A pinch keeps the map under the fingers

@@ -1079,6 +1079,10 @@ impl MatchInputState {
     }
 
     pub fn touch_force_fire(&self) -> bool {
+        #[cfg(any(target_os = "android", test))]
+        if self.cursor_from_touch() && self.touch_mapper.classic.aiming() {
+            return true;
+        }
         self.touch_force_fire
     }
 

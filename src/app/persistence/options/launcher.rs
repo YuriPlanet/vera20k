@@ -59,6 +59,11 @@ pub fn launcher_values_from_profile(
     values[S::Score] = admitted_volume_position(profile.score_volume());
     values[S::Sound] = admitted_volume_position(profile.sound_volume());
     values[S::Voice] = admitted_volume_position(profile.voice_volume());
+    #[cfg(target_os = "android")]
+    for (axis, value) in S::OFFSET_AXES.into_iter().zip(profile.placement_offset()) {
+        values[axis] =
+            (value + crate::ui::main_menu_dialogs::options::PLACEMENT_OFFSET_LIMIT) as u8;
+    }
     values[S::GameSpeed] = 0;
     values
 }

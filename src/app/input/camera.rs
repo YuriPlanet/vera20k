@@ -1698,6 +1698,24 @@ fn mouse_scroll_step(
     if scroll_input_locked(world) {
         return (0.0, 0.0);
     }
+    // Sample both touch scroll modes on the PC scroll clock so they keep
+    // working while the fingers rest.
+    #[cfg(any(target_os = "android", test))]
+    {
+        let classic = &input.touch_mapper().classic;
+        if let Some((dx, dy)) = classic.scroll() {
+            let axis =
+                |n| right_drag_axis_distance(n, world.scroll_rate) as f32 / input.zoom_level();
+            return (axis(dx), axis(dy));
+        }
+        if classic.active()
+            && let Some((vx, vy)) = classic.edge_velocity(crate::util::time::Instant::now())
+        {
+            let scale = renderer.tactical_zoom(screen).map_or(1.0, |z| z.scale());
+            let step = SCROLL_STEP_US as f32 / 1_000_000.0 / scale / input.zoom_level();
+            return (vx * step, vy * step);
+        }
+    }
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
 
