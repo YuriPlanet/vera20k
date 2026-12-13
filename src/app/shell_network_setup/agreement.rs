@@ -358,7 +358,17 @@ pub fn match_picture_files(
     let Some(runtime) = sim_runtime.runtime() else {
         return Vec::new();
     };
-    let mut files = runtime.resources.rules.file_input_folder_files();
+    start_picture_files(&runtime.resources.rules, process_assets)
+}
+
+/// [`match_picture_files`] of `rules`, the Rules a match binds: those the
+/// loaded match certifies, or the ones a launcher's start probe binds
+/// without loading it (`app::start_probe`).
+pub fn start_picture_files(
+    rules: &crate::rules::ruleset::RuleSet,
+    process_assets: &ProcessAssets,
+) -> Vec<String> {
+    let mut files = rules.file_input_folder_files();
     if let Some(assets) = process_assets.manager() {
         files.retain(|file| !assets.from_mod_folder(file));
     }

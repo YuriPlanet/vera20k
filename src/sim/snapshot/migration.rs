@@ -385,6 +385,14 @@ const MOVE_TOGETHER: u32 = 0xBDCF_5E7F;
 // Only explicitly selected VERA AI seats use the new profile. Older
 // commanders resume on their original plan with no adaptive strategy.
 const ADAPTIVE_COMMANDER: u32 = 0xA4AA_8C96;
+// VERA's AI base-building tail joined `HouseAiProduction`; every earlier
+// writer stored no tail, so a converted save starts with an empty queue and
+// the planner refills it on the next tick.
+const AI_BUILDING_QUEUE: u32 = 0x9B31_5227;
+const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
+    "HouseAiProduction",
+    &["queued_buildings", "queued_buildings_len"],
+);
 const ARMY_STRATEGY: (&str, &[&str]) = ("ArmyState", &["strategy"]);
 const ADAPTIVE_PROFILE: (&str, &str) = ("AiProfile", "Adaptive");
 const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "paced", "files"]);
@@ -491,7 +499,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == ADAPTIVE_COMMANDER
+        && snapshot_layout() == AI_BUILDING_QUEUE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2512,7 +2520,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
         | PHOBOS_DEPLOY_DIRECTION
         | ASTAR_CORRIDOR
-        | MOVE_TOGETHER => &[],
+        | MOVE_TOGETHER
+        | ADAPTIVE_COMMANDER => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2698,6 +2707,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PATH_BATCH_ORDERS,
             ARMY_STRATEGY,
         ]
+    } else if source == ADAPTIVE_COMMANDER {
+        // The newest released writer stores every field before the AI tail.
+        &[]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -2714,6 +2726,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     Some(save_codec::PreviousLayout {
         absent_fields,
         common_absent_fields,
+        always_absent_fields: &[AI_BUILDING_QUEUE_FIELDS],
         absent_fills: &[
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
@@ -2889,7 +2902,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != ADAPTIVE_COMMANDER {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != AI_BUILDING_QUEUE {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3038,7 +3051,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != ADAPTIVE_COMMANDER
+            || snapshot_layout() != AI_BUILDING_QUEUE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3143,7 +3156,14 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), ADAPTIVE_COMMANDER);
+        assert_eq!(snapshot_layout(), AI_BUILDING_QUEUE);
+    }
+
+    #[test]
+    fn the_adaptive_commander_writer_lacks_the_ai_building_tail() {
+        let previous = previous_layout(ADAPTIVE_COMMANDER).expect("the adaptive-commander writer");
+        assert_eq!(previous.absent_fields, &[]);
+        assert_eq!(previous.always_absent_fields, &[AI_BUILDING_QUEUE_FIELDS]);
     }
 
     #[test]
@@ -3200,7 +3220,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                ADAPTIVE_COMMANDER
+                AI_BUILDING_QUEUE
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -4561,7 +4581,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, ADAPTIVE_COMMANDER);
+            assert_eq!(migrated.layout, AI_BUILDING_QUEUE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4653,7 +4673,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != ADAPTIVE_COMMANDER
+            || snapshot_layout() != AI_BUILDING_QUEUE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -4823,8 +4843,9 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's two 32-byte stores, its limbo counters
-        // and the two Phobos force fields sit after it.
+        // before the policy; the House's two 32-byte stores follow, then VERA's
+        // 16-byte AI building tail and its length byte, its limbo counters and
+        // the two Phobos force fields.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -4836,12 +4857,14 @@ mod tests {
             (policy_offset, 4),
             (_, 32),
             (_, 32),
+            (_, 16),
+            (_, 1),
             (_, 1),
             (_, 1),
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, the AI building tail, limbo counters and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

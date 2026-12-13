@@ -16,7 +16,10 @@ use crate::util::native_x87::NativeF64Bits;
 
 use super::PhobosOreGathering;
 use super::SelfHealGainType;
-use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
+use super::{
+    AbilityFlags, AircraftEdgeMode, BarrelVoxelOffsets, BuildCategory,
+    BuildingHiddenOccupancyProfile,
+};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
 use super::{
@@ -474,6 +477,25 @@ impl ObjectType {
             slowdown_distance: section.read_int("SlowdownDistance", 500),
             flight_level: section.read_int("FlightLevel", -1),
             is_dropship: section.read_bool("IsDropship", false),
+            // Phobos holds this in `AircraftTypeExt` (`Ext/AircraftType/Body.cpp:41`),
+            // so only an `[AircraftTypes]` section carries it; `<default>` and
+            // `none` clear it like the nullable Phobos read.
+            landing_anim: if category == ObjectCategory::Aircraft {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_with("LandingAnim", None, |raw| Some(raw.to_owned()))
+                })
+            } else {
+                None
+            },
+            // Phobos `TechnoTypeExt::CrashSpin.Multiplier` (`Valueable<float>`,
+            // constructor 1.0, `Ext/TechnoType/Body.cpp:1072`): no upper clamp.
+            // A building has no crash consumer, so it keeps retail 1.0.
+            crash_spin_multiplier: if category == ObjectCategory::Building {
+                1.0
+            } else {
+                phobos_read(|| section.read_float("CrashSpin.Multiplier", 1.0))
+            },
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
             prone_speed: if category == ObjectCategory::Infantry {
@@ -523,6 +545,28 @@ impl ObjectType {
             spawn_height: phobos_read(|| {
                 if category == ObjectCategory::Aircraft {
                     section.read_phobos_nullable_int("SpawnHeight", None)
+                } else {
+                    None
+                }
+            }),
+            spawn_from_edge: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_with(
+                        "SpawnFromEdge",
+                        None,
+                        AircraftEdgeMode::parse,
+                    )
+                } else {
+                    None
+                }
+            }),
+            retreat_to_edge: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_with(
+                        "RetreatToEdge",
+                        None,
+                        AircraftEdgeMode::parse,
+                    )
                 } else {
                     None
                 }

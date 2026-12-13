@@ -1082,6 +1082,30 @@
       "updated": "2026-12-12T00:00:00Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-zshape-point-move-buildup.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos BuildingClass_Draw_ZShapePointMove 0x43D6E5, Apply 0x43D6EF, Skip 0x43D712, the ART read Body.cpp:375, ArtEntry::z_shape_point_move_on_buildup, the draw helper, focused tests and docs",
+      "hash": "262c9189eba0b1a5351fa730f0d0d3893c166c93b82f101b70009dc6b34b96f9",
+      "updated": "2026-12-13T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-zshape-point-move-buildup.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos BuildingClass_Draw_ZShapePointMove 0x43D6E5, Apply 0x43D6EF, Skip 0x43D712, the ART read Body.cpp:375, ArtEntry::z_shape_point_move_on_buildup, the draw helper, focused tests and docs",
+      "hash": "00ff640b172926243eaf1e668f1393c0918191f983c288b861306721f051c106",
+      "updated": "2026-12-13T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-zshape-point-move-buildup.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos BuildingClass_Draw_ZShapePointMove 0x43D6E5, Apply 0x43D6EF, Skip 0x43D712, the ART read Body.cpp:375, ArtEntry::z_shape_point_move_on_buildup, the draw helper, focused tests and docs",
+      "hash": "eab11dfb8d27073a79be0925c86c96cbe291755bf210afbd00c46fa2a0354ca2",
+      "updated": "2026-12-13T00:00:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }

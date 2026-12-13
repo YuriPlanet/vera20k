@@ -562,6 +562,25 @@ impl MatchSession {
         }
     }
 
+    /// VERA: a room's players (people seated to play, and AI) and the places
+    /// it has for them: every row where teammates share bases
+    /// ([`Self::network_shares_bases`]), else the map's seats.
+    pub fn network_player_places(&self) -> Option<(usize, usize)> {
+        let launch = self.network_setup()?;
+        let playing = launch
+            .humans
+            .iter()
+            .filter(|human| human.raw_slot_index.is_some() && !human.is_observer())
+            .count()
+            + launch.opponents.len();
+        let places = if self.network_shares_bases() {
+            NETWORK_PLAYER_SLOT_COUNT
+        } else {
+            usize::from(self.network_player_row_limit())
+        };
+        Some((playing, places))
+    }
+
     /// A VERA room's Max players, players and spectators together, which
     /// its host sets in the team bar's Room size.
     pub fn network_people_limit(&self) -> Option<u8> {
@@ -654,13 +673,26 @@ impl MatchSession {
     }
 
     /// The host's own Player choice for a row (`0x005EC9F0`), after which a
-    /// VERA room places its open spectator row again.
+    /// VERA room places its open spectator row again. In a VERA room an AI
+    /// whose difficulty changes keeps its team, so it stays in its team box:
+    /// `0x005EC9F0` resets every choice of the new AI, the team too.
     pub fn choose_network_row_kind(
         &mut self,
         row: u8,
         kind: NetworkRowKind,
     ) -> anyhow::Result<Option<crate::skirmish_launch::SkirmishHumanSlot>> {
+        let kept_team = (matches!(kind, NetworkRowKind::Ai(_))
+            && self.network_several_observers()
+            && self.network_display_ai(row).is_some())
+        .then(|| self.network_row_choices(row).map(|slot| slot.team))
+        .flatten();
         let removed = self.set_network_row_kind(row, kind)?;
+        if let Some(team) = kept_team
+            && let Some(mut slot) = self.network_row_choices(row)
+        {
+            slot.team = team;
+            self.set_network_row_choices(row, slot)?;
+        }
         self.keep_spectator_row()?;
         self.keep_players_on_teams()?;
         Ok(removed)

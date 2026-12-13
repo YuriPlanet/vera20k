@@ -2106,6 +2106,16 @@
       "source": "en/phobos-pose-dir-split.md",
       "sourceHash": "63AB5A14F0B6D7FE1860B17634BFF25610441A60BBCE871F508C2CC7D767D920",
       "translationHash": "90901069E0402E30AE2E7988B14295B93D37635EDA9C0714AC2C985BC7590385"
+    },
+    "de/phobos-zshape-point-move-buildup.md": {
+      "source": "en/phobos-zshape-point-move-buildup.md",
+      "sourceHash": "262c9189eba0b1a5351fa730f0d0d3893c166c93b82f101b70009dc6b34b96f9",
+      "translationHash": "00ff640b172926243eaf1e668f1393c0918191f983c288b861306721f051c106"
+    },
+    "zh-CN/phobos-zshape-point-move-buildup.md": {
+      "source": "en/phobos-zshape-point-move-buildup.md",
+      "sourceHash": "262c9189eba0b1a5351fa730f0d0d3893c166c93b82f101b70009dc6b34b96f9",
+      "translationHash": "eab11dfb8d27073a79be0925c86c96cbe291755bf210afbd00c46fa2a0354ca2"
     }
   }
 }

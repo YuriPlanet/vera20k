@@ -60,6 +60,9 @@ pub enum NetworkSetupRequest {
     StartGame {
         users: Vec<String>,
     },
+    /// VERA's room: the host's countdown was aborted before the lobby's
+    /// `start`; the final settings' preparation ends.
+    CancelStart,
     /// `0078F000`: channel mode/topic/limit advertisement of this game.
     Advertise,
     /// VERA's room: the host's Balance sends `/balance` as typed.

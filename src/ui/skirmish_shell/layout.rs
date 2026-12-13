@@ -607,7 +607,9 @@ pub fn combo_centred_text_rect(rect: RectPx, scale: ShellScale) -> RectPx {
 pub fn combo_swatch_rect(rect: RectPx, scale: ShellScale) -> RectPx {
     scale.derive_rect(rect, |rect| {
         let w = rect.w - COMBO_ARROW_RESERVE_W - COMBO_SWATCH_INSET * 2;
-        let h = COMBO_FACE_H - COMBO_SWATCH_INSET * 2;
+        // Compact room rows can be shorter than the retail combo face.
+        // Size the fill from the actual row so it stays inside the bevel.
+        let h = rect.h.min(COMBO_FACE_H) - COMBO_SWATCH_INSET * 2;
         RectPx::new(
             rect.x + COMBO_SWATCH_INSET,
             rect.y + COMBO_SWATCH_INSET,
@@ -1371,6 +1373,17 @@ mod tests {
             combo_swatch_rect(rect, crate::ui::shell::geom::RETAIL_SCALE),
             RectPx::new(425, 61, 20, 20)
         );
+    }
+
+    #[test]
+    fn compact_combo_swatch_stays_inside_the_row_and_arrow_reserve() {
+        let rect = RectPx::new(40, 70, 34, 20);
+        let swatch = combo_swatch_rect(rect, crate::ui::shell::geom::RETAIL_SCALE);
+
+        assert_eq!(swatch, RectPx::new(42, 72, 10, 16));
+        assert!(swatch.x >= rect.x && swatch.y >= rect.y);
+        assert!(swatch.x + swatch.w <= rect.x + rect.w - super::COMBO_ARROW_RESERVE_W);
+        assert!(swatch.y + swatch.h <= rect.y + rect.h);
     }
 
     #[test]

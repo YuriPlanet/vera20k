@@ -229,7 +229,7 @@ fn translucent_fog_conceals_with_building(
         viewer,
         position.rx(),
         position.ry(),
-        fog_of_war,
+        sim.houses().requires_local_sight(viewer, fog_of_war),
         sim.resolved_terrain(),
     )
 }

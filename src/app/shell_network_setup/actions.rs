@@ -547,11 +547,7 @@ pub fn apply_action(
     outcome
 }
 
-fn refused_action_notice(
-    action: &SetupAction,
-    host: bool,
-    unlocked: bool,
-) -> Option<&'static str> {
+fn refused_action_notice(action: &SetupAction, host: bool, unlocked: bool) -> Option<&'static str> {
     (host && unlocked && matches!(action, SetupAction::Start)).then_some("VERA:StartRefusedSetup")
 }
 
@@ -1452,9 +1448,7 @@ fn validate_commit_countries(
     // Always flush any pending room-INI install or clear before validating or
     // persisting preferences: no-op when `room_countries_changed` is false.
     process_assets.refresh_room_countries(true, shell_rules, skirmish, multiplayer);
-    if !is_campaign
-        && let Some(launch) = session.network_setup()
-    {
+    if !is_campaign && let Some(launch) = session.network_setup() {
         multiplayer
             .validate_network_countries(launch)
             .context("network country identity")?;
@@ -1762,9 +1756,18 @@ mod tests {
             refused_action_notice(&SetupAction::Start, true, true),
             Some("VERA:StartRefusedSetup")
         );
-        assert_eq!(refused_action_notice(&SetupAction::Start, false, true), None);
-        assert_eq!(refused_action_notice(&SetupAction::Start, true, false), None);
-        assert_eq!(refused_action_notice(&SetupAction::Accept, true, true), None);
+        assert_eq!(
+            refused_action_notice(&SetupAction::Start, false, true),
+            None
+        );
+        assert_eq!(
+            refused_action_notice(&SetupAction::Start, true, false),
+            None
+        );
+        assert_eq!(
+            refused_action_notice(&SetupAction::Accept, true, true),
+            None
+        );
         assert_eq!(refused_action_notice(&SetupAction::Back, true, true), None);
         assert_eq!(
             refused_action_notice(

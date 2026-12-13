@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
-use crate::rules::object_type::ObjectCategory;
+use crate::rules::object_type::{AircraftEdgeMode, ObjectCategory};
 use crate::util::native_x87::NativeF64Bits;
 
 use super::{RuleSet, default_fog_rate, default_shroud_rate};
@@ -972,6 +972,32 @@ impl RuleSet {
         if self.phobos && !reinforcement_aircraft.is_empty() {
             b"phobos-reinforcement-aircraft-spawn-v1".hash(&mut hasher);
             reinforcement_aircraft.hash(&mut hasher);
+        }
+        // Phobos `SpawnFromEdge` / `RetreatToEdge` select a different edge
+        // without changing distance or height. Keep their block separate so a
+        // game that authors only the older pair keeps its earlier digest.
+        let aircraft_edge_modes: BTreeMap<
+            String,
+            (Option<AircraftEdgeMode>, Option<AircraftEdgeMode>),
+        > = self
+            .object_list
+            .iter()
+            .filter(|object| object.category == ObjectCategory::Aircraft)
+            .filter(|object| object.spawn_from_edge.is_some() || object.retreat_to_edge.is_some())
+            .map(|object| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    (object.spawn_from_edge, object.retreat_to_edge),
+                )
+            })
+            .collect();
+        let non_default_globals = self.general.aircraft_spawn_from_edge != AircraftEdgeMode::Owner
+            || self.general.aircraft_retreat_to_edge != AircraftEdgeMode::Owner;
+        if self.phobos && (!aircraft_edge_modes.is_empty() || non_default_globals) {
+            b"phobos-reinforcement-aircraft-edge-v1".hash(&mut hasher);
+            self.general.aircraft_spawn_from_edge.hash(&mut hasher);
+            self.general.aircraft_retreat_to_edge.hash(&mut hasher);
+            aircraft_edge_modes.hash(&mut hasher);
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
@@ -3083,13 +3109,29 @@ impl RuleSet {
             .map(|object| (object.id.to_ascii_uppercase(), object))
             .collect::<BTreeMap<_, _>>();
         // Phobos `Refinery.UseNormalActiveAnim=` changes the opening slots and
-        // the storage update, and ART is not part of `source_ini_hash`. Present,
-        // it adds a tag; absent, nothing is added, so older saves keep theirs.
-        let plays_refinery_normal = buildings.values().any(|object| {
-            self.art_registry
-                .resolve_metadata_entry(&object.id, &object.image)
-                .is_some_and(|entry| entry.refinery_use_normal_active_anim)
-        });
+        // the storage update, and ART is not part of `source_ini_hash`. The
+        // key belongs to one BuildingType, so the digest names each building's
+        // flag; a single "some refinery" tag would collide when two ART files
+        // put it on different types. Absent from every building, nothing is
+        // added, so older saves keep their identity.
+        let refinery_normal = buildings
+            .iter()
+            .map(|(name, object)| {
+                (
+                    name.as_str(),
+                    object.refinery
+                        && self
+                            .art_registry
+                            .resolve_metadata_entry(&object.id, &object.image)
+                            .is_some_and(|entry| entry.refinery_use_normal_active_anim),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        if refinery_normal.values().any(|plays| *plays) {
+            b"phobos-refinery-normal-active-anim-v2".hash(hasher);
+            refinery_normal.hash(hasher);
+        }
+        drop(refinery_normal);
         for (name, object) in buildings {
             name.hash(hasher);
             object.powered.hash(hasher);
@@ -3124,8 +3166,22 @@ impl RuleSet {
             slots.sort_by_key(|config| config.native_slot);
             slots.hash(hasher);
         }
-        if self.phobos() && plays_refinery_normal {
-            b"phobos-refinery-normal-active-anim-v1".hash(hasher);
+        // Phobos `AircraftExt::GetLandingDir` changes every dock landing, even
+        // with no `LandingDir`/`AircraftDockingDir` authored: a building link
+        // defaults to PoseDir instead of the stock contact facing. Keep the
+        // resolved per-type overrides next to that switch; source text alone
+        // does not distinguish a game where Phobos is off.
+        if self.phobos() {
+            b"phobos-landing-direction-v1".hash(hasher);
+            for object in &self.object_list {
+                if object.phobos_landing_dir.is_some()
+                    || !object.phobos_aircraft_docking_dirs.is_empty()
+                {
+                    object.id.to_ascii_uppercase().hash(hasher);
+                    object.phobos_landing_dir.hash(hasher);
+                    object.phobos_aircraft_docking_dirs.hash(hasher);
+                }
+            }
         }
     }
 
