@@ -596,7 +596,7 @@ pub fn build_radar_object_update(
                     local_owner,
                     position.rx(),
                     position.ry(),
-                    true,
+                    control.requires_local_sight(local_owner),
                     resolved_terrain,
                 )
             });
