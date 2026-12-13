@@ -336,6 +336,7 @@ impl PathBatch {
                 .max(ry.abs_diff(actor.position.ry()));
             return usize::from(distance) > FIND_PATH_WINDOW_WORDS / 2
                 && actor.unit_follower().is_none()
+                && !actor.is_unit_follower()
                 && super::corridor_move(entities, actor);
         };
         let (dx, dy) = entry.files.direction;

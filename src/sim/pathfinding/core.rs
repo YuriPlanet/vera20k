@@ -857,6 +857,12 @@ pub trait SearchFootEntry {
         None
     }
 
+    /// Where any friendly driver on this layer is heading, including an
+    /// allied player's and one ordered to an object rather than a cell.
+    fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+        self.corridor_peer(pos, layer)
+    }
+
     /// Vehicle groups may widen the corridor early at a shared opening.
     fn passage(&self, _grid: &PathGrid, _start: (u16, u16), _goal: (u16, u16)) -> Option<Passage> {
         None
@@ -952,6 +958,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         (**self).corridor_peer(pos, layer)
+    }
+    #[inline]
+    fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+        (**self).corridor_traffic(pos, layer)
     }
     #[inline]
     fn passage(&self, grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option<Passage> {
@@ -1265,6 +1275,12 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     let mut traffic = None;
     let mut local_traffic =
         || *traffic.get_or_insert_with(|| corridor::traffic(foot_entry, grid, start, goal));
+    let mut opposing = None;
+    let mut opposing_ahead =
+        || *opposing.get_or_insert_with(|| corridor::opposing_ahead(foot_entry, start, goal));
+    let mut beside = None;
+    let mut oncoming_beside =
+        || *beside.get_or_insert_with(|| corridor::oncoming_beside(foot_entry, start, goal));
     let mut refine = if WIDEN {
         hierarchy_gate
             .zip(foot_entry.corridor_window())
@@ -1754,10 +1770,18 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                                 }
                             } else if favor_straight
                                 && corridor::moving_column(foot_entry, start, goal, (nx, ny))
-                                && local_traffic() != corridor::Traffic::Oncoming
-                            {
                                 // At a two-way merge the row ahead may
                                 // have to wait for the opposing column.
+                                && !oncoming_beside()
+                                // Once the vehicles in front of this
+                                // cell have no room to move on, opposing
+                                // traffic farther ahead may be what stops
+                                // them. Do not queue behind them then.
+                                && !(foot_entry
+                                    .code2_chain_jams((nx, ny), MovementLayer::Ground)
+                                    .map_err(PathSearchFailure::CellEntryUnavailable)?
+                                    && opposing_ahead())
+                            {
                                 cost = cost.min(2 * CODE2_MULT_JAM);
                             }
                         }

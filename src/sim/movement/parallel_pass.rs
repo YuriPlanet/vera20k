@@ -200,7 +200,9 @@ pub(crate) struct TrackEnd {
 
 impl TrackEnd {
     /// A house also records threat and discovery during earlier arrivals.
-    /// Only a change to this actor's speed bonus affects the prepared step.
+    /// Of this actor's own inputs, only its speed bonus can still change
+    /// the prepared step. A column limit in it keeps the pace the vehicles
+    /// ahead had when the phase began.
     pub(crate) fn speed_current(
         &self,
         actor: &GameEntity,

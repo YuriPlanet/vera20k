@@ -76,6 +76,59 @@ pub(super) fn moving_column<E: SearchFootEntry + ?Sized>(
         })
 }
 
+/// How far ahead to look for friendly vehicles coming the other way: a
+/// lane as long as the positioning radius and the approach beyond it.
+pub(super) const OPPOSING_RADIUS: u16 = 2 * POSITIONING_RADIUS;
+
+/// Whether `way` points against `trip`.
+fn against(trip: (i32, i32), way: (i32, i32)) -> bool {
+    i64::from(trip.0) * i64::from(way.0) + i64::from(trip.1) * i64::from(way.1) < 0
+}
+
+/// A friendly vehicle within `radius` cells of the driver that is
+/// travelling against its trip. Allied players' vehicles count too.
+fn opposing_within<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+    radius: u16,
+    ahead_only: bool,
+) -> bool {
+    let trip = delta(start, goal);
+    let span = |at: u16| at.saturating_sub(radius)..=at.saturating_add(radius);
+    span(start.0).any(|x| {
+        span(start.1).any(|y| {
+            let cell = (x, y);
+            cell != start
+                && !(ahead_only && against(trip, delta(start, cell)))
+                && entry
+                    .corridor_traffic(cell, MovementLayer::Ground)
+                    .is_some_and(|dest| against(trip, delta(cell, dest)))
+        })
+    })
+}
+
+/// A friendly vehicle ahead that is travelling against this trip can
+/// meet the column in the same opening. The column is then no promise
+/// of a way through.
+pub(super) fn opposing_ahead<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+) -> bool {
+    opposing_within(entry, start, goal, OPPOSING_RADIUS, true)
+}
+
+/// A friendly vehicle next to the driver is travelling against its
+/// trip, so the row ahead may have to wait for that vehicle's column.
+pub(super) fn oncoming_beside<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+) -> bool {
+    opposing_within(entry, start, goal, 1, false)
+}
+
 /// Keep the straight portion of a shortest eight-way route available
 /// until the remaining horizontal and vertical distances are equal.
 /// A zone boundary by itself need not make a driver turn early.
@@ -88,8 +141,6 @@ pub(super) fn direct_step(from: Point, next: Point, goal: Point) -> bool {
 pub(super) enum Traffic {
     Alone,
     Formation,
-    /// An adjacent driver is heading against our direction of travel.
-    Oncoming,
     Other,
 }
 
@@ -120,7 +171,7 @@ pub(super) fn traffic<E: SearchFootEntry + ?Sized>(
             alone = false;
             let (u, v) = delta((i, j), dest);
             if i64::from(dx) * i64::from(u) + i64::from(dy) * i64::from(v) < 0 {
-                return Traffic::Oncoming;
+                return Traffic::Other;
             }
             if (dx, dy) == (u, v) {
                 aligned += 1;

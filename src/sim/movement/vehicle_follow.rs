@@ -17,6 +17,9 @@ use crate::util::direction::DIRECTION_DELTAS;
 
 const CELL: i32 = 256;
 const POINT: i32 = 7;
+/// How many vehicles beyond the nearest one a driver reads for a slowdown.
+/// Each one costs a cell lookup per follower and tick.
+const LOOK_AHEAD: u32 = 2;
 
 fn rolling_limit(budget: i32, lead: i32, gap: i32) -> i32 {
     // One cell and about one tick of travel at cruising speed.
@@ -115,27 +118,42 @@ impl<'a> Column<'a> {
         )
     }
 
+    /// The speed `vehicle` can hold behind the next `depth` vehicles in its
+    /// lane. The applied speed fraction does not include this turn's local
+    /// following limit. A vehicle farther up the column can explain an
+    /// imminent slowdown even while the nearest ones are cruising at the
+    /// same speed.
+    fn pace(&self, vehicle: &GameEntity, depth: u32) -> i32 {
+        let speed = self.speed(vehicle);
+        let same_way = |other: &GameEntity| {
+            other.navigation.path_replay().first_direction() == Some(self.direction)
+        };
+        if depth == 0 || !same_way(vehicle) {
+            return speed;
+        }
+        match self.ahead(vehicle, 1) {
+            Some((front, space)) if same_way(front) => {
+                let ahead = self.pace(front, depth - 1);
+                if self.layer == MovementLayer::Bridge {
+                    lane_limit(speed, ahead, space)
+                } else {
+                    rolling_limit(speed, ahead, space)
+                }
+            }
+            _ => speed,
+        }
+    }
+
     fn limit(&self, actor: &GameEntity, budget: i32) -> i32 {
         let Some((lead, gap)) = self.ahead(actor, 2) else {
             return budget;
         };
-        let mut speed = self.speed(lead);
-        let on_deck = self.layer == MovementLayer::Bridge;
-        // The applied speed fraction does not include this turn's local
-        // following limit. A third vehicle can explain an imminent slowdown
-        // even while the nearest two vehicles are cruising at the same speed.
-        if gap < 2 * CELL
-            && lead.navigation.path_replay().first_direction() == Some(self.direction)
-            && let Some((front, space)) = self.ahead(lead, 1)
-            && front.navigation.path_replay().first_direction() == Some(self.direction)
-        {
-            speed = if on_deck {
-                lane_limit(speed, self.speed(front), space)
-            } else {
-                rolling_limit(speed, self.speed(front), space)
-            };
-        }
-        if on_deck {
+        let speed = if gap < 2 * CELL {
+            self.pace(lead, LOOK_AHEAD)
+        } else {
+            self.speed(lead)
+        };
+        if self.layer == MovementLayer::Bridge {
             lane_limit(budget, speed.min(budget), gap)
         } else {
             rolling_limit(budget, speed, gap)
@@ -249,15 +267,22 @@ mod tests {
 
     #[test]
     fn faster_driver_keeps_rolling_behind_a_slower_vehicle() {
-        follow_pair(false);
+        follow_column(false, 1);
     }
 
     #[test]
     fn spacing_follows_a_diagonal_track_in_both_axes() {
-        follow_pair(true);
+        follow_column(true, 1);
     }
 
-    fn follow_pair(diagonal: bool) {
+    #[test]
+    fn the_tail_of_a_longer_column_keeps_rolling_too() {
+        follow_column(false, 3);
+    }
+
+    /// Fast vehicles line up behind a slow one. The rearmost may not stop
+    /// and start its way there.
+    fn follow_column(diagonal: bool, followers: u16) {
         use super::super::RuleSet;
         use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
         use crate::sim::command::{Command, CommandEnvelope};
@@ -279,40 +304,50 @@ mod tests {
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.batch_path_searches();
         let row = |x| if diagonal { x } else { 12 };
-        let [fast, slow] = [("FAST", 5), ("SLOW", 6)].map(|(name, x)| {
-            let id = sim
-                .spawn_object_at_height(name, "Americans", x, row(x), 0, 0, &rules)
-                .unwrap();
-            let (_, facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
-            *facing = FacingClass::new(if diagonal { 0x6000 } else { 0x4000 }, 0);
-            id
-        });
-        let orders = [(fast, 25), (slow, 26)].map(|(entity_id, target_rx)| {
-            let command = Command::Move {
-                entity_id,
-                target_rx,
-                target_ry: row(target_rx),
-            };
-            let owner = sim.substrate.entities.get(entity_id).unwrap().owner();
-            let record = sim.encode_megamission_record(owner, &command).unwrap();
-            CommandEnvelope::synchronized(record, sim.session.tick())
-        });
+        let column: Vec<_> = (0..=followers)
+            .map(|place| {
+                let name = if place == followers { "SLOW" } else { "FAST" };
+                let x = 5 + place;
+                let id = sim
+                    .spawn_object_at_height(name, "Americans", x, row(x), 0, 0, &rules)
+                    .unwrap();
+                let (_, facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
+                *facing = FacingClass::new(if diagonal { 0x6000 } else { 0x4000 }, 0);
+                id
+            })
+            .collect();
+        let orders: Vec<_> = column
+            .iter()
+            .zip(25..)
+            .map(|(&entity_id, target_rx)| {
+                let command = Command::Move {
+                    entity_id,
+                    target_rx,
+                    target_ry: row(target_rx),
+                };
+                let owner = sim.substrate.entities.get(entity_id).unwrap().owner();
+                let record = sim.encode_megamission_record(owner, &command).unwrap();
+                CommandEnvelope::synchronized(record, sim.session.tick())
+            })
+            .collect();
         let mut stops = 0;
         let mut moving = false;
         let mut last = None;
         for tick in 0..400 {
             let commands = if tick == 0 { &orders[..] } else { &[] };
             sim.advance_tick(commands, Some(&rules), Some(&grid), None, 67);
-            let [rear, front] = [fast, slow].map(|id| {
-                let actor = sim.substrate.entities.get(id).unwrap();
-                ground_pose::position_world_xy(&actor.position)
-            });
-            assert!(rear[0] < front[0]);
-            if rear[0] / CELL == 25
-                && front[0] / CELL == 26
-                && rear[1] / CELL == i32::from(row(25))
-                && front[1] / CELL == i32::from(row(26))
-            {
+            let places: Vec<_> = column
+                .iter()
+                .map(|&id| {
+                    let actor = sim.substrate.entities.get(id).unwrap();
+                    ground_pose::position_world_xy(&actor.position)
+                })
+                .collect();
+            assert!(places.windows(2).all(|pair| pair[0][0] < pair[1][0]));
+            let rear = places[0];
+            if places.iter().zip(25u16..).all(|(place, x)| {
+                place[0] / CELL == i32::from(x) && place[1] / CELL == i32::from(row(x))
+            }) {
                 assert!(stops <= 2, "{stops} stops in a straight column");
                 return;
             }
