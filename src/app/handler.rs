@@ -2226,10 +2226,7 @@ impl App {
                     &state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,
                     &mut state.dialogs,
-                    (
-                        state.match_state.input.cursor_x() as i32,
-                        state.match_state.input.cursor_y() as i32,
-                    ),
+                    state.match_state.input.cursor_px(),
                     lines,
                 );
             }
@@ -2286,10 +2283,7 @@ impl App {
                     &state.maps,
                     rules,
                     &state.strings,
-                    (
-                        state.match_state.input.cursor_x() as i32,
-                        state.match_state.input.cursor_y() as i32,
-                    ),
+                    state.match_state.input.cursor_px(),
                     lines,
                 );
             }

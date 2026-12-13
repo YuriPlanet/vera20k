@@ -442,20 +442,34 @@ pub fn wheel(
     lines: f32,
     (x, y): (i32, i32),
 ) -> bool {
+    if modal.is_hidden() || modal.message_box.is_some() || !lines.is_finite() {
+        return false;
+    }
     if sync_page(controller, modal, layout).is_none() {
         return false;
     }
-    let id = if layout.mode_list.contains(x, y) {
-        MODE_LIST
+    let gui = controller.gui();
+    if gui.popup().is_some() || super::page::pointer_held(gui) {
+        return false;
+    }
+    let (id, remainder) = if layout.mode_list.contains(x, y) {
+        (MODE_LIST, &mut modal.mode_wheel)
     } else {
-        MAP_LIST
+        (MAP_LIST, &mut modal.map_wheel)
     };
     let Some(node) = controller.control(DIALOG, id) else {
         return false;
     };
+    // Trackpads can send less than one notch per event.
+    let total = *remainder + lines;
+    *remainder = total.fract();
+    let notches = total as i32;
+    if notches == 0 {
+        return false;
+    }
     let tops = (modal.mode_top_index, modal.map_top_index);
     let now = controller.now();
-    controller.gui_mut().wheel_list(node, lines as i32, now);
+    controller.gui_mut().wheel_list(node, notches, now);
     let raw = controller.gui_mut().drain_events();
     let events = page::page_events(controller.gui(), raw);
     take_events(controller, events, modal, layout, (&[], &[]), &mut None);

@@ -278,6 +278,9 @@ pub struct ChooseMapModalState {
     /// The lists' first rows; their scrollbars move them.
     pub mode_top_index: usize,
     pub map_top_index: usize,
+    /// Partial wheel notches belong to the list under the pointer.
+    pub(crate) mode_wheel: f32,
+    pub(crate) map_wheel: f32,
     /// Heading `0x694` and status line `0x695`, alive while `0x105` hides
     /// the chooser. A child writes the status help from its own mouse moves;
     /// `0x6B` has no dialog hit test that clears it, so it keeps the last
@@ -395,6 +398,8 @@ impl ChooseMapModalState {
             highlighted_filtered_index: None,
             mode_top_index: 0,
             map_top_index: 0,
+            mode_wheel: 0.0,
+            map_wheel: 0.0,
             statics: DialogStatics::default(),
             message_box: None,
             use_selection: None,
@@ -1289,7 +1294,8 @@ mod tests {
             &records,
             &layout,
         );
-        modal.select_mode(ALL, &modes, &records, &layout);
+        modal.open_collections(Some(ALL), &modes, &records, &layout);
+        assert_eq!(modal.selected_mode.id, ALL);
         let over = (layout.map_list.x + 5, layout.map_list.y + 5);
         assert_eq!(
             modal.filtered_record_indices.len(),
@@ -1320,6 +1326,48 @@ mod tests {
             1.0,
             over
         ));
+
+        let mode = (layout.mode_list.x + 5, layout.mode_list.y + 5);
+        let mut scroll = |point, lines| {
+            choose_map_page::wheel(&mut controller, &mut modal, &layout, lines, point)
+        };
+        assert!(!scroll(over, -0.5));
+        assert!(!scroll(mode, -0.5));
+        assert!(scroll(over, -0.5));
+        assert_eq!(modal.map_top_index, 3);
+
+        modal.hide();
+        assert!(!choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            -1.0,
+            over
+        ));
+        modal.show();
+        let face = layout.map_filters[0];
+        use crate::ui::skirmish_shell::page::Pointer;
+        for at in [Pointer::Down, Pointer::Up] {
+            choose_map_page::pointer(
+                &mut controller,
+                &mut modal,
+                &layout,
+                (&modes, &records),
+                &mut None,
+                at,
+                face.x + 5,
+                face.y + 5,
+            );
+        }
+        assert!(controller.gui().popup().is_some());
+        assert!(!choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            -1.0,
+            over
+        ));
+        assert_eq!(modal.map_top_index, 3);
     }
 
     #[test]
