@@ -13,6 +13,7 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{TeamScriptState, TeamTarget};
+use crate::sim::paged_index::PagedIndex;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::small_ids::SmallIds;
 
@@ -43,7 +44,7 @@ use crate::util::small_ids::SmallIds;
 #[derive(Debug, Clone, Default)]
 pub(super) struct TeamArray {
     slots: Vec<Slot>,
-    slot_of: LookupMap<u64, u32>,
+    slot_of: PagedIndex<u32>,
     named: NamedObjects,
     /// The ways to a team for writing taken so far: the last one's stamp.
     writes: u64,
@@ -184,7 +185,7 @@ impl NamedObjects {
 /// Team `id` of `slots`, through its slot.
 fn team_at<'a>(
     slots: &'a [Slot],
-    slot_of: &LookupMap<u64, u32>,
+    slot_of: &PagedIndex<u32>,
     id: &u64,
 ) -> Option<&'a TeamScriptState> {
     let slot = slots.get(*slot_of.get(id)? as usize)?;
@@ -197,6 +198,7 @@ fn team_at<'a>(
 }
 
 impl TeamArray {
+    #[inline]
     pub(super) fn get(&self, id: &u64) -> Option<&TeamScriptState> {
         team_at(&self.slots, &self.slot_of, id)
     }

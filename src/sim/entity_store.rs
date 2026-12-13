@@ -41,10 +41,9 @@ mod components;
 mod ground_motion;
 mod hot_status;
 mod mut_views;
-mod slot_index;
 mod views;
 
-use slot_index::SlotIndex;
+type SlotIndex = crate::sim::paged_index::PagedIndex<EntitySlot>;
 
 pub(crate) use components::EntitySlot;
 pub(crate) use ground_motion::{GroundPoseMut, GroundSteps};
