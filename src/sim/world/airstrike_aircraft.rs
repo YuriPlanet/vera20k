@@ -12,13 +12,15 @@ use super::{FrameEffects, PlacementEvidence, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::aircraft::reinforcement_spawn::phobos_reinforcement_spawn;
+use crate::sim::aircraft::reinforcement_spawn::{
+    phobos_reinforcement_spawn, reinforcement_target_cell,
+};
 use crate::sim::combat::TargetKind;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
-use crate::sim::world::fly_orders::aircraft_edge_cell;
+use crate::sim::world::edge_cell::find_aircraft_edge_cell;
 use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 #[derive(Default)]
@@ -68,11 +70,20 @@ impl Simulation {
             (house.authored_edge(), house.waypoint_edge())
         });
         let edge = super::edge_cell::Edge::authored_or_waypoint(authored, waypoint);
-        let Some(seed) = aircraft_edge_cell(
+        let edge_mode = rules.aircraft_edge_mode(type_id, false);
+        let target_cell = reinforcement_target_cell(
+            target,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.map,
+        );
+        let Some(seed) = find_aircraft_edge_cell(
             self.playfield_bounds(),
-            &mut self.scenario_rng,
             self.map.resolved_terrain.as_ref(),
             edge,
+            edge_mode,
+            target_cell,
+            &mut self.scenario_rng,
         ) else {
             return result;
         };

@@ -13,6 +13,7 @@
 //! the placement deterministic.
 
 use crate::util::direction_tables::{facing16_between, radians_from_facing16};
+use crate::util::lepton::lepton_to_cell_packed;
 use crate::util::native_x87::X87Chop53;
 
 use crate::rules::object_type::ObjectCategory;
@@ -142,4 +143,21 @@ fn reinforcement_target_coords(
                 })
             }),
     }
+}
+
+/// The cell Phobos' `PickEdgeCellForPlane` receives for `Closest`: the
+/// target object's coordinates narrowed by `CellClass::Coord2Cell`, or the
+/// target cell itself.
+pub(crate) fn reinforcement_target_cell(
+    target: TargetKind,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+) -> Option<(i16, i16)> {
+    reinforcement_target_coords(target, entities, terrain_objects, map).map(|coords| {
+        (
+            lepton_to_cell_packed(coords.x) as i16,
+            lepton_to_cell_packed(coords.y) as i16,
+        )
+    })
 }

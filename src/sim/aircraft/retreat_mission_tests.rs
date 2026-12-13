@@ -30,7 +30,14 @@ struct Recorder {
 }
 
 impl RetreatHost for Recorder {
-    fn edge_cell(&mut self, edge: Edge) -> Option<(u16, u16)> {
+    fn edge_cell(
+        &mut self,
+        edge: Edge,
+        mode: AircraftEdgeMode,
+        reference: Option<(i16, i16)>,
+    ) -> Option<(u16, u16)> {
+        assert_eq!(mode, AircraftEdgeMode::Owner);
+        assert_eq!(reference, None);
         self.calls.push(json!([
             "pick_cell_on_edge",
             edge_index(edge),
@@ -50,6 +57,56 @@ impl RetreatHost for Recorder {
         }
         self.calls.push(json!(["assign_destination", cell, 1]));
     }
+}
+
+#[test]
+fn closest_retreat_mode_reaches_the_edge_picker_with_a_reference() {
+    struct PickArgs {
+        edge: Option<Edge>,
+        mode: Option<AircraftEdgeMode>,
+        reference: Option<(i16, i16)>,
+        destination: Option<Option<(u16, u16)>>,
+    }
+
+    impl RetreatHost for PickArgs {
+        fn edge_cell(
+            &mut self,
+            edge: Edge,
+            mode: AircraftEdgeMode,
+            reference: Option<(i16, i16)>,
+        ) -> Option<(u16, u16)> {
+            self.edge = Some(edge);
+            self.mode = Some(mode);
+            self.reference = reference;
+            Some((7, 9))
+        }
+
+        fn assign_destination(&mut self, cell: Option<(u16, u16)>) {
+            self.destination = Some(cell);
+        }
+    }
+
+    let mut host = PickArgs {
+        edge: None,
+        mode: None,
+        reference: None,
+        destination: None,
+    };
+    assert_eq!(
+        retreat_visit(
+            RetreatNavCom::None,
+            3,
+            2,
+            AircraftEdgeMode::Closest,
+            Some((33, 44)),
+            &mut host,
+        ),
+        RETREAT_FRAMES
+    );
+    assert_eq!(host.edge, Some(Edge::West));
+    assert_eq!(host.mode, Some(AircraftEdgeMode::Closest));
+    assert_eq!(host.reference, Some((33, 44)));
+    assert_eq!(host.destination, Some(Some((7, 9))));
 }
 
 /// Every row: the call log and the returned delay. GetCell (`vt+0x1BC`)
@@ -77,6 +134,8 @@ fn mission_retreat_matches_the_original() {
             nav_com,
             input["house_edge"].as_i64().unwrap() as i32,
             input["waypoint_edge"].as_i64().unwrap() as u8,
+            AircraftEdgeMode::Owner,
+            None,
             &mut host,
         );
         let expected: Vec<Value> = row["calls"]
